@@ -406,7 +406,7 @@ pub async fn import(
         )
         .await;
     }
-    let file = match schema_file::parse(staged.version.text.as_bytes()) {
+    let file = match schema_file::parse_saved(staged.version.text.as_bytes()) {
         Ok(file) => file,
         Err(r) => return fault(anyhow::anyhow!("a staged version does not parse: {r}")),
     };
@@ -480,11 +480,11 @@ pub async fn import(
         Ok(Landed::Done) => Redirect::to(&back).into_response(),
         Ok(Landed::KeyTwice(n)) => {
             let line = lines.get(n).copied().unwrap_or(1);
-            let said = Said::of_file(CsvRefused {
+            let said = Said::of_file(schema_file::csv::key_twice(
                 line,
-                column: Some(key),
-                why: "holds a key an earlier line holds".to_owned(),
-            });
+                &key,
+                "an earlier line holds",
+            ));
             refuse(back, StatusCode::UNPROCESSABLE_ENTITY, said).await
         }
         Ok(Landed::Moved(now)) => {

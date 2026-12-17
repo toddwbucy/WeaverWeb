@@ -51,8 +51,9 @@ pub enum LayUnfit {
 
 impl SchemaLay {
     /// **The lay of the version `version_id`, number `version`, of
-    /// `text`**, or why not: a query that does not prove, or the frame's
-    /// rule refusing it. The origin is the version's identity.
+    /// `text`**, or why not: a file declaring no `routes`, which the agent's
+    /// lay refuses naming `routes`; a query that does not prove; or the
+    /// frame's rule refusing it. The origin is the version's identity.
     #[cfg(feature = "schema")]
     pub fn new(version_id: &str, version: i64, text: &str) -> Result<Self, LayUnfit> {
         let version =
@@ -60,6 +61,11 @@ impl SchemaLay {
         let file = crate::schema_file::parse(text.as_bytes()).map_err(|refused| {
             LayUnfit::Refused(format!("the schema file is refused: {refused}"))
         })?;
+        if !file.declares_routes() {
+            return Err(LayUnfit::Refused(
+                "the schema file declares no routes table: every laid schema declares routes, and the agent refuses one without it, so save a version that adds it (template 1's second version does)".to_owned(),
+            ));
+        }
         let verdicts = crate::schema_file::prove::prove(&file).map_err(LayUnfit::Refused)?;
         if let Some(v) = verdicts.iter().find(|v| v.refused.is_some()) {
             return Err(LayUnfit::Unproved(

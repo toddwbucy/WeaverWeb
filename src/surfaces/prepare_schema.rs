@@ -44,7 +44,7 @@ use serde::Deserialize;
 
 use crate::schema_file::{
     self, COLUMNS_BOUND, Column, ColumnType, FILE_BOUND, QUERIES_BOUND, SchemaFile, TABLES_BOUND,
-    Table,
+    Table, TableKey,
 };
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::claude_conversation::TurnPage;
@@ -68,6 +68,10 @@ pub const STRUCTURE_PATH: &str = "/agents/{agent}/prepare/schema/structure";
 pub const STAGE_PATH: &str = "/agents/{agent}/prepare/schema/stage";
 /// New template.
 pub const NEW_PATH: &str = "/agents/{agent}/prepare/schema/new";
+/// Add the fixed tables: `routes`, or the eight vocabulary tables.
+pub const FIXED_PATH: &str = "/agents/{agent}/prepare/schema/fixed";
+/// **Beside the Add buttons**: what they write, and what a lay needs.
+pub const FIXED_SAID: &str = "Every laid schema declares routes, and the eight vocabulary tables come together or not at all. Adding them saves the next version, written whole like a Structure save, each table in the one shape every agent holds.";
 
 /// The form posted is not one of this page's, or names a field twice.
 pub const NOT_THE_FORM: &str = "The form is not one of the schema page's forms.";
@@ -99,7 +103,7 @@ pub const NOT_PROVED_HERE: &str = "not proved: this build carries no engine";
 /// The page's routes, merged into the reading surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (page_seams, file_seams, structure_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let (stage_seams, new_seams) = (seams.clone(), seams.clone());
+    let (stage_seams, new_seams, fixed_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (lay_seams, install_seams) = (seams.clone(), seams);
     Router::new()
         .route(
@@ -173,6 +177,18 @@ pub fn routes(seams: Seams) -> Router<Store> {
                     async move {
                         super::prepare_move::install(store, &seams, headers, agent, body).await
                     }
+                },
+            ),
+        )
+        .route(
+            FIXED_PATH,
+            axum::routing::post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: Bytes| {
+                    let seams = fixed_seams.clone();
+                    async move { save_fixed(store, &seams, headers, agent, body).await }
                 },
             ),
         )
@@ -292,7 +308,8 @@ pub struct ColumnForm {
 }
 
 /// **The Structure pane's form**: `version`, `read`, `table`, the table's
-/// `name`, `about` and `key` (a column's number), and for each column `n`
+/// `name`, `about`, `key` (a column's number) and `key2` (a second key
+/// column's number, empty for none), and for each column `n`
 /// from 0, `cN_name`, `cN_type`, `cN_about`, and where checked
 /// `cN_required` and `cN_remove`; the last numbered column is the empty row
 /// Add column offers, taken where its name is filled.
@@ -304,6 +321,8 @@ pub struct StructureForm {
     pub name: String,
     pub about: String,
     pub key: Option<usize>,
+    /// **The key's second column**, where the key has two.
+    pub key2: Option<usize>,
     pub columns: Vec<ColumnForm>,
     /// **The Add column row's number**, which the form names (`add`), so
     /// that only that row is left out when it is left empty, and a column
@@ -337,7 +356,7 @@ pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
     let mut f = fields(body, |k| {
         matches!(
             k,
-            "version" | "read" | "table" | "name" | "about" | "key" | "add"
+            "version" | "read" | "table" | "name" | "about" | "key" | "key2" | "add"
         ) || column_member(k).is_some()
     })
     .ok_or(NOT_THE_FORM)?;
@@ -360,6 +379,15 @@ pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
     let about = f.remove("about").unwrap_or_default();
     let key = match f.remove("key") {
         None => None,
+        Some(k) => Some(
+            version_of(&k)
+                .and_then(|k| usize::try_from(k).ok())
+                .ok_or(NOT_THE_FORM)?,
+        ),
+    };
+    let key2 = match f.remove("key2") {
+        None => None,
+        Some(k) if k.is_empty() => None,
         Some(k) => Some(
             version_of(&k)
                 .and_then(|k| usize::try_from(k).ok())
@@ -407,6 +435,7 @@ pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
         name,
         about,
         key,
+        key2,
         columns,
         add,
     })
@@ -415,15 +444,21 @@ pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
 /// **The table the Structure form describes**: each column kept unless
 /// removed, the Add column row left out where it is left empty, the key the
 /// column of its number (empty where none is marked, which the parse
-/// refuses with its words). A column whose name was cleared is kept with
+/// refuses with its words), and two columns where a second is marked, in
+/// that order (one column twice where both marks name it, which the parse
+/// refuses). A column whose name was cleared is kept with
 /// its empty name, which the parse refuses: clearing a name never removes
 /// a column; Remove does.
 pub fn table_of(form: &StructureForm) -> Result<Table, &'static str> {
-    let key = form
-        .key
-        .and_then(|k| form.columns.get(k))
-        .map(|c| c.name.trim().to_owned())
-        .unwrap_or_default();
+    let name_at = |k: Option<usize>| {
+        k.and_then(|k| form.columns.get(k))
+            .map(|c| c.name.trim().to_owned())
+            .unwrap_or_default()
+    };
+    let key = match form.key2 {
+        None => TableKey::One(name_at(form.key)),
+        Some(_) => TableKey::Two([name_at(form.key), name_at(form.key2)]),
+    };
     let mut columns = Vec::new();
     for (n, c) in form.columns.iter().enumerate() {
         if c.remove || form.untouched_add(n) {
@@ -470,6 +505,54 @@ pub fn parse_new(body: &[u8]) -> Result<(String, String), &'static str> {
         .filter(|v| is_version_id(v))
         .ok_or(NOT_THE_FORM)?;
     Ok((name, from))
+}
+
+/// **Which fixed tables an Add writes**: `routes`, or the eight
+/// vocabulary tables, each the one not yet declared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fixed {
+    Routes,
+    Vocabulary,
+}
+
+/// **The Add form**: `version`, the version shown, `read`, the newest
+/// read, and `which`, `routes` or `vocabulary`.
+pub fn parse_fixed(body: &[u8]) -> Result<(String, i64, Fixed), &'static str> {
+    let mut f = fields(body, |k| matches!(k, "version" | "read" | "which")).ok_or(NOT_THE_FORM)?;
+    let version = f
+        .remove("version")
+        .filter(|v| is_version_id(v))
+        .ok_or(NOT_THE_FORM)?;
+    let read = f
+        .remove("read")
+        .as_deref()
+        .and_then(version_of)
+        .ok_or(NOT_THE_FORM)?;
+    let which = match f.remove("which").as_deref() {
+        Some("routes") => Fixed::Routes,
+        Some("vocabulary") => Fixed::Vocabulary,
+        _ => return Err(NOT_THE_FORM),
+    };
+    Ok((version, read, which))
+}
+
+/// **The tables an Add writes into `file`**: `routes` with each column
+/// said, as template 1's second version says it, or each of the eight not
+/// declared yet; none where the file declares them already.
+pub fn fixed_tables(file: &SchemaFile, which: Fixed) -> Vec<Table> {
+    match which {
+        Fixed::Routes if file.declares_routes() => Vec::new(),
+        Fixed::Routes => schema_file::parse(schema_file::TEMPLATE_1_V2.as_bytes())
+            .ok()
+            .and_then(|t| t.table(schema_file::fixed::ROUTES).cloned())
+            .into_iter()
+            .collect(),
+        Fixed::Vocabulary => schema_file::fixed::vocabulary_tables()
+            .iter()
+            .filter(|shape| file.table(shape.name).is_none())
+            .map(schema_file::fixed::Shape::table)
+            .collect(),
+    }
 }
 
 // ---------------------------------------------------------------- views
@@ -551,7 +634,18 @@ struct QueryRow {
     name: String,
     about: String,
     parameters: String,
+    /// Whether the answer is put into STE before a lookup reads it.
+    translates: bool,
     refused: Option<String>,
+}
+
+/// One named append, as the loaded version's list shows it.
+struct AppendRow {
+    name: String,
+    about: String,
+    table: String,
+    /// Each bound column and its input, in the file's order.
+    binding: String,
 }
 
 /// One column row of the Structure form.
@@ -561,6 +655,8 @@ struct ColumnRow {
     column_type: String,
     required: bool,
     key: bool,
+    /// Whether the column is the key's second.
+    key2: bool,
     about: String,
 }
 
@@ -573,6 +669,8 @@ struct StructureView {
     rows: Vec<ColumnRow>,
     /// The empty row Add column offers, its number; none past the bound.
     add: Option<usize>,
+    /// Whether no column is marked the key's second.
+    one_key: bool,
 }
 
 /// **Whether a file's queries prove**, in words, and whether all do.
@@ -597,11 +695,17 @@ struct Loaded {
     new_table_href: String,
     new_selected: bool,
     queries: Vec<QueryRow>,
+    appends: Vec<AppendRow>,
     election: Option<String>,
     structure: StructureView,
     proof: Proof,
     tables_said: String,
     file_said: String,
+    /// Whether the version declares no `routes`, so Add routes is offered.
+    adds_routes: bool,
+    /// Whether the version declares none of the eight vocabulary tables,
+    /// so Add the vocabulary tables is offered.
+    adds_vocabulary: bool,
 }
 
 /// **The staged pill**: the template's name and version, what it is based
@@ -641,6 +745,7 @@ struct Page {
     new_name: String,
     save_said: &'static str,
     structure_keeps: &'static str,
+    fixed_said: &'static str,
     rows_later: &'static str,
     /// **The rows pane**: on the staged version with one of its tables
     /// selected (or a refused row write's redraw), the table's live rows,
@@ -773,6 +878,7 @@ fn structure_view(
                     column_type: c.column_type.clone(),
                     required: c.required,
                     key: form.key == Some(n),
+                    key2: form.key2 == Some(n),
                     about: c.about.clone(),
                 })
                 .collect();
@@ -789,7 +895,8 @@ fn structure_view(
                         name: c.name.clone(),
                         column_type: c.column_type.as_str().to_owned(),
                         required: c.required,
-                        key: c.name == t.key,
+                        key: t.key.columns().first() == Some(&c.name),
+                        key2: t.key.columns().get(1) == Some(&c.name),
                         about: c.about.clone().unwrap_or_default(),
                     })
                     .collect();
@@ -811,6 +918,7 @@ fn structure_view(
         .map(|(n, row)| ColumnRow { n, ..row })
         .collect();
     let add = (rows.len() < COLUMNS_BOUND).then_some(rows.len());
+    let one_key = !rows.iter().any(|r| r.key2);
     StructureView {
         table: table.word(),
         is_new: table == TableAt::New,
@@ -818,6 +926,7 @@ fn structure_view(
         about,
         rows,
         add,
+        one_key,
     }
 }
 
@@ -834,14 +943,21 @@ async fn loaded_view(
     let template = templates.iter().find(|t| t.schema_id == version.schema_id);
     let schema_name = template.map_or_else(|| version.schema_id.clone(), |t| t.name.clone());
     let newest = template.map_or(version.version, |t| t.newest);
-    // A saved version always parses; a file this page cannot read shows its
-    // bytes and no structure.
-    let file = schema_file::parse(version.text.as_bytes()).unwrap_or(SchemaFile {
+    // A version parsed when it was saved, under the rules of its day; one a
+    // later rule refuses (a table named `turn`, one of the nine tables in
+    // another shape) shows its bytes and no structure, and stays to be read
+    // or discarded.
+    let parsed = schema_file::parse_saved(version.text.as_bytes());
+    let read_whole = parsed.is_ok();
+    let file = parsed.unwrap_or(SchemaFile {
         about: None,
         tables: Vec::new(),
         election: None,
         queries: Vec::new(),
+        appends: Vec::new(),
     });
+    let adds_routes = read_whole && !fixed_tables(&file, Fixed::Routes).is_empty();
+    let adds_vocabulary = read_whole && !fixed_tables(&file, Fixed::Vocabulary).is_empty();
     let selected = match (said.structure.as_ref(), table) {
         (Some(form), _) => form.table,
         (None, Some(t)) => t,
@@ -862,7 +978,23 @@ async fn loaded_view(
                 .map(|p| format!(":{} {}", p.name, p.parameter_type.as_str()))
                 .collect::<Vec<_>>()
                 .join(", "),
+            translates: q.translate_returns,
             refused,
+        })
+        .collect();
+    let appends = file
+        .appends
+        .iter()
+        .map(|a| AppendRow {
+            name: a.name.clone(),
+            about: a.about.clone().unwrap_or_default(),
+            table: a.table.clone(),
+            binding: a
+                .binding
+                .iter()
+                .map(|b| format!("{} from {}", b.column, b.input.as_str()))
+                .collect::<Vec<_>>()
+                .join(", "),
         })
         .collect();
     let tables = file
@@ -905,8 +1037,11 @@ async fn loaded_view(
             "File: {bytes} bytes of {FILE_BOUND} ({} KiB)",
             FILE_BOUND / 1024
         ),
+        adds_routes,
+        adds_vocabulary,
         tables,
         queries,
+        appends,
         election: election_said(&file),
         structure,
         proof,
@@ -1050,7 +1185,7 @@ async fn answered(
                         .unwrap_or_default(),
                     None => String::new(),
                 };
-                let proof = match schema_file::parse(s.version.text.as_bytes()) {
+                let proof = match schema_file::parse_saved(s.version.text.as_bytes()) {
                     Ok(file) => proof_of(&file).0,
                     Err(r) => Proof {
                         all: false,
@@ -1140,7 +1275,7 @@ async fn answered(
     let (rows, import) = match (&loaded, &version, place) {
         (Some(l), Some(v), Some(place)) if loaded_staged || said.rows.is_some() => {
             let read = async {
-                let file = schema_file::parse(v.text.as_bytes())
+                let file = schema_file::parse_saved(v.text.as_bytes())
                     .map_err(|r| anyhow::anyhow!("a saved version does not parse: {r}"))?;
                 let table = file
                     .tables
@@ -1227,6 +1362,7 @@ async fn answered(
             new_name: said.name.unwrap_or_default(),
             save_said: SAVE_SAID,
             structure_keeps: STRUCTURE_KEEPS,
+            fixed_said: FIXED_SAID,
             rows_later: ROWS_LATER,
             rows,
             import,
@@ -1624,7 +1760,7 @@ pub async fn save_structure(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     };
-    let Ok(mut file) = schema_file::parse(shown.text.as_bytes()) else {
+    let Ok(mut file) = schema_file::parse_saved(shown.text.as_bytes()) else {
         return fault(anyhow::anyhow!(
             "a saved schema version does not parse: {}",
             shown.version_id
@@ -1712,6 +1848,161 @@ pub async fn save_structure(
                 status,
                 query,
                 kept(outcome, form),
+            )
+            .await
+        }
+    }
+}
+
+/// **Add the fixed tables** (`POST`): the form (400), the session, the
+/// grant ([`SAVE`], target the new version), the version shown resolved
+/// (unknown 404), then `routes` or the eight vocabulary tables not yet
+/// declared appended in their fixed shapes and the whole file written
+/// afresh, as a Structure save writes it; none to add, or a file today's
+/// rules refuse (past 32 tables, or a version saved before them), 422 with
+/// no record; then the first record and the save over the newest read
+/// (moved 409); saved, 303 to the new version at the first table added.
+pub async fn save_fixed(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    let Some(id) = agent_of(&agent) else {
+        return not_an_agent();
+    };
+    let (shown_id, read, which) = match parse_fixed(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let query = PageQuery {
+        version: Some(shown_id.clone()),
+        table: None,
+        row: None,
+        open_move: None,
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let version_id = match store.mint_key("sv").await {
+        Ok(v) => v,
+        Err(e) => return fault(e),
+    };
+    if let Err(answer) = granted(
+        &store,
+        &session.person_id,
+        &id,
+        Target::SchemaVersion(&version_id),
+        SAVE,
+    )
+    .await
+    {
+        return answer;
+    }
+    let shown = match store.schema_version(&shown_id).await {
+        Ok(Some(shown)) => shown,
+        Ok(None) => return not_found(),
+        Err(e) => return fault(e),
+    };
+    let refused = |outcome: String| Said {
+        outcome: Some(outcome),
+        pane: Pane::Structure,
+        read: Some(read),
+        ..Said::default()
+    };
+    let Ok(mut file) = schema_file::parse_saved(shown.text.as_bytes()) else {
+        return fault(anyhow::anyhow!(
+            "a saved schema version does not parse: {}",
+            shown.version_id
+        ));
+    };
+    let adding = fixed_tables(&file, which);
+    if adding.is_empty() {
+        let said = refused(match which {
+            Fixed::Routes => "This version declares routes already.".to_owned(),
+            Fixed::Vocabulary => {
+                "This version declares the eight vocabulary tables already.".to_owned()
+            }
+        });
+        return answered(
+            &store,
+            seams,
+            &headers,
+            &agent,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            query,
+            said,
+        )
+        .await;
+    }
+    let at = file.tables.len();
+    file.tables.extend(adding);
+    let text = schema_file::write::write(&file);
+    if let Err(r) = schema_file::parse(text.as_bytes()) {
+        let said = refused(format!("Refused: {r}."));
+        return answered(
+            &store,
+            seams,
+            &headers,
+            &agent,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            query,
+            said,
+        )
+        .await;
+    }
+    let name = schema_name(&store, &shown.schema_id).await;
+    let step_store = store.clone();
+    let step_version = version_id.clone();
+    let stepped = super::admin::step_four_with(&seams.policy, async move {
+        let store = step_store;
+        let first = store
+            .state_first(
+                &session.person_id,
+                Target::SchemaVersion(&step_version),
+                SAVE,
+            )
+            .await
+            .map_err(|e| fault(e.context("the first record could not be written")))?;
+        let wrote = store
+            .save_schema_version(
+                session.session_id,
+                &session.person_id,
+                &id,
+                &shown.schema_id,
+                &step_version,
+                &text,
+                VersionSource::Form,
+                &shown.version_id,
+                read,
+                &first,
+            )
+            .await;
+        closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
+    })
+    .await;
+    let wrote = match stepped {
+        Ok(wrote) => wrote,
+        Err(answer) => return answer,
+    };
+    match wrote {
+        SchemaWrote::Done(_) => {
+            Redirect::to(&page_href(&agent, &version_id, Some(TableAt::Index(at)))).into_response()
+        }
+        SchemaWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
+        SchemaWrote::Unknown => not_found(),
+        other => {
+            let (status, outcome) = save_said(&other, &version_id, &name);
+            answered(
+                &store,
+                seams,
+                &headers,
+                &agent,
+                status,
+                query,
+                refused(outcome),
             )
             .await
         }
@@ -2023,7 +2314,7 @@ mod tests {
             2,
             "the Add column row left empty is left out"
         );
-        assert_eq!(table.key, "key");
+        assert_eq!(table.key, schema_file::TableKey::from("key"));
         // A field twice, a field not the form's, a column past a gap.
         assert!(
             parse_structure(b"version=sv-0000000000000001&read=1&read=2&table=0&name=t").is_err()

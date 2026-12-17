@@ -52,7 +52,10 @@ description = "The WeaverTools suite's frontend: channel, lifecycle, and trace s
 # on an empty in-memory engine under the agent's authorizer. It is pinned to
 # the release the agent's state member carries (`rusqlite` 0.37.0,
 # `libsqlite3-sys` 0.35.0, the Planner's note of 2026-12-12), so a query
-# that proves here proves on the agent's engine. On by default, required by
+# that proves here proves on the agent's engine. `column_metadata` is the
+# member's too: it reads each result column's origin, so a query reading a
+# table an append names is held to selecting that table's `origin` column
+# (WeaverAgent's `weaver-state-Spec` section 3). On by default, required by
 # the server binary, and left out of the connectors' build, which
 # `tests/connectors_link.rs` measures.
 [features]
@@ -169,7 +172,7 @@ url = "2.5.8"
 # the stable API does not expose; reading the serialized JSON by path instead
 # would read a moved field as null, and so as zero, skipping the check.
 webauthn-rs = { version = "0.5", optional = true, features = ["danger-credential-internals"] }
-rusqlite = { version = "=0.37.0", optional = true, features = ["bundled", "hooks"] }
+rusqlite = { version = "=0.37.0", optional = true, features = ["bundled", "hooks", "column_metadata"] }
 # `O_NOFOLLOW` for the client configs' staging files (Spec 8): a staging
 # entry that is a symlink must refuse rather than be followed to a file
 # another owner can read. Already in the graph through tokio.

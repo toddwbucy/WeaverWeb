@@ -9,13 +9,15 @@
 //! **What a Structure save does not keep**: the original's comments, its
 //! spacing, its key order and its string spellings. The file is written in
 //! one fixed layout: the file's `about`, each `[[table]]` with its
-//! `[[table.column]]` entries, `[election]`, then each `[[query]]`. The
+//! `[[table.column]]` entries, `[election]`, each `[[query]]`, then each
+//! `[[append]]`. A query's `translate-returns` is written only where it is
+//! true, so a file that never states it keeps its bytes. The
 //! whole-file editor keeps the bytes as written, so a person who wants a
 //! comment kept saves from the file.
 
 use std::fmt::Write as _;
 
-use super::{Column, Query, SchemaFile, Table};
+use super::{Append, Column, Query, SchemaFile, Table, TableKey};
 use crate::declaration::state_election::StateElection;
 
 /// **The file's text**, in the fixed layout above.
@@ -32,6 +34,9 @@ pub fn write(file: &SchemaFile) -> String {
     }
     for query in &file.queries {
         query_text(&mut out, query);
+    }
+    for append in &file.appends {
+        append_text(&mut out, append);
     }
     out
 }
@@ -50,7 +55,11 @@ fn table_text(out: &mut String, table: &Table) {
     if let Some(about) = &table.about {
         let _ = writeln!(out, "about = {}", quoted(about));
     }
-    let _ = writeln!(out, "key = {}", quoted(&table.key));
+    let key = match &table.key {
+        TableKey::One(name) => quoted(name),
+        TableKey::Two([a, b]) => format!("[{}, {}]", quoted(a), quoted(b)),
+    };
+    let _ = writeln!(out, "key = {key}");
     for column in &table.columns {
         column_text(out, column);
     }
@@ -114,6 +123,33 @@ fn query_text(out: &mut String, query: &Query) {
             .collect();
         let _ = writeln!(out, "parameters = [{}]", parameters.join(", "));
     }
+    if query.translate_returns {
+        out.push_str("translate-returns = true\n");
+    }
+}
+
+fn append_text(out: &mut String, append: &Append) {
+    gap(out);
+    out.push_str("[[append]]\n");
+    let _ = writeln!(out, "name = {}", quoted(&append.name));
+    if let Some(about) = &append.about {
+        let _ = writeln!(out, "about = {}", quoted(about));
+    }
+    let _ = writeln!(out, "table = {}", quoted(&append.table));
+    if append.binding.is_empty() {
+        out.push_str("binding = []\n");
+        return;
+    }
+    out.push_str("binding = [\n");
+    for b in &append.binding {
+        let _ = writeln!(
+            out,
+            "  {{ column = {}, input = {} }},",
+            quoted(&b.column),
+            quoted(b.input.as_str())
+        );
+    }
+    out.push_str("]\n");
 }
 
 /// One character as a basic string's escape, where it needs one.

@@ -36,8 +36,12 @@ pub const STAGE: &str = "schema stage";
 
 /// Template 1, made by the migration.
 pub const TEMPLATE_1_SCHEMA: &str = "sc-0000000000000001";
-/// Template 1's one version, made by the migration.
+/// Template 1's first version, made by migration `0072`: the agent's
+/// template 1, which declares no `routes` and so is not laid.
 pub const TEMPLATE_1_VERSION: &str = "sv-0000000000000001";
+/// Template 1's second version, made by migration `0077`: the first and
+/// `routes` ([`crate::schema_file::TEMPLATE_1_V2`]).
+pub const TEMPLATE_1_V2_VERSION: &str = "sv-0000000000000002";
 /// The most bytes a template's name holds, on one line.
 pub const NAME_BYTES: usize = 100;
 

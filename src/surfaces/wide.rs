@@ -262,7 +262,7 @@ async fn rows(store: &Store, id: &AgentId, table: &str) -> anyhow::Result<Option
         .map(|r| serde_json::from_str(r.value.as_deref().unwrap_or("{}")).unwrap_or_default())
         .collect();
     let declared: Option<Vec<String>> = match store.staged_schema(id).await? {
-        Some(staged) => crate::schema_file::parse(staged.version.text.as_bytes())
+        Some(staged) => crate::schema_file::parse_saved(staged.version.text.as_bytes())
             .ok()
             .and_then(|file| {
                 file.table(table)

@@ -33,7 +33,7 @@ use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNKEPT, LAY_STALE, LA
 use crate::verbs_tests::{Operated, operated_saying};
 
 /// A schema whose one query proves.
-const MOVED: &str = r#"about = "One node table."
+const MOVED: &str = r#"about = "One node table, and the routes every laid schema declares."
 
 [[table]]
 name = "node"
@@ -54,6 +54,40 @@ name = "tags"
 type = "json"
 required = false
 
+[[table]]
+name = "routes"
+key = "position"
+
+[[table.column]]
+name = "position"
+type = "integer"
+required = true
+
+[[table.column]]
+name = "caller_kind"
+type = "text"
+required = true
+
+[[table.column]]
+name = "caller"
+type = "integer"
+required = true
+
+[[table.column]]
+name = "loop"
+type = "text"
+required = true
+
+[[table.column]]
+name = "approved_by"
+type = "text"
+required = true
+
+[[table.column]]
+name = "approved_at"
+type = "text"
+required = true
+
 [[query]]
 name = "by_label"
 sql = "SELECT id FROM node WHERE label = :label"
@@ -72,6 +106,40 @@ required = true
 
 [[table.column]]
 name = "label"
+type = "text"
+required = true
+
+[[table]]
+name = "routes"
+key = "position"
+
+[[table.column]]
+name = "position"
+type = "integer"
+required = true
+
+[[table.column]]
+name = "caller_kind"
+type = "text"
+required = true
+
+[[table.column]]
+name = "caller"
+type = "integer"
+required = true
+
+[[table.column]]
+name = "loop"
+type = "text"
+required = true
+
+[[table.column]]
+name = "approved_by"
+type = "text"
+required = true
+
+[[table.column]]
+name = "approved_at"
 type = "text"
 required = true
 
@@ -305,8 +373,8 @@ async fn laid(o: &Operated, version_id: &str) {
 }
 
 /// **Lay schema sends the staged file once its queries prove, and keeps the
-/// answer** (Spec 6.4, 7.9): none staged and a query that does not prove
-/// are each refused before any record, said beside a disabled button and
+/// answer** (Spec 6.4, 7.9): none staged, a query that does not prove and
+/// a file declaring no `routes` are each refused before any record, said beside a disabled button and
 /// the query's sentence; a form not of the page's read is refused 409;
 /// then the frame carries the file as saved, its number and its identity
 /// as the origin, admin's `schema_laid` is kept beside the lay's record and
@@ -371,8 +439,40 @@ async fn lay_schema_sends_the_staged_file_once_its_queries_prove() {
     );
     nothing_asked(&mut o.admin_con).await;
 
+    // **A file declaring no `routes` is not laid**, the agent's lay
+    // refusing it naming `routes`: template 1's first version, which the
+    // agent's Spec writes, declares none.
+    let first = crate::store::schema::TEMPLATE_1_VERSION;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, first, Some(&unproved)).await;
+    let said = page_on(&o, &app).await;
+    assert!(
+        said.contains(&disabled("Lay schema", "lay-why", why::LAY_REFUSED)),
+        "{said}"
+    );
+    assert!(
+        said.contains("the schema file declares no routes table"),
+        "{said}"
+    );
+    let (status, _, said) = send_as(
+        &app,
+        "POST",
+        &uri,
+        Some(form(
+            first,
+            &sha256_hex(crate::schema_file::TEMPLATE_1.as_bytes()),
+        )),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(
+        said.starts_with("the schema file declares no routes table"),
+        "{said}"
+    );
+    nothing_asked(&mut o.admin_con).await;
+
     let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
-    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, Some(&unproved)).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, Some(first)).await;
     let digest = sha256_hex(MOVED.as_bytes());
     let said = page_on(&o, &app).await;
     assert!(
@@ -578,7 +678,9 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     .await;
     row(&o, &moved, "node", "1", r#"{"id":1,"label":"a"}"#).await;
     let rows = r#"[{"id":1,"label":"a"},{"id":2,"label":"b","tags":{"x":1}}]"#;
-    let frame = format!(r#"{{"prompt":"p","entries":[{{"key":"node","value":{rows}}}]}}"#);
+    let frame = format!(
+        r#"{{"prompt":"p","entries":[{{"key":"node","value":{rows}}},{{"key":"routes","value":[]}}]}}"#
+    );
     let frame_sha = sha256_hex(frame.as_bytes());
     let said = page_on(&o, &on).await;
     assert!(
@@ -587,7 +689,7 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     );
     assert!(
         said.contains(&format!(
-            "Install state sends the system prompt's version 1 and 1 entry, {} of 262,144 bytes.",
+            "Install state sends the system prompt's version 1 and 2 entries, {} of 262,144 bytes.",
             frame.len()
         )),
         "{said}"
@@ -640,7 +742,10 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
                 "sha256": sha256_hex(b"p"),
                 "bytes": 1,
                 "save_point": SAVED,
-                "entries": [{"key": "node", "sha256": sha256_hex(rows.as_bytes()), "bytes": rows.len()}],
+                "entries": [
+                    {"key": "node", "sha256": sha256_hex(rows.as_bytes()), "bytes": rows.len()},
+                    {"key": "routes", "sha256": sha256_hex(b"[]"), "bytes": 2},
+                ],
             }),
         ))
         .await;
@@ -649,7 +754,7 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     let said = decoded(&said);
     assert!(
         said.contains(&format!(
-            "Installed: the system prompt's version 1 and 1 entry, save point {SAVED}."
+            "Installed: the system prompt's version 1 and 2 entries, save point {SAVED}."
         )),
         "{said}"
     );
@@ -658,7 +763,7 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
             .fetch_all(&s.pool)
             .await
             .unwrap();
-    assert_eq!(installs, [(moved.clone(), 1, 1)]);
+    assert_eq!(installs, [(moved.clone(), 1, 2)]);
     type EntryRow = (String, Option<String>, Option<i32>, String, i32);
     let entries: Vec<EntryRow> = sqlx::query_as(
         "SELECT key, entry_id, table_rows, sha256, bytes FROM state_install_entry ORDER BY ordinal",
@@ -668,13 +773,16 @@ async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     .unwrap();
     assert_eq!(
         entries,
-        [(
-            "node".to_owned(),
-            None,
-            Some(2),
-            sha256_hex(rows.as_bytes()),
-            rows.len() as i32
-        )]
+        [
+            (
+                "node".to_owned(),
+                None,
+                Some(2),
+                sha256_hex(rows.as_bytes()),
+                rows.len() as i32
+            ),
+            ("routes".to_owned(), None, Some(0), sha256_hex(b"[]"), 2)
+        ]
     );
     let answers: Vec<String> = sqlx::query_scalar("SELECT save_point FROM state_install_answer")
         .fetch_all(&s.pool)
@@ -1146,7 +1254,8 @@ async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
     nothing_asked(&mut o.admin_con).await;
 
     laid(&o, &moved).await;
-    let frame = r#"{"prompt":"p","entries":[{"key":"node","value":[]}]}"#;
+    let frame =
+        r#"{"prompt":"p","entries":[{"key":"node","value":[]},{"key":"routes","value":[]}]}"#;
     let before = records(&o).await;
     let (status, _, said) = send_as(
         &on,
@@ -1396,7 +1505,8 @@ async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
     laid(&o, &moved).await;
     refusing(&o, false).await;
-    let frame = r#"{"prompt":"p","entries":[{"key":"node","value":[]}]}"#;
+    let frame =
+        r#"{"prompt":"p","entries":[{"key":"node","value":[]},{"key":"routes","value":[]}]}"#;
     let (session, at, posted) = (
         o.bea_session.clone(),
         format!("/agents/{}/prepare/schema/install", o.karl),
@@ -1417,7 +1527,10 @@ async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
                 "sha256": sha256_hex(b"p"),
                 "bytes": 1,
                 "save_point": SAVED,
-                "entries": [{"key": "node", "sha256": sha256_hex(b"[]"), "bytes": 2}],
+                "entries": [
+                    {"key": "node", "sha256": sha256_hex(b"[]"), "bytes": 2},
+                    {"key": "routes", "sha256": sha256_hex(b"[]"), "bytes": 2},
+                ],
             }),
         ))
         .await;

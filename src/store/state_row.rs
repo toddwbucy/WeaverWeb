@@ -201,7 +201,7 @@ async fn staging_stands(
     if version_id != judged_by {
         return Ok(Err(RowWrote::StagingMoved(Some(version_id))));
     }
-    let file = schema_file::parse(text.as_bytes())
+    let file = schema_file::parse_saved(text.as_bytes())
         .map_err(|r| anyhow::anyhow!("a staged version does not parse: {r}"))?;
     Ok(if file.table(table).is_some() {
         Ok(())
@@ -303,11 +303,11 @@ pub(crate) async fn misfits_under(
     held: Option<&str>,
     text: &str,
 ) -> anyhow::Result<Vec<Misfit>> {
-    let staging = schema_file::parse(text.as_bytes())
+    let staging = schema_file::parse_saved(text.as_bytes())
         .map_err(|r| anyhow::anyhow!("a saved version does not parse: {r}"))?;
     let held = match held {
         Some(held) => Some(
-            schema_file::parse(held.as_bytes())
+            schema_file::parse_saved(held.as_bytes())
                 .map_err(|r| anyhow::anyhow!("the staged version does not parse: {r}"))?,
         ),
         None => None,
@@ -341,7 +341,7 @@ pub(crate) async fn misfits_under(
                 misfits.push(misfit(
                     None,
                     format!(
-                        "its key column changes from {} to {} while it holds rows; remove its rows first",
+                        "its key changes from {} to {} while it holds rows; remove its rows first",
                         was.key, table.key
                     ),
                 ));

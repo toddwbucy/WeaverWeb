@@ -220,7 +220,7 @@ pub(crate) async fn laid_tables(
         return Ok(Some(Vec::new()));
     };
     Ok(Some(
-        crate::schema_file::parse(version.text.as_bytes())
+        crate::schema_file::parse_saved(version.text.as_bytes())
             .map(|file| file.tables.into_iter().map(|t| t.name).collect())
             .unwrap_or_default(),
     ))
@@ -244,7 +244,7 @@ pub(crate) async fn install_prepared(
     let Some(version) = store.schema_version(&laid.version_id).await? else {
         return Ok(Err((why::NOT_LAID, None)));
     };
-    let file = match crate::schema_file::parse(version.text.as_bytes()) {
+    let file = match crate::schema_file::parse_saved(version.text.as_bytes()) {
         Ok(file) => file,
         Err(refused) => {
             return Ok(Err((

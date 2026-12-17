@@ -6,9 +6,16 @@
 //! stands them, each query's statement is prepared under the member's
 //! authorizer, and refused where it does not prepare as exactly one
 //! statement, where the authorizer denied an action or a read, where it is
-//! no `SELECT`, where the engine reports it writes or is an `EXPLAIN`, or
+//! no `SELECT`, where the engine reports it writes or is an `EXPLAIN`,
 //! where the parameters it names are not exactly the declared ones, each
-//! spelled `:name`. The engine is `rusqlite`'s bundled one at the release
+//! spelled `:name`, or where it reads a table an append names and selects
+//! no column whose origin is that table's `origin`. The store's own `turn`,
+//! `event`, `message` and `part` are not stood: section 2.1 lets a query read
+//! them, but the agent's member admits only the declared tables, `json_each`
+//! and `json_tree` until its `turn` table lands (WeaverAgent's B9), so a query
+//! reading them here is refused as the agent refuses it at open. They are
+//! admitted with that change (s111).
+//! The engine is `rusqlite`'s bundled one at the release
 //! the member carries, so a query proved here prepares there. A refusal
 //! here is the member's `query-refused: <name>` at open, found before any
 //! agent exists.
@@ -18,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
-use super::{ColumnType, Query, SchemaFile, Table};
+use super::{ColumnType, Query, SchemaFile, Table, TableKey};
 
 /// **One query's verdict**: its name, and why it is refused where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +35,8 @@ pub struct Verdict {
 }
 
 /// **The statement that stands one table**, as the member stands it:
-/// `STRICT`, the key the `PRIMARY KEY`, `text` as `TEXT`, `integer` as
+/// `STRICT`, the key the `PRIMARY KEY` (a two-column key the table's own
+/// clause, in its order), `text` as `TEXT`, `integer` as
 /// `INTEGER`, `boolean` as `INTEGER` held to 0 and 1, `json` as `TEXT` held
 /// to well-formed JSON, and a required column `NOT NULL`. Every name is an
 /// identifier (`[a-z][a-z0-9_]*`), so quoting it is exact.
@@ -43,7 +51,7 @@ pub fn table_sql(table: &Table) -> String {
                 ColumnType::Text | ColumnType::Json => "TEXT",
                 ColumnType::Integer | ColumnType::Boolean => "INTEGER",
             });
-            if c.name == table.key {
+            if table.key.one() == Some(c.name.as_str()) {
                 column.push_str(" PRIMARY KEY");
             }
             if c.required {
@@ -57,8 +65,12 @@ pub fn table_sql(table: &Table) -> String {
             column
         })
         .collect();
+    let primary = match &table.key {
+        TableKey::One(_) => String::new(),
+        TableKey::Two([a, b]) => format!(", PRIMARY KEY (\"{a}\", \"{b}\")"),
+    };
     format!(
-        "CREATE TABLE \"{}\" ({}) STRICT",
+        "CREATE TABLE \"{}\" ({}{primary}) STRICT",
         table.name,
         columns.join(", ")
     )
@@ -79,8 +91,11 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
     let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
     stand(&conn, file).map_err(|e| format!("the tables do not stand: {e}"))?;
     let declared: Vec<String> = file.tables.iter().map(|t| t.name.clone()).collect();
+    let appended: Vec<String> = file.appends.iter().map(|a| a.table.clone()).collect();
     let denied: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let read: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let seen = denied.clone();
+    let reads = read.clone();
     conn.authorizer(Some(move |ctx: AuthContext<'_>| {
         let allowed = match ctx.action {
             AuthAction::Select | AuthAction::Function { .. } | AuthAction::Recursive => true,
@@ -92,13 +107,19 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
             _ => false,
         };
         if allowed {
+            if let AuthAction::Read { table_name, .. } = ctx.action {
+                let mut read = reads.lock().unwrap_or_else(|e| e.into_inner());
+                if !read.iter().any(|t| t == table_name) {
+                    read.push(table_name.to_owned());
+                }
+            }
             Authorization::Allow
         } else {
             let mut first = seen.lock().unwrap_or_else(|e| e.into_inner());
             if first.is_none() {
                 *first = Some(match ctx.action {
                     AuthAction::Read { table_name, .. } => format!(
-                        "it reads {table_name}, which is no declared table, json_each or json_tree"
+                        "it reads {table_name}, which is no declared table, json_each, json_tree or the store's turn, event, message or part"
                     ),
                     other => format!("it asks the action {other:?}, which a query never takes"),
                 });
@@ -111,7 +132,8 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
         .iter()
         .map(|query| {
             *denied.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            let refused = one(&conn, query, &denied).err();
+            read.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            let refused = one(&conn, query, &denied, &read, &appended).err();
             Verdict {
                 name: query.name.clone(),
                 refused,
@@ -123,7 +145,13 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
 }
 
 /// One query proved, or why not.
-fn one(conn: &Connection, query: &Query, denied: &Mutex<Option<String>>) -> Result<(), String> {
+fn one(
+    conn: &Connection,
+    query: &Query,
+    denied: &Mutex<Option<String>>,
+    read: &Mutex<Vec<String>>,
+    appended: &[String],
+) -> Result<(), String> {
     let stmt = match conn.prepare(&query.sql) {
         Ok(stmt) => stmt,
         Err(rusqlite::Error::MultipleStatement) => {
@@ -175,6 +203,18 @@ fn one(conn: &Connection, query: &Query, denied: &Mutex<Option<String>>) -> Resu
         .find(|n| !query.parameters.iter().any(|p| p.name == **n))
     {
         return Err(format!("it references :{n}, which is not declared"));
+    }
+    let read = read.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let columns = stmt.columns_with_metadata();
+    for table in appended.iter().filter(|t| read.contains(t)) {
+        let selects_origin = columns
+            .iter()
+            .any(|c| c.table_name() == Some(table.as_str()) && c.origin_name() == Some("origin"));
+        if !selects_origin {
+            return Err(format!(
+                "it reads {table}, which an append names, and selects no column of its origin"
+            ));
+        }
     }
     Ok(())
 }
@@ -342,5 +382,122 @@ required = false
             "INSERT INTO entries (key, value) VALUES (NULL, '1')"
         ));
         assert!(insert("INSERT INTO entries (key, value) VALUES ('a', '1')"));
+    }
+
+    /// **A key of two columns stands as one primary key** of both, in the
+    /// key's order: two rows may share either column, never both.
+    #[test]
+    fn a_two_column_key_stands_as_one_primary_key() {
+        let shape = crate::schema_file::fixed::shape("risky_words").unwrap();
+        let mut table = shape.table();
+        table.name = "risky".to_owned();
+        assert!(table_sql(&table).ends_with(", PRIMARY KEY (\"word\", \"risky_verb\")) STRICT"));
+        let file = SchemaFile {
+            about: None,
+            tables: vec![table],
+            election: None,
+            queries: vec![],
+            appends: vec![],
+        };
+        let conn = Connection::open_in_memory().unwrap();
+        stand(&conn, &file).unwrap();
+        let insert = |sql: &str| conn.execute(sql, []).is_ok();
+        let row = |w: &str, v: &str| {
+            format!("INSERT INTO risky (word, risky_verb, source) VALUES ('{w}', '{v}', 's')")
+        };
+        assert!(insert(&row("a", "x")));
+        assert!(insert(&row("a", "y")));
+        assert!(insert(&row("b", "x")));
+        assert!(!insert(&row("a", "x")));
+    }
+
+    /// **The store's `turn`, `event`, `message` and `part` are not read
+    /// yet**: the agent's member refuses a query of them until its `turn`
+    /// table lands, so the proof refuses it too.
+    ///
+    /// Perturbation: stand the store's `turn` and admit its read, and the
+    /// query of `turn` proves.
+    #[test]
+    fn the_stores_tables_are_not_read_yet() {
+        for sql in [
+            "SELECT conversation, loop FROM turn WHERE run = :run",
+            "SELECT e.kind, m.role FROM event e JOIN message m ON m.event_id = e.id WHERE e.run = :run",
+            "SELECT text FROM part p JOIN event e ON p.event_id = e.id WHERE e.run = :run",
+        ] {
+            assert!(
+                verdict(sql, "{ name = \"run\", type = \"text\" }").is_some(),
+                "{sql}"
+            );
+        }
+    }
+
+    /// The tables `note` (taking the append `keep`) and `plain`, and the
+    /// query `q` of `sql`.
+    fn appended(sql: &str) -> Option<String> {
+        let file = format!(
+            "{}\n[[query]]\nname = \"q\"\nsql = '''{sql}'''\n",
+            r#"
+[[table]]
+name = "note"
+key = "id"
+[[table.column]]
+name = "id"
+type = "integer"
+required = true
+[[table.column]]
+name = "origin"
+type = "text"
+required = true
+[[table.column]]
+name = "body"
+type = "text"
+required = true
+
+[[table]]
+name = "plain"
+key = "k"
+[[table.column]]
+name = "k"
+type = "text"
+required = true
+
+[[append]]
+name = "keep"
+table = "note"
+binding = [{ column = "origin", input = "origin" }, { column = "body", input = "received" }]
+"#
+        );
+        prove(&parse(file.as_bytes()).unwrap())
+            .unwrap()
+            .remove(0)
+            .refused
+    }
+
+    /// **A query reading a table an append names selects its `origin`**,
+    /// by the result columns' origins as the member reads them; one that
+    /// reads the table and selects no such column is refused, in a
+    /// subquery too. A query that reads no appended table is not held to it.
+    ///
+    /// Perturbation: skip the origin check, and the query selecting `body`
+    /// alone proves.
+    #[test]
+    fn a_query_of_an_appended_table_selects_its_origin() {
+        assert_eq!(appended("SELECT body, origin FROM note"), None);
+        assert_eq!(
+            appended("SELECT n.body, n.origin AS o FROM note n, plain p WHERE p.k = n.body"),
+            None
+        );
+        assert_eq!(appended("SELECT k FROM plain"), None);
+        for sql in [
+            "SELECT body FROM note",
+            "SELECT count(*) FROM note",
+            "SELECT k FROM plain WHERE k IN (SELECT body FROM note)",
+        ] {
+            let refused = appended(sql).unwrap_or_else(|| panic!("{sql} proved"));
+            assert!(
+                refused.contains("selects no column of its origin"),
+                "{sql}: {refused}"
+            );
+        }
     }
 }

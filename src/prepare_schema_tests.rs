@@ -16,10 +16,10 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::host;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
-use crate::schema_file::{self, TEMPLATE_1, lines::line_of};
+use crate::schema_file::{self, TEMPLATE_1_V2, lines::line_of};
 use crate::store::AgentId;
 use crate::store::schema::{
-    NEW, SAVE, STAGE, TEMPLATE_1_SCHEMA, TEMPLATE_1_VERSION, VersionSource,
+    NEW, SAVE, STAGE, TEMPLATE_1_SCHEMA, TEMPLATE_1_V2_VERSION, VersionSource,
 };
 use crate::surfaces::prepare_schema::{
     CLONE_LATER, NONE_STAGED, NOT_GRANTED, OBSERVER_SAID, ROWS_LATER, SAVE_SAID, STRUCTURE_KEEPS,
@@ -121,15 +121,16 @@ async fn the_page_carries_the_library_the_panes_and_the_strip() {
         )),
         "{page}"
     );
-    // The library: template 1 at v1, its picker and Load this version.
+    // The library: template 1 at v2, its newest, its picker and Load this
+    // version.
     let library = &page[page.find("id=\"library\"").unwrap()..];
     assert!(
-        library.contains("<span>Template 1</span> <span class=\"pill\">v1</span>"),
+        library.contains("<span>Template 1</span> <span class=\"pill\">v2</span>"),
         "{page}"
     );
     assert!(
         library.contains(&format!(
-            "<option value=\"{TEMPLATE_1_VERSION}\" selected>v1</option>"
+            "<option value=\"{TEMPLATE_1_V2_VERSION}\" selected>v2</option>"
         )),
         "{page}"
     );
@@ -150,7 +151,7 @@ async fn the_page_carries_the_library_the_panes_and_the_strip() {
     );
     assert!(structure < file && file < rows, "{page}");
     assert!(
-        page.contains(&format!(">\n{TEMPLATE_1}</textarea>")),
+        page.contains(&format!(">\n{TEMPLATE_1_V2}</textarea>")),
         "{page}"
     );
     assert!(
@@ -171,13 +172,13 @@ async fn the_page_carries_the_library_the_panes_and_the_strip() {
     );
     // The strip.
     let strip = &page[page.find("id=\"status-strip\"").expect("the strip")..];
-    assert!(strip.contains("Tables: 1 of 32"), "{strip}");
+    assert!(strip.contains("Tables: 2 of 32"), "{strip}");
     #[cfg(feature = "schema")]
     assert!(strip.contains("Queries proved: 1 of 1"), "{strip}");
     assert!(
         strip.contains(&format!(
             "File: {} bytes of 65536 (64 KiB)",
-            TEMPLATE_1.len()
+            TEMPLATE_1_V2.len()
         )),
         "{strip}"
     );
@@ -196,43 +197,43 @@ async fn a_file_save_lands_and_a_refused_one_names_its_line() {
     };
     let app = &o.rig.app;
     let save_at = format!("{}/file", page_of(&o.karl));
-    let changed = format!("# Kept, as written.\n{TEMPLATE_1}");
+    let changed = format!("# Kept, as written.\n{TEMPLATE_1_V2}");
     // The browser's CR LF read as the line feeds the field showed.
     let posted = changed.replace('\n', "\r\n");
     let (status, headers, body) = plain(
         app,
         "POST",
         &save_at,
-        Some(file_form(TEMPLATE_1_VERSION, 1, &posted)),
+        Some(file_form(TEMPLATE_1_V2_VERSION, 2, &posted)),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let v2 = led_to(&headers);
-    let saved = o.rig.store().schema_version(&v2).await.unwrap().unwrap();
-    assert_eq!(saved.version, 2);
+    let v3 = led_to(&headers);
+    let saved = o.rig.store().schema_version(&v3).await.unwrap().unwrap();
+    assert_eq!(saved.version, 3);
     assert_eq!(saved.schema_id, TEMPLATE_1_SCHEMA);
     assert_eq!(saved.text, changed);
-    assert_eq!(saved.based_on.as_deref(), Some(TEMPLATE_1_VERSION));
+    assert_eq!(saved.based_on.as_deref(), Some(TEMPLATE_1_V2_VERSION));
     assert_eq!(saved.source, VersionSource::File);
     assert_eq!(
         records(&o).await,
         vec![record(SAVE, None, None), record(SAVE, Some("ok"), None)]
     );
 
-    // Load this version: v2 its bytes, v1 its own, nothing written.
+    // Load this version: v3 its bytes, v2 its own, nothing written.
     let at = |v: &str| format!("{}?version={v}", page_of(&o.karl));
-    let (status, _, page) = plain(app, "GET", &at(&v2), None, &o.bea_session).await;
+    let (status, _, page) = plain(app, "GET", &at(&v3), None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(&format!(">\n{changed}</textarea>")), "{page}");
     assert!(
-        page.contains("<span>Template 1</span> <span class=\"pill\">v2</span>"),
+        page.contains("<span>Template 1</span> <span class=\"pill\">v3</span>"),
         "{page}"
     );
-    assert!(page.contains("based on v1"), "{page}");
-    let (_, _, page) = plain(app, "GET", &at(TEMPLATE_1_VERSION), None, &o.bea_session).await;
+    assert!(page.contains("based on v2"), "{page}");
+    let (_, _, page) = plain(app, "GET", &at(TEMPLATE_1_V2_VERSION), None, &o.bea_session).await;
     assert!(
-        page.contains(&format!(">\n{TEMPLATE_1}</textarea>")),
+        page.contains(&format!(">\n{TEMPLATE_1_V2}</textarea>")),
         "{page}"
     );
     assert_eq!(records(&o).await.len(), 2, "loading writes nothing");
@@ -247,7 +248,7 @@ async fn a_file_save_lands_and_a_refused_one_names_its_line() {
         app,
         "POST",
         &save_at,
-        Some(file_form(&v2, 2, &bad)),
+        Some(file_form(&v3, 3, &bad)),
         &o.bea_session,
     )
     .await;
@@ -274,7 +275,7 @@ async fn a_file_save_lands_and_a_refused_one_names_its_line() {
         "a refused file writes no record"
     );
     let versions = o.rig.store().schema_versions(TEMPLATE_1_SCHEMA).await;
-    assert_eq!(versions.unwrap().len(), 2);
+    assert_eq!(versions.unwrap().len(), 3);
 
     // A text that is not TOML names its error's line.
     let broken = changed.replacen("name = \"entries\"", "name = \"entries", 1);
@@ -282,7 +283,7 @@ async fn a_file_save_lands_and_a_refused_one_names_its_line() {
         app,
         "POST",
         &save_at,
-        Some(file_form(&v2, 2, &broken)),
+        Some(file_form(&v3, 3, &broken)),
         &o.bea_session,
     )
     .await;
@@ -309,7 +310,7 @@ async fn a_structure_save_of_an_added_column_lands() {
     let app = &o.rig.app;
     let at = format!("{}/structure", page_of(&o.karl));
     let base = format!(
-        "version={TEMPLATE_1_VERSION}&read=1&table=0&name=entries&about={}&key=0\
+        "version={TEMPLATE_1_V2_VERSION}&read=2&table=0&name=entries&about={}&key=0\
          &c0_name=key&c0_type=text&c0_required=on&c0_about={}\
          &c1_name=value&c1_type=json&c1_required=on&c1_about={}",
         encoded("One value under each key."),
@@ -321,13 +322,13 @@ async fn a_structure_save_of_an_added_column_lands() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let location = headers[header::LOCATION].to_str().unwrap();
     assert!(location.ends_with("&table=0"), "{location}");
-    let v2 = led_to(&headers);
-    let saved = o.rig.store().schema_version(&v2).await.unwrap().unwrap();
-    assert_eq!(saved.version, 2);
+    let v3 = led_to(&headers);
+    let saved = o.rig.store().schema_version(&v3).await.unwrap().unwrap();
+    assert_eq!(saved.version, 3);
     assert_eq!(saved.source, VersionSource::Form);
-    assert_eq!(saved.based_on.as_deref(), Some(TEMPLATE_1_VERSION));
+    assert_eq!(saved.based_on.as_deref(), Some(TEMPLATE_1_V2_VERSION));
     let file = schema_file::parse(saved.text.as_bytes()).unwrap();
-    let template = schema_file::parse(TEMPLATE_1.as_bytes()).unwrap();
+    let template = schema_file::parse(TEMPLATE_1_V2.as_bytes()).unwrap();
     let table = &file.tables[0];
     assert_eq!(table.columns.len(), 3);
     assert_eq!(table.columns[2].name, "noted");
@@ -343,7 +344,7 @@ async fn a_structure_save_of_an_added_column_lands() {
 
     // Refused: a column named twice, the form kept as typed, no record.
     let form = format!(
-        "version={v2}&read=2&table=0&name=entries&key=0&c0_name=key&c0_type=text\
+        "version={v3}&read=3&table=0&name=entries&key=0&c0_name=key&c0_type=text\
          &c0_required=on&c1_name=key&c1_type=json"
     );
     let (status, _, page) = plain(app, "POST", &at, Some(form), &o.bea_session).await;
@@ -361,11 +362,243 @@ async fn a_structure_save_of_an_added_column_lands() {
     assert_eq!(records(&o).await.len(), 2);
 }
 
+/// **A key of two columns is marked on the Structure form**: the key and
+/// a second key column, saved as the list of the two in that order and
+/// drawn back with both marks; both marks on one column are refused by the
+/// parse's words, the form kept.
+///
+/// Perturbation: read the form's key alone, and the saved table is keyed
+/// by one column.
+#[tokio::test]
+async fn a_structure_save_of_a_two_column_key_lands() {
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let at = format!("{}/structure", page_of(&o.karl));
+    let form = |key2: &str| {
+        format!(
+            "version={TEMPLATE_1_V2_VERSION}&read=2&table=new&name=pairs&about=&key=1&key2={key2}\
+             &c0_name=verb&c0_type=text&c0_required=on&c0_about=\
+             &c1_name=kind&c1_type=text&c1_required=on&c1_about=\
+             &c2_name=note&c2_type=text&c2_about="
+        )
+    };
+    let (status, headers, body) = plain(app, "POST", &at, Some(form("0")), &o.bea_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let saved = o.rig.store().schema_version(&led_to(&headers)).await;
+    let saved = saved.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    let pairs = file.table("pairs").unwrap();
+    assert_eq!(
+        pairs.key,
+        schema_file::TableKey::Two(["kind".to_owned(), "verb".to_owned()])
+    );
+    assert!(
+        saved.text.contains("key = [\"kind\", \"verb\"]"),
+        "{}",
+        saved.text
+    );
+    let location = headers[header::LOCATION].to_str().unwrap().to_owned();
+    let (_, _, page) = plain(app, "GET", &location, None, &o.bea_session).await;
+    assert!(
+        page.contains("name=\"key\" value=\"1\" checked")
+            && page.contains("name=\"key2\" value=\"0\" checked")
+            && !page.contains("name=\"key2\" value=\"\" checked"),
+        "{page}"
+    );
+
+    let (status, _, page) = plain(
+        app,
+        "POST",
+        &at,
+        Some(form("1").replace("read=2", "read=3")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(
+        page.contains("BadValue at table.2.key: names a column once."),
+        "{page}"
+    );
+    assert!(
+        page.contains("name=\"key2\" value=\"1\" checked"),
+        "kept: {page}"
+    );
+}
+
+/// **A version saved before today's rules loads, and a save from it meets
+/// them**: a stored version declaring a table named `turn`, which the
+/// grammar took until the store reserved the name, shows its tables and its
+/// bytes; a Structure save from it is refused with today's sentence and no
+/// record, since what the new rule refuses is left out of any new write.
+///
+/// Perturbation: read a stored version by today's rules, and the page
+/// shows no structure for it.
+#[tokio::test]
+async fn a_version_saved_before_todays_rules_loads() {
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let old = TEMPLATE_1_V2.replace("name = \"routes\"", "name = \"turn\"");
+    assert!(schema_file::parse(old.as_bytes()).is_err());
+    let kept = "sv-00000000000000aa";
+    sqlx::query(
+        "INSERT INTO schema_version (version_id, schema_id, version, text, sha256, bytes, source) \
+         SELECT $1, $2, 3, t, encode(sha256(convert_to(t, 'UTF8')), 'hex'), octet_length(t), \
+         'template' FROM (SELECT $3::text AS t) x",
+    )
+    .bind(kept)
+    .bind(TEMPLATE_1_SCHEMA)
+    .bind(&old)
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let at = format!("{}?version={kept}&table=1", page_of(&o.karl));
+    let (status, _, page) = plain(app, "GET", &at, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains("name=\"name\" class=\"mono\" value=\"turn\""),
+        "{page}"
+    );
+    let form = format!(
+        "version={kept}&read=3&table=1&name=turn&about=&key=0\
+         &c0_name=position&c0_type=integer&c0_required=on&c0_about="
+    );
+    let (status, _, page) = plain(
+        app,
+        "POST",
+        &format!("{}/structure", page_of(&o.karl)),
+        Some(form),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(
+        page.contains("Refused: BadValue at table.1.name: is a name"),
+        "{page}"
+    );
+    assert!(records(&o).await.is_empty(), "no record");
+}
+
+/// **Add routes and Add the vocabulary tables save the next version** with
+/// the fixed tables appended in their one shape: offered where the version
+/// lacks them, each a SAVE record, routes with its columns said; offered no
+/// more once added, a second press refused 422 with no record, and an
+/// observer refused 403.
+///
+/// Perturbation: add `routes` whatever the file declares, and the page of
+/// version 2, which declares it, offers Add routes.
+#[tokio::test]
+async fn the_fixed_tables_are_added_in_their_shape() {
+    let Some((o, cay, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let first = crate::store::schema::TEMPLATE_1_VERSION;
+    let at = |v: &str| format!("{}?version={v}", page_of(&o.karl));
+    let (_, _, page) = plain(app, "GET", &at(first), None, &o.bea_session).await;
+    assert!(page.contains("Add routes</button>"), "{page}");
+    assert!(
+        page.contains("Add the vocabulary tables</button>"),
+        "{page}"
+    );
+    let (_, _, page) = plain(app, "GET", &at(TEMPLATE_1_V2_VERSION), None, &o.bea_session).await;
+    assert!(!page.contains("Add routes</button>"), "{page}");
+    assert!(
+        page.contains("Add the vocabulary tables</button>"),
+        "{page}"
+    );
+
+    let fixed_at = format!("{}/fixed", page_of(&o.karl));
+    let add = |version: &str, read: i64, which: &str| {
+        format!("version={version}&read={read}&which={which}")
+    };
+    let (status, headers, body) = plain(
+        app,
+        "POST",
+        &fixed_at,
+        Some(add(first, 2, "routes")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        headers[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .ends_with("&table=1")
+    );
+    let v3 = led_to(&headers);
+    let saved = o.rig.store().schema_version(&v3).await.unwrap().unwrap();
+    assert_eq!((saved.version, saved.source), (3, VersionSource::Form));
+    assert_eq!(saved.based_on.as_deref(), Some(first));
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    let template = schema_file::parse(TEMPLATE_1_V2.as_bytes()).unwrap();
+    assert_eq!(file.tables, template.tables);
+    assert_eq!(
+        records(&o).await,
+        vec![record(SAVE, None, None), record(SAVE, Some("ok"), None)]
+    );
+
+    let (status, _, page) = plain(
+        app,
+        "POST",
+        &fixed_at,
+        Some(add(&v3, 3, "routes")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(
+        page.contains("This version declares routes already."),
+        "{page}"
+    );
+    assert_eq!(records(&o).await.len(), 2, "no record");
+
+    let (status, headers, body) = plain(
+        app,
+        "POST",
+        &fixed_at,
+        Some(add(&v3, 3, "vocabulary")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let v4 = led_to(&headers);
+    let saved = o.rig.store().schema_version(&v4).await.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    assert_eq!(file.tables.len(), 10);
+    for shape in schema_file::fixed::NINE {
+        assert!(file.table(shape.name).is_some(), "{}", shape.name);
+    }
+    let (_, _, page) = plain(app, "GET", &at(&v4), None, &o.bea_session).await;
+    assert!(!page.contains("Add routes</button>"), "{page}");
+    assert!(
+        !page.contains("Add the vocabulary tables</button>"),
+        "{page}"
+    );
+
+    let (status, _, body) =
+        plain(app, "POST", &fixed_at, Some(add(first, 4, "routes")), &cay).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _, _) = plain(
+        app,
+        "POST",
+        &fixed_at,
+        Some(add(first, 4, "everything")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 /// **A save over a moved newest answers 409** with the newest now, its
 /// first record answered as failed, nothing saved.
 ///
 /// Perturbation (measured 2026-12-14): send the store the newest number rather than the one the
-/// form read, and the second save lands as v3.
+/// form read, and the second save lands as v4.
 #[tokio::test]
 async fn a_save_over_a_moved_newest_answers_409() {
     let Some((o, _, _)) = prepared().await else {
@@ -373,27 +606,27 @@ async fn a_save_over_a_moved_newest_answers_409() {
     };
     let app = &o.rig.app;
     let save_at = format!("{}/file", page_of(&o.karl));
-    let first = format!("{TEMPLATE_1}# one\n");
+    let first = format!("{TEMPLATE_1_V2}# one\n");
     let (status, _, body) = plain(
         app,
         "POST",
         &save_at,
-        Some(file_form(TEMPLATE_1_VERSION, 1, &first)),
+        Some(file_form(TEMPLATE_1_V2_VERSION, 2, &first)),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let second = format!("{TEMPLATE_1}# two\n");
+    let second = format!("{TEMPLATE_1_V2}# two\n");
     let (status, _, page) = plain(
         app,
         "POST",
         &save_at,
-        Some(file_form(TEMPLATE_1_VERSION, 1, &second)),
+        Some(file_form(TEMPLATE_1_V2_VERSION, 2, &second)),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("v2 is the newest now"), "{page}");
+    assert!(page.contains("v3 is the newest now"), "{page}");
     assert!(
         page.contains(&format!(">\n{second}</textarea>")),
         "kept: {page}"
@@ -401,13 +634,13 @@ async fn a_save_over_a_moved_newest_answers_409() {
     // The redrawn forms carry the newest the refused save read, not the
     // newest now: a second press meets the same check, and only a fresh read
     // of the page moves it forward.
-    assert!(page.contains("name=\"read\" value=\"1\""), "{page}");
-    assert!(!page.contains("name=\"read\" value=\"2\""), "{page}");
+    assert!(page.contains("name=\"read\" value=\"2\""), "{page}");
+    assert!(!page.contains("name=\"read\" value=\"3\""), "{page}");
     let (status, _, page) = plain(
         app,
         "POST",
         &save_at,
-        Some(file_form(TEMPLATE_1_VERSION, 1, &second)),
+        Some(file_form(TEMPLATE_1_V2_VERSION, 2, &second)),
         &o.bea_session,
     )
     .await;
@@ -422,7 +655,7 @@ async fn a_save_over_a_moved_newest_answers_409() {
         ]
     );
     let versions = o.rig.store().schema_versions(TEMPLATE_1_SCHEMA).await;
-    assert_eq!(versions.unwrap().len(), 2);
+    assert_eq!(versions.unwrap().len(), 3);
 }
 
 /// **Stage, and stage again over the version read** (Spec 6.4): staged,
@@ -430,7 +663,7 @@ async fn a_save_over_a_moved_newest_answers_409() {
 /// refused 409, as is the version staged already.
 ///
 /// Perturbation (measured 2026-12-14): send the store no `read` whatever the form names, and the
-/// re-staging over v1 is refused as stale.
+/// re-staging over v2 is refused as stale.
 #[tokio::test]
 async fn stage_and_stage_again() {
     let Some((o, _, _)) = prepared().await else {
@@ -444,17 +677,19 @@ async fn stage_and_stage_again() {
         app,
         "POST",
         &stage_at,
-        Some(stage(TEMPLATE_1_VERSION, "")),
+        Some(stage(TEMPLATE_1_V2_VERSION, "")),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(led_to(&headers), TEMPLATE_1_VERSION);
+    assert_eq!(led_to(&headers), TEMPLATE_1_V2_VERSION);
     let staged = o.rig.store().staged_schema(&karl).await.unwrap().unwrap();
-    assert_eq!(staged.version.version_id, TEMPLATE_1_VERSION);
+    assert_eq!(staged.version.version_id, TEMPLATE_1_V2_VERSION);
     let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
     assert!(
-        page.contains("<span class=\"pill\" id=\"staged-pill\">Staged: Template 1 v1</span>"),
+        page.contains(
+            "<span class=\"pill\" id=\"staged-pill\">Staged: Template 1 v2, based on v1</span>"
+        ),
         "{page}"
     );
     #[cfg(feature = "schema")]
@@ -464,43 +699,43 @@ async fn stage_and_stage_again() {
     );
     assert!(page.contains("This version is the one staged."), "{page}");
 
-    // A second version, saved and staged over v1.
+    // A third version, saved and staged over v2.
     let save_at = format!("{}/file", page_of(&o.karl));
-    let two = format!("{TEMPLATE_1}# two\n");
+    let two = format!("{TEMPLATE_1_V2}# two\n");
     let (status, headers, _) = plain(
         app,
         "POST",
         &save_at,
-        Some(file_form(TEMPLATE_1_VERSION, 1, &two)),
+        Some(file_form(TEMPLATE_1_V2_VERSION, 2, &two)),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    let v2 = led_to(&headers);
+    let v3 = led_to(&headers);
     // Over none staged, as a page read before the first staging: stale.
     let (status, _, page) =
-        plain(app, "POST", &stage_at, Some(stage(&v2, "")), &o.bea_session).await;
+        plain(app, "POST", &stage_at, Some(stage(&v3, "")), &o.bea_session).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("Template 1 v1 is staged now"), "{page}");
+    assert!(page.contains("Template 1 v2 is staged now"), "{page}");
     // The redrawn Stage form keeps the staging it read, none.
     assert!(
-        !page.contains(&format!("name=\"read\" value=\"{TEMPLATE_1_VERSION}\"")),
+        !page.contains(&format!("name=\"read\" value=\"{TEMPLATE_1_V2_VERSION}\"")),
         "{page}"
     );
     let (status, _, body) = plain(
         app,
         "POST",
         &stage_at,
-        Some(stage(&v2, TEMPLATE_1_VERSION)),
+        Some(stage(&v3, TEMPLATE_1_V2_VERSION)),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let staged = o.rig.store().staged_schema(&karl).await.unwrap().unwrap();
-    assert_eq!(staged.version.version_id, v2);
+    assert_eq!(staged.version.version_id, v3);
     let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
     assert!(
-        page.contains("Staged: Template 1 v2, based on v1"),
+        page.contains("Staged: Template 1 v3, based on v2"),
         "{page}"
     );
     // The one staged already.
@@ -508,7 +743,7 @@ async fn stage_and_stage_again() {
         app,
         "POST",
         &stage_at,
-        Some(stage(&v2, &v2)),
+        Some(stage(&v3, &v3)),
         &o.bea_session,
     )
     .await;
@@ -557,7 +792,7 @@ async fn the_import_form_stands_on_the_staged_version_alone() {
         app,
         "POST",
         &format!("{}/stage", page_of(&o.karl)),
-        Some(format!("version={TEMPLATE_1_VERSION}&read=")),
+        Some(format!("version={TEMPLATE_1_V2_VERSION}&read=")),
         &o.bea_session,
     )
     .await;
@@ -565,7 +800,9 @@ async fn the_import_form_stands_on_the_staged_version_alone() {
     let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
     assert!(page.contains(&import_at), "{page}");
     assert!(
-        page.contains(&format!("name=\"staged\" value=\"{TEMPLATE_1_VERSION}\"")),
+        page.contains(&format!(
+            "name=\"staged\" value=\"{TEMPLATE_1_V2_VERSION}\""
+        )),
         "{page}"
     );
     assert!(
@@ -580,9 +817,9 @@ async fn the_import_form_stands_on_the_staged_version_alone() {
         "POST",
         &format!("{}/file", page_of(&o.karl)),
         Some(file_form(
-            TEMPLATE_1_VERSION,
-            1,
-            &format!("{TEMPLATE_1}# two\n"),
+            TEMPLATE_1_V2_VERSION,
+            2,
+            &format!("{TEMPLATE_1_V2}# two\n"),
         )),
         &o.bea_session,
     )
@@ -613,7 +850,7 @@ async fn a_new_template_starts_from_the_version_loaded() {
         app,
         "POST",
         &new_at,
-        Some(format!("name=Nodes&from={TEMPLATE_1_VERSION}")),
+        Some(format!("name=Nodes&from={TEMPLATE_1_V2_VERSION}")),
         &o.bea_session,
     )
     .await;
@@ -621,8 +858,8 @@ async fn a_new_template_starts_from_the_version_loaded() {
     let made = o.rig.store().schema_version(&led_to(&headers)).await;
     let made = made.unwrap().unwrap();
     assert_eq!(made.version, 1);
-    assert_eq!(made.text, TEMPLATE_1);
-    assert_eq!(made.based_on.as_deref(), Some(TEMPLATE_1_VERSION));
+    assert_eq!(made.text, TEMPLATE_1_V2);
+    assert_eq!(made.based_on.as_deref(), Some(TEMPLATE_1_V2_VERSION));
     let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
     assert!(
         page.contains("<span>Nodes</span> <span class=\"pill\">v1</span>"),
@@ -632,7 +869,7 @@ async fn a_new_template_starts_from_the_version_loaded() {
         app,
         "POST",
         &new_at,
-        Some(format!("name=nodes&from={TEMPLATE_1_VERSION}")),
+        Some(format!("name=nodes&from={TEMPLATE_1_V2_VERSION}")),
         &o.bea_session,
     )
     .await;
@@ -649,18 +886,18 @@ async fn a_new_template_starts_from_the_version_loaded() {
     );
     // From a revision that is not the default (CodeRabbit on #443): its
     // bytes and its identity, never Template 1's.
-    let text = format!("{TEMPLATE_1}# a revision\n");
+    let text = format!("{TEMPLATE_1_V2}# a revision\n");
     let (status, headers, body) = plain(
         app,
         "POST",
         &format!("{}/file", page_of(&o.karl)),
-        Some(file_form(TEMPLATE_1_VERSION, 1, &text)),
+        Some(file_form(TEMPLATE_1_V2_VERSION, 2, &text)),
         &o.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let revision = led_to(&headers);
-    assert_ne!(revision, TEMPLATE_1_VERSION);
+    assert_ne!(revision, TEMPLATE_1_V2_VERSION);
     let (status, headers, body) = plain(
         app,
         "POST",
@@ -696,7 +933,7 @@ async fn no_grant_is_unknown_and_an_observer_cannot_write() {
     let (status, _, _) = plain(app, "GET", &unknown, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let save_at = format!("{page}/file");
-    let text = format!("{TEMPLATE_1}# mine\n");
+    let text = format!("{TEMPLATE_1_V2}# mine\n");
     let (status, _, _) = plain(
         app,
         "POST",
@@ -717,14 +954,14 @@ async fn no_grant_is_unknown_and_an_observer_cannot_write() {
     assert!(!cay_page.contains("Save as the next version"), "{cay_page}");
     assert!(!cay_page.contains("/prepare/schema/stage"), "{cay_page}");
     for (at, form) in [
-        (save_at.clone(), file_form(TEMPLATE_1_VERSION, 1, &text)),
+        (save_at.clone(), file_form(TEMPLATE_1_V2_VERSION, 2, &text)),
         (
             format!("{page}/stage"),
-            format!("version={TEMPLATE_1_VERSION}&read="),
+            format!("version={TEMPLATE_1_V2_VERSION}&read="),
         ),
         (
             format!("{page}/new"),
-            format!("name=Mine&from={TEMPLATE_1_VERSION}"),
+            format!("name=Mine&from={TEMPLATE_1_V2_VERSION}"),
         ),
     ] {
         let (status, _, body) = plain(app, "POST", &at, Some(form), &cay).await;
@@ -741,7 +978,7 @@ async fn no_grant_is_unknown_and_an_observer_cannot_write() {
         ]
     );
     let versions = o.rig.store().schema_versions(TEMPLATE_1_SCHEMA).await;
-    assert_eq!(versions.unwrap().len(), 1);
+    assert_eq!(versions.unwrap().len(), 2);
     let karl: AgentId = o.karl.parse().unwrap();
     assert!(o.rig.store().staged_schema(&karl).await.unwrap().is_none());
 }

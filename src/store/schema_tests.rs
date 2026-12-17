@@ -229,7 +229,7 @@ async fn template_1_is_made_byte_for_byte() {
     assert!(
         library
             .iter()
-            .any(|t| t.schema_id == TEMPLATE_1_SCHEMA && t.name == "Template 1" && t.newest == 1)
+            .any(|t| t.schema_id == TEMPLATE_1_SCHEMA && t.name == "Template 1" && t.newest == 2)
     );
 }
 
@@ -754,4 +754,34 @@ async fn a_version_is_staged_only_where_every_row_fits() {
         StageWrote::Done(_)
     ));
     assert_eq!(s.state_rows(&karl, "node").await.unwrap().len(), 2);
+}
+
+/// **Template 1's second version is made by the migration**, its text the
+/// parser's `TEMPLATE_1_V2` byte for byte, based on the first, and the
+/// template's newest.
+#[tokio::test]
+async fn template_1_v2_is_made_byte_for_byte() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let v = s
+        .schema_version(schema::TEMPLATE_1_V2_VERSION)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.text, crate::schema_file::TEMPLATE_1_V2);
+    assert_eq!(
+        v.sha256,
+        crate::link::admin_service::sha256_hex(crate::schema_file::TEMPLATE_1_V2.as_bytes())
+    );
+    assert_eq!((v.schema_id.as_str(), v.version), (TEMPLATE_1_SCHEMA, 2));
+    assert_eq!(v.based_on.as_deref(), Some(TEMPLATE_1_VERSION));
+    assert_eq!(v.source, VersionSource::Template);
+    let library = s.schema_templates().await.unwrap();
+    assert!(
+        library
+            .iter()
+            .any(|t| t.schema_id == TEMPLATE_1_SCHEMA && t.newest == 2)
+    );
 }

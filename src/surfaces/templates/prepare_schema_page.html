@@ -75,6 +75,25 @@
     {%- endfor %}
     <li{% if l.new_selected %} class="here"{% endif %}><a href="{{ l.new_table_href }}">New table</a></li>
   </ul>
+  {%- if may_write && (l.adds_routes || l.adds_vocabulary) %}
+  <p class="note read">{{ fixed_said }}</p>
+  {%- if l.adds_routes %}
+  <form method="post" action="/agents/{{ agent_id }}/prepare/schema/fixed">
+    <input type="hidden" name="version" value="{{ l.version_id }}">
+    <input type="hidden" name="read" value="{{ l.read }}">
+    <input type="hidden" name="which" value="routes">
+    <button type="submit" class="verb">Add routes</button>
+  </form>
+  {%- endif %}
+  {%- if l.adds_vocabulary %}
+  <form method="post" action="/agents/{{ agent_id }}/prepare/schema/fixed">
+    <input type="hidden" name="version" value="{{ l.version_id }}">
+    <input type="hidden" name="read" value="{{ l.read }}">
+    <input type="hidden" name="which" value="vocabulary">
+    <button type="submit" class="verb">Add the vocabulary tables</button>
+  </form>
+  {%- endif %}
+  {%- endif %}
   <h3>Named queries</h3>
   {%- if l.queries.is_empty() %}
   <p class="note read">No named query.</p>
@@ -83,7 +102,18 @@
     {%- for q in l.queries %}
     <li><span class="mono">{{ q.name }}</span>{% if !q.parameters.is_empty() %} <span class="note read mono">{{ q.parameters }}</span>{% endif %}
       {%- if let Some(why) = q.refused %} <span class="status fail">refused</span><span class="note read">{{ why }}</span>{% else %} <span class="status ok">proved</span>{% endif %}
+      {%- if q.translates %} <span class="note read">its answer put into STE before a lookup reads it</span>{% endif %}
       {%- if !q.about.is_empty() %}<br><span class="note read">{{ q.about }}</span>{% endif %}</li>
+    {%- endfor %}
+  </ul>
+  <h3>Named appends</h3>
+  {%- if l.appends.is_empty() %}
+  <p class="note read">No named append.</p>
+  {%- endif %}
+  <ul class="schema-list" id="appends">
+    {%- for a in l.appends %}
+    <li><span class="mono">{{ a.name }}</span> <span class="note read">to <span class="mono">{{ a.table }}</span>: {{ a.binding }}</span>
+      {%- if !a.about.is_empty() %}<br><span class="note read">{{ a.about }}</span>{% endif %}</li>
     {%- endfor %}
   </ul>
   <h3>Election: what the tee keeps</h3>
@@ -112,7 +142,7 @@
     <label class="field">The table's name <input type="text" name="name" class="mono" value="{{ l.structure.name }}" maxlength="63" spellcheck="false" autocomplete="off"></label>
     <label class="field">What it holds <input type="text" name="about" value="{{ l.structure.about }}"></label>
     <table class="schema-columns">
-      <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Key</th><th scope="col">About</th><th scope="col">Remove</th></tr></thead>
+      <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Key</th><th scope="col">Second key</th><th scope="col">About</th><th scope="col">Remove</th></tr></thead>
       <tbody>
       {%- for c in l.structure.rows %}
       <tr>
@@ -120,6 +150,7 @@
         <td><select name="c{{ c.n }}_type" aria-label="Column {{ c.n }}'s type">{% for t in types %}<option value="{{ t }}"{% if *t == c.column_type %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></td>
         <td><input type="checkbox" name="c{{ c.n }}_required"{% if c.required %} checked{% endif %} aria-label="Column {{ c.n }} required"></td>
         <td><input type="radio" name="key" value="{{ c.n }}"{% if c.key %} checked{% endif %} aria-label="Column {{ c.n }} is the key"></td>
+        <td><input type="radio" name="key2" value="{{ c.n }}"{% if c.key2 %} checked{% endif %} aria-label="Column {{ c.n }} is the key's second column"></td>
         <td><input type="text" name="c{{ c.n }}_about" value="{{ c.about }}" aria-label="Column {{ c.n }}'s about"></td>
         <td><input type="checkbox" name="c{{ c.n }}_remove" aria-label="Remove column {{ c.n }}"></td>
       </tr>
@@ -130,12 +161,14 @@
         <td><select name="c{{ n }}_type" aria-label="Add column: its type">{% for t in types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></td>
         <td><input type="checkbox" name="c{{ n }}_required" aria-label="Add column: required"></td>
         <td><input type="radio" name="key" value="{{ n }}" aria-label="Add column: the key"></td>
+        <td><input type="radio" name="key2" value="{{ n }}" aria-label="Add column: the key's second column"></td>
         <td><input type="text" name="c{{ n }}_about" value="" aria-label="Add column: its about"><input type="hidden" name="add" value="{{ n }}"></td>
         <td></td>
       </tr>
       {%- endif %}
       </tbody>
     </table>
+    <label class="field"><input type="radio" name="key2" value=""{% if l.structure.one_key %} checked{% endif %}> The key is one column. A key of two columns names a second, in that order.</label>
     {%- if may_write %}
     <button type="submit" class="verb">Save as the next version</button>
     {%- endif %}

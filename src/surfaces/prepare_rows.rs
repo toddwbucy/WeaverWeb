@@ -495,11 +495,18 @@ fn author_words(author: Author) -> String {
     }
 }
 
-/// **The table's columns in the pane's order**: the key column first, then
-/// the others as the table declares them.
+/// **The table's columns in the pane's order**: the key's columns first,
+/// in the key's order, then the others as the table declares them.
 fn ordered(table: &Table) -> Vec<&schema_file::Column> {
     let mut columns: Vec<_> = table.columns.iter().collect();
-    columns.sort_by_key(|c| c.name != table.key);
+    columns.sort_by_key(|c| {
+        table
+            .key
+            .columns()
+            .iter()
+            .position(|k| *k == c.name)
+            .unwrap_or(usize::MAX)
+    });
     columns
 }
 
@@ -602,7 +609,7 @@ impl RowsView {
                         FieldView {
                             name: c.name.clone(),
                             column_type: c.column_type.as_str(),
-                            key: c.name == table.key,
+                            key: table.key.holds(&c.name),
                             required: c.required,
                             wide: c.column_type == ColumnType::Json || value.contains(['\n', '\r']),
                             value,
@@ -677,7 +684,7 @@ impl RowsView {
                 .map(|c| ColumnHead {
                     name: c.name.clone(),
                     column_type: c.column_type.as_str(),
-                    key: c.name == table.key,
+                    key: table.key.holds(&c.name),
                     required: c.required,
                 })
                 .collect(),
@@ -785,7 +792,7 @@ async fn resolved(
         Ok(None) => return Err((StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response()),
         Err(e) => return Err(fault(e)),
     };
-    let file = match schema_file::parse(version.text.as_bytes()) {
+    let file = match schema_file::parse_saved(version.text.as_bytes()) {
         Ok(file) => file,
         Err(r) => {
             return Err(fault(anyhow::anyhow!(

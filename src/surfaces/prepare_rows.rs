@@ -658,9 +658,13 @@ impl RowsView {
             Vec::new()
         };
         // The role read only where the table approves (Spec 6.4): the form
-        // is drawn for an operator holder alone, as the write admits.
+        // is drawn for an operator holder alone, as the write admits. A
+        // refused save's redraw draws the fields as typed, which are not the
+        // head's values, so no Approve is offered beside them: an approval
+        // is given to the values shown, once the row is read again.
         let may_approve = approves
             && may_write
+            && kept.is_none_or(|k| k.fields.is_none())
             && store
                 .roles_on(person, id)
                 .await?
@@ -1419,7 +1423,8 @@ pub async fn remove(
 /// values with `approved_by` the person's `pe-` identity and `approved_at`
 /// now, judged by the table, saved as the next version with the source
 /// `approve` (`Store::approve_state_row`, which reads the role again). The
-/// form is a removal's, `staged` and `read`.
+/// form is a removal's, `staged` and `read`, and `back=loop` where the agent
+/// page posted it, answered there as a save is.
 pub async fn approve(
     store: Store,
     seams: &Seams,
@@ -1436,7 +1441,7 @@ pub async fn approve(
         )
             .into_response();
     }
-    let (staged, read, _) = match parse_remove_form(&body) {
+    let (staged, read, to_loop) = match parse_remove_form(&body) {
         Ok(form) => form,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
@@ -1494,10 +1499,20 @@ pub async fn approve(
         outcome,
         clear_refused: false,
     };
-    let redraw = |status: StatusCode, kept: RowKept| {
-        rows_answered(
-            &store, seams, &headers, &agent, status, &staged, place, kept,
-        )
+    let (store_r, headers_r, agent_r, staged_r, table_r) =
+        (&store, &headers, &agent, &staged, &table);
+    let redraw = move |status: StatusCode, kept: RowKept| async move {
+        if to_loop {
+            super::ring::row_answered(
+                store_r, seams, headers_r, agent_r, status, table_r, staged_r, place, kept,
+            )
+            .await
+        } else {
+            rows_answered(
+                store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
+            )
+            .await
+        }
     };
     match moved(&store, &id, &staged).await {
         Ok(None) => {}
@@ -1570,6 +1585,9 @@ pub async fn approve(
         Err(answer) => return answer,
     };
     match wrote {
+        RowWrote::Done(_) if to_loop => {
+            Redirect::to(&format!("/agents/{agent}/loop?rows={table}&row={row}")).into_response()
+        }
         RowWrote::Done(_) => Redirect::to(&back(&agent, &staged, place, &row)).into_response(),
         RowWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
         RowWrote::NoTable => (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),

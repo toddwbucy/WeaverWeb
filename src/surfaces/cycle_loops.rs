@@ -43,7 +43,7 @@ use serde::Deserialize;
 
 use crate::cycle::{Reader, loop_status};
 use crate::link::frames::VerbOutcome;
-use crate::link::listener::{Act, LoopBack, LoopsBack, loop_name};
+use crate::link::listener::{Act, LoopBack, LoopName, LoopsBack};
 use crate::store::Store;
 use crate::store::identity::is_agent_id;
 use crate::surfaces::loop_install::{
@@ -188,10 +188,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
 /// **The ask a form names.**
 enum Which {
     List,
-    Read(String),
-    Remove(String),
+    Read(LoopName),
+    Remove(LoopName),
     #[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
-    Install(String, u64),
+    Install(LoopName, u64),
 }
 
 impl Which {
@@ -206,9 +206,9 @@ impl Which {
 }
 
 /// A name form's loop, judged by the contract's grammar.
-fn named(form: Result<Form<NameForm>, FormRejection>) -> Result<String, String> {
+fn named(form: Result<Form<NameForm>, FormRejection>) -> Result<LoopName, String> {
     match form {
-        Ok(Form(f)) => loop_name(&f.name),
+        Ok(Form(f)) => LoopName::new(&f.name),
         Err(_) => Err(NOT_THE_FORM.to_owned()),
     }
 }
@@ -216,7 +216,7 @@ fn named(form: Result<Form<NameForm>, FormRejection>) -> Result<String, String> 
 /// An install form's loop and cap, judged.
 #[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
 fn judged_install(name: &str, cap: u64) -> Result<Which, String> {
-    let name = loop_name(name)?;
+    let name = LoopName::new(name)?;
     if !crate::link::admin_service::MAX_DECODES.contains(&cap) {
         return Err(CAP_OUTSIDE.to_owned());
     }
@@ -361,7 +361,7 @@ async fn ask(
                     &head.sha256,
                     head.text.into_bytes(),
                 )
-                .and_then(|i| i.named(&loop_name, Some(cap)))
+                .and_then(|i| i.named(loop_name.as_str(), Some(cap)))
                 {
                     Ok(install) => install,
                     Err(why) => {

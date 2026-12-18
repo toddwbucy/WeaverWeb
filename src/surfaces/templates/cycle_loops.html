@@ -1,0 +1,46 @@
+{% extends "instrument.html" %}
+{% block title %}{{ what }} - weaver-web{% endblock %}
+{% block body %}
+{#- **An answer of the agent's loops** (Spec 6.5, act d): the list, a read
+    by name, an install or a removal, as admin answered it, and each laid
+    loop said against the latest load the window holds. The textarea's text
+    starts on the line after its tag, since a browser drops one newline
+    right after it. No inline script. -#}
+<h1>{{ what }}</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<section class="pane">
+  <header><h2>admin's answer</h2><span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  {%- if pending %}
+  <p>{{ said }}</p>
+  {%- else %}
+  <p class="found">{{ said }}</p>
+  {%- endif %}
+  </div>
+  {%- if !rows.is_empty() %}
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Loop</th><th>max_decodes</th><th>sha256</th><th>bytes</th><th>laid</th><th>Against the latest load</th><th></th></tr></thead>
+    <tbody>
+    {%- for r in rows %}
+    <tr><td>{{ r.name }}</td><td>{{ r.max_decodes }}</td><td class="mono">{{ r.sha256 }}</td><td>{{ r.bytes }}</td><td>{{ r.laid }}</td><td>{{ r.status }}</td><td>
+      {%- if read %}<form method="post" action="/agents/{{ agent_id }}/cycle/loops/read"><input type="hidden" name="name" value="{{ r.name }}"><button type="submit" class="verb">Read</button></form>{% endif %}
+      {%- if remove %}<form method="post" action="/agents/{{ agent_id }}/cycle/loops/remove"><input type="hidden" name="name" value="{{ r.name }}"><button type="submit" class="verb">Remove</button></form>{% endif %}
+    </td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+  {%- if let Some(text) = text %}
+  <div class="body">
+  <textarea id="loop-text" aria-label="the loop's file laid" rows="30" cols="100" spellcheck="false" autocomplete="off" readonly>
+{{ text }}</textarea>
+  </div>
+  {%- endif %}
+  <footer>{{ note }}</footer>
+</section>
+<p class="back"><a href="/agents/{{ agent_id }}/cycle?open=loops">Back to the data cycle</a></p>
+</div>
+{% endblock %}

@@ -192,3 +192,109 @@ fn group_rows_are_counted_in_routes_alone() {
     );
     assert_eq!(sent.row_keys()["routes"].len(), 1);
 }
+
+/// **The tables' install sends each of the nine the laid schema declares,
+/// and nothing else** (Spec 7.12; the contract's section 8.18; the
+/// operator's ruling of 2026-12-18, Q3): one JSON object of one member,
+/// `entries`, each of the nine under its name in the schema's order, its
+/// rows as Install state spells them and an empty array for a table with
+/// none; a table outside the nine is left out; the digest is over the
+/// bytes sent, and each table's own digest and length are kept beside.
+///
+/// Perturbation (measured 2026-12-18): drop the filter to the nine, and
+/// `notes` is sent.
+#[test]
+fn the_tables_install_sends_the_nine_and_nothing_else() {
+    let mut file = nine();
+    let mut notes = file.tables[0].clone();
+    notes.name = "notes".into();
+    file.tables.push(notes);
+    let mut rows = BTreeMap::new();
+    rows.insert(
+        "routes".to_owned(),
+        vec![approved_route(&file, 1, 0), approved_route(&file, 2, 1)],
+    );
+    let sent = TablesInstall::new("sv-0000000000000001", &file, &rows).expect("the tables");
+    assert_eq!(sent.laid_version_id(), "sv-0000000000000001");
+    assert_eq!(sent.sha256(), admin_service::sha256_hex(&sent.bytes));
+    assert_eq!(sent.size(), sent.bytes.len());
+    admin_service::check_tables(&sent.bytes).expect("admin-con's own check");
+
+    let frame: Value = serde_json::from_slice(&sent.bytes).unwrap();
+    let object = frame.as_object().unwrap();
+    assert_eq!(object.len(), 1, "{frame}");
+    let entries = object["entries"].as_array().unwrap();
+    let names: Vec<&str> = entries.iter().map(|e| e["key"].as_str().unwrap()).collect();
+    let nine: Vec<&str> = NINE.iter().map(|s| s.name).collect();
+    assert_eq!(
+        names, nine,
+        "the nine in the schema's order, notes left out"
+    );
+    for entry in entries {
+        let value = entry["value"].as_array().expect("an array");
+        if entry["key"] == "routes" {
+            assert_eq!(value.len(), 2);
+        } else {
+            assert!(value.is_empty(), "{entry}");
+        }
+    }
+
+    assert_eq!(sent.entries().len(), 9);
+    let text = std::str::from_utf8(&sent.bytes).unwrap();
+    for (entry, json) in sent.entries().iter().zip(entries) {
+        assert_eq!(json["key"], entry.table.as_str());
+        // The table's spelling as sent, after its key.
+        let at = text
+            .find(&format!("{{\"key\":\"{}\",\"value\":", entry.table))
+            .expect("the table's entry")
+            + entry.table.len()
+            + 18;
+        let spelling = &text[at..at + entry.bytes as usize];
+        assert_eq!(entry.sha256, admin_service::sha256_hex(spelling.as_bytes()));
+        assert_eq!(
+            serde_json::from_str::<Value>(spelling).unwrap(),
+            json["value"]
+        );
+        let expected = if entry.table == "routes" { 2 } else { 0 };
+        assert_eq!(
+            (entry.table_rows, entry.rows.len()),
+            (expected, expected as usize)
+        );
+    }
+    assert_eq!(sent.row_keys()["routes"].len(), 2, "{:?}", sent.row_keys());
+}
+
+/// **The tables' install judges the rows as Install state judges them**
+/// (Spec 7.12; Q3 of 2026-12-18): an empty `routes` and a route not
+/// approved are refused alike, and a schema that declares no `routes` is
+/// refused before any row is judged, since the root program refuses it.
+///
+/// Perturbation (measured 2026-12-18): drop the `routes` test, and the
+/// schema without it is sent.
+#[test]
+fn the_tables_install_judges_its_rows_as_install_state_does() {
+    let file = nine();
+    let mut rows = BTreeMap::new();
+    assert_eq!(
+        TablesInstall::new("sv-0000000000000001", &file, &rows).err(),
+        Some(InstallUnfit::RoutesEmpty)
+    );
+    let mut typed = approved_route(&file, 3, 0);
+    typed.source = RowSource::Typed;
+    let key = typed.key.clone();
+    rows.insert("routes".to_owned(), vec![typed]);
+    assert_eq!(
+        TablesInstall::new("sv-0000000000000001", &file, &rows).err(),
+        Some(InstallUnfit::NotApproved {
+            table: "routes".into(),
+            key
+        })
+    );
+
+    let mut bare = nine();
+    bare.tables.retain(|t| t.name != "routes");
+    assert_eq!(
+        TablesInstall::new("sv-0000000000000001", &bare, &BTreeMap::new()).err(),
+        Some(InstallUnfit::Frame(TABLES_NEED_ROUTES.into()))
+    );
+}

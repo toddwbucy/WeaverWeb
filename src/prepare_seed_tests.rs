@@ -283,9 +283,9 @@ fn the_seed_form_is_decoded_strictly() {
 ///
 /// Perturbations (measured 2026-12-11): drop the digest's comparison in
 /// `seed`, and the stale post is asked of admin-con, answering 502 when
-/// no answer comes; keep no save point in the
-/// seed's task, and the answer's row is missing; compare the answer's
-/// entries as a set at the door, and the swapped answer is taken.
+/// no answer comes; compare the answer's entries as a set at the door, and
+/// the swapped answer is taken. Measured 2026-12-18: give the connection's
+/// `record_outcome` no save point, and the answer's row is missing.
 #[tokio::test]
 async fn seed_sends_the_prompt_and_every_head_and_keeps_the_save_point() {
     let Some(mut o) = rigged().await else {

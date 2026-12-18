@@ -29,7 +29,9 @@ use crate::store::state::PersonSource;
 use crate::store::state_tests::{declare, save};
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::seed_why;
-use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNKEPT, LAY_STALE, LAY_UNKEPT, why};
+use crate::surfaces::prepare_move::{
+    INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, LAY_STALE, LAY_UNKEPT, why,
+};
 use crate::verbs_tests::{Operated, operated_saying};
 
 /// A schema whose one query proves.
@@ -302,6 +304,22 @@ async fn refusing(o: &Operated, lay: bool) {
          FOR EACH ROW EXECUTE FUNCTION wwt_refuse()"
     };
     sqlx::raw_sql(trigger).execute(pool).await.unwrap();
+}
+
+/// Reading `state_install_answer` fails while writing it does: a policy
+/// that raises on every row read, forced on the table's owner.
+async fn unreadable(o: &Operated) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION wwt_unreadable() RETURNS boolean LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'unreadable for the test'; END $$; \
+         CREATE POLICY wwt_read ON state_install_answer FOR SELECT USING (wwt_unreadable()); \
+         CREATE POLICY wwt_write ON state_install_answer FOR INSERT WITH CHECK (true); \
+         ALTER TABLE state_install_answer ENABLE ROW LEVEL SECURITY; \
+         ALTER TABLE state_install_answer FORCE ROW LEVEL SECURITY",
+    )
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
 }
 
 /// The button `label` disabled with `why`, its reason's id `id`.
@@ -651,8 +669,8 @@ async fn lay_schema_sends_the_staged_file_once_its_queries_prove() {
 /// Perturbations (each measured 2026-12-15): drop the route's switch, and
 /// the default server's post is judged (422) rather than refused 403; drop
 /// the pane's switch, and the default page says no schema is laid rather
-/// than switched off; keep no save point in the install's task, and the
-/// answer's row is missing.
+/// than switched off. Measured 2026-12-18: give the connection's
+/// `record_outcome` no save point, and the answer's row is missing.
 #[tokio::test]
 async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     let Some(mut o) = rigged().await else {
@@ -1615,11 +1633,14 @@ async fn a_staging_of_another_version_is_refused_once_a_lay_is_answered() {
 /// **An answer this server cannot keep is said on the page** (Spec 7.9):
 /// where the lay's answer cannot be written the page names no version
 /// laid, so it says so and how to ask again; where an install's save point
-/// cannot be written, it says that too.
+/// cannot be written, it says that too; and where the save point was kept
+/// but cannot be read back, it says it could not check, never that it was
+/// not kept (CodeRabbit on #469).
 ///
 /// Perturbations (each measured 2026-12-15): say nothing of an unkept lay
 /// answer, and the page's outcome lacks the sentence; the same for an
-/// install's save point.
+/// install's save point. Measured 2026-12-18: read a failed read back as
+/// unkept, and the unreadable install's page says it was not kept.
 #[tokio::test]
 async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
     // The lay.
@@ -1712,6 +1733,66 @@ async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
     let (status, _, said) = asked.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{said}");
     assert!(decoded(&said).contains(INSTALL_UNKEPT), "{said}");
+
+    // The install whose kept save point cannot be read back: kept, and
+    // said as unchecked rather than as unkept.
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+    laid(&o, &moved).await;
+    approved_route(&o, &moved).await;
+    unreadable(&o).await;
+    let frame = format!(
+        r#"{{"prompt":"p","entries":[{{"key":"node","value":[]}},{{"key":"routes","value":{}}}]}}"#,
+        routes_sent(&o)
+    );
+    let (session, at, posted) = (
+        o.bea_session.clone(),
+        format!("/agents/{}/prepare/schema/install", o.karl),
+        install_form(&moved, &sha256_hex(frame.as_bytes())),
+    );
+    let asked =
+        tokio::spawn(async move { send_as(&on, "POST", &at, Some(posted), &session).await });
+    let id = match next(&mut o.admin_con).await {
+        ToClient::InstallState { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(answered(
+            id,
+            "install-state",
+            json!({
+                "kind": "state_seeded",
+                "sha256": sha256_hex(b"p"),
+                "bytes": 1,
+                "save_point": SAVED,
+                "entries": [
+                    {"key": "node", "sha256": sha256_hex(b"[]"), "bytes": 2},
+                    {"key": "routes", "sha256": sha256_hex(routes_sent(&o).as_bytes()), "bytes": routes_sent(&o).len()},
+                ],
+            }),
+        ))
+        .await;
+    let (status, _, said) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(decoded(&said).contains(INSTALL_UNCHECKED), "{said}");
+    assert!(!decoded(&said).contains(INSTALL_UNKEPT), "{said}");
+    sqlx::raw_sql("ALTER TABLE state_install_answer NO FORCE ROW LEVEL SECURITY")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let kept: Vec<String> = sqlx::query_scalar("SELECT save_point FROM state_install_answer")
+        .fetch_all(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, [SAVED]);
 }
 
 /// **The Move pane is read only when it is opened** (Spec 7.9): a draw of

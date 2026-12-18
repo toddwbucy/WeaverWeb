@@ -243,10 +243,14 @@ struct Versions {
 /// says why a load would refuse.
 #[derive(Debug, Clone)]
 pub enum LoopRead {
+    /// The loop laid; at version 10 its name and cap as its header named
+    /// them (section 8.9), none below it.
     Laid {
         sha256: String,
         laid: String,
         bytes: Vec<u8>,
+        name: Option<String>,
+        max_decodes: Option<u64>,
     },
     None,
     Refused(VerbOutcome),
@@ -1398,6 +1402,8 @@ impl ServiceInvoker {
                         sha256: header.sha256,
                         laid: header.laid,
                         bytes,
+                        name: header.name,
+                        max_decodes: header.max_decodes,
                     });
                 }
                 Ok(Some(ControlLine::Ran(ran))) => {
@@ -2220,6 +2226,63 @@ impl Invoker for ServiceInvoker {
     /// 9** (the contract's sections 8.17 and 8.18), read as `move` is.
     fn speaks_hold(&self) -> bool {
         self.version().is_some_and(|v| v >= HOLD_VERSION)
+    }
+
+    /// **`conversation` is stated beside `hold`** (the contract's section
+    /// 8.19, version 9), read as `hold` is.
+    fn speaks_conversation(&self) -> bool {
+        self.speaks_hold()
+    }
+
+    async fn set_conversation(
+        &self,
+        agent: &str,
+        channel: u64,
+        conversation: Option<&str>,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::set_conversation(self, agent, channel, conversation, principal).await
+    }
+
+    /// **`named` is stated where the grants' connection opened at version
+    /// 10** (the contract's section 8.9), read as `hold` is.
+    fn speaks_named(&self) -> bool {
+        self.version().is_some_and(|v| v >= NAMED_VERSION)
+    }
+
+    async fn install_named_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        max_decodes: Option<u64>,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::install_named_loop(self, agent, name, max_decodes, sha256, bytes, principal)
+            .await
+    }
+
+    async fn read_named_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        principal: &Principal,
+    ) -> Result<LoopRead, VerbFault> {
+        ServiceInvoker::read_named_loop(self, agent, name, principal).await
+    }
+
+    async fn list_loops(&self, agent: &str, principal: &Principal) -> Result<LoopsRead, VerbFault> {
+        ServiceInvoker::list_loops(self, agent, principal).await
+    }
+
+    async fn remove_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        ServiceInvoker::remove_loop(self, agent, name, principal).await
     }
 
     async fn held_turn(

@@ -557,6 +557,7 @@ pub async fn read(store: Store, seams: &Seams, headers: HeaderMap, agent: String
             sha256,
             laid,
             bytes,
+            ..
         }))) => {
             let size = bytes.len();
             text = String::from_utf8(bytes).ok();

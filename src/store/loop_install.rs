@@ -29,10 +29,30 @@ impl Store {
         sha256: &str,
         bytes: usize,
     ) -> anyhow::Result<()> {
+        self.record_named_loop_install(first, agent, person_id, loop_id, sha256, bytes, None, None)
+            .await
+    }
+
+    /// **An install's record naming its loop and cap** (Spec 7.12;
+    /// migration `0079`), where the install named either; none names
+    /// neither, read as `default` at 8.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_named_loop_install(
+        &self,
+        first: &str,
+        agent: &AgentId,
+        person_id: &str,
+        loop_id: &str,
+        sha256: &str,
+        bytes: usize,
+        name: Option<&str>,
+        max_decodes: Option<u64>,
+    ) -> anyhow::Result<()> {
         let bytes = i32::try_from(bytes)?;
+        let max_decodes = max_decodes.map(i32::try_from).transpose()?;
         sqlx::query(
-            "INSERT INTO loop_install (first_record, agent_id, person_id, loop_id, sha256, bytes) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO loop_install (first_record, agent_id, person_id, loop_id, sha256, bytes, \
+             name, max_decodes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(first)
         .bind(agent.as_str())
@@ -40,9 +60,40 @@ impl Store {
         .bind(loop_id)
         .bind(sha256)
         .bind(bytes)
+        .bind(name)
+        .bind(max_decodes)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// **Each install's loop and cap as recorded**, oldest first: the first
+    /// record, and the name and cap, `default` and 8 where the row names
+    /// neither, as every install before version 10 laid (migration
+    /// `0079`).
+    pub async fn loop_install_names(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<Vec<(String, String, u64)>> {
+        let rows: Vec<(String, Option<String>, Option<i32>)> = sqlx::query_as(
+            "SELECT first_record, name, max_decodes FROM loop_install WHERE agent_id = $1 \
+             ORDER BY asked_at, first_record",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|(first, name, cap)| {
+                Ok((
+                    first,
+                    name.unwrap_or_else(|| crate::link::admin_service::DEFAULT_LOOP.to_owned()),
+                    match cap {
+                        Some(cap) => u64::try_from(cap)?,
+                        None => 8,
+                    },
+                ))
+            })
+            .collect()
     }
 
     /// The install records an agent holds, oldest first.

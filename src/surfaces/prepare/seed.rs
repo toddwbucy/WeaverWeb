@@ -326,36 +326,16 @@ pub async fn seed(
         return (StatusCode::CONFLICT, SEED_STALE).into_response();
     }
     let (version, entries) = (seed.prompt().0, seed.entries().len());
-    let (listener, task_store, task_asker, task_id) = (
-        seams.asker.clone(),
-        store.clone(),
-        asker.clone(),
-        id.clone(),
-    );
-    // **The ask and its answer's record in a task the request cannot cut**:
-    // the save point is kept beside the seed's record once admin answers
-    // `state_seeded`, whatever became of the request.
+    let (listener, task_asker, task_id) = (seams.asker.clone(), asker.clone(), id.clone());
+    // **The ask and its answer in a task the request cannot cut**. The
+    // save point is kept beside the seed's record with its `ok` outcome,
+    // by the connection that took admin's `state_seeded` (#472), whatever
+    // became of the request.
     let task = tokio::spawn(async move {
         let (_admission, asked) = listener
             .ask_under(admission, &task_asker, &task_id, Act::SeedState(seed))
             .await;
-        let enqueued = asked?;
-        let first = enqueued.first.clone();
-        let answer = enqueued.answer().await;
-        if let Ok(outcome) = &answer
-            && outcome.exit_code == Some(0)
-            && let Some(save_point) = outcome
-                .answer
-                .as_ref()
-                .and_then(|a| a.get("save_point"))
-                .and_then(|s| s.as_str())
-            && let Err(e) = task_store.state_seed_answered(&first, save_point).await
-        {
-            tracing::error!(
-                "{task_id}: a seed's save point could not be kept beside its record {first}: {e:#}"
-            );
-        }
-        answer
+        asked?.answer().await
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
     let (status, _, outcome) = match said_of(

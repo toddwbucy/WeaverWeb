@@ -2490,13 +2490,15 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         page.contains(r#"id="verb-show""#),
         "show is offered: {page}"
     );
-    for line in crate::store::identity::LOOP_LINES
+    let posted: Vec<&str> = crate::store::identity::LOOP_LINES
         .into_iter()
         .chain(crate::store::identity::PROMPT_LINES)
         .chain(crate::store::identity::CHECK_LINES)
         .chain(crate::store::identity::MOVE_LINES)
         .chain(crate::store::identity::HOLD_LINES)
-    {
+        .chain(crate::store::identity::FACE_LINES)
+        .collect();
+    for &line in &posted {
         assert!(
             !page.contains(&format!("verb-{line}")) && !page.contains(&format!(">{line}</button>")),
             "{line} is not among the page's verbs: {page}"
@@ -2506,10 +2508,9 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         assert!(body.contains("not a lifecycle verb"), "{line}: {body}");
     }
     let (written,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM audit WHERE principal = 'person' \
-         AND action IN ('install-loop', 'read-loop', 'seed', 'read-prompt', 'list-save-points', \
-         'check-model', 'lay-schema', 'install-state', 'release-turn', 'refuse-turn')",
+        "SELECT count(*) FROM audit WHERE principal = 'person' AND action = ANY($1)",
     )
+    .bind(&posted)
     .fetch_one(&o.rig.store().pool)
     .await
     .unwrap();
@@ -2521,7 +2522,17 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
                 ToClient::Verb { .. }
                     | ToClient::InstallLoop { .. }
                     | ToClient::ReadLoop { .. }
+                    | ToClient::ListLoops { .. }
+                    | ToClient::RemoveLoop { .. }
+                    | ToClient::SetConversation { .. }
+                    | ToClient::InstallPrompt { .. }
+                    | ToClient::ReadPrompt { .. }
+                    | ToClient::RestoreNamed { .. }
+                    | ToClient::SeedState { .. }
+                    | ToClient::LaySchema { .. }
+                    | ToClient::InstallState { .. }
                     | ToClient::HeldTurn { .. }
+                    | ToClient::InstallTables { .. }
             ),
             "a frame left the server: {frame:?}"
         );

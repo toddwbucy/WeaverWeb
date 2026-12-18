@@ -272,7 +272,7 @@ async fn a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_
         .await
         .expect("the read")
     {
-        Some(ToClient::ReadLoop { id, principal }) => {
+        Some(ToClient::ReadLoop { id, principal, .. }) => {
             assert!(matches!(principal, Principal::Person { .. }));
             id
         }
@@ -282,6 +282,7 @@ async fn a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_
         id,
         laid: None,
         none: true,
+        loops: None,
         outcome: None,
         error: None,
     })
@@ -351,6 +352,7 @@ async fn an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_s
             principal,
             sha256,
             bytes: sent,
+            ..
         }) => {
             assert_eq!(
                 principal,
@@ -479,8 +481,11 @@ async fn an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door() {
             sha256: other.clone(),
             laid: "2026-12-01T03:00:00Z".into(),
             bytes: WireBytes::of(&bytes),
+            name: None,
+            max_decodes: None,
         }),
         none: false,
+        loops: None,
         outcome: None,
         error: None,
     })
@@ -525,8 +530,11 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
                 sha256: sha.clone(),
                 laid: "2026-12-01T03:00:00Z".into(),
                 bytes: WireBytes::of(&bytes),
+                name: None,
+                max_decodes: None,
             }),
             none: false,
+            loops: None,
             outcome: None,
             error: None,
         },
@@ -534,6 +542,7 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
             id: 0,
             laid: None,
             none: false,
+            loops: None,
             outcome: Some(refusal),
             error: None,
         },
@@ -541,6 +550,7 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
             id: 0,
             laid: None,
             none: false,
+            loops: None,
             outcome: None,
             error: Some(fault),
         },
@@ -569,6 +579,7 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
             id,
             laid,
             none,
+            loops: None,
             outcome,
             error,
         })
@@ -580,6 +591,7 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
             sha256,
             laid,
             bytes: back,
+            ..
         }) => {
             assert_eq!(sha256, &sha);
             assert_eq!(laid, "2026-12-01T03:00:00Z");
@@ -633,6 +645,8 @@ fn no_frame_or_install_logged_by_debug_carries_the_wire_text() {
                 principal: Principal::Server,
                 sha256: sha.clone(),
                 bytes: WireBytes::of(&bytes),
+                name: None,
+                max_decodes: None,
             }
         ),
         format!(
@@ -643,8 +657,11 @@ fn no_frame_or_install_logged_by_debug_carries_the_wire_text() {
                     sha256: sha.clone(),
                     laid: "2026-12-01T03:00:00Z".into(),
                     bytes: WireBytes::of(&bytes),
+                    name: None,
+                    max_decodes: None,
                 }),
                 none: false,
+                loops: None,
                 outcome: None,
                 error: None,
             }

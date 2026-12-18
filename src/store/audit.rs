@@ -338,6 +338,48 @@ impl FirstRecord {
     }
 }
 
+/// **Which act's save point an `ok` outcome keeps** (Spec 7.9, 7.12): the
+/// tables' install, the state's install or the state's seed, each whose
+/// answer at exit 0 the door has checked names one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavePointOf {
+    Tables,
+    StateInstall,
+    StateSeed,
+}
+
+impl SavePointOf {
+    /// The statement that keeps the save point beside its first record.
+    fn insert(self) -> &'static str {
+        match self {
+            SavePointOf::Tables => {
+                "INSERT INTO tables_install_answer (first_record, save_point) VALUES ($1, $2)"
+            }
+            SavePointOf::StateInstall => {
+                "INSERT INTO state_install_answer (first_record, save_point) VALUES ($1, $2)"
+            }
+            SavePointOf::StateSeed => {
+                "INSERT INTO state_seed_answer (first_record, save_point) VALUES ($1, $2)"
+            }
+        }
+    }
+
+    /// The statement that reads the save point kept beside a first record.
+    fn select(self) -> &'static str {
+        match self {
+            SavePointOf::Tables => {
+                "SELECT save_point FROM tables_install_answer WHERE first_record = $1"
+            }
+            SavePointOf::StateInstall => {
+                "SELECT save_point FROM state_install_answer WHERE first_record = $1"
+            }
+            SavePointOf::StateSeed => {
+                "SELECT save_point FROM state_seed_answer WHERE first_record = $1"
+            }
+        }
+    }
+}
+
 /// The outcome record's one statement: its principal, target and action
 /// copied from the first it answers.
 const OUTCOME: &str = "INSERT INTO audit (principal, person_id, method, claimed_author, \
@@ -508,6 +550,41 @@ impl Store {
             .await?
             .ok_or_else(|| anyhow::anyhow!("{first} is not a first record"))?;
         Ok(id)
+    }
+
+    /// **The `ok` outcome and the save point its answer published, in one
+    /// transaction** (Spec 7.9, 7.12): written by the connection that took
+    /// the answer, so an install's `ok` never stands without its save point
+    /// beside it, whatever became of the ask's waiter. Where the save point
+    /// cannot be kept, neither is the outcome.
+    pub async fn audit_outcome_keeping(
+        &self,
+        first: &str,
+        of: SavePointOf,
+        save_point: &str,
+    ) -> anyhow::Result<String> {
+        let mut tx = self.pool.begin().await?;
+        let id = Self::audit_outcome_in(&mut tx, first).await?;
+        sqlx::query(of.insert())
+            .bind(first)
+            .bind(save_point)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// **The save point kept beside an install's or a seed's record**, none
+    /// where its answer's was not kept.
+    pub async fn save_point_kept(
+        &self,
+        of: SavePointOf,
+        first: &str,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(sqlx::query_scalar(of.select())
+            .bind(first)
+            .fetch_optional(&self.pool)
+            .await?)
     }
 
     /// **Whether a first record's outcome has landed**: the read a write

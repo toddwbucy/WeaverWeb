@@ -220,6 +220,7 @@ async fn an_install_lays_the_saved_version_named_and_draws_admins_answer() {
             principal,
             sha256,
             bytes,
+            ..
         } => {
             assert_eq!(sha256, digest(first));
             assert_eq!(bytes.decode().unwrap(), first.as_bytes());
@@ -476,8 +477,11 @@ async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
                 sha256: digest(laid),
                 laid: "2026-12-01T17:00:00Z".into(),
                 bytes: WireBytes::of(laid.as_bytes()),
+                name: None,
+                max_decodes: None,
             }),
             none: false,
+            loops: None,
             outcome: None,
             error: None,
         })
@@ -536,6 +540,7 @@ async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
             id,
             laid: None,
             none: true,
+            loops: None,
             outcome: None,
             error: None,
         })
@@ -554,6 +559,7 @@ async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
             id,
             laid: None,
             none: false,
+            loops: None,
             outcome: Some(answer(
                 "read-loop",
                 1,

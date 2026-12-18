@@ -2537,7 +2537,27 @@ it decides are stated here and in section 2.8, and the reasons are there.
   **And the response's body is gated by the view's cut**: once the
   re-check finds access ended, the body yields the closing line and ends,
   the events already queued for it dropped unread, so nothing reaches the
-  reader after the cut, whenever it reads. The admin's register page is unchanged, showing no
+  reader after the cut, whenever it reads. **The server's stop ends every
+  live view** (#476): at the stop's signal each view closes with its reason,
+  "the server is stopping", in its main wait, in a send stuck on a reader
+  that does not read, and in its re-check of the session and the grant, so
+  a store that stalls at the re-check neither holds the view toward the
+  stop's bound nor ends it without the stop's reason. A graceful stop alone waits for every
+  connection, and one open tab held a server until its supervisor aborted
+  it. The stop then waits at most `listen::STOP_BOUND`, 75 seconds, for the
+  connections still open, which covers the ordinary requests: a held ask's
+  page waits at most the silence bound (60 seconds by default) and a
+  session's write in step four the same. **What is still open at the bound
+  is abandoned, not closed**: each connection runs in a task of its own,
+  the stop stops waiting for it, logs how many it left, and the task ends
+  with the runtime. No outcome is written for what it was doing: a Claude
+  Code ask still waiting on its service (a test's wait runs to about 147
+  seconds) keeps its first record with no outcome and no "outcome unknown"
+  line, as a crash would leave it. The runtime's end then waits at most
+  `listen::BLOCKING_BOUND`, 5 seconds, for its blocking tasks, since a hash
+  of a large file on the blocking pool checks no stop; one still running is
+  left, and ends with the process. The server's unit sets its stop timeout
+  above both (section 8.1). The admin's register page is unchanged, showing no
   agent's door, load state or trace. **As built on 2026-10-13, a person's
   verbs**: `POST /agents/{ag}/verb` parses the identity and the verb, the
   roles' vocabulary without `turn` (400, no record), then **admits the ask
@@ -2957,6 +2977,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-bounded-write-is-never-sent-once-its-deadline-has-come
+```
+
+```graph
+node: web-the-servers-stop-ends-within-its-bound
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-servers-stop-ends-within-its-bound
 ```
 
 ### 2.14 Alerts and the operator's decisions
@@ -13407,7 +13437,10 @@ outside the one-privileged-invocation rule, are the operator's, named in
 section 10.
 
 **Four units, three of them templates.** `weaver-web.service` runs the
-server. `weaver-web-gate-con@.service` and `weaver-web-admin-con@.service`
+server, with `TimeoutStopSec=90` (`listen::UNIT_STOP_SECS`): the server's
+own stop takes at most 75 seconds for its connections and 5 for its
+blocking tasks (section 2.13, #476), so it exits on its own before the
+service manager's timeout. `weaver-web-gate-con@.service` and `weaver-web-admin-con@.service`
 run the connectors, the instance being the agent's name, so one file per
 plane serves every agent on a box and each agent's connectors start, stop
 and fail apart. **The instance is the agent's name as written, never escaped**: a
@@ -15456,6 +15489,7 @@ a local address, through the same seam that sets the API's base.
 | every check of the audit is false, never unknown, on a missing value | perturbation in `src/store/audit_tests.rs`, one row per check with its guarded member missing, each in a transaction rolled back: drop the guard on the outcome, and an outcome record with no outcome lands and takes its first record's one outcome; drop it on an agent target's identity, and an agent target naming no row lands; drop it on a person's identity, and a person nobody can name lands |
 | the admin role grants no action on any agent | perturbation, in `src/verbs_tests.rs`: let the server-wide admin grant carry verbs on every agent, and an admin holding no grant on an agent asks `show` of it |
 | reading an agent takes a grant on it | perturbation in `src/reading_tests.rs`, against a real listener: drop the list's grant filter, and a person sees an agent they hold no grant on; drop the page's grant check, and a person holding no grant on an agent reads its row and its live window; answer the agent without a grant differently from an unknown one, and the page is an oracle for agent identities; give the admin's register view the door and the load state, and an admin with no grant reads an agent's state |
+| the server's stop ends within its bound: an open live view closes at the stop's signal with its reason; a connection that never ends no longer holds the stop past its bound and is counted as abandoned; a blocking task does not hold the runtime's end past its bound; and the server unit's stop timeout is above both bounds (#476) | perturbations in `src/stop_tests.rs`, each measured 2026-12-18, over a real socket: `an_open_live_view_does_not_hold_the_stop`: leave the windows unstopped at the signal, or drop the view's watch on the stop, and the stop waits on the open view; `a_connection_that_never_ends_is_abandoned_at_the_bound`: wait for the graceful stop with no bound, and the stop never ends; in `src/surfaces/reading.rs`, the view built directly: `a_send_stuck_on_a_full_channel_closes_at_the_stop`: drop the stop from `View::deliver`'s race, and a delivery on a full channel is still pending at the stop; `a_recheck_stalled_on_the_store_closes_at_the_stop`: drop the stop from the re-check's race, and a re-check on a store that never answers is still waiting at the stop; `a_blocking_task_does_not_hold_the_runtimes_end`: drop the runtime plainly, and its end waits for the task; and `the_units_stop_timeout_covers_the_stop` reads the unit's `TimeoutStopSec=` |
 | an open live view ends within its bound of what ended its session or grant | perturbation in `src/reading_tests.rs`, the re-check's interval set short: drop the stream's re-check, and a view stays open after its grant is revoked by the host, its person disabled, or its session signed out; drop the grant from the re-check, and the revocation alone leaves it open; drop the view's watch on its viewer, and a view dropped on a quiet agent keeps its task and its subscription to the window until its session or grant ends; send plainly instead of racing each send against the re-check, fill the channel with a reader that never reads, and revoke the grant, and the view stays open past its interval; drop the body's gate, and the events queued before the cut drain to a reader resuming after it |
 | a trace kind or content block this repository does not know passes through the relay, the window and the live view, and raises nothing | perturbation in `src/reading_tests.rs`, karl's admin-con run on its real config against a fake relay and the real listener, relaying a `model.unrecovered_call` record and a `message.assistant` record whose content holds an `unrecovered_call` block (`toddwbucy/WeaverAgent#136`): refuse at the listener a kind outside the ones it reads, and the window and the live view never hold the record; turn a record holding a content block of a type admin-con does not know into a mark where it parses the record, and the window and the view carry the mark in place of the record |
 | the ceremonies in flight are bounded, each expiring and used once | perturbation in `src/passkeys_tests.rs`, on a paused clock: drop the cap, and a sixty-fifth ceremony starts; take a ceremony without removing it, and it finishes twice; drop the expiry, and a ceremony past five minutes is taken; keep expired ceremonies against the cap, and the table refuses while none is live |

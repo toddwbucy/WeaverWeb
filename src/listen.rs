@@ -481,3 +481,174 @@ impl axum::serve::Listener for TlsListener {
         Ok(self.local)
     }
 }
+
+/// **How long a stop waits for the open connections** (#476): 75
+/// seconds. A live view closes at the stop's start (`TraceViews::stop`),
+/// so the bound only has to cover ordinary requests: a held ask's page
+/// waits at most the silence bound (60 seconds by default) and a session's
+/// write in step four the same. What is still open at the bound, a Claude
+/// Code ask still waiting on its service (whose waits run past it) among
+/// it, is abandoned: its connection's task ends with the runtime, and no
+/// outcome is written for it.
+pub const STOP_BOUND: std::time::Duration = std::time::Duration::from_secs(75);
+
+/// **How long the runtime's end waits for its blocking tasks** (#476): a
+/// hash of a large file on the blocking pool checks no stop, and a runtime
+/// dropped plainly waits for it with no limit.
+pub const BLOCKING_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// **The server unit's `TimeoutStopSec=`** (`install/units/weaver-web.service.in`):
+/// the stop's bound, the blocking tasks' bound, and a margin, so the
+/// server exits on its own rather than being aborted by its supervisor.
+pub const UNIT_STOP_SECS: u64 = 90;
+
+const _: () = assert!(STOP_BOUND.as_secs() + BLOCKING_BOUND.as_secs() + 10 <= UNIT_STOP_SECS);
+
+/// **Run `future` on a runtime of its own, then end the runtime within
+/// `blocking`** (#476): the runtime `#[tokio::main]` builds is dropped
+/// plainly, which waits for every blocking task however long it runs.
+pub fn run_bounded<T>(
+    future: impl std::future::Future<Output = T>,
+    blocking: std::time::Duration,
+) -> std::io::Result<T> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let done = runtime.block_on(future);
+    runtime.shutdown_timeout(blocking);
+    Ok(done)
+}
+
+/// **A listener whose connections are counted while they are open**: the
+/// count a stop reports at its bound.
+struct Counted<L> {
+    inner: L,
+    open: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// One connection's I/O, counted until it is dropped.
+struct CountedIo<T> {
+    io: T,
+    open: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl<T> Drop for CountedIo<T> {
+    fn drop(&mut self) {
+        self.open.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl<L: axum::serve::Listener> axum::serve::Listener for Counted<L> {
+    type Io = CountedIo<L::Io>;
+    type Addr = L::Addr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (io, addr) = self.inner.accept().await;
+        self.open.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let open = self.open.clone();
+        (CountedIo { io, open }, addr)
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}
+
+impl<T: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for CountedIo<T> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<T: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for CountedIo<T> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+}
+
+/// **Serve until `signal`, then stop within `bound`** (#476): at the
+/// signal the listener stops accepting, every live view of `windows`
+/// closes with its reason, and the connections in flight are given
+/// `bound` to finish. A graceful stop alone waits for every connection, so
+/// one open tab of a live view held the server until its supervisor
+/// aborted it. axum serves each connection in a task of its own, so a
+/// connection still open at the bound is not closed here: the stop stops
+/// waiting for it, its task is abandoned, and it ends with the runtime
+/// (`run_bounded`). The answer is how many were abandoned, 0 where the
+/// graceful stop finished inside the bound.
+pub async fn serve_until_stopped<L>(
+    listener: L,
+    app: axum::Router,
+    signal: impl std::future::Future<Output = ()> + Send + 'static,
+    windows: crate::traceview::TraceViews,
+    bound: std::time::Duration,
+) -> std::io::Result<usize>
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug,
+{
+    use std::future::IntoFuture;
+    let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let listener = Counted {
+        inner: listener,
+        open: open.clone(),
+    };
+    let (signalled, mut heard) = tokio::sync::watch::channel(false);
+    let graceful = axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            signal.await;
+            windows.stop();
+            signalled.send_replace(true);
+        })
+        .into_future();
+    tokio::pin!(graceful);
+    tokio::select! {
+        served = &mut graceful => return served.map(|()| 0),
+        _ = heard.wait_for(|heard| *heard) => {}
+    }
+    match tokio::time::timeout(bound, graceful).await {
+        Ok(served) => served.map(|()| 0),
+        Err(_) => {
+            let abandoned = open.load(std::sync::atomic::Ordering::SeqCst);
+            tracing::warn!(
+                "the stop's bound of {}s passed with {abandoned} connections still open: the stop no longer waits for them, and they end with the runtime",
+                bound.as_secs()
+            );
+            Ok(abandoned)
+        }
+    }
+}

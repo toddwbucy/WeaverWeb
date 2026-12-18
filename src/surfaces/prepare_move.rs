@@ -640,6 +640,10 @@ pub const LAY_UNKEPT: &str = "This server could not keep admin's answer, so the 
 /// An install's save point this server could not keep.
 pub const INSTALL_UNKEPT: &str =
     "This server could not keep the save point beside the install's record.";
+/// An install whose kept save point this server could not read back, so
+/// whether it stands is not known (CodeRabbit on #469).
+pub const INSTALL_UNCHECKED: &str =
+    "This server could not check whether the save point was kept beside the install's record.";
 
 /// **Install state** (`POST`, Spec 6.4, 7.9): switched off, 403 with no
 /// record; else the form parsed (400); the session, the admission and any
@@ -709,8 +713,8 @@ pub async fn install(
     // **The ask and its answer in a task the request cannot cut**, as a
     // seed's. The save point is kept with the `ok` outcome by the
     // connection that took the answer (#472); the page reads what was
-    // kept, and a save point that was not is said on it.
-    let unkept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // kept, and says a save point that was not, or one it could not read.
+    let unkept = std::sync::Arc::new(std::sync::OnceLock::<&'static str>::new());
     let task_unkept = unkept.clone();
     let task = tokio::spawn(async move {
         let (_admission, asked) = listener
@@ -721,14 +725,22 @@ pub async fn install(
         let answer = enqueued.answer().await;
         if let Ok(outcome) = &answer
             && outcome.exit_code == Some(0)
-            && !matches!(
-                task_store
-                    .save_point_kept(SavePointOf::StateInstall, &first)
-                    .await,
-                Ok(Some(_))
-            )
         {
-            task_unkept.store(true, std::sync::atomic::Ordering::SeqCst);
+            match task_store
+                .save_point_kept(SavePointOf::StateInstall, &first)
+                .await
+            {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    let _ = task_unkept.set(INSTALL_UNKEPT);
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "{task_id}: whether the save point stands beside the install's record {first} could not be read: {e:#}"
+                    );
+                    let _ = task_unkept.set(INSTALL_UNCHECKED);
+                }
+            }
         }
         answer
     });
@@ -746,10 +758,9 @@ pub async fn install(
                     .and_then(|s| s.as_str())
                     .unwrap_or("not named")
             );
-            if unkept.load(std::sync::atomic::Ordering::SeqCst) {
-                format!("{said} {INSTALL_UNKEPT}")
-            } else {
-                said
+            match unkept.get() {
+                Some(why) => format!("{said} {why}"),
+                None => said,
             }
         },
         |outcome| crate::surfaces::tables_refused::install_refusal_said(outcome, &keys),

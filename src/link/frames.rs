@@ -73,6 +73,20 @@ pub mod capability {
     /// are `release-turn` or `refuse-turn`, by the answer, and
     /// `install-tables`.
     pub const HOLD: &str = "hold";
+    /// **The connector takes the `set_conversation` frame** (Spec 7.12):
+    /// stated only where its service opened at the operator contract's
+    /// version 9 (its section 8.19), beside [`HOLD`], so a connector whose
+    /// service speaks an earlier one, or one built before the frame, is
+    /// never sent it. Its line is `set-conversation`.
+    pub const CONVERSATION: &str = "conversation";
+    /// **The connector takes the loops by name** (Spec 7.12): an
+    /// `install_loop` or a `read_loop` naming a loop or a cap, and the
+    /// `list_loops` and `remove_loop` frames, stated only where its service
+    /// opened at the operator contract's version 10 (its section 8.9), so a
+    /// connector whose service speaks an earlier one, or one built before
+    /// the names, is never sent a name it would drop. The lines are
+    /// `install-loop`, `read-loop` and `remove-loop`.
+    pub const NAMED: &str = "named";
     /// **admin-con copies a transfer's files into the models place its
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
@@ -117,13 +131,19 @@ impl std::fmt::Debug for WireBytes {
 pub const WIRE_BYTES_BOUND: usize = 349_528;
 
 /// **The loop a `read_loop` found laid** (Spec 7.4): its digest, the
-/// file's modification time in UTC as the service named it, and its bytes.
+/// file's modification time in UTC as the service named it, and its bytes;
+/// and, where the read named its loop (Spec 7.12), the loop's name and
+/// decode cap as the service's header named them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaidLoop {
     pub sha256: String,
     pub laid: String,
     pub bytes: WireBytes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_decodes: Option<u64>,
 }
 
 /// **The prompt a `read_prompt` found** (Spec 7.4): its digest, the
@@ -506,16 +526,20 @@ pub enum FromClient {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<VerbFault>,
     },
-    /// **A `read_loop`'s answer** (Spec 7.4): exactly one of the loop laid,
-    /// `none` where no loop is laid, admin's refusal as an outcome, or the
-    /// typed reason it was not read. An `install_loop` is answered by a
-    /// `verb` frame, being a verb ask by `install-loop` in everything.
+    /// **A `read_loop`'s or a `list_loops`'s answer** (Spec 7.4, 7.12):
+    /// exactly one of the loop laid, `none` where no loop is laid, the laid
+    /// loops listed, admin's refusal as an outcome, or the typed reason it
+    /// was not read. An `install_loop` and a `remove_loop` are answered by
+    /// `verb` frames, being verb asks by `install-loop` and `remove-loop` in
+    /// everything.
     Loop {
         id: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         laid: Option<LaidLoop>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         none: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        loops: Option<Vec<crate::link::admin_service::ListedLoop>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<VerbOutcome>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -793,17 +817,60 @@ pub enum ToClient {
     /// admin-con that stated `loop` and whose ceiling carries
     /// `install-loop`. admin-con checks the bytes against `sha256` before
     /// it writes one to the service, and answers with a `verb` frame.
+    ///
+    /// **A loop by name and its cap** (Spec 7.12) go only to an admin-con
+    /// that stated [`capability::NAMED`]; with neither, the install lays
+    /// the loop `default`.
     InstallLoop {
         id: u64,
         principal: Principal,
         sha256: String,
         bytes: WireBytes,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_decodes: Option<u64>,
     },
     /// **The agent's wire file, read back** (Spec 7.4), under the same
-    /// conditions with `read-loop`; answered by a `loop` frame.
+    /// conditions with `read-loop`; answered by a `loop` frame. A loop by
+    /// name (Spec 7.12) goes only to an admin-con that stated
+    /// [`capability::NAMED`]; with none, the read is the loop `default`'s.
     ReadLoop {
         id: u64,
         principal: Principal,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// **The laid loops, listed** (Spec 7.12; the contract's section 8.9,
+    /// version 10): sent only to an admin-con that stated
+    /// [`capability::NAMED`] and whose ceiling carries `read-loop`, the
+    /// list's line; answered by a `loop` frame carrying `loops`.
+    ListLoops {
+        id: u64,
+        principal: Principal,
+    },
+    /// **One laid loop, removed** (Spec 7.12; the contract's section 8.9,
+    /// version 10): sent only to an admin-con that stated
+    /// [`capability::NAMED`] and whose ceiling carries `remove-loop`; the
+    /// name is of 8.9's grammar, `wires` reserved. Answered by a `verb`
+    /// frame.
+    RemoveLoop {
+        id: u64,
+        principal: Principal,
+        name: String,
+    },
+    /// **A channel's conversation, set or cleared** (Spec 7.12; the
+    /// contract's section 8.19, version 9): sent only to an admin-con that
+    /// stated [`capability::CONVERSATION`] and whose ceiling carries
+    /// `set-conversation`. The channel is a `routes` row's position, 0 to
+    /// 2^53 - 1; the conversation is 1 to 64 bytes of ASCII letters,
+    /// digits, `.`, `_` and `-`, or none to clear it. Answered by a `verb`
+    /// frame.
+    SetConversation {
+        id: u64,
+        principal: Principal,
+        channel: u64,
+        conversation: Option<String>,
     },
     /// **Gate-con's key and request, made on the box** (Spec 7.4): sent only
     /// to an admin-con that stated `gate` and whose ceiling carries

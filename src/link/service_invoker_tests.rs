@@ -1433,6 +1433,7 @@ async fn a_loop_goes_in_as_sent_and_reads_back_as_laid() {
             sha256,
             laid,
             bytes: read,
+            ..
         } => {
             assert_eq!(sha256, sha);
             assert_eq!(read, bytes);

@@ -4,7 +4,7 @@
 //! and every statement that would change a row is rolled back.
 
 use super::identity::{
-    CHECK_LINES, HOLD_LINES, LOOP_LINES, MOVE_LINES, PROMPT_LINES, bearer, name_key,
+    CHECK_LINES, FACE_LINES, HOLD_LINES, LOOP_LINES, MOVE_LINES, PROMPT_LINES, bearer, name_key,
 };
 use super::read::tests::fresh_store;
 
@@ -258,8 +258,9 @@ async fn the_seeded_operator_gains_the_save_point_verbs_and_an_edited_one_is_lef
     assert_eq!(operator.verbs[11..14], PROMPT_LINES);
     assert_eq!(operator.verbs[14..15], CHECK_LINES);
     assert_eq!(operator.verbs[15..17], MOVE_LINES);
-    assert_eq!(operator.verbs[17..], HOLD_LINES);
-    assert_eq!(operator.version, 7);
+    assert_eq!(operator.verbs[17..19], HOLD_LINES);
+    assert_eq!(operator.verbs[19..], FACE_LINES);
+    assert_eq!(operator.version, 8);
     sqlx::query("UPDATE role SET verbs = '{show}' WHERE name = 'observer'")
         .execute(&s.pool)
         .await
@@ -278,7 +279,7 @@ async fn the_seeded_operator_gains_the_save_point_verbs_and_an_edited_one_is_lef
         ["show", "turn"],
         "an operator role an admin narrowed was left as it stands"
     );
-    assert_eq!(operator.version, 8);
+    assert_eq!(operator.version, 9);
 
     sqlx::query(
         "UPDATE role SET verbs = '{turn,stop,unload,load,validate,show}', version = version + 1 WHERE name = 'operator'",
@@ -289,7 +290,7 @@ async fn the_seeded_operator_gains_the_save_point_verbs_and_an_edited_one_is_lef
     sqlx::raw_sql(MIGRATION).execute(&s.pool).await.unwrap();
     let operator = s.role("operator").await.unwrap().unwrap();
     assert_eq!(operator.verbs, WIDENED);
-    assert_eq!(operator.version, 10);
+    assert_eq!(operator.version, 11);
 }
 
 /// **Migration 0041 gives the seeded roles the loop's lines and leaves an
@@ -334,7 +335,7 @@ async fn the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left() {
             "read-loop"
         ]
     );
-    assert_eq!(operator.version, 7);
+    assert_eq!(operator.version, 8);
     let admin = s.role("admin").await.unwrap().unwrap();
     assert!(
         admin
@@ -374,7 +375,7 @@ async fn the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left() {
         "an operator an admin narrowed is left: {:?}",
         operator.verbs
     );
-    assert_eq!(operator.version, 8);
+    assert_eq!(operator.version, 9);
 
     sqlx::query("UPDATE role SET verbs = '{show}', version = version + 1 WHERE name = 'observer'")
         .execute(&s.pool)
@@ -395,7 +396,7 @@ async fn the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left() {
     assert_eq!(observer.verbs, ["show", "read-loop"]);
     assert_eq!(observer.version, 6);
     assert_eq!(operator.verbs[9..], LOOP_LINES);
-    assert_eq!(operator.version, 10);
+    assert_eq!(operator.version, 11);
 }
 
 /// **Migration 0051 gives the seeded roles the prompt's lines and leaves an
@@ -431,11 +432,11 @@ async fn the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left() {
     );
     assert_eq!(observer.version, 3);
     let operator = s.role("operator").await.unwrap().unwrap();
-    assert_eq!(operator.verbs.len(), 19);
+    assert_eq!(operator.verbs.len(), 22);
     assert_eq!(operator.verbs[9..11], LOOP_LINES);
     assert_eq!(operator.verbs[11..14], PROMPT_LINES);
     assert_eq!(operator.verbs[14..15], CHECK_LINES);
-    assert_eq!(operator.version, 7);
+    assert_eq!(operator.version, 8);
     let admin = s.role("admin").await.unwrap().unwrap();
     assert!(
         admin
@@ -474,7 +475,7 @@ async fn the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left() {
         "an operator an admin narrowed is left: {:?}",
         operator.verbs
     );
-    assert_eq!(operator.version, 8);
+    assert_eq!(operator.version, 9);
 
     sqlx::query(
         "UPDATE role SET verbs = '{read-loop,show}', version = version + 1 WHERE name = 'observer'",
@@ -499,7 +500,7 @@ async fn the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left() {
     );
     assert_eq!(observer.version, 6);
     assert_eq!(operator.verbs[11..], PROMPT_LINES);
-    assert_eq!(operator.version, 10);
+    assert_eq!(operator.version, 11);
 }
 
 /// **Migration 0066 gives an unedited `operator` the check's line and
@@ -507,7 +508,7 @@ async fn the_seeded_roles_gain_the_prompts_lines_and_an_edited_one_is_left() {
 /// `weaver-admin-operator-contract` section 8.13 at WeaverAgent main
 /// `29021b0f`, where #750 merged; rule B): on a fresh store `operator` carries 0051's
 /// fourteen and `check-model`, 0073's two and 0076's two after it at
-/// version 7, and
+/// version 8, and
 /// `observer` never carries
 /// it; its role statements run again over an `operator` an admin narrowed
 /// leave it as it stands, and over 0051's fourteen written in another order
@@ -533,9 +534,9 @@ async fn the_unedited_operator_gains_the_checks_line_and_an_edited_one_is_left()
         observer.verbs
     );
     let operator = s.role("operator").await.unwrap().unwrap();
-    assert_eq!(operator.verbs.len(), 19);
+    assert_eq!(operator.verbs.len(), 22);
     assert_eq!(operator.verbs[14..15], CHECK_LINES);
-    assert_eq!(operator.version, 7);
+    assert_eq!(operator.version, 8);
 
     sqlx::query(
         "UPDATE role SET verbs = '{show,validate,load,unload,stop,save-point,restore,force-unload,turn,install-loop,read-loop,read-prompt,list-save-points}', \
@@ -552,7 +553,7 @@ async fn the_unedited_operator_gains_the_checks_line_and_an_edited_one_is_left()
         "an operator an admin narrowed is left"
     );
     assert!(!operator.verbs.iter().any(|v| v == CHECK_LINES[0]));
-    assert_eq!(operator.version, 8);
+    assert_eq!(operator.version, 9);
 
     sqlx::query(
         "UPDATE role SET verbs = '{list-save-points,read-prompt,seed,read-loop,install-loop,turn,force-unload,restore,save-point,stop,unload,load,validate,show}', \
@@ -566,7 +567,7 @@ async fn the_unedited_operator_gains_the_checks_line_and_an_edited_one_is_left()
     assert_eq!(operator.verbs[9..11], LOOP_LINES);
     assert_eq!(operator.verbs[11..14], PROMPT_LINES);
     assert_eq!(operator.verbs[14..], CHECK_LINES);
-    assert_eq!(operator.version, 10);
+    assert_eq!(operator.version, 11);
     let after = s.role("observer").await.unwrap().unwrap();
     assert_eq!(
         (after.verbs, after.version),
@@ -576,7 +577,7 @@ async fn the_unedited_operator_gains_the_checks_line_and_an_edited_one_is_left()
 
 /// **Migration 0073 gives the unedited `operator` the move's two lines**
 /// (Spec 2.13 and 7.9): on a fresh store `operator` carries 0066's fifteen
-/// and `lay-schema` and `install-state`, 0076's two after them at version 7,
+/// and `lay-schema` and `install-state`, 0076's two and 0079's three after them at version 8,
 /// and `observer` carries
 /// neither; its role statements run again over an `operator` an admin
 /// narrowed leave it as it stands, and over 0066's fifteen written in
@@ -606,10 +607,11 @@ async fn the_unedited_operator_gains_the_moves_lines_and_an_edited_one_is_left()
         observer.verbs
     );
     let operator = s.role("operator").await.unwrap().unwrap();
-    assert_eq!(operator.verbs.len(), 19);
+    assert_eq!(operator.verbs.len(), 22);
     assert_eq!(operator.verbs[15..17], MOVE_LINES);
-    assert_eq!(operator.verbs[17..], HOLD_LINES);
-    assert_eq!(operator.version, 7);
+    assert_eq!(operator.verbs[17..19], HOLD_LINES);
+    assert_eq!(operator.verbs[19..], FACE_LINES);
+    assert_eq!(operator.version, 8);
 
     sqlx::query(
         "UPDATE role SET verbs = '{show,validate,load,unload,stop,turn,seed}', \
@@ -625,7 +627,7 @@ async fn the_unedited_operator_gains_the_moves_lines_and_an_edited_one_is_left()
         7,
         "an operator an admin narrowed is left"
     );
-    assert_eq!(operator.version, 8);
+    assert_eq!(operator.version, 9);
 
     sqlx::query(
         "UPDATE role SET verbs = '{check-model,list-save-points,read-prompt,seed,read-loop,install-loop,turn,force-unload,restore,save-point,stop,unload,load,validate,show}', \
@@ -638,7 +640,7 @@ async fn the_unedited_operator_gains_the_moves_lines_and_an_edited_one_is_left()
     let operator = s.role("operator").await.unwrap().unwrap();
     assert_eq!(operator.verbs[14..15], CHECK_LINES);
     assert_eq!(operator.verbs[15..], MOVE_LINES);
-    assert_eq!(operator.version, 10);
+    assert_eq!(operator.version, 11);
     let after = s.role("observer").await.unwrap().unwrap();
     assert_eq!(
         (after.verbs, after.version),
@@ -650,11 +652,13 @@ async fn the_unedited_operator_gains_the_moves_lines_and_an_edited_one_is_left()
 /// (`weaver-admin-operator-contract` section 8.17 at WeaverAgent main
 /// `f459becb`, where #809 merged; the Planner's pick of 2026-12-16): on a
 /// fresh store `operator` carries 0073's seventeen and `release-turn` and
-/// `refuse-turn` at version 7, and `observer` carries neither; its role
+/// `refuse-turn`, 0079's three after them, at version 8, and `observer`
+/// carries neither; its role
 /// statements run again over an `operator` an admin narrowed leave it as it
 /// stands, and over 0073's seventeen written in another order widen it, the
 /// version moving with its verbs, `observer` untouched. The vocabulary
-/// takes both, and no role may name `install-tables`.
+/// takes both, and no role may name a line outside it (`install-tables`
+/// joined it in 0079).
 ///
 /// Perturbation (measured 2026-12-16): drop the statement's superset test,
 /// and the narrowed operator is widened.
@@ -679,10 +683,10 @@ async fn the_unedited_operator_gains_a_held_turns_lines_and_an_edited_one_is_lef
         observer.verbs
     );
     let operator = s.role("operator").await.unwrap().unwrap();
-    assert_eq!(operator.verbs.len(), 19);
-    assert_eq!(operator.verbs[17..], HOLD_LINES);
-    assert_eq!(operator.version, 7);
-    assert_eq!(super::identity::VOCABULARY[17..], HOLD_LINES);
+    assert_eq!(operator.verbs.len(), 22);
+    assert_eq!(operator.verbs[17..19], HOLD_LINES);
+    assert_eq!(operator.version, 8);
+    assert_eq!(super::identity::VOCABULARY[17..19], HOLD_LINES);
 
     sqlx::query(
         "UPDATE role SET verbs = '{show,validate,load,unload,stop,turn,lay-schema}', \
@@ -698,7 +702,7 @@ async fn the_unedited_operator_gains_a_held_turns_lines_and_an_edited_one_is_lef
         7,
         "an operator an admin narrowed is left"
     );
-    assert_eq!(operator.version, 8);
+    assert_eq!(operator.version, 9);
 
     sqlx::query(
         "UPDATE role SET verbs = '{install-state,lay-schema,check-model,list-save-points,read-prompt,seed,read-loop,install-loop,turn,force-unload,restore,save-point,stop,unload,load,validate,show}', \
@@ -711,20 +715,109 @@ async fn the_unedited_operator_gains_a_held_turns_lines_and_an_edited_one_is_lef
     let operator = s.role("operator").await.unwrap().unwrap();
     assert_eq!(operator.verbs[15..17], MOVE_LINES);
     assert_eq!(operator.verbs[17..], HOLD_LINES);
-    assert_eq!(operator.version, 10);
+    assert_eq!(operator.version, 11);
     let after = s.role("observer").await.unwrap().unwrap();
     assert_eq!(
         (after.verbs, after.version),
         (observer.verbs, observer.version)
     );
     let refused = sqlx::query(
-        "UPDATE role SET verbs = '{show,install-tables}', version = version + 1 \
+        "UPDATE role SET verbs = '{show,list-loops}', version = version + 1 \
          WHERE name = 'observer'",
     )
     .execute(&s.pool)
     .await;
+    assert!(refused.is_err(), "list-loops is in no role's vocabulary");
+}
+
+/// **Migration 0079 gives the unedited `operator` the faces' three lines**
+/// (`weaver-admin-operator-contract` sections 8.9, 8.18 and 8.19 at
+/// WeaverAgent main `1d869a61`; the operator's approval of 2026-12-18): on
+/// a fresh store `operator` carries 0076's nineteen and `install-tables`,
+/// `set-conversation` and `remove-loop` at version 8, and `observer`
+/// carries none; its role statements run again over an `operator` an admin
+/// narrowed leave it as it stands, over one an admin widened past 0076's
+/// lines too, and over 0076's nineteen written in another order widen it,
+/// the version moving with its verbs, `observer` untouched.
+///
+/// Perturbation (measured 2026-12-18): drop the statement's subset test,
+/// and the operator an admin widened is rewritten.
+#[tokio::test]
+async fn the_unedited_operator_gains_the_faces_lines_and_an_edited_one_is_left() {
+    // The role statements alone: the migration's tables stand once.
+    let roles = include_str!("../../migrations/0079_the_faces_lines.sql")
+        .split("-- **A channel's conversation a person asked set**")
+        .next()
+        .unwrap();
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let observer = s.role("observer").await.unwrap().unwrap();
     assert!(
-        refused.is_err(),
-        "install-tables is in no role's vocabulary"
+        !observer
+            .verbs
+            .iter()
+            .any(|v| FACE_LINES.contains(&v.as_str())),
+        "{:?}",
+        observer.verbs
+    );
+    let operator = s.role("operator").await.unwrap().unwrap();
+    assert_eq!(operator.verbs.len(), 22);
+    assert_eq!(operator.verbs[19..], FACE_LINES);
+    assert_eq!(operator.version, 8);
+    assert_eq!(super::identity::VOCABULARY[19..], FACE_LINES);
+
+    sqlx::query(
+        "UPDATE role SET verbs = '{show,validate,load,unload,stop,turn,remove-loop}', \
+         version = version + 1 WHERE name = 'operator'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(roles).execute(&s.pool).await.unwrap();
+    let operator = s.role("operator").await.unwrap().unwrap();
+    assert_eq!(
+        operator.verbs.len(),
+        7,
+        "an operator an admin narrowed is left"
+    );
+    assert_eq!(operator.version, 9);
+
+    let nineteen: Vec<&str> = super::identity::VOCABULARY[..19].to_vec();
+    let widened: Vec<&str> = nineteen
+        .iter()
+        .copied()
+        .chain(["set-conversation"])
+        .collect();
+    sqlx::query("UPDATE role SET verbs = $1, version = version + 1 WHERE name = 'operator'")
+        .bind(&widened)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(roles).execute(&s.pool).await.unwrap();
+    let operator = s.role("operator").await.unwrap().unwrap();
+    assert_eq!(
+        (operator.verbs.len(), operator.version),
+        (20, 10),
+        "an operator an admin widened past 0076's lines is left"
+    );
+
+    let reversed: Vec<&str> = nineteen.iter().rev().copied().collect();
+    sqlx::query("UPDATE role SET verbs = $1, version = version + 1 WHERE name = 'operator'")
+        .bind(&reversed)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(roles).execute(&s.pool).await.unwrap();
+    let operator = s.role("operator").await.unwrap().unwrap();
+    assert_eq!(operator.verbs.len(), 22);
+    assert_eq!(operator.verbs[17..19], HOLD_LINES);
+    assert_eq!(operator.verbs[19..], FACE_LINES);
+    assert_eq!(operator.version, 12);
+    let after = s.role("observer").await.unwrap().unwrap();
+    assert_eq!(
+        (after.verbs, after.version),
+        (observer.verbs, observer.version)
     );
 }

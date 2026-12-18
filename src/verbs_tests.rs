@@ -2496,6 +2496,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         .chain(crate::store::identity::CHECK_LINES)
         .chain(crate::store::identity::MOVE_LINES)
         .chain(crate::store::identity::HOLD_LINES)
+        .chain(crate::store::identity::FACE_LINES)
     {
         assert!(
             !page.contains(&format!("verb-{line}")) && !page.contains(&format!(">{line}</button>")),

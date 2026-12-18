@@ -396,6 +396,93 @@ pub trait Invoker: Send + Sync + 'static {
             message: "this invoker carries no tables' install; install-tables did not run".into(),
         }))
     }
+    /// **Whether the hello states `conversation`** (Spec 7.12): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 9 and the invoker
+    /// carries a channel's conversation. One that says no is never sent
+    /// the frame.
+    fn speaks_conversation(&self) -> bool {
+        false
+    }
+    /// **Set or clear a channel's conversation** (the contract's section
+    /// 8.19), a verb ask by `set-conversation` in everything. An invoker
+    /// that carries none answers `not_started`.
+    fn set_conversation(
+        &self,
+        _agent: &str,
+        _channel: u64,
+        _conversation: Option<&str>,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no conversation; set-conversation did not run".into(),
+        }))
+    }
+    /// **Whether the hello states `named`** (Spec 7.12): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 10. One that says
+    /// no is never sent a loop by name, the list or a removal.
+    fn speaks_named(&self) -> bool {
+        false
+    }
+    /// **Install a loop by name, with its cap** (the contract's section
+    /// 8.9, version 10), as [`Invoker::install_loop`] does `default`'s. An
+    /// invoker that carries no names answers `not_started`.
+    fn install_named_loop(
+        &self,
+        _agent: &str,
+        _name: &str,
+        _max_decodes: Option<u64>,
+        _sha256: &str,
+        _bytes: &[u8],
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no loop by name; install-loop did not run".into(),
+        }))
+    }
+    /// **Read a loop back by name** (the contract's section 8.9, version
+    /// 10). An invoker that carries no names answers `not_started`.
+    fn read_named_loop(
+        &self,
+        _agent: &str,
+        _name: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<service_invoker::LoopRead, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no loop by name; read-loop did not run".into(),
+        }))
+    }
+    /// **List the laid loops** (the contract's section 8.9, version 10), a
+    /// read under `read-loop`'s grant. An invoker that carries no names
+    /// answers `not_started`.
+    fn list_loops(
+        &self,
+        _agent: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<service_invoker::LoopsRead, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no list of loops; read-loop did not run".into(),
+        }))
+    }
+    /// **Remove one laid loop** (the contract's section 8.9, version 10),
+    /// a verb ask by `remove-loop` in everything. An invoker that carries
+    /// no names answers `not_started`.
+    fn remove_loop(
+        &self,
+        _agent: &str,
+        _name: &str,
+        _principal: &Principal,
+    ) -> impl Future<Output = Result<VerbOutcome, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no removal; remove-loop did not run".into(),
+        }))
+    }
 }
 
 /// **An invoker that grants nothing**: an empty `grants`, so the ceiling is
@@ -1899,6 +1986,8 @@ pub async fn run<I: Invoker>(
                 let mut seeds = false;
                 let mut moves = false;
                 let mut holds = false;
+                let mut conversations = false;
+                let mut named = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
@@ -1909,6 +1998,8 @@ pub async fn run<I: Invoker>(
                             seeds = invoker.speaks_seed();
                             moves = invoker.speaks_move();
                             holds = invoker.speaks_hold();
+                            conversations = invoker.speaks_conversation();
+                            named = invoker.speaks_named();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -1979,6 +2070,8 @@ pub async fn run<I: Invoker>(
                             seeds,
                             moves,
                             holds,
+                            conversations,
+                            named,
                         },
                         offered.is_ok(),
                     )),
@@ -2101,11 +2194,30 @@ struct Ask {
 /// checked against each other when the frame came, a read nothing.
 enum AskKind {
     Verb,
+    /// An install, of a loop by name and with a cap where the server named
+    /// either (Spec 7.12), else of `default`.
     InstallLoop {
         sha256: String,
         bytes: Vec<u8>,
+        name: Option<String>,
+        max_decodes: Option<u64>,
     },
-    ReadLoop,
+    /// A read, of a loop by name where the server named one, else of
+    /// `default`.
+    ReadLoop {
+        name: Option<String>,
+    },
+    /// The laid loops, listed (Spec 7.12), under `read-loop`'s grant.
+    ListLoops,
+    /// One laid loop, removed (Spec 7.12).
+    RemoveLoop {
+        name: String,
+    },
+    /// A channel's conversation, set or cleared (Spec 7.12).
+    SetConversation {
+        channel: u64,
+        conversation: Option<String>,
+    },
     GateRequest,
     GateAdopt {
         sha256: String,
@@ -2191,6 +2303,10 @@ const RELEASE_TURN: &str = "release-turn";
 const REFUSE_TURN: &str = "refuse-turn";
 /// The line of an `install_tables`, which answers in a `verb` frame.
 const INSTALL_TABLES: &str = "install-tables";
+/// The line of a `remove_loop`, which answers in a `verb` frame.
+const REMOVE_LOOP: &str = "remove-loop";
+/// The line of a `set_conversation`, which answers in a `verb` frame.
+const SET_CONVERSATION: &str = "set-conversation";
 /// The line of a `read_prompt`, which answers in a `prompt` frame of its own.
 const READ_PROMPT: &str = "read-prompt";
 /// The line of the save points, asked in a `verb` frame and sent to the
@@ -2626,13 +2742,60 @@ async fn relay<I: Invoker>(
                             AskKind::Verb => {
                                 invoker.run(&agent, &verb, &principal).await.map(Done::Verb)
                             }
-                            AskKind::InstallLoop { sha256, bytes } => invoker
+                            // **A name or a cap goes by name** (Spec 7.12); an
+                            // install naming neither lays `default` as before.
+                            AskKind::InstallLoop {
+                                sha256,
+                                bytes,
+                                name: None,
+                                max_decodes: None,
+                            } => invoker
                                 .install_loop(&agent, &sha256, &bytes, &principal)
                                 .await
                                 .map(Done::Verb),
-                            AskKind::ReadLoop => {
+                            AskKind::InstallLoop {
+                                sha256,
+                                bytes,
+                                name,
+                                max_decodes,
+                            } => invoker
+                                .install_named_loop(
+                                    &agent,
+                                    name.as_deref().unwrap_or(admin_service::DEFAULT_LOOP),
+                                    max_decodes,
+                                    &sha256,
+                                    &bytes,
+                                    &principal,
+                                )
+                                .await
+                                .map(Done::Verb),
+                            AskKind::ReadLoop { name: None } => {
                                 invoker.read_loop(&agent, &principal).await.map(Done::Loop)
                             }
+                            AskKind::ReadLoop { name: Some(name) } => invoker
+                                .read_named_loop(&agent, &name, &principal)
+                                .await
+                                .map(Done::Loop),
+                            AskKind::ListLoops => invoker
+                                .list_loops(&agent, &principal)
+                                .await
+                                .map(Done::Loops),
+                            AskKind::RemoveLoop { name } => invoker
+                                .remove_loop(&agent, &name, &principal)
+                                .await
+                                .map(Done::Verb),
+                            AskKind::SetConversation {
+                                channel,
+                                conversation,
+                            } => invoker
+                                .set_conversation(
+                                    &agent,
+                                    channel,
+                                    conversation.as_deref(),
+                                    &principal,
+                                )
+                                .await
+                                .map(Done::Verb),
                             AskKind::GateRequest => invoker
                                 .gate_request(&agent, &principal)
                                 .await
@@ -2947,6 +3110,7 @@ enum Invocation {
 enum Done {
     Verb(VerbOutcome),
     Loop(service_invoker::LoopRead),
+    Loops(service_invoker::LoopsRead),
     Prompt(service_invoker::PromptRead),
 }
 
@@ -2959,6 +3123,7 @@ fn fault_frame(id: u64, verb: &str, fault: VerbFault) -> FromClient {
             id,
             laid: None,
             none: false,
+            loops: None,
             outcome: None,
             error: Some(fault),
         }
@@ -2986,7 +3151,7 @@ fn fault_frame(id: u64, verb: &str, fault: VerbFault) -> FromClient {
 /// ended, and whether admin acted before it was is not known here. **A verb
 /// declined before its run began answers `not_started`.**
 fn answer(id: u64, verb: &str, invocation: Invocation, bound: Duration) -> FromClient {
-    use service_invoker::{LoopRead, PromptRead};
+    use service_invoker::{LoopRead, LoopsRead, PromptRead};
     match invocation {
         Invocation::NotStarted(verb) => not_started(id, &verb),
         Invocation::Ran(Some(Ok(Done::Verb(outcome)))) => FromClient::Verb {
@@ -3000,11 +3165,15 @@ fn answer(id: u64, verb: &str, invocation: Invocation, bound: Duration) -> FromC
                     sha256,
                     laid,
                     bytes,
+                    name,
+                    max_decodes,
                 } => (
                     Some(LaidLoop {
                         sha256,
                         laid,
                         bytes: WireBytes::of(&bytes),
+                        name,
+                        max_decodes,
                     }),
                     false,
                     None,
@@ -3016,6 +3185,21 @@ fn answer(id: u64, verb: &str, invocation: Invocation, bound: Duration) -> FromC
                 id,
                 laid,
                 none,
+                loops: None,
+                outcome,
+                error: None,
+            }
+        }
+        Invocation::Ran(Some(Ok(Done::Loops(read)))) => {
+            let (loops, outcome) = match read {
+                LoopsRead::Listed(loops) => (Some(loops), None),
+                LoopsRead::Refused(outcome) => (None, Some(outcome)),
+            };
+            FromClient::Loop {
+                id,
+                laid: None,
+                none: false,
+                loops,
                 outcome,
                 error: None,
             }
@@ -3255,6 +3439,8 @@ struct Speaks {
     seeds: bool,
     moves: bool,
     holds: bool,
+    conversations: bool,
+    named: bool,
 }
 
 fn capabilities(speaks: Speaks, transfer: bool) -> Vec<String> {
@@ -3266,6 +3452,8 @@ fn capabilities(speaks: Speaks, transfer: bool) -> Vec<String> {
         seeds,
         moves,
         holds,
+        conversations,
+        named,
     } = speaks;
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
     if transfer {
@@ -3291,6 +3479,12 @@ fn capabilities(speaks: Speaks, transfer: bool) -> Vec<String> {
     }
     if holds {
         names.push(capability::HOLD.to_owned());
+    }
+    if conversations {
+        names.push(capability::CONVERSATION.to_owned());
+    }
+    if named {
+        names.push(capability::NAMED.to_owned());
     }
     names
 }
@@ -3350,6 +3544,8 @@ async fn handle(
                 RELEASE_TURN,
                 REFUSE_TURN,
                 INSTALL_TABLES,
+                REMOVE_LOOP,
+                SET_CONVERSATION,
             ]
             .contains(&verb.as_str())
             {
@@ -3378,6 +3574,8 @@ async fn handle(
             principal,
             sha256,
             bytes,
+            name,
+            max_decodes,
         }) => {
             // **The bytes are checked against the digest the server named
             // when the frame comes** (Spec 7.4), before the ask is queued:
@@ -3402,7 +3600,12 @@ async fn handle(
                         id,
                         INSTALL_LOOP.to_owned(),
                         principal,
-                        AskKind::InstallLoop { sha256, bytes },
+                        AskKind::InstallLoop {
+                            sha256,
+                            bytes,
+                            name,
+                            max_decodes,
+                        },
                     )
                     .await
                 }
@@ -3863,7 +4066,11 @@ async fn handle(
                     .map(Ended::Lost)
             }
         }
-        Incoming::Frame(ToClient::ReadLoop { id, principal }) => {
+        Incoming::Frame(ToClient::ReadLoop {
+            id,
+            principal,
+            name,
+        }) => {
             admit(
                 conn,
                 queue,
@@ -3872,7 +4079,66 @@ async fn handle(
                 id,
                 READ_LOOP.to_owned(),
                 principal,
-                AskKind::ReadLoop,
+                AskKind::ReadLoop { name },
+            )
+            .await
+        }
+        // **The loops by name, their list and a removal** (Spec 7.12):
+        // queued as the server sent them. A name or a cap out of the
+        // contract's grammar is the server's defect, answered `not_started`
+        // by the invoker before a connection opens, as is any of them asked
+        // of a service below version 10.
+        Incoming::Frame(ToClient::ListLoops { id, principal }) => {
+            admit(
+                conn,
+                queue,
+                ceiling,
+                agent,
+                id,
+                READ_LOOP.to_owned(),
+                principal,
+                AskKind::ListLoops,
+            )
+            .await
+        }
+        Incoming::Frame(ToClient::RemoveLoop {
+            id,
+            principal,
+            name,
+        }) => {
+            admit(
+                conn,
+                queue,
+                ceiling,
+                agent,
+                id,
+                REMOVE_LOOP.to_owned(),
+                principal,
+                AskKind::RemoveLoop { name },
+            )
+            .await
+        }
+        // **A channel's conversation** (Spec 7.12), queued as sent; a channel
+        // or a conversation out of the contract's grammar is answered
+        // `not_started` by the invoker before a connection opens.
+        Incoming::Frame(ToClient::SetConversation {
+            id,
+            principal,
+            channel,
+            conversation,
+        }) => {
+            admit(
+                conn,
+                queue,
+                ceiling,
+                agent,
+                id,
+                SET_CONVERSATION.to_owned(),
+                principal,
+                AskKind::SetConversation {
+                    channel,
+                    conversation,
+                },
             )
             .await
         }
@@ -3905,7 +4171,7 @@ mod bound_tests {
         assert_eq!(bound_of(&AskKind::CheckModel, verb, check), check);
         for kind in [
             AskKind::Verb,
-            AskKind::ReadLoop,
+            AskKind::ReadLoop { name: None },
             AskKind::SavePoints,
             AskKind::RestoreNamed {
                 save_point: "0001-a.save-point".into(),

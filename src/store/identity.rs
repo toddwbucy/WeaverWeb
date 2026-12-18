@@ -32,8 +32,9 @@ pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 /// model's check at its version 5 (Spec 7.6; migration `0066`), the
 /// move's two lines at its version 8 (Spec 7.9; migration `0073`), and a
 /// held turn's two answers at its version 9 (the contract's section 8.17;
-/// migration `0076`).
-pub const VOCABULARY: [&str; 19] = [
+/// migration `0076`), and the faces' three lines at its versions 9 and 10
+/// (its sections 8.18, 8.19 and 8.9; migration `0079`).
+pub const VOCABULARY: [&str; 22] = [
     "show",
     "validate",
     "load",
@@ -53,15 +54,27 @@ pub const VOCABULARY: [&str; 19] = [
     "install-state",
     "release-turn",
     "refuse-turn",
+    "install-tables",
+    "set-conversation",
+    "remove-loop",
 ];
 
 /// **A held turn's two answers** (the operator contract's section 8.17):
 /// in the vocabulary and the `operator` role, never `observer`'s, since an
 /// answer lets a held turn go on to the dialer or refuses it; asked only
 /// by the `held_turn` frame of a connection that stated `hold`, never
-/// among the agent page's plain lifecycle forms. Version 9's third line,
-/// `install-tables`, joins with the act that asks it.
+/// among the agent page's plain lifecycle forms.
 pub const HOLD_LINES: [&str; 2] = ["release-turn", "refuse-turn"];
+
+/// **The faces' three lines** (the operator contract's sections 8.18, 8.19
+/// and 8.9; migration `0079`): the tables installed alone and a channel's
+/// conversation at its version 9, and a loop's removal at its version 10.
+/// In the vocabulary and the `operator` role, never `observer`'s, since
+/// each changes what the agent holds or what its next turn reads; each
+/// asked only by a frame of its own, of a connection that stated `hold`,
+/// or `named` for the removal, never among the agent page's plain
+/// lifecycle forms.
+pub const FACE_LINES: [&str; 3] = ["install-tables", "set-conversation", "remove-loop"];
 
 /// **The model's check** (Spec 7.6, 6.2): in the vocabulary and the
 /// `operator` role, and asked only from Confirm's pane once the setup is

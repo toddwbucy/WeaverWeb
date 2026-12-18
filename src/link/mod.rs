@@ -70,6 +70,8 @@ mod client_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod deadline_tests;
 #[cfg(test)]
+mod faces_asks_tests;
+#[cfg(test)]
 pub(crate) mod fake_relay;
 #[cfg(test)]
 pub(crate) mod fake_service;

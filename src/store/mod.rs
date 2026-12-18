@@ -27,6 +27,7 @@ pub(crate) mod commit;
 pub mod declarations;
 pub mod draft_write;
 pub mod experiment;
+pub mod faces;
 pub mod grants;
 pub mod held_answer;
 pub mod hugging_face;

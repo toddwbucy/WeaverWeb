@@ -59,7 +59,7 @@ use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
     TupleWrite,
 };
-use crate::link::state_install::{SchemaLay, StateInstall};
+use crate::link::state_install::{SchemaLay, StateInstall, TablesInstall};
 use crate::link::state_seed::StateSeed;
 use crate::store::access::{shared_hold, verbs_granted_in};
 use crate::store::alerts::{AlertKind, InboxRow, Raise, STDERR_BOUND, TakenEntry, bounded as cut};
@@ -589,6 +589,19 @@ struct LiveConnection {
     /// did not is refused as outside what it carries, whatever the ceiling
     /// names.
     holds: bool,
+    /// **Whether this connection takes a channel's conversation** (Spec
+    /// 7.12): its hello stated [`capability::CONVERSATION`], as `holds` is
+    /// held.
+    conversations: bool,
+    /// **Whether this connection takes the loops by name, their list and
+    /// a removal** (Spec 7.12): its hello stated [`capability::NAMED`],
+    /// which admin-con states only where its service opened at the operator
+    /// contract's version 10, as `holds` is held. An install or a read
+    /// naming a loop or a cap, a list or a removal asked of one that did
+    /// not is refused as outside what it carries, whatever the ceiling
+    /// names, since one built before the names would drop them and lay
+    /// `default`.
+    named: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -691,6 +704,27 @@ enum Expect {
         run: String,
         turn: String,
     },
+    /// `loop_installed`, naming the digest and the size sent, and the loop
+    /// and cap asked, 8 where none was (Spec 7.12; section 8.9).
+    InstalledNamed {
+        sha256: String,
+        size: usize,
+        name: String,
+        max_decodes: u64,
+    },
+    /// A read of the loop named, whose laid loop names it (Spec 7.12).
+    ReadNamed(String),
+    /// A list of the laid loops (Spec 7.12): a `loop` frame carrying
+    /// `loops`, never a laid loop or none.
+    Listed,
+    /// `loop_removed`, naming the loop asked (Spec 7.12; section 8.9).
+    Removed(String),
+    /// `conversation_kept`, naming the channel and the conversation sent
+    /// and `at` of `next_turn` or `next_load` (Spec 7.12; section 8.19).
+    ConversationKept(ConversationSet),
+    /// `tables_installed`, naming the digest and the size sent and a save
+    /// point (Spec 7.12; section 8.18).
+    TablesInstalled(String, usize),
 }
 
 /// The connection's map from an ask's id to its record.
@@ -1007,6 +1041,73 @@ pub enum Act {
     /// 8.17): the answer, and the run and turn the trace's `Held` record
     /// names, in one `held_turn`, by `release-turn` or `refuse-turn`.
     HeldTurn(HeldTurnAnswer),
+    /// **A laid loop read back by name** (Spec 7.12; the contract's section
+    /// 8.9, version 10), by `read-loop`.
+    ReadNamedLoop(String),
+    /// **The laid loops, listed** (Spec 7.12; section 8.9, version 10),
+    /// under `read-loop`'s grant.
+    ListLoops,
+    /// **One laid loop, removed** (Spec 7.12; section 8.9, version 10), by
+    /// `remove-loop`.
+    RemoveLoop(String),
+    /// **A channel's conversation, set or cleared** (Spec 7.12; section
+    /// 8.19, version 9), by `set-conversation`.
+    SetConversation(ConversationSet),
+    /// **The tables installed alone** (Spec 7.12; section 8.18, version 9),
+    /// by `install-tables`.
+    InstallTables(TablesInstall),
+}
+
+/// **A channel's conversation to set** (Spec 7.12; the contract's section
+/// 8.19): the `routes` row's position, 0 to 2^53 - 1, and the conversation,
+/// 1 to 64 bytes of ASCII letters, digits, `.`, `_` and `-`, or none to
+/// clear it. Checked when it is made, before any record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationSet {
+    channel: u64,
+    conversation: Option<String>,
+}
+
+impl ConversationSet {
+    /// The set of `channel` to `conversation`, or why not.
+    pub fn new(channel: u64, conversation: Option<&str>) -> Result<Self, String> {
+        if channel > crate::link::admin_service::CHANNEL_MAX {
+            return Err(format!("the channel {channel} passes 2^53 - 1"));
+        }
+        if let Some(c) = conversation
+            && !crate::link::admin_service::is_conversation(c)
+        {
+            return Err(
+                "the conversation is not 1 to 64 bytes of ASCII letters, digits, ., _ and -".into(),
+            );
+        }
+        Ok(Self {
+            channel,
+            conversation: conversation.map(str::to_owned),
+        })
+    }
+
+    /// The channel, a `routes` row's position.
+    pub fn channel(&self) -> u64 {
+        self.channel
+    }
+
+    /// The conversation, none where the set clears the channel.
+    pub fn conversation(&self) -> Option<&str> {
+        self.conversation.as_deref()
+    }
+}
+
+/// **A loop's name, checked** (Spec 7.12; the contract's section 8.9):
+/// 1 to 64 bytes of `a` to `z`, `0` to `9` and `-`, never `wires`.
+pub fn loop_name(name: &str) -> Result<String, String> {
+    if crate::link::admin_service::is_loop_name(name) {
+        Ok(name.to_owned())
+    } else {
+        Err(format!(
+            "{name:?} is not 1 to 64 bytes of a to z, 0 to 9 and -, other than wires"
+        ))
+    }
 }
 
 /// **The capability an act needs of its connection beyond its line** (Spec
@@ -1018,6 +1119,10 @@ enum Needs {
     Seed,
     Move,
     Hold,
+    /// A loop by name, a cap, the list or a removal (Spec 7.12).
+    Named,
+    /// A channel's conversation (Spec 7.12).
+    Conversation,
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1064,6 +1169,10 @@ pub struct LoopInstall {
     loop_id: String,
     sha256: String,
     bytes: Vec<u8>,
+    /// The loop's name and cap where the install names either (Spec
+    /// 7.12), else `default` at the default cap.
+    name: Option<String>,
+    max_decodes: Option<u64>,
 }
 
 impl LoopInstall {
@@ -1094,7 +1203,29 @@ impl LoopInstall {
             loop_id: loop_id.to_owned(),
             sha256: sha256.to_owned(),
             bytes,
+            name: None,
+            max_decodes: None,
         })
+    }
+
+    /// **The install laid as the loop `name`, with its decode cap** (Spec
+    /// 7.12; the contract's section 8.9, version 10), or why not: a name
+    /// out of 8.9's grammar, or a cap outside 1 to 63. Asked only of a
+    /// connection that stated `named`.
+    pub fn named(mut self, name: &str, max_decodes: Option<u64>) -> Result<Self, String> {
+        self.name = Some(loop_name(name)?);
+        if let Some(cap) = max_decodes
+            && !crate::link::admin_service::MAX_DECODES.contains(&cap)
+        {
+            return Err(format!("the cap {cap} is outside 1 to 63"));
+        }
+        self.max_decodes = max_decodes;
+        Ok(self)
+    }
+
+    /// Whether the install names a loop or a cap.
+    fn is_named(&self) -> bool {
+        self.name.is_some() || self.max_decodes.is_some()
     }
 
     /// The saved version's identity.
@@ -1125,12 +1256,24 @@ impl std::fmt::Debug for LoopInstall {
 /// load would refuse.
 #[derive(Debug, Clone)]
 pub enum LoopBack {
+    /// The loop laid; where the service named them (version 10), its name
+    /// and decode cap.
     Laid {
         sha256: String,
         laid: String,
         bytes: Vec<u8>,
+        name: Option<String>,
+        max_decodes: Option<u64>,
     },
     None,
+    Refused(VerbOutcome),
+}
+
+/// **What a list of the loops found** (Spec 7.12), checked at the door:
+/// the laid loops in name order, or admin's refusal.
+#[derive(Debug, Clone)]
+pub enum LoopsBack {
+    Listed(Vec<crate::link::admin_service::ListedLoop>),
     Refused(VerbOutcome),
 }
 
@@ -1167,7 +1310,12 @@ impl Act {
             | Act::SeedState(_)
             | Act::LaySchema(_)
             | Act::InstallState(_)
-            | Act::HeldTurn(_) => Plane::Admin,
+            | Act::HeldTurn(_)
+            | Act::ReadNamedLoop(_)
+            | Act::ListLoops
+            | Act::RemoveLoop(_)
+            | Act::SetConversation(_)
+            | Act::InstallTables(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
@@ -1176,8 +1324,24 @@ impl Act {
     /// checked against it (Spec 7.4).
     fn expects(&self) -> Expect {
         match self {
+            Act::InstallLoop(install) if install.is_named() => Expect::InstalledNamed {
+                sha256: install.sha256.clone(),
+                size: install.bytes.len(),
+                name: install
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| crate::link::admin_service::DEFAULT_LOOP.to_owned()),
+                max_decodes: install.max_decodes.unwrap_or(8),
+            },
             Act::InstallLoop(install) => {
                 Expect::Installed(install.sha256.clone(), install.bytes.len())
+            }
+            Act::ReadNamedLoop(name) => Expect::ReadNamed(name.clone()),
+            Act::ListLoops => Expect::Listed,
+            Act::RemoveLoop(name) => Expect::Removed(name.clone()),
+            Act::SetConversation(set) => Expect::ConversationKept(set.clone()),
+            Act::InstallTables(install) => {
+                Expect::TablesInstalled(install.sha256.clone(), install.bytes.len())
             }
             Act::GateRequest => Expect::GateRequest,
             Act::GateAdopt(_) => Expect::GateAdopted,
@@ -1235,7 +1399,7 @@ impl Act {
     /// `install-state` do (Spec 7.9), and version 9's three lines (the
     /// contract's sections 8.17 and 8.18). A plain `restore` stays a verb.
     fn is_typed_line_as_verb(&self) -> bool {
-        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables"))
+        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables" | "set-conversation" | "remove-loop"))
     }
 
     /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
@@ -1250,7 +1414,10 @@ impl Act {
             }
             Act::SeedState(_) => Some(Needs::Seed),
             Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
-            Act::HeldTurn(_) => Some(Needs::Hold),
+            Act::HeldTurn(_) | Act::InstallTables(_) => Some(Needs::Hold),
+            Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
+            Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(_) => Some(Needs::Named),
+            Act::SetConversation(_) => Some(Needs::Conversation),
             _ => None,
         }
     }
@@ -1265,6 +1432,14 @@ impl Act {
                 loop_id: install.loop_id.clone(),
                 sha256: install.sha256.clone(),
                 bytes: install.bytes.len(),
+                name: install.name.clone(),
+                max_decodes: install.max_decodes,
+            }),
+            Act::RemoveLoop(name) => Some(Beside::Removal { name: name.clone() }),
+            Act::SetConversation(set) => Some(Beside::Conversation(set.clone())),
+            Act::InstallTables(install) => Some(Beside::Tables {
+                laid: install.laid_version_id().to_owned(),
+                entries: install.entries().to_vec(),
             }),
             Act::InstallPrompt(install) => Some(Beside::Prompt {
                 sha256: install.sha256.clone(),
@@ -1318,6 +1493,10 @@ impl Act {
             Act::LaySchema(_) => "lay-schema",
             Act::InstallState(_) => "install-state",
             Act::HeldTurn(held) => held.line(),
+            Act::ReadNamedLoop(_) | Act::ListLoops => "read-loop",
+            Act::RemoveLoop(_) => "remove-loop",
+            Act::SetConversation(_) => "set-conversation",
+            Act::InstallTables(_) => "install-tables",
         }
     }
 
@@ -1353,19 +1532,67 @@ impl Act {
                 },
             },
             Act::Turn(TurnText(text)) => ToClient::Turn { id, text },
-            Act::InstallLoop(LoopInstall { sha256, bytes, .. }) => ToClient::InstallLoop {
+            Act::InstallLoop(LoopInstall {
+                sha256,
+                bytes,
+                name,
+                max_decodes,
+                ..
+            }) => ToClient::InstallLoop {
                 id,
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
                 },
                 sha256,
                 bytes: WireBytes::of(&bytes),
+                name,
+                max_decodes,
             },
             Act::ReadLoop => ToClient::ReadLoop {
                 id,
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
                 },
+                name: None,
+            },
+            Act::ReadNamedLoop(name) => ToClient::ReadLoop {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                name: Some(name),
+            },
+            Act::ListLoops => ToClient::ListLoops {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+            },
+            Act::RemoveLoop(name) => ToClient::RemoveLoop {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                name,
+            },
+            Act::SetConversation(ConversationSet {
+                channel,
+                conversation,
+            }) => ToClient::SetConversation {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                channel,
+                conversation,
+            },
+            Act::InstallTables(TablesInstall { sha256, bytes, .. }) => ToClient::InstallTables {
+                id,
+                principal: Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                sha256,
+                bytes: WireBytes::of(&bytes),
             },
             Act::GateRequest => ToClient::GateRequest {
                 id,
@@ -1463,6 +1690,19 @@ enum Beside {
         loop_id: String,
         sha256: String,
         bytes: usize,
+        name: Option<String>,
+        max_decodes: Option<u64>,
+    },
+    /// A loop's removal: its name.
+    Removal {
+        name: String,
+    },
+    /// A channel's conversation set.
+    Conversation(ConversationSet),
+    /// The tables' install: the version laid and each table sent.
+    Tables {
+        laid: String,
+        entries: Vec<crate::link::state_install::TablesEntry>,
     },
     Prompt {
         sha256: String,
@@ -1580,6 +1820,8 @@ impl Enqueued {
                     sha256: laid.sha256,
                     laid: laid.laid,
                     bytes,
+                    name: laid.name,
+                    max_decodes: laid.max_decodes,
                 }),
                 Err(why) => Err(VerbError::Server(why.to_owned())),
             },
@@ -1587,6 +1829,22 @@ impl Enqueued {
             Ok(FromClient::Loop {
                 outcome: Some(o), ..
             }) => Ok(LoopBack::Refused(o)),
+            Ok(FromClient::Loop { error: Some(e), .. }) => Err(VerbError::Fault(e)),
+            Ok(_) => Err(VerbError::NotConnected),
+            Err(_) => Err(VerbError::Unanswered),
+        }
+    }
+
+    /// **What a list of the loops found**, or why there is none (Spec
+    /// 7.12): the frame was checked at the door, the list's shape included.
+    pub async fn loops_read(self) -> Result<LoopsBack, VerbError> {
+        match self.reply.await {
+            Ok(FromClient::Loop {
+                loops: Some(loops), ..
+            }) => Ok(LoopsBack::Listed(loops)),
+            Ok(FromClient::Loop {
+                outcome: Some(o), ..
+            }) => Ok(LoopsBack::Refused(o)),
             Ok(FromClient::Loop { error: Some(e), .. }) => Err(VerbError::Fault(e)),
             Ok(_) => Err(VerbError::NotConnected),
             Err(_) => Err(VerbError::Unanswered),
@@ -3553,6 +3811,91 @@ impl Listener {
             .await
     }
 
+    /// **A person's read of one loop by name** (Spec 7.12, 2.13), on the
+    /// same terms as [`Listener::read_loop_for_person`], the connection
+    /// having stated `named`; its laid loop names the loop asked.
+    pub async fn read_named_loop_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        name: &str,
+    ) -> Result<LoopBack, VerbError> {
+        let name = loop_name(name).map_err(VerbError::Server)?;
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::ReadNamedLoop(name))
+            .await?
+            .loop_read()
+            .await
+    }
+
+    /// **A person's list of the laid loops** (Spec 7.12, 2.13), under
+    /// `read-loop`'s grant, the connection having stated `named`; its
+    /// answer awaited without a bound.
+    pub async fn list_loops_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+    ) -> Result<LoopsBack, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::ListLoops)
+            .await?
+            .loops_read()
+            .await
+    }
+
+    /// **A person's removal of one laid loop** (Spec 7.12, 2.13), on the
+    /// same terms with `remove-loop`, the connection having stated `named`;
+    /// beside its first record stands the name. admin's answer is awaited
+    /// without a bound.
+    pub async fn remove_loop_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        name: &str,
+    ) -> Result<VerbOutcome, VerbError> {
+        let name = loop_name(name).map_err(VerbError::Server)?;
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::RemoveLoop(name))
+            .await?
+            .answer()
+            .await
+    }
+
+    /// **A person's set of a channel's conversation** (Spec 7.12, 2.13), on
+    /// the same terms with `set-conversation`, the connection having stated
+    /// `conversation`; beside its first record stand the channel and the
+    /// conversation. admin's answer is awaited without a bound.
+    pub async fn set_conversation_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        set: ConversationSet,
+    ) -> Result<VerbOutcome, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::SetConversation(set))
+            .await?
+            .answer()
+            .await
+    }
+
+    /// **A person's install of the tables alone** (Spec 7.12, 2.13), on the
+    /// same terms with `install-tables`, the connection having stated
+    /// `hold`; beside its first record stand the version laid, each table
+    /// and each row sent, never a value. admin's answer is awaited without
+    /// a bound.
+    pub async fn install_tables_for_person(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        install: TablesInstall,
+    ) -> Result<VerbOutcome, VerbError> {
+        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
+        self.ask_as_person(admission, asker, agent, Act::InstallTables(install))
+            .await?
+            .answer()
+            .await
+    }
+
     /// **A person's install of the agent's system prompt** (Spec 7.5, 2.13),
     /// admitted, asked through the same held ask as a verb, and admin's
     /// answer awaited without a bound: `seed` must be in the person's grants
@@ -4350,10 +4693,48 @@ impl Inner {
                     loop_id,
                     sha256,
                     bytes,
+                    name,
+                    max_decodes,
                 } => {
                     deadline::before(
+                        self.store.record_named_loop_install(
+                            first,
+                            agent,
+                            person,
+                            loop_id,
+                            sha256,
+                            *bytes,
+                            name.as_deref(),
+                            *max_decodes,
+                        ),
+                        deadline,
+                    )
+                    .await
+                }
+                Beside::Removal { name } => {
+                    deadline::before(
+                        self.store.record_loop_removal(first, agent, person, name),
+                        deadline,
+                    )
+                    .await
+                }
+                Beside::Conversation(set) => {
+                    deadline::before(
+                        self.store.record_conversation_set(
+                            first,
+                            agent,
+                            person,
+                            set.channel,
+                            set.conversation.as_deref(),
+                        ),
+                        deadline,
+                    )
+                    .await
+                }
+                Beside::Tables { laid, entries } => {
+                    deadline::before(
                         self.store
-                            .record_loop_install(first, agent, person, loop_id, sha256, *bytes),
+                            .tables_install_record(first, agent, person, laid, entries),
                         deadline,
                     )
                     .await
@@ -4710,6 +5091,29 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the hold capability".into(),
+            ));
+        }
+        // **A channel's conversation only of a connection that stated
+        // `conversation`, and a loop by name, a cap, the list or a removal
+        // only of one that stated `named`** (Spec 7.12), on the same
+        // ground: one built before them would refuse the frame or drop the
+        // name.
+        if needs == Some(Needs::Conversation) && !conn.conversations {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the conversation capability".into(),
+            ));
+        }
+        if needs == Some(Needs::Named) && !conn.named {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the named capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -5477,6 +5881,7 @@ enum Answer {
 enum LoopAnswer {
     Laid(LaidLoop),
     None,
+    Listed(Vec<crate::link::admin_service::ListedLoop>),
     Verb(Answer),
 }
 
@@ -5487,15 +5892,33 @@ impl LoopAnswer {
     /// that is admin's refusal (exit 1) naming `read-loop` and the
     /// connection's agent. **The server checks the digest again** against
     /// what admin-con carried, as admin-con checked it against the service.
+    ///
+    /// **A list answers a list alone** (Spec 7.12): the laid loops judged
+    /// as the contract shapes them (`admin_service::judge_loops`), never a
+    /// laid loop or none; and a read answers a read alone, its laid loop
+    /// naming the loop asked where one was, and a name and a cap, where it
+    /// names them, of 8.9's grammar.
     fn of(
         laid: Option<LaidLoop>,
         none: bool,
+        loops: Option<Vec<crate::link::admin_service::ListedLoop>>,
         outcome: Option<VerbOutcome>,
         error: Option<VerbFault>,
         agent: &str,
+        expects: &Expect,
     ) -> Result<Self, &'static str> {
-        match (laid, none, outcome, error) {
-            (Some(laid), false, None, None) => {
+        let listed = *expects == Expect::Listed;
+        match (laid, none, loops, outcome, error) {
+            (None, false, Some(loops), None, None) if listed => {
+                crate::link::admin_service::judge_loops(&loops)
+                    .map_err(|_| "its loops are not listed as the contract shapes them")?;
+                Ok(LoopAnswer::Listed(loops))
+            }
+            (Some(_), _, _, _, _) | (_, true, _, _, _) if listed => {
+                Err("it answers a list with a read")
+            }
+            (_, _, Some(_), _, _) => Err("it answers a read with a list"),
+            (Some(laid), false, None, None, None) => {
                 let bytes = laid.bytes.decode()?;
                 let header = crate::link::admin_service::LoopHeader {
                     length: bytes.len() as u64,
@@ -5507,13 +5930,28 @@ impl LoopAnswer {
                 if header.judge().is_err() {
                     return Err("its laid loop frames nothing the contract admits");
                 }
+                if laid
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| !crate::link::admin_service::is_loop_name(n))
+                    || laid
+                        .max_decodes
+                        .is_some_and(|c| !crate::link::admin_service::MAX_DECODES.contains(&c))
+                {
+                    return Err("its laid loop names a loop or a cap outside the contract's");
+                }
+                if let Expect::ReadNamed(asked) = expects
+                    && laid.name.as_deref() != Some(asked.as_str())
+                {
+                    return Err("its laid loop is not the loop asked");
+                }
                 if crate::link::admin_service::sha256_hex(&bytes) != laid.sha256 {
                     return Err("its laid loop's bytes are not the digest it names");
                 }
                 Ok(LoopAnswer::Laid(laid))
             }
-            (None, true, None, None) => Ok(LoopAnswer::None),
-            (None, false, outcome, error) => {
+            (None, true, None, None, None) => Ok(LoopAnswer::None),
+            (None, false, None, outcome, error) => {
                 let answer = Answer::of(outcome, error, "read-loop", agent)?;
                 if let Answer::Outcome(outcome) = &answer
                     && outcome.exit_code != Some(1)
@@ -5532,7 +5970,7 @@ impl LoopAnswer {
     /// or none is `ok`; admin's refusal and a fault as a verb's answer.
     fn audited(&self) -> Option<bool> {
         match self {
-            LoopAnswer::Laid(_) | LoopAnswer::None => Some(true),
+            LoopAnswer::Laid(_) | LoopAnswer::None | LoopAnswer::Listed(_) => Some(true),
             LoopAnswer::Verb(answer) => answer.audited(),
         }
     }
@@ -5541,23 +5979,25 @@ impl LoopAnswer {
     /// refusal or a fault what a verb's would (Spec 2.14).
     fn raised(&self) -> Option<Raised> {
         match self {
-            LoopAnswer::Laid(_) | LoopAnswer::None => None,
+            LoopAnswer::Laid(_) | LoopAnswer::None | LoopAnswer::Listed(_) => None,
             LoopAnswer::Verb(answer) => answer.raised("read-loop"),
         }
     }
 
     /// The asker's answer, the one classification as a frame.
     fn into_frame(self, id: u64) -> FromClient {
-        let (laid, none, outcome, error) = match self {
-            LoopAnswer::Laid(laid) => (Some(laid), false, None, None),
-            LoopAnswer::None => (None, true, None, None),
-            LoopAnswer::Verb(Answer::Outcome(outcome)) => (None, false, Some(outcome), None),
-            LoopAnswer::Verb(Answer::Fault(fault)) => (None, false, None, Some(fault)),
+        let (laid, none, loops, outcome, error) = match self {
+            LoopAnswer::Laid(laid) => (Some(laid), false, None, None, None),
+            LoopAnswer::None => (None, true, None, None, None),
+            LoopAnswer::Listed(loops) => (None, false, Some(loops), None, None),
+            LoopAnswer::Verb(Answer::Outcome(outcome)) => (None, false, None, Some(outcome), None),
+            LoopAnswer::Verb(Answer::Fault(fault)) => (None, false, None, None, Some(fault)),
         };
         FromClient::Loop {
             id,
             laid,
             none,
+            loops,
             outcome,
             error,
         }
@@ -5866,6 +6306,64 @@ impl Answer {
                 Some(answer) => SavePoints::of(answer).map(|_| ()),
                 None => Err("its outcome carries no answer object"),
             },
+            Expect::InstalledNamed {
+                sha256,
+                size,
+                name,
+                max_decodes,
+            } => {
+                let installed = text("kind") == Some("loop_installed")
+                    && text("sha256") == Some(sha256.as_str())
+                    && named("bytes").and_then(|b| b.as_u64()) == Some(*size as u64)
+                    && text("name") == Some(name.as_str())
+                    && named("max_decodes").and_then(|c| c.as_u64()) == Some(*max_decodes);
+                if installed {
+                    Ok(())
+                } else {
+                    Err("its loop_installed does not name the digest, size, loop and cap sent")
+                }
+            }
+            // A read's or a list's answer is judged at the `loop` frame's
+            // door; its one outcome is admin's refusal.
+            Expect::ReadNamed(_) | Expect::Listed => Ok(()),
+            Expect::Removed(name) => {
+                if text("kind") == Some("loop_removed") && text("name") == Some(name.as_str()) {
+                    Ok(())
+                } else {
+                    Err("its loop_removed does not name the loop asked")
+                }
+            }
+            Expect::ConversationKept(set) => {
+                let conversation = match named("conversation") {
+                    Some(serde_json::Value::Null) => Some(None),
+                    Some(serde_json::Value::String(c)) => Some(Some(c.as_str())),
+                    _ => None,
+                };
+                let kept = text("kind") == Some("conversation_kept")
+                    && named("channel").and_then(|c| c.as_u64()) == Some(set.channel)
+                    && conversation == Some(set.conversation.as_deref())
+                    && matches!(text("at"), Some("next_turn" | "next_load"));
+                if kept {
+                    Ok(())
+                } else {
+                    Err(
+                        "its conversation_kept does not name the channel and conversation sent and when it takes effect",
+                    )
+                }
+            }
+            Expect::TablesInstalled(sha256, size) => {
+                let installed = text("kind") == Some("tables_installed")
+                    && text("sha256") == Some(sha256.as_str())
+                    && named("bytes").and_then(|b| b.as_u64()) == Some(*size as u64)
+                    && text("save_point").is_some_and(crate::link::admin_service::is_save_point);
+                if installed {
+                    Ok(())
+                } else {
+                    Err(
+                        "its tables_installed does not name the digest and length sent and a save point",
+                    )
+                }
+            }
             // **The answer names the save point asked** (the Planner's
             // ruling of 2026-12-05): admin's `RestoreNamed` carries the
             // asked line's published `name` and its digest as `save_point`
@@ -7900,6 +8398,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::HOLD));
+    // **A channel's conversation goes only to an admin-con that states
+    // `conversation`, and a loop by name only to one that states `named`**
+    // (Spec 7.12).
+    let conversations = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::CONVERSATION));
+    let named = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::NAMED));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -7971,6 +8480,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         seeds,
                         moves,
                         holds,
+                        conversations,
+                        named,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,
@@ -8415,6 +8926,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         id,
                         laid,
                         none,
+                        loops,
                         outcome,
                         error,
                     },
@@ -8433,7 +8945,15 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             Err("it answers an ask that is not a read of the loop")
                         }
                         Some(asked) => {
-                            match LoopAnswer::of(laid, none, outcome, error, &agent.name) {
+                            match LoopAnswer::of(
+                                laid,
+                                none,
+                                loops,
+                                outcome,
+                                error,
+                                &agent.name,
+                                &asked.expects,
+                            ) {
                                 Ok(answer) => Ok((asked, answer)),
                                 Err(why) => {
                                     asks.lock().unwrap().insert(id, asked);

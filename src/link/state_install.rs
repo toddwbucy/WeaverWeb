@@ -215,6 +215,122 @@ pub fn row_said(table: &str, key: &str, why: &str) -> String {
     format!("The table {table}'s row {key} does not fit the schema laid: {why}.")
 }
 
+/// **Each table's rows, judged against the version laid and spelled** as
+/// one list per table, for an install of the state or of the tables alone
+/// (the operator contract's sections 8.16 and 8.18): `(name, spelling,
+/// count)` per table in the order given, each table's rows sent in their
+/// places, and each table's row keys.
+struct JudgedTables {
+    tables: Vec<(String, String, i32)>,
+    sent: Vec<Vec<(String, i64)>>,
+    row_keys: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// The tables `which` of `laid`, each judged with its live rows (`rows`,
+/// by table name; a table absent holds none), or the first reason one may
+/// not be sent.
+fn judge_tables<'a>(
+    laid: &'a SchemaFile,
+    which: impl ExactSizeIterator<Item = &'a crate::schema_file::Table>,
+    rows: &std::collections::BTreeMap<String, Vec<StateRow>>,
+) -> Result<JudgedTables, InstallUnfit> {
+    // **Each table's rows judged against the version laid**, in the
+    // order of their keys, then spelled as one list.
+    // One of the nine tables' rows are judged too by its checks, and
+    // its approval where it carries one (`schema_file::fixed_rows`).
+    let mut tables: Vec<(String, String, i32)> = Vec::with_capacity(which.len());
+    let mut sent: Vec<Vec<(String, i64)>> = Vec::with_capacity(which.len());
+    let mut objects = std::collections::BTreeMap::new();
+    let mut row_keys = std::collections::BTreeMap::new();
+    for table in which {
+        let live: &[StateRow] = rows.get(&table.name).map(Vec::as_slice).unwrap_or(&[]);
+        let fixed = fixed::shape(&table.name).is_some();
+        let appended = laid.appended(&table.name);
+        let mut groups = 0usize;
+        let mut keys = std::collections::BTreeSet::new();
+        let mut spellings: Vec<String> = Vec::with_capacity(live.len());
+        let mut placed: Vec<(String, i64)> = Vec::with_capacity(live.len());
+        let mut named: Vec<String> = Vec::with_capacity(live.len());
+        let mut read: Vec<(String, serde_json::Map<String, serde_json::Value>)> = Vec::new();
+        for row in live {
+            let refused = |why: String| InstallUnfit::Row {
+                table: table.name.clone(),
+                key: row.key.clone(),
+                why,
+            };
+            let Some(value) = row.value.as_deref() else {
+                continue;
+            };
+            let judged = judge_row(table, value).map_err(|r| refused(r.to_string()))?;
+            if !keys.insert(judged.key().to_owned()) {
+                return Err(refused("another row holds its key".into()));
+            }
+            // **The agent's two checks a row stored before them can
+            // fail** (Spec 6.4): `origin` `operator` in a table an
+            // append names, and at most 16 `group` routes in the order
+            // sent, which is the agent's order, counted in `routes`
+            // alone: another table's `caller_kind` is its own column.
+            if appended || table.name == fixed::ROUTES {
+                let object: serde_json::Map<String, serde_json::Value> =
+                    serde_json::from_str(judged.spelling()).map_err(|e| refused(e.to_string()))?;
+                if appended {
+                    fixed_rows::judge_origin(&object).map_err(|r| refused(r.to_string()))?;
+                }
+                if table.name == fixed::ROUTES && fixed_rows::is_group_route(&object) {
+                    groups += 1;
+                    if groups > fixed_rows::GROUP_ROUTES_BOUND {
+                        return Err(refused(format!(
+                            "caller_kind: {}",
+                            fixed_rows::GROUP_ROUTES_SAID
+                        )));
+                    }
+                }
+            }
+            if fixed {
+                let object: serde_json::Map<String, serde_json::Value> =
+                    serde_json::from_str(judged.spelling()).map_err(|e| refused(e.to_string()))?;
+                fixed_rows::judge_values(&table.name, &object)
+                    .map_err(|r| refused(r.to_string()))?;
+                if fixed_rows::approves(&table.name) && !row.approval_stands() {
+                    return Err(InstallUnfit::NotApproved {
+                        table: table.name.clone(),
+                        key: row.key.clone(),
+                    });
+                }
+                read.push((row.key.clone(), object));
+            }
+            spellings.push(judged.spelling().to_owned());
+            placed.push((row.row_id.clone(), row.version));
+            named.push(row.key.clone());
+        }
+        row_keys.insert(table.name.clone(), named);
+        if fixed {
+            if table.name == fixed::ROUTES && placed.is_empty() {
+                return Err(InstallUnfit::RoutesEmpty);
+            }
+            objects.insert(table.name.clone(), read);
+        }
+        sent.push(placed);
+        let list = format!("[{}]", spellings.join(","));
+        if list.len() > ENTRY_BOUND {
+            return Err(InstallUnfit::TablePastBound(table.name.clone(), list.len()));
+        }
+        let list = written(&list)
+            .map_err(|why| InstallUnfit::Frame(format!("the table {}: {why}", table.name)))?;
+        let n = i32::try_from(spellings.len())
+            .map_err(|_| InstallUnfit::Frame("a table's count of rows".into()))?;
+        tables.push((table.name.clone(), list.spelling().to_owned(), n));
+    }
+    if let Some(u) = fixed_rows::unchained(&objects).into_iter().next() {
+        return Err(InstallUnfit::Unchained(u));
+    }
+    Ok(JudgedTables {
+        tables,
+        sent,
+        row_keys,
+    })
+}
+
 impl StateInstall {
     /// **The install of the prompt `prompt`, saved as `prompt_version`,
     /// each keyed entry with its head, and each table of `laid` with its
@@ -239,98 +355,11 @@ impl StateInstall {
         if count > ENTRIES_MOST {
             return Err(InstallUnfit::TooMany(count));
         }
-        // **Each table's rows judged against the version laid**, in the
-        // order of their keys, then spelled as one list.
-        // One of the nine tables' rows are judged too by its checks, and
-        // its approval where it carries one (`schema_file::fixed_rows`).
-        let mut tables: Vec<(String, String, i32)> = Vec::with_capacity(laid.tables.len());
-        let mut sent: Vec<Vec<(String, i64)>> = Vec::with_capacity(laid.tables.len());
-        let mut objects = std::collections::BTreeMap::new();
-        let mut row_keys = std::collections::BTreeMap::new();
-        for table in &laid.tables {
-            let live: &[StateRow] = rows.get(&table.name).map(Vec::as_slice).unwrap_or(&[]);
-            let fixed = fixed::shape(&table.name).is_some();
-            let appended = laid.appended(&table.name);
-            let mut groups = 0usize;
-            let mut keys = std::collections::BTreeSet::new();
-            let mut spellings: Vec<String> = Vec::with_capacity(live.len());
-            let mut placed: Vec<(String, i64)> = Vec::with_capacity(live.len());
-            let mut named: Vec<String> = Vec::with_capacity(live.len());
-            let mut read: Vec<(String, serde_json::Map<String, serde_json::Value>)> = Vec::new();
-            for row in live {
-                let refused = |why: String| InstallUnfit::Row {
-                    table: table.name.clone(),
-                    key: row.key.clone(),
-                    why,
-                };
-                let Some(value) = row.value.as_deref() else {
-                    continue;
-                };
-                let judged = judge_row(table, value).map_err(|r| refused(r.to_string()))?;
-                if !keys.insert(judged.key().to_owned()) {
-                    return Err(refused("another row holds its key".into()));
-                }
-                // **The agent's two checks a row stored before them can
-                // fail** (Spec 6.4): `origin` `operator` in a table an
-                // append names, and at most 16 `group` routes in the order
-                // sent, which is the agent's order, counted in `routes`
-                // alone: another table's `caller_kind` is its own column.
-                if appended || table.name == fixed::ROUTES {
-                    let object: serde_json::Map<String, serde_json::Value> =
-                        serde_json::from_str(judged.spelling())
-                            .map_err(|e| refused(e.to_string()))?;
-                    if appended {
-                        fixed_rows::judge_origin(&object).map_err(|r| refused(r.to_string()))?;
-                    }
-                    if table.name == fixed::ROUTES && fixed_rows::is_group_route(&object) {
-                        groups += 1;
-                        if groups > fixed_rows::GROUP_ROUTES_BOUND {
-                            return Err(refused(format!(
-                                "caller_kind: {}",
-                                fixed_rows::GROUP_ROUTES_SAID
-                            )));
-                        }
-                    }
-                }
-                if fixed {
-                    let object: serde_json::Map<String, serde_json::Value> =
-                        serde_json::from_str(judged.spelling())
-                            .map_err(|e| refused(e.to_string()))?;
-                    fixed_rows::judge_values(&table.name, &object)
-                        .map_err(|r| refused(r.to_string()))?;
-                    if fixed_rows::approves(&table.name) && !row.approval_stands() {
-                        return Err(InstallUnfit::NotApproved {
-                            table: table.name.clone(),
-                            key: row.key.clone(),
-                        });
-                    }
-                    read.push((row.key.clone(), object));
-                }
-                spellings.push(judged.spelling().to_owned());
-                placed.push((row.row_id.clone(), row.version));
-                named.push(row.key.clone());
-            }
-            row_keys.insert(table.name.clone(), named);
-            if fixed {
-                if table.name == fixed::ROUTES && placed.is_empty() {
-                    return Err(InstallUnfit::RoutesEmpty);
-                }
-                objects.insert(table.name.clone(), read);
-            }
-            sent.push(placed);
-            let list = format!("[{}]", spellings.join(","));
-            if list.len() > ENTRY_BOUND {
-                return Err(InstallUnfit::TablePastBound(table.name.clone(), list.len()));
-            }
-            let list = written(&list)
-                .map_err(|why| InstallUnfit::Frame(format!("the table {}: {why}", table.name)))?;
-            let n = i32::try_from(spellings.len())
-                .map_err(|_| InstallUnfit::Frame("a table's count of rows".into()))?;
-            tables.push((table.name.clone(), list.spelling().to_owned(), n));
-        }
-        if let Some(u) = fixed_rows::unchained(&objects).into_iter().next() {
-            return Err(InstallUnfit::Unchained(u));
-        }
+        let JudgedTables {
+            tables,
+            sent,
+            row_keys,
+        } = judge_tables(laid, laid.tables.iter(), rows)?;
         let bytes = seed_frame_bytes(
             prompt,
             heads
@@ -435,6 +464,143 @@ impl std::fmt::Debug for StateInstall {
         write!(
             f,
             "StateInstall({}, {} bytes, {} entries, laid {})",
+            self.sha256,
+            self.bytes.len(),
+            self.entries.len(),
+            self.laid_version_id
+        )
+    }
+}
+
+/// **One table the tables' install sends** (the operator contract's
+/// section 8.18; migration `0079`'s `tables_install_entry`): its name, the
+/// count of its rows, each row sent in its place, and its list's digest and
+/// length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TablesEntry {
+    pub table: String,
+    pub table_rows: i32,
+    pub rows: Vec<(String, i64)>,
+    pub sha256: String,
+    pub bytes: i32,
+}
+
+/// **The tables installed alone, ready to send** (the operator contract's
+/// section 8.18, version 9): one JSON object of one member, `entries`,
+/// each of the nine tables the version laid declares under its name with
+/// its rows, judged as Install state judges them (the operator's ruling of
+/// 2026-12-18, Q3), an empty list for a table with no row. No prompt and no
+/// keyed entry.
+pub struct TablesInstall {
+    pub(super) sha256: String,
+    pub(super) bytes: Vec<u8>,
+    laid_version_id: String,
+    entries: Vec<TablesEntry>,
+    row_keys: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// The laid schema declares no `routes`, which the tables' install needs
+/// (the contract's section 8.18: the root program refuses it
+/// `config_invalid`).
+pub const TABLES_NEED_ROUTES: &str = "the schema laid declares no routes table";
+
+impl TablesInstall {
+    /// **The install of each of the nine tables `laid` declares, with its
+    /// live rows** (`rows`, by table name; a table absent holds none), or
+    /// why it may not be sent.
+    pub fn new(
+        laid_version_id: &str,
+        laid: &SchemaFile,
+        rows: &std::collections::BTreeMap<String, Vec<StateRow>>,
+    ) -> Result<Self, InstallUnfit> {
+        let nine: Vec<&crate::schema_file::Table> = laid
+            .tables
+            .iter()
+            .filter(|t| fixed::shape(&t.name).is_some())
+            .collect();
+        if !nine.iter().any(|t| t.name == fixed::ROUTES) {
+            return Err(InstallUnfit::Frame(TABLES_NEED_ROUTES.into()));
+        }
+        let JudgedTables {
+            tables,
+            sent,
+            row_keys,
+        } = judge_tables(laid, nine.into_iter(), rows)?;
+        let mut out = String::from("{\"entries\":[");
+        for (i, (name, spelling, _)) in tables.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"key\":");
+            out.push_str(
+                &serde_json::to_string(name)
+                    .map_err(|_| InstallUnfit::Frame("a table's name".into()))?,
+            );
+            out.push_str(",\"value\":");
+            out.push_str(spelling);
+            out.push('}');
+        }
+        out.push_str("]}");
+        let bytes = out.into_bytes();
+        if bytes.len() > admin_service::TABLES_BOUND {
+            return Err(InstallUnfit::PastBound(bytes.len()));
+        }
+        // **Read back as admin-con reads it**, so nothing is sent that it
+        // would refuse.
+        admin_service::check_tables(&bytes).map_err(InstallUnfit::Frame)?;
+        let mut entries = Vec::with_capacity(tables.len());
+        for ((name, spelling, count), rows) in tables.into_iter().zip(sent) {
+            let length = i32::try_from(spelling.len())
+                .map_err(|_| InstallUnfit::Frame("a table's length".into()))?;
+            entries.push(TablesEntry {
+                table: name,
+                table_rows: count,
+                rows,
+                sha256: admin_service::sha256_hex(spelling.as_bytes()),
+                bytes: length,
+            });
+        }
+        Ok(Self {
+            sha256: admin_service::sha256_hex(&bytes),
+            bytes,
+            laid_version_id: laid_version_id.to_owned(),
+            entries,
+            row_keys,
+        })
+    }
+
+    /// **Each table's rows sent, by key, in their places** counted from 0,
+    /// the agent's `row` in a `tables_refused` answer naming `check`.
+    pub fn row_keys(&self) -> &std::collections::BTreeMap<String, Vec<String>> {
+        &self.row_keys
+    }
+
+    /// The frame's digest, over the bytes sent.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// The frame's length in bytes, as sent.
+    pub fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// The version laid the rows were judged against.
+    pub fn laid_version_id(&self) -> &str {
+        &self.laid_version_id
+    }
+
+    /// Each table sent, in the order sent.
+    pub fn entries(&self) -> &[TablesEntry] {
+        &self.entries
+    }
+}
+
+impl std::fmt::Debug for TablesInstall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "TablesInstall({}, {} bytes, {} tables, laid {})",
             self.sha256,
             self.bytes.len(),
             self.entries.len(),

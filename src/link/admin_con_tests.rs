@@ -286,6 +286,71 @@ impl Invoker for Service {
         Invoker::install_tables(&self.invoker, agent, sha256, bytes, principal).await
     }
 
+    fn speaks_conversation(&self) -> bool {
+        self.invoker.speaks_conversation()
+    }
+
+    async fn set_conversation(
+        &self,
+        agent: &str,
+        channel: u64,
+        conversation: Option<&str>,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::set_conversation(&self.invoker, agent, channel, conversation, principal).await
+    }
+
+    fn speaks_named(&self) -> bool {
+        self.invoker.speaks_named()
+    }
+
+    async fn install_named_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        max_decodes: Option<u64>,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::install_named_loop(
+            &self.invoker,
+            agent,
+            name,
+            max_decodes,
+            sha256,
+            bytes,
+            principal,
+        )
+        .await
+    }
+
+    async fn read_named_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        principal: &Principal,
+    ) -> Result<super::service_invoker::LoopRead, VerbFault> {
+        Invoker::read_named_loop(&self.invoker, agent, name, principal).await
+    }
+
+    async fn list_loops(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<super::service_invoker::LoopsRead, VerbFault> {
+        Invoker::list_loops(&self.invoker, agent, principal).await
+    }
+
+    async fn remove_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        Invoker::remove_loop(&self.invoker, agent, name, principal).await
+    }
+
     async fn check_model(
         &self,
         agent: &str,
@@ -5425,6 +5490,8 @@ async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
                 principal: Principal::Server,
                 sha256: other,
                 bytes: WireBytes::of(&bytes),
+                name: None,
+                max_decodes: None,
             },
             "verb",
             VerbFault::NOT_STARTED,
@@ -5436,6 +5503,8 @@ async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
                 principal: Principal::Server,
                 sha256: sha,
                 bytes: WireBytes::of(&bytes),
+                name: None,
+                max_decodes: None,
             },
             "verb",
             VerbFault::OUTSIDE_CEILING,
@@ -5445,6 +5514,7 @@ async fn admin_con_answers_a_loop_frame_it_may_not_run_without_running_it() {
             ToClient::ReadLoop {
                 id: 3,
                 principal: Principal::Server,
+                name: None,
             },
             "loop",
             VerbFault::OUTSIDE_CEILING,
@@ -5527,7 +5597,8 @@ fn frame_line(frame: &ToClient) -> Vec<u8> {
     line
 }
 
-/// The next `verb` or `prompt` frame answering `want`, others passed over.
+/// The next `verb`, `prompt` or `loop` frame answering `want`, others
+/// passed over.
 async fn answer_to(
     reader: &mut super::frames::LineReader<impl tokio::io::AsyncRead + Unpin>,
     want: u64,
@@ -5538,7 +5609,9 @@ async fn answer_to(
             .expect("an answer")
         {
             Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
-                answer @ (FromClient::Verb { id, .. } | FromClient::Prompt { id, .. })
+                answer @ (FromClient::Verb { id, .. }
+                | FromClient::Prompt { id, .. }
+                | FromClient::Loop { id, .. })
                     if id == want =>
                 {
                     return answer;
@@ -6757,4 +6830,195 @@ async fn admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it() {
             .with(|s| s.prompts.is_empty() && s.restores.is_empty())
     );
     con.stop().await;
+}
+
+/// **admin-con carries the faces' frames at version 10** (the operator
+/// contract's sections 8.9 and 8.19, as WeaverAgent's main `1d869a61`
+/// states them; Spec 7.12): over the fake service at version 10 its hello
+/// states `named` and `conversation` and a ceiling of twenty-three; an
+/// install named `triage` at cap 3 is laid under that name, read back by
+/// name with its cap, listed beside `default`, and removed, the read after
+/// the removal answering none; and a channel's conversation set is answered
+/// `conversation_kept`. At version 9 the hello states `conversation` and no
+/// `named`.
+///
+/// Perturbation (measured 2026-12-18): state `named` at every hello, and the
+/// version 9 service's hello names it.
+#[tokio::test]
+async fn admin_con_carries_the_faces_frames_at_version_10() {
+    use super::frames::{WireBytes, capability};
+    let person = Principal::Person {
+        person_id: "pe-0123456789abcdef".into(),
+    };
+    for (version, named) in [(9, false), (10, true)] {
+        let server = FakeServer::start().await;
+        let trace = Trace::new();
+        let lines = super::admin_service::lines(version);
+        let invoker = Service::new(&lines, "unloaded");
+        invoker.fake.with(|s| s.speaks = version);
+        let _con = Running::start(prompt_config(&server, &trace), invoker.clone());
+        let (hello, mut reader, mut write) = server.admit_hello(15).await;
+        let FromClient::Hello {
+            ceiling,
+            capabilities,
+            ..
+        } = hello
+        else {
+            panic!("{hello:?}");
+        };
+        let capabilities = capabilities.unwrap_or_default();
+        assert!(
+            capabilities.contains(&capability::CONVERSATION.to_owned()),
+            "{capabilities:?}"
+        );
+        assert_eq!(
+            capabilities.contains(&capability::NAMED.to_owned()),
+            named,
+            "{version}: {capabilities:?}"
+        );
+        assert_eq!(ceiling.expect("a ceiling").len(), lines.len());
+        write
+            .write_all(&frame_line(&ToClient::Verb {
+                id: 100,
+                verb: "show".into(),
+                principal: Principal::Server,
+            }))
+            .await
+            .unwrap();
+        assert!(matches!(
+            answer_to(&mut reader, 100).await,
+            FromClient::Verb { error: None, .. }
+        ));
+        write.write_all(&landed(100)).await.unwrap();
+
+        write
+            .write_all(&frame_line(&ToClient::SetConversation {
+                id: 1,
+                principal: person.clone(),
+                channel: 0,
+                conversation: Some("c-1".into()),
+            }))
+            .await
+            .unwrap();
+        match answer_to(&mut reader, 1).await {
+            FromClient::Verb {
+                outcome: Some(outcome),
+                error: None,
+                ..
+            } => {
+                assert_eq!(outcome.verb, "set-conversation");
+                assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+                let answer = outcome.answer.expect("an answer");
+                assert_eq!(answer["kind"], "conversation_kept");
+                assert_eq!(
+                    (answer["channel"].as_u64(), answer["conversation"].as_str()),
+                    (Some(0), Some("c-1"))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        if !named {
+            continue;
+        }
+
+        let bytes = b"loop = 1\n";
+        let sha = super::admin_service::sha256_hex(bytes);
+        write
+            .write_all(&frame_line(&ToClient::InstallLoop {
+                id: 2,
+                principal: person.clone(),
+                sha256: sha.clone(),
+                bytes: WireBytes::of(bytes),
+                name: Some("triage".into()),
+                max_decodes: Some(3),
+            }))
+            .await
+            .unwrap();
+        match answer_to(&mut reader, 2).await {
+            FromClient::Verb {
+                outcome: Some(outcome),
+                error: None,
+                ..
+            } => {
+                assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+                let answer = outcome.answer.expect("an answer");
+                assert_eq!(
+                    (answer["name"].as_str(), answer["max_decodes"].as_u64()),
+                    (Some("triage"), Some(3))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        write
+            .write_all(&frame_line(&ToClient::ReadLoop {
+                id: 3,
+                principal: person.clone(),
+                name: Some("triage".into()),
+            }))
+            .await
+            .unwrap();
+        match answer_to(&mut reader, 3).await {
+            FromClient::Loop {
+                laid: Some(laid), ..
+            } => {
+                assert_eq!(
+                    (laid.name.as_deref(), laid.max_decodes),
+                    (Some("triage"), Some(3))
+                );
+                assert_eq!(laid.sha256, sha);
+            }
+            other => panic!("{other:?}"),
+        }
+        write
+            .write_all(&frame_line(&ToClient::ListLoops {
+                id: 4,
+                principal: person.clone(),
+            }))
+            .await
+            .unwrap();
+        match answer_to(&mut reader, 4).await {
+            FromClient::Loop {
+                loops: Some(loops), ..
+            } => {
+                let names: Vec<&str> = loops.iter().map(|l| l.name.as_str()).collect();
+                assert!(names.contains(&"triage"), "{names:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        write
+            .write_all(&frame_line(&ToClient::RemoveLoop {
+                id: 5,
+                principal: person.clone(),
+                name: "triage".into(),
+            }))
+            .await
+            .unwrap();
+        match answer_to(&mut reader, 5).await {
+            FromClient::Verb {
+                outcome: Some(outcome),
+                error: None,
+                ..
+            } => {
+                assert_eq!(outcome.verb, "remove-loop");
+                assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
+                assert_eq!(outcome.answer.expect("an answer")["kind"], "loop_removed");
+            }
+            other => panic!("{other:?}"),
+        }
+        write
+            .write_all(&frame_line(&ToClient::ReadLoop {
+                id: 6,
+                principal: person.clone(),
+                name: Some("triage".into()),
+            }))
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                answer_to(&mut reader, 6).await,
+                FromClient::Loop { none: true, .. }
+            ),
+            "the read after the removal answers none"
+        );
+    }
 }

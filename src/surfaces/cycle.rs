@@ -40,10 +40,10 @@ use axum::routing::get;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::cycle::{self, Card, Entry, Mark, Reader, Reads, START_LEFT};
+use crate::cycle::{self, Card, Entry, Mark, NOT_IN_WINDOW, Reader, Reads, START_LEFT};
 use crate::schema_file::SchemaFile;
 use crate::store::{AgentId, Store};
-use crate::surfaces::reading::{PlaneView, Seams, fault, not_found, readable};
+use crate::surfaces::reading::{Landed, PlaneView, Seams, fault, lag_mark, not_found, readable};
 use crate::surfaces::setup::{RailStep, agent_rail};
 use crate::traceview::TraceEvent;
 
@@ -59,6 +59,15 @@ pub const STATE_SAID: &str =
 
 /// **What the entries card is** (the operator's pick of 2026-12-17).
 pub const ENTRIES_SAID: &str = "The loop's keyed entries, written through the tee: what the turn's write records say. Weaver Web holds no copy of them.";
+
+/// **The entries card of a turn whose start has left the window**: the
+/// writes before what the window holds are not drawn.
+pub const ENTRIES_PART: &str =
+    "The turn's start has left the window, so writes before what it holds are not drawn here.";
+
+/// **A turn's loop the load event's loops do not hold.**
+pub const LOOP_NOT_FOUND: &str =
+    "the loop turn.started names, not found among the load event's loops";
 
 /// **The entries card, empty.**
 pub const NO_ENTRY: &str = "the loop wrote no entry this turn";
@@ -255,6 +264,9 @@ struct LoopLane {
     href: String,
     queries: Vec<QueryView>,
     laid: Option<String>,
+    /// The agent's loops as the load event names them, at version 10:
+    /// each name, file, digest and decode cap.
+    loops: Vec<String>,
 }
 
 struct AppendView {
@@ -268,6 +280,7 @@ struct AppendView {
 struct FilterLane {
     appends: Vec<AppendView>,
     election: Option<String>,
+    election_href: String,
 }
 
 struct TableView {
@@ -298,14 +311,17 @@ pub(crate) struct EntryView {
 pub(crate) struct EntriesView {
     said: &'static str,
     none: &'static str,
+    /// Where the turn's start has left the window: [`ENTRIES_PART`].
+    part: Option<&'static str>,
     href: String,
     entries: Vec<EntryView>,
 }
 
-fn entries_view(agent: &str, turn: Option<&str>, held: &[Entry]) -> EntriesView {
+fn entries_view(agent: &str, turn: Option<&str>, held: &[Entry], whole: bool) -> EntriesView {
     EntriesView {
         said: ENTRIES_SAID,
         none: NO_ENTRY,
+        part: (!whole).then_some(ENTRIES_PART),
         href: href(agent, turn, "entries"),
         entries: held
             .iter()
@@ -421,6 +437,11 @@ fn loop_of(
             said_at(found, "max_decodes"),
             "the loop turn.started names, read against the load event's loops",
         );
+    }
+    // A loop named and not among the load's loops is said so, never drawn
+    // with the composer's file and digest, which may be another loop's.
+    if let (Some(name), Some(_)) = (&named, &payload) {
+        return (Some(name.clone()), None, None, None, LOOP_NOT_FOUND);
     }
     if let Some(payload) = &payload
         && let Some(composer) = payload.get("composer")
@@ -572,13 +593,15 @@ async fn page(
     let open_seq = open
         .strip_prefix("event:")
         .and_then(|s| s.parse::<u64>().ok());
+    // **Every link names the turn shown**, so what it opens is still there
+    // after the page draws a later turn.
     let shown = turn.id.as_deref();
     let cards: Vec<(Card, CardView)> = turn
         .events
         .iter()
         .map(|e| {
             let c = cycle::card(e, start, reads);
-            let v = card_view(&agent, query.turn.as_deref(), &c, open_seq);
+            let v = card_view(&agent, shown, &c, open_seq);
             (c, v)
         })
         .collect();
@@ -596,7 +619,7 @@ async fn page(
                     name: q.name.clone(),
                     reads: l.reads.get(&q.name).cloned().unwrap_or_default(),
                     refused: l.refused.get(&q.name).cloned(),
-                    href: href(&agent, query.turn.as_deref(), &format!("query:{}", q.name)),
+                    href: href(&agent, shown, &format!("query:{}", q.name)),
                 })
                 .collect()
         })
@@ -607,9 +630,25 @@ async fn page(
         sha256: loop_sha.clone(),
         max_decodes: max_decodes.clone(),
         from: loop_from,
-        href: href(&agent, query.turn.as_deref(), "loop"),
+        href: href(&agent, shown, "loop"),
         queries,
         laid: laid.as_ref().map(|(_, l)| format!("version {}", l.version)),
+        loops: load
+            .as_ref()
+            .and_then(|l| l.raw.get("payload")?.get("loops")?.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .map(|l| {
+                let get = |k: &str| said_at(l, k).unwrap_or_else(|| "absent".to_owned());
+                format!(
+                    "{}: {}, sha256 {}, max_decodes {}",
+                    get("name"),
+                    get("file"),
+                    get("sha256"),
+                    get("max_decodes")
+                )
+            })
+            .collect(),
     };
 
     // The Filter lane: each named append with the behaviour rows sent that
@@ -637,7 +676,7 @@ async fn page(
                         name: a.name.clone(),
                         table: a.table.clone(),
                         rows: naming.get(&a.name).cloned().unwrap_or_default(),
-                        href: href(&agent, query.turn.as_deref(), &format!("rule:{}", a.name)),
+                        href: href(&agent, shown, &format!("rule:{}", a.name)),
                     })
                     .collect()
             })
@@ -655,6 +694,7 @@ async fn page(
                 }
             })
         }),
+        election_href: href(&agent, shown, "election"),
     };
 
     // The State lane.
@@ -677,7 +717,7 @@ async fn page(
                         } else {
                             "no rows sent at install"
                         },
-                        href: href(&agent, query.turn.as_deref(), &format!("table:{}", t.name)),
+                        href: href(&agent, shown, &format!("table:{}", t.name)),
                     })
                     .collect()
             })
@@ -685,7 +725,7 @@ async fn page(
         install: installed.is_none().then_some(
             "No install of state has been answered for the version laid, so no table's rows are counted.",
         ),
-        entries: entries_view(&agent, query.turn.as_deref(), &held),
+        entries: entries_view(&agent, shown, &held, turn.events.is_empty() || turn.started),
     };
 
     // The band, and what is opened.
@@ -697,12 +737,15 @@ async fn page(
         });
     let opened = match opened(
         &store,
-        &held,
         open,
-        &cards,
-        laid.as_ref().map(|(_, l)| l),
-        installed.as_ref(),
-        &loop_lane,
+        Ctx {
+            held: &held,
+            cards: &cards,
+            laid: laid.as_ref().map(|(_, l)| l),
+            installed: installed.as_ref(),
+            loop_lane: &loop_lane,
+            filter: &filter,
+        },
     )
     .await
     {
@@ -741,7 +784,11 @@ async fn page(
         turns: turns_of(&agent, &window_held, shown),
         follow_href: format!("/agents/{agent}/cycle"),
         following,
-        start_left: (turn.id.is_some() && !turn.started).then_some(START_LEFT),
+        start_left: match (&turn.id, turn.events.is_empty(), turn.started) {
+            (Some(_), true, _) => Some(NOT_IN_WINDOW),
+            (Some(_), false, false) => Some(START_LEFT),
+            _ => None,
+        },
         window_said: format!(
             "The turn is read from the live window: what this server holds in memory of the agent's trace now, at most {} events, not a record.",
             cycle::window_bound()
@@ -773,16 +820,26 @@ async fn page(
     }
 }
 
+/// **What the left column reads from the page's lanes.**
+struct Ctx<'a> {
+    held: &'a [Entry],
+    cards: &'a [(Card, CardView)],
+    laid: Option<&'a Laid>,
+    installed: Option<&'a crate::store::cycle::Installed>,
+    loop_lane: &'a LoopLane,
+    filter: &'a FilterLane,
+}
+
 /// **What the left column opens** (Spec 6.5).
-async fn opened(
-    store: &Store,
-    held: &[Entry],
-    open: &str,
-    cards: &[(Card, CardView)],
-    laid: Option<&Laid>,
-    installed: Option<&crate::store::cycle::Installed>,
-    loop_lane: &LoopLane,
-) -> anyhow::Result<Opened> {
+async fn opened(store: &Store, open: &str, ctx: Ctx<'_>) -> anyhow::Result<Opened> {
+    let Ctx {
+        held,
+        cards,
+        laid,
+        installed,
+        loop_lane,
+        filter,
+    } = ctx;
     let nothing = Opened {
         crumb: "Opened",
         title: "Nothing opened".to_owned(),
@@ -805,7 +862,13 @@ async fn opened(
                 ("schema laid".to_owned(), absent(&loop_lane.laid)),
                 ("read from".to_owned(), loop_lane.from.to_owned()),
             ],
-            list: Vec::new(),
+            list: if loop_lane.loops.is_empty() {
+                Vec::new()
+            } else {
+                std::iter::once("The agent's loops, as the load event names them:".to_owned())
+                    .chain(loop_lane.loops.iter().cloned())
+                    .collect()
+            },
             pre: None,
         });
     }
@@ -854,7 +917,18 @@ async fn opened(
                         .map(|b| (b.column.clone(), b.input.as_str().to_owned())),
                 )
                 .collect(),
-            list: Vec::new(),
+            list: match filter
+                .appends
+                .iter()
+                .find(|v| v.name == name)
+                .map(|v| v.rows.as_slice())
+            {
+                Some(rows) if !rows.is_empty() => rows
+                    .iter()
+                    .map(|r| format!("named by the behaviour row {r}, sent at install"))
+                    .collect(),
+                _ => vec!["No behaviour row sent at the latest install names it.".to_owned()],
+            },
             pre: None,
         });
     }
@@ -954,6 +1028,16 @@ async fn opened(
         let Some((c, _)) = cards.iter().find(|(c, _)| c.seq == seq) else {
             return Ok(nothing);
         };
+        // A discontinuity is no event: its reason, and no mark.
+        if c.gap.is_some() {
+            return Ok(Opened {
+                crumb: "A discontinuity",
+                title: format!("mark {}", c.seq),
+                facts: vec![("reason".to_owned(), c.line.clone())],
+                list: Vec::new(),
+                pre: None,
+            });
+        }
         return Ok(Opened {
             crumb: "An event",
             title: format!(
@@ -1009,6 +1093,7 @@ async fn stream(
     let turn = reader.turn(id.as_str(), query.turn.as_deref());
     let mut start = cycle::start_ms(&turn);
     let shown = turn.id.clone();
+    let mut whole = turn.events.is_empty() || turn.started;
     // The entries the page drew, from the writes at or below `after`.
     let mut held = Vec::new();
     for e in turn.events.iter().filter(|e| e.seq <= after) {
@@ -1021,21 +1106,69 @@ async fn stream(
     for e in turn.events.iter().filter(|e| e.seq > after) {
         first.push(card_event(
             &agent,
-            query.turn.as_deref(),
+            shown.as_deref(),
             &cycle::card(e, start, &reads),
         ));
         wrote |= cycle::enter(&mut held, e);
     }
     if wrote {
-        first.push(entries_event(&agent, query.turn.as_deref(), &held));
+        first.push(entries_event(&agent, shown.as_deref(), &held, whole));
     }
     let cursor = turn.cursor.max(after);
-    let page_turn = query.turn.clone();
-    let map = move |event: &TraceEvent| -> Vec<SseEvent> {
+    // The highest sequence sent: what the stream reads again after a lag
+    // starts past it, and an event at or below it is not sent twice.
+    let mut last = cursor;
+    let key = id.as_str().to_owned();
+    let map = move |landed: Landed<'_>| -> Vec<SseEvent> {
+        let event = match landed {
+            Landed::Event(event) => event,
+            // **A lag is read again from the window** (Spec 6.5): the
+            // broadcast dropped events for this view, but the window holds
+            // what its ring keeps, so the turn is read again and each card
+            // past the last sent goes out, with the entries card whole; only
+            // what the ring no longer holds is marked lost.
+            Landed::Lagged(n) => {
+                if follow {
+                    let latest = reader.turn(&key, None).id;
+                    if latest.is_some() && latest != shown {
+                        return vec![
+                            SseEvent::default()
+                                .event("turn")
+                                .data(latest.unwrap_or_default()),
+                        ];
+                    }
+                }
+                let mut sent = Vec::new();
+                if reader.oldest(&key).is_some_and(|oldest| oldest > last + 1) {
+                    sent.push(lag_mark(n));
+                }
+                let now = reader.turn(&key, shown.as_deref());
+                let sent_to = last;
+                for e in now.events.iter().filter(|e| e.seq > sent_to) {
+                    if e.kind.as_deref() == Some("turn.started") {
+                        start = e.raw.get("wall_ms").and_then(Value::as_i64);
+                    }
+                    sent.push(card_event(
+                        &agent,
+                        shown.as_deref(),
+                        &cycle::card(e, start, &reads),
+                    ));
+                    last = last.max(e.seq);
+                }
+                held = cycle::entries(&now.events);
+                whole = now.events.is_empty() || now.started;
+                sent.push(entries_event(&agent, shown.as_deref(), &held, whole));
+                return sent;
+            }
+        };
+        if event.seq <= last {
+            return Vec::new();
+        }
+        last = event.seq;
         if event.mark.is_some() {
             return vec![card_event(
                 &agent,
-                page_turn.as_deref(),
+                shown.as_deref(),
                 &cycle::card(event, start, &reads),
             )];
         }
@@ -1057,11 +1190,11 @@ async fn stream(
         }
         let mut sent = vec![card_event(
             &agent,
-            page_turn.as_deref(),
+            shown.as_deref(),
             &cycle::card(event, start, &reads),
         )];
         if cycle::enter(&mut held, event) {
-            sent.push(entries_event(&agent, page_turn.as_deref(), &held));
+            sent.push(entries_event(&agent, shown.as_deref(), &held, whole));
         }
         sent
     };
@@ -1077,8 +1210,8 @@ struct EntriesCard<'a> {
 }
 
 /// The entries card as one SSE event, `entries`, its data the card's HTML.
-fn entries_event(agent: &str, turn: Option<&str>, held: &[Entry]) -> SseEvent {
-    let view = entries_view(agent, turn, held);
+fn entries_event(agent: &str, turn: Option<&str>, held: &[Entry], whole: bool) -> SseEvent {
+    let view = entries_view(agent, turn, held, whole);
     let html = EntriesCard { x: &view }
         .render()
         .unwrap_or_else(|_| String::new());

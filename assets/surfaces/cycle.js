@@ -4,9 +4,15 @@
 // by its id, and a new one appended; the State lane's entries card is
 // replaced whole as a write lands. It computes nothing the server did not
 // send. Where the page follows the latest turn, the stream's `turn` event
-// draws the next turn by loading the page again. A closed view says why.
+// draws the next turn in place: the page is read again from the server and
+// its window sentence, turns, opened column and lanes replace these, while
+// the chat, its log, its form and its focus stay as they are, so a turn
+// sent from this page's own chat keeps its answer. `#cycle-said`, outside
+// what is replaced, says one short line per turn drawn. A closed view says
+// why.
 
-const lane = document.querySelector("ol.cycle-trace[data-stream]");
+// The regions a later turn replaces, by their selectors; never the chat.
+const REPLACED = ["#cycle-window", "nav.cycle-turns", "aside.cycle-open", "div.cycle-lanes"];
 
 // The server's HTML for one card, as a node.
 const parsed = (html) => {
@@ -15,8 +21,36 @@ const parsed = (html) => {
   return holder.content.firstElementChild;
 };
 
-if (lane) {
-  const stream = new EventSource(lane.dataset.stream);
+let stream = null;
+
+// The next turn, drawn in place from the page the server renders now.
+const drawNext = async (turn) => {
+  try {
+    const answer = await fetch(window.location.href, {
+      credentials: "same-origin",
+      headers: { Accept: "text/html" },
+    });
+    if (!answer.ok) throw new Error(`the page answered ${answer.status}`);
+    const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+    for (const selector of REPLACED) {
+      const drawn = document.querySelector(selector);
+      const fresh = page.querySelector(selector);
+      if (drawn && fresh) drawn.replaceWith(document.importNode(fresh, true));
+    }
+    const said = document.getElementById("cycle-said");
+    if (said) said.textContent = `Turn ${turn} drawn.`;
+    listen();
+  } catch (failure) {
+    const said = document.getElementById("cycle-window");
+    if (said) said.textContent = `Turn ${turn} started; reload the page to draw it (${failure.message}).`;
+  }
+};
+
+// The stream of the lane drawn now.
+const listen = () => {
+  const lane = document.querySelector("ol.cycle-trace[data-stream]");
+  if (!lane) return;
+  stream = new EventSource(lane.dataset.stream);
   stream.addEventListener("card", (message) => {
     const card = parsed(message.data);
     if (!card) return;
@@ -29,6 +63,12 @@ if (lane) {
     }
     if (atEnd) lane.scrollTop = lane.scrollHeight;
   });
+  // The State lane's entries card, sent whole as a write lands.
+  stream.addEventListener("entries", (message) => {
+    const card = parsed(message.data);
+    const drawn = document.getElementById("cycle-entries");
+    if (card && drawn) drawn.replaceWith(card);
+  });
   // The live view's own mark, a sentence: a view fallen behind the window.
   stream.addEventListener("mark", (message) => {
     const li = document.createElement("li");
@@ -39,19 +79,15 @@ if (lane) {
     li.append(line);
     lane.append(li);
   });
-  // The State lane's entries card, sent whole as a write lands.
-  stream.addEventListener("entries", (message) => {
-    const card = parsed(message.data);
-    const drawn = document.getElementById("cycle-entries");
-    if (card && drawn) drawn.replaceWith(card);
-  });
-  stream.addEventListener("turn", () => {
+  stream.addEventListener("turn", (message) => {
     stream.close();
-    window.location.reload();
+    drawNext(message.data);
   });
   stream.addEventListener("closed", (message) => {
     stream.close();
     const said = document.getElementById("cycle-window");
     if (said) said.textContent = `The view closed: ${message.data}`;
   });
-}
+};
+
+listen();

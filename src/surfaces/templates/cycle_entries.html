@@ -7,6 +7,9 @@
 <div class="cycle-entries" id="cycle-entries">
   <h3><a href="{{ x.href }}">The loop's entries</a></h3>
   <p class="note read">{{ x.said }}</p>
+  {%- if let Some(part) = x.part %}
+  <p class="note read">{{ part }}</p>
+  {%- endif %}
   {%- if x.entries.is_empty() %}
   <p class="note">{{ x.none }}</p>
   {%- else %}

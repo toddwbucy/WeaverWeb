@@ -26,7 +26,8 @@ use crate::store::audit::Target;
 use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
 use crate::surfaces::cycle::{
-    BAND_UNLIT, ENTRIES_SAID, FILTER_SAID, NO_ENTRY, NOT_IN_THIS_VERSION, STATE_SAID,
+    BAND_UNLIT, ENTRIES_SAID, FILTER_SAID, LOOP_NOT_FOUND, NO_ENTRY, NOT_IN_THIS_VERSION,
+    STATE_SAID,
 };
 use crate::traceview::TraceEvent;
 
@@ -225,6 +226,26 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
         "{page}"
     );
 
+    // A behaviour row naming the append, written straight into the store
+    // as an install sends it.
+    let row_id = s.mint_key("sr").await.unwrap();
+    let row_first = s.mint_key("au").await.unwrap();
+    let behaviour = r#"{"verb":"says","noun_kind":"note","action_kind":"append","action":"keep"}"#;
+    sqlx::query(
+        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, bytes, \
+         removed, version_id, source, person_id, first_record) \
+         VALUES ($1, 1, $2, 'gate_input', 'g1', $3, encode(sha256(convert_to($3, 'UTF8')), 'hex'), \
+         octet_length($3), false, $4, 'typed', $5, $6)",
+    )
+    .bind(&row_id)
+    .bind(&karl)
+    .bind(behaviour)
+    .bind(&version_id)
+    .bind(&bea)
+    .bind(&row_first)
+    .execute(&s.pool)
+    .await
+    .unwrap();
     let install = s.mint_key("au").await.unwrap();
     let digest = sha256_hex(b"rows");
     s.state_install_record(
@@ -233,14 +254,24 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
         &bea,
         &version_id,
         (1, &digest, 10),
-        &[InstallEntry {
-            key: "note".into(),
-            entry: None,
-            table_rows: Some(3),
-            rows: Vec::new(),
-            sha256: digest.clone(),
-            bytes: 10,
-        }],
+        &[
+            InstallEntry {
+                key: "note".into(),
+                entry: None,
+                table_rows: Some(3),
+                rows: Vec::new(),
+                sha256: digest.clone(),
+                bytes: 10,
+            },
+            InstallEntry {
+                key: "gate_input".into(),
+                entry: None,
+                table_rows: Some(1),
+                rows: vec![(row_id.clone(), 1)],
+                sha256: digest.clone(),
+                bytes: 10,
+            },
+        ],
     )
     .await
     .unwrap();
@@ -268,6 +299,22 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
     )
     .await;
     assert!(page.contains("<dt>body</dt><dd>text</dd>"), "{page}");
+
+    // **An opened rule lists the behaviour rows that name it** (Spec 6.5).
+    assert!(
+        page.contains(">keep</a>, into note; named by gate_input: says note"),
+        "{page}"
+    );
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?open=rule:keep"),
+        &session,
+    )
+    .await;
+    assert!(
+        page.contains("named by the behaviour row gate_input: says note, sent at install"),
+        "{page}"
+    );
 }
 
 /// **A query's ask is marked read, a write written by the loop, every other
@@ -280,6 +327,14 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
         return;
     };
     let windows = rig.listener.windows();
+    // The run's load names one loop; the turn names another.
+    windows.ingest(
+        &karl,
+        ev(0, None, "load", 900, json!({
+            "composer": { "file": "composer.lua", "sha256": "cc" },
+            "loops": [{ "name": "triage", "file": "triage.lua", "sha256": "ab", "max_decodes": 4 }],
+        })),
+    );
     windows.ingest(
         &karl,
         ev(
@@ -287,7 +342,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
             Some("t1"),
             "turn.started",
             1_000,
-            json!({ "request": "hello" }),
+            json!({ "request": "hello", "loop": "default" }),
         ),
     );
     windows.ingest(
@@ -341,7 +396,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
     assert!(state.contains(ENTRIES_SAID), "{state}");
     assert!(
         state.contains(&format!(
-            r#"<a href="/agents/{karl}/cycle?open=event%3A3">k</a> <span class="pill mark-written">written by the loop</span> {{"n":7}} (event 3)"#
+            r#"<a href="/agents/{karl}/cycle?turn=t1&open=event%3A3">k</a> <span class="pill mark-written">written by the loop</span> {{"n":7}} (event 3)"#
         )),
         "{state}"
     );
@@ -353,6 +408,52 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
     )
     .await;
     assert!(page.contains(r#"k = {"n":7} (event 3)"#), "{page}");
+
+    // **Every link names the turn shown**, the election's and the cards'.
+    let (_, page) = read(&rig, &format!("/agents/{karl}/cycle"), &session).await;
+    assert!(
+        page.contains(&format!(
+            r#"href="/agents/{karl}/cycle?turn=t1&open=event:2""#
+        )),
+        "{page}"
+    );
+
+    // **A loop the load does not hold is said so**, never drawn with the
+    // composer's digest, and the opened loop lists the load's loops.
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?turn=t1&open=loop"),
+        &session,
+    )
+    .await;
+    assert!(page.contains(LOOP_NOT_FOUND), "{page}");
+    assert!(!page.contains(r#"<span class="mono">cc</span>"#), "{page}");
+    assert!(
+        page.contains("triage: triage.lua, sha256 ab, max_decodes 4"),
+        "{page}"
+    );
+
+    // **The newest break is drawn**, after the turn's latest event, and a
+    // discontinuity opened is its reason with no mark.
+    windows.mark(&karl, "the relay restarted");
+    let (_, page) = read(&rig, &format!("/agents/{karl}/cycle"), &session).await;
+    assert!(page.contains("the relay restarted"), "{page}");
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?turn=t1&open=event:5"),
+        &session,
+    )
+    .await;
+    assert!(page.contains("A discontinuity"), "{page}");
+    assert!(
+        page.contains("<dt>reason</dt><dd>the relay restarted</dd>"),
+        "{page}"
+    );
+    assert!(!page.contains("<dt>mark</dt>"), "{page}");
+
+    // **A turn the window holds nothing of is said so.**
+    let (_, page) = read(&rig, &format!("/agents/{karl}/cycle?turn=gone"), &session).await;
+    assert!(page.contains(crate::cycle::NOT_IN_WINDOW), "{page}");
 
     let (_, page) = read(
         &rig,
@@ -515,4 +616,98 @@ async fn a_turn_is_drawn_live_through_one_trace_reader() {
     let got = until(&mut stream, "event: turn").await;
     assert!(got.contains("data: t2"), "{got}");
     assert!(!got.contains("elsewhere"), "{got}");
+}
+
+/// **The stream catches up, and reads the window again after a lag**: a
+/// stream opened behind the window sends what the window holds past its
+/// start first, the entries card after a write among it; and a view the
+/// broadcast drops events for reads the turn again from the window, so the
+/// entries card never shows an overwritten key as standing.
+///
+/// Perturbation (measured 2026-12-18): answer a lag with its mark alone, and
+/// the entries card never shows the key's later value.
+#[tokio::test]
+async fn the_stream_catches_up_and_reads_the_window_again_after_a_lag() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let windows = rig.listener.windows();
+    windows.ingest(
+        &karl,
+        ev(
+            1,
+            Some("t1"),
+            "turn.started",
+            1_000,
+            json!({ "request": "hello" }),
+        ),
+    );
+    windows.ingest(
+        &karl,
+        ev(
+            2,
+            Some("t1"),
+            "state.write",
+            1_010,
+            json!({ "key": "k", "value": 1 }),
+        ),
+    );
+    windows.ingest(
+        &karl,
+        ev(
+            3,
+            Some("t1"),
+            "model.output",
+            1_020,
+            json!({ "emission": "early" }),
+        ),
+    );
+    // Opened behind the window: what lies past `after` is sent first.
+    let mut stream = open(&rig, &karl, "after=1&turn=t1", &session).await;
+    let got = until(&mut stream, "event: entries").await;
+    assert!(got.contains("ev-2") && got.contains("ev-3"), "{got}");
+    assert!(got.contains("early"), "{got}");
+    assert!(got.contains(">k</a>"), "{got}");
+
+    // More than the broadcast holds lands at once: the view lags.
+    windows.ingest(
+        &karl,
+        ev(
+            4,
+            Some("t1"),
+            "state.write",
+            1_030,
+            json!({ "key": "k", "value": 2 }),
+        ),
+    );
+    for seq in 5..1_200u64 {
+        windows.ingest(
+            &karl,
+            ev(
+                seq,
+                Some("t1"),
+                "model.output",
+                1_040,
+                json!({ "emission": "x" }),
+            ),
+        );
+    }
+    let mut read = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let needle = "over the write of event 2";
+    while let Ok(Some(Ok(chunk))) = tokio::time::timeout_at(deadline, stream.next()).await {
+        read.push_str(&String::from_utf8_lossy(&chunk));
+        if read.contains(needle) {
+            break;
+        }
+    }
+    let entries = &read[read
+        .rfind("event: entries")
+        .expect("an entries event after the lag")..];
+    assert!(entries.contains(needle), "{entries}");
+    assert!(
+        entries.contains("(event 4, over the write of event 2)"),
+        "{entries}"
+    );
+    assert!(read.contains("ev-1199"), "the cards past the lag");
 }

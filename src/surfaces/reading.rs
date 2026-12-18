@@ -2024,15 +2024,33 @@ async fn trace(store: Store, seams: Seams, headers: HeaderMap, agent: String) ->
         first,
         cursor,
         live_rx,
-        |event| vec![trace_event(event)],
+        |landed| match landed {
+            Landed::Event(event) => vec![trace_event(event)],
+            Landed::Lagged(n) => vec![lag_mark(n)],
+        },
     )
+}
+
+/// **What reaches a live view's mapper**: an event the window took, or the
+/// count of events the view fell behind by, which the broadcast dropped
+/// for it; the window itself still holds what its ring keeps.
+pub(crate) enum Landed<'a> {
+    Event(&'a crate::traceview::TraceEvent),
+    Lagged(u64),
+}
+
+/// **The live view's mark for a view fallen behind the window.**
+pub(crate) fn lag_mark(n: u64) -> SseEvent {
+    SseEvent::default().event("mark").data(format!(
+        "the view fell behind the window: {n} events not shown"
+    ))
 }
 
 /// **A live view of the window, re-checked** (Spec 2.13; the cycle's too,
 /// Spec 6.5): `first` sent, then each event past `cursor` as `map` says it
 /// (none, one, or more: the cycle sends a write's card and its entries),
-/// a view fallen behind the window marked, and the session and the grant
-/// re-checked every interval, the view closed with its reason at the first
+/// a lag as `map` says it (the live view marks it, the cycle reads the
+/// window again), and the session and the grant re-checked every interval, the view closed with its reason at the first
 /// check that fails.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn live(
@@ -2043,7 +2061,7 @@ pub(crate) fn live(
     first: Vec<SseEvent>,
     mut cursor: u64,
     mut live_rx: tokio::sync::broadcast::Receiver<crate::traceview::TraceEvent>,
-    mut map: impl FnMut(&crate::traceview::TraceEvent) -> Vec<SseEvent> + Send + 'static,
+    mut map: impl FnMut(Landed<'_>) -> Vec<SseEvent> + Send + 'static,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<SseEvent>(64);
     let recheck =
@@ -2074,14 +2092,12 @@ pub(crate) fn live(
                 received = live_rx.recv() => match received {
                     Ok(event) if event.seq > cursor => {
                         cursor = event.seq;
-                        map(&event)
+                        map(Landed::Event(&event))
                     }
                     Ok(_) => Vec::new(),
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => vec![
-                        SseEvent::default()
-                            .event("mark")
-                            .data(format!("the view fell behind the window: {n} events not shown")),
-                    ],
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        map(Landed::Lagged(n))
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 },
                 _ = view.recheck.tick() => {

@@ -12,7 +12,10 @@
     Trace, Filter and State, left to right, and the band from State back to
     the loop along their foot, which only reads; at the right the agent's
     chat. Every opening is a plain link, so the page reads with no script;
-    with script, `cycle.js` places each card the stream sends. -#}
+    with script, `cycle.js` places each card the stream sends, and draws a
+    later turn by replacing the window's sentence, the turns, the opened
+    column and the lanes from the server, never the chat. `#cycle-said`
+    stands outside them and says one short line per turn drawn. -#}
 <div class="cycle-page">
 <header class="cycle-head">
   <h1>{{ name }}</h1>
@@ -22,6 +25,7 @@
   {%- endfor %}
 </header>
 <p class="note read" id="cycle-window">{{ window_said }}</p>
+<p class="note" id="cycle-said" aria-live="polite">{% if let Some(t) = turn %}Turn {{ t }} drawn.{% endif %}</p>
 <nav class="cycle-turns" aria-label="The window's turns">
   {%- if following %}<span>Following the latest turn</span>{% else %}<a href="{{ follow_href }}">Follow the latest turn</a>{% endif %}
   {%- for (t, link, here) in turns %}
@@ -71,7 +75,7 @@
     {%- if turn.is_none() %}
     <p class="note read">The window holds no turn of this agent.</p>
     {%- endif %}
-    <ol class="cycle-trace" id="cycle-trace" data-stream="{{ stream }}" aria-live="polite">
+    <ol class="cycle-trace" id="cycle-trace" data-stream="{{ stream }}">
     {%- for c in cards %}
 {% include "cycle_card.html" %}
     {%- endfor %}
@@ -85,7 +89,7 @@
       <li><a href="{{ a.href }}">{{ a.name }}</a>, into {{ a.table }}{% if a.rows.is_empty() %}; no behaviour row sent names it{% else %}; named by {{ a.rows.join(", ") }}{% endif %}</li>
       {%- endfor %}
       {%- if let Some(e) = filter.election %}
-      <li><a href="{{ follow_href }}?open=election">The election</a>: {{ election_said }} ({{ e }})</li>
+      <li><a href="{{ filter.election_href }}">The election</a>: {{ election_said }} ({{ e }})</li>
       {%- endif %}
     </ul>
   </section>

@@ -33,6 +33,10 @@ use crate::traceview::{RING_CAP, TraceEvent, TraceViews};
 /// **The sentence over a turn whose start has left the window** (Spec 6.5).
 pub const START_LEFT: &str = "The start of this turn has left the window: 10,000 events are kept.";
 
+/// **The sentence over a turn the window holds nothing of** (Spec 6.5).
+pub const NOT_IN_WINDOW: &str =
+    "This turn is not in the window: the window holds none of its events.";
+
 /// **The longest line a card carries**, in characters, before it is cut
 /// and said to be cut.
 pub const LINE_MOST: usize = 160;
@@ -71,8 +75,10 @@ impl Reader {
 
     /// **A turn read**: the one `turn` names, else the latest, the turn of
     /// the window's last `turn.started`, else of its last event naming a
-    /// turn. The window's discontinuity marks that fell between the turn's
-    /// first and last event are kept in their places.
+    /// turn. Every discontinuity mark the window holds from the turn's first
+    /// event to its cursor is kept in its place, the newest included, so a
+    /// break after the turn's latest event is drawn and never falls behind
+    /// the stream's start.
     pub fn turn(&self, agent: &str, turn: Option<&str>) -> Turn {
         let held = self.windows.snapshot(agent).unwrap_or_default();
         let cursor = held.last().map(|e| e.seq).unwrap_or(0);
@@ -91,16 +97,13 @@ impl Reader {
         let first = held
             .iter()
             .position(|e| e.turn.as_deref() == Some(id.as_str()));
-        let last = held
-            .iter()
-            .rposition(|e| e.turn.as_deref() == Some(id.as_str()));
-        let events: Vec<TraceEvent> = match (first, last) {
-            (Some(first), Some(last)) => held[first..=last]
+        let events: Vec<TraceEvent> = match first {
+            Some(first) => held[first..]
                 .iter()
                 .filter(|e| e.mark.is_some() || e.turn.as_deref() == Some(id.as_str()))
                 .cloned()
                 .collect(),
-            _ => Vec::new(),
+            None => Vec::new(),
         };
         let started = events
             .iter()
@@ -121,6 +124,13 @@ impl Reader {
             .into_iter()
             .rev()
             .find(|e| e.kind.as_deref() == Some("load") && e.run.as_deref() == Some(run))
+    }
+
+    /// **The oldest sequence the window still holds**, or none where it
+    /// holds nothing: a stream that fell behind tells by it what the ring no
+    /// longer keeps.
+    pub fn oldest(&self, agent: &str) -> Option<u64> {
+        self.windows.snapshot(agent)?.first().map(|e| e.seq)
     }
 
     /// **What lands after**: each event and mark as the window takes it.

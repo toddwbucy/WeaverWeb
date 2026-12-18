@@ -263,8 +263,12 @@ fn a_long_line_is_cut_and_says_so() {
 }
 
 /// **The reader gives a turn through one seam**: the latest turn by its
-/// `turn.started`, the window's marks among its events kept in place, an
-/// earlier turn by name, and a turn whose start has left the window said so.
+/// `turn.started`, every mark the window holds from the turn's first event
+/// to its cursor kept in place, an earlier turn by name, and a turn whose
+/// start has left the window said so.
+///
+/// Perturbation (measured 2026-12-18): keep only the marks up to the turn's
+/// last event, and the newest break is not drawn.
 #[test]
 fn a_turn_is_read_through_the_one_reader() {
     let windows = TraceViews::new();
@@ -322,11 +326,18 @@ fn a_turn_is_read_through_the_one_reader() {
     assert_eq!(seqs, vec![4, 5, 6]);
     assert_eq!(start_ms(&latest), Some(30));
 
+    // **Every mark to the cursor is kept**, one after the turn's latest
+    // event among them, so the newest break is drawn.
     let first = reader.turn(a, Some("t1"));
-    assert_eq!(first.events.len(), 2);
+    assert_eq!(first.events.iter().filter(|e| e.mark.is_none()).count(), 2);
+    assert_eq!(first.events.last().map(|e| e.seq), Some(5));
+    windows.ingest(a, gap(7, "the relay restarted"));
+    let newest = reader.turn(a, None);
+    assert_eq!(newest.events.last().map(|e| e.seq), Some(7));
+    assert_eq!(newest.cursor, 7);
 
     // A turn whose start is not held is drawn from what remains.
-    windows.ingest(a, ev(7, Some("t3"), "model.output", 50, json!({})));
+    windows.ingest(a, ev(8, Some("t3"), "model.output", 50, json!({})));
     let left = reader.turn(a, Some("t3"));
     assert!(!left.started);
     assert_eq!(left.events.len(), 1);

@@ -759,20 +759,20 @@ async fn page(
         Err(e) => return fault(e),
     };
 
-    let latest_load = reader.latest_load(id.as_str());
-    let loop_forms = if open == "loops" {
+    let (loop_forms, opened) = if open == "loops" {
         let head = match store.loop_head(&id).await {
-            Ok(head) => head.map(|h| h.version),
+            Ok(head) => head.map(|h| super::cycle_loops::Offered {
+                version: h.version,
+                loop_id: h.loop_id,
+            }),
             Err(e) => return fault(e),
         };
-        Some(super::cycle_loops::forms(&granted, head))
+        (
+            Some(super::cycle_loops::forms(&granted, head)),
+            loops_opened(reader.latest_load(id.as_str()).as_ref()),
+        )
     } else {
-        None
-    };
-    let opened = if open == "loops" {
-        loops_opened(latest_load.as_ref())
-    } else {
-        opened
+        (None, opened)
     };
     let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
     let chat_why = super::loop_grid::talk_said(
@@ -867,12 +867,9 @@ fn loops_opened(load: Option<&TraceEvent>) -> Opened {
         list: match load {
             None => vec![cycle::LOOP_NO_LOAD.to_owned()],
             Some(_) if loops.is_empty() => {
-                vec![
-                    "The latest load names no loops: its service speaks below version 10."
-                        .to_owned(),
-                ]
+                vec![cycle::LOAD_NAMES_NO_LOOPS.to_owned()]
             }
-            Some(_) => std::iter::once("The latest load runs:".to_owned())
+            Some(_) => std::iter::once(cycle::LATEST_LOAD_RAN.to_owned())
                 .chain(loops)
                 .collect(),
         },

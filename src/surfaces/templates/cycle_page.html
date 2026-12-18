@@ -58,18 +58,19 @@
   <p class="note">{{ f.note }}</p>
   {%- if f.read %}
   <form method="post" action="/agents/{{ agent_id }}/cycle/loops/list"><button type="submit" class="verb">List the laid loops</button></form>
-  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/read"><label>Loop <input type="text" name="name" required maxlength="64" autocomplete="off"></label> <button type="submit" class="verb">Read</button></form>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/read"><label>Loop <input type="text" name="name" required maxlength="64" pattern="(?!wires$)[a-z0-9\-]{1,64}" title="{{ f.name_rule }}" autocomplete="off"></label> <button type="submit" class="verb">Read</button></form>
   {%- endif %}
   {%- if let Some(install) = f.install %}
   {%- match install %}
-  {%- when Ok(v) %}
-  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/install"><label>Loop <input type="text" name="name" required maxlength="64" autocomplete="off"></label> <label>max_decodes <input type="text" name="max_decodes" inputmode="numeric" pattern="[0-9]{1,2}" maxlength="2" value="8" required></label> <button type="submit" class="verb">Install the saved version {{ v }}</button></form>
+  {%- when Ok(offer) %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/install"><input type="hidden" name="loop_id" value="{{ offer.loop_id }}"><label>Loop <input type="text" name="name" required maxlength="64" pattern="(?!wires$)[a-z0-9\-]{1,64}" title="{{ f.name_rule }}" autocomplete="off"></label> <label>max_decodes <input type="text" name="max_decodes" inputmode="numeric" pattern="[1-9]|[1-5][0-9]|6[0-3]" title="{{ f.cap_rule }}" maxlength="2" value="8" required></label> <button type="submit" class="verb">Install the saved version {{ offer.version }}</button></form>
+  <p class="note">{{ f.replaces }}</p>
   {%- when Err(why) %}
   <form method="post" action="/agents/{{ agent_id }}/cycle/loops/install"><button type="submit" class="verb" disabled aria-describedby="loops-install-why">Install the saved head</button></form><span class="why" id="loops-install-why">{{ why }}</span>
   {%- endmatch %}
   {%- endif %}
   {%- if f.remove %}
-  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/remove"><label>Loop <input type="text" name="name" required maxlength="64" autocomplete="off"></label> <button type="submit" class="verb">Remove</button></form>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/remove"><label>Loop <input type="text" name="name" required maxlength="64" pattern="(?!wires$)[a-z0-9\-]{1,64}" title="{{ f.name_rule }}" autocomplete="off"></label> <button type="submit" class="verb">Remove</button></form>
   {%- endif %}
   {%- if let Some(none) = f.none %}
   <p class="note read">{{ none }}</p>

@@ -12,10 +12,18 @@
 <section class="pane">
   <header><h2>admin's answer</h2><span class="source">admin-con, admin's answer</span></header>
   <div class="body">
-  {%- if pending %}
+  {%- if refused %}
+  <p class="note read" role="alert">{{ said }}</p>
+  {%- else if pending %}
   <p>{{ said }}</p>
   {%- else %}
   <p class="found">{{ said }}</p>
+  {%- endif %}
+  {%- if let Some(g) = gate %}
+  <p>{{ g }}</p>
+  {%- endif %}
+  {%- if let Some(r) = replaces %}
+  <p class="note">{{ r }}</p>
   {%- endif %}
   </div>
   {%- if !rows.is_empty() %}

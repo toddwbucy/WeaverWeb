@@ -568,12 +568,23 @@ pub const fn window_bound() -> usize {
 #[cfg(test)]
 mod tests;
 
-/// A laid loop the current load runs: its name and digest are the load's.
-pub const LOOP_RUNS: &str = "runs in the current load";
-/// A laid loop whose name the load runs with another digest.
-pub const LOOP_LAID_SINCE: &str = "laid since the current load; runs from the next load";
-/// A laid loop the load does not name.
-pub const LOOP_NOT_LOADED: &str = "not in the current load; runs from the next load";
+// **Said against the latest load the window holds**, never "the current
+// load": the window's latest `load` may belong to a run since unloaded, so
+// no status claims the agent runs it now. "Runs from the next load" is the
+// contract's (section 8.9): a load reads every laid loop, so the next load
+// runs what is laid.
+
+/// A laid loop the latest load named: its name and digest are the load's.
+pub const LOOP_RUNS: &str = "in the latest load";
+/// A laid loop whose name the latest load ran with another digest.
+pub const LOOP_LAID_SINCE: &str = "laid since the latest load; runs from the next load";
+/// A laid loop the latest load does not name.
+pub const LOOP_NOT_LOADED: &str = "not in the latest load; runs from the next load";
+/// The loops' column's head over the latest load's loops.
+pub const LATEST_LOAD_RAN: &str = "The latest load ran:";
+/// A latest load naming no loops.
+pub const LOAD_NAMES_NO_LOOPS: &str =
+    "The latest load names no loops: its service speaks below version 10.";
 /// No load to compare with.
 pub const LOOP_NO_LOAD: &str = "the window holds no load of this agent to compare it with";
 

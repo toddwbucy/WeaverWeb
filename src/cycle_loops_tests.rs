@@ -11,18 +11,27 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::Connector;
-use crate::cycle::{LOOP_LAID_SINCE, LOOP_NO_LOAD, LOOP_NOT_LOADED, LOOP_RUNS};
+use crate::cycle::{
+    LATEST_LOAD_RAN, LOAD_NAMES_NO_LOOPS, LOOP_LAID_SINCE, LOOP_NO_LOAD, LOOP_NOT_LOADED, LOOP_RUNS,
+};
 use crate::host;
 use crate::link::admin_service::{ListedLoop, sha256_hex};
-use crate::link::frames::{FromClient, LaidLoop, ToClient, VerbOutcome, WireBytes, capability};
+use crate::link::frames::{
+    FromClient, LaidLoop, ToClient, VerbFault, VerbOutcome, WireBytes, capability,
+};
+use crate::link::gate_enrollment::Gate;
 use crate::loop_tests::{decoded, saved};
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::surfaces::cycle_loops::{
-    CAP_OUTSIDE, LOOPS_NOTE, NO_LOOP_GRANT, NO_SUCH_LOOP, NOT_THE_FORM,
+    CAP_OUTSIDE, FORM_REFUSED, INSTALL_REPLACES, LOOPS_NOTE, NO_LOOP_GRANT, NO_SUCH_LOOP,
+    NOT_THE_FORM, PAST_THE_WAIT,
+};
+use crate::surfaces::loop_install::{
+    GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
 };
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, operated_saying};
+use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 
 /// The ceiling of a service at version 10, as far as these asks go.
 const CEILING: [&str; 4] = ["show", "install-loop", "read-loop", "remove-loop"];
@@ -128,6 +137,31 @@ async fn column(o: &Operated, session: &str) -> (StatusCode, String) {
 
 fn form(o: &Operated, path: &str) -> String {
     format!("action=\"/agents/{}/cycle/loops/{path}\"", o.karl)
+}
+
+/// The saved version the install form carries, read from the column.
+fn offered(page: &str) -> String {
+    let at = page
+        .find("name=\"loop_id\" value=\"")
+        .unwrap_or_else(|| panic!("no install form carries a version: {page}"));
+    let rest = &page[at + "name=\"loop_id\" value=\"".len()..];
+    rest[..rest.find('"').unwrap()].to_owned()
+}
+
+/// What gate-con's step said, for karl as he is registered.
+async fn gate_now(o: &Operated) -> String {
+    let karl: AgentId = o.karl.parse().unwrap();
+    let row = o.rig.store().agent(&karl).await.unwrap().unwrap();
+    gate_said(&Gate::AlreadyEnrolled(row.gate.state))
+}
+
+/// admin's refusal of an ask, as a verb's outcome.
+fn refusal(verb: &str) -> VerbOutcome {
+    answer(
+        verb,
+        1,
+        serde_json::json!({"kind": "refused_by_this_test", "why": "it was asked to"}),
+    )
 }
 
 /// **The loops' column draws each form where its grant carries it** (Spec
@@ -338,9 +372,13 @@ async fn a_read_by_name_draws_its_text_and_status() {
 }
 
 /// **A named install sends the saved head with its name and cap** (Spec
-/// 6.5, act d): the frame's bytes are the saved head's, it names the loop
-/// and the cap the form asked, its record keeps both, and the page draws
-/// admin's answer.
+/// 6.5, act d): the frame's bytes are the version the form carries, it
+/// names the loop and the cap the form asked, its record keeps both, and
+/// the page draws admin's answer with the version laid, what came of
+/// gate-con and that a name already laid is replaced.
+///
+/// Perturbation (measured 2026-12-18, on the Planner's review of #475):
+/// leave gate-con's step off the answer, and the page does not say it.
 ///
 /// Perturbation (measured 2026-12-18): install at the default cap whatever
 /// the form asks, and the frame's cap is not 3.
@@ -352,11 +390,14 @@ async fn a_named_install_sends_the_saved_head_with_its_name_and_cap() {
     let text = "# triage\nloop = 3\n";
     saved(&s, &o.bea, &karl, 0, text).await;
     let session = o.bea_session.clone();
+    let (_, column_page) = column(&o, &session).await;
+    let loop_id = offered(&column_page);
+    assert!(column_page.contains(INSTALL_REPLACES), "{column_page}");
     let asked = posted(
         &o,
         &session,
         "install",
-        Some("name=triage&max_decodes=3".into()),
+        Some(format!("name=triage&max_decodes=3&loop_id={loop_id}")),
     );
     let id = match next_frame(&mut o.admin_con).await {
         ToClient::InstallLoop {
@@ -391,13 +432,15 @@ async fn a_named_install_sends_the_saved_head_with_its_name_and_cap() {
     let page = decoded(&page);
     assert!(
         page.contains(&format!(
-            "admin laid the loop triage at max_decodes 3: sha256 {}, {} bytes, the saved head.",
+            "admin laid the loop triage at max_decodes 3: sha256 {}, {} bytes, the saved version 1.",
             sha256_hex(text.as_bytes()),
             text.len()
         )),
         "{page}"
     );
     assert!(page.contains(LOOPS_NOTE), "{page}");
+    assert!(page.contains(INSTALL_REPLACES), "{page}");
+    assert!(page.contains(&gate_now(&o).await), "{page}");
     let names: Vec<(String, u64)> = s
         .loop_install_names(&karl)
         .await
@@ -410,23 +453,81 @@ async fn a_named_install_sends_the_saved_head_with_its_name_and_cap() {
 
 /// **A bad name or cap is refused before any record** (Spec 6.5, act d;
 /// the contract's section 8.9): a name out of the grammar, `wires`, a cap
-/// outside 1 to 63, and a form of another shape are each 400, with no
-/// frame and no record.
+/// outside 1 to 63, and a form of another shape are each 400 on the framed
+/// page with the way back, with no frame and no record, from a person with
+/// no grant too.
+///
+/// Perturbation (measured 2026-12-18, on the Planner's review of #475):
+/// judge the form after the grant, and the person with no grant meets 404
+/// and a refusal record.
 #[tokio::test]
 async fn a_bad_name_or_cap_is_refused_before_any_record() {
     let Some(mut o) = rig().await else { return };
     let before = audited(&o).await;
     let session = o.bea_session.clone();
-    for (path, body, said) in [
-        ("read", "name=Bad+Name", None),
-        ("remove", "name=wires", None),
-        ("install", "name=triage&max_decodes=64", Some(CAP_OUTSIDE)),
-        ("install", "name=triage&max_decodes=0", Some(CAP_OUTSIDE)),
-        ("install", "name=triage", Some(NOT_THE_FORM)),
-        ("read", "loop=triage", Some(NOT_THE_FORM)),
+    let (_dan, dan_session) = signed_in(
+        &o.rig.app,
+        &o.rig.store().clone(),
+        &mut authenticator(),
+        "dan",
+    )
+    .await;
+    let lp = "lp-0123456789abcdef";
+    for (who, path, body, said) in [
+        (&session, "read", "name=Bad+Name".to_owned(), None),
+        (&session, "remove", "name=wires".to_owned(), None),
+        (
+            &session,
+            "install",
+            format!("name=wires&max_decodes=3&loop_id={lp}"),
+            None,
+        ),
+        (
+            &session,
+            "install",
+            format!("name=triage&max_decodes=64&loop_id={lp}"),
+            Some(CAP_OUTSIDE),
+        ),
+        (
+            &session,
+            "install",
+            format!("name=triage&max_decodes=0&loop_id={lp}"),
+            Some(CAP_OUTSIDE),
+        ),
+        (
+            &session,
+            "install",
+            "name=triage&max_decodes=3&loop_id=lp-no".to_owned(),
+            Some(NOT_THE_FORM),
+        ),
+        (
+            &session,
+            "install",
+            "name=triage".to_owned(),
+            Some(NOT_THE_FORM),
+        ),
+        (
+            &session,
+            "read",
+            "loop=triage".to_owned(),
+            Some(NOT_THE_FORM),
+        ),
+        // **A person with no grant meets the same 400** and writes no
+        // record: the form is judged before the grant is looked at.
+        (&dan_session, "read", "name=Bad+Name".to_owned(), None),
+        (
+            &dan_session,
+            "install",
+            format!("name=wires&max_decodes=3&loop_id={lp}"),
+            None,
+        ),
     ] {
-        let (status, _, page) = posted(&o, &session, path, Some(body.into())).await.unwrap();
+        let (status, _, page) = posted(&o, who, path, Some(body.clone())).await.unwrap();
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body}: {page}");
+        crate::surfaces::assert_framed(&page);
+        let page = decoded(&page);
+        assert!(page.contains(FORM_REFUSED), "{path} {body}: {page}");
+        assert!(page.contains("?open=loops"), "{path} {body}: {page}");
         if let Some(said) = said {
             assert!(page.contains(said), "{path} {body}: {page}");
         }
@@ -488,4 +589,275 @@ async fn a_removal_names_the_loop_and_without_its_grant_is_refused() {
     .await
     .unwrap();
     assert_eq!(refused.len(), 1, "{refused:?}");
+}
+
+/// **An install lays the version its button named** (Spec 6.5, act d; the
+/// Planner's review of #475): a version saved after the column was drawn
+/// is not the one laid, and the answer names the version laid; an
+/// identity no saved version of the agent holds is 404 on the framed
+/// page, with nothing sent.
+///
+/// Perturbation (measured 2026-12-18): install the head at post time, and
+/// the frame carries the later version's bytes.
+#[tokio::test]
+async fn an_install_lays_the_version_its_button_named() {
+    let Some(mut o) = rig().await else { return };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (first, later) = ("# first\nloop = 1\n", "# later\nloop = 2\n");
+    saved(&s, &o.bea, &karl, 0, first).await;
+    let session = o.bea_session.clone();
+    let (_, column_page) = column(&o, &session).await;
+    assert!(
+        column_page.contains("Install the saved version 1"),
+        "{column_page}"
+    );
+    let loop_id = offered(&column_page);
+    saved(&s, &o.bea, &karl, 1, later).await;
+
+    let asked = posted(
+        &o,
+        &session,
+        "install",
+        Some(format!("name=triage&max_decodes=8&loop_id={loop_id}")),
+    );
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::InstallLoop { id, bytes, .. } => {
+            assert_eq!(bytes.decode().unwrap(), first.as_bytes());
+            id
+        }
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(answer(
+                "install-loop",
+                0,
+                serde_json::json!({"kind": "loop_installed", "sha256": sha256_hex(first.as_bytes()),
+                    "bytes": first.len(), "name": "triage", "max_decodes": 8}),
+            )),
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        decoded(&page).contains("bytes, the saved version 1."),
+        "{page}"
+    );
+
+    let (status, _, page) = posted(
+        &o,
+        &session,
+        "install",
+        Some("name=triage&max_decodes=8&loop_id=lp-0123456789abcdef".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+    crate::surfaces::assert_framed(&page);
+    assert!(decoded(&page).contains(NO_SUCH_VERSION), "{page}");
+    nothing_asked(&mut o.admin_con).await;
+}
+
+/// **The column lists the latest load's loops** (Spec 6.5, act d): with no
+/// load in the window it says so; a load naming loops is listed under its
+/// head, each loop's name, file, digest and cap; a later load naming none
+/// says its service speaks below version 10.
+#[tokio::test]
+async fn the_column_lists_the_latest_loads_loops() {
+    let Some(o) = rig().await else { return };
+    let session = o.bea_session.clone();
+    let (status, page) = column(&o, &session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(LOOP_NO_LOAD), "{page}");
+
+    let bb = sha256_hex(b"b");
+    o.rig.listener.windows().ingest(
+        &o.karl,
+        load(
+            0,
+            serde_json::json!([{"name": "triage", "file": "b.lua", "sha256": bb, "max_decodes": 3}]),
+        ),
+    );
+    let (_, page) = column(&o, &session).await;
+    assert!(page.contains(LATEST_LOAD_RAN), "{page}");
+    assert!(
+        page.contains(&format!("triage: b.lua, sha256 {bb}, max_decodes 3")),
+        "{page}"
+    );
+
+    o.rig
+        .listener
+        .windows()
+        .ingest(&o.karl, load(1, serde_json::json!([])));
+    let (_, page) = column(&o, &session).await;
+    assert!(page.contains(LOAD_NAMES_NO_LOOPS), "{page}");
+    assert!(!page.contains(LATEST_LOAD_RAN), "{page}");
+}
+
+/// **admin's refusal is said in its words** (Spec 6.5, act d) on the
+/// list, a removal and an install, and an install's answer says gate-con
+/// was not asked.
+#[tokio::test]
+async fn admins_refusal_is_said_in_its_words() {
+    let Some(mut o) = rig().await else { return };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    saved(&s, &o.bea, &karl, 0, "loop = 1\n").await;
+    let session = o.bea_session.clone();
+    let words = "admin's refusal, in its words: refused_by_this_test";
+
+    let asked = posted(&o, &session, "list", None);
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::ListLoops { id, .. } => id,
+        other => panic!("expected the list, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Loop {
+            id,
+            laid: None,
+            none: false,
+            loops: None,
+            outcome: Some(refusal("read-loop")),
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(decoded(&page).contains(words), "{page}");
+
+    let asked = posted(&o, &session, "remove", Some("name=triage".into()));
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::RemoveLoop { id, .. } => id,
+        other => panic!("expected the removal, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(refusal("remove-loop")),
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(decoded(&page).contains(words), "{page}");
+
+    let (_, column_page) = column(&o, &session).await;
+    let loop_id = offered(&column_page);
+    let asked = posted(
+        &o,
+        &session,
+        "install",
+        Some(format!("name=triage&max_decodes=8&loop_id={loop_id}")),
+    );
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::InstallLoop { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(refusal("install-loop")),
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let page = decoded(&page);
+    assert!(page.contains(words), "{page}");
+    assert!(page.contains(&gate_said(&Gate::NotAsked)), "{page}");
+}
+
+/// **Sent and not confirmed is 502, and no refusal** (Spec 6.5, act d):
+/// an install admin-con answers `unknown` says it may have laid the file
+/// and that gate-con was not asked; a removal says it was sent and not
+/// confirmed.
+#[tokio::test]
+async fn sent_and_not_confirmed_is_said_as_such() {
+    let Some(mut o) = rig().await else { return };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    saved(&s, &o.bea, &karl, 0, "loop = 1\n").await;
+    let session = o.bea_session.clone();
+    let unknown = || {
+        Some(VerbFault {
+            kind: VerbFault::UNKNOWN.into(),
+            message: "the answer was lost".into(),
+        })
+    };
+
+    let (_, column_page) = column(&o, &session).await;
+    let loop_id = offered(&column_page);
+    let asked = posted(
+        &o,
+        &session,
+        "install",
+        Some(format!("name=triage&max_decodes=8&loop_id={loop_id}")),
+    );
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::InstallLoop { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: None,
+            error: unknown(),
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    let page = decoded(&page);
+    assert!(page.contains(NOT_CONFIRMED), "{page}");
+    assert!(page.contains(GATE_NOT_ASKED_UNCONFIRMED), "{page}");
+
+    let asked = posted(&o, &session, "remove", Some("name=triage".into()));
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::RemoveLoop { id, .. } => id,
+        other => panic!("expected the removal, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: None,
+            error: unknown(),
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    assert!(decoded(&page).contains("sent and not confirmed"), "{page}");
+}
+
+/// **An ask past the page's wait is 202** (Spec 6.5, act d): the page
+/// answers at the silence bound and says the ask runs on.
+#[tokio::test]
+async fn an_ask_past_the_pages_wait_is_accepted() {
+    let Some(mut o) = operated_saying_with(
+        &CEILING,
+        &[capability::LOOP, capability::NAMED],
+        std::time::Duration::from_secs(4),
+    )
+    .await
+    else {
+        return;
+    };
+    let session = o.bea_session.clone();
+    let mut asked = posted(&o, &session, "list", None);
+    match next_frame(&mut o.admin_con).await {
+        ToClient::ListLoops { .. } => {}
+        other => panic!("expected the list, got {other:?}"),
+    }
+    // admin-con kept alive past the bound, so the page's wait ends first.
+    let (status, _, page) = loop {
+        tokio::select! {
+            done = &mut asked => break done.unwrap(),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
+                o.admin_con.send(FromClient::Heartbeat).await;
+            }
+        }
+    };
+    assert_eq!(status, StatusCode::ACCEPTED, "{page}");
+    assert!(decoded(&page).contains(PAST_THE_WAIT), "{page}");
 }

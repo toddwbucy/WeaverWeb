@@ -662,6 +662,10 @@ struct Asked {
     /// size, an enrollment's request or its adoption; nothing for any other
     /// ask.
     expects: Expect,
+    /// **Whose save point its `ok` outcome keeps** (Spec 7.9, 7.12): the
+    /// tables' install, the state's install and its seed; written with the
+    /// outcome by the connection that took the answer, never by the waiter.
+    keeps: Option<audit::SavePointOf>,
 }
 
 /// **What an ask's answer at exit 0 must name beyond the verb's shape**
@@ -1042,14 +1046,14 @@ pub enum Act {
     /// names, in one `held_turn`, by `release-turn` or `refuse-turn`.
     HeldTurn(HeldTurnAnswer),
     /// **A laid loop read back by name** (Spec 7.12; the contract's section
-    /// 8.9, version 10), by `read-loop`.
-    ReadNamedLoop(String),
+    /// 8.9, version 10), by `read-loop`, the name checked when it was made.
+    ReadNamedLoop(LoopName),
     /// **The laid loops, listed** (Spec 7.12; section 8.9, version 10),
     /// under `read-loop`'s grant.
     ListLoops,
     /// **One laid loop, removed** (Spec 7.12; section 8.9, version 10), by
-    /// `remove-loop`.
-    RemoveLoop(String),
+    /// `remove-loop`, the name checked when it was made.
+    RemoveLoop(LoopName),
     /// **A channel's conversation, set or cleared** (Spec 7.12; section
     /// 8.19, version 9), by `set-conversation`.
     SetConversation(ConversationSet),
@@ -1099,14 +1103,51 @@ impl ConversationSet {
 }
 
 /// **A loop's name, checked** (Spec 7.12; the contract's section 8.9):
-/// 1 to 64 bytes of `a` to `z`, `0` to `9` and `-`, never `wires`.
-pub fn loop_name(name: &str) -> Result<String, String> {
-    if crate::link::admin_service::is_loop_name(name) {
-        Ok(name.to_owned())
-    } else {
-        Err(format!(
-            "{name:?} is not 1 to 64 bytes of a to z, 0 to 9 and -, other than wires"
-        ))
+/// 1 to 64 bytes of `a` to `z`, `0` to `9` and `-`, never `wires`. Its one
+/// constructor is the check, so an act that carries one carries a name the
+/// check took (#471).
+///
+/// A name cannot be built around the check, and the compiler says so:
+///
+/// ```compile_fail,E0423
+/// use weaver_web::link::listener::{Act, LoopName};
+/// let _ = Act::RemoveLoop(LoopName("wires".to_owned()));
+/// ```
+///
+/// Nor can an act carry an unchecked string:
+///
+/// ```compile_fail,E0308
+/// use weaver_web::link::listener::Act;
+/// let _ = Act::ReadNamedLoop("wires".to_owned());
+/// ```
+///
+/// The same acts built through the check compile, which is the pin's
+/// other half:
+///
+/// ```
+/// use weaver_web::link::listener::{Act, LoopName};
+/// let _ = Act::RemoveLoop(LoopName::new("triage").unwrap());
+/// let _ = Act::ReadNamedLoop(LoopName::new("triage").unwrap());
+/// assert!(LoopName::new("wires").is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopName(String);
+
+impl LoopName {
+    /// The name, or why it is not one.
+    pub fn new(name: &str) -> Result<Self, String> {
+        if crate::link::admin_service::is_loop_name(name) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(format!(
+                "{name:?} is not 1 to 64 bytes of a to z, 0 to 9 and -, other than wires"
+            ))
+        }
+    }
+
+    /// The name as checked.
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -1213,7 +1254,7 @@ impl LoopInstall {
     /// out of 8.9's grammar, or a cap outside 1 to 63. Asked only of a
     /// connection that stated `named`.
     pub fn named(mut self, name: &str, max_decodes: Option<u64>) -> Result<Self, String> {
-        self.name = Some(loop_name(name)?);
+        self.name = Some(LoopName::new(name)?.0);
         if let Some(cap) = max_decodes
             && !crate::link::admin_service::MAX_DECODES.contains(&cap)
         {
@@ -1320,6 +1361,17 @@ impl Act {
         }
     }
 
+    /// **Whose save point the act's `ok` outcome keeps** (Spec 7.9, 7.12),
+    /// for the acts whose answer at exit 0 names one this server keeps.
+    fn keeps(&self) -> Option<audit::SavePointOf> {
+        match self {
+            Act::InstallTables(_) => Some(audit::SavePointOf::Tables),
+            Act::InstallState(_) => Some(audit::SavePointOf::StateInstall),
+            Act::SeedState(_) => Some(audit::SavePointOf::StateSeed),
+            _ => None,
+        }
+    }
+
     /// **What the answer must name**, kept with its ask so its answer is
     /// checked against it (Spec 7.4).
     fn expects(&self) -> Expect {
@@ -1336,9 +1388,9 @@ impl Act {
             Act::InstallLoop(install) => {
                 Expect::Installed(install.sha256.clone(), install.bytes.len())
             }
-            Act::ReadNamedLoop(name) => Expect::ReadNamed(name.clone()),
+            Act::ReadNamedLoop(name) => Expect::ReadNamed(name.0.clone()),
             Act::ListLoops => Expect::Listed,
-            Act::RemoveLoop(name) => Expect::Removed(name.clone()),
+            Act::RemoveLoop(name) => Expect::Removed(name.0.clone()),
             Act::SetConversation(set) => Expect::ConversationKept(set.clone()),
             Act::InstallTables(install) => {
                 Expect::TablesInstalled(install.sha256.clone(), install.bytes.len())
@@ -1435,7 +1487,9 @@ impl Act {
                 name: install.name.clone(),
                 max_decodes: install.max_decodes,
             }),
-            Act::RemoveLoop(name) => Some(Beside::Removal { name: name.clone() }),
+            Act::RemoveLoop(name) => Some(Beside::Removal {
+                name: name.0.clone(),
+            }),
             Act::SetConversation(set) => Some(Beside::Conversation(set.clone())),
             Act::InstallTables(install) => Some(Beside::Tables {
                 laid: install.laid_version_id().to_owned(),
@@ -1560,7 +1614,7 @@ impl Act {
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
                 },
-                name: Some(name),
+                name: Some(name.0),
             },
             Act::ListLoops => ToClient::ListLoops {
                 id,
@@ -1573,7 +1627,7 @@ impl Act {
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
                 },
-                name,
+                name: name.0,
             },
             Act::SetConversation(ConversationSet {
                 channel,
@@ -3820,7 +3874,7 @@ impl Listener {
         agent: &AgentId,
         name: &str,
     ) -> Result<LoopBack, VerbError> {
-        let name = loop_name(name).map_err(VerbError::Server)?;
+        let name = LoopName::new(name).map_err(VerbError::Server)?;
         let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
         self.ask_as_person(admission, asker, agent, Act::ReadNamedLoop(name))
             .await?
@@ -3853,7 +3907,7 @@ impl Listener {
         agent: &AgentId,
         name: &str,
     ) -> Result<VerbOutcome, VerbError> {
-        let name = loop_name(name).map_err(VerbError::Server)?;
+        let name = LoopName::new(name).map_err(VerbError::Server)?;
         let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
         self.ask_as_person(admission, asker, agent, Act::RemoveLoop(name))
             .await?
@@ -3882,11 +3936,10 @@ impl Listener {
     /// same terms with `install-tables`, the connection having stated
     /// `hold`; beside its first record stand the version laid, each table
     /// and each row sent, never a value. admin's answer is awaited without
-    /// a bound, and at an answer of exit 0, which the door has checked
-    /// names a save point, the save point is kept beside the record
-    /// (`Store::tables_install_answered`); one that cannot be kept is
-    /// logged at error, the answer standing. A caller whose wait may be
-    /// cut runs this in a task, as Install state's page does.
+    /// a bound. At an answer of exit 0, which the door has checked names a
+    /// save point, the connection that took it keeps the save point in its
+    /// `ok` outcome's own transaction, before this wait is answered and
+    /// whether or not it still waits (#472).
     pub async fn install_tables_for_person(
         &self,
         asker: &Asker,
@@ -3894,29 +3947,10 @@ impl Listener {
         install: TablesInstall,
     ) -> Result<VerbOutcome, VerbError> {
         let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        let enqueued = self
-            .ask_as_person(admission, asker, agent, Act::InstallTables(install))
-            .await?;
-        let first = enqueued.first.clone();
-        let answer = enqueued.answer().await;
-        if let Ok(outcome) = &answer
-            && outcome.exit_code == Some(0)
-            && let Some(save_point) = outcome
-                .answer
-                .as_ref()
-                .and_then(|a| a.get("save_point"))
-                .and_then(|s| s.as_str())
-            && let Err(e) = self
-                .inner
-                .store
-                .tables_install_answered(&first, save_point)
-                .await
-        {
-            tracing::error!(
-                "{agent}: the tables' install's save point could not be kept beside its record {first}: {e:#}"
-            );
-        }
-        answer
+        self.ask_as_person(admission, asker, agent, Act::InstallTables(install))
+            .await?
+            .answer()
+            .await
     }
 
     /// **A person's install of the agent's system prompt** (Spec 7.5, 2.13),
@@ -4293,13 +4327,29 @@ impl Inner {
     /// remains of the deadline, as a single try did. The first try keeps the
     /// silence bound alone, so an answer near the deadline still has its
     /// outcome.
+    ///
+    /// **`kept` is the save point an `ok` outcome keeps** (Spec 7.9, 7.12):
+    /// written with it in one transaction at every try, so neither lands
+    /// without the other.
     async fn record_outcome(
         &self,
         agent: &AgentId,
         first: &str,
         ok: bool,
+        kept: Option<(audit::SavePointOf, &str)>,
         retry_until: Option<tokio::time::Instant>,
     ) {
+        let kept = kept.filter(|_| ok);
+        let write = || async move {
+            match kept {
+                Some((of, save_point)) => {
+                    self.store
+                        .audit_outcome_keeping(first, of, save_point)
+                        .await
+                }
+                None => self.store.audit_outcome(first, ok).await,
+            }
+        };
         // **Read before the write is polled** (Spec 7.2): an outcome logged
         // as unwritten was not sent.
         let until = tokio::time::Instant::now() + self.silence;
@@ -4312,7 +4362,7 @@ impl Inner {
                     tokio::time::sleep(delay).await;
                 }
             }
-            let failed = match self.store.audit_outcome(first, ok).await {
+            let failed = match write().await {
                 Ok(id) => return Ok(id),
                 Err(e) => e,
             };
@@ -4336,7 +4386,7 @@ impl Inner {
                         "{agent}: the outcome of {first} was not written, try {tries}: {failed:#}"
                     );
                     tokio::time::sleep(pause).await;
-                    match self.store.audit_outcome(first, ok).await {
+                    match write().await {
                         Ok(id) => return Ok(id),
                         Err(e) => failed = e,
                     }
@@ -4432,6 +4482,7 @@ impl Inner {
                             principal: "server".to_owned(),
                             at: Utc::now(),
                             expects: Expect::Nothing,
+                            keeps: None,
                         },
                     );
                     (
@@ -4535,6 +4586,7 @@ impl Inner {
         let line = act.line().to_owned();
         let verb = line.as_str();
         let expects = act.expects();
+        let keeps = act.keeps();
         let beside = act.beside();
         let needs = act.needs();
         let reserved = self.reserve(agent, plane).await;
@@ -4881,6 +4933,7 @@ impl Inner {
                             principal: asker.person_id.clone(),
                             at,
                             expects: expects.clone(),
+                            keeps,
                         },
                     );
                     (
@@ -5868,6 +5921,7 @@ async fn ask_show(
             principal: "server".to_owned(),
             at: Utc::now(),
             expects: Expect::Nothing,
+            keeps: None,
         },
     );
     unsent.asks = Some(asks.clone());
@@ -6416,6 +6470,20 @@ impl Answer {
                     Err("its restore_named does not name the save point asked")
                 }
             }
+        }
+    }
+
+    /// **The save point an answer at exit 0 names**, which the door has
+    /// checked for the acts that keep one (Spec 7.9, 7.12); none for any
+    /// other answer.
+    fn save_point(&self) -> Option<&str> {
+        match self {
+            Answer::Outcome(outcome) if outcome.exit_code == Some(0) => outcome
+                .answer
+                .as_ref()
+                .and_then(|a| a.get("save_point"))
+                .and_then(|s| s.as_str()),
+            _ => None,
         }
     }
 
@@ -8934,7 +9002,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // the connection, as a verb's.
                     if let Some((first, ok)) = first.clone().zip(answer.audited()) {
                         inner
-                            .record_outcome(&agent.agent_id, &first, ok, None)
+                            .record_outcome(&agent.agent_id, &first, ok, None, None)
                             .await;
                     }
                     // **A failed or unknown outcome is an alert**, raised
@@ -9015,7 +9083,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // the answer lands, written whatever closes the
                     // connection, as a verb's is. A read lands nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, first, ok, None).await;
+                        inner
+                            .record_outcome(&agent.agent_id, first, ok, None, None)
+                            .await;
                     }
                     if let Some(raised) = answer.raised() {
                         inner.alerts.raise(failure_of(
@@ -9091,7 +9161,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // **Audited as `show` is** (Spec 7.5). A read lands
                     // nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
-                        inner.record_outcome(&agent.agent_id, first, ok, None).await;
+                        inner
+                            .record_outcome(&agent.agent_id, first, ok, None, None)
+                            .await;
                     }
                     if let Some(raised) = answer.raised() {
                         inner.alerts.raise(failure_of(
@@ -9141,16 +9213,21 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                     )
                                     .map(|()| answer)
                             }) {
-                            Ok(answer) => {
-                                Ok((asked.first, asked.principal, asked.verb, answer, asked.at))
-                            }
+                            Ok(answer) => Ok((
+                                asked.first,
+                                asked.principal,
+                                asked.verb,
+                                answer,
+                                asked.at,
+                                asked.keeps,
+                            )),
                             Err(why) => {
                                 asks.lock().unwrap().insert(id, asked);
                                 Err(why)
                             }
                         },
                     };
-                    let (first, principal, verb, answer, asked_at) = match checked {
+                    let (first, principal, verb, answer, asked_at, keeps) = match checked {
                         Ok(checked) => checked,
                         Err(why) => {
                             tracing::warn!(
@@ -9220,13 +9297,20 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // past it. **Its tries after a failed first stay inside
                     // the admission's deadline** (CodeRabbit on #400), so
                     // their pauses never take the landing past it.
+                    // **An install's or a seed's save point is kept in the
+                    // outcome's own transaction** (Spec 7.9, 7.12): the
+                    // answer at exit 0, which the door has checked names
+                    // one, so the `ok` and its save point land together
+                    // here, before the waiter is answered and whatever
+                    // became of it (#472).
                     let owed = first.clone().zip(answer.audited());
                     if let Some((first, ok)) = owed {
                         let retry_until = admission_show
                             .filter(|(ask, _)| *ask == id)
                             .map(|(_, deadline)| deadline);
+                        let kept = keeps.zip(answer.save_point());
                         inner
-                            .record_outcome(&agent.agent_id, &first, ok, retry_until)
+                            .record_outcome(&agent.agent_id, &first, ok, kept, retry_until)
                             .await;
                     }
                     // **A failed or unknown outcome is an alert**, and a

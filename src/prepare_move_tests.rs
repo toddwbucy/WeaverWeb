@@ -651,8 +651,8 @@ async fn lay_schema_sends_the_staged_file_once_its_queries_prove() {
 /// Perturbations (each measured 2026-12-15): drop the route's switch, and
 /// the default server's post is judged (422) rather than refused 403; drop
 /// the pane's switch, and the default page says no schema is laid rather
-/// than switched off; keep no save point in the install's task, and the
-/// answer's row is missing.
+/// than switched off. Measured 2026-12-18: give the connection's
+/// `record_outcome` no save point, and the answer's row is missing.
 #[tokio::test]
 async fn install_state_sends_the_laid_tables_rows_and_keeps_the_save_point() {
     let Some(mut o) = rigged().await else {

@@ -31,6 +31,7 @@ use axum::response::{IntoResponse, Response};
 use crate::link::listener::{Act, Listener};
 use crate::link::state_install::{InstallUnfit, LayUnfit, SchemaLay, StateInstall, row_said};
 use crate::state_value::SEED_FRAME_BOUND;
+use crate::store::audit::SavePointOf;
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{Admitted, admitted};
 use crate::surfaces::prompt_box::{unfit_said, written as said_of};
@@ -705,8 +706,10 @@ pub async fn install(
         asker.clone(),
         id.clone(),
     );
-    // **The ask and its answer's record in a task the request cannot cut**,
-    // as a seed's; a save point that cannot be kept is said on the page.
+    // **The ask and its answer in a task the request cannot cut**, as a
+    // seed's. The save point is kept with the `ok` outcome by the
+    // connection that took the answer (#472); the page reads what was
+    // kept, and a save point that was not is said on it.
     let unkept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let task_unkept = unkept.clone();
     let task = tokio::spawn(async move {
@@ -718,17 +721,14 @@ pub async fn install(
         let answer = enqueued.answer().await;
         if let Ok(outcome) = &answer
             && outcome.exit_code == Some(0)
-            && let Some(save_point) = outcome
-                .answer
-                .as_ref()
-                .and_then(|a| a.get("save_point"))
-                .and_then(|s| s.as_str())
-            && let Err(e) = task_store.state_install_answered(&first, save_point).await
+            && !matches!(
+                task_store
+                    .save_point_kept(SavePointOf::StateInstall, &first)
+                    .await,
+                Ok(Some(_))
+            )
         {
             task_unkept.store(true, std::sync::atomic::Ordering::SeqCst);
-            tracing::error!(
-                "{task_id}: an install's save point could not be kept beside its record {first}: {e:#}"
-            );
         }
         answer
     });

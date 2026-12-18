@@ -1,0 +1,16 @@
+{#- **One event's card on the data cycle** (Spec 6.5, act b): its sequence,
+    its time from the turn's start, its kind (a link opening the event), one
+    line of what it holds, the members read, each `absent` where the record
+    lacks it, and its mark; a discontinuity hatched with its reason. Drawn in
+    the page and sent alone by the cycle's stream, by its `id`. -#}
+<li class="cycle-card{% if c.gap.is_some() %} gap{% endif %}{% if c.replayed %} replayed{% endif %}{% if c.here %} here{% endif %}" id="{{ c.id }}">
+  <span class="seq">{% if c.gap.is_some() %}mark{% else %}{{ c.seq }}{% endif %}</span>
+  <span class="at">{% if let Some(at) = c.at %}{{ at }}{% else %}<span class="absent">absent</span>{% endif %} <a href="{{ c.href }}">{% if let Some(kind) = c.kind %}{{ kind }}{% else %}discontinuity{% endif %}</a></span>
+  <span class="line">{{ c.line }}</span>
+  {%- if c.gap.is_none() %}
+  {%- if !c.members.is_empty() %}
+  <p class="said">{% for (name, value) in c.members %}{{ name }}: {% if let Some(v) = value %}{{ v }}{% else %}<span class="absent">absent</span>{% endif %}{% if !loop.last %}; {% endif %}{% endfor %}</p>
+  {%- endif %}
+  <p class="said"><span class="pill {% if c.mark_word == "read" %}mark-read{% else if c.mark_word == "written" %}mark-written{% else %}mark-trace-only{% endif %}">{{ c.mark_label }}</span> {{ c.mark_said }}{% if c.replayed %} <span class="status hold">replayed</span>{% endif %}</p>
+  {%- endif %}
+</li>

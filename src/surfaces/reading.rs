@@ -160,12 +160,14 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let choose_seams = seams.clone();
     let grants_seams = seams.clone();
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
+    let cycle_seams = seams.clone();
     let import_seams = seams.clone();
     let rows_seams = seams.clone();
     let schema_seams = seams.clone();
     let (held_seams, answer_seams) = (seams.clone(), seams.clone());
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
+        .merge(super::cycle::routes(cycle_seams))
         .merge(super::loop_page::routes(loop_seams))
         .merge(super::prepare::routes(prepare_seams))
         .merge(super::prepare_import::routes(import_seams))
@@ -2004,12 +2006,65 @@ async fn trace(store: Store, seams: Seams, headers: HeaderMap, agent: String) ->
         Err(answer) => return answer,
     };
     seams.windows.ensure(id.as_str());
-    let (Some(mut live), Some(held)) = (
+    let (Some(live_rx), Some(held)) = (
         seams.windows.subscribe(id.as_str()),
         seams.windows.snapshot(id.as_str()),
     ) else {
         return fault(anyhow::anyhow!("a live window ensured is not there"));
     };
+    let mut first = vec![SseEvent::default().event("window").data(LIVE_WINDOW)];
+    let mut cursor = 0u64;
+    for event in &held {
+        cursor = event.seq;
+        first.push(trace_event(event));
+    }
+    live(
+        store,
+        &seams,
+        headers,
+        id,
+        first,
+        cursor,
+        live_rx,
+        |landed| match landed {
+            Landed::Event(event) => vec![trace_event(event)],
+            Landed::Lagged(n) => vec![lag_mark(n)],
+        },
+    )
+}
+
+/// **What reaches a live view's mapper**: an event the window took, or the
+/// count of events the view fell behind by, which the broadcast dropped
+/// for it; the window itself still holds what its ring keeps.
+pub(crate) enum Landed<'a> {
+    Event(&'a crate::traceview::TraceEvent),
+    Lagged(u64),
+}
+
+/// **The live view's mark for a view fallen behind the window.**
+pub(crate) fn lag_mark(n: u64) -> SseEvent {
+    SseEvent::default().event("mark").data(format!(
+        "the view fell behind the window: {n} events not shown"
+    ))
+}
+
+/// **A live view of the window, re-checked** (Spec 2.13; the cycle's too,
+/// Spec 6.5): `first` sent, then each event past `cursor` as `map` says it
+/// (none, one, or more: the cycle sends a write's card and its entries),
+/// a lag as `map` says it (the live view marks it, the cycle reads the
+/// window again), and the session and the grant re-checked every interval, the view closed with its reason at the first
+/// check that fails.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn live(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    id: AgentId,
+    first: Vec<SseEvent>,
+    mut cursor: u64,
+    mut live_rx: tokio::sync::broadcast::Receiver<crate::traceview::TraceEvent>,
+    mut map: impl FnMut(Landed<'_>) -> Vec<SseEvent> + Send + 'static,
+) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<SseEvent>(64);
     let recheck =
         tokio::time::interval_at(tokio::time::Instant::now() + seams.recheck, seams.recheck);
@@ -2019,21 +2074,13 @@ async fn trace(store: Store, seams: Seams, headers: HeaderMap, agent: String) ->
         recheck,
         cut,
         store,
-        policy: seams.policy,
+        policy: seams.policy.clone(),
         headers,
         id,
     };
     tokio::spawn(async move {
-        if !view
-            .deliver(SseEvent::default().event("window").data(LIVE_WINDOW))
-            .await
-        {
-            return;
-        }
-        let mut cursor = 0u64;
-        for event in held {
-            cursor = event.seq;
-            if !view.deliver(trace_event(&event)).await {
+        for event in first {
+            if !view.deliver(event).await {
                 return;
             }
         }
@@ -2044,30 +2091,28 @@ async fn trace(store: Store, seams: Seams, headers: HeaderMap, agent: String) ->
                 // closed tab, and the task and its subscription would live
                 // until the session's or the grant's end.
                 _ = view.tx.closed() => return,
-                received = live.recv() => match received {
+                received = live_rx.recv() => match received {
                     Ok(event) if event.seq > cursor => {
                         cursor = event.seq;
-                        Some(trace_event(&event))
+                        map(Landed::Event(&event))
                     }
-                    Ok(_) => None,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => Some(
-                        SseEvent::default()
-                            .event("mark")
-                            .data(format!("the view fell behind the window: {n} events not shown")),
-                    ),
+                    Ok(_) => Vec::new(),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        map(Landed::Lagged(n))
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 },
                 _ = view.recheck.tick() => {
                     if !view.still_open().await {
                         return;
                     }
-                    None
+                    Vec::new()
                 }
             };
-            if let Some(event) = next
-                && !view.deliver(event).await
-            {
-                return;
+            for event in next {
+                if !view.deliver(event).await {
+                    return;
+                }
             }
         }
     });

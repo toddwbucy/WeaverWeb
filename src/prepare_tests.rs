@@ -212,7 +212,7 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert!(page.contains("id=\"entries\""), "{page}");
     assert!(
         page.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\" class=\"here\" aria-current=\"page\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\" class=\"here\" aria-current=\"page\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
             o.karl
         )),
         "{page}"
@@ -232,7 +232,7 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert_eq!(status, StatusCode::OK, "{board}");
     assert!(
         board.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
             o.karl
         )),
         "{board}"
@@ -249,7 +249,7 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert_eq!(status, StatusCode::OK, "{board}");
     assert!(
         board.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\" class=\"here\" aria-current=\"page\">The board</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\" class=\"here\" aria-current=\"page\">The board</a></span>",
             o.karl
         )),
         "{board}"

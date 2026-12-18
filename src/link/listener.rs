@@ -3882,7 +3882,11 @@ impl Listener {
     /// same terms with `install-tables`, the connection having stated
     /// `hold`; beside its first record stand the version laid, each table
     /// and each row sent, never a value. admin's answer is awaited without
-    /// a bound.
+    /// a bound, and at an answer of exit 0, which the door has checked
+    /// names a save point, the save point is kept beside the record
+    /// (`Store::tables_install_answered`); one that cannot be kept is
+    /// logged at error, the answer standing. A caller whose wait may be
+    /// cut runs this in a task, as Install state's page does.
     pub async fn install_tables_for_person(
         &self,
         asker: &Asker,
@@ -3890,10 +3894,29 @@ impl Listener {
         install: TablesInstall,
     ) -> Result<VerbOutcome, VerbError> {
         let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::InstallTables(install))
-            .await?
-            .answer()
-            .await
+        let enqueued = self
+            .ask_as_person(admission, asker, agent, Act::InstallTables(install))
+            .await?;
+        let first = enqueued.first.clone();
+        let answer = enqueued.answer().await;
+        if let Ok(outcome) = &answer
+            && outcome.exit_code == Some(0)
+            && let Some(save_point) = outcome
+                .answer
+                .as_ref()
+                .and_then(|a| a.get("save_point"))
+                .and_then(|s| s.as_str())
+            && let Err(e) = self
+                .inner
+                .store
+                .tables_install_answered(&first, save_point)
+                .await
+        {
+            tracing::error!(
+                "{agent}: the tables' install's save point could not be kept beside its record {first}: {e:#}"
+            );
+        }
+        answer
     }
 
     /// **A person's install of the agent's system prompt** (Spec 7.5, 2.13),

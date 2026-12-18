@@ -32,21 +32,31 @@ const LAID: &str = "2026-12-01T03:00:00Z";
 /// version 9 service states, admitted: its admission's `show` answered and
 /// landed, the replay caught up.
 async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], extra: &[&str]) -> Fake {
+    let stated: Vec<&str> = STATED.iter().chain(extra).copied().collect();
+    admitted_stating(lab, agent, ceiling, &stated).await
+}
+
+/// The capabilities every version 9 service states.
+const STATED: [&str; 8] = [
+    capability::CLOSE_SHOW,
+    capability::LOOP,
+    capability::GATE,
+    capability::PROMPT,
+    capability::CHECK,
+    capability::SEED,
+    capability::MOVE,
+    capability::HOLD,
+];
+
+/// admin-con with `ceiling` and exactly `stated`, admitted as `admitted`'s.
+async fn admitted_stating(
+    lab: &Lab,
+    agent: &Registered,
+    ceiling: &[&str],
+    stated: &[&str],
+) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
-    let mut capabilities: Vec<String> = [
-        capability::CLOSE_SHOW,
-        capability::LOOP,
-        capability::GATE,
-        capability::PROMPT,
-        capability::CHECK,
-        capability::SEED,
-        capability::MOVE,
-        capability::HOLD,
-    ]
-    .iter()
-    .map(|c| (*c).to_owned())
-    .collect();
-    capabilities.extend(extra.iter().map(|c| (*c).to_owned()));
+    let capabilities: Vec<String> = stated.iter().map(|c| (*c).to_owned()).collect();
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
@@ -94,6 +104,75 @@ async fn nothing_sent(fake: &mut Fake) {
 }
 
 /// admin's answer to `verb` at exit `code`, its object `answer`.
+/// An ask refused before anything is sent answers at once; one that was
+/// sent waits for an answer the fake never gives, so the test fails here
+/// rather than hanging.
+async fn at_once<T>(asked: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(SOON, asked)
+        .await
+        .expect("a refused ask answers at once, with nothing sent")
+}
+
+/// Template 1's latest version laid, which declares `routes` (`0077`), and
+/// one route of `agent`'s approved by `approver`, stored.
+struct Routes {
+    version: String,
+    route: String,
+    row_id: String,
+    file: crate::schema_file::SchemaFile,
+    rows: std::collections::BTreeMap<String, Vec<crate::store::state_row::StateRow>>,
+}
+
+impl Routes {
+    async fn stored(lab: &Lab, agent: &AgentId, approver: &str) -> Routes {
+        let (version, text): (String, String) = sqlx::query_as(
+            "SELECT version_id, text FROM schema_version WHERE schema_id = $1 \
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(crate::store::schema::TEMPLATE_1_SCHEMA)
+        .fetch_one(&lab.store.pool)
+        .await
+        .unwrap();
+        let route = format!(
+            r#"{{"position":0,"caller_kind":"uid","caller":1001,"loop":"main","approved_by":"{approver}","approved_at":"2026-12-17T01:02:03Z"}}"#
+        );
+        let row_id = lab.store.mint_key("sr").await.unwrap();
+        let first = lab.store.mint_key("au").await.unwrap();
+        sqlx::query(
+            "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, \
+             bytes, removed, version_id, source, person_id, first_record) \
+             VALUES ($1, 1, $2, 'routes', '0', $3, encode(sha256(convert_to($3, 'UTF8')), 'hex'), \
+             octet_length($3), false, $4, 'approve', $5, $6)",
+        )
+        .bind(&row_id)
+        .bind(agent.as_str())
+        .bind(&route)
+        .bind(&version)
+        .bind(approver)
+        .bind(&first)
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+        let file = crate::schema_file::parse(text.as_bytes()).unwrap();
+        let mut rows = std::collections::BTreeMap::new();
+        rows.insert(
+            "routes".to_owned(),
+            lab.store.state_rows(agent, "routes").await.unwrap(),
+        );
+        Routes {
+            version,
+            route,
+            row_id,
+            file,
+            rows,
+        }
+    }
+
+    fn install(&self) -> TablesInstall {
+        TablesInstall::new(&self.version, &self.file, &self.rows).unwrap()
+    }
+}
+
 fn ran(agent: &str, verb: &str, code: i32, answer: serde_json::Value) -> VerbOutcome {
     VerbOutcome {
         verb: verb.into(),
@@ -176,14 +255,16 @@ fn listed(name: &str, cap: u64) -> ListedLoop {
 /// are refused outside the ceiling, and to one that stated no
 /// `conversation` a channel's set is, while a read of `default` still
 /// goes; to a ceiling at version 9, which names no `remove-loop`, the
-/// removal is refused outside the ceiling; to the seeded `observer` a
-/// removal, a set and the tables' install are refused as not granted, and
-/// the list is sent, `read-loop`'s grant carrying it. No refusal writes a
-/// first record; each is its one record.
+/// removal is refused outside the ceiling; to one that stated no `hold`
+/// the tables' install is; to the seeded `observer` a removal, a set and
+/// the tables' install are refused as not granted, and the list is sent,
+/// `read-loop`'s grant carrying it. No refusal writes a first record; each
+/// is its one record, and each answers at once.
 ///
 /// Perturbations (each measured 2026-12-18): drop the `named` check in the
 /// listener, and the read by name is not refused for the admin-con that
-/// stated none; drop the `conversation` check, and the set is not refused.
+/// stated none; drop the `conversation` check, and the set is not refused;
+/// drop the tables' install's need of `hold`, and it is not refused.
 #[tokio::test]
 async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_grant_carry_them() {
     let Some(lab) = Lab::open().await else { return };
@@ -198,26 +279,25 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
     let karl = lab.register("karl").await;
     let mut fake = admitted(&lab, &karl, &ten, &[]).await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
-    let refused = lab
-        .listener
-        .read_named_loop_for_person(&operator, &karl.id, "triage")
-        .await;
+    let refused = at_once(
+        lab.listener
+            .read_named_loop_for_person(&operator, &karl.id, "triage"),
+    )
+    .await;
     assert!(
         matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "read-loop"),
         "{refused:?}"
     );
-    let refused = lab
-        .listener
-        .list_loops_for_person(&operator, &karl.id)
-        .await;
+    let refused = at_once(lab.listener.list_loops_for_person(&operator, &karl.id)).await;
     assert!(
         matches!(&refused, Err(VerbError::OutsideCeiling { .. })),
         "{refused:?}"
     );
-    let refused = lab
-        .listener
-        .remove_loop_for_person(&operator, &karl.id, "triage")
-        .await;
+    let refused = at_once(
+        lab.listener
+            .remove_loop_for_person(&operator, &karl.id, "triage"),
+    )
+    .await;
     assert!(
         matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "remove-loop"),
         "{refused:?}"
@@ -227,22 +307,21 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
             .unwrap()
             .named("triage", Some(3))
             .unwrap();
-    let refused = lab
-        .listener
-        .install_loop_for_person(&operator, &karl.id, install)
-        .await;
+    let refused = at_once(
+        lab.listener
+            .install_loop_for_person(&operator, &karl.id, install),
+    )
+    .await;
     assert!(
         matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-loop"),
         "{refused:?}"
     );
-    let refused = lab
-        .listener
-        .set_conversation_for_person(
-            &operator,
-            &karl.id,
-            ConversationSet::new(0, Some("c-1")).unwrap(),
-        )
-        .await;
+    let refused = at_once(lab.listener.set_conversation_for_person(
+        &operator,
+        &karl.id,
+        ConversationSet::new(0, Some("c-1")).unwrap(),
+    ))
+    .await;
     assert!(
         matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "set-conversation"),
         "{refused:?}"
@@ -301,15 +380,51 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
     )
     .await;
     let operator = person_as(&lab.store, &otto.id, Some("operator")).await;
-    let refused = lab
-        .listener
-        .remove_loop_for_person(&operator, &otto.id, "triage")
-        .await;
+    let refused = at_once(
+        lab.listener
+            .remove_loop_for_person(&operator, &otto.id, "triage"),
+    )
+    .await;
     assert!(
         matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "remove-loop"),
         "{refused:?}"
     );
     nothing_sent(&mut fake).await;
+
+    // An admin-con that stated no `hold` is asked no tables' install.
+    let hana = lab.register("hana").await;
+    let stated: Vec<&str> = STATED
+        .iter()
+        .copied()
+        .filter(|c| *c != capability::HOLD)
+        .chain([capability::NAMED, capability::CONVERSATION])
+        .collect();
+    let mut fake = admitted_stating(&lab, &hana, &ten, &stated).await;
+    let operator = person_as(&lab.store, &hana.id, Some("operator")).await;
+    let routes = Routes::stored(&lab, &hana.id, &operator.person_id).await;
+    let refused = at_once(lab.listener.install_tables_for_person(
+        &operator,
+        &hana.id,
+        routes.install(),
+    ))
+    .await;
+    assert!(
+        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-tables"),
+        "{refused:?}"
+    );
+    nothing_sent(&mut fake).await;
+    let refusals: Vec<(String, Option<String>)> = records(&lab, &hana.id, &["install-tables"])
+        .await
+        .into_iter()
+        .map(|r| (r.1, r.4))
+        .collect();
+    assert_eq!(
+        refusals,
+        [(
+            "install-tables".to_owned(),
+            Some("admin-con did not state the hold capability".to_owned())
+        )]
+    );
 
     let ada = lab.register("ada").await;
     let mut fake = admitted(
@@ -320,20 +435,34 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
     )
     .await;
     let observer = person_as(&lab.store, &ada.id, Some("observer")).await;
-    let refused = lab
-        .listener
-        .remove_loop_for_person(&observer, &ada.id, "triage")
-        .await;
+    let refused = at_once(
+        lab.listener
+            .remove_loop_for_person(&observer, &ada.id, "triage"),
+    )
+    .await;
     assert!(
         matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == "remove-loop"),
         "{refused:?}"
     );
-    let refused = lab
-        .listener
-        .set_conversation_for_person(&observer, &ada.id, ConversationSet::new(0, None).unwrap())
-        .await;
+    let refused = at_once(lab.listener.set_conversation_for_person(
+        &observer,
+        &ada.id,
+        ConversationSet::new(0, None).unwrap(),
+    ))
+    .await;
     assert!(
         matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == "set-conversation"),
+        "{refused:?}"
+    );
+    let routes = Routes::stored(&lab, &ada.id, &observer.person_id).await;
+    let refused = at_once(lab.listener.install_tables_for_person(
+        &observer,
+        &ada.id,
+        routes.install(),
+    ))
+    .await;
+    assert!(
+        matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == "install-tables"),
         "{refused:?}"
     );
     nothing_sent(&mut fake).await;
@@ -394,10 +523,15 @@ fn a_name_a_cap_and_a_conversation_are_judged_when_the_ask_is_made() {
 /// frame names the loop and its laid loop answers with the name and the
 /// cap; the list's frame answers the loops; the removal's frame names the
 /// loop, its record keeps the name, and its outcome lands `ok` on
-/// `loop_removed` naming it.
+/// `loop_removed` naming it; the removal's record is append-only. An
+/// install naming no loop, as every install before version 10, is recorded
+/// with no name and no cap and read as `default` at 8.
 ///
-/// Perturbation (measured 2026-12-18): write no removal's record beside its
-/// first, and the record is missing.
+/// Perturbations (each measured 2026-12-18): write no removal's record
+/// beside its first, and the record is missing; read a record naming no
+/// loop as naming none, and its name is not `default`; drop
+/// `laid_loop_removal`'s update trigger in `0079`, and its row is
+/// rewritten.
 #[tokio::test]
 async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their_records_stand() {
     let Some(lab) = Lab::open().await else { return };
@@ -412,6 +546,51 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
     let bytes = b"loop = 1\n".to_vec();
     let sha = sha256_hex(&bytes);
+
+    // An install naming no loop, as every install before version 10: its
+    // record names none, and is read as `default` at 8.
+    let plain = b"loop = 0\n".to_vec();
+    let install = saved_install(&lab.store, &karl.id, &operator.person_id, &plain).await;
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());
+        tokio::spawn(async move {
+            listener
+                .install_loop_for_person(&person, &agent, install)
+                .await
+        })
+    };
+    let id = match next(&mut fake).await {
+        ToClient::InstallLoop {
+            id,
+            name,
+            max_decodes,
+            ..
+        } => {
+            assert_eq!((name, max_decodes), (None, None));
+            id
+        }
+        other => panic!("expected the install, got {other:?}"),
+    };
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &karl.name,
+            "install-loop",
+            0,
+            json!({"kind": "loop_installed", "sha256": sha256_hex(&plain), "bytes": plain.len()}),
+        )),
+        error: None,
+    })
+    .await;
+    let answered = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
+    assert!(answered.is_ok(), "{answered:?}");
+    let (unnamed, cap): (Option<String>, Option<i32>) =
+        sqlx::query_as("SELECT name, max_decodes FROM loop_install WHERE agent_id = $1")
+            .bind(karl.id.as_str())
+            .fetch_one(&lab.store.pool)
+            .await
+            .unwrap();
+    assert_eq!((unnamed, cap), (None, None));
 
     // A named install.
     let install = saved_install(&lab.store, &karl.id, &operator.person_id, &bytes)
@@ -462,7 +641,7 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
             .into_iter()
             .map(|(_, name, cap)| (name, cap))
             .collect::<Vec<_>>(),
-        [("triage".to_owned(), 3)]
+        [("default".to_owned(), 8), ("triage".to_owned(), 3)]
     );
 
     // A read by name.
@@ -571,17 +750,33 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
         outcome_of(&lab, &removals[0].0).await.as_deref(),
         Some("ok")
     );
+    for statement in [
+        "UPDATE laid_loop_removal SET name = 'x'",
+        "DELETE FROM laid_loop_removal",
+    ] {
+        assert!(
+            sqlx::query(statement)
+                .execute(&lab.store.pool)
+                .await
+                .is_err(),
+            "{statement}"
+        );
+    }
 }
 
 /// **The loop door judges a read and a list by the ask** (Spec 7.12): a
 /// read of `triage` answered with another loop, a read answered with a
-/// list, a list answered with a laid loop, a list out of name order, and a
-/// removal's `loop_removed` naming another loop are each the server's
-/// refusal of the frame, and the ask's outcome is never written.
+/// list, a list answered with a laid loop, a list out of name order, a
+/// removal's `loop_removed` naming another loop, a laid loop whose cap is
+/// outside 1 to 63, and an install's `loop_installed` naming another cap
+/// are each the server's refusal of the frame, and the ask's outcome is
+/// never written.
 ///
 /// Perturbations (each measured 2026-12-18): drop the name check at the
 /// door, and the read of `triage` answered with `default` draws no refusal
-/// frame; drop the list's judging, and the answers draw none either.
+/// frame; drop the list's judging, and the answers draw none either; drop
+/// the laid loop's check of its name and cap, and the cap of 64 draws none;
+/// drop the cap from `loop_installed`'s check, and the cap of 4 draws none.
 #[tokio::test]
 async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
     let Some(lab) = Lab::open().await else { return };
@@ -644,6 +839,31 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
                 error: None,
             },
         ),
+        (
+            "read",
+            FromClient::Loop {
+                id: 0,
+                laid: Some(laid(&bytes, Some("triage"), Some(64))),
+                none: false,
+                loops: None,
+                outcome: None,
+                error: None,
+            },
+        ),
+        (
+            "install",
+            FromClient::Verb {
+                id: 0,
+                outcome: Some(ran(
+                    "x",
+                    "install-loop",
+                    0,
+                    json!({"kind": "loop_installed", "sha256": sha256_hex(&bytes),
+                           "bytes": bytes.len(), "name": "triage", "max_decodes": 4}),
+                )),
+                error: None,
+            },
+        ),
     ];
     for (n, (ask, answer)) in answers.into_iter().enumerate() {
         let agent = lab.register(&format!("a{n}")).await;
@@ -655,9 +875,17 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
         )
         .await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
+        let install = saved_install(&lab.store, &agent.id, &person.person_id, &bytes)
+            .await
+            .named("triage", Some(3))
+            .unwrap();
         let (listener, id_, person_) = (lab.listener.clone(), agent.id.clone(), person.clone());
         let asked = tokio::spawn(async move {
             match ask {
+                "install" => listener
+                    .install_loop_for_person(&person_, &id_, install)
+                    .await
+                    .map(|_| ()),
                 "read" => listener
                     .read_named_loop_for_person(&person_, &id_, "triage")
                     .await
@@ -675,7 +903,8 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
         let id = match next(&mut fake).await {
             ToClient::ReadLoop { id, .. }
             | ToClient::ListLoops { id, .. }
-            | ToClient::RemoveLoop { id, .. } => id,
+            | ToClient::RemoveLoop { id, .. }
+            | ToClient::InstallLoop { id, .. } => id,
             other => panic!("{n}: {other:?}"),
         };
         let answer = match answer {
@@ -708,7 +937,12 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
         fake.expect_refusal_frame(Refusal::Malformed).await;
         let answered = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
         assert!(answered.is_err(), "{n}: {answered:?}");
-        let recorded = records(&lab, &agent.id, &["read-loop", "remove-loop"]).await;
+        let recorded = records(
+            &lab,
+            &agent.id,
+            &["read-loop", "remove-loop", "install-loop"],
+        )
+        .await;
         assert_eq!(recorded.len(), 1, "{n}: the first alone: {recorded:?}");
     }
 }
@@ -718,13 +952,17 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
 /// operator's ruling of 2026-12-18, Q2): the frame carries the channel and
 /// the conversation, or none to clear it; the set's record keeps both;
 /// a set admin refused is not kept, so the channel keeps the earlier
-/// value; a later set kept wins; and a `conversation_kept` naming another
-/// conversation is refused at the door, with no outcome.
+/// value; a later set kept wins, later by its answer, so of two people's
+/// sets in flight at once the one answered last is kept; a `conversation_kept` naming
+/// another conversation is refused at the door, with no outcome; and the
+/// set's record is append-only.
 ///
 /// Perturbations (each measured 2026-12-18): read the latest set without
 /// its kept outcome, and the refused set is taken as the channel's value;
 /// drop the conversation from `conversation_kept`'s check, and the answer
-/// naming another conversation draws no refusal frame.
+/// naming another conversation draws no refusal frame; order the kept sets
+/// by when they were asked, and the set answered first is taken; drop
+/// `conversation_set`'s update trigger in `0079`, and its row is rewritten.
 #[tokio::test]
 async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_kept() {
     let Some(lab) = Lab::open().await else { return };
@@ -828,6 +1066,59 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
         ]
     );
 
+    // Two people's sets of one channel in flight at once (one person's
+    // second is refused as already asked): the one answered last is the
+    // one kept, whatever order they were asked in.
+    let set_by = |person: super::listener::Asker, conversation: &'static str| {
+        let (listener, agent) = (lab.listener.clone(), karl.id.clone());
+        tokio::spawn(async move {
+            listener
+                .set_conversation_for_person(
+                    &person,
+                    &agent,
+                    ConversationSet::new(4, Some(conversation)).unwrap(),
+                )
+                .await
+        })
+    };
+    let first_asked = set_by(person_as(&lab.store, &karl.id, Some("operator")).await, "a");
+    let first_id = match next(&mut fake).await {
+        ToClient::SetConversation { id, .. } => id,
+        other => panic!("expected the set, got {other:?}"),
+    };
+    let second_asked = set_by(person_as(&lab.store, &karl.id, Some("operator")).await, "b");
+    let second_id = match next(&mut fake).await {
+        ToClient::SetConversation { id, .. } => id,
+        other => panic!("expected the set, got {other:?}"),
+    };
+    for (id, conversation, asked) in [(second_id, "b", second_asked), (first_id, "a", first_asked)]
+    {
+        fake.send(FromClient::Verb {
+            id,
+            outcome: Some(ran(
+                &karl.name,
+                "set-conversation",
+                0,
+                json!({"kind": "conversation_kept", "channel": 4, "conversation": conversation,
+                       "at": "next_turn"}),
+            )),
+            error: None,
+        })
+        .await;
+        let answered = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
+        assert!(answered.is_ok(), "{answered:?}");
+    }
+    assert_eq!(
+        lab.store
+            .kept_conversations(&karl.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|k| k.channel == 4)
+            .and_then(|k| k.conversation),
+        Some("a".to_owned())
+    );
+
     let asked = set(3, Some("z"));
     let id = match next(&mut fake).await {
         ToClient::SetConversation { id, .. } => id,
@@ -855,6 +1146,19 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
             .iter()
             .any(|k| k.channel == 3)
     );
+
+    for statement in [
+        "UPDATE conversation_set SET conversation = 'q'",
+        "DELETE FROM conversation_set",
+    ] {
+        assert!(
+            sqlx::query(statement)
+                .execute(&lab.store.pool)
+                .await
+                .is_err(),
+            "{statement}"
+        );
+    }
 }
 
 /// **The tables' install reaches admin-con with its records** (Spec 7.12;
@@ -862,54 +1166,24 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
 /// its frame carries the digest and the bytes judged, its record names the
 /// version laid and each table sent with its rows, never a value, and its
 /// outcome lands `ok` on `tables_installed` naming the digest, the length
-/// and a save point; one answering another digest is refused at the door.
-/// The records are append-only.
+/// and a save point, which the ask keeps beside its record; one answering
+/// another digest is refused at the door. The records are append-only.
 ///
-/// Perturbation (measured 2026-12-18): drop `tables_install_answer`'s
-/// update trigger in migration `0079`, and its save point is rewritten.
+/// Perturbations (each measured 2026-12-18): drop `tables_install_answer`'s
+/// update trigger in migration `0079`, and its save point is rewritten;
+/// keep no save point at the answer, and none stands beside the record.
 #[tokio::test]
 async fn the_tables_install_reaches_admin_con_with_its_records() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
-    // Template 1's latest version, the one that declares `routes` (0077).
-    let (version, text): (String, String) = sqlx::query_as(
-        "SELECT version_id, text FROM schema_version WHERE schema_id = $1 \
-         ORDER BY version DESC LIMIT 1",
-    )
-    .bind(crate::store::schema::TEMPLATE_1_SCHEMA)
-    .fetch_one(&lab.store.pool)
-    .await
-    .unwrap();
-    let version = version.as_str();
-    let route = format!(
-        r#"{{"position":0,"caller_kind":"uid","caller":1001,"loop":"main","approved_by":"{}","approved_at":"2026-12-17T01:02:03Z"}}"#,
-        operator.person_id
+    let routes = Routes::stored(&lab, &karl.id, &operator.person_id).await;
+    let (version, route, row_id) = (
+        routes.version.as_str(),
+        routes.route.as_str(),
+        routes.row_id.clone(),
     );
-    let row_id = lab.store.mint_key("sr").await.unwrap();
-    let first = lab.store.mint_key("au").await.unwrap();
-    sqlx::query(
-        "INSERT INTO state_row (row_id, version, agent_id, table_name, key, value, sha256, bytes, \
-         removed, version_id, source, person_id, first_record) \
-         VALUES ($1, 1, $2, 'routes', '0', $3, encode(sha256(convert_to($3, 'UTF8')), 'hex'), \
-         octet_length($3), false, $4, 'approve', $5, $6)",
-    )
-    .bind(&row_id)
-    .bind(karl.id.as_str())
-    .bind(&route)
-    .bind(version)
-    .bind(&operator.person_id)
-    .bind(&first)
-    .execute(&lab.store.pool)
-    .await
-    .unwrap();
-    let file = crate::schema_file::parse(text.as_bytes()).unwrap();
-    let mut rows = std::collections::BTreeMap::new();
-    rows.insert(
-        "routes".to_owned(),
-        lab.store.state_rows(&karl.id, "routes").await.unwrap(),
-    );
-    let install = TablesInstall::new(version, &file, &rows).unwrap();
+    let install = routes.install();
     let (sha, size) = (install.sha256().to_owned(), install.size());
 
     let mut fake = admitted(&lab, &karl, &admin_service::lines(9), &[]).await;
@@ -932,7 +1206,7 @@ async fn the_tables_install_reaches_admin_con_with_its_records() {
             assert_eq!(
                 frame,
                 json!({"entries": [{"key": "routes",
-                    "value": [serde_json::from_str::<serde_json::Value>(&route).unwrap()]}]})
+                    "value": [serde_json::from_str::<serde_json::Value>(route).unwrap()]}]})
             );
             id
         }
@@ -972,12 +1246,15 @@ async fn the_tables_install_reaches_admin_con_with_its_records() {
     .await
     .unwrap();
     assert_eq!(kept, (1, vec![row_id]));
-    // The save point is kept once beside the record, and the row is
-    // append-only.
-    lab.store
-        .tables_install_answered(&installs[0].0, "d0c0ffee")
-        .await
-        .unwrap();
+    // The ask kept the save point beside the record, once, and the rows
+    // are append-only.
+    let save_point: Option<String> =
+        sqlx::query_scalar("SELECT save_point FROM tables_install_answer WHERE first_record = $1")
+            .bind(&installs[0].0)
+            .fetch_optional(&lab.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(save_point.as_deref(), Some("d0c0ffee"));
     assert!(
         lab.store
             .tables_install_answered(&installs[0].0, "d0c0ffef")
@@ -999,7 +1276,7 @@ async fn the_tables_install_reaches_admin_con_with_its_records() {
         );
     }
 
-    let install = TablesInstall::new(version, &file, &rows).unwrap();
+    let install = routes.install();
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());
         tokio::spawn(async move {

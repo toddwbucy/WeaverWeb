@@ -49,7 +49,10 @@ impl Store {
     }
 
     /// **Each channel's last kept conversation**, by channel: of the sets of
-    /// it whose outcome record answers them `ok`, the latest asked. A
+    /// it whose outcome record answers them `ok`, the one whose outcome
+    /// landed last, the order admin answered them in (it runs one
+    /// invocation at a time), not the order they were asked, so two sets of
+    /// one channel in flight at once read back the one the agent kept. A
     /// channel never kept is absent.
     pub async fn kept_conversations(
         &self,
@@ -60,7 +63,7 @@ impl Store {
              FROM conversation_set c \
              JOIN audit o ON o.answers = c.first_record AND o.outcome = 'ok' \
              WHERE c.agent_id = $1 \
-             ORDER BY c.channel, c.asked_at DESC, c.first_record DESC",
+             ORDER BY c.channel, o.at DESC, o.audit_id DESC",
         )
         .bind(agent.as_str())
         .fetch_all(&self.pool)

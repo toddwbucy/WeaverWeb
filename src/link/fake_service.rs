@@ -81,8 +81,9 @@
 //!   none, a `loops` with every laid loop in name order, and a
 //!   `remove_loop` with `loop_removed` or `no_loop`, recording the name;
 //!   and refuse a name out of the grammar `ask_malformed`. Below version
-//!   10 an `install_loop` and a `loop` are the loop `default`'s, and a
-//!   name or a cap on them is `ask_malformed`;
+//!   10 an `install_loop` and a `loop` are the loop `default`'s at the
+//!   default cap, and a name or a cap on them is not read, as the
+//!   service reads neither;
 //! - refuse `ask_malformed` a line naming a member twice, for `held_turn`,
 //!   `install_tables` and `set_conversation` from version 9 and the four
 //!   loop asks at version 10 (section 8.2), so a repeated member never
@@ -1056,17 +1057,17 @@ async fn control(
             return;
         }
         // **A loop's name and cap** (section 8.9): required and judged from
-        // version 10, absent below it.
+        // version 10; below it the service reads neither member and acts on
+        // `default` at the default cap, as WeaverAgent's service does.
         let loop_name = |body: &serde_json::Value| -> Result<String, &'static str> {
-            match body.get("name") {
-                None if version < 10 => Ok(admin_service::DEFAULT_LOOP.to_owned()),
-                Some(name) if version >= 10 => name
-                    .as_str()
-                    .filter(|n| admin_service::is_loop_name(n))
-                    .map(str::to_owned)
-                    .ok_or("the loop's name is not 1 to 64 bytes of a to z, 0 to 9 and -, other than wires"),
-                _ => Err("not an ask of its shape"),
+            if version < 10 {
+                return Ok(admin_service::DEFAULT_LOOP.to_owned());
             }
+            body.get("name")
+                .and_then(serde_json::Value::as_str)
+                .filter(|n| admin_service::is_loop_name(n))
+                .map(str::to_owned)
+                .ok_or("the loop's name is not 1 to 64 bytes of a to z, 0 to 9 and -, other than wires")
         };
         match name.as_str() {
             "grants" => {
@@ -1175,11 +1176,7 @@ async fn control(
                             return;
                         }
                     },
-                    Some(_) => {
-                        say(&writer, &malformed()).await;
-                        close(&writer).await;
-                        return;
-                    }
+                    Some(_) => None,
                 };
                 let wait = state.lock().unwrap().bytes_wait;
                 let mut bytes = vec![0u8; length as usize];
@@ -1710,10 +1707,9 @@ async fn control(
                 });
             }
             "loops" if version >= 10 => {
-                let principal = body
-                    .get("principal")
-                    .and_then(principal)
-                    .filter(|_| body.as_object().is_some_and(|o| o.len() == 1));
+                // Members beside the principal are not read, as the service
+                // reads none.
+                let principal = body.get("principal").and_then(principal);
                 let Some(principal) = principal else {
                     say(&writer, &malformed()).await;
                     close(&writer).await;

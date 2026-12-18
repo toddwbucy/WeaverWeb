@@ -168,19 +168,4 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
-
-    /// **The save point an install's answer published**, kept beside its
-    /// record.
-    pub async fn state_install_answered(
-        &self,
-        first: &str,
-        save_point: &str,
-    ) -> anyhow::Result<()> {
-        sqlx::query("INSERT INTO state_install_answer (first_record, save_point) VALUES ($1, $2)")
-            .bind(first)
-            .bind(save_point)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
 }

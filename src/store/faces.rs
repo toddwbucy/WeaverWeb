@@ -177,21 +177,6 @@ impl Store {
         Ok(())
     }
 
-    /// **The save point the tables' install published**, kept beside its
-    /// record.
-    pub async fn tables_install_answered(
-        &self,
-        first: &str,
-        save_point: &str,
-    ) -> anyhow::Result<()> {
-        sqlx::query("INSERT INTO tables_install_answer (first_record, save_point) VALUES ($1, $2)")
-            .bind(first)
-            .bind(save_point)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
     /// The tables' installs an agent holds, oldest first: each first
     /// record, the version laid and the tables sent, in their order.
     pub async fn tables_installs(

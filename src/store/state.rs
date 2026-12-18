@@ -833,17 +833,6 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
-
-    /// **The save point a seed's answer published**, kept beside its
-    /// record.
-    pub async fn state_seed_answered(&self, first: &str, save_point: &str) -> anyhow::Result<()> {
-        sqlx::query("INSERT INTO state_seed_answer (first_record, save_point) VALUES ($1, $2)")
-            .bind(first)
-            .bind(save_point)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
 }
 
 /// **Claude Code's write of one entry, inside the turn's end** (Spec 6.4):

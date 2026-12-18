@@ -784,7 +784,12 @@ async fn a_seeds_record_holds_digests_alone_and_the_tables_are_append_only() {
     )
     .await
     .unwrap();
-    s.state_seed_answered(&first, "seeded-1").await.unwrap();
+    sqlx::query("INSERT INTO state_seed_answer (first_record, save_point) VALUES ($1, $2)")
+        .bind(&first)
+        .bind("seeded-1")
+        .execute(&s.pool)
+        .await
+        .unwrap();
     let sent: Vec<(i32, String, String)> = sqlx::query_as(
         "SELECT ordinal, key, sha256 FROM state_seed_entry WHERE first_record = $1 ORDER BY ordinal",
     )

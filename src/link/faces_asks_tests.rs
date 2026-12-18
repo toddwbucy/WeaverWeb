@@ -22,6 +22,7 @@ use super::listener::{ConversationSet, LoopBack, LoopsBack, VerbError};
 use super::state_install::TablesInstall;
 use super::tests::{Fake, Lab, Registered, SOON, person_as, position, saved_install, show_answer};
 use crate::store::AgentId;
+use crate::store::audit::SavePointOf;
 use crate::store::faces::KeptConversation;
 use serde_json::json;
 use std::time::Duration;
@@ -509,7 +510,8 @@ fn a_name_a_cap_and_a_conversation_are_judged_when_the_ask_is_made() {
     ] {
         assert!(install().named(name, cap).is_err(), "{name} {cap:?}");
     }
-    assert!(super::listener::loop_name(&"a".repeat(65)).is_err());
+    assert!(super::listener::LoopName::new(&"a".repeat(65)).is_err());
+    assert!(super::listener::LoopName::new("wires").is_err());
     assert!(ConversationSet::new(9_007_199_254_740_991, Some("a.b_c-1")).is_ok());
     assert!(ConversationSet::new(9_007_199_254_740_992, None).is_err());
     for bad in ["", "a b", "a/b", &"c".repeat(65)] {
@@ -765,8 +767,9 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
 }
 
 /// **The loop door judges a read and a list by the ask** (Spec 7.12): a
-/// read of `triage` answered with another loop, a read answered with a
-/// list, a list answered with a laid loop, a list out of name order, a
+/// read of `triage` answered with another loop, an unnamed read, which
+/// asks `default`, answered with a laid loop naming `triage`, a read
+/// answered with a list, a list answered with a laid loop, a list out of name order, a
 /// removal's `loop_removed` naming another loop, a laid loop whose cap is
 /// outside 1 to 63, and an install's `loop_installed` naming another cap
 /// are each the server's refusal of the frame, and the ask's outcome is
@@ -774,7 +777,8 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
 ///
 /// Perturbations (each measured 2026-12-18): drop the name check at the
 /// door, and the read of `triage` answered with `default` draws no refusal
-/// frame; drop the list's judging, and the answers draw none either; drop
+/// frame; drop it for an unnamed read (measured 2026-12-18), and the read
+/// answered with `triage` draws none; drop the list's judging, and the answers draw none either; drop
 /// the laid loop's check of its name and cap, and the cap of 64 draws none;
 /// drop the cap from `loop_installed`'s check, and the cap of 4 draws none.
 #[tokio::test]
@@ -787,6 +791,17 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
             FromClient::Loop {
                 id: 0,
                 laid: Some(laid(&bytes, Some("default"), Some(8))),
+                none: false,
+                loops: None,
+                outcome: None,
+                error: None,
+            },
+        ),
+        (
+            "read-default",
+            FromClient::Loop {
+                id: 0,
+                laid: Some(laid(&bytes, Some("triage"), Some(3))),
                 none: false,
                 loops: None,
                 outcome: None,
@@ -888,6 +903,10 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
                     .map(|_| ()),
                 "read" => listener
                     .read_named_loop_for_person(&person_, &id_, "triage")
+                    .await
+                    .map(|_| ()),
+                "read-default" => listener
+                    .read_loop_for_person(&person_, &id_)
                     .await
                     .map(|_| ()),
                 "list" => listener
@@ -1166,12 +1185,14 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
 /// its frame carries the digest and the bytes judged, its record names the
 /// version laid and each table sent with its rows, never a value, and its
 /// outcome lands `ok` on `tables_installed` naming the digest, the length
-/// and a save point, which the ask keeps beside its record; one answering
-/// another digest is refused at the door. The records are append-only.
+/// and a save point, which the connection keeps beside its record with the
+/// outcome; one answering another digest is refused at the door. The
+/// records are append-only.
 ///
 /// Perturbations (each measured 2026-12-18): drop `tables_install_answer`'s
 /// update trigger in migration `0079`, and its save point is rewritten;
-/// keep no save point at the answer, and none stands beside the record.
+/// give the connection's `record_outcome` no save point, and none stands
+/// beside the record.
 #[tokio::test]
 async fn the_tables_install_reaches_admin_con_with_its_records() {
     let Some(lab) = Lab::open().await else { return };
@@ -1256,8 +1277,10 @@ async fn the_tables_install_reaches_admin_con_with_its_records() {
             .unwrap();
     assert_eq!(save_point.as_deref(), Some("d0c0ffee"));
     assert!(
-        lab.store
-            .tables_install_answered(&installs[0].0, "d0c0ffef")
+        sqlx::query("INSERT INTO tables_install_answer (first_record, save_point) VALUES ($1, $2)")
+            .bind(&installs[0].0)
+            .bind("d0c0ffef")
+            .execute(&lab.store.pool)
             .await
             .is_err()
     );
@@ -1304,4 +1327,98 @@ async fn the_tables_install_reaches_admin_con_with_its_records() {
     fake.expect_refusal_frame(Refusal::Malformed).await;
     let answered = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
     assert!(answered.is_err(), "{answered:?}");
+}
+
+/// **The tables' save point is kept with its outcome, whatever became of
+/// the waiter** (Spec 7.12; #472): a waiter dropped once the frame is sent
+/// still leaves, when admin answers, the `ok` outcome and the save point
+/// beside the record, both written by the connection that took the answer;
+/// and a save point the store refuses (one already beside the record) takes
+/// the `ok` with it, so no `ok` stands without the save point it answered.
+///
+/// Perturbations (each measured 2026-12-18): give `record_outcome` no save
+/// point on the answer's path, and the dropped waiter's record stands `ok`
+/// with none beside it; write the outcome and the save point in two
+/// transactions, and the refused save point leaves an `ok` alone.
+#[tokio::test]
+async fn the_tables_save_point_is_kept_with_its_outcome_whatever_became_of_the_waiter() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
+    let routes = Routes::stored(&lab, &karl.id, &operator.person_id).await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(9), &[]).await;
+    let ask = |install: TablesInstall| {
+        let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());
+        tokio::spawn(async move {
+            listener
+                .install_tables_for_person(&person, &agent, install)
+                .await
+        })
+    };
+    let answer = |id: u64, sha: &str, size: usize| FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &karl.name,
+            "install-tables",
+            0,
+            json!({"kind": "tables_installed", "sha256": sha, "bytes": size,
+                   "save_point": "d0c0ffee"}),
+        )),
+        error: None,
+    };
+    let latest = || async {
+        let installs = lab.store.tables_installs(&karl.id).await.unwrap();
+        installs.last().unwrap().0.clone()
+    };
+
+    // The waiter dropped once the frame is sent.
+    let install = routes.install();
+    let (sha, size) = (install.sha256().to_owned(), install.size());
+    let asked = ask(install);
+    let id = match next(&mut fake).await {
+        ToClient::InstallTables { id, .. } => id,
+        other => panic!("expected the tables, got {other:?}"),
+    };
+    asked.abort();
+    assert!(asked.await.unwrap_err().is_cancelled());
+    let first = latest().await;
+    fake.send(answer(id, &sha, size)).await;
+    assert_eq!(outcome_of(&lab, &first).await.as_deref(), Some("ok"));
+    assert_eq!(
+        lab.store
+            .save_point_kept(SavePointOf::Tables, &first)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("d0c0ffee")
+    );
+
+    // A save point the store refuses: none `ok` stands without it.
+    let asked = ask(routes.install());
+    let id = match next(&mut fake).await {
+        ToClient::InstallTables { id, .. } => id,
+        other => panic!("expected the tables, got {other:?}"),
+    };
+    let first = latest().await;
+    sqlx::query("INSERT INTO tables_install_answer (first_record, save_point) VALUES ($1, $2)")
+        .bind(&first)
+        .bind("beef0000")
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    fake.send(answer(id, &sha, size)).await;
+    let answered = tokio::time::timeout(lab.silence, asked)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answered.unwrap().exit_code, Some(0));
+    assert_eq!(outcome_of(&lab, &first).await, None);
+    assert_eq!(
+        lab.store
+            .save_point_kept(SavePointOf::Tables, &first)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("beef0000")
+    );
 }

@@ -31,6 +31,7 @@ use axum::response::{IntoResponse, Response};
 use crate::link::listener::{Act, Listener};
 use crate::link::state_install::{InstallUnfit, LayUnfit, SchemaLay, StateInstall, row_said};
 use crate::state_value::SEED_FRAME_BOUND;
+use crate::store::audit::SavePointOf;
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{Admitted, admitted};
 use crate::surfaces::prompt_box::{unfit_said, written as said_of};
@@ -639,6 +640,10 @@ pub const LAY_UNKEPT: &str = "This server could not keep admin's answer, so the 
 /// An install's save point this server could not keep.
 pub const INSTALL_UNKEPT: &str =
     "This server could not keep the save point beside the install's record.";
+/// An install whose kept save point this server could not read back, so
+/// whether it stands is not known (CodeRabbit on #469).
+pub const INSTALL_UNCHECKED: &str =
+    "This server could not check whether the save point was kept beside the install's record.";
 
 /// **Install state** (`POST`, Spec 6.4, 7.9): switched off, 403 with no
 /// record; else the form parsed (400); the session, the admission and any
@@ -705,9 +710,11 @@ pub async fn install(
         asker.clone(),
         id.clone(),
     );
-    // **The ask and its answer's record in a task the request cannot cut**,
-    // as a seed's; a save point that cannot be kept is said on the page.
-    let unkept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // **The ask and its answer in a task the request cannot cut**, as a
+    // seed's. The save point is kept with the `ok` outcome by the
+    // connection that took the answer (#472); the page reads what was
+    // kept, and says a save point that was not, or one it could not read.
+    let unkept = std::sync::Arc::new(std::sync::OnceLock::<&'static str>::new());
     let task_unkept = unkept.clone();
     let task = tokio::spawn(async move {
         let (_admission, asked) = listener
@@ -718,17 +725,22 @@ pub async fn install(
         let answer = enqueued.answer().await;
         if let Ok(outcome) = &answer
             && outcome.exit_code == Some(0)
-            && let Some(save_point) = outcome
-                .answer
-                .as_ref()
-                .and_then(|a| a.get("save_point"))
-                .and_then(|s| s.as_str())
-            && let Err(e) = task_store.state_install_answered(&first, save_point).await
         {
-            task_unkept.store(true, std::sync::atomic::Ordering::SeqCst);
-            tracing::error!(
-                "{task_id}: an install's save point could not be kept beside its record {first}: {e:#}"
-            );
+            match task_store
+                .save_point_kept(SavePointOf::StateInstall, &first)
+                .await
+            {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    let _ = task_unkept.set(INSTALL_UNKEPT);
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "{task_id}: whether the save point stands beside the install's record {first} could not be read: {e:#}"
+                    );
+                    let _ = task_unkept.set(INSTALL_UNCHECKED);
+                }
+            }
         }
         answer
     });
@@ -746,10 +758,9 @@ pub async fn install(
                     .and_then(|s| s.as_str())
                     .unwrap_or("not named")
             );
-            if unkept.load(std::sync::atomic::Ordering::SeqCst) {
-                format!("{said} {INSTALL_UNKEPT}")
-            } else {
-                said
+            match unkept.get() {
+                Some(why) => format!("{said} {why}"),
+                None => said,
             }
         },
         |outcome| crate::surfaces::tables_refused::install_refusal_said(outcome, &keys),

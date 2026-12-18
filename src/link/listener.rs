@@ -5963,9 +5963,17 @@ impl LoopAnswer {
                 {
                     return Err("its laid loop names a loop or a cap outside the contract's");
                 }
-                if let Expect::ReadNamed(asked) = expects
-                    && laid.name.as_deref() != Some(asked.as_str())
-                {
+                // **The loop asked**: a named read's, or an unnamed read's
+                // `default` (section 8.9), whose answer from an older
+                // service names none.
+                let named_otherwise = match expects {
+                    Expect::ReadNamed(asked) => laid.name.as_deref() != Some(asked.as_str()),
+                    _ => laid
+                        .name
+                        .as_deref()
+                        .is_some_and(|n| n != crate::link::admin_service::DEFAULT_LOOP),
+                };
+                if named_otherwise {
                     return Err("its laid loop is not the loop asked");
                 }
                 if crate::link::admin_service::sha256_hex(&bytes) != laid.sha256 {

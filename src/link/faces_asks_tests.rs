@@ -765,8 +765,9 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
 }
 
 /// **The loop door judges a read and a list by the ask** (Spec 7.12): a
-/// read of `triage` answered with another loop, a read answered with a
-/// list, a list answered with a laid loop, a list out of name order, a
+/// read of `triage` answered with another loop, an unnamed read, which
+/// asks `default`, answered with a laid loop naming `triage`, a read
+/// answered with a list, a list answered with a laid loop, a list out of name order, a
 /// removal's `loop_removed` naming another loop, a laid loop whose cap is
 /// outside 1 to 63, and an install's `loop_installed` naming another cap
 /// are each the server's refusal of the frame, and the ask's outcome is
@@ -774,7 +775,8 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
 ///
 /// Perturbations (each measured 2026-12-18): drop the name check at the
 /// door, and the read of `triage` answered with `default` draws no refusal
-/// frame; drop the list's judging, and the answers draw none either; drop
+/// frame; drop it for an unnamed read (measured 2026-12-18), and the read
+/// answered with `triage` draws none; drop the list's judging, and the answers draw none either; drop
 /// the laid loop's check of its name and cap, and the cap of 64 draws none;
 /// drop the cap from `loop_installed`'s check, and the cap of 4 draws none.
 #[tokio::test]
@@ -787,6 +789,17 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
             FromClient::Loop {
                 id: 0,
                 laid: Some(laid(&bytes, Some("default"), Some(8))),
+                none: false,
+                loops: None,
+                outcome: None,
+                error: None,
+            },
+        ),
+        (
+            "read-default",
+            FromClient::Loop {
+                id: 0,
+                laid: Some(laid(&bytes, Some("triage"), Some(3))),
                 none: false,
                 loops: None,
                 outcome: None,
@@ -888,6 +901,10 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
                     .map(|_| ()),
                 "read" => listener
                     .read_named_loop_for_person(&person_, &id_, "triage")
+                    .await
+                    .map(|_| ()),
+                "read-default" => listener
+                    .read_loop_for_person(&person_, &id_)
                     .await
                     .map(|_| ()),
                 "list" => listener

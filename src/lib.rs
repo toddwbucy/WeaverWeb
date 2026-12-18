@@ -177,6 +177,8 @@ mod stage_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod standing_tests;
 pub mod state_value;
+#[cfg(all(test, feature = "passkeys"))]
+mod stop_tests;
 pub mod store;
 pub mod surfaces;
 pub mod survey;

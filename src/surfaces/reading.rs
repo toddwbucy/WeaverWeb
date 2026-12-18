@@ -2041,6 +2041,9 @@ pub(crate) enum Landed<'a> {
     Lagged(u64),
 }
 
+/// **Why a live view closed at the server's stop** (#476).
+pub const SERVER_STOPPING: &str = "the server is stopping";
+
 /// **The live view's mark for a view fallen behind the window.**
 pub(crate) fn lag_mark(n: u64) -> SseEvent {
     SseEvent::default().event("mark").data(format!(
@@ -2069,6 +2072,7 @@ pub(crate) fn live(
     let recheck =
         tokio::time::interval_at(tokio::time::Instant::now() + seams.recheck, seams.recheck);
     let (cut, gate) = tokio::sync::watch::channel(None);
+    let mut stopping = seams.windows.stopping();
     let mut view = View {
         tx,
         recheck,
@@ -2091,6 +2095,17 @@ pub(crate) fn live(
                 // closed tab, and the task and its subscription would live
                 // until the session's or the grant's end.
                 _ = view.tx.closed() => return,
+                // **A stopping server ends the view** (#476), with its
+                // reason: the body then ends, and the server's graceful
+                // stop never waits on an open tab.
+                _ = async {
+                    // The guard the wait returns is dropped here, never
+                    // held across the task's later awaits.
+                    let _ = stopping.wait_for(|stopping| *stopping).await;
+                } => {
+                    view.cut.send_replace(Some(SERVER_STOPPING));
+                    return;
+                }
                 received = live_rx.recv() => match received {
                     Ok(event) if event.seq > cursor => {
                         cursor = event.seq;

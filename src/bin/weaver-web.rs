@@ -650,6 +650,9 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // The listener halting itself (its lock session lost) ends the process,
     // so the operator's supervisor restarts it into a clean start.
     let halting = link.clone();
+    // **A stop within its bound** (#476): at the signal every live view
+    // closes, and what is still open at the bound is dropped.
+    let (windows, bound) = (link.windows().clone(), weaver_web::listen::STOP_BOUND);
     // **With a certificate and key, TLS only**: no plain listener stands
     // beside it.
     match browser_tls {
@@ -657,16 +660,18 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             tracing::info!("listening on {} with TLS", cfg.listen);
             let listener = weaver_web::listen::TlsListener::new(listener, tls)?;
             tokio::select! {
-                served = axum::serve(listener, app)
-                    .with_graceful_shutdown(shutdown_signal()) => served?,
+                served = weaver_web::listen::serve_until_stopped(
+                    listener, app, shutdown_signal(), windows, bound,
+                ) => served?,
                 why = halting.halted() => anyhow::bail!("the listener halted: {why}"),
             }
         }
         None => {
             tracing::info!("listening on {}", cfg.listen);
             tokio::select! {
-                served = axum::serve(listener, app)
-                    .with_graceful_shutdown(shutdown_signal()) => served?,
+                served = weaver_web::listen::serve_until_stopped(
+                    listener, app, shutdown_signal(), windows, bound,
+                ) => served?,
                 why = halting.halted() => anyhow::bail!("the listener halted: {why}"),
             }
         }
@@ -676,7 +681,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
 }
 
 /// SIGTERM or ctrl-c stops accepting requests and lets in-flight ones
-/// finish.
+/// finish, within `listen::STOP_BOUND`.
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");

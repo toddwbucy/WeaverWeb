@@ -481,3 +481,54 @@ impl axum::serve::Listener for TlsListener {
         Ok(self.local)
     }
 }
+
+/// **How long a stop waits for the open connections** (#476): ten seconds,
+/// well under a service manager's stop bound, so the server exits on its
+/// own rather than being aborted. A live view closes at the stop's start
+/// (`TraceViews::stop`); what still runs at the bound (a held ask waiting
+/// on its answer, a client that stopped reading) is dropped with its
+/// connection, and its peer reads the outcome as lost.
+pub const STOP_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// **Serve until `signal`, then stop within `bound`** (#476): at the
+/// signal the listener stops accepting, every live view of `windows`
+/// closes with its reason, and the connections in flight are given
+/// `bound` to finish. A graceful stop alone waits for every connection, so
+/// one open tab of a live view held the server until its supervisor
+/// aborted it.
+pub async fn serve_until_stopped<L>(
+    listener: L,
+    app: axum::Router,
+    signal: impl std::future::Future<Output = ()> + Send + 'static,
+    windows: crate::traceview::TraceViews,
+    bound: std::time::Duration,
+) -> std::io::Result<()>
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug,
+{
+    use std::future::IntoFuture;
+    let (signalled, mut heard) = tokio::sync::watch::channel(false);
+    let graceful = axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            signal.await;
+            windows.stop();
+            signalled.send_replace(true);
+        })
+        .into_future();
+    tokio::pin!(graceful);
+    tokio::select! {
+        served = &mut graceful => return served,
+        _ = heard.wait_for(|heard| *heard) => {}
+    }
+    match tokio::time::timeout(bound, graceful).await {
+        Ok(served) => served,
+        Err(_) => {
+            tracing::warn!(
+                "the stop's bound of {}s passed with connections still open; they are dropped",
+                bound.as_secs()
+            );
+            Ok(())
+        }
+    }
+}

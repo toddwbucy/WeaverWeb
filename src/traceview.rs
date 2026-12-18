@@ -64,13 +64,29 @@ struct View {
 #[derive(Clone)]
 pub struct TraceViews {
     views: Arc<Mutex<HashMap<String, Arc<View>>>>,
+    /// **The server stopping** (#476): set once, at the stop signal, and
+    /// read by every live view, which then closes with its reason, so no
+    /// open tab holds the server's graceful stop.
+    stopping: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 impl TraceViews {
     pub fn new() -> Self {
         Self {
             views: Arc::new(Mutex::new(HashMap::new())),
+            stopping: Arc::new(tokio::sync::watch::Sender::new(false)),
         }
+    }
+
+    /// **The server stops**: every live view of these windows closes, the
+    /// ones open now and any opened after.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Whether the server is stopping, as a live view watches it.
+    pub fn stopping(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.stopping.subscribe()
     }
 
     pub fn ensure(&self, agent: &str) {

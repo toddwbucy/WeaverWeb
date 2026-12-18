@@ -275,7 +275,12 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
     )
     .await
     .unwrap();
-    s.state_install_answered(&install, "sp-1").await.unwrap();
+    sqlx::query("INSERT INTO state_install_answer (first_record, save_point) VALUES ($1, $2)")
+        .bind(&install)
+        .bind("sp-1")
+        .execute(&s.pool)
+        .await
+        .unwrap();
     let (_, page) = read(&rig, &format!("/agents/{karl}/cycle"), &session).await;
     assert!(
         page.contains(">note</a>: 3 rows, laid at install"),

@@ -1,0 +1,21 @@
+{#- **The agent's chat's body** (Spec 6.3, act 2c; 6.5): the held turn's
+    panel, the chat's sentences, its log and its composer, included by the
+    ring page and the data cycle alike. It reads `agent_id`, `held`,
+    `chat_said` and `chat`. -#}
+  <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML" hx-sync="this:drop">{% include "held_panel.html" %}</div>
+  <div class="answer" id="held-answer" aria-live="polite"></div>
+  <p class="note read">{{ chat_said }}</p>
+  {%- if let Some(said) = chat.said %}
+  <p class="note read" id="chat-said">{{ said }}</p>
+  {%- else %}
+  {%- if let Some(shared) = chat.shared %}
+  <p class="note read">{{ shared }}</p>
+  {%- endif %}
+  <div class="chat-log" id="chat-log" aria-live="polite"></div>
+  <div class="asked" id="chat-asked"><p class="asking note read" role="status">Placing the turn through gate-con: its answer is drawn here within the page's wait of {{ chat.wait }} s.</p></div>
+  <form method="post" action="/agents/{{ agent_id }}/turn" class="chat-compose" hx-post="/agents/{{ agent_id }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#chat-asked">
+    <textarea name="text" rows="3" required autocomplete="off" aria-label="Your turn to the agent"></textarea>
+    <button type="submit" class="verb primary">Place the turn</button>
+  </form>
+  <p class="note"><a href="/agents/{{ agent_id }}">Where each turn went: the live trace, on the agent's page</a></p>
+  {%- endif %}

@@ -10238,6 +10238,13 @@ events an agent). The page reads them through one seam, the cycle's trace reader
 gives the window's events of a turn and those that land after; s125 moves that reader to
 the trace's stream and nothing else on the page changes. The server marks each event and
 sends its card; the browser draws what it is sent (the design system's standing positions).
+**The stream holds the page to the window**: a stream that resumes past a card (the
+browser's `Last-Event-ID`) sends the entries card again where the page drew a write, since
+that card carries no id and a connection may have been lost between the two; a stream that
+follows the latest turn and opens after another turn began names it at once as a `turn`
+event, its start having landed before the stream; and a view the broadcast drops events
+for reads the turn again from the window, marking lost, with no count, only what the
+window no longer holds, since the broadcast's count takes in what the window gave back.
 A record that changes an earlier event's mark (a `state.append` naming it, or the match
 that tells whether an append landed) redraws that event's card in place. A discontinuity in
 the window is a hatched row with its reason, as on the live view, and an event replayed is
@@ -10367,6 +10374,56 @@ the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, 
 `web-a-loop-write-is-drawn-landing-as-an-entry`, b;
 `web-an-event-no-record-marks-is-trace-only`, b;
 `web-a-rule-saved-says-first-it-makes-a-new-agent`, c.
+
+```graph
+node: web-the-cycle-draws-four-lanes-and-a-band-that-only-reads
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-cycle-draws-four-lanes-and-a-band-that-only-reads
+```
+
+```graph
+node: web-a-turn-is-drawn-live-through-one-trace-reader
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-turn-is-drawn-live-through-one-trace-reader
+```
+
+```graph
+node: web-a-read-mark-is-a-query-ask
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-read-mark-is-a-query-ask
+```
+
+```graph
+node: web-an-event-no-record-marks-is-trace-only
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-an-event-no-record-marks-is-trace-only
+```
+
+```graph
+node: web-a-loop-write-is-drawn-landing-as-an-entry
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-loop-write-is-drawn-landing-as-an-entry
+```
 
 ## 7. The seams
 
@@ -15612,6 +15669,11 @@ a local address, through the same seam that sets the API's base.
 | the agent's state entries and each table of the staged schema holding live rows open in a wide, centred view of their own at the agent page's address (`?wide=entries`, `?wide=rows&of=<table>`), a table's columns in the schema's order, its first 500 rows by key with how many more said, each value cut at 160 characters and said cut, every value escaped, never cached; the tables column links each view where nothing is selected and only where it has rows, and the database view links them beside its entries and each table's rows; a grant holder reads them, an observer included, a person with no grant meets 404, and a view of no table holding rows, or of a name not an identifier, is 404 (section 6.3, act 3a) | perturbations in `src/agent_columns_tests.rs`, `a_table_opens_wide`, each measured 2026-12-15: open any table named in `wide::rows`, and the view of a table with no rows answers 200; link the entries whether any is declared in `ring::page`, and the column links them before the first; and unit tests in `src/surfaces/wide.rs` (the query names the view, a member named twice read at its first; a cell cut at its bound) |
 | the selection fills the columns with the rows Weaver Web keeps: with nothing selected the tables column lists the system prompt, the entries with their count and each staged table with its live rows' count, each a link; the Prompts tile and the Prompt step load the system prompt's box from its own address; `entries=open` lists each entry's key, shape and head, `entry=` opens that entry's box alone in the Details column, its forms answering there, and `entry=new` the declare form; `rows=` lists a staged table's first rows by key, every cell escaped, and `row=` opens the row's form and versions in the Details column, posting `back=loop`, `row=new` a new row's; a table holding rows that no staged schema declares lists them unlinked; the Details column is its rail while nothing is open in it; an entry's write targeted at the Details column answers that entry's box alone, the list and the column's title again out of band and the page's address moved to what the box holds (a retirement's to `entry=new`), and at the database view's box the whole box and no address; a row's landed save or approval with `back=loop` answers 303 to the agent page at the row, a removal to the table's rows, a refusal the agent page again at its status with the fields as typed and the version read kept, under the version posted where another is staged since, and any other `back` 400; an observer reads with no form; a name the agent does not hold, and a new row or entry for a person who may not write, 404; a person with no grant 404; a kept layout of three columns read with the Details column after the tables column (section 6.3, act 3b) | perturbations in `src/ring_fill_tests.rs`, each measured 2026-12-16: `the_selection_fills_the_columns_with_its_rows`: read no `entry` member in `ring_fill::fill_of`, and the entry's selection draws neither its list nor its box; `a_write_in_the_details_column_answers_there`: answer every htmx write with the whole box (`prepare::answered`'s Details branch never taken), and the answer's forms target the database view's box, and send a landed row to the Schema tab whatever the form names, and the 303 names the Schema tab, and (measured on the Planner's review of #455) draw a refusal's redraw under the version staged now, and the form's hidden version is the later one, and answer no address, and the answer carries no `HX-Replace-Url`; `the_selection_fills_the_columns_with_its_rows` (measured on the same review): link every row whatever is staged, and the table no staged schema declares lists no unlinked key, and draw a cell unescaped, and the body holds the raw tag; `a_layout_kept_before_the_details_column_is_read_with_it`: read a stored order as a write's, and the kept row of three draws the default; and unit tests in `src/surfaces/ring_fill.rs` (the query's fill, a step or a ring table winning; a listed cell one line, cut at its characters) and `src/surfaces/prepare_rows.rs` (`back=loop` read, any other refused) |
 | below the full width the drawing keeps the middle: one side column stands beside the ring, the one the server names (the Details column while it holds an entry or a row, else the side column opened last and not folded, else the one giving way last, none where every one is folded), and the columns' module names it so after a fold or an opening; the tables column and the chat are each a popover with its door and its Close, the Details column neither; the Details column holding an entry or a row takes the middle under 64rem; on a phone the ring unrolls into the twelve steps in order, each a link, the step selected marked and its tables alone listed under it, and the database after them; the stylesheet draws the bands under the popover's support and each side column in full without it, the rails, the standing column, the drawer at its kept side's edge as a panel of its own, every side column outside its drawer as a panel and not the browser's popover box, each door and each folded column's opening on its rail one vertical line the rail's width, a column kept folded drawn in full with its opening in its tools row in place of its fold, and, on a coarse pointer, the 44px controls and the wider gap; the drawer's Close takes the focus as it opens; a column kept folded carries its opening in its markup, and an opening below the full width makes it stand; on a phone a table selected stands under each step it lights, marked; the module reads the row from the stylesheet's mark, carries the kept width below the full width and closes a drawer when the row is drawn (section 6.3, act 3c) | perturbations, each measured 2026-12-16: in `src/smaller_screens_tests.rs`, `below_the_full_width_one_column_stands_and_the_others_open_as_drawers`: let the Details column stand whatever the selection, and the default page names it, and draw the tables column with no `popover`, and its door opens nothing; `a_phone_unrolls_the_ring_into_its_steps`: list every step's tables, and a step not selected opens its tables; `the_stylesheet_draws_the_bands_below_the_full_width`: draw the drawer in the page and not fixed at its edge, and the drawer's rule is missing; and on the Planner's review of #456 (measured the same day): leave the popover's box on the panel, and the bands test misses the rule; draw the tables column with no opening in its tools row, and `below_the_full_width_...` misses it; and on the Planner's browser check of #456 (measured the same day): draw the door at the button's own height, or offer Fold beside Open on a folded column, and the bands test misses the rule; and on CodeRabbit's review of #453 (measured the same day): draw the drawer below the full width alone, or hold the ring at its floor without script, and the bands test misses the rule; draw the Close with no `autofocus`, and the same test fails; list no table under a step a table lights, and `a_phone_unrolls_the_ring_into_its_steps` fails; and unit tests in `src/surfaces/agent_columns.rs` (`one_column_stands_beside_the_ring_below_the_full_width`). The bands are container queries no test lays out, and the module's lines are pinned by their text (`the_columns_module_keeps_the_standing_column`), since the toolchain holds no browser |
+| the data cycle draws four lanes, Loop, Trace, Filter and State, in that order, and a band from State back to the loop along their foot, which only reads: no form stands on the lanes or the opened column, the chat's posting only the agent's turn; the Filter lane says "The filter's rules will show here." and the page its "Not in this version" note; an agent without a grant answers its page and its stream as an unknown one (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: draw the State lane before the Filter lane, and the order fails; put a form posting to the agent's loop before the band, and the lanes' check fails |
+| a turn of the data cycle is read through one reader, `cycle::Reader`, over the listener's window: the page draws the turn's events and every discontinuity from its first event to the window's cursor, a turn whose start has left the window under its sentence and one the window holds nothing of under its own, and the stream sends each card of the turn that lands after, by its id, nothing of another turn, and the next turn's start as a `turn` event where the page follows the latest, one begun before the stream opened included; a resumed stream sends the entries card again, and a view past the window's ring marks the loss with no count (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: send every event whatever its turn, and another turn's card reaches the stream; send no `turn` event, and the followed stream never names the next turn; and, each measured 2026-12-18: drop the stream's first check of the latest turn, and a followed stream opened after the next turn began never names it (`a_followed_stream_names_a_turn_begun_before_it_opened`); send the entries card on a resumed stream only where a write lands after it, and the resumed stream never sends it (`a_resumed_stream_sends_the_entries_card_again`); mark a lag past the window's ring with the broadcast's count, and the mark names a number (`a_view_past_the_windows_ring_marks_the_loss_with_no_count`); perturbation in `src/cycle/tests.rs`: keep only the marks up to the turn's last event, and the newest break is not drawn |
+| an event is marked read by the loop where it is a `loop.ask` whose `ask` is `query`, the mark naming the query, the tables its proof reads (`schema_file::prove`'s authorizer), the rows counted and `more`, or the value held as a digest (section 6.5, act b) | perturbation in `src/cycle/tests.rs`: mark an ask read where it is `decode`, and the query's card is trace only |
+| a loop's write is drawn landing: a `state.write` is marked written by the loop, naming its key, and the State lane's entries card draws each entry the turn's writes made, key and value, the later write of a key standing over the earlier and saying so, on the page and again in the stream as each write lands, and whole after a view falls behind, read again from the window (section 6.5, act b; the operator's pick of 2026-12-17) | perturbation in `src/cycle/tests.rs`: keep the earlier write of a key standing, and the entry holds the first value; perturbation in `src/cycle_routes_tests.rs`: send no entries card when a write lands, and the stream never redraws the entries; answer a lag with its mark alone, and the entries card never shows the key's later value |
+| every other event is marked trace only, a `state.append` and a `match` among them until the caught mark arrives with WeaverAgent's filter (section 6.5, act b) | perturbation in `src/cycle/tests.rs`: mark a `state.append` read, and its card is no longer trace only |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

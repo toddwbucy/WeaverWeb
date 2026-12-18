@@ -21,6 +21,7 @@ pub mod claude_context;
 pub mod claude_conversation;
 pub mod columns;
 pub mod contracts;
+pub mod cycle;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
@@ -306,6 +307,7 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/instrument.css", get(stylesheet))
         .route("/assets/surfaces/htmx.min.js", get(htmx))
         .route("/assets/surfaces/trace.js", get(trace_module))
+        .route("/assets/surfaces/cycle.js", get(cycle_module))
         .route("/assets/surfaces/board.js", get(board_module))
         .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/surfaces/chat.js", get(chat_module))
@@ -404,6 +406,18 @@ async fn trace_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/trace.js"),
+    )
+}
+
+/// **The data cycle's browser module** (Spec 6.5, act b), one hand-written
+/// file vendored into the binary: it places each card the cycle's stream
+/// sends, rendered by the server, and draws the next turn where the page
+/// follows the latest.
+async fn cycle_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/cycle.js"),
     )
 }
 

@@ -1,0 +1,558 @@
+//! conforms: web-a-turn-is-drawn-live-through-one-trace-reader
+//! conforms: web-a-read-mark-is-a-query-ask
+//! conforms: web-an-event-no-record-marks-is-trace-only
+//! conforms: web-a-loop-write-is-drawn-landing-as-an-entry
+//!
+//! **The data cycle's reading of the trace** (Spec 6.5, act b): the one
+//! seam the agent page's cycle reads a turn through, and each event's card
+//! and mark, computed on the server, so the browser draws what it is sent.
+//!
+//! **One trace reader** ([`Reader`]): the turn's events as the listener's
+//! window holds them, and those that land after. s125 moves the reader to
+//! the trace's stream, and nothing else on the page changes, since nothing
+//! else reads the window.
+//!
+//! **Three marks of four are built** (the operator's ruling and pick of
+//! 2026-12-17): read by the loop, from a `loop.ask` whose `ask` is `query`;
+//! written by the loop, from a `state.write`, its entry drawn in the State
+//! lane's entries card ([`entries`]); and trace only, every other event. The
+//! caught mark arrives with WeaverAgent's filter (act f), since nothing in
+//! the harness writes `state.append` or `match` yet.
+//!
+//! What each kind is read for is Spec 6.5's table, from WeaverAgent's
+//! `weaver-trace-Spec` section 3. A member the record lacks is `None`, which
+//! the page draws as the `absent` mark, never a blank.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use tokio::sync::broadcast;
+
+use crate::traceview::{RING_CAP, TraceEvent, TraceViews};
+
+/// **The sentence over a turn whose start has left the window** (Spec 6.5).
+pub const START_LEFT: &str = "The start of this turn has left the window: 10,000 events are kept.";
+
+/// **The sentence over a turn the window holds nothing of** (Spec 6.5).
+pub const NOT_IN_WINDOW: &str =
+    "This turn is not in the window: the window holds none of its events.";
+
+/// **The longest line a card carries**, in characters, before it is cut
+/// and said to be cut.
+pub const LINE_MOST: usize = 160;
+
+// ---------- the one seam ----------
+
+/// **The cycle's trace reader**, the page's one seam onto the trace (Spec
+/// 6.5): today the listener's window (`TraceViews`), at most
+/// [`RING_CAP`] events an agent.
+#[derive(Clone)]
+pub struct Reader {
+    windows: TraceViews,
+}
+
+/// **A turn as the window holds it.**
+#[derive(Debug, Clone)]
+pub struct Turn {
+    /// The turn's identity, as the envelope's `turn` names it; none where
+    /// the window holds no turn at all.
+    pub id: Option<String>,
+    /// The window's events of the turn, in the order they landed, with each
+    /// discontinuity mark that fell among them.
+    pub events: Vec<TraceEvent>,
+    /// Whether the turn's `turn.started` is in the window; where it is not,
+    /// the turn is drawn from what remains, under [`START_LEFT`].
+    pub started: bool,
+    /// The highest sequence the window held when it was read: the stream
+    /// sends only what lands past it.
+    pub cursor: u64,
+}
+
+impl Reader {
+    pub fn new(windows: TraceViews) -> Self {
+        Self { windows }
+    }
+
+    /// **A turn read**: the one `turn` names, else the latest, the turn of
+    /// the window's last `turn.started`, else of its last event naming a
+    /// turn. Every discontinuity mark the window holds from the turn's first
+    /// event to its cursor is kept in its place, the newest included, so a
+    /// break after the turn's latest event is drawn and never falls behind
+    /// the stream's start.
+    pub fn turn(&self, agent: &str, turn: Option<&str>) -> Turn {
+        let held = self.windows.snapshot(agent).unwrap_or_default();
+        let cursor = held.last().map(|e| e.seq).unwrap_or(0);
+        let id = match turn {
+            Some(turn) => Some(turn.to_owned()),
+            None => latest(&held),
+        };
+        let Some(id) = id else {
+            return Turn {
+                id: None,
+                events: Vec::new(),
+                started: false,
+                cursor,
+            };
+        };
+        let first = held
+            .iter()
+            .position(|e| e.turn.as_deref() == Some(id.as_str()));
+        let events: Vec<TraceEvent> = match first {
+            Some(first) => held[first..]
+                .iter()
+                .filter(|e| e.mark.is_some() || e.turn.as_deref() == Some(id.as_str()))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        let started = events
+            .iter()
+            .any(|e| e.kind.as_deref() == Some("turn.started"));
+        Turn {
+            id: Some(id),
+            events,
+            started,
+            cursor,
+        }
+    }
+
+    /// **The `load` event of a run**, the window's latest naming it: the
+    /// Loop lane reads its `composer` and `loops`.
+    pub fn load_of(&self, agent: &str, run: &str) -> Option<TraceEvent> {
+        self.windows
+            .snapshot(agent)?
+            .into_iter()
+            .rev()
+            .find(|e| e.kind.as_deref() == Some("load") && e.run.as_deref() == Some(run))
+    }
+
+    /// **The oldest sequence the window still holds**, or none where it
+    /// holds nothing: a stream that fell behind tells by it what the ring no
+    /// longer keeps.
+    pub fn oldest(&self, agent: &str) -> Option<u64> {
+        self.windows.snapshot(agent)?.first().map(|e| e.seq)
+    }
+
+    /// **What lands after**: each event and mark as the window takes it.
+    pub fn subscribe(&self, agent: &str) -> Option<broadcast::Receiver<TraceEvent>> {
+        self.windows.ensure(agent);
+        self.windows.subscribe(agent)
+    }
+}
+
+/// The latest turn the events name: that of the last `turn.started`, else
+/// of the last event naming any turn.
+fn latest(held: &[TraceEvent]) -> Option<String> {
+    held.iter()
+        .rev()
+        .find(|e| e.kind.as_deref() == Some("turn.started") && e.turn.is_some())
+        .or_else(|| held.iter().rev().find(|e| e.turn.is_some()))
+        .and_then(|e| e.turn.clone())
+}
+
+// ---------- one event's card ----------
+
+/// **An event's mark**: two of the three Spec 6.5 names; the caught mark
+/// comes with the filter (act f).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mark {
+    /// "the loop read {tables} through {query}, {n} rows back".
+    Read {
+        query: Option<String>,
+        /// The tables the query's proof finds it reads; none where the laid
+        /// schema names no such query.
+        tables: Option<Vec<String>>,
+        rows: Option<usize>,
+        more: bool,
+        /// Where the trace holds the value as a digest alone.
+        digest: bool,
+    },
+    /// "the loop wrote the entry {key} through the tee": a `state.write`.
+    Written { key: Option<String> },
+    /// "no rule catches it, so it stays in the trace only".
+    TraceOnly,
+}
+
+impl Mark {
+    /// The mark's word, its class on the page.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Mark::Read { .. } => "read",
+            Mark::Written { .. } => "written",
+            Mark::TraceOnly => "trace-only",
+        }
+    }
+
+    /// The mark's sentence.
+    pub fn said(&self) -> String {
+        match self {
+            Mark::TraceOnly => "no rule catches it, so it stays in the trace only".to_owned(),
+            Mark::Written { key } => format!(
+                "the loop wrote the entry {} through the tee",
+                key.as_deref().unwrap_or("absent")
+            ),
+            Mark::Read {
+                query,
+                tables,
+                rows,
+                more,
+                digest,
+            } => {
+                let query = query
+                    .as_deref()
+                    .unwrap_or("a query the trace does not name");
+                let tables = match tables {
+                    Some(t) if !t.is_empty() => t.join(", "),
+                    Some(_) => "no table".to_owned(),
+                    None => "tables the laid schema does not name".to_owned(),
+                };
+                let back = match (rows, digest) {
+                    (Some(n), _) => format!("{n} row{} back", if *n == 1 { "" } else { "s" }),
+                    (None, true) => "the trace holds its value as a digest".to_owned(),
+                    (None, false) => "its rows absent from the record".to_owned(),
+                };
+                let more = if *more { ", and more stand" } else { "" };
+                format!("the loop read {tables} through {query}, {back}{more}")
+            }
+        }
+    }
+}
+
+/// **One member read**: its name and its value as the card says it, or
+/// none where the record lacks it.
+pub type Member = (&'static str, Option<String>);
+
+/// **An event's card** (Spec 6.5): its sequence, its time from the turn's
+/// start, its kind, one line of what it holds, the members read, and its
+/// mark; or a discontinuity, its reason.
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub seq: u64,
+    /// Milliseconds from the turn's `turn.started`, where both carry
+    /// `wall_ms`.
+    pub at_ms: Option<i64>,
+    pub kind: Option<String>,
+    pub line: String,
+    pub members: Vec<Member>,
+    pub mark: Mark,
+    pub replayed: bool,
+    /// A discontinuity's reason, where the event is one.
+    pub gap: Option<String>,
+    /// The event's JSON as it came.
+    pub raw: String,
+}
+
+/// The payload's member at a dotted path.
+fn at<'a>(raw: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut here = raw.get("payload")?;
+    for part in path.split('.') {
+        here = here.get(part)?;
+    }
+    Some(here)
+}
+
+/// A value said in a word: a string as it is, anything else compact JSON.
+fn said(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// A member read at a path, said.
+fn member(raw: &Value, name: &'static str, path: &str) -> Member {
+    (name, at(raw, path).filter(|v| !v.is_null()).map(said))
+}
+
+/// A line cut to one line of at most [`LINE_MOST`] characters.
+pub fn one_line(text: &str) -> String {
+    let flat: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let flat = flat.trim();
+    if flat.chars().count() <= LINE_MOST {
+        return flat.to_owned();
+    }
+    let cut: String = flat.chars().take(LINE_MOST).collect();
+    format!("{cut} [cut]")
+}
+
+/// A member's word for a line, or "absent".
+fn or_absent(member: &Member) -> String {
+    member.1.clone().unwrap_or_else(|| "absent".to_owned())
+}
+
+/// **One entry the loop wrote** (Spec 6.5, the State lane's entries card):
+/// its key, its value as the `state.write` record holds it, the sequence of
+/// the write that stands, and the earlier writes of the key it stands over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub key: String,
+    pub value: Option<String>,
+    pub seq: u64,
+    pub over: Vec<u64>,
+}
+
+/// **The entries a turn's writes made**, in the order each key was first
+/// written, the later write of a key standing over the earlier.
+pub fn entries(events: &[TraceEvent]) -> Vec<Entry> {
+    let mut held = Vec::new();
+    for event in events {
+        enter(&mut held, event);
+    }
+    held
+}
+
+/// **One event entered**: a `state.write` naming a key makes or replaces its
+/// entry, and says so by returning true; any other event changes nothing.
+pub fn enter(held: &mut Vec<Entry>, event: &TraceEvent) -> bool {
+    if event.mark.is_some() || event.kind.as_deref() != Some("state.write") {
+        return false;
+    }
+    let raw = &event.raw;
+    let Some(key) = at(raw, "key").and_then(Value::as_str) else {
+        return false;
+    };
+    let value = at(raw, "value").filter(|v| !v.is_null()).map(said);
+    match held.iter_mut().find(|e| e.key == key) {
+        Some(entry) => {
+            entry.over.push(entry.seq);
+            entry.seq = event.seq;
+            entry.value = value;
+        }
+        None => held.push(Entry {
+            key: key.to_owned(),
+            value,
+            seq: event.seq,
+            over: Vec::new(),
+        }),
+    }
+    true
+}
+
+/// **The tables each named query reads**, by query name, from the laid
+/// schema's proof; the read mark names them.
+pub type Reads = BTreeMap<String, Vec<String>>;
+
+/// **An event's card**, its time taken from `start_ms`, the turn's
+/// `turn.started` `wall_ms`.
+pub fn card(event: &TraceEvent, start_ms: Option<i64>, reads: &Reads) -> Card {
+    let raw_text = match &event.raw {
+        Value::Null => String::new(),
+        raw => raw.to_string(),
+    };
+    if let Some(reason) = &event.mark {
+        return Card {
+            seq: event.seq,
+            at_ms: None,
+            kind: None,
+            line: reason.clone(),
+            members: Vec::new(),
+            mark: Mark::TraceOnly,
+            replayed: event.replayed,
+            gap: Some(reason.clone()),
+            raw: raw_text,
+        };
+    }
+    let raw = &event.raw;
+    let wall = raw.get("wall_ms").and_then(Value::as_i64);
+    let at_ms = match (wall, start_ms) {
+        (Some(w), Some(s)) => Some(w - s),
+        _ => None,
+    };
+    let kind = event.kind.as_deref().unwrap_or("");
+    let (line, members, mark) = read_kind(kind, raw, reads);
+    Card {
+        seq: event.seq,
+        at_ms,
+        kind: event.kind.clone(),
+        line,
+        members,
+        mark,
+        replayed: event.replayed,
+        gap: None,
+        raw: raw_text,
+    }
+}
+
+/// **What one kind is read for** (Spec 6.5's table): the card's line, the
+/// members read, and the mark.
+fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Mark) {
+    let trace_only = Mark::TraceOnly;
+    match kind {
+        "turn.started" => {
+            let m = vec![
+                member(raw, "request", "request"),
+                member(raw, "dialer", "source.dialer"),
+                member(raw, "groups", "source.groups"),
+                member(raw, "route", "source.route"),
+                member(raw, "loop", "loop"),
+            ];
+            let line = format!(
+                "{}, from dialer {} by route {}",
+                one_line(&or_absent(&m[0])),
+                or_absent(&m[1]),
+                or_absent(&m[3])
+            );
+            (line, m, trace_only)
+        }
+        "message.user"
+        | "message.assistant"
+        | "message.tool_result"
+        | "message.system"
+        | "message.restored" => {
+            let m = vec![member(raw, "role", "role")];
+            let line = format!("a {} message", or_absent(&m[0]));
+            (line, m, trace_only)
+        }
+        "model.request" => (
+            "a prompt went to the model".to_owned(),
+            Vec::new(),
+            trace_only,
+        ),
+        "model.output" => {
+            let m = vec![
+                member(raw, "emission", "emission"),
+                member(raw, "finish", "finish"),
+            ];
+            let line = format!(
+                "{} (finished: {})",
+                one_line(&or_absent(&m[0])),
+                or_absent(&m[1])
+            );
+            (line, m, trace_only)
+        }
+        "loop.ask" => loop_ask(raw, reads),
+        "state.append" => {
+            let m = vec![
+                member(raw, "table", "table"),
+                member(raw, "append", "append"),
+                member(raw, "values", "values"),
+                member(raw, "derived_from", "derived_from"),
+            ];
+            let line = format!(
+                "{} appended a row to {}",
+                or_absent(&m[1]),
+                or_absent(&m[0])
+            );
+            (line, m, trace_only)
+        }
+        "state.write" => {
+            let m = vec![
+                member(raw, "key", "key"),
+                member(raw, "value", "value"),
+                member(raw, "derived_from", "derived_from"),
+            ];
+            let line = format!("the loop wrote the entry {}", or_absent(&m[0]));
+            let mark = Mark::Written {
+                key: m[0].1.clone(),
+            };
+            (line, m, mark)
+        }
+        "state.clear" => {
+            let tables = at(raw, "tables").map(|t| match t {
+                Value::Array(names) => names.iter().map(said).collect::<Vec<_>>().join(", "),
+                other => said(other),
+            });
+            let m = vec![("tables", tables)];
+            let line = format!("the tables {} were cleared", or_absent(&m[0]));
+            (line, m, trace_only)
+        }
+        "match" => {
+            let m = vec![
+                member(raw, "state", "state"),
+                member(raw, "action_kind", "action_kind"),
+                member(raw, "action", "action"),
+                member(raw, "row", "row"),
+                member(raw, "cause", "cause"),
+                (
+                    "causal_parent",
+                    raw.get("causal_parent").filter(|v| !v.is_null()).map(said),
+                ),
+            ];
+            let line = format!(
+                "a behaviour row matched: {} {}, {}",
+                or_absent(&m[1]),
+                or_absent(&m[2]),
+                or_absent(&m[0])
+            );
+            (line, m, trace_only)
+        }
+        "turn.path" => {
+            let m = vec![member(raw, "state", "state")];
+            let line = format!("the answer was {}", or_absent(&m[0]));
+            (line, m, trace_only)
+        }
+        "turn.closed" => {
+            let m = vec![
+                member(raw, "close", "close"),
+                member(raw, "reason", "reason"),
+                member(raw, "cause", "cause"),
+            ];
+            let line = match m[0].1.as_deref() {
+                Some("clean") => "the turn closed clean".to_owned(),
+                Some("stopped") => format!("the turn stopped: {}", or_absent(&m[1])),
+                _ => format!("the turn closed: {}", or_absent(&m[0])),
+            };
+            (line, m, trace_only)
+        }
+        "" => ("an event naming no kind".to_owned(), Vec::new(), trace_only),
+        other => (other.to_owned(), Vec::new(), trace_only),
+    }
+}
+
+/// **A `loop.ask`**: by its name; a query's is the read mark.
+fn loop_ask(raw: &Value, reads: &Reads) -> (String, Vec<Member>, Mark) {
+    let ask = member(raw, "ask", "ask");
+    let name = member(raw, "query", "arguments.name");
+    let rows_value = at(raw, "value.rows");
+    let rows = rows_value.and_then(Value::as_array).map(Vec::len);
+    let more = at(raw, "value.more").and_then(Value::as_bool);
+    let arguments_digest = at(raw, "arguments").is_none() && at(raw, "arguments_sha256").is_some();
+    let value_digest = at(raw, "value").is_none() && at(raw, "value_sha256").is_some();
+    let members = vec![
+        ask.clone(),
+        name.clone(),
+        ("rows", rows.map(|n| n.to_string())),
+        ("more", more.map(|m| m.to_string())),
+    ];
+    let mut line = format!("the loop asked {}", or_absent(&ask));
+    let mark = if ask.1.as_deref() == Some("query") {
+        let query = name.1.clone();
+        Mark::Read {
+            tables: query.as_ref().and_then(|q| reads.get(q).cloned()),
+            query,
+            rows,
+            more: more.unwrap_or(false),
+            digest: value_digest,
+        }
+    } else {
+        Mark::TraceOnly
+    };
+    if arguments_digest {
+        line.push_str("; the trace holds this ask's arguments as a digest");
+    }
+    if value_digest {
+        line.push_str("; the trace holds this ask's value as a digest");
+    }
+    (line, members, mark)
+}
+
+/// **The turn's start**, its `turn.started`'s `wall_ms`, where the window
+/// holds it.
+pub fn start_ms(turn: &Turn) -> Option<i64> {
+    turn.events
+        .iter()
+        .find(|e| e.kind.as_deref() == Some("turn.started"))
+        .and_then(|e| e.raw.get("wall_ms"))
+        .and_then(Value::as_i64)
+}
+
+/// The window's bound, said where the page names it.
+pub const fn window_bound() -> usize {
+    RING_CAP
+}
+
+#[cfg(test)]
+mod tests;

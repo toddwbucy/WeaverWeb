@@ -173,7 +173,7 @@ async fn the_ring_draws_the_twelve_steps_around_the_database() {
     assert!(!page.contains("class=\"loop-page"), "no board");
     assert!(
         page.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
             o.karl
         )),
         "{page}"

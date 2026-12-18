@@ -1,0 +1,134 @@
+{% extends "instrument.html" %}
+{% block title %}{{ name }}, the data cycle - weaver-web{% endblock %}
+{% block rail %}
+{#- **The Agent tab** (Spec 6.3, 6.5), the data cycle shown. -#}
+{%- let view = "cycle" %}
+{% include "agent_rail.html" %}
+{% endblock %}
+{% block mainclass %} full{% endblock %}
+{% block body %}
+{#- **The agent page as the data cycle** (Spec 6.5, act b; the operator's
+    rulings of 2026-12-17): at the left what is opened; the four lanes, Loop,
+    Trace, Filter and State, left to right, and the band from State back to
+    the loop along their foot, which only reads; at the right the agent's
+    chat. Every opening is a plain link, so the page reads with no script;
+    with script, `cycle.js` places each card the stream sends, and draws a
+    later turn by replacing the window's sentence, the turns, the opened
+    column and the lanes from the server, never the chat. `#cycle-said`
+    stands outside them and says one short line per turn drawn. -#}
+<div class="cycle-page">
+<header class="cycle-head">
+  <h1>{{ name }}</h1>
+  <span class="status{{ mark_class }}">{{ mark }}</span>
+  {%- for plane in planes %}
+  <span class="status {{ plane.hue }}" title="{{ plane.detail }}">{{ plane.connector }} {{ plane.word }}</span>
+  {%- endfor %}
+</header>
+<p class="note read" id="cycle-window">{{ window_said }}</p>
+<p class="note" id="cycle-said" aria-live="polite">{% if let Some(t) = turn %}Turn {{ t }} drawn.{% endif %}</p>
+<nav class="cycle-turns" aria-label="The window's turns">
+  {%- if following %}<span>Following the latest turn</span>{% else %}<a href="{{ follow_href }}">Follow the latest turn</a>{% endif %}
+  {%- for (t, link, here) in turns %}
+  <a href="{{ link }}"{% if *here %} class="here" aria-current="page"{% endif %}>{{ t }}</a>
+  {%- endfor %}
+</nav>
+<div class="cycle-grid">
+<aside class="cycle-open" aria-labelledby="open-title">
+  <header class="column-head">
+    <p class="crumb">{{ opened.crumb }}</p>
+    <h2 id="open-title">{{ opened.title }}</h2>
+  </header>
+  <div class="column-body">
+  {%- if !opened.facts.is_empty() %}
+  <dl>
+    {%- for (term, value) in opened.facts %}
+    <dt>{{ term }}</dt><dd>{{ value }}</dd>
+    {%- endfor %}
+  </dl>
+  {%- endif %}
+  {%- for line in opened.list %}
+  <p class="note read">{{ line }}</p>
+  {%- endfor %}
+  {%- if let Some(pre) = opened.pre %}
+  <pre class="raw">{{ pre }}</pre>
+  {%- endif %}
+  </div>
+</aside>
+<div class="cycle-lanes">
+  <section class="cycle-lane" id="lane-loop" aria-labelledby="lane-loop-title">
+    <h2 id="lane-loop-title">Loop</h2>
+    <ul>
+      <li><a href="{{ loop_lane.href }}">{% if let Some(n) = loop_lane.name %}{{ n }}{% else %}<span class="absent">absent</span>{% endif %}</a>{% if let Some(sha) = loop_lane.sha256 %} <span class="mono">{{ sha }}</span>{% endif %}</li>
+      {%- for q in loop_lane.queries %}
+      <li><a href="{{ q.href }}">{{ q.name }}</a>: reads {% if q.reads.is_empty() %}no table{% else %}{{ q.reads.join(", ") }}{% endif %}{% if let Some(why) = q.refused %} <span class="status fail">{{ why }}</span>{% endif %}</li>
+      {%- endfor %}
+    </ul>
+    {%- if loop_lane.laid.is_none() %}
+    <p class="note read">No schema is laid on this agent, so it names no query.</p>
+    {%- endif %}
+  </section>
+  <section class="cycle-lane" id="lane-trace" aria-labelledby="lane-trace-title">
+    <h2 id="lane-trace-title">Trace{% if let Some(t) = turn %}, turn {{ t }}{% endif %}</h2>
+    {%- if let Some(left) = start_left %}
+    <p class="note read" id="start-left">{{ left }}</p>
+    {%- endif %}
+    {%- if turn.is_none() %}
+    <p class="note read">The window holds no turn of this agent.</p>
+    {%- endif %}
+    <ol class="cycle-trace" id="cycle-trace" data-stream="{{ stream }}">
+    {%- for c in cards %}
+{% include "cycle_card.html" %}
+    {%- endfor %}
+    </ol>
+  </section>
+  <section class="cycle-lane" id="lane-filter" aria-labelledby="lane-filter-title">
+    <h2 id="lane-filter-title">Filter</h2>
+    <p class="note read">{{ filter_said }}</p>
+    <ul>
+      {%- for a in filter.appends %}
+      <li><a href="{{ a.href }}">{{ a.name }}</a>, into {{ a.table }}{% if a.rows.is_empty() %}; no behaviour row sent names it{% else %}; named by {{ a.rows.join(", ") }}{% endif %}</li>
+      {%- endfor %}
+      {%- if let Some(e) = filter.election %}
+      <li><a href="{{ filter.election_href }}">The election</a>: {{ election_said }} ({{ e }})</li>
+      {%- endif %}
+    </ul>
+  </section>
+  <section class="cycle-lane" id="lane-state" aria-labelledby="lane-state-title">
+    <h2 id="lane-state-title">State</h2>
+    <p class="note read">{{ state_said }}</p>
+    {%- if let Some(said) = state.install %}
+    <p class="note read">{{ said }}</p>
+    {%- endif %}
+    <ul>
+      {%- for t in state.tables %}
+      <li><a href="{{ t.href }}">{{ t.name }}</a>: {% if let Some(n) = t.count %}{{ n }} rows{% else %}<span class="absent">absent</span>{% endif %}, {{ t.source }}</li>
+      {%- endfor %}
+    </ul>
+    {% let x = state.entries -%}
+    {%- include "cycle_entries.html" %}
+  </section>
+  <p class="cycle-band{% if band.is_some() %} lit{% endif %}" id="cycle-band">{% if let Some(b) = band %}From State back to the loop, which only reads: {{ b }}{% else %}{{ band_unlit }}{% endif %}</p>
+</div>
+<aside class="ring-chat" id="chat" aria-labelledby="chat-title">
+  <header class="column-head">
+    <p class="crumb">The agent's chat</p>
+    <h2 id="chat-title">Talk to {{ name }}</h2>
+    <p class="kind">through the gate</p>
+  </header>
+  <div class="column-body">
+{%- include "agent_chat_body.html" %}
+  </div>
+</aside>
+</div>
+<section class="pane" id="not-in-this-version" aria-labelledby="not-title">
+  <header><h2 id="not-title">Not in this version</h2></header>
+  <div class="body">
+  {%- for line in not_in_version %}
+  <p class="note read">{{ line }}</p>
+  {%- endfor %}
+  </div>
+</section>
+</div>
+<script type="module" src="/assets/surfaces/chat.js"></script>
+<script type="module" src="/assets/surfaces/cycle.js"></script>
+{% endblock %}

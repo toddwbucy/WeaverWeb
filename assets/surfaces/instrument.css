@@ -1213,3 +1213,47 @@ svg.ring-key .k-tools { stroke: var(--n-script); }
 .chat-compose { display: flex; flex-direction: column; gap: var(--space-2); }
 .chat-compose textarea { width: 100%; }
 .ring-db th, .ring-db td { text-align: left; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line-soft); }
+/* The agent page as the data cycle (Spec 6.5, act b): what is opened at the left, the four lanes Loop, Trace,
+   Filter and State left to right with the band from State back to Loop along their foot, and the chat at the
+   right. A card is one event of the turn: its sequence, its time from the turn's start, its kind, one line and
+   its mark; a discontinuity hatched as on the live view. Below the full width the three stack. */
+.cycle-page { container: cycle / inline-size; }
+.cycle-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-3); }
+.cycle-head h1 { margin: 0; font: var(--type-title); }
+.cycle-turns { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-3); font: var(--type-caption); color: var(--dim); }
+.cycle-turns a.here { color: var(--fg); font-weight: 600; }
+.cycle-grid { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr) minmax(240px, 1fr); gap: var(--space-3); align-items: start; }
+.cycle-open { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+.cycle-open .column-head { display: block; }
+.cycle-open .crumb { margin: 0; font: var(--type-caption); color: var(--dim); }
+.cycle-open dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); font: var(--type-cell); }
+.cycle-open dt { color: var(--dim); }
+.cycle-open dd { margin: 0; overflow-wrap: anywhere; }
+.cycle-lanes { min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
+.cycle-lane { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+.cycle-lane > h2 { margin: 0; padding: var(--space-2) var(--space-3); font: var(--type-label); border-bottom: 1px solid var(--line-soft); }
+.cycle-lane > .note { margin: var(--space-2) var(--space-3); }
+.cycle-lane ul, .cycle-trace { margin: 0; padding: 0; list-style: none; }
+.cycle-lane ul li { padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--line-soft); font: var(--type-cell); overflow-wrap: anywhere; }
+.cycle-trace { max-height: 70vh; overflow-y: auto; }
+.cycle-card { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line-soft); font: var(--type-cell); }
+.cycle-card .seq, .cycle-card .at { color: var(--dim); font: var(--type-id); }
+.cycle-card .line { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.cycle-card .said { grid-column: 1 / -1; margin: 0; color: var(--dim); }
+.cycle-card.here { background: var(--accent-soft); }
+.cycle-card.replayed { color: var(--dim); }
+.cycle-card.gap { background: repeating-linear-gradient(135deg, var(--inset) 0 6px, var(--panel) 6px 12px); border-top: 1px dashed var(--dim); border-bottom: 1px dashed var(--dim); }
+.mark-read { border-color: var(--accent); background: var(--accent-soft); }
+.mark-trace-only { color: var(--dim); }
+.mark-written { border-color: var(--accent); }
+.cycle-entries { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.cycle-entries h3 { margin: 0 0 var(--space-1); font: var(--type-cell); }
+.cycle-band { grid-column: 1 / -1; margin: 0; padding: var(--space-2) var(--space-3); border: 1px dashed var(--line); border-radius: var(--r-panel); color: var(--dim); font: var(--type-cell); }
+.cycle-band.lit { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+@container cycle (max-width: 1100px) {
+  .cycle-grid { grid-template-columns: minmax(0, 1fr); }
+  .cycle-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container cycle (max-width: 640px) {
+  .cycle-lanes { grid-template-columns: minmax(0, 1fr); }
+}

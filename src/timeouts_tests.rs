@@ -170,7 +170,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/service_invoker.rs", "read_prompt", Socket), // each line of a prompt's read, within line_wait
     ("src/link/setup_pull.rs", "fetch", Socket), // a transfer's read, within the stall bound
     ("src/listen.rs", "bounded", Socket),
-    ("src/listen.rs", "serve_until_stopped", Socket), // the stop's wait, its connections dropped past it
+    ("src/listen.rs", "serve_until_stopped", Socket), // the stop's wait, its connections abandoned past it
     ("src/passkeys.rs", "from_config", NotTokio),     // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),       // the decision, 202 pending
     ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending

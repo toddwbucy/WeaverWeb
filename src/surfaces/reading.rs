@@ -2044,6 +2044,12 @@ pub(crate) enum Landed<'a> {
 /// **Why a live view closed at the server's stop** (#476).
 pub const SERVER_STOPPING: &str = "the server is stopping";
 
+/// **The server's stop, waited for**: the guard the wait returns is dropped
+/// here, never held across a view's later awaits.
+async fn stopped(stopping: &mut tokio::sync::watch::Receiver<bool>) {
+    let _ = stopping.wait_for(|stopping| *stopping).await;
+}
+
 /// **The live view's mark for a view fallen behind the window.**
 pub(crate) fn lag_mark(n: u64) -> SseEvent {
     SseEvent::default().event("mark").data(format!(
@@ -2072,10 +2078,10 @@ pub(crate) fn live(
     let recheck =
         tokio::time::interval_at(tokio::time::Instant::now() + seams.recheck, seams.recheck);
     let (cut, gate) = tokio::sync::watch::channel(None);
-    let mut stopping = seams.windows.stopping();
     let mut view = View {
         tx,
         recheck,
+        stopping: seams.windows.stopping(),
         cut,
         store,
         policy: seams.policy.clone(),
@@ -2098,11 +2104,7 @@ pub(crate) fn live(
                 // **A stopping server ends the view** (#476), with its
                 // reason: the body then ends, and the server's graceful
                 // stop never waits on an open tab.
-                _ = async {
-                    // The guard the wait returns is dropped here, never
-                    // held across the task's later awaits.
-                    let _ = stopping.wait_for(|stopping| *stopping).await;
-                } => {
+                _ = stopped(&mut view.stopping) => {
                     view.cut.send_replace(Some(SERVER_STOPPING));
                     return;
                 }
@@ -2191,6 +2193,8 @@ fn gated(
 struct View {
     tx: tokio::sync::mpsc::Sender<SseEvent>,
     recheck: tokio::time::Interval,
+    /// The server's stop (#476), raced by every wait of the view's.
+    stopping: tokio::sync::watch::Receiver<bool>,
     /// **The cut**: set, with its reason, when the re-check finds access
     /// ended; the response's body reads it before every item (`gated`).
     cut: tokio::sync::watch::Sender<Option<&'static str>>,
@@ -2209,6 +2213,12 @@ impl View {
         loop {
             let ticked = tokio::select! {
                 _ = self.tx.closed() => return false,
+                // **A send stuck on a reader that does not read** still
+                // closes at the stop, with its reason (#476).
+                _ = stopped(&mut self.stopping) => {
+                    self.cut.send_replace(Some(SERVER_STOPPING));
+                    return false;
+                }
                 permit = self.tx.reserve() => match permit {
                     Ok(permit) => {
                         if let Some(event) = event.take() {

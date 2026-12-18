@@ -2,17 +2,21 @@
 //!
 //! **The server's stop within its bound** (#476): served over a real
 //! socket, an open live view closes with its reason at the stop's signal
-//! and does not hold the stop, and a connection that never ends is dropped
-//! at the bound. No test reaches an agent.
+//! and does not hold the stop; a connection that never ends no longer
+//! holds it past the bound, and is counted as abandoned; a blocking task
+//! does not hold the runtime's end past its bound; and the unit's stop
+//! timeout covers both bounds. No test reaches an agent.
 
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::listen::serve_until_stopped;
+use crate::listen::{BLOCKING_BOUND, STOP_BOUND, UNIT_STOP_SECS, run_bounded, serve_until_stopped};
+#[cfg(feature = "passkeys")]
 use crate::surfaces::reading::SERVER_STOPPING;
 use crate::traceview::TraceViews;
+#[cfg(feature = "passkeys")]
 use crate::verbs_tests::operated;
 
 /// What the test waits for a stop to end: far under the bound the live
@@ -54,6 +58,7 @@ async fn opened(
 ///
 /// Perturbation (measured 2026-12-18): leave the windows unstopped at the
 /// signal, and the stop waits for the view until its bound.
+#[cfg(feature = "passkeys")]
 #[tokio::test]
 async fn an_open_live_view_does_not_hold_the_stop() {
     let Some(o) = operated(&["show"]).await else {
@@ -85,7 +90,7 @@ async fn an_open_live_view_does_not_hold_the_stop() {
     let stopped = tokio::time::timeout(ENDS_WITHIN, served)
         .await
         .expect("the stop ended inside the test's wait, the live view closed");
-    stopped.unwrap().unwrap();
+    assert_eq!(stopped.unwrap().unwrap(), 0, "nothing was abandoned");
 
     let mut rest = Vec::new();
     tokio::time::timeout(ENDS_WITHIN, view.read_to_end(&mut rest))
@@ -97,14 +102,15 @@ async fn an_open_live_view_does_not_hold_the_stop() {
     assert!(rest.contains(SERVER_STOPPING), "{rest}");
 }
 
-/// **A connection that never ends is dropped at the bound** (#476): a
+/// **A connection that never ends is abandoned at the bound** (#476): a
 /// response whose body never ends holds a graceful stop for ever, so the
-/// stop ends at its bound, and not before.
+/// stop stops waiting for it at its bound, and not before, and counts it
+/// as abandoned. Its task is not ended here: it ends with the runtime.
 ///
 /// Perturbation (measured 2026-12-18): wait for the graceful stop with no
 /// bound, and the stop never ends.
 #[tokio::test]
-async fn a_connection_that_never_ends_is_dropped_at_the_bound() {
+async fn a_connection_that_never_ends_is_abandoned_at_the_bound() {
     let app = axum::Router::new().route(
         "/held",
         axum::routing::get(|| async {
@@ -134,6 +140,50 @@ async fn a_connection_that_never_ends_is_dropped_at_the_bound() {
     let stopped = tokio::time::timeout(ENDS_WITHIN, served)
         .await
         .expect("the stop ended at its bound");
-    stopped.unwrap().unwrap();
+    assert_eq!(
+        stopped.unwrap().unwrap(),
+        1,
+        "the held connection, abandoned"
+    );
     assert!(at.elapsed() >= bound, "the stop ended before its bound");
+}
+
+/// **A blocking task does not hold the runtime's end past its bound**
+/// (#476): a task on the blocking pool that checks no stop, as a hash of a
+/// large file does, is left running when the runtime ends at its bound.
+///
+/// Perturbation (measured 2026-12-18): drop the runtime plainly, and its
+/// end waits for the task.
+#[test]
+fn a_blocking_task_does_not_hold_the_runtimes_end() {
+    let at = std::time::Instant::now();
+    run_bounded(
+        async {
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(30)));
+        },
+        Duration::from_millis(500),
+    )
+    .unwrap();
+    assert!(
+        at.elapsed() < Duration::from_secs(10),
+        "the runtime's end waited {:?} for a blocking task",
+        at.elapsed()
+    );
+}
+
+/// **The unit's stop timeout covers the stop** (#476): the server unit's
+/// `TimeoutStopSec=` is `UNIT_STOP_SECS`, above the stop's bound and the
+/// blocking tasks' bound together, so the server exits on its own.
+#[test]
+fn the_units_stop_timeout_covers_the_stop() {
+    let unit = include_str!("../install/units/weaver-web.service.in");
+    let line = format!("TimeoutStopSec={UNIT_STOP_SECS}");
+    assert_eq!(
+        unit.lines()
+            .filter(|l| l.starts_with("TimeoutStopSec="))
+            .collect::<Vec<_>>(),
+        [line.as_str()],
+        "{unit}"
+    );
+    assert!(STOP_BOUND + BLOCKING_BOUND < Duration::from_secs(UNIT_STOP_SECS));
 }

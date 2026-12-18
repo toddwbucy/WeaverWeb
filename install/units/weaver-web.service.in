@@ -12,6 +12,8 @@ UMask=0077
 ExecStart=@BINARIES@/weaver-web --config @CONFIG_ROOT@/config.toml serve
 Restart=on-failure
 RestartSec=5
+# The stop's bound, the blocking tasks' bound and a margin (listen::UNIT_STOP_SECS).
+TimeoutStopSec=90
 
 [Install]
 WantedBy=multi-user.target

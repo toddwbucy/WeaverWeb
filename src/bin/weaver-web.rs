@@ -191,8 +191,14 @@ enum AuthorityVerb {
     },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// **The runtime is ended within its bound** (#476): `#[tokio::main]`'s
+/// runtime, dropped plainly, waits for every blocking task, a hash of a
+/// large file among them, however long it runs.
+fn main() -> anyhow::Result<()> {
+    weaver_web::listen::run_bounded(run(), weaver_web::listen::BLOCKING_BOUND)?
+}
+
+async fn run() -> anyhow::Result<()> {
     let args = Args::parse();
     let cfg = Arc::new(ServerConfig::load(&args.config)?);
     match args.command.unwrap_or(Command::Serve) {
@@ -662,7 +668,9 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             tokio::select! {
                 served = weaver_web::listen::serve_until_stopped(
                     listener, app, shutdown_signal(), windows, bound,
-                ) => served?,
+                ) => {
+                    served?;
+                }
                 why = halting.halted() => anyhow::bail!("the listener halted: {why}"),
             }
         }
@@ -671,7 +679,9 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             tokio::select! {
                 served = weaver_web::listen::serve_until_stopped(
                     listener, app, shutdown_signal(), windows, bound,
-                ) => served?,
+                ) => {
+                    served?;
+                }
                 why = halting.halted() => anyhow::bail!("the listener halted: {why}"),
             }
         }

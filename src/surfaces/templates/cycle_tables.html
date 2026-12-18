@@ -1,0 +1,24 @@
+{% extends "instrument.html" %}
+{% block title %}The tables installed - weaver-web{% endblock %}
+{% block body %}
+{#- **The tables' install, answered** (Spec 6.5, act d): admin's answer,
+    a refusal at the run's leave said not known, and after an install the
+    channels to set again. No inline script. -#}
+<h1>The tables installed</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<section class="pane">
+  <header><h2>admin's answer</h2><span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  {%- if landed %}
+  <p class="found">{{ said }}</p>
+  <p>{{ emptied }} <a href="/agents/{{ agent_id }}/cycle?open=channels">The channels</a></p>
+  {%- else %}
+  <p>{{ said }}</p>
+  {%- endif %}
+  </div>
+  <footer>{{ note }}</footer>
+</section>
+<p class="back"><a href="/agents/{{ agent_id }}/cycle?open=clear">The tables laid</a> <a href="/agents/{{ agent_id }}/cycle?open=tables">Back to the data cycle</a></p>
+</div>
+{% endblock %}

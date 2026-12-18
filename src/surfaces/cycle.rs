@@ -107,7 +107,9 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let page_seams = seams.clone();
     let loops_seams = seams.clone();
     let channels_seams = seams.clone();
+    let tables_seams = seams.clone();
     Router::new()
+        .merge(super::cycle_tables::routes(tables_seams))
         .merge(super::cycle_loops::routes(loops_seams))
         .merge(super::cycle_channels::routes(channels_seams))
         .route(
@@ -395,6 +397,7 @@ struct CyclePage {
     /// The loops' forms, where `loops` is opened (act d).
     loop_forms: Option<super::cycle_loops::LoopForms>,
     channels: Option<super::cycle_channels::ChannelsColumn>,
+    tables: Option<super::cycle_tables::TablesForm>,
     not_in_version: [&'static str; 2],
     chat: super::ring::Chat,
     chat_said: &'static str,
@@ -791,7 +794,37 @@ async fn page(
     } else {
         None
     };
-    let opened = if open == "channels" {
+    let tables = if open == "tables" {
+        match super::cycle_tables::form(&store, seams, &id, &granted, row.load_state.as_deref())
+            .await
+        {
+            Ok(form) => form,
+            Err(e) => return fault(e),
+        }
+    } else {
+        None
+    };
+    let opened = if open == "tables" {
+        Opened {
+            crumb: "The tables",
+            title: "Install the tables".to_owned(),
+            facts: Vec::new(),
+            list: if granted.contains("install-tables") {
+                Vec::new()
+            } else {
+                vec![super::cycle_tables::NO_TABLES_GRANT.to_owned()]
+            },
+            pre: None,
+        }
+    } else if open == "clear" {
+        Opened {
+            crumb: "The tables laid",
+            title: "The latest install of the tables".to_owned(),
+            facts: Vec::new(),
+            list: super::cycle_tables::cleared_lines(reader.tables_run(id.as_str()).as_ref()),
+            pre: None,
+        }
+    } else if open == "channels" {
         Opened {
             crumb: "The channels",
             title: "The agent's channels".to_owned(),
@@ -855,6 +888,7 @@ async fn page(
         opened,
         loop_forms,
         channels,
+        tables,
         not_in_version: NOT_IN_THIS_VERSION,
         chat: super::ring::Chat {
             said: chat_why,

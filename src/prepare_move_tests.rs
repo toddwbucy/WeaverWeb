@@ -35,7 +35,7 @@ use crate::surfaces::prepare_move::{
 use crate::verbs_tests::{Operated, operated_saying};
 
 /// A schema whose one query proves.
-const MOVED: &str = r#"about = "One node table, and the routes every laid schema declares."
+pub(crate) const MOVED: &str = r#"about = "One node table, and the routes every laid schema declares."
 
 [[table]]
 name = "node"
@@ -218,7 +218,13 @@ fn answered(id: u64, line: &str, answer: serde_json::Value) -> FromClient {
 
 /// `person` makes a template named `name` of `text`, staging nothing; its
 /// version 1's identity.
-async fn template(s: &Store, person: &str, agent: &AgentId, name: &str, text: &str) -> String {
+pub(crate) async fn template(
+    s: &Store,
+    person: &str,
+    agent: &AgentId,
+    name: &str,
+    text: &str,
+) -> String {
     let schema_id = s.mint_key("sc").await.unwrap();
     let version_id = s.mint_key("sv").await.unwrap();
     let first = s
@@ -342,7 +348,7 @@ fn install_form(read: &str, digest: &str) -> String {
 /// A row of `table` written as `value` straight into the store, judged by
 /// `version_id`, as an older rule or a hand outside this server could have
 /// left it: the store's own checks are its digest and length alone.
-async fn row(o: &Operated, version_id: &str, table: &str, key: &str, value: &str) {
+pub(crate) async fn row(o: &Operated, version_id: &str, table: &str, key: &str, value: &str) {
     let s = o.rig.store();
     let row_id = s.mint_key("sr").await.unwrap();
     let first = s.mint_key("au").await.unwrap();
@@ -368,7 +374,7 @@ async fn row(o: &Operated, version_id: &str, table: &str, key: &str, value: &str
 /// **The one route an install needs** (Spec 7.9): an empty `routes`
 /// refuses Install state, and a route not approved does too. The row is
 /// written as Approve writes it, its source `approve` and bea its approver.
-async fn approved_route(o: &Operated, version_id: &str) {
+pub(crate) async fn approved_route(o: &Operated, version_id: &str) {
     let s = o.rig.store();
     let row_id = s.mint_key("sr").await.unwrap();
     let first = s.mint_key("au").await.unwrap();
@@ -390,7 +396,7 @@ async fn approved_route(o: &Operated, version_id: &str) {
 }
 
 /// The approved route's spelling, as Install state sends it.
-fn route_row(o: &Operated) -> String {
+pub(crate) fn route_row(o: &Operated) -> String {
     format!(
         r#"{{"position":0,"caller_kind":"uid","caller":1001,"loop":"main","approved_by":"{}","approved_at":"2026-12-17T01:02:03Z"}}"#,
         o.bea
@@ -404,7 +410,7 @@ fn routes_sent(o: &Operated) -> String {
 
 /// The version `version_id` recorded as laid on karl, as a lay's record
 /// and its `schema_laid` answer leave it.
-async fn laid(o: &Operated, version_id: &str) {
+pub(crate) async fn laid(o: &Operated, version_id: &str) {
     let s = o.rig.store();
     let karl: AgentId = o.karl.parse().unwrap();
     let first = s.mint_key("au").await.unwrap();

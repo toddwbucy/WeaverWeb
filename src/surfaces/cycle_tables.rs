@@ -1,0 +1,354 @@
+//! conforms: web-the-tables-are-installed-restoring-then-clearing
+//!
+//! **The tables installed alone, from the State lane** (Spec 6.5, act d;
+//! the operator contract's section 8.18; the operator's approval of s115
+//! on 2026-12-18 with its answer Q3). The State lane links "Install the
+//! tables", which opens the left column (`open=tables`) on the form, drawn
+//! where `install-tables` is granted: offered where Install state is
+//! switched on on this server, the agent is down (its load state `unloaded`
+//! or not read) and the install the store holds can be made, and disabled
+//! with its reason otherwise. Drawing it asks nothing. The install is the
+//! nine tables the version laid declares, with the rows Install state
+//! sends (`prepare_move::gathered`, judged by `TablesInstall::new`), and
+//! the form carries the version laid and the install's digest, as Install
+//! state's does.
+//!
+//! `POST /agents/{agent}/cycle/tables/install`: switched off, 403 with no
+//! record; the form (400); the session, the admission and the grant (none:
+//! as an unknown agent, with one refusal record); the install the store
+//! holds now (422, its sentence) and the one the page showed (409); then the
+//! person's `install_tables` through the held ask, in a task the request
+//! cannot cut, the save point kept beside its record at exit 0. A refusal
+//! at the run's leave, `save_point_not_taken` or `malformed`, is said not
+//! known, never as rows refused (the contract's section 8.18).
+//!
+//! `open=clear` draws the window's latest tables-form run: its `state.clear`
+//! with the tables named, then each row the install laid.
+
+use std::collections::BTreeSet;
+
+use askama::Template;
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::post;
+
+use crate::cycle::TablesRun;
+use crate::link::frames::VerbOutcome;
+use crate::link::listener::Act;
+use crate::link::state_install::TablesInstall;
+use crate::store::identity::is_agent_id;
+use crate::store::{AgentId, Store};
+use crate::surfaces::loop_install::{Admitted, admitted};
+use crate::surfaces::prepare_move::{INSTALL_STALE, gathered, parse_move, unfit_why, why};
+use crate::surfaces::reading::{Seams, fault};
+
+/// The install's refusal records' action.
+pub const INSTALL_ACTION: &str = "tables install";
+
+/// **What the install does**, said beside the form and on the answer.
+pub const WHAT_IT_DOES: &str = "Install the tables restores the save point the next load would seat, clears the nine tables, and lays these rows; every other row, entry and event and the prompt are kept; each channel's conversation is emptied.";
+/// The agent is not down.
+pub const NOT_DOWN: &str =
+    "The agent is loaded: unload it first, since an install refuses a running agent.";
+/// No grant of the line.
+pub const NO_TABLES_GRANT: &str = "Your grants lack install-tables.";
+/// A form not of its shape.
+pub const NOT_THE_FORM: &str =
+    "the form is not the tables' install's: the version laid and the digest the page showed";
+/// A refusal at the run's leave (the contract's section 8.18).
+pub const NOT_KNOWN: &str = "Not known: admin published nothing at the verb, but the install may still lay these tables at the next load; read that load's trace.";
+/// An install sent and not answered.
+pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the tables with no answer of it read here, so read the next load's trace";
+/// After an install, the channels to set again.
+pub const EMPTIED: &str =
+    "Each channel's conversation was emptied; set them again from the channels' column.";
+
+/// **The State lane's form, by the person's grants.**
+pub(crate) struct TablesForm {
+    pub(crate) note: &'static str,
+    /// The version laid, the digest and what it sends; or why not.
+    pub(crate) offered: Result<(String, String, String), String>,
+}
+
+/// **The form**, none where `install-tables` is not granted.
+pub(crate) async fn form(
+    store: &Store,
+    seams: &Seams,
+    id: &AgentId,
+    granted: &BTreeSet<String>,
+    load_state: Option<&str>,
+) -> anyhow::Result<Option<TablesForm>> {
+    if !granted.contains("install-tables") {
+        return Ok(None);
+    }
+    let offered = if !seams.cfg.install_state {
+        Err(why::SWITCHED_OFF.to_owned())
+    } else if !matches!(load_state, None | Some("unloaded")) {
+        Err(NOT_DOWN.to_owned())
+    } else {
+        match prepared(store, id).await? {
+            Ok(install) => {
+                let rows: i64 = install
+                    .entries()
+                    .iter()
+                    .map(|e| i64::from(e.table_rows))
+                    .sum();
+                Ok((
+                    install.laid_version_id().to_owned(),
+                    install.sha256().to_owned(),
+                    format!(
+                        "{} and {}, {} bytes",
+                        counted(install.entries().len() as i64, "table"),
+                        counted(rows, "row"),
+                        install.size()
+                    ),
+                ))
+            }
+            Err((why, detail)) => Err(detail.unwrap_or_else(|| why.to_owned())),
+        }
+    };
+    Ok(Some(TablesForm {
+        note: WHAT_IT_DOES,
+        offered,
+    }))
+}
+
+/// `n` of `what`, in the plural but for one.
+fn counted(n: i64, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
+}
+
+/// **The tables' install the store holds now, or why none can be sent**:
+/// the rows Install state gathers, judged for the nine tables alone.
+async fn prepared(
+    store: &Store,
+    id: &AgentId,
+) -> anyhow::Result<Result<TablesInstall, (&'static str, Option<String>)>> {
+    Ok(match gathered(store, id).await? {
+        Ok(g) => TablesInstall::new(&g.laid_version_id, &g.file, &g.rows).map_err(unfit_why),
+        Err(why) => Err(why),
+    })
+}
+
+/// **The column on the latest tables-form run** (`open=clear`).
+pub(crate) fn cleared_lines(run: Option<&TablesRun>) -> Vec<String> {
+    let Some(run) = run else {
+        return vec![
+            "The window holds no install of the tables: no clear of the nine tables.".to_owned(),
+        ];
+    };
+    let mut lines = vec![format!(
+        "The install's run {} cleared the tables {}, then laid:",
+        run.run,
+        if run.tables.is_empty() {
+            "absent".to_owned()
+        } else {
+            run.tables.join(", ")
+        }
+    )];
+    if run.laid.is_empty() {
+        lines.push("no row yet.".to_owned());
+    }
+    lines.extend(
+        run.laid
+            .iter()
+            .map(|(key, value)| format!("{key}: {value}")),
+    );
+    lines
+}
+
+/// The tables' route, taking the reading surface's seams.
+pub fn routes(seams: Seams) -> Router<Store> {
+    Router::new().route(
+        "/agents/{agent}/cycle/tables/install",
+        post(
+            move |State(store): State<Store>,
+                  headers: HeaderMap,
+                  Path(agent): Path<String>,
+                  body: axum::body::Bytes| {
+                let seams = seams.clone();
+                async move { install(store, &seams, headers, agent, body).await }
+            },
+        ),
+    )
+}
+
+#[derive(Template)]
+#[template(path = "cycle_tables.html")]
+struct TablesPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    agent_id: String,
+    landed: bool,
+    said: String,
+    note: &'static str,
+    emptied: &'static str,
+}
+
+/// **admin's refusal, said** (the contract's section 8.18): one at the
+/// run's leave not known, a check's by its table, row and column, any
+/// other in its words.
+pub(crate) fn refusal_said(
+    outcome: &VerbOutcome,
+    keys: &std::collections::BTreeMap<String, Vec<String>>,
+) -> String {
+    let kind = outcome
+        .answer
+        .as_ref()
+        .and_then(|a| a.get("kind"))
+        .and_then(|k| k.as_str());
+    match kind {
+        Some("save_point_not_taken") | Some("malformed") => format!(
+            "{NOT_KNOWN} (admin's answer, in its words: {})",
+            super::loop_install::in_its_words(outcome)
+        ),
+        _ => super::tables_refused::install_refusal_said(outcome, keys),
+    }
+}
+
+/// **The tables' install** (`POST`, Spec 6.5, act d).
+async fn install(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    if !seams.cfg.install_state {
+        return (StatusCode::FORBIDDEN, why::SWITCHED_OFF).into_response();
+    }
+    if !is_agent_id(&agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let (read, digest) = match parse_move(&body, "laid", NOT_THE_FORM) {
+        Ok(read) => read,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let Admitted {
+        id,
+        asker,
+        name,
+        admission,
+    } = match admitted(&store, seams, &headers, &agent, INSTALL_ACTION).await {
+        Ok(a) => a,
+        Err(answer) => return answer,
+    };
+    let install = match prepared(&store, &id).await {
+        Ok(Ok(install)) => install,
+        Ok(Err((why, _))) if why == why::HELD => {
+            return (StatusCode::CONFLICT, why).into_response();
+        }
+        Ok(Err((why, detail))) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                detail.unwrap_or_else(|| why.to_owned()),
+            )
+                .into_response();
+        }
+        Err(e) => return fault(e),
+    };
+    if install.laid_version_id() != read || install.sha256() != digest {
+        return (StatusCode::CONFLICT, INSTALL_STALE).into_response();
+    }
+    let (tables, rows) = (
+        install.entries().len(),
+        install
+            .entries()
+            .iter()
+            .map(|e| i64::from(e.table_rows))
+            .sum::<i64>(),
+    );
+    let keys = install.row_keys().clone();
+    let person = asker.person_id.clone();
+    let (listener, task_store, task_id) = (seams.asker.clone(), store.clone(), id.clone());
+    // **The ask and its answer's record in a task the request cannot cut**,
+    // as Install state's; a save point that cannot be kept is said.
+    let unkept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let task_unkept = unkept.clone();
+    let task = tokio::spawn(async move {
+        let (_admission, asked) = listener
+            .ask_under(admission, &asker, &task_id, Act::InstallTables(install))
+            .await;
+        let enqueued = asked?;
+        let first = enqueued.first.clone();
+        let answer = enqueued.answer().await;
+        if let Ok(outcome) = &answer
+            && outcome.exit_code == Some(0)
+            && let Some(save_point) = outcome
+                .answer
+                .as_ref()
+                .and_then(|a| a.get("save_point"))
+                .and_then(|s| s.as_str())
+            && let Err(e) = task_store.tables_install_answered(&first, save_point).await
+        {
+            task_unkept.store(true, std::sync::atomic::Ordering::SeqCst);
+            tracing::error!(
+                "{task_id}: the tables' install's save point could not be kept beside its record {first}: {e:#}"
+            );
+        }
+        answer
+    });
+    let asked = tokio::time::timeout(seams.asker.silence(), task).await;
+    let (status, landed, said) = match super::prompt_box::written(
+        asked,
+        |outcome| {
+            let said = format!(
+                "Installed the tables: {} and {}, save point {}. Every other row, entry and event and the prompt are kept.",
+                counted(tables as i64, "table"),
+                counted(rows, "row"),
+                outcome
+                    .answer
+                    .as_ref()
+                    .and_then(|a| a.get("save_point"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("not named")
+            );
+            if unkept.load(std::sync::atomic::Ordering::SeqCst) {
+                format!("{said} {}", super::prepare_move::INSTALL_UNKEPT)
+            } else {
+                said
+            }
+        },
+        |outcome| refusal_said(outcome, &keys),
+        NOT_CONFIRMED,
+    ) {
+        Ok(said) => said,
+        Err(answer) => return *answer,
+    };
+    let read = async {
+        let admin = store.is_admin(&person).await?;
+        let chrome = super::Chrome::for_agent(&store, &person, &agent).await?;
+        Ok::<_, anyhow::Error>((admin, chrome))
+    };
+    let (admin, chrome) = match read.await {
+        Ok(read) => read,
+        Err(e) => return fault(e),
+    };
+    let page = TablesPage {
+        here: "agents",
+        who: name,
+        admin,
+        chrome,
+        agent_id: agent,
+        landed,
+        said,
+        note: WHAT_IT_DOES,
+        emptied: EMPTIED,
+    };
+    match page.render() {
+        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Err(e) => fault(e),
+    }
+}

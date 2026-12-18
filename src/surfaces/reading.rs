@@ -2,6 +2,7 @@
 //! conforms: web-the-agent-page-leads-on-to-record-and-links-no-retired-screen
 //! conforms: web-the-agents-list-is-the-agents-tabs-one-page
 //! conforms: web-a-runs-time-is-shown-at-version-7
+//! conforms: web-the-servers-stop-ends-within-its-bound
 //!
 //! **Reading an agent** (design sections 6 and 9; Spec 2.12 and 2.13; act
 //! 11, PR 6a): the agents a person holds a grant on, one agent's register
@@ -2238,8 +2239,16 @@ impl View {
 
     /// **The re-check**: `true` where the session and the grant stand;
     /// otherwise the view cut, with its reason, and `false`.
+    /// **The stop is raced against it** (#476): a store that stalls at
+    /// the re-check neither holds the view toward the stop's bound nor
+    /// ends it without the stop's reason.
     async fn still_open(&mut self) -> bool {
-        let Some(why) = ended(&self.store, &self.policy, &self.headers, &self.id).await else {
+        let why = tokio::select! {
+            biased;
+            _ = stopped(&mut self.stopping) => Some(SERVER_STOPPING),
+            why = ended(&self.store, &self.policy, &self.headers, &self.id) => why,
+        };
+        let Some(why) = why else {
             return true;
         };
         // The cut, which the body reads before every item: the events
@@ -2267,6 +2276,129 @@ async fn ended(
         Ok(roles) if !roles.is_empty() => None,
         Ok(_) => Some("the grant on this agent ended"),
         Err(_) => Some("the grant could not be read"),
+    }
+}
+
+/// **A view's waits at the stop** (#476), the view built directly.
+#[cfg(test)]
+mod stop_view_tests {
+    use super::*;
+
+    /// A view whose re-check is `recheck` away, over a store that never
+    /// answers: a listener on loopback that takes the connection and says
+    /// nothing, so a re-check that reads the store waits.
+    async fn view(
+        windows: &crate::traceview::TraceViews,
+        recheck: Duration,
+    ) -> (
+        View,
+        tokio::sync::mpsc::Receiver<SseEvent>,
+        tokio::sync::watch::Receiver<Option<&'static str>>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::channel::<SseEvent>(64);
+        let (cut, gate) = tokio::sync::watch::channel(None);
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = silent.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = silent.accept().await {
+                held.push(socket);
+            }
+        });
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_secs(3600))
+            .connect_lazy(&format!("postgres://silent@127.0.0.1:{port}/none"))
+            .unwrap();
+        let view = View {
+            tx,
+            recheck: tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck),
+            stopping: windows.stopping(),
+            cut,
+            store: Store { pool },
+            policy: crate::surfaces::gate_tests::policy(),
+            // A session's cookie, so the re-check reads the store.
+            headers: HeaderMap::from_iter([(
+                axum::http::header::COOKIE,
+                axum::http::HeaderValue::from_static("__Host-weaver_session=bearer"),
+            )]),
+            id: "ag-0123456789abcdef".parse().unwrap(),
+        };
+        (view, rx, gate)
+    }
+
+    /// The body's items, with the closing line's reason.
+    async fn body(
+        rx: tokio::sync::mpsc::Receiver<SseEvent>,
+        gate: tokio::sync::watch::Receiver<Option<&'static str>>,
+    ) -> Vec<String> {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            gated(rx, gate)
+                .map(|e| format!("{e:?}"))
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .expect("the body ends")
+    }
+
+    /// **A send stuck on a reader that does not read closes at the stop**:
+    /// the channel full, a delivery pending, the stop's signal ends it
+    /// unsent and the body says the stop's reason, the queued events
+    /// dropped unread.
+    ///
+    /// Perturbation (measured 2026-12-18): drop the stop from
+    /// `View::deliver`'s race, and the delivery is still pending.
+    #[tokio::test]
+    async fn a_send_stuck_on_a_full_channel_closes_at_the_stop() {
+        let windows = crate::traceview::TraceViews::new();
+        let (mut view, rx, gate) = view(&windows, Duration::from_secs(3600)).await;
+        for n in 0..64 {
+            assert!(view.deliver(SseEvent::default().data(n.to_string())).await);
+        }
+        let pending =
+            tokio::spawn(async move { view.deliver(SseEvent::default().data("65")).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!pending.is_finished(), "the channel is full");
+        windows.stop();
+        let delivered = tokio::time::timeout(Duration::from_secs(5), pending)
+            .await
+            .expect("the delivery ends at the stop")
+            .unwrap();
+        assert!(!delivered, "the stop sends nothing");
+        let items = body(rx, gate).await;
+        assert_eq!(items.len(), 1, "the closing line alone: {items:?}");
+        assert!(
+            items[0].contains("closed") && items[0].contains(SERVER_STOPPING),
+            "{items:?}"
+        );
+    }
+
+    /// **A re-check stalled on the store closes at the stop**: the store
+    /// never answering, the stop's signal ends the re-check with the stop's
+    /// reason.
+    ///
+    /// Perturbation (measured 2026-12-18): drop the stop from
+    /// `View::still_open`'s race, and the re-check is still waiting.
+    #[tokio::test]
+    async fn a_recheck_stalled_on_the_store_closes_at_the_stop() {
+        let windows = crate::traceview::TraceViews::new();
+        let (mut view, rx, gate) = view(&windows, Duration::from_secs(3600)).await;
+        let pending = tokio::spawn(async move {
+            let open = view.still_open().await;
+            drop(view);
+            open
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!pending.is_finished(), "the store does not answer");
+        windows.stop();
+        let open = tokio::time::timeout(Duration::from_secs(5), pending)
+            .await
+            .expect("the re-check ends at the stop")
+            .unwrap();
+        assert!(!open);
+        let items = body(rx, gate).await;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert!(items[0].contains(SERVER_STOPPING), "{items:?}");
     }
 }
 

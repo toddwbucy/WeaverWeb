@@ -137,6 +137,12 @@ impl Reader {
             .find(|e| e.kind.as_deref() == Some("load"))
     }
 
+    /// **The channels' conversations as the window records them** (Spec
+    /// 6.5, act d): [`channels`] over the window's events.
+    pub fn channels(&self, agent: &str) -> Recorded {
+        channels(&self.windows.snapshot(agent).unwrap_or_default())
+    }
+
     /// **The oldest sequence the window still holds**, or none where it
     /// holds nothing: a stream that fell behind tells by it what the ring no
     /// longer keeps.
@@ -611,4 +617,96 @@ pub fn loop_status(load: Option<&TraceEvent>, name: &str, sha256: &str) -> &'sta
         Some(_) => LOOP_LAID_SINCE,
         None => LOOP_NOT_LOADED,
     }
+}
+
+/// **The channels' conversations, as a serving run records them** (Spec
+/// 6.5, act d; the operator contract's section 8.19, the trace Spec's
+/// section 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recorded {
+    /// The serving run read from its `load` on: each channel's current
+    /// conversation, `None` where it was cleared, absent where the run's
+    /// opening named none and no later record did.
+    Run {
+        run: String,
+        channels: std::collections::BTreeMap<u64, Option<String>>,
+    },
+    /// The window holds a run's turns but not the `load` it opened with, so
+    /// its opening is gone and no channel can be told.
+    Gone,
+    /// The window holds no serving run.
+    NoRun,
+}
+
+/// A record only a `Seeding` run authors: a turnless `state.write`,
+/// `state.clear` or `message.system` (the trace Spec's section 3).
+fn seeding_mark(e: &TraceEvent) -> bool {
+    e.turn.is_none()
+        && matches!(
+            e.kind.as_deref(),
+            Some("state.write") | Some("state.clear") | Some("message.system")
+        )
+}
+
+/// **The channels' conversations, from the window's latest serving run**:
+/// the latest `load` whose run holds no record only a `Seeding` run
+/// authors, so an install's run, which serves no turn, is passed over;
+/// then, in order, each `conversation.set` of that run (the run's opening
+/// and each change the worker took) and each `turn.started` naming its
+/// route and its `conversation` (absent and `null` are two values: an
+/// absent member says nothing). A run of the window with turns and no
+/// `load` there is [`Recorded::Gone`].
+pub fn channels(events: &[TraceEvent]) -> Recorded {
+    let seeding: std::collections::BTreeSet<&str> = events
+        .iter()
+        .filter(|e| seeding_mark(e))
+        .filter_map(|e| e.run.as_deref())
+        .collect();
+    let serving = events.iter().rev().find(|e| {
+        e.kind.as_deref() == Some("load") && e.run.as_deref().is_some_and(|r| !seeding.contains(r))
+    });
+    let Some(run) = serving.and_then(|e| e.run.clone()) else {
+        return if events
+            .iter()
+            .any(|e| e.kind.as_deref() == Some("turn.started"))
+        {
+            Recorded::Gone
+        } else {
+            Recorded::NoRun
+        };
+    };
+    let mut channels = std::collections::BTreeMap::new();
+    for e in events
+        .iter()
+        .filter(|e| e.run.as_deref() == Some(run.as_str()))
+    {
+        let payload = e.raw.get("payload");
+        match e.kind.as_deref() {
+            Some("conversation.set") => {
+                if let Some(channel) = payload
+                    .and_then(|p| p.get("channel"))
+                    .and_then(serde_json::Value::as_u64)
+                {
+                    let conversation = payload
+                        .and_then(|p| p.get("conversation"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned);
+                    channels.insert(channel, conversation);
+                }
+            }
+            Some("turn.started") => {
+                let route = payload
+                    .and_then(|p| p.get("source"))
+                    .and_then(|s| s.get("route"))
+                    .and_then(serde_json::Value::as_u64);
+                if let (Some(route), Some(conversation)) =
+                    (route, payload.and_then(|p| p.get("conversation")))
+                {
+                    channels.insert(route, conversation.as_str().map(str::to_owned));
+                }
+            }
+            _ => {}
+        }
+    }
+    Recorded::Run { run, channels }
 }

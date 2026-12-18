@@ -175,6 +175,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/alerts.rs", "choose", Join),       // the decision, 202 pending
     ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
     ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
+    ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/prepare/seed.rs", "seed", Join), // the state's seed, 202 pending
     ("src/surfaces/prepare_move.rs", "lay", Join), // the schema's lay, 202 pending

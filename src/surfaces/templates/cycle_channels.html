@@ -1,0 +1,27 @@
+{% extends "instrument.html" %}
+{% block title %}{{ what }} - weaver-web{% endblock %}
+{% block body %}
+{#- **An answer of the channels' sets** (Spec 6.5, act d): each set as
+    admin answered it, one line per channel, or the refusal before any was
+    asked. No inline script. -#}
+<h1>{{ what }}</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<section class="pane">
+  <header><h2>admin's answer</h2><span class="source">admin-con, admin's answer</span></header>
+  <div class="body">
+  {%- if pending %}
+  <p>Asked. admin has not answered within the silence bound; the channels' column shows what the agent kept once it answers.</p>
+  {%- endif %}
+  {%- if let Some(lede) = lede %}
+  <p>{{ lede }}</p>
+  {%- endif %}
+  {%- for (channel, line) in said %}
+  <p class="found">Channel {{ channel }}: {{ line }}</p>
+  {%- endfor %}
+  </div>
+  <footer>{{ note }}</footer>
+</section>
+<p class="back"><a href="/agents/{{ agent_id }}/cycle?open=channels">Back to the data cycle</a></p>
+</div>
+{% endblock %}

@@ -21,6 +21,10 @@ pub struct KeptConversation {
     pub conversation: Option<String>,
 }
 
+/// **The lines whose act empties every channel's setting** (the operator
+/// contract's section 8.19).
+pub const EMPTYING: [&str; 3] = ["install-state", "install-tables", "restore"];
+
 impl Store {
     /// **A channel's conversation set**, beside its first: refused by the
     /// store's checks where an identity, the channel or the conversation is
@@ -76,6 +80,54 @@ impl Store {
                 })
             })
             .collect()
+    }
+
+    /// **Each channel's last kept conversation with when it was kept**:
+    /// [`Store::kept_conversations`], each with its `ok` outcome's time.
+    pub async fn kept_conversations_at(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<Vec<(KeptConversation, chrono::DateTime<chrono::Utc>)>> {
+        let rows: Vec<(i64, Option<String>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            "SELECT DISTINCT ON (c.channel) c.channel, c.conversation, o.at \
+             FROM conversation_set c \
+             JOIN audit o ON o.answers = c.first_record AND o.outcome = 'ok' \
+             WHERE c.agent_id = $1 \
+             ORDER BY c.channel, o.at DESC, o.audit_id DESC",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|(channel, conversation, at)| {
+                Ok((
+                    KeptConversation {
+                        channel: u64::try_from(channel)?,
+                        conversation,
+                    },
+                    at,
+                ))
+            })
+            .collect()
+    }
+
+    /// **The latest act that emptied the channels' settings** (the operator
+    /// contract's section 8.19: `install-state`, `install-tables` and
+    /// `restore` each empty them), by its line and its `ok` outcome's time:
+    /// a person's ask of the line whose outcome record answers it `ok`.
+    pub async fn latest_emptying(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<Option<(String, chrono::DateTime<chrono::Utc>)>> {
+        Ok(sqlx::query_as(
+            "SELECT f.action, o.at FROM audit o JOIN audit f ON o.answers = f.audit_id \
+             WHERE f.target_id = $1 AND f.action = ANY($2) AND o.outcome = 'ok' \
+             ORDER BY o.at DESC, o.audit_id DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(&EMPTYING[..])
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// **A loop's removal**, beside its first: refused by the store's

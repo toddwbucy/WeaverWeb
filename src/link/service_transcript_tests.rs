@@ -2,33 +2,36 @@
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
-//! own transcript of its service, versions 1 to 8, carried byte for byte from
-//! its commit `d9cb3b35`, the merge of `toddwbucy/WeaverAgent#783`, and pinned
-//! here by SHA-256. admin-con speaks version 9, and the transcript stays at
-//! 1 to 8 until WeaverAgent's code act adds version 9's lines (the
-//! contract's section 8.17 at `f459becb`): admin-con opens at 9, is refused
-//! `version_unknown`, and steps down to 8, whose two asks `lay_schema` and
-//! `install_state` the transcript holds. Each line is one JSON object: the `case`, who
-//! sent the line (`connector` or `service`), and the `line` itself.
+//! own transcript of its service, versions 1 to 10, carried byte for byte
+//! from its main at `1d869a61`, where `toddwbucy/WeaverAgent#821` and
+//! `#834` left it, and pinned here by SHA-256. admin-con speaks version 10,
+//! as the transcript does: its one opening refused `version_unknown` asks
+//! 11 and names 1 to 10. Each line is one JSON object: the `case`, who sent
+//! the line (`connector` or `service`), and the `line` itself.
 //!
 //! It is read three ways: every line a connector sends that this
 //! repository's types can say is said byte for byte; every line the service
 //! sends parses to this repository's type for it, version 5's answers to the
 //! model's check read as the check's outcomes, version 6's to the seed as
-//! the seed's, version 7's final lines with the run's time and version 8's
-//! as the schema's lay and the state's install; and admin-con's own
+//! the seed's, version 7's final lines with the run's time, version 8's
+//! as the schema's lay and the state's install, version 9's as a held
+//! turn's answer, the tables' install and a channel's conversation, and
+//! version 10's as the loops by name, listed and removed; and admin-con's own
 //! invoker, asking a verb at version 7, asking the model's check, the
 //! state's seed, version 4's three reads and a restore, and at version 8 the
-//! schema's lay, the state's install and the seed on its alias, of a server
-//! that answers from the transcript alone, sends exactly the transcript's
-//! lines and the frames of the digests its lines name.
+//! schema's lay, the state's install and the seed on its alias, at version
+//! 9 a held turn's answer, the tables' install and a channel's
+//! conversation, and at version 10 a loop installed, read, listed and
+//! removed by name, of a server that answers from the transcript alone,
+//! sends exactly the transcript's lines and the frames of the digests its
+//! lines name.
 
 use super::admin_con::Invoker;
 use super::admin_service::{
     self, Ask, ControlLine, OpeningAnswer, OpeningLine, PromptAnswer, to_line,
 };
 use super::frames::{Principal, VerbFault};
-use super::service_invoker::{PromptRead, ServiceInvoker};
+use super::service_invoker::{LoopRead, LoopsRead, PromptRead, ServiceInvoker};
 use super::tests::SOON;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
@@ -40,14 +43,14 @@ const TRANSCRIPT: &[u8] = include_bytes!("../../tests/fixtures/service-transcrip
 /// **The transcript's SHA-256**, compared with WeaverAgent's at every push
 /// word. A change on WeaverAgent's side moves it in a commit of its own.
 pub(crate) const TRANSCRIPT_SHA256: &str =
-    "2bac54fa4bd5a45d972b5b6aa528807d79881eb8f0633a577d8916e36b3cba11";
+    "90fa3fa18fd52afb013162db4e835e365631fc195c0bf5f1ffbb2796e27f1990";
 
 /// The connector's lines no type of this repository can say, in the
 /// transcript's order: the contract's deliberate refusals (a purpose it does
 /// not have, an ask it does not have, an ask naming `length` that frames no
-/// bytes, a seed naming no frame, and `lay_schema` asked at version 7 naming
-/// no frame).
-const UNSAYABLE: [&str; 9] = [
+/// bytes, a seed naming no frame, `lay_schema` asked at version 7 naming no
+/// frame, and a held turn naming its turn as a number).
+const UNSAYABLE: [&str; 10] = [
     "opening refused: purpose",
     "ask unknown",
     "length outside install_loop",
@@ -57,6 +60,7 @@ const UNSAYABLE: [&str; 9] = [
     "seed state at version 5",
     "length outside the six framed asks",
     "lay schema at version 7",
+    "held turn malformed",
 ];
 
 /// One line of the transcript.
@@ -76,7 +80,7 @@ fn said() -> Vec<Said> {
         .collect()
 }
 
-/// **The transcript is its pin**, 152 lines, each from the connector or the
+/// **The transcript is its pin**, 201 lines, each from the connector or the
 /// service.
 ///
 /// Perturbation (measured 2026-12-05): one byte of the fixture changed, and
@@ -85,7 +89,7 @@ fn said() -> Vec<Said> {
 fn the_transcript_is_its_pin() {
     assert_eq!(admin_service::sha256_hex(TRANSCRIPT), TRANSCRIPT_SHA256);
     let said = said();
-    assert_eq!(said.len(), 152);
+    assert_eq!(said.len(), 201);
     assert!(
         said.iter()
             .all(|s| s.from == "connector" || s.from == "service")
@@ -99,10 +103,14 @@ fn the_transcript_is_its_pin() {
 /// member order, the names and the nesting of every ask of versions 1 to 8,
 /// `install_prompt`, `prompt`, `save_points`, `restore_named`,
 /// `check_model`, `seed_state`, `lay_schema` and `install_state` among them,
-/// are the service's.
+/// are the service's, and so are those of version 9's `held_turn`,
+/// `install_tables` and `set_conversation` and version 10's `install_loop`
+/// and `loop` by name, `loops` and `remove_loop`.
 ///
 /// Perturbation (measured 2026-12-05): order `restore_named`'s members
-/// principal first, and its line is named.
+/// principal first, and its line is named. Perturbation (measured
+/// 2026-12-18): order `install_loop`'s `name` after `principal`, and the
+/// named install's line is named.
 #[test]
 fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
     let mut unsaid = Vec::new();
@@ -156,6 +164,34 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
             "install_state",
             asks.iter().any(|a| matches!(a, Ask::InstallState { .. })),
         ),
+        (
+            "held_turn",
+            asks.iter().any(|a| matches!(a, Ask::HeldTurn { .. })),
+        ),
+        (
+            "install_tables",
+            asks.iter().any(|a| matches!(a, Ask::InstallTables { .. })),
+        ),
+        (
+            "set_conversation",
+            asks.iter()
+                .any(|a| matches!(a, Ask::SetConversation { .. })),
+        ),
+        (
+            "install_loop by name",
+            asks.iter()
+                .any(|a| matches!(a, Ask::InstallLoop { name: Some(n), .. } if n == "triage")),
+        ),
+        (
+            "loop by name",
+            asks.iter()
+                .any(|a| matches!(a, Ask::Loop { name: Some(n), .. } if n == "triage")),
+        ),
+        ("loops", asks.iter().any(|a| matches!(a, Ask::Loops { .. }))),
+        (
+            "remove_loop",
+            asks.iter().any(|a| matches!(a, Ask::RemoveLoop { .. })),
+        ),
     ] {
         assert!(found, "the transcript's {name} was said");
     }
@@ -193,22 +229,14 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 8 service** (version 8
-            // since WeaverAgent's `d9cb3b35`), so a refusal here names 8,
-            // the schema laid, as the highest, the one opening refused
-            // asked 9. admin-con speaks 9, whose lines the transcript gains
-            // in WeaverAgent's code act (the contract's section 8.17, at
-            // `f459becb`), so its own version is past what this transcript
-            // speaks and it steps down to 8, the version before its own.
+            // **The transcript is of a version 10 service**, so a refusal
+            // here names 10, the loops by name, as the highest, the one
+            // opening refused asked 11; admin-con speaks 10, the highest.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert_eq!(versions.iter().max(), Some(&8), "{versions:?}");
-                assert_eq!(admin_service::VERSION, 9);
-                assert!(
-                    versions.contains(&(admin_service::VERSION - 1)),
-                    "{versions:?}"
-                );
+                assert_eq!(versions.iter().max(), Some(&10), "{versions:?}");
+                assert_eq!(admin_service::VERSION, 10);
             }
             continue;
         }
@@ -474,6 +502,119 @@ fn every_service_line_parses() {
         },
         ref other => panic!("{other:?}"),
     }
+    // **Version 9's lines read as a held turn's answer, the tables'
+    // install and a channel's conversation** (sections 8.17 to 8.19): the
+    // grants within the twenty-two, each answer a `ran` of its line, and a
+    // conversation holding a space refused `ask_malformed`.
+    match of("grants at version 9")[..] {
+        [ControlLine::Grants { verbs }] => {
+            let lines = admin_service::lines(9);
+            assert_eq!(lines.len(), 22);
+            assert!(
+                verbs.iter().all(|v| lines.contains(&v.as_str())),
+                "{verbs:?}"
+            );
+            assert!(verbs.iter().any(|v| v == "set-conversation"), "{verbs:?}");
+        }
+        ref other => panic!("{other:?}"),
+    }
+    for (case, verb, exit, kind) in [
+        ("held turn released", "release-turn", 0, "turn_released"),
+        ("held turn not held", "release-turn", 1, "not_held"),
+        ("tables installed", "install-tables", 0, "tables_installed"),
+        (
+            "tables refused: a row",
+            "install-tables",
+            1,
+            "tables_refused",
+        ),
+        (
+            "conversation kept",
+            "set-conversation",
+            0,
+            "conversation_kept",
+        ),
+    ] {
+        match of(case)[..] {
+            [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
+                assert_eq!((ran.verb.as_str(), ran.exit_code), (verb, exit), "{case}");
+                assert_eq!(ran.answer["kind"], kind, "{case}");
+            }
+            ref other => panic!("{case}: {other:?}"),
+        }
+    }
+    for case in [
+        "held turn malformed",
+        "conversation malformed",
+        "loop installed malformed",
+    ] {
+        assert!(
+            matches!(
+                of(case)[..],
+                [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_MALFORMED
+            ),
+            "{case}"
+        );
+    }
+    // **Version 10's lines read as the loops by name** (section 8.9): the
+    // named install a `ran` of `install-loop` naming the loop and its cap,
+    // the read's header naming the loop asked and framing bytes, a loop not
+    // laid `none`, the list in name order within the contract's shapes, and
+    // the removal and the removal of a loop not laid each a `ran` of
+    // `remove-loop`.
+    match of("loop installed by name")[..] {
+        [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
+            assert_eq!((ran.verb.as_str(), ran.exit_code), ("install-loop", 0));
+            assert_eq!(ran.answer["kind"], "loop_installed");
+            assert_eq!(
+                (&ran.answer["name"], &ran.answer["max_decodes"]),
+                (&serde_json::json!("triage"), &serde_json::json!(8))
+            );
+        }
+        ref other => panic!("{other:?}"),
+    }
+    match of("loop read by name")[..] {
+        [
+            ControlLine::Started { .. },
+            ControlLine::Loop(admin_service::LoopAnswer::Laid(header)),
+        ] => {
+            assert_eq!(header.judge_at(10, "triage"), Ok(WIRES.len()));
+            assert_eq!(header.sha256, admin_service::sha256_hex(WIRES));
+            assert!(header.judge_at(10, "default").is_err());
+            assert!(header.judge_at(9, "triage").is_err());
+        }
+        ref other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        of("loop not laid")[..],
+        [
+            ControlLine::Started { .. },
+            ControlLine::Loop(admin_service::LoopAnswer::None(_))
+        ]
+    ));
+    match of("loops listed")[..] {
+        [ControlLine::Started { .. }, ControlLine::Loops(loops)] => {
+            assert_eq!(admin_service::judge_loops(loops), Ok(()));
+            let named: Vec<(&str, u64)> = loops
+                .iter()
+                .map(|l| (l.name.as_str(), l.max_decodes))
+                .collect();
+            assert_eq!(named, [("default", 8), ("triage", 3)]);
+        }
+        ref other => panic!("{other:?}"),
+    }
+    for (case, kind) in [
+        ("loop removed", "loop_removed"),
+        ("loop to remove not laid", "no_loop"),
+    ] {
+        match of(case)[..] {
+            [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
+                assert_eq!((ran.verb.as_str(), ran.exit_code), ("remove-loop", 0));
+                assert_eq!(ran.answer["kind"], kind, "{case}");
+            }
+            ref other => panic!("{case}: {other:?}"),
+        }
+    }
     // **The seed's line names the example's frame**: its length and digest
     // are those of the frame this server writes for the example.
     let line = said()
@@ -536,8 +677,16 @@ pub(crate) fn appended() -> String {
     )
 }
 
+/// **The wire file the transcript's version 10 loop asks carry**:
+/// WeaverAgent's own example, 41 bytes of the digest their lines name.
+const WIRES: &[u8] = b"{\"grants\":{}}\nRECALL_TURNS = 4\n# the end\n";
+
+/// **The tables the transcript's `install_tables` carries**: WeaverAgent's
+/// own example, 152 bytes of the digest its line names.
+const TABLES: &[u8] = br#"{"entries":{"routes":[{"position":0,"caller_kind":"uid","caller":4000,"loop":"ste-default","approved_by":"pe-1","approved_at":"2026-12-17T00:00:00Z"}]}}"#;
+
 /// **admin-con's invoker speaks version 8's lines**: against the same
-/// server, it opens at 9, is refused naming 1 to 8, opens at 8, reads the
+/// server, opened at 8 as below a service of version 8, it reads the
 /// eighteen's grants (the transcript's four
 /// at 8), states `move`, lays the example schema (`schema_laid`, its
 /// version 3 and origin as the line names them), installs the seed's
@@ -551,6 +700,7 @@ pub(crate) fn appended() -> String {
 async fn the_invoker_speaks_version_8s_lines() {
     let (_dir, socket, strays) = replay_server();
     let invoker = ServiceInvoker::new(&socket, "a1", SOON);
+    invoker.opens_below("0123456789abcdef", 8);
     let grants = tokio::time::timeout(SOON, invoker.grants())
         .await
         .unwrap()
@@ -614,7 +764,9 @@ async fn the_invoker_speaks_version_8s_lines() {
 /// **A server that answers from the transcript alone**: each line a
 /// connection sends is found among the transcript's connector lines, first
 /// under the version its connection opened at and then under any, and is
-/// answered by the service lines that follow it there. A line naming
+/// answered by the service lines that follow it there; a `loop` header is
+/// followed by the bytes of the example of its digest, which the transcript
+/// does not keep. A line naming
 /// `length` has exactly that many bytes read after it, which must be of the
 /// digest it names. A line the transcript does not hold, or bytes short or
 /// of another digest, is recorded and the connection closed.
@@ -694,6 +846,19 @@ fn replay_server() -> (
                     for answer in answers {
                         let stream = reader.get_mut();
                         let _ = stream.write_all(format!("{answer}\n").as_bytes()).await;
+                        // **A read's frame follows its header** (section
+                        // 8.9): the transcript keeps the header alone, so
+                        // the example whose digest it names is sent after.
+                        let named = serde_json::from_str::<serde_json::Value>(answer)
+                            .ok()
+                            .and_then(|v| v["loop"]["sha256"].as_str().map(str::to_owned));
+                        if let Some(sha256) = named
+                            && let Some(frame) = [WIRES]
+                                .into_iter()
+                                .find(|f| admin_service::sha256_hex(f) == sha256)
+                        {
+                            let _ = stream.write_all(frame).await;
+                        }
                     }
                 }
             });
@@ -798,6 +963,151 @@ async fn the_invoker_speaks_the_transcripts_lines() {
     let named = named.unwrap();
     assert_eq!(named.exit_code, Some(1), "{named:?}");
     assert_eq!(named.answer.unwrap()["kind"], "restore_unnamed");
+    assert!(
+        strays.lock().unwrap().is_empty(),
+        "{:?}",
+        strays.lock().unwrap()
+    );
+}
+
+/// **admin-con's invoker speaks versions 9 and 10's lines**: against the
+/// same server, opened at 9 as below a service of version 9, it reads the
+/// four lines the transcript grants at 9, releases a held turn
+/// (`turn_released` naming the run and turn sent), installs the tables
+/// (`tables_installed`, its frame of the digest its line names) and sets
+/// channel 0's conversation (`conversation_kept` at `next_load`); then, at
+/// version 10 with nothing set, it installs the loop `triage` with no cap
+/// (`loop_installed` naming its cap of 8), reads it back by name (its
+/// bytes), reads a loop not laid (none), lists the laid loops (two, in name
+/// order), and removes `triage` (`loop_removed`) and a loop not laid
+/// (`no_loop`); and every line it sent is one of the transcript's.
+///
+/// Perturbation (measured 2026-12-18): send the named install's ask with
+/// no `name` at version 10, and the server holds no such line, closes, and
+/// the install did not run.
+#[tokio::test]
+async fn the_invoker_speaks_version_9_and_10s_lines() {
+    let (_dir, socket, strays) = replay_server();
+    let person = Principal::Person {
+        person_id: "pe-0123456789abcdef".into(),
+    };
+    let at9 = ServiceInvoker::new(&socket, "a1", SOON);
+    at9.opens_below("0123456789abcdef", 9);
+    let grants = tokio::time::timeout(SOON, at9.grants())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        grants,
+        [
+            "release-turn",
+            "refuse-turn",
+            "install-tables",
+            "set-conversation"
+        ]
+    );
+    assert_eq!(at9.version(), Some(9));
+    let released = tokio::time::timeout(
+        SOON,
+        at9.held_turn(
+            "a1",
+            admin_service::HeldAnswer::Release,
+            "r-1",
+            "7",
+            &person,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        released.answer,
+        Some(serde_json::json!({"kind": "turn_released", "run": "r-1", "turn": "7"}))
+    );
+    let tables = tokio::time::timeout(
+        SOON,
+        at9.install_tables("a1", &admin_service::sha256_hex(TABLES), TABLES, &person),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(tables.exit_code, Some(0), "{tables:?}");
+    assert_eq!(tables.answer.unwrap()["kind"], "tables_installed");
+    let kept = tokio::time::timeout(
+        SOON,
+        at9.set_conversation("a1", 0, Some("c-2026-12-16-a"), &person),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        kept.answer,
+        Some(serde_json::json!({
+            "kind": "conversation_kept",
+            "channel": 0,
+            "conversation": "c-2026-12-16-a",
+            "at": "next_load",
+        }))
+    );
+
+    let at10 = ServiceInvoker::new(&socket, "a1", SOON);
+    let installed = tokio::time::timeout(
+        SOON,
+        at10.install_named_loop(
+            "a1",
+            "triage",
+            None,
+            &admin_service::sha256_hex(WIRES),
+            WIRES,
+            &person,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(at10.version(), Some(10));
+    let answer = installed.answer.unwrap();
+    assert_eq!(
+        (answer["kind"].as_str(), answer["max_decodes"].as_u64()),
+        (Some("loop_installed"), Some(8))
+    );
+    let read = tokio::time::timeout(
+        SOON,
+        at10.read_named_loop("a1", "triage", &Principal::Server),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    match read {
+        LoopRead::Laid { bytes, .. } => assert_eq!(bytes, WIRES),
+        other => panic!("{other:?}"),
+    }
+    let absent = tokio::time::timeout(
+        SOON,
+        at10.read_named_loop("a1", "absent", &Principal::Server),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(absent, Ok(LoopRead::None)), "{absent:?}");
+    let listed = tokio::time::timeout(SOON, at10.list_loops("a1", &Principal::Server))
+        .await
+        .unwrap()
+        .unwrap();
+    match listed {
+        LoopsRead::Listed(loops) => {
+            let names: Vec<&str> = loops.iter().map(|l| l.name.as_str()).collect();
+            assert_eq!(names, ["default", "triage"]);
+        }
+        other => panic!("{other:?}"),
+    }
+    for (name, kind) in [("triage", "loop_removed"), ("absent", "no_loop")] {
+        let removed = tokio::time::timeout(SOON, at10.remove_loop("a1", name, &Principal::Server))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(removed.exit_code, Some(0), "{removed:?}");
+        assert_eq!(removed.answer.unwrap()["kind"], kind, "{name}");
+    }
     assert!(
         strays.lock().unwrap().is_empty(),
         "{:?}",

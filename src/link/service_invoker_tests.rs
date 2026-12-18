@@ -1205,7 +1205,7 @@ async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 2]);
     assert!(invoker.speaks_loop() && !invoker.speaks_gate() && !invoker.speaks_prompt());
     let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
         .await
@@ -1253,7 +1253,7 @@ async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
     assert_eq!(invoker.version(), Some(3));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 3]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 3]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && !invoker.speaks_prompt());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
@@ -1294,7 +1294,7 @@ async fn a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), FIFTEEN.to_vec());
     assert_eq!(invoker.version(), Some(4));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 4]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 4]);
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && invoker.speaks_prompt());
     assert!(!invoker.speaks_check());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
@@ -1345,13 +1345,13 @@ async fn a_service_that_restarts_speaking_less_is_stepped_down_to_again() {
     invoker.grants().await.unwrap();
     assert_eq!(invoker.version(), Some(8));
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 8, 8]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 8, 8]);
     fake.with(|s| s.speaks = 7);
     fake.restart();
     fake.with(|s| s.asked.clear());
     let done = run(&invoker, "show").await.unwrap();
     assert_eq!(done.exit_code, Some(0), "{done:?}");
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 9, 7]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 10, 7]);
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
 
@@ -1373,11 +1373,11 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![9, 1]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 1]);
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![9, 1, 1],
+        vec![10, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -1397,7 +1397,7 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 9, 2]);
+    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 10, 2]);
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before
@@ -1517,6 +1517,8 @@ async fn bytes_late_are_refused_ask_malformed() {
     conn.ask(&Ask::InstallLoop {
         length: 9,
         sha256: sha.clone(),
+        name: Some("default".into()),
+        max_decodes: None,
         principal: person(),
     })
     .await
@@ -1556,7 +1558,7 @@ async fn a_header_that_disagrees_with_its_bytes_is_a_fault() {
     let (_, other) = wire("loop = 2\n");
     let frame = |length: usize, sha: &str, laid: &str, body: &[u8]| {
         let mut raw = format!(
-            "{{\"loop\":{{\"length\":{length},\"sha256\":\"{sha}\",\"laid\":\"{laid}\"}}}}\n"
+            "{{\"loop\":{{\"length\":{length},\"sha256\":\"{sha}\",\"laid\":\"{laid}\",\"name\":\"default\",\"max_decodes\":8}}}}\n"
         )
         .into_bytes();
         raw.extend_from_slice(body);
@@ -1647,6 +1649,8 @@ async fn a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown() {
         Act::Install {
             bytes: bytes.clone(),
             sha256: sha.clone(),
+            name: "default".into(),
+            max_decodes: 8,
         },
     );
     script.cut = Cut::WhileRunning;
@@ -1655,9 +1659,15 @@ async fn a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown() {
     let (invoker, _) = invoker(&fake, SOON);
     let done = install(&invoker, &sha, &bytes).await.unwrap();
     assert_eq!(done.answer.unwrap()["kind"], "loop_installed");
-    assert!(fake.with(|s| s.laid.is_some()));
+    assert!(fake.with(|s| s.loops.contains_key("default")));
 
-    let mut script = Script::of(Some("read-loop"), Act::ReadLoop);
+    let mut script = Script::of(
+        Some("read-loop"),
+        Act::ReadLoop {
+            name: "default".into(),
+            named: true,
+        },
+    );
     script.cut = Cut::WhileRunning;
     fake.script(script);
     let fault = read_back(&invoker).await.unwrap_err();
@@ -1675,7 +1685,13 @@ async fn a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown() {
 #[tokio::test]
 async fn a_read_the_service_stops_answering_is_unknown_at_its_bound() {
     let fake = FakeService::start(&TEN, "idle");
-    let mut script = Script::of(Some("read-loop"), Act::ReadLoop);
+    let mut script = Script::of(
+        Some("read-loop"),
+        Act::ReadLoop {
+            name: "default".into(),
+            named: true,
+        },
+    );
     script.release = Some(std::sync::Arc::new(tokio::sync::Notify::new()));
     fake.script(script);
     let (mut invoker, _) = invoker(&fake, SOON);
@@ -1723,6 +1739,7 @@ async fn the_fake_mirrors_the_layings_refusals_at_every_version() {
     let done = lay(invoker8, bare.to_vec()).await;
     assert_eq!(done.exit_code, Some(0), "{done:?}");
     let fake = FakeService::start(&["lay-schema", "install-state", "seed"], "unloaded");
+    fake.with(|s| s.speaks = 9);
     let (at9, _) = invoker(&fake, SOON);
     at9.grants().await.unwrap();
     assert_eq!(at9.version(), Some(9));

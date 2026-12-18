@@ -69,7 +69,25 @@
 //!   bytes within its wait, keeping them, judging the digest as the root
 //!   program does: exit 0 `tables_installed` naming the digest, the length
 //!   and the save point published, or exit 1 `tables_refused` naming
-//!   `digest` (WeaverAgent #809, merged, main `f459becb`);
+//!   `digest` (WeaverAgent #809, merged, main `f459becb`); and take a
+//!   `set_conversation`, recording the channel and the conversation it
+//!   carried, and answer it with `started` and `conversation_kept` naming
+//!   them and the `at` it holds, refusing one whose conversation is not
+//!   `null` or of the grammar `ask_malformed` (section 8.19);
+//! - at version 10, lay loops by name (section 8.9): take an
+//!   `install_loop` naming a loop and a cap, recording the name, the cap
+//!   and the bytes, and lay it, a ninth name refused `loop_refused` naming
+//!   `count`; answer a `loop` naming a loop with its frame naming it or
+//!   none, a `loops` with every laid loop in name order, and a
+//!   `remove_loop` with `loop_removed` or `no_loop`, recording the name;
+//!   and refuse a name out of the grammar `ask_malformed`. Below version
+//!   10 an `install_loop` and a `loop` are the loop `default`'s at the
+//!   default cap, and a name or a cap on them is not read, as the
+//!   service reads neither;
+//! - refuse `ask_malformed` a line naming a member twice, for `held_turn`,
+//!   `install_tables` and `set_conversation` from version 9 and the four
+//!   loop asks at version 10 (section 8.2), so a repeated member never
+//!   reads as its last;
 //! - mirror two of the laying's refusals as WeaverAgent's act S15-B states
 //!   them at its act-branch commit `ea274ae2` (section 8.16, B4 #830 and B8
 //!   #829): a `lay_schema` asked on a connection of version 9 of a file
@@ -125,14 +143,34 @@ pub(crate) enum Act {
     },
     /// Ended any other way: `fault`, with its detail.
     Fault(String),
-    /// The loop's install, the bytes and the digest its ask named: exit 0
-    /// `loop_installed` where they agree, the loop laid, and exit 1
-    /// `loop_refused` naming `digest` where not. What an unscripted
-    /// `install-loop` answers.
-    Install { bytes: Vec<u8>, sha256: String },
-    /// The loop read back: the laid loop's header and bytes, or none. What
-    /// an unscripted `read-loop` answers.
-    ReadLoop,
+    /// The loop's install, the bytes and the digest its ask named, and the
+    /// loop and its cap: exit 0 `loop_installed` where they agree, the loop
+    /// laid, exit 1 `loop_refused` naming `digest` where not, and naming
+    /// `count` for a ninth name. What an unscripted `install-loop` answers.
+    Install {
+        bytes: Vec<u8>,
+        sha256: String,
+        name: String,
+        max_decodes: u64,
+    },
+    /// The loop `name` read back: the laid loop's header and bytes, naming
+    /// it and its cap where `named` (version 10), or none. What an
+    /// unscripted `loop` answers.
+    ReadLoop { name: String, named: bool },
+    /// Every laid loop in name order (version 10): what an unscripted
+    /// `loops` answers.
+    ListLoops,
+    /// **One laid loop removed** (version 10): exit 0 `loop_removed`
+    /// naming it, or `no_loop` where none of the name is laid. What an
+    /// unscripted `remove_loop` answers.
+    RemoveLoop { name: String },
+    /// **A channel's conversation kept** (section 8.19): exit 0
+    /// `conversation_kept` naming the channel, the conversation and the
+    /// `at` the fake holds. What an unscripted `set_conversation` answers.
+    SetConversation {
+        channel: u64,
+        conversation: Option<String>,
+    },
     /// A `read-loop` whose final is these bytes, as they stand, and then the
     /// close: a header and bytes that disagree with it.
     LoopRaw(Vec<u8>),
@@ -269,6 +307,16 @@ impl Script {
     }
 }
 
+/// **A loop the fake lays** (section 8.9): its bytes, digest, when it was
+/// laid and its decode cap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FakeLoop {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) sha256: String,
+    pub(crate) laid: String,
+    pub(crate) max_decodes: u64,
+}
+
 /// A message the test sends down the log connection standing.
 enum LogOut {
     Line(Vec<u8>),
@@ -330,7 +378,8 @@ pub(crate) struct State {
     pub(crate) adopts: Vec<Vec<u8>>,
     /// Every opening the fake answered `open`, by purpose.
     pub(crate) opened: Vec<Purpose>,
-    /// The highest version the fake speaks: 9 by default, 8 for a service
+    /// The highest version the fake speaks: 10 by default, 9 for a service
+    /// of one loop, 8 for a service
     /// with no held turn's answer and no tables' install, 7 for a service
     /// with no schema lay and no state install, 6 for one whose final lines
     /// carry no run's time, 5 for a service
@@ -343,10 +392,21 @@ pub(crate) struct State {
     /// How long an install's bytes may take after its line: the service's
     /// 10 seconds.
     pub(crate) bytes_wait: Duration,
-    /// The loop laid: its bytes, its digest and when it was laid.
-    pub(crate) laid: Option<(Vec<u8>, String, String)>,
+    /// **The loops laid, by name** (section 8.9): `default` alone below
+    /// version 10.
+    pub(crate) loops: std::collections::BTreeMap<String, FakeLoop>,
     /// The bytes of every install whose bytes all arrived, in order.
     pub(crate) installs: Vec<Vec<u8>>,
+    /// The loop and the cap each of [`State::installs`] named, `default`
+    /// and none below version 10.
+    pub(crate) installs_named: Vec<(String, Option<u64>)>,
+    /// Every loop a `remove_loop` named, in order.
+    pub(crate) removals: Vec<String>,
+    /// **Every `set_conversation` the fake took** (section 8.19): the
+    /// channel and the conversation, in order.
+    pub(crate) conversations: Vec<(u64, Option<String>)>,
+    /// The `at` a `conversation_kept` names: `next_load` by default.
+    pub(crate) conversation_at: &'static str,
     /// **The prompt the next load seats**, as a `prompt` reads it back.
     pub(crate) prompt: FakePrompt,
     /// The bytes of every `install_prompt` whose bytes all arrived, in order.
@@ -506,13 +566,17 @@ impl FakeService {
             log: None,
             log_seq: 0,
             opened: Vec::new(),
-            speaks: 9,
+            speaks: 10,
             gate_dir: Some(crate::test_dir::tempdir().unwrap()),
             adopts: Vec::new(),
             asked: Vec::new(),
             bytes_wait: Duration::from_secs(10),
-            laid: None,
+            loops: std::collections::BTreeMap::new(),
             installs: Vec::new(),
+            installs_named: Vec::new(),
+            removals: Vec::new(),
+            conversations: Vec::new(),
+            conversation_at: "next_load",
             prompt: FakePrompt::None,
             prompts: Vec::new(),
             save_points: serde_json::json!({"kind": "save_points", "lines": []}),
@@ -654,6 +718,62 @@ fn name_judges(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// **A line naming a member twice, at any depth** (section 8.2): it
+/// parses as JSON, and a reader that keeps every member finds one name
+/// twice in one object. `serde_json::Value` keeps the last, so
+/// `{"name":"evil","name":"triage"}` would read `triage`; the service
+/// refuses it `ask_malformed` instead.
+fn names_a_member_twice(line: &[u8]) -> bool {
+    use serde::de::{Deserializer, Error, MapAccess, SeqAccess, Visitor};
+    struct Unique;
+    struct Each;
+    impl<'de> serde::Deserialize<'de> for Unique {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            d.deserialize_any(Each)
+        }
+    }
+    impl<'de> Visitor<'de> for Each {
+        type Value = Unique;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON value")
+        }
+        fn visit_bool<E: Error>(self, _: bool) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_i64<E: Error>(self, _: i64) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_u64<E: Error>(self, _: u64) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_f64<E: Error>(self, _: f64) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_str<E: Error>(self, _: &str) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_unit<E: Error>(self) -> Result<Unique, E> {
+            Ok(Unique)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
+            while seq.next_element::<Unique>()?.is_some() {}
+            Ok(Unique)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
+            let mut seen = std::collections::HashSet::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if !seen.insert(key) {
+                    return Err(A::Error::custom("a member named twice"));
+                }
+                map.next_value::<Unique>()?;
+            }
+            Ok(Unique)
+        }
+    }
+    serde_json::from_slice::<serde_json::Value>(line).is_ok()
+        && serde_json::from_slice::<Unique>(line).is_err()
 }
 
 async fn write(stream: &mut UnixStream, bytes: &[u8]) {
@@ -921,6 +1041,34 @@ async fn control(
             close(&writer).await;
             return;
         }
+        // **A member named twice is malformed** (section 8.2): for the
+        // three asks of version 9, and from 10 the four loop asks.
+        let judged_whole = (version >= 9
+            && ["held_turn", "install_tables", "set_conversation"].contains(&name.as_str()))
+            || (version >= 10
+                && ["install_loop", "loop", "loops", "remove_loop"].contains(&name.as_str()));
+        if judged_whole && names_a_member_twice(&line) {
+            say(
+                &writer,
+                &refused(Refused::new(word::ASK_MALFORMED, "a member is named twice")),
+            )
+            .await;
+            close(&writer).await;
+            return;
+        }
+        // **A loop's name and cap** (section 8.9): required and judged from
+        // version 10; below it the service reads neither member and acts on
+        // `default` at the default cap, as WeaverAgent's service does.
+        let loop_name = |body: &serde_json::Value| -> Result<String, &'static str> {
+            if version < 10 {
+                return Ok(admin_service::DEFAULT_LOOP.to_owned());
+            }
+            body.get("name")
+                .and_then(serde_json::Value::as_str)
+                .filter(|n| admin_service::is_loop_name(n))
+                .map(str::to_owned)
+                .ok_or("the loop's name is not 1 to 64 bytes of a to z, 0 to 9 and -, other than wires")
+        };
         match name.as_str() {
             "grants" => {
                 let grants = state.lock().unwrap().grants.clone();
@@ -1007,6 +1155,29 @@ async fn control(
                     close(&writer).await;
                     return;
                 };
+                let loop_named = match loop_name(&body) {
+                    Ok(name) => name,
+                    Err(detail) => {
+                        say(&writer, &refused(Refused::new(word::ASK_MALFORMED, detail))).await;
+                        close(&writer).await;
+                        return;
+                    }
+                };
+                let cap = match body.get("max_decodes") {
+                    None => None,
+                    Some(cap) if version >= 10 => match cap
+                        .as_u64()
+                        .filter(|c| admin_service::MAX_DECODES.contains(c))
+                    {
+                        Some(cap) => Some(cap),
+                        None => {
+                            say(&writer, &malformed()).await;
+                            close(&writer).await;
+                            return;
+                        }
+                    },
+                    Some(_) => None,
+                };
                 let wait = state.lock().unwrap().bytes_wait;
                 let mut bytes = vec![0u8; length as usize];
                 let got = tokio::time::timeout(wait, read.read_exact(&mut bytes)).await;
@@ -1022,12 +1193,21 @@ async fn control(
                     close(&writer).await;
                     return;
                 }
-                state.lock().unwrap().installs.push(bytes.clone());
+                {
+                    let mut s = state.lock().unwrap();
+                    s.installs.push(bytes.clone());
+                    s.installs_named.push((loop_named.clone(), cap));
+                }
                 outstanding.store(true, Ordering::SeqCst);
                 let (state, writer, outstanding) =
                     (state.clone(), writer.clone(), outstanding.clone());
                 tokio::spawn(async move {
-                    let act = Act::Install { bytes, sha256 };
+                    let act = Act::Install {
+                        bytes,
+                        sha256,
+                        name: loop_named,
+                        max_decodes: cap.unwrap_or(8),
+                    };
                     run(
                         &state,
                         &writer,
@@ -1498,6 +1678,43 @@ async fn control(
                     close(&writer).await;
                     return;
                 };
+                let loop_named = match loop_name(&body) {
+                    Ok(name) => name,
+                    Err(detail) => {
+                        say(&writer, &refused(Refused::new(word::ASK_MALFORMED, detail))).await;
+                        close(&writer).await;
+                        return;
+                    }
+                };
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::ReadLoop {
+                        name: loop_named,
+                        named: version >= 10,
+                    };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        "read-loop".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "loops" if version >= 10 => {
+                // Members beside the principal are not read, as the service
+                // reads none.
+                let principal = body.get("principal").and_then(principal);
+                let Some(principal) = principal else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
                 outstanding.store(true, Ordering::SeqCst);
                 let (state, writer, outstanding) =
                     (state.clone(), writer.clone(), outstanding.clone());
@@ -1509,7 +1726,99 @@ async fn control(
                         version,
                         "read-loop".into(),
                         principal,
-                        Act::ReadLoop,
+                        Act::ListLoops,
+                    )
+                    .await;
+                });
+            }
+            "remove_loop" if version >= 10 => {
+                let Some(principal) = body.get("principal").and_then(principal) else {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                };
+                let loop_named = match body.get("name").map(|_| loop_name(&body)) {
+                    Some(Ok(name)) => name,
+                    Some(Err(detail)) => {
+                        say(&writer, &refused(Refused::new(word::ASK_MALFORMED, detail))).await;
+                        close(&writer).await;
+                        return;
+                    }
+                    None => {
+                        say(&writer, &malformed()).await;
+                        close(&writer).await;
+                        return;
+                    }
+                };
+                state.lock().unwrap().removals.push(loop_named.clone());
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::RemoveLoop { name: loop_named };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        "remove-loop".into(),
+                        principal,
+                        act,
+                    )
+                    .await;
+                });
+            }
+            "set_conversation" if version >= 9 => {
+                // **The channel and the conversation** (section 8.19): an
+                // integer from 0 to 2^53 - 1, and `null` or 1 to 64 bytes of
+                // the grammar; a member of another shape is `ask_malformed`.
+                let channel = body
+                    .get("channel")
+                    .and_then(|c| c.as_u64())
+                    .filter(|c| *c <= admin_service::CHANNEL_MAX);
+                let conversation = match body.get("conversation") {
+                    Some(serde_json::Value::Null) => Some(None),
+                    Some(serde_json::Value::String(c)) if admin_service::is_conversation(c) => {
+                        Some(Some(c.clone()))
+                    }
+                    _ => None,
+                };
+                let principal = body.get("principal").and_then(principal);
+                let (Some(channel), Some(conversation), Some(principal)) =
+                    (channel, conversation, principal)
+                else {
+                    say(
+                        &writer,
+                        &refused(Refused::new(
+                            word::ASK_MALFORMED,
+                            "the conversation is not null or 1 to 64 bytes of ASCII letters, digits, ., _ and -",
+                        )),
+                    )
+                    .await;
+                    close(&writer).await;
+                    return;
+                };
+                state
+                    .lock()
+                    .unwrap()
+                    .conversations
+                    .push((channel, conversation.clone()));
+                outstanding.store(true, Ordering::SeqCst);
+                let (state, writer, outstanding) =
+                    (state.clone(), writer.clone(), outstanding.clone());
+                tokio::spawn(async move {
+                    let act = Act::SetConversation {
+                        channel,
+                        conversation,
+                    };
+                    run(
+                        &state,
+                        &writer,
+                        &outstanding,
+                        version,
+                        "set-conversation".into(),
+                        principal,
+                        act,
                     )
                     .await;
                 });
@@ -1760,25 +2069,44 @@ async fn run(
         }
         return;
     }
-    // **A read's final is its header and bytes, or none**, never a run's
-    // line, and it is kept nowhere.
-    if matches!(act, Act::ReadLoop | Act::LoopRaw(_)) {
+    // **A read's final is its header and bytes, or none, or the list**,
+    // never a run's line, and it is kept nowhere.
+    if matches!(act, Act::ReadLoop { .. } | Act::LoopRaw(_) | Act::ListLoops) {
         let raw = matches!(act, Act::LoopRaw(_));
         let out = {
             let mut s = state.lock().unwrap();
             s.runs.push(format!("end {verb}"));
             match act {
                 Act::LoopRaw(raw) => raw,
-                _ => match &s.laid {
-                    Some((bytes, sha256, laid)) => {
-                        let mut out = to_line(&serde_json::json!({"loop": {
-                            "length": bytes.len(), "sha256": sha256, "laid": laid,
-                        }}));
-                        out.extend_from_slice(bytes);
+                Act::ListLoops => {
+                    let listed: Vec<serde_json::Value> = s
+                        .loops
+                        .iter()
+                        .map(|(name, l)| {
+                            serde_json::json!({
+                                "name": name, "sha256": l.sha256, "bytes": l.bytes.len(),
+                                "laid": l.laid, "max_decodes": l.max_decodes,
+                            })
+                        })
+                        .collect();
+                    to_line(&serde_json::json!({ "loops": listed }))
+                }
+                Act::ReadLoop { name, named } => match s.loops.get(&name) {
+                    Some(l) => {
+                        let mut header = serde_json::json!({
+                            "length": l.bytes.len(), "sha256": l.sha256, "laid": l.laid,
+                        });
+                        if named {
+                            header["name"] = name.clone().into();
+                            header["max_decodes"] = l.max_decodes.into();
+                        }
+                        let mut out = to_line(&serde_json::json!({ "loop": header }));
+                        out.extend_from_slice(&l.bytes);
                         out
                     }
                     None => to_line(&serde_json::json!({"loop": {"none": {}}})),
                 },
+                _ => unreachable!("a read's act"),
             }
         };
         last_line(out).await;
@@ -1822,20 +2150,46 @@ async fn run(
                 elapsed_ms: None,
                 detail,
             }),
-            Act::Install { bytes, sha256 } => {
+            Act::Install {
+                bytes,
+                sha256,
+                name,
+                max_decodes,
+            } => {
+                // **The root program's install** (section 8.9): the digest,
+                // then a ninth name refused `count`, then the loop of the
+                // name laid, replacing that loop alone.
                 let digest = admin_service::sha256_hex(&bytes);
-                let (exit_code, answer) = if digest == sha256 {
-                    let laid = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-                    let length = bytes.len();
-                    s.laid = Some((bytes, digest.clone(), laid));
-                    (
-                        0,
-                        serde_json::json!({"kind": "loop_installed", "sha256": digest, "bytes": length}),
-                    )
-                } else {
+                let ninth =
+                    !s.loops.contains_key(&name) && s.loops.len() >= admin_service::LOOPS_BOUND;
+                let (exit_code, answer) = if digest != sha256 {
                     (
                         1,
                         serde_json::json!({"kind": "loop_refused", "cause": "digest"}),
+                    )
+                } else if ninth {
+                    (
+                        1,
+                        serde_json::json!({"kind": "loop_refused", "cause": "count"}),
+                    )
+                } else {
+                    let laid = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+                    let length = bytes.len();
+                    s.loops.insert(
+                        name.clone(),
+                        FakeLoop {
+                            bytes,
+                            sha256: digest.clone(),
+                            laid,
+                            max_decodes,
+                        },
+                    );
+                    (
+                        0,
+                        serde_json::json!({
+                            "kind": "loop_installed", "sha256": digest, "bytes": length,
+                            "name": name, "max_decodes": max_decodes,
+                        }),
                     )
                 };
                 Final::Ran(Ran {
@@ -2157,7 +2511,46 @@ async fn run(
                     stderr_cut: false,
                 })
             }
-            Act::ReadLoop | Act::LoopRaw(_) | Act::ReadPrompt | Act::PromptRaw(_) => {
+            Act::RemoveLoop { name } => {
+                let answer = if s.loops.remove(&name).is_some() {
+                    serde_json::json!({"kind": "loop_removed", "name": name})
+                } else {
+                    serde_json::json!({"kind": "no_loop"})
+                };
+                Final::Ran(Ran {
+                    run: run.clone(),
+                    verb: verb.clone(),
+                    started_ms: None,
+                    elapsed_ms: None,
+                    exit_code: 0,
+                    answer,
+                    stderr: String::new(),
+                    stderr_cut: false,
+                })
+            }
+            Act::SetConversation {
+                channel,
+                conversation,
+            } => Final::Ran(Ran {
+                run: run.clone(),
+                verb: verb.clone(),
+                started_ms: None,
+                elapsed_ms: None,
+                exit_code: 0,
+                answer: serde_json::json!({
+                    "kind": "conversation_kept",
+                    "channel": channel,
+                    "conversation": conversation,
+                    "at": s.conversation_at,
+                }),
+                stderr: String::new(),
+                stderr_cut: false,
+            }),
+            Act::ReadLoop { .. }
+            | Act::LoopRaw(_)
+            | Act::ListLoops
+            | Act::ReadPrompt
+            | Act::PromptRaw(_) => {
                 unreachable!("answered above")
             }
             Act::Refuse(_)

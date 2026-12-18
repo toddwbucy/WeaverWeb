@@ -97,10 +97,10 @@
 
 use crate::link::admin_con::{INSTALL_STATE, Invoker};
 use crate::link::admin_service::{
-    self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, FIRST_VERSION, Final, GATE_ANSWER_BOUND,
-    GATE_VERSION, HOLD_VERSION, HeldAnswer, LOOP_BOUND, LOOP_VERSION, LineError, LoopAnswer,
-    MOVE_VERSION, Opened, PROMPT_BOUND, PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer,
-    SEED_VERSION, VERSION, word,
+    self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, DEFAULT_LOOP, FIRST_VERSION, Final,
+    GATE_ANSWER_BOUND, GATE_VERSION, HOLD_VERSION, HeldAnswer, LOOP_BOUND, LOOP_VERSION, LineError,
+    ListedLoop, LoopAnswer, MAX_DECODES, MOVE_VERSION, NAMED_VERSION, Opened, PROMPT_BOUND,
+    PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, SEED_VERSION, VERSION, word,
 };
 use crate::link::entries::Entries;
 use crate::link::frames::{Principal, VerbFault, VerbOutcome};
@@ -252,6 +252,15 @@ pub enum LoopRead {
     Refused(VerbOutcome),
 }
 
+/// **The laid loops listed** (the contract's section 8.9, version 10):
+/// every loop by name, digest, byte count, `laid` and cap, in name order,
+/// or the root program's refusal.
+#[derive(Debug, Clone)]
+pub enum LoopsRead {
+    Listed(Vec<ListedLoop>),
+    Refused(VerbOutcome),
+}
+
 /// **The prompt read back** (Spec 7.4; the contract's section 8.12): the
 /// prompt the next load seats, with its digest, its save point and its
 /// bytes; none; a prompt whose copy is not kept, named by its digest and
@@ -302,8 +311,19 @@ pub struct ServiceInvoker {
 enum Sent<'a> {
     Verb(&'a Principal),
     InstallLoop {
+        name: &'a str,
+        max_decodes: Option<u64>,
         sha256: &'a str,
         bytes: &'a [u8],
+        principal: &'a Principal,
+    },
+    RemoveLoop {
+        name: &'a str,
+        principal: &'a Principal,
+    },
+    SetConversation {
+        channel: u64,
+        conversation: Option<&'a str>,
         principal: &'a Principal,
     },
     GateRequest(&'a Principal),
@@ -361,7 +381,16 @@ impl Sent<'_> {
     fn needs(&self) -> Option<(u64, &'static str)> {
         match self {
             Sent::Verb(_) => None,
+            // **A loop other than `default`, or a cap, is version 10's**
+            // (section 8.9): below it an install lays `default` at 8.
+            Sent::InstallLoop {
+                name, max_decodes, ..
+            } if *name != DEFAULT_LOOP || max_decodes.is_some() => {
+                Some((NAMED_VERSION, "no loop by name and no cap"))
+            }
             Sent::InstallLoop { .. } => Some((LOOP_VERSION, "no loop")),
+            Sent::RemoveLoop { .. } => Some((NAMED_VERSION, "no loop's removal")),
+            Sent::SetConversation { .. } => Some((HOLD_VERSION, "no channel's conversation")),
             Sent::GateRequest(_) | Sent::GateAdopt { .. } => {
                 Some((GATE_VERSION, "no gate-con enrollment"))
             }
@@ -742,16 +771,42 @@ impl ServiceInvoker {
                 .await
             }
             Sent::InstallLoop {
+                name,
+                max_decodes,
                 sha256,
                 bytes,
                 principal,
             } => {
+                // **The loop is named from version 10** (section 8.9);
+                // below it the ask names neither, and lays `default`.
+                let named = conn.version >= NAMED_VERSION;
                 let ask = Ask::InstallLoop {
                     length: bytes.len() as u64,
                     sha256: sha256.to_owned(),
+                    name: named.then(|| name.to_owned()),
+                    max_decodes: max_decodes.filter(|_| named),
                     principal: principal.clone(),
                 };
                 conn.ask_with_bytes(&ask, bytes).await
+            }
+            Sent::RemoveLoop { name, principal } => {
+                conn.ask(&Ask::RemoveLoop {
+                    name: name.to_owned(),
+                    principal: principal.clone(),
+                })
+                .await
+            }
+            Sent::SetConversation {
+                channel,
+                conversation,
+                principal,
+            } => {
+                conn.ask(&Ask::SetConversation {
+                    channel,
+                    conversation: conversation.map(str::to_owned),
+                    principal: principal.clone(),
+                })
+                .await
             }
             Sent::GateRequest(principal) => {
                 conn.ask(&Ask::GateRequest {
@@ -1044,10 +1099,33 @@ impl ServiceInvoker {
     /// digest is not `sha256`, is `not_started` with nothing sent. Then it is
     /// a verb ask by `install-loop` in everything, to its final line, its
     /// refusal before its start, or after a drop what the `run` answer says.
-    /// The wire file's text goes to the service and to no log line.
+    /// The wire file's text goes to the service and to no log line. It
+    /// lays the loop [`DEFAULT_LOOP`] at its default cap, at every version
+    /// (section 8.9).
     pub async fn install_loop(
         &self,
         agent: &str,
+        sha256: &str,
+        bytes: &[u8],
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        self.install_named_loop(agent, DEFAULT_LOOP, None, sha256, bytes, principal)
+            .await
+    }
+
+    /// **A loop in by name** (the contract's section 8.9, version 10): as
+    /// [`ServiceInvoker::install_loop`], the loop `name` with the cap
+    /// `max_decodes`, or 8 where it is `None`. A name outside the loop
+    /// grammar (`admin_service::is_loop_name`, `wires` refused) or a cap
+    /// outside 1 to 63 is the server's defect, `not_started` with nothing
+    /// sent, since the service's `ask_malformed` would close the connection.
+    /// A loop other than `default`, or a cap, asked of a service below 10 is
+    /// `not_started` too: it would lay `default` at 8.
+    pub async fn install_named_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        max_decodes: Option<u64>,
         sha256: &str,
         bytes: &[u8],
         principal: &Principal,
@@ -1059,6 +1137,19 @@ impl ServiceInvoker {
                 message,
             })
         };
+        if !admin_service::is_loop_name(name) {
+            return refuse(format!(
+                "the loop's name {name:?} is outside 1 to 64 bytes of a to z, 0 to 9 and -, or is {}; {VERB} was not asked and did not run",
+                admin_service::RETIRED_LOOP
+            ));
+        }
+        if let Some(cap) = max_decodes
+            && !MAX_DECODES.contains(&cap)
+        {
+            return refuse(format!(
+                "the loop's max_decodes {cap} is outside 1 to 63; {VERB} was not asked and did not run"
+            ));
+        }
         if !(1..=LOOP_BOUND).contains(&bytes.len()) {
             return refuse(format!(
                 "a wire file of {} bytes is outside 1 to {LOOP_BOUND}; {VERB} was not asked and did not run",
@@ -1072,10 +1163,12 @@ impl ServiceInvoker {
             ));
         }
         tracing::info!(
-            "{agent}: asking the service {VERB}, {} bytes of sha256 {sha256}, for {principal:?}",
+            "{agent}: asking the service {VERB} of the loop {name}, {} bytes of sha256 {sha256}, for {principal:?}",
             bytes.len()
         );
         let sent = Sent::InstallLoop {
+            name,
+            max_decodes,
             sha256,
             bytes,
             principal,
@@ -1153,15 +1246,71 @@ impl ServiceInvoker {
         }
     }
 
-    /// **The loop read back** (Spec 7.4): the service's `loop`, a read as
-    /// `show` is. Its bytes are read exactly to the header's count and
-    /// checked against the header's digest: a short count, a byte past it,
-    /// or a digest that differs is admin-con's `fault`, and nothing of them
-    /// goes on. A refusal before its start is as a verb's; a drop is
-    /// `unknown`, since a read is never listed as standing.
+    /// **The loop read back** (Spec 7.4): the loop [`DEFAULT_LOOP`]'s, at
+    /// every version ([`ServiceInvoker::read_named_loop`]).
     pub async fn read_loop(
         &self,
         agent: &str,
+        principal: &Principal,
+    ) -> Result<LoopRead, VerbFault> {
+        self.read_named_loop(agent, DEFAULT_LOOP, principal).await
+    }
+
+    /// **A read's control connection** (sections 8.9 and 8.12): opened, at
+    /// `needs` or later, or the fault that says the read did not run.
+    async fn read_connection(
+        &self,
+        verb: &str,
+        needs: u64,
+        carries: &str,
+    ) -> Result<admin_service::Connection, VerbFault> {
+        let fault = |kind: &str, message: String| VerbFault {
+            kind: kind.into(),
+            message,
+        };
+        let conn = match self.control().await {
+            Ok(Opened::Open(conn)) => conn,
+            Ok(Opened::Refused(refusal)) => return Err(self.refused_before_start(verb, &refusal)),
+            Err(admin_service::OpenError::Late) => {
+                return Err(fault(
+                    VerbFault::NOT_STARTED,
+                    format!(
+                        "the service's socket answered no opening within {ANSWER_WAIT:?}; {verb} did not run"
+                    ),
+                ));
+            }
+            Err(e) => {
+                let message =
+                    format!("the service's socket did not open ({e}); {verb} did not run");
+                self.entry("service_unreachable", message.clone());
+                return Err(fault(VerbFault::NOT_STARTED, message));
+            }
+        };
+        if conn.version < needs {
+            return Err(fault(
+                VerbFault::NOT_STARTED,
+                format!(
+                    "the service speaks version {}, which carries {carries}; {verb} did not run",
+                    conn.version
+                ),
+            ));
+        }
+        Ok(conn)
+    }
+
+    /// **One loop read back by name** (Spec 7.4; the contract's section
+    /// 8.9): the service's `loop`, a read as `show` is, naming `name` from
+    /// version 10. Its bytes are read exactly to the header's count and
+    /// checked against the header's digest: a short count, a byte past it,
+    /// a digest that differs, or a header naming another loop than the one
+    /// asked or a cap outside 1 to 63 is admin-con's `fault`, and nothing of
+    /// them goes on. A loop other than `default` asked of a service below 10
+    /// is `not_started`. A refusal before its start is as a verb's; a drop
+    /// is `unknown`, since a read is never listed as standing.
+    pub async fn read_named_loop(
+        &self,
+        agent: &str,
+        name: &str,
         principal: &Principal,
     ) -> Result<LoopRead, VerbFault> {
         const VERB: &str = "read-loop";
@@ -1175,35 +1324,25 @@ impl ServiceInvoker {
                 format!("{why}; a read is never listed as standing, so what it read is unknown"),
             ))
         };
-        tracing::info!("{agent}: asking the service {VERB}, for {principal:?}");
-        let mut conn = match self.control().await {
-            Ok(Opened::Open(conn)) => conn,
-            Ok(Opened::Refused(refusal)) => return Err(self.refused_before_start(VERB, &refusal)),
-            Err(admin_service::OpenError::Late) => {
-                return Err(fault(
-                    VerbFault::NOT_STARTED,
-                    format!(
-                        "the service's socket answered no opening within {ANSWER_WAIT:?}; {VERB} did not run"
-                    ),
-                ));
-            }
-            Err(e) => {
-                let message =
-                    format!("the service's socket did not open ({e}); {VERB} did not run");
-                self.entry("service_unreachable", message.clone());
-                return Err(fault(VerbFault::NOT_STARTED, message));
-            }
-        };
-        if conn.version < LOOP_VERSION {
+        if !admin_service::is_loop_name(name) {
             return Err(fault(
                 VerbFault::NOT_STARTED,
                 format!(
-                    "the service speaks version {}, which carries no loop; {VERB} did not run",
-                    conn.version
+                    "the loop's name {name:?} is outside 1 to 64 bytes of a to z, 0 to 9 and -, or is {}; {VERB} was not asked and did not run",
+                    admin_service::RETIRED_LOOP
                 ),
             ));
         }
+        tracing::info!("{agent}: asking the service {VERB} of the loop {name}, for {principal:?}");
+        let (needs, carries) = if name == DEFAULT_LOOP {
+            (LOOP_VERSION, "no loop")
+        } else {
+            (NAMED_VERSION, "no loop by name")
+        };
+        let mut conn = self.read_connection(VERB, needs, carries).await?;
+        let version = conn.version;
         let ask = Ask::Loop {
+            name: (version >= NAMED_VERSION).then(|| name.to_owned()),
             principal: principal.clone(),
         };
         if conn.ask(&ask).await.is_err() {
@@ -1235,7 +1374,7 @@ impl ServiceInvoker {
                         self.entry("service_malformed", message.clone());
                         Err(fault(VerbFault::FAULT, message))
                     };
-                    let length = match header.judge() {
+                    let length = match header.judge_at(version, name) {
                         Ok(length) => length,
                         Err(why) => return mine(format!("frames nothing: {why}")),
                     };
@@ -1290,6 +1429,172 @@ impl ServiceInvoker {
                     return unknown(message);
                 }
             }
+        }
+    }
+
+    /// **The laid loops listed** (Spec 7.4; the contract's section 8.9,
+    /// version 10): the service's `loops`, a read under `read-loop`'s grant
+    /// as `loop` is, answered by every laid loop in name order. A list of
+    /// more than 8, out of name order, or of a loop outside the contract's
+    /// shapes (`admin_service::judge_loops`) is admin-con's `fault`, and
+    /// nothing of it goes on. A service below 10 is `not_started`. A refusal
+    /// before its start is as a verb's; a drop is `unknown`.
+    pub async fn list_loops(
+        &self,
+        agent: &str,
+        principal: &Principal,
+    ) -> Result<LoopsRead, VerbFault> {
+        const VERB: &str = "read-loop";
+        let fault = |kind: &str, message: String| VerbFault {
+            kind: kind.into(),
+            message,
+        };
+        let unknown = |why: String| {
+            Err(fault(
+                VerbFault::UNKNOWN,
+                format!(
+                    "{why}; a read is never listed as standing, so what the list read is unknown"
+                ),
+            ))
+        };
+        tracing::info!("{agent}: asking the service loops, for {principal:?}");
+        let mut conn = self
+            .read_connection(VERB, NAMED_VERSION, "no list of the loops")
+            .await?;
+        let ask = Ask::Loops {
+            principal: principal.clone(),
+        };
+        if conn.ask(&ask).await.is_err() {
+            return unknown("the loops ask was not written whole".to_owned());
+        }
+        let mut started = false;
+        loop {
+            // **Each line within `line_wait`**, as a loop's read.
+            let line = match tokio::time::timeout(self.line_wait, conn.next_control()).await {
+                Ok(line) => line,
+                Err(_) => {
+                    return unknown(format!(
+                        "the service sent no line of the loops ask within {:?}, and its connection was closed",
+                        self.line_wait
+                    ));
+                }
+            };
+            match line {
+                Ok(Some(ControlLine::Started { .. })) if !started => started = true,
+                Ok(Some(ControlLine::Loops(loops))) => {
+                    if let Err(why) = admin_service::judge_loops(&loops) {
+                        let message = format!(
+                            "the service's loops answer is refused: {why}; nothing of it was carried (admin-con's fault)"
+                        );
+                        self.entry("service_malformed", message.clone());
+                        return Err(fault(VerbFault::FAULT, message));
+                    }
+                    return Ok(LoopsRead::Listed(loops));
+                }
+                Ok(Some(ControlLine::Ran(ran))) => {
+                    return self.ended(agent, Final::Ran(ran)).map(LoopsRead::Refused);
+                }
+                Ok(Some(ControlLine::Fault(f))) => {
+                    return Err(fault(VerbFault::FAULT, read_fault_said(VERB, &f)));
+                }
+                Ok(Some(ControlLine::Refused(refusal)))
+                    if !started && VERB_WORDS.contains(&refusal.word.as_str()) =>
+                {
+                    return Err(self.refused_before_start(VERB, &refusal));
+                }
+                Ok(Some(other)) => {
+                    let message = format!(
+                        "the service sent {other:?} on the loops ask's connection, not a line of a read"
+                    );
+                    self.entry("service_malformed", message.clone());
+                    return unknown(message);
+                }
+                Ok(None) | Err(LineError::Io(_) | LineError::Truncated) => {
+                    return unknown(
+                        "the loops ask's connection dropped with the read outstanding".to_owned(),
+                    );
+                }
+                Err(e) => {
+                    let message = format!("the loops ask's connection carried {e}");
+                    self.entry("service_malformed", message.clone());
+                    return unknown(message);
+                }
+            }
+        }
+    }
+
+    /// **One laid loop removed** (Spec 7.4; the contract's section 8.9,
+    /// version 10): the service's `remove_loop`, a verb ask by
+    /// `remove-loop` in everything, its drop table included. A name outside
+    /// the loop grammar (`wires` refused) is the server's defect,
+    /// `not_started` with nothing sent; a service below 10 is `not_started`.
+    /// The answer is the root program's object as it came: `loop_removed`
+    /// naming the loop, or `no_loop`, or a refusal, which admin-con carries
+    /// and never parses.
+    pub async fn remove_loop(
+        &self,
+        agent: &str,
+        name: &str,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "remove-loop";
+        if !admin_service::is_loop_name(name) {
+            return Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message: format!(
+                    "the loop's name {name:?} is outside 1 to 64 bytes of a to z, 0 to 9 and -, or is {}; {VERB} was not asked and did not run",
+                    admin_service::RETIRED_LOOP
+                ),
+            });
+        }
+        tracing::info!("{agent}: asking the service {VERB} of the loop {name}, for {principal:?}");
+        let sent = Sent::RemoveLoop { name, principal };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
+        }
+    }
+
+    /// **A channel's conversation set** (Spec 7.4; the contract's section
+    /// 8.19, version 9): the service's `set_conversation`, a verb ask by
+    /// `set-conversation` in everything, its drop table included. A channel
+    /// past 2^53 - 1, or a conversation outside 1 to 64 bytes of ASCII
+    /// letters, digits, `.`, `_` and `-`, is the server's defect,
+    /// `not_started` with nothing sent; `None` clears the channel's
+    /// conversation. The answer is the root program's object as it came:
+    /// `conversation_kept` naming `at`, or a refusal, which admin-con carries
+    /// and never parses.
+    pub async fn set_conversation(
+        &self,
+        agent: &str,
+        channel: u64,
+        conversation: Option<&str>,
+        principal: &Principal,
+    ) -> Result<VerbOutcome, VerbFault> {
+        const VERB: &str = "set-conversation";
+        let fits = channel <= admin_service::CHANNEL_MAX
+            && conversation.is_none_or(admin_service::is_conversation);
+        if !fits {
+            return Err(VerbFault {
+                kind: VerbFault::NOT_STARTED.into(),
+                message: format!(
+                    "the channel is past {} or the conversation is outside 1 to {} bytes of ASCII letters, digits, ., _ and -; {VERB} was not asked and did not run",
+                    admin_service::CHANNEL_MAX,
+                    admin_service::CONVERSATION_BOUND
+                ),
+            });
+        }
+        tracing::info!(
+            "{agent}: asking the service {VERB} of channel {channel}, for {principal:?}"
+        );
+        let sent = Sent::SetConversation {
+            channel,
+            conversation,
+            principal,
+        };
+        match self.ask_verb(agent, VERB, sent).await {
+            Ok(done) => done,
+            Err(dropped) => self.after_drop(agent, VERB, dropped).await,
         }
     }
 }

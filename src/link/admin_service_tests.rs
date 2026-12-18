@@ -204,14 +204,14 @@ async fn the_fake_judges_an_opening_by_the_table() {
     let answer = read(
         raw_opening(
             &fake.socket,
-            b"{\"weaver_admin\":{\"version\":10,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
+            b"{\"weaver_admin\":{\"version\":11,\"purpose\":\"control\",\"agent\":\"a1\"}}\n",
         )
         .await,
     );
     assert_eq!(answer["refused"]["word"], word::VERSION_UNKNOWN);
     assert_eq!(
         answer["refused"]["versions"],
-        serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9])
+        serde_json::json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     );
     let answer = read(
         raw_opening(
@@ -275,7 +275,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     let fake = FakeService::start(&["show"], "idle");
     for (raw, says) in [
         (
-            &b"{\"open\":{\"version\":9,\"instance\":\"0123456789abcdef\"}}"[..],
+            &b"{\"open\":{\"version\":10,\"instance\":\"0123456789abcdef\"}}"[..],
             "newline",
         ),
         (
@@ -283,7 +283,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
             "version",
         ),
         (
-            b"{\"open\":{\"version\":9,\"instance\":\"0123\"}}\n",
+            b"{\"open\":{\"version\":10,\"instance\":\"0123\"}}\n",
             "instance",
         ),
         (b"{\"opened\":{}}\n", "parse"),
@@ -1015,24 +1015,32 @@ async fn a_log_connection_carries_its_messages_and_the_newest_replaces_the_older
 }
 
 /// **The listener's ceiling bound holds every line admin-con can name**:
-/// twenty-one at version 9, the sixteen, then `lay-schema` and
+/// twenty-three at version 10, the sixteen, then `lay-schema` and
 /// `install-state` (the contract's section 8.16), then `release-turn`,
-/// `refuse-turn` and `install-tables` (sections 8.17 and 8.18), so a
-/// version 9 admin-con's hello is never refused as past its bound. Version 8
-/// names the eighteen.
+/// `refuse-turn`, `install-tables` and `set-conversation` (sections 8.17,
+/// 8.18 and 8.19), then `remove-loop` (section 8.9), so a version 10
+/// admin-con's hello is never refused as past its bound. Version 9 names
+/// the twenty-two and version 8 the eighteen (section 8.3).
 ///
-/// Perturbation (measured 2026-12-16): leave the bound at eighteen, and it
-/// fails.
+/// Perturbation (measured 2026-12-18): leave the bound at twenty-one, and
+/// it fails.
 #[test]
 fn the_ceiling_bound_holds_every_line_admin_con_names() {
     let lines = admin_service::lines(admin_service::VERSION);
-    assert_eq!(admin_service::VERSION, 9);
-    assert_eq!(lines.len(), 21);
+    assert_eq!(admin_service::VERSION, 10);
+    assert_eq!(lines.len(), 23);
     assert_eq!(&lines[16..18], admin_service::MOVE_LINES);
     assert_eq!(
         &lines[18..],
-        ["release-turn", "refuse-turn", "install-tables"]
+        [
+            "release-turn",
+            "refuse-turn",
+            "install-tables",
+            "set-conversation",
+            "remove-loop"
+        ]
     );
+    assert_eq!(admin_service::lines(9).len(), 22);
     assert_eq!(admin_service::lines(8).len(), 18);
     assert_eq!(super::listener::CEILING_BOUND, lines.len());
 }

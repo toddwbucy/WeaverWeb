@@ -98,6 +98,8 @@ mod service_hold_tests;
 #[cfg(test)]
 mod service_invoker_tests;
 #[cfg(test)]
+mod service_named_tests;
+#[cfg(test)]
 mod service_prompt_tests;
 #[cfg(test)]
 mod service_seed_tests;

@@ -43,7 +43,7 @@ use serde_json::Value;
 use crate::cycle::{self, Card, Entry, Mark, NOT_IN_WINDOW, Reader, Reads, START_LEFT};
 use crate::schema_file::SchemaFile;
 use crate::store::{AgentId, Store};
-use crate::surfaces::reading::{Landed, PlaneView, Seams, fault, lag_mark, not_found, readable};
+use crate::surfaces::reading::{Landed, PlaneView, Seams, fault, not_found, readable};
 use crate::surfaces::setup::{RailStep, agent_rail};
 use crate::traceview::TraceEvent;
 
@@ -1111,8 +1111,26 @@ async fn stream(
         ));
         wrote |= cycle::enter(&mut held, e);
     }
-    if wrote {
+    // **A resumed stream sends the entries card again where the page drew
+    // a write** (Spec 6.5): a connection lost between a write's card and
+    // its entries card resumes past the card, and the entries card carries
+    // no id of its own, so the browser may hold the card before it.
+    if wrote || (last_id.is_some() && !held.is_empty()) {
         first.push(entries_event(&agent, shown.as_deref(), &held, whole));
+    }
+    // **A turn begun between the page and the stream** (Spec 6.5): its
+    // `turn.started` landed before the subscription, so where the page
+    // follows the latest turn and the window's latest is another, the
+    // stream names it at once, as after a lag, and the page draws it.
+    if follow {
+        let latest = reader.turn(id.as_str(), None).id;
+        if latest.is_some() && latest != shown {
+            first.push(
+                SseEvent::default()
+                    .event("turn")
+                    .data(latest.unwrap_or_default()),
+            );
+        }
     }
     let cursor = turn.cursor.max(after);
     // The highest sequence sent: what the stream reads again after a lag
@@ -1126,8 +1144,10 @@ async fn stream(
             // broadcast dropped events for this view, but the window holds
             // what its ring keeps, so the turn is read again and each card
             // past the last sent goes out, with the entries card whole; only
-            // what the ring no longer holds is marked lost.
-            Landed::Lagged(n) => {
+            // what the ring no longer holds is marked lost, with no count:
+            // the broadcast's count takes in what the ring gave back, and
+            // the window's sequence may skip, so neither counts the loss.
+            Landed::Lagged(_) => {
                 if follow {
                     let latest = reader.turn(&key, None).id;
                     if latest.is_some() && latest != shown {
@@ -1140,7 +1160,7 @@ async fn stream(
                 }
                 let mut sent = Vec::new();
                 if reader.oldest(&key).is_some_and(|oldest| oldest > last + 1) {
-                    sent.push(lag_mark(n));
+                    sent.push(lost_mark());
                 }
                 let now = reader.turn(&key, shown.as_deref());
                 let sent_to = last;
@@ -1207,6 +1227,14 @@ async fn stream(
 #[template(path = "cycle_entries.html")]
 struct EntriesCard<'a> {
     x: &'a EntriesView,
+}
+
+/// **The cycle's mark for events the window no longer holds** (Spec 6.5),
+/// after a lag the ring did not cover.
+fn lost_mark() -> SseEvent {
+    SseEvent::default()
+        .event("mark")
+        .data("the view fell behind the window: events it no longer holds are not shown")
 }
 
 /// The entries card as one SSE event, `entries`, its data the card's HTML.

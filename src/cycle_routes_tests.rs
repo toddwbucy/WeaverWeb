@@ -711,3 +711,161 @@ async fn the_stream_catches_up_and_reads_the_window_again_after_a_lag() {
     );
     assert!(read.contains("ev-1199"), "the cards past the lag");
 }
+
+/// **A followed stream names a turn begun before it opened** (Spec 6.5): a
+/// page drawn on t1 whose stream opens after t2 started receives t2 as a
+/// `turn` event at once, its `turn.started` having landed before the
+/// stream subscribed; a stream pinned to a turn without following names
+/// nothing.
+///
+/// Perturbation (measured 2026-12-18): drop the stream's first check of the latest turn, and the
+/// followed stream never names t2.
+#[tokio::test]
+async fn a_followed_stream_names_a_turn_begun_before_it_opened() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let windows = rig.listener.windows();
+    windows.ingest(
+        &karl,
+        ev(
+            1,
+            Some("t1"),
+            "turn.started",
+            1_000,
+            json!({ "request": "hello" }),
+        ),
+    );
+    windows.ingest(
+        &karl,
+        ev(
+            2,
+            Some("t2"),
+            "turn.started",
+            1_100,
+            json!({ "request": "next" }),
+        ),
+    );
+    let mut followed = open(&rig, &karl, "after=1&turn=t1&follow=1", &session).await;
+    let got = until(&mut followed, "event: turn").await;
+    assert!(got.contains("data: t2"), "{got}");
+    let mut pinned = open(&rig, &karl, "after=1&turn=t1", &session).await;
+    let got = until(&mut pinned, "event: turn").await;
+    assert!(!got.contains("event: turn"), "{got}");
+}
+
+/// **A resumed stream sends the entries card again** (Spec 6.5): a browser
+/// resuming past a write's card, its `Last-Event-ID` naming it, receives
+/// the entries card holding that write, which a stream opened at the same
+/// cursor by the page does not send.
+///
+/// Perturbation (measured 2026-12-18): send the entries card on a resumed stream only where a
+/// write lands after it, and the resumed stream never sends it.
+#[tokio::test]
+async fn a_resumed_stream_sends_the_entries_card_again() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let windows = rig.listener.windows();
+    windows.ingest(
+        &karl,
+        ev(
+            1,
+            Some("t1"),
+            "turn.started",
+            1_000,
+            json!({ "request": "hello" }),
+        ),
+    );
+    windows.ingest(
+        &karl,
+        ev(
+            2,
+            Some("t1"),
+            "state.write",
+            1_050,
+            json!({ "key": "drawn", "value": 1 }),
+        ),
+    );
+    let response = rig
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/agents/{karl}/cycle/stream?after=1&turn=t1"))
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::COOKIE, format!("__Host-weaver_session={session}"))
+                .header("last-event-id", "2")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut resumed = response.into_body().into_data_stream();
+    let got = until(&mut resumed, ">drawn</a>").await;
+    assert!(got.contains("event: entries"), "{got}");
+    assert!(!got.contains("ev-2"), "the card is not sent again: {got}");
+    let mut opened = open(&rig, &karl, "after=2&turn=t1", &session).await;
+    let got = until(&mut opened, "event: entries").await;
+    assert!(!got.contains("event: entries"), "{got}");
+}
+
+/// **A view past the window's ring marks the loss with no count** (Spec
+/// 6.5): a stream that falls behind by more than the window holds sends,
+/// before the cards the window still holds, one mark saying events it no
+/// longer holds are not shown, naming no count, since the broadcast's count
+/// takes in what the window gave back.
+///
+/// Perturbation (measured 2026-12-18): mark the lag with the broadcast's count, and the mark
+/// names a number.
+#[tokio::test]
+async fn a_view_past_the_windows_ring_marks_the_loss_with_no_count() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let windows = rig.listener.windows();
+    windows.ingest(
+        &karl,
+        ev(
+            1,
+            Some("t1"),
+            "turn.started",
+            1_000,
+            json!({ "request": "hello" }),
+        ),
+    );
+    let mut stream = open(&rig, &karl, "after=1&turn=t1", &session).await;
+    for seq in 2..=crate::traceview::RING_CAP as u64 + 100 {
+        windows.ingest(
+            &karl,
+            ev(
+                seq,
+                Some("t1"),
+                "model.output",
+                1_040,
+                json!({ "emission": "x" }),
+            ),
+        );
+    }
+    // The mark leads the lag's batch, before the cards the window holds.
+    let mut read = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let ended = |read: &str| {
+        read.find("event: mark")
+            .is_some_and(|at| read[at..].contains("\n\n"))
+    };
+    while let Ok(Some(Ok(chunk))) = tokio::time::timeout_at(deadline, stream.next()).await {
+        read.push_str(&String::from_utf8_lossy(&chunk));
+        if ended(&read) {
+            break;
+        }
+    }
+    let mark = &read[read.find("event: mark").expect("the loss's mark")..];
+    let mark = &mark[..mark.find("\n\n").unwrap_or(mark.len())];
+    assert!(
+        mark.contains("events it no longer holds are not shown"),
+        "{mark}"
+    );
+    assert!(!mark.chars().any(|c| c.is_ascii_digit()), "{mark}");
+}

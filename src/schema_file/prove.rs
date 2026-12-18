@@ -27,11 +27,15 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 use super::{ColumnType, Query, SchemaFile, Table, TableKey};
 
-/// **One query's verdict**: its name, and why it is refused where it is.
+/// **One query's verdict**: its name, why it is refused where it is, and
+/// the tables its preparation read, in the order the authorizer met them
+/// (`json_each` and `json_tree` among them where it calls them). The data
+/// cycle's band and read mark name them (Spec 6.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verdict {
     pub name: String,
     pub refused: Option<String>,
+    pub reads: Vec<String>,
 }
 
 /// **The statement that stands one table**, as the member stands it:
@@ -134,9 +138,11 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
             *denied.lock().unwrap_or_else(|e| e.into_inner()) = None;
             read.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let refused = one(&conn, query, &denied, &read, &appended).err();
+            let reads = read.lock().unwrap_or_else(|e| e.into_inner()).clone();
             Verdict {
                 name: query.name.clone(),
                 refused,
+                reads,
             }
         })
         .collect();
@@ -264,7 +270,8 @@ required = false
             prove(&template).unwrap(),
             vec![Verdict {
                 name: "entry".into(),
-                refused: None
+                refused: None,
+                reads: vec!["entries".into()],
             }]
         );
         for (sql, parameters) in [

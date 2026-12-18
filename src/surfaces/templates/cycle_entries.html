@@ -1,0 +1,19 @@
+{#- **The State lane's entries card** (Spec 6.5; the operator's pick of
+    2026-12-17): each entry the turn's `state.write` records say the loop
+    wrote through the tee, its key (a link opening the write) and its value,
+    the later write of a key standing over the earlier and saying so. Drawn
+    in the page and sent whole by the cycle's stream as a write lands, by its
+    `id`. -#}
+<div class="cycle-entries" id="cycle-entries">
+  <h3><a href="{{ x.href }}">The loop's entries</a></h3>
+  <p class="note read">{{ x.said }}</p>
+  {%- if x.entries.is_empty() %}
+  <p class="note">{{ x.none }}</p>
+  {%- else %}
+  <ul>
+    {%- for e in x.entries %}
+    <li><a href="{{ e.href }}">{{ e.key }}</a> <span class="pill mark-written">written by the loop</span> {% if let Some(v) = e.value %}{{ v }}{% else %}<span class="absent">absent</span>{% endif %} (event {{ e.seq }}{% if !e.over.is_empty() %}, over the write of event {{ e.over }}{% endif %})</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</div>

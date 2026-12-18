@@ -482,11 +482,11 @@ pub const CHAT_SAID: &str = "Each turn goes through the gate and lands on the tr
 /// as the board's Talk to the agent tab reads them: why no composer
 /// stands, or the shared-conversation note and the page's wait.
 /// Presentation alone: the turn's route checks everything again.
-struct Chat {
-    said: Option<&'static str>,
-    shared: Option<&'static str>,
+pub(crate) struct Chat {
+    pub(crate) said: Option<&'static str>,
+    pub(crate) shared: Option<&'static str>,
     /// The page's wait for an answer, the silence bound, in seconds.
-    wait: u64,
+    pub(crate) wait: u64,
 }
 
 /// The value of the query's member `name`, if any: its first, whatever it

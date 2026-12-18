@@ -1,0 +1,1100 @@
+//! conforms: web-the-cycle-draws-four-lanes-and-a-band-that-only-reads
+//!
+//! **The agent page as the data cycle** (Spec 6.5, act b; the operator's
+//! rulings of 2026-12-17): `GET /agents/{agent}/cycle`, a view of the Agent
+//! tab, under the agent page's grant rule (`reading::readable`: an agent
+//! without a grant answers 404, as an unknown one). Reads are not audited.
+//!
+//! **Four lanes and a band**: Loop (the loop the turn ran, and the laid
+//! schema's named queries with the tables each reads), Trace (the turn's
+//! events, each a card with its mark), Filter (what the agent holds today in
+//! the place the filter's rules will show) and State (each table of the laid
+//! schema with its rows sent at the latest install, and the entries card:
+//! the entries the turn's `state.write` records say the loop wrote through
+//! the tee, the operator's pick of 2026-12-17), and along their foot a
+//! band from State back to Loop that only reads, lit while a query's read is
+//! the event shown. **No lane writes**: the page offers no form but the
+//! chat's, whose turn goes through the gate.
+//!
+//! **A turn, live**, through the one trace reader (`crate::cycle::Reader`):
+//! the page draws the window's events of the turn, and
+//! `GET /agents/{agent}/cycle/stream` sends each card that lands after,
+//! rendered here, the browser placing what it is sent (`cycle.js`). The
+//! stream is the live view's, re-checked as it is (`reading::live`).
+//!
+//! **What the left column opens** (`open=`): the loop, a query, an append, the
+//! election, a table, the entries or an event. Editing is act c; the caught mark, the
+//! State lane's counts from the trace and the Filter lane's rules arrive
+//! with WeaverAgent's filter (act f), and the page says so in its "Not in
+//! this version" note.
+
+use std::collections::BTreeMap;
+
+use askama::Template;
+use axum::Router;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, header};
+use axum::response::sse::Event as SseEvent;
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::cycle::{self, Card, Entry, Mark, Reader, Reads, START_LEFT};
+use crate::schema_file::SchemaFile;
+use crate::store::{AgentId, Store};
+use crate::surfaces::reading::{PlaneView, Seams, fault, not_found, readable};
+use crate::surfaces::setup::{RailStep, agent_rail};
+use crate::traceview::TraceEvent;
+
+/// **The Filter lane's sentence** (the operator's ruling of 2026-12-17).
+pub const FILTER_SAID: &str = "The filter's rules will show here.";
+
+/// **The election's card**, the tee's, which runs on every event.
+pub const ELECTION_SAID: &str = "copied into the agent's event rows, every event";
+
+/// **What the State lane's counts are.**
+pub const STATE_SAID: &str =
+    "Weaver Web holds no copy of the agent's state: a count is what its records say.";
+
+/// **What the entries card is** (the operator's pick of 2026-12-17).
+pub const ENTRIES_SAID: &str = "The loop's keyed entries, written through the tee: what the turn's write records say. Weaver Web holds no copy of them.";
+
+/// **The entries card, empty.**
+pub const NO_ENTRY: &str = "the loop wrote no entry this turn";
+
+/// **The band, unlit.**
+pub const BAND_UNLIT: &str = "The band from State back to the loop lights when the event shown is a query's read. The loop only reads state.";
+
+/// **What this version does not offer** (Spec 6.5).
+pub const NOT_IN_THIS_VERSION: [&str; 2] = [
+    "No event is marked caught yet: the caught mark, the State lane's counts from the trace and the Filter lane's rules arrive with WeaverAgent's filter.",
+    "Nothing is edited here yet: a rule, a query or a table changed and saved is a new schema version, so a new agent, and editing comes in its own act.",
+];
+
+/// The behaviour tables, whose rows name an append as their action.
+const BEHAVIOUR_TABLES: [&str; 4] = ["gate_input", "state_output", "model_output", "supervisory"];
+
+/// The turns the page offers, the window's latest first.
+const TURNS_MOST: usize = 12;
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CycleQuery {
+    turn: Option<String>,
+    open: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct StreamQuery {
+    turn: Option<String>,
+    follow: Option<String>,
+    after: Option<u64>,
+}
+
+/// The cycle's routes, taking the reading surface's seams.
+pub fn routes(seams: Seams) -> Router<Store> {
+    let page_seams = seams.clone();
+    Router::new()
+        .route(
+            "/agents/{agent}/cycle",
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Query(query): Query<CycleQuery>| {
+                    let seams = page_seams.clone();
+                    async move { page(store, &seams, headers, agent, query).await }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/cycle/stream",
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Query(query): Query<StreamQuery>| {
+                    let seams = seams.clone();
+                    async move { stream(store, &seams, headers, agent, query).await }
+                },
+            ),
+        )
+}
+
+// ---------- what the lanes read ----------
+
+/// **The laid schema and its proof**: the file of the version laid, and
+/// each named query's tables.
+struct Laid {
+    version: i64,
+    file: SchemaFile,
+    reads: Reads,
+    refused: BTreeMap<String, String>,
+}
+
+async fn laid(store: &Store, id: &AgentId) -> anyhow::Result<Option<(String, Laid)>> {
+    let Some(laid) = store.schema_laid(id).await? else {
+        return Ok(None);
+    };
+    let Some(version) = store.schema_version(&laid.version_id).await? else {
+        return Ok(None);
+    };
+    // A version laid was judged at its save; one that no longer reads under
+    // today's parse is drawn as no laid schema, never guessed at.
+    let Ok(file) = crate::schema_file::parse(version.text.as_bytes()) else {
+        return Ok(None);
+    };
+    let (reads, refused) = proved(&file);
+    Ok(Some((
+        laid.version_id,
+        Laid {
+            version: version.version,
+            file,
+            reads,
+            refused,
+        },
+    )))
+}
+
+/// **Each query's tables and refusal**, from the proof
+/// (`schema_file::prove`).
+#[cfg(feature = "schema")]
+fn proved(file: &SchemaFile) -> (Reads, BTreeMap<String, String>) {
+    let mut reads = Reads::new();
+    let mut refused = BTreeMap::new();
+    if let Ok(verdicts) = crate::schema_file::prove::prove(file) {
+        for v in verdicts {
+            if let Some(why) = v.refused {
+                refused.insert(v.name.clone(), why);
+            }
+            reads.insert(v.name, v.reads);
+        }
+    }
+    (reads, refused)
+}
+
+/// **A build without the proof** (`--no-default-features`) names no
+/// query's tables: the read mark says the laid schema does not name them.
+#[cfg(not(feature = "schema"))]
+fn proved(_file: &SchemaFile) -> (Reads, BTreeMap<String, String>) {
+    (Reads::new(), BTreeMap::new())
+}
+
+// ---------- the page's views ----------
+
+/// **One card as the page draws it.**
+pub(crate) struct CardView {
+    id: String,
+    seq: u64,
+    at: Option<String>,
+    kind: Option<String>,
+    line: String,
+    members: Vec<(&'static str, Option<String>)>,
+    mark_word: &'static str,
+    mark_label: &'static str,
+    mark_said: String,
+    replayed: bool,
+    gap: Option<String>,
+    href: String,
+    here: bool,
+}
+
+fn card_view(agent: &str, turn: Option<&str>, card: &Card, open_seq: Option<u64>) -> CardView {
+    let mut href = format!("/agents/{agent}/cycle?");
+    if let Some(turn) = turn {
+        href.push_str(&format!("turn={}&", enc(turn)));
+    }
+    href.push_str(&format!("open=event:{}", card.seq));
+    CardView {
+        id: format!("ev-{}", card.seq),
+        seq: card.seq,
+        at: card.at_ms.map(|ms| format!("+{ms} ms")),
+        kind: card.kind.clone(),
+        line: card.line.clone(),
+        members: card
+            .members
+            .iter()
+            .map(|(name, value)| (*name, value.as_deref().map(cycle::one_line)))
+            .collect(),
+        mark_word: card.mark.word(),
+        mark_label: match card.mark {
+            Mark::Read { .. } => "read by the loop",
+            Mark::Written { .. } => "written by the loop",
+            Mark::TraceOnly => "trace only",
+        },
+        mark_said: card.mark.said(),
+        replayed: card.replayed,
+        gap: card.gap.clone(),
+        href,
+        here: open_seq == Some(card.seq),
+    }
+}
+
+/// **One card rendered alone**, as the stream sends it.
+#[derive(Template)]
+#[template(path = "cycle_card.html")]
+struct CardFragment<'a> {
+    c: &'a CardView,
+}
+
+struct QueryView {
+    name: String,
+    reads: Vec<String>,
+    refused: Option<String>,
+    href: String,
+}
+
+/// **The Loop lane.**
+struct LoopLane {
+    name: Option<String>,
+    file: Option<String>,
+    sha256: Option<String>,
+    max_decodes: Option<String>,
+    /// Where the loop was read from.
+    from: &'static str,
+    href: String,
+    queries: Vec<QueryView>,
+    laid: Option<String>,
+}
+
+struct AppendView {
+    name: String,
+    table: String,
+    rows: Vec<String>,
+    href: String,
+}
+
+/// **The Filter lane**: what the agent holds today.
+struct FilterLane {
+    appends: Vec<AppendView>,
+    election: Option<String>,
+}
+
+struct TableView {
+    name: String,
+    count: Option<i32>,
+    source: &'static str,
+    href: String,
+}
+
+struct StateLane {
+    tables: Vec<TableView>,
+    install: Option<&'static str>,
+    entries: EntriesView,
+}
+
+/// **One entry on the entries card.**
+pub(crate) struct EntryView {
+    key: String,
+    value: Option<String>,
+    href: String,
+    seq: u64,
+    over: String,
+}
+
+/// **The State lane's entries card** (Spec 6.5; the operator's pick of
+/// 2026-12-17), drawn in the page and sent whole by the stream as a write
+/// lands, by its `id`.
+pub(crate) struct EntriesView {
+    said: &'static str,
+    none: &'static str,
+    href: String,
+    entries: Vec<EntryView>,
+}
+
+fn entries_view(agent: &str, turn: Option<&str>, held: &[Entry]) -> EntriesView {
+    EntriesView {
+        said: ENTRIES_SAID,
+        none: NO_ENTRY,
+        href: href(agent, turn, "entries"),
+        entries: held
+            .iter()
+            .map(|e| EntryView {
+                key: e.key.clone(),
+                value: e.value.as_deref().map(cycle::one_line),
+                href: href(agent, turn, &format!("event:{}", e.seq)),
+                seq: e.seq,
+                over: e
+                    .over
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            })
+            .collect(),
+    }
+}
+
+/// **What the left column shows.**
+struct Opened {
+    crumb: &'static str,
+    title: String,
+    facts: Vec<(String, String)>,
+    list: Vec<String>,
+    pre: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "cycle_page.html")]
+struct CyclePage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    agent_id: String,
+    name: String,
+    label: String,
+    roles: String,
+    steps: Vec<RailStep>,
+    mark: String,
+    mark_class: &'static str,
+    planes: Vec<PlaneView>,
+    turn: Option<String>,
+    turns: Vec<(String, String, bool)>,
+    follow_href: String,
+    following: bool,
+    start_left: Option<&'static str>,
+    window_said: String,
+    stream: String,
+    cards: Vec<CardView>,
+    loop_lane: LoopLane,
+    filter: FilterLane,
+    filter_said: &'static str,
+    election_said: &'static str,
+    state: StateLane,
+    state_said: &'static str,
+    band: Option<String>,
+    band_unlit: &'static str,
+    opened: Opened,
+    not_in_version: [&'static str; 2],
+    chat: super::ring::Chat,
+    chat_said: &'static str,
+    held: Option<super::held::HeldPanel>,
+}
+
+/// The value at a dotted path of a JSON object, said.
+fn said_at(value: &Value, path: &str) -> Option<String> {
+    let mut here = value;
+    for part in path.split('.') {
+        here = here.get(part)?;
+    }
+    match here {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// **The loop the turn ran** (Spec 6.5): at version 10 the named loop
+/// `turn.started` names, read against the run's `load` event's `loops`;
+/// else the `load` event's `composer`; else the register row's member.
+fn loop_of(
+    turn_events: &[TraceEvent],
+    load: Option<&TraceEvent>,
+    ran: Option<&str>,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    &'static str,
+) {
+    let named = turn_events
+        .iter()
+        .find(|e| e.kind.as_deref() == Some("turn.started"))
+        .and_then(|e| said_at(&e.raw, "payload.loop"));
+    let payload = load.map(|l| l.raw.get("payload").cloned().unwrap_or(Value::Null));
+    if let (Some(name), Some(payload)) = (&named, &payload)
+        && let Some(found) = payload
+            .get("loops")
+            .and_then(Value::as_array)
+            .and_then(|loops| {
+                loops
+                    .iter()
+                    .find(|l| l.get("name").and_then(Value::as_str) == Some(name))
+            })
+    {
+        return (
+            Some(name.clone()),
+            said_at(found, "file"),
+            said_at(found, "sha256"),
+            said_at(found, "max_decodes"),
+            "the loop turn.started names, read against the load event's loops",
+        );
+    }
+    if let Some(payload) = &payload
+        && let Some(composer) = payload.get("composer")
+    {
+        let compiled = composer.get("file").is_none();
+        return (
+            named.or_else(|| compiled.then(|| "compiled".to_owned())),
+            said_at(composer, "file"),
+            said_at(composer, "sha256"),
+            None,
+            "the load event's composer",
+        );
+    }
+    match ran {
+        Some("compiled") => (
+            named,
+            None,
+            None,
+            None,
+            "the register's record of which loop ran",
+        ),
+        Some(ran) => (
+            named,
+            None,
+            Some(ran.to_owned()),
+            None,
+            "the register's record of which loop ran",
+        ),
+        None => (named, None, None, None, "no record names the loop"),
+    }
+}
+
+/// The behaviour row's words for the Filter lane: its table and key.
+fn behaviour_said(table: &str, row: &serde_json::Map<String, Value>) -> String {
+    let get = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("absent");
+    if table == "supervisory" {
+        format!("supervisory row {}", get("id"))
+    } else {
+        format!("{table}: {} {}", get("verb"), get("noun_kind"))
+    }
+}
+
+/// A query member's value, form-encoded.
+fn enc(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+/// The page's address with `turn` and `open`.
+fn href(agent: &str, turn: Option<&str>, open: &str) -> String {
+    let mut href = format!("/agents/{agent}/cycle?");
+    if let Some(turn) = turn {
+        href.push_str(&format!("turn={}&", enc(turn)));
+    }
+    href.push_str(&format!("open={}", enc(open)));
+    href
+}
+
+/// The window's turns, latest first, each with its link.
+fn turns_of(agent: &str, held: &[TraceEvent], shown: Option<&str>) -> Vec<(String, String, bool)> {
+    let mut seen: Vec<String> = Vec::new();
+    for e in held.iter().rev() {
+        if e.kind.as_deref() == Some("turn.started")
+            && let Some(t) = &e.turn
+            && !seen.contains(t)
+        {
+            seen.push(t.clone());
+            if seen.len() == TURNS_MOST {
+                break;
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|t| {
+            let link = format!("/agents/{agent}/cycle?turn={}", enc(&t));
+            let here = shown == Some(t.as_str());
+            (t, link, here)
+        })
+        .collect()
+}
+
+async fn page(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: CycleQuery,
+) -> Response {
+    let (session, id, roles) = match readable(&store, &seams.policy, &headers, &agent).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let row = match store.agent(&id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return not_found(),
+        Err(e) => return fault(e),
+    };
+    let read = async {
+        let admin = store.is_admin(&session.person_id).await?;
+        let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent)
+            .await?
+            .with_hold(&store, &seams.asker, &session.person_id)
+            .await?;
+        let setup = if admin {
+            store.setup_of_agent(id.as_str()).await?
+        } else {
+            None
+        };
+        let granted = store.verbs_on(&session.person_id, &id).await?;
+        let shared = store.shared_turn().await?.iter().any(|a| a == id.as_str());
+        let laid = laid(&store, &id).await?;
+        let installed = store.cycle_installed(&id).await?;
+        let (ran, _) = store.loop_ran(&id).await?;
+        Ok::<_, anyhow::Error>((admin, chrome, setup, granted, shared, laid, installed, ran))
+    };
+    let (admin, chrome, setup, granted, shared, laid, installed, ran) = match read.await {
+        Ok(read) => read,
+        Err(e) => return fault(e),
+    };
+    // The installed counts stand for the version laid only where the latest
+    // install was judged against it.
+    let installed = match (&installed, &laid) {
+        (Some(i), Some((version_id, _))) if &i.laid_version_id == version_id => installed,
+        _ => None,
+    };
+    let behaviour = match &installed {
+        Some(i) => match store
+            .cycle_rows_sent(&i.first_record, &BEHAVIOUR_TABLES)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(e) => return fault(e),
+        },
+        None => Vec::new(),
+    };
+
+    let reader = Reader::new(seams.windows.clone());
+    let turn = reader.turn(id.as_str(), query.turn.as_deref());
+    let following = query.turn.is_none();
+    let load = turn
+        .events
+        .iter()
+        .find_map(|e| e.run.clone())
+        .and_then(|run| reader.load_of(id.as_str(), &run));
+    let empty_reads = Reads::new();
+    let reads = laid.as_ref().map(|(_, l)| &l.reads).unwrap_or(&empty_reads);
+    let start = cycle::start_ms(&turn);
+    let held = cycle::entries(&turn.events);
+    let open = query.open.as_deref().unwrap_or("");
+    let open_seq = open
+        .strip_prefix("event:")
+        .and_then(|s| s.parse::<u64>().ok());
+    let shown = turn.id.as_deref();
+    let cards: Vec<(Card, CardView)> = turn
+        .events
+        .iter()
+        .map(|e| {
+            let c = cycle::card(e, start, reads);
+            let v = card_view(&agent, query.turn.as_deref(), &c, open_seq);
+            (c, v)
+        })
+        .collect();
+
+    // The Loop lane.
+    let (loop_name, loop_file, loop_sha, max_decodes, loop_from) =
+        loop_of(&turn.events, load.as_ref(), ran.as_deref());
+    let queries = laid
+        .as_ref()
+        .map(|(_, l)| {
+            l.file
+                .queries
+                .iter()
+                .map(|q| QueryView {
+                    name: q.name.clone(),
+                    reads: l.reads.get(&q.name).cloned().unwrap_or_default(),
+                    refused: l.refused.get(&q.name).cloned(),
+                    href: href(&agent, query.turn.as_deref(), &format!("query:{}", q.name)),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let loop_lane = LoopLane {
+        name: loop_name.clone(),
+        file: loop_file.clone(),
+        sha256: loop_sha.clone(),
+        max_decodes: max_decodes.clone(),
+        from: loop_from,
+        href: href(&agent, query.turn.as_deref(), "loop"),
+        queries,
+        laid: laid.as_ref().map(|(_, l)| format!("version {}", l.version)),
+    };
+
+    // The Filter lane: each named append with the behaviour rows sent that
+    // name it, and the election.
+    let mut naming: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (table, value) in &behaviour {
+        if let Ok(Value::Object(row)) = serde_json::from_str::<Value>(value)
+            && row.get("action_kind").and_then(Value::as_str) == Some("append")
+            && let Some(action) = row.get("action").and_then(Value::as_str)
+        {
+            naming
+                .entry(action.to_owned())
+                .or_default()
+                .push(behaviour_said(table, &row));
+        }
+    }
+    let filter = FilterLane {
+        appends: laid
+            .as_ref()
+            .map(|(_, l)| {
+                l.file
+                    .appends
+                    .iter()
+                    .map(|a| AppendView {
+                        name: a.name.clone(),
+                        table: a.table.clone(),
+                        rows: naming.get(&a.name).cloned().unwrap_or_default(),
+                        href: href(&agent, query.turn.as_deref(), &format!("rule:{}", a.name)),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        election: laid.as_ref().and_then(|(_, l)| {
+            l.file.election.as_ref().map(|e| {
+                if e.all_kinds {
+                    "every kind, with its envelope".to_owned()
+                } else {
+                    e.keys
+                        .iter()
+                        .map(|k| k.kind.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            })
+        }),
+    };
+
+    // The State lane.
+    let counts: BTreeMap<&str, i32> = installed
+        .as_ref()
+        .map(|i| i.tables.iter().map(|(t, n)| (t.as_str(), *n)).collect())
+        .unwrap_or_default();
+    let state = StateLane {
+        tables: laid
+            .as_ref()
+            .map(|(_, l)| {
+                l.file
+                    .tables
+                    .iter()
+                    .map(|t| TableView {
+                        name: t.name.clone(),
+                        count: counts.get(t.name.as_str()).copied(),
+                        source: if counts.contains_key(t.name.as_str()) {
+                            "laid at install"
+                        } else {
+                            "no rows sent at install"
+                        },
+                        href: href(&agent, query.turn.as_deref(), &format!("table:{}", t.name)),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        install: installed.is_none().then_some(
+            "No install of state has been answered for the version laid, so no table's rows are counted.",
+        ),
+        entries: entries_view(&agent, query.turn.as_deref(), &held),
+    };
+
+    // The band, and what is opened.
+    let band = open_seq
+        .and_then(|seq| cards.iter().find(|(c, _)| c.seq == seq))
+        .and_then(|(c, _)| match &c.mark {
+            Mark::Read { .. } => Some(c.mark.said()),
+            Mark::Written { .. } | Mark::TraceOnly => None,
+        });
+    let opened = match opened(
+        &store,
+        &held,
+        open,
+        &cards,
+        laid.as_ref().map(|(_, l)| l),
+        installed.as_ref(),
+        &loop_lane,
+    )
+    .await
+    {
+        Ok(opened) => opened,
+        Err(e) => return fault(e),
+    };
+
+    let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
+    let chat_why = super::loop_grid::talk_said(
+        row.admin_alone(),
+        granted.contains("turn"),
+        row.gate.connected,
+    );
+    let held = super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now());
+    let window_held = seams.windows.snapshot(id.as_str()).unwrap_or_default();
+    let mut stream = format!("/agents/{agent}/cycle/stream?after={}", turn.cursor);
+    if let Some(t) = shown {
+        stream.push_str(&format!("&turn={}", enc(t)));
+    }
+    if following {
+        stream.push_str("&follow=1");
+    }
+    let page = CyclePage {
+        here: "agents",
+        who: session.name,
+        admin,
+        chrome,
+        name: row.name.clone(),
+        label: format!("{}/{}", row.r#box, row.name),
+        roles: roles.join(", "),
+        steps: setup.as_ref().map(agent_rail).unwrap_or_default(),
+        mark,
+        mark_class,
+        planes: crate::surfaces::reading::planes_of(&seams.asker, &row),
+        turn: turn.id.clone(),
+        turns: turns_of(&agent, &window_held, shown),
+        follow_href: format!("/agents/{agent}/cycle"),
+        following,
+        start_left: (turn.id.is_some() && !turn.started).then_some(START_LEFT),
+        window_said: format!(
+            "The turn is read from the live window: what this server holds in memory of the agent's trace now, at most {} events, not a record.",
+            cycle::window_bound()
+        ),
+        stream,
+        cards: cards.into_iter().map(|(_, v)| v).collect(),
+        loop_lane,
+        filter,
+        filter_said: FILTER_SAID,
+        election_said: ELECTION_SAID,
+        state,
+        state_said: STATE_SAID,
+        band,
+        band_unlit: BAND_UNLIT,
+        opened,
+        not_in_version: NOT_IN_THIS_VERSION,
+        chat: super::ring::Chat {
+            said: chat_why,
+            shared: (chat_why.is_none() && shared).then_some(super::loop_grid::TALK_SHARED),
+            wait: seams.asker.silence().as_secs(),
+        },
+        chat_said: super::ring::CHAT_SAID,
+        held,
+        agent_id: agent,
+    };
+    match page.render() {
+        Ok(html) => ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// **What the left column opens** (Spec 6.5).
+async fn opened(
+    store: &Store,
+    held: &[Entry],
+    open: &str,
+    cards: &[(Card, CardView)],
+    laid: Option<&Laid>,
+    installed: Option<&crate::store::cycle::Installed>,
+    loop_lane: &LoopLane,
+) -> anyhow::Result<Opened> {
+    let nothing = Opened {
+        crumb: "Opened",
+        title: "Nothing opened".to_owned(),
+        facts: Vec::new(),
+        list: vec![
+            "Open the loop, a query, a rule, a table, the entries or an event: each is a link on the lanes."
+                .to_owned(),
+        ],
+        pre: None,
+    };
+    let absent = |v: &Option<String>| v.clone().unwrap_or_else(|| "absent".to_owned());
+    if open == "loop" {
+        return Ok(Opened {
+            crumb: "The loop",
+            title: absent(&loop_lane.name),
+            facts: vec![
+                ("file".to_owned(), absent(&loop_lane.file)),
+                ("sha256".to_owned(), absent(&loop_lane.sha256)),
+                ("max_decodes".to_owned(), absent(&loop_lane.max_decodes)),
+                ("schema laid".to_owned(), absent(&loop_lane.laid)),
+                ("read from".to_owned(), loop_lane.from.to_owned()),
+            ],
+            list: Vec::new(),
+            pre: None,
+        });
+    }
+    if let Some(name) = open.strip_prefix("query:") {
+        let Some(q) = laid.and_then(|l| l.file.queries.iter().find(|q| q.name == name)) else {
+            return Ok(nothing);
+        };
+        let reads = laid
+            .and_then(|l| l.reads.get(name).cloned())
+            .unwrap_or_default();
+        let list = cards
+            .iter()
+            .filter(|(c, _)| matches!(&c.mark, Mark::Read { query: Some(n), .. } if n == name))
+            .map(|(c, _)| format!("event {}: {}", c.seq, c.mark.said()))
+            .collect::<Vec<_>>();
+        return Ok(Opened {
+            crumb: "A query",
+            title: q.name.clone(),
+            facts: vec![(
+                "reads".to_owned(),
+                if reads.is_empty() {
+                    "no table".to_owned()
+                } else {
+                    reads.join(", ")
+                },
+            )],
+            list: if list.is_empty() {
+                vec!["The turn shown holds no read of it.".to_owned()]
+            } else {
+                list
+            },
+            pre: Some(q.sql.clone()),
+        });
+    }
+    if let Some(name) = open.strip_prefix("rule:") {
+        let Some(a) = laid.and_then(|l| l.file.appends.iter().find(|a| a.name == name)) else {
+            return Ok(nothing);
+        };
+        return Ok(Opened {
+            crumb: "A named append, as the agent holds it today",
+            title: a.name.clone(),
+            facts: std::iter::once(("table".to_owned(), a.table.clone()))
+                .chain(
+                    a.binding
+                        .iter()
+                        .map(|b| (b.column.clone(), b.input.as_str().to_owned())),
+                )
+                .collect(),
+            list: Vec::new(),
+            pre: None,
+        });
+    }
+    if open == "election" {
+        let Some(e) = laid.and_then(|l| l.file.election.as_ref()) else {
+            return Ok(nothing);
+        };
+        return Ok(Opened {
+            crumb: "The tee's election",
+            title: ELECTION_SAID.to_owned(),
+            facts: vec![(
+                "every kind".to_owned(),
+                if e.all_kinds { "yes" } else { "no" }.to_owned(),
+            )],
+            list: e
+                .keys
+                .iter()
+                .map(|k| {
+                    if k.paths.is_empty() {
+                        k.kind.clone()
+                    } else {
+                        format!("{}: {}", k.kind, k.paths.join(", "))
+                    }
+                })
+                .collect(),
+            pre: None,
+        });
+    }
+    if let Some(name) = open.strip_prefix("table:") {
+        let Some(t) = laid.and_then(|l| l.file.table(name)) else {
+            return Ok(nothing);
+        };
+        let rows = match installed {
+            Some(i) => store.cycle_rows_sent(&i.first_record, &[name]).await?,
+            None => Vec::new(),
+        };
+        return Ok(Opened {
+            crumb: "A table",
+            title: t.name.clone(),
+            facts: t
+                .columns
+                .iter()
+                .map(|c| (c.name.clone(), c.column_type.as_str().to_owned()))
+                .collect(),
+            list: if rows.is_empty() {
+                vec!["No rows of it were sent at the latest install.".to_owned()]
+            } else {
+                rows.into_iter()
+                    .map(|(_, value)| format!("laid at install: {value}"))
+                    .collect()
+            },
+            pre: None,
+        });
+    }
+    if open == "entries" {
+        return Ok(Opened {
+            crumb: "The loop's entries",
+            title: format!(
+                "{} entr{}",
+                held.len(),
+                if held.len() == 1 { "y" } else { "ies" }
+            ),
+            facts: vec![("what they are".to_owned(), ENTRIES_SAID.to_owned())],
+            list: if held.is_empty() {
+                vec![NO_ENTRY.to_owned()]
+            } else {
+                held.iter()
+                    .map(|e| {
+                        let over = if e.over.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                ", over the write of event {}",
+                                e.over
+                                    .iter()
+                                    .map(|s| s.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        };
+                        format!(
+                            "{} = {} (event {}{over})",
+                            e.key,
+                            e.value.as_deref().unwrap_or("absent"),
+                            e.seq
+                        )
+                    })
+                    .collect()
+            },
+            pre: None,
+        });
+    }
+    if let Some(seq) = open
+        .strip_prefix("event:")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        let Some((c, _)) = cards.iter().find(|(c, _)| c.seq == seq) else {
+            return Ok(nothing);
+        };
+        return Ok(Opened {
+            crumb: "An event",
+            title: format!(
+                "{} {}",
+                c.seq,
+                c.kind.clone().unwrap_or_else(|| "discontinuity".to_owned())
+            ),
+            facts: vec![
+                ("line".to_owned(), c.line.clone()),
+                ("mark".to_owned(), c.mark.said()),
+            ],
+            list: Vec::new(),
+            pre: Some(c.raw.clone()),
+        });
+    }
+    Ok(nothing)
+}
+
+// ---------- the stream ----------
+
+/// **A turn's cards as they land** (Spec 6.5): each event of the turn past
+/// `after` as its rendered card; a discontinuity as its own; a write's
+/// landing as the entries card again, whole, as an `entries` event; and,
+/// where the page follows the latest turn, a `turn` event at the next
+/// turn's start, on which the page draws it.
+async fn stream(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: StreamQuery,
+) -> Response {
+    let (_, id, _) = match readable(&store, &seams.policy, &headers, &agent).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let reads = match laid(&store, &id).await {
+        Ok(laid) => laid.map(|(_, l)| l.reads).unwrap_or_default(),
+        Err(e) => return fault(e),
+    };
+    let reader = Reader::new(seams.windows.clone());
+    // **Where the stream starts**: past the page's cursor, or past the last
+    // card a reconnecting browser names.
+    let last_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    let after = query.after.unwrap_or(0).max(last_id.unwrap_or(0));
+    let follow = query.follow.is_some();
+    let Some(live_rx) = reader.subscribe(id.as_str()) else {
+        return fault(anyhow::anyhow!("a live window ensured is not there"));
+    };
+    let turn = reader.turn(id.as_str(), query.turn.as_deref());
+    let mut start = cycle::start_ms(&turn);
+    let shown = turn.id.clone();
+    // The entries the page drew, from the writes at or below `after`.
+    let mut held = Vec::new();
+    for e in turn.events.iter().filter(|e| e.seq <= after) {
+        cycle::enter(&mut held, e);
+    }
+    // The window's events of the turn already past `after`: sent first, and
+    // the entries card after them where one of them was a write.
+    let mut first = Vec::new();
+    let mut wrote = false;
+    for e in turn.events.iter().filter(|e| e.seq > after) {
+        first.push(card_event(
+            &agent,
+            query.turn.as_deref(),
+            &cycle::card(e, start, &reads),
+        ));
+        wrote |= cycle::enter(&mut held, e);
+    }
+    if wrote {
+        first.push(entries_event(&agent, query.turn.as_deref(), &held));
+    }
+    let cursor = turn.cursor.max(after);
+    let page_turn = query.turn.clone();
+    let map = move |event: &TraceEvent| -> Vec<SseEvent> {
+        if event.mark.is_some() {
+            return vec![card_event(
+                &agent,
+                page_turn.as_deref(),
+                &cycle::card(event, start, &reads),
+            )];
+        }
+        let ours = event.turn.is_some() && event.turn == shown;
+        if !ours {
+            let next =
+                follow && event.kind.as_deref() == Some("turn.started") && event.turn.is_some();
+            return next
+                .then(|| {
+                    SseEvent::default()
+                        .event("turn")
+                        .data(event.turn.clone().unwrap_or_default())
+                })
+                .into_iter()
+                .collect();
+        }
+        if event.kind.as_deref() == Some("turn.started") {
+            start = event.raw.get("wall_ms").and_then(Value::as_i64);
+        }
+        let mut sent = vec![card_event(
+            &agent,
+            page_turn.as_deref(),
+            &cycle::card(event, start, &reads),
+        )];
+        if cycle::enter(&mut held, event) {
+            sent.push(entries_event(&agent, page_turn.as_deref(), &held));
+        }
+        sent
+    };
+    crate::surfaces::reading::live(store, seams, headers, id, first, cursor, live_rx, map)
+}
+
+/// **The entries card rendered alone**, as the stream sends it; the page
+/// includes the same template, naming its card `x` too.
+#[derive(Template)]
+#[template(path = "cycle_entries.html")]
+struct EntriesCard<'a> {
+    x: &'a EntriesView,
+}
+
+/// The entries card as one SSE event, `entries`, its data the card's HTML.
+fn entries_event(agent: &str, turn: Option<&str>, held: &[Entry]) -> SseEvent {
+    let view = entries_view(agent, turn, held);
+    let html = EntriesCard { x: &view }
+        .render()
+        .unwrap_or_else(|_| String::new());
+    SseEvent::default()
+        .event("entries")
+        .data(html.replace('\n', " "))
+}
+
+/// A card as one SSE event: its id the sequence, its data the card's HTML.
+fn card_event(agent: &str, turn: Option<&str>, card: &Card) -> SseEvent {
+    let view = card_view(agent, turn, card, None);
+    let html = CardFragment { c: &view }
+        .render()
+        .unwrap_or_else(|_| String::new());
+    SseEvent::default()
+        .event("card")
+        .id(card.seq.to_string())
+        .data(html.replace('\n', " "))
+}

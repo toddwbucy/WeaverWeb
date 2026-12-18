@@ -1,0 +1,334 @@
+//! The data cycle's reading of the trace (Spec 6.5, act b): the reader's
+//! turn, and each kind's card and mark. No store and no listener: the
+//! window is a `TraceViews` fed here.
+
+use serde_json::json;
+
+use super::*;
+
+/// An event of `kind` in `turn`, its payload `payload`, at `wall_ms`.
+fn ev(seq: u64, turn: Option<&str>, kind: &str, wall_ms: i64, payload: Value) -> TraceEvent {
+    let mut raw = json!({ "run": "r1", "sequence": seq, "kind": kind, "wall_ms": wall_ms, "payload": payload });
+    if let Some(t) = turn {
+        raw["turn"] = json!(t);
+    }
+    TraceEvent {
+        seq,
+        mark: None,
+        run: Some("r1".into()),
+        turn: turn.map(str::to_owned),
+        kind: Some(kind.into()),
+        raw,
+        replayed: false,
+    }
+}
+
+fn gap(seq: u64, reason: &str) -> TraceEvent {
+    TraceEvent {
+        seq,
+        mark: Some(reason.into()),
+        run: None,
+        turn: None,
+        kind: None,
+        raw: Value::Null,
+        replayed: false,
+    }
+}
+
+fn reads() -> Reads {
+    let mut r = Reads::new();
+    r.insert("recent".into(), vec!["notes".into(), "people".into()]);
+    r
+}
+
+/// **A query's `loop.ask` is marked read**, naming the query, the tables
+/// its proof reads, the rows counted and `more` said where true.
+///
+/// Perturbation (measured 2026-12-17): mark an ask read where it is
+/// `decode` rather than `query`, and the query's card is trace only.
+#[test]
+fn a_query_ask_is_marked_read_naming_its_tables_and_rows() {
+    let e = ev(
+        3,
+        Some("t1"),
+        "loop.ask",
+        1_000,
+        json!({ "ask": "query", "tag": 1, "arguments": { "name": "recent", "params": {} },
+                "value": { "columns": ["a"], "rows": [[1], [2], [3]], "more": true } }),
+    );
+    let c = card(&e, Some(400), &reads());
+    assert_eq!(c.at_ms, Some(600));
+    assert_eq!(
+        c.mark,
+        Mark::Read {
+            query: Some("recent".into()),
+            tables: Some(vec!["notes".into(), "people".into()]),
+            rows: Some(3),
+            more: true,
+            digest: false,
+        }
+    );
+    assert_eq!(
+        c.mark.said(),
+        "the loop read notes, people through recent, 3 rows back, and more stand"
+    );
+    // A query the laid schema does not name is still read, its tables said
+    // unknown; a value held as a digest is said so.
+    let e = ev(
+        4,
+        Some("t1"),
+        "loop.ask",
+        1_000,
+        json!({ "ask": "query", "tag": 2, "arguments": { "name": "other" }, "value_sha256": "ab" }),
+    );
+    let c = card(&e, None, &reads());
+    assert_eq!(c.mark.word(), "read");
+    assert!(
+        c.mark
+            .said()
+            .contains("tables the laid schema does not name")
+    );
+    assert!(c.mark.said().contains("as a digest"));
+    assert!(c.line.contains("value as a digest"), "{}", c.line);
+}
+
+/// **A loop's write is drawn landing as an entry** (the operator's pick of
+/// 2026-12-17): a `state.write` is marked written by the loop, naming its
+/// key, and its entry is drawn with its value; a later write of a key stands
+/// over the earlier and says so; a discontinuity and any other kind enter
+/// nothing.
+///
+/// Perturbation (measured 2026-12-17): keep the earlier write of a key
+/// standing, and the entry holds the first value.
+#[test]
+fn a_loop_write_is_drawn_landing_as_an_entry() {
+    let events = vec![
+        ev(1, Some("t"), "turn.started", 0, json!({ "request": "q" })),
+        ev(
+            2,
+            Some("t"),
+            "state.write",
+            5,
+            json!({ "key": "plan", "value": { "step": 1 } }),
+        ),
+        ev(
+            3,
+            Some("t"),
+            "state.write",
+            6,
+            json!({ "key": "note", "value": "seen" }),
+        ),
+        gap(4, "the relay restarted"),
+        ev(
+            5,
+            Some("t"),
+            "state.write",
+            9,
+            json!({ "key": "plan", "value": { "step": 2 } }),
+        ),
+        ev(
+            6,
+            Some("t"),
+            "loop.ask",
+            9,
+            json!({ "ask": "write", "tag": 3 }),
+        ),
+    ];
+    let c = card(&events[1], Some(0), &reads());
+    assert_eq!(
+        c.mark,
+        Mark::Written {
+            key: Some("plan".into())
+        }
+    );
+    assert_eq!(c.mark.word(), "written");
+    assert_eq!(
+        c.mark.said(),
+        "the loop wrote the entry plan through the tee"
+    );
+    assert_eq!(c.line, "the loop wrote the entry plan");
+    assert!(
+        c.members.contains(&("value", Some(r#"{"step":1}"#.into()))),
+        "{:?}",
+        c.members
+    );
+    assert_eq!(
+        entries(&events),
+        vec![
+            Entry {
+                key: "plan".into(),
+                value: Some(r#"{"step":2}"#.into()),
+                seq: 5,
+                over: vec![2],
+            },
+            Entry {
+                key: "note".into(),
+                value: Some("seen".into()),
+                seq: 3,
+                over: Vec::new(),
+            },
+        ]
+    );
+    let mut held = Vec::new();
+    assert!(!enter(&mut held, &events[3]));
+    assert!(!enter(&mut held, &events[5]));
+    assert!(enter(&mut held, &events[2]));
+    assert_eq!(held.len(), 1);
+}
+
+/// **Every other event is trace only**: an ask that is no query, a
+/// `state.append` and a `match` (whose own mark arrives with the filter),
+/// and a kind the page does not know.
+///
+/// Perturbation (measured 2026-12-17): mark a `state.append` read, and its
+/// card is no longer trace only.
+#[test]
+fn an_event_no_record_marks_is_trace_only() {
+    let cases = [
+        ev(
+            1,
+            Some("t"),
+            "loop.ask",
+            0,
+            json!({ "ask": "decode", "tag": 1 }),
+        ),
+        ev(
+            2,
+            Some("t"),
+            "state.append",
+            0,
+            json!({ "table": "notes", "append": "keep", "values": {}, "derived_from": [] }),
+        ),
+        ev(
+            3,
+            Some("t"),
+            "match",
+            0,
+            json!({ "state": "acted", "action_kind": "named-query", "action": "recent" }),
+        ),
+        ev(4, Some("t"), "something.new", 0, json!({})),
+    ];
+    for e in &cases {
+        let c = card(e, None, &reads());
+        assert_eq!(c.mark, Mark::TraceOnly, "{:?}", e.kind);
+        assert_eq!(
+            c.mark.said(),
+            "no rule catches it, so it stays in the trace only"
+        );
+    }
+    assert_eq!(
+        card(&cases[1], None, &reads()).line,
+        "keep appended a row to notes"
+    );
+    assert_eq!(card(&cases[3], None, &reads()).line, "something.new");
+}
+
+/// **A member the record lacks is none**, drawn `absent`, never a blank.
+#[test]
+fn a_member_the_record_lacks_is_absent() {
+    let e = ev(
+        1,
+        Some("t"),
+        "turn.started",
+        5,
+        json!({ "request": "hello" }),
+    );
+    let c = card(&e, Some(5), &reads());
+    assert_eq!(c.at_ms, Some(0));
+    assert_eq!(c.members[0], ("request", Some("hello".into())));
+    assert_eq!(c.members[1], ("dialer", None));
+    assert_eq!(c.line, "hello, from dialer absent by route absent");
+    let closed = ev(
+        9,
+        Some("t"),
+        "turn.closed",
+        9,
+        json!({ "close": "stopped", "reason": "budget" }),
+    );
+    assert_eq!(
+        card(&closed, None, &reads()).line,
+        "the turn stopped: budget"
+    );
+    let clean = ev(9, Some("t"), "turn.closed", 9, json!({ "close": "clean" }));
+    assert_eq!(card(&clean, None, &reads()).line, "the turn closed clean");
+}
+
+/// **A long line is cut and says so.**
+#[test]
+fn a_long_line_is_cut_and_says_so() {
+    let long = "x".repeat(LINE_MOST + 10);
+    let cut = one_line(&format!("{long}\nmore"));
+    assert!(cut.ends_with(" [cut]"));
+    assert_eq!(cut.chars().count(), LINE_MOST + " [cut]".len());
+}
+
+/// **The reader gives a turn through one seam**: the latest turn by its
+/// `turn.started`, the window's marks among its events kept in place, an
+/// earlier turn by name, and a turn whose start has left the window said so.
+#[test]
+fn a_turn_is_read_through_the_one_reader() {
+    let windows = TraceViews::new();
+    let reader = Reader::new(windows.clone());
+    let a = "ag-0123456789abcdef";
+    assert!(reader.turn(a, None).id.is_none());
+    windows.ingest(a, ev(1, None, "load", 0, json!({})));
+    windows.ingest(
+        a,
+        ev(
+            2,
+            Some("t1"),
+            "turn.started",
+            10,
+            json!({ "request": "one" }),
+        ),
+    );
+    windows.ingest(
+        a,
+        ev(
+            3,
+            Some("t1"),
+            "turn.closed",
+            20,
+            json!({ "close": "clean" }),
+        ),
+    );
+    windows.ingest(
+        a,
+        ev(
+            4,
+            Some("t2"),
+            "turn.started",
+            30,
+            json!({ "request": "two" }),
+        ),
+    );
+    windows.ingest(a, gap(5, "the link to admin-con was lost"));
+    windows.ingest(
+        a,
+        ev(
+            6,
+            Some("t2"),
+            "model.output",
+            40,
+            json!({ "emission": "hi", "finish": "stop" }),
+        ),
+    );
+
+    let latest = reader.turn(a, None);
+    assert_eq!(latest.id.as_deref(), Some("t2"));
+    assert!(latest.started);
+    assert_eq!(latest.cursor, 6);
+    let seqs: Vec<u64> = latest.events.iter().map(|e| e.seq).collect();
+    assert_eq!(seqs, vec![4, 5, 6]);
+    assert_eq!(start_ms(&latest), Some(30));
+
+    let first = reader.turn(a, Some("t1"));
+    assert_eq!(first.events.len(), 2);
+
+    // A turn whose start is not held is drawn from what remains.
+    windows.ingest(a, ev(7, Some("t3"), "model.output", 50, json!({})));
+    let left = reader.turn(a, Some("t3"));
+    assert!(!left.started);
+    assert_eq!(left.events.len(), 1);
+    assert_eq!(reader.load_of(a, "r1").map(|e| e.seq), Some(1));
+}

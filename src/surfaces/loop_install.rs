@@ -140,7 +140,7 @@ pub fn views(
 }
 
 /// The `lp-` identity's shape: `lp-` and sixteen lowercase hex digits.
-fn is_loop_id(id: &str) -> bool {
+pub(crate) fn is_loop_id(id: &str) -> bool {
     id.len() == 19
         && id.starts_with("lp-")
         && id[3..]

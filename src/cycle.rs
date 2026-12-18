@@ -126,6 +126,17 @@ impl Reader {
             .find(|e| e.kind.as_deref() == Some("load") && e.run.as_deref() == Some(run))
     }
 
+    /// **The latest `load` event the window holds** of the agent, whatever
+    /// its run: the load the agent's loops are read against (Spec 6.5, act
+    /// d).
+    pub fn latest_load(&self, agent: &str) -> Option<TraceEvent> {
+        self.windows
+            .snapshot(agent)?
+            .into_iter()
+            .rev()
+            .find(|e| e.kind.as_deref() == Some("load"))
+    }
+
     /// **The oldest sequence the window still holds**, or none where it
     /// holds nothing: a stream that fell behind tells by it what the ring no
     /// longer keeps.
@@ -556,3 +567,48 @@ pub const fn window_bound() -> usize {
 
 #[cfg(test)]
 mod tests;
+
+// **Said against the latest load the window holds**, never "the current
+// load": the window's latest `load` may belong to a run since unloaded, so
+// no status claims the agent runs it now. "Runs from the next load" is the
+// contract's (section 8.9): a load reads every laid loop, so the next load
+// runs what is laid.
+
+/// A laid loop the latest load named: its name and digest are the load's.
+pub const LOOP_RUNS: &str = "in the latest load";
+/// A laid loop whose name the latest load ran with another digest.
+pub const LOOP_LAID_SINCE: &str = "laid since the latest load; runs from the next load";
+/// A laid loop the latest load does not name.
+pub const LOOP_NOT_LOADED: &str = "not in the latest load; runs from the next load";
+/// The loops' column's head over the latest load's loops.
+pub const LATEST_LOAD_RAN: &str = "The latest load ran:";
+/// A latest load naming no loops.
+pub const LOAD_NAMES_NO_LOOPS: &str =
+    "The latest load names no loops: none was laid, or its service speaks below version 10.";
+/// No load to compare with.
+pub const LOOP_NO_LOAD: &str = "the window holds no load of this agent to compare it with";
+
+/// **A laid loop against the load the window holds** (Spec 6.5, act d):
+/// by its name and its digest together, against the `load` event's
+/// `loops` (the loop contract's version 10), so a loop laid again under
+/// the same name is never said to run until a load runs its digest.
+pub fn loop_status(load: Option<&TraceEvent>, name: &str, sha256: &str) -> &'static str {
+    let Some(load) = load else {
+        return LOOP_NO_LOAD;
+    };
+    let loops = load
+        .raw
+        .get("payload")
+        .and_then(|p| p.get("loops"))
+        .and_then(serde_json::Value::as_array);
+    let named = loops.and_then(|loops| {
+        loops
+            .iter()
+            .find(|l| l.get("name").and_then(serde_json::Value::as_str) == Some(name))
+    });
+    match named {
+        Some(l) if l.get("sha256").and_then(serde_json::Value::as_str) == Some(sha256) => LOOP_RUNS,
+        Some(_) => LOOP_LAID_SINCE,
+        None => LOOP_NOT_LOADED,
+    }
+}

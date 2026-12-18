@@ -422,6 +422,13 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
         )),
         "{page}"
     );
+    // The loops' column's link too (CodeRabbit on #475).
+    assert!(
+        page.contains(&format!(
+            r#"href="/agents/{karl}/cycle?turn=t1&open=loops""#
+        )),
+        "{page}"
+    );
 
     // **A loop the load does not hold is said so**, never drawn with the
     // composer's digest, and the opened loop lists the load's loops.

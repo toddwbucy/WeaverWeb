@@ -7,6 +7,7 @@
 //! conforms: web-a-runs-time-is-shown-at-version-7
 //! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
 //! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
+//! conforms: web-a-channels-conversation-and-the-named-loops-are-carried-at-version-10
 //!
 //! **admin-con's client of the weaver-admin service's socket** (Spec 7.2,
 //! 7.4), per `weaver-admin-operator-contract` section 8 at WeaverAgent's
@@ -23,11 +24,16 @@
 //! installed, from section 8.16 as WeaverAgent's #783 merged it (WeaverAgent
 //! main `d9cb3b35`); version 9, a held turn released or refused and the
 //! eight tables installed alone, from sections 8.17 and 8.18 as WeaverAgent's
-//! #809 merged them (WeaverAgent main `f459becb`).
+//! #809 merged them (WeaverAgent main `f459becb`); a channel's conversation
+//! (section 8.19) and version 10, the loops by name, listed and removed
+//! (sections 8.3 and 8.9), as WeaverAgent's #821 and #834 merged them and
+//! as the contract stands at WeaverAgent main `1d869a61`.
 //!
-//! **Each connection opens at a version the caller names**: version 9,
-//! which adds `held_turn` and `install_tables` (the contract's sections 8.17
-//! and 8.18); version 8,
+//! **Each connection opens at a version the caller names**: version 10,
+//! which names the loop an `install_loop`, a `loop` or a `remove_loop` acts
+//! on and adds `loops` and `remove_loop` (section 8.9); version 9,
+//! which adds `held_turn`, `install_tables` and `set_conversation` (the
+//! contract's sections 8.17, 8.18 and 8.19); version 8,
 //! which adds `lay_schema` and `install_state` (the contract's section
 //! 8.16); version 7, which puts the run's time on its final lines; version 6,
 //! which adds `seed_state` (the contract's section 8.14); version 5,
@@ -76,19 +82,29 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 9, a
-/// held turn released or refused (section 8.17) and the eight tables
-/// installed alone (section 8.18), beside the schema laid and the state
-/// installed, a run's time on its final line, the widened seed, the model's
-/// check at pairing, the prompt and a previous state, gate-con's enrollment
-/// and the loop. **`seed` stays `install-state`'s alias at version 9**, and
-/// version 10 drops it (section 8.16): this connector sends a `seed_state`
-/// only to a service below 8, and must send none before it opens at 10.
-pub const VERSION: u64 = 9;
+/// **The contract version this connector opens at** (section 8.2): 10, the
+/// loops by name, listed and removed (section 8.9), beside a held turn
+/// released or refused (section 8.17), the eight tables installed alone
+/// (section 8.18), a channel's conversation set (section 8.19), the schema
+/// laid and the state installed, a run's time on its final line, the
+/// widened seed, the model's check at pairing, the prompt and a previous
+/// state, gate-con's enrollment and the loop. **`seed` stays
+/// `install-state`'s alias at version 10**, and version 11 drops it
+/// (section 8.16): this connector sends a `seed_state` only to a service
+/// below 8, and must send none before it opens at 11.
+pub const VERSION: u64 = 10;
 
-/// **The version that carries a held turn's answer and the tables' install**
-/// (sections 8.17 and 8.18): `held_turn`, by the lines `release-turn` and
-/// `refuse-turn`, and `install_tables`, by `install-tables`.
+/// **The version that names the loop** (section 8.9): an `install_loop`,
+/// a `loop` and a `remove_loop` name the loop they act on, `install_loop` a
+/// cap beside it, and `loops` lists the laid loops. Below it, an
+/// `install_loop` and a `loop` are the loop [`DEFAULT_LOOP`]'s.
+pub const NAMED_VERSION: u64 = 10;
+
+/// **The version that carries a held turn's answer, the tables' install
+/// and a channel's conversation** (sections 8.17, 8.18 and 8.19):
+/// `held_turn`, by the lines `release-turn` and `refuse-turn`,
+/// `install_tables`, by `install-tables`, and `set_conversation`, by
+/// `set-conversation`.
 pub const HOLD_VERSION: u64 = 9;
 
 /// **The version that carries the schema laid and the state installed**
@@ -338,9 +354,59 @@ pub const CHECK_LINES: [&str; 1] = ["check-model"];
 /// second, and `install_prompt` too at version 8.
 pub const MOVE_LINES: [&str; 2] = ["lay-schema", "install-state"];
 
-/// **The three lines version 9 adds** (sections 8.17 and 8.18), listed
-/// after the eighteen: a held turn's two answers, then the tables' install.
-pub const HOLD_LINES: [&str; 3] = ["release-turn", "refuse-turn", "install-tables"];
+/// **The four lines version 9 adds** (sections 8.17, 8.18 and 8.19),
+/// listed after the eighteen: a held turn's two answers, then the tables'
+/// install, then a channel's conversation.
+pub const HOLD_LINES: [&str; 4] = [
+    "release-turn",
+    "refuse-turn",
+    "install-tables",
+    "set-conversation",
+];
+
+/// **The one line version 10 adds** (section 8.9), the twenty-third:
+/// `remove_loop` is asked by it. `loops` is read under `read-loop`'s grant.
+pub const NAMED_LINES: [&str; 1] = ["remove-loop"];
+
+/// **The loop an ask below version 10 acts on** (section 8.9), and the one
+/// this connector names at version 10 where the server named none.
+pub const DEFAULT_LOOP: &str = "default";
+
+/// **The name no loop takes** (section 8.9): the retired layout's one wire
+/// file's.
+pub const RETIRED_LOOP: &str = "wires";
+
+/// **The most loops an agent lays** (section 8.9).
+pub const LOOPS_BOUND: usize = 8;
+
+/// **A loop's decode cap** (section 8.9): 1 to 63, and 8 where an install
+/// names none.
+pub const MAX_DECODES: std::ops::RangeInclusive<u64> = 1..=63;
+
+/// **The largest channel a `set_conversation` names** (section 8.19), the
+/// largest integer a JSON reader holds exactly.
+pub const CHANNEL_MAX: u64 = 9_007_199_254_740_991;
+
+/// **The longest conversation a `set_conversation` names**, 64 bytes
+/// (section 8.19).
+pub const CONVERSATION_BOUND: usize = 64;
+
+/// **A loop's name as the contract judges one** (section 8.9): 1 to 64
+/// bytes of `a` to `z`, `0` to `9` and `-`, the rule a route's `loop` is
+/// judged by, and never [`RETIRED_LOOP`].
+pub fn is_loop_name(name: &str) -> bool {
+    crate::schema_file::fixed_rows::loop_name_admitted(name) && name != RETIRED_LOOP
+}
+
+/// **A channel's conversation as the contract judges one** (section 8.19):
+/// 1 to [`CONVERSATION_BOUND`] bytes of ASCII letters, digits, `.`, `_`
+/// and `-`.
+pub fn is_conversation(text: &str) -> bool {
+    (1..=CONVERSATION_BOUND).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
 
 /// **The longest run or turn a `held_turn` names**, 256 bytes (section
 /// 8.17).
@@ -417,10 +483,11 @@ pub const ORIGIN_BOUND: usize = 255;
 /// two of the loop after them, at 3 the two of gate-con's enrollment after
 /// those, at 4 the three of the prompt and the save points after those, at
 /// 5 the model's check after those, sixteen in all (section 8.3), at 8
-/// the schema's lay and the state's install after those, eighteen, and at 9
-/// a held turn's two answers and the tables' install after those,
-/// twenty-one. Versions 6 and 7 add no line: `seed_state` is asked by
-/// `seed` (section 8.14).
+/// the schema's lay and the state's install after those, eighteen, at 9 a
+/// held turn's two answers, the tables' install and a channel's
+/// conversation after those, twenty-two, and at 10 the loop's removal after
+/// those, twenty-three. Versions 6 and 7 add no line: `seed_state` is asked
+/// by `seed` (section 8.14).
 pub fn lines(version: u64) -> Vec<&'static str> {
     let mut lines = VERBS.to_vec();
     if version >= LOOP_VERSION {
@@ -440,6 +507,9 @@ pub fn lines(version: u64) -> Vec<&'static str> {
     }
     if version >= HOLD_VERSION {
         lines.extend(HOLD_LINES);
+    }
+    if version >= NAMED_VERSION {
+        lines.extend(NAMED_LINES);
     }
     lines
 }
@@ -557,14 +627,33 @@ pub enum Ask {
     },
     Run {},
     /// **The loop in** (section 8.9), at version 2: the line, then exactly
-    /// `length` raw bytes whose digest is `sha256`.
+    /// `length` raw bytes whose digest is `sha256`. From version 10 it names
+    /// the loop, and a cap where the server named one; below, neither.
     InstallLoop {
         length: u64,
         sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_decodes: Option<u64>,
         principal: Principal,
     },
-    /// **The loop read back** (section 8.9), at version 2.
+    /// **The loop read back** (section 8.9), at version 2. From version 10
+    /// it names the loop; below, it reads [`DEFAULT_LOOP`].
     Loop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        principal: Principal,
+    },
+    /// **The laid loops listed** (section 8.9), at version 10: a read
+    /// under `read-loop`'s grant, answered by a `loops` line.
+    Loops {
+        principal: Principal,
+    },
+    /// **One laid loop removed** (section 8.9), at version 10: a verb ask
+    /// by `remove-loop`.
+    RemoveLoop {
+        name: String,
         principal: Principal,
     },
     /// **Gate-con's key and certificate request made** (section 8.11), at
@@ -660,6 +749,15 @@ pub enum Ask {
         sha256: String,
         principal: Principal,
     },
+    /// **A channel's conversation set** (section 8.19), at version 9: the
+    /// channel, a `routes` row's `position`, and the conversation, or
+    /// `null` to clear it. A verb ask by `set-conversation`; nothing beside
+    /// the line.
+    SetConversation {
+        channel: u64,
+        conversation: Option<String>,
+        principal: Principal,
+    },
 }
 
 /// The empty object a `loop` answer names where none is laid.
@@ -675,13 +773,84 @@ pub struct LoopNone {
 }
 
 /// **A `loop` answer's header** (section 8.9): the bytes that follow, their
-/// digest, and when the wire file was laid, in UTC to the second.
+/// digest, and when the wire file was laid, in UTC to the second; from
+/// version 10 the loop's name and its decode cap after them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoopHeader {
     pub length: u64,
     pub sha256: String,
     pub laid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_decodes: Option<u64>,
+}
+
+/// **One laid loop as `loops` lists it** (section 8.9): its name, digest,
+/// byte count, when it was laid and its decode cap, and no bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedLoop {
+    pub name: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub laid: String,
+    pub max_decodes: u64,
+}
+
+/// **A UTC time to the second**, `YYYY-MM-DDTHH:MM:SSZ`, as a loop's
+/// `laid` is written (section 8.9).
+fn is_laid(text: &str) -> bool {
+    text.len() == 20 && chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%SZ").is_ok()
+}
+
+/// **A `loops` answer as the contract states one** (section 8.9): at most
+/// [`LOOPS_BOUND`] loops in name order, each name of the loop grammar, its
+/// digest of the contract's shape, its byte count within the wire file's
+/// bound, its `laid` a UTC time to the second and its cap within
+/// [`MAX_DECODES`]. The first sentence it fails.
+pub fn judge_loops(loops: &[ListedLoop]) -> Result<(), String> {
+    if loops.len() > LOOPS_BOUND {
+        return Err(format!(
+            "it lists {} loops, more than {LOOPS_BOUND}",
+            loops.len()
+        ));
+    }
+    if loops.windows(2).any(|w| w[0].name >= w[1].name) {
+        return Err("its loops are not in name order".to_owned());
+    }
+    for listed in loops {
+        let name = &listed.name;
+        if !is_loop_name(name) {
+            return Err(format!(
+                "it lists a loop named {name:?}, outside the grammar"
+            ));
+        }
+        if !is_sha256(&listed.sha256) {
+            return Err(format!(
+                "its loop {name}'s sha256 is not 64 lowercase hex characters"
+            ));
+        }
+        if !(1..=LOOP_BOUND as u64).contains(&listed.bytes) {
+            return Err(format!(
+                "its loop {name}'s bytes {} are outside 1 to {LOOP_BOUND}",
+                listed.bytes
+            ));
+        }
+        if !is_laid(&listed.laid) {
+            return Err(format!(
+                "its loop {name}'s laid is not a UTC time to the second"
+            ));
+        }
+        if !MAX_DECODES.contains(&listed.max_decodes) {
+            return Err(format!(
+                "its loop {name}'s max_decodes {} is outside 1 to 63",
+                listed.max_decodes
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// **The final line of a `loop` read that the root program answered with a
@@ -827,6 +996,35 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 impl LoopHeader {
+    /// **A header that frames bytes for the loop `name`, read at
+    /// `version`** (section 8.9): [`LoopHeader::judge`], and from version 10
+    /// the loop asked by name and a cap within [`MAX_DECODES`]; below it,
+    /// neither, as the service sends an older connection's frame.
+    pub fn judge_at(&self, version: u64, name: &str) -> Result<usize, String> {
+        let length = self.judge()?;
+        if version >= NAMED_VERSION {
+            if self.name.as_deref() != Some(name) {
+                return Err(format!(
+                    "the header names the loop {:?}, not the {name} asked",
+                    self.name
+                ));
+            }
+            match self.max_decodes {
+                Some(cap) if MAX_DECODES.contains(&cap) => {}
+                other => {
+                    return Err(format!(
+                        "the header's max_decodes {other:?} is not within 1 to 63"
+                    ));
+                }
+            }
+        } else if self.name.is_some() || self.max_decodes.is_some() {
+            return Err(format!(
+                "the header names a loop or a cap, which version {version} does not carry"
+            ));
+        }
+        Ok(length)
+    }
+
     /// **A header that frames bytes** (section 8.9): a `length` from 1 to
     /// `LOOP_BOUND`, a `sha256` of the contract's shape, and `laid` a UTC
     /// time to the second, `YYYY-MM-DDTHH:MM:SSZ`.
@@ -841,9 +1039,7 @@ impl LoopHeader {
         if !is_sha256(&self.sha256) {
             return Err("the header's sha256 is not 64 lowercase hex characters".to_owned());
         }
-        let laid_shape = self.laid.len() == 20
-            && chrono::NaiveDateTime::parse_from_str(&self.laid, "%Y-%m-%dT%H:%M:%SZ").is_ok();
-        if !laid_shape {
+        if !is_laid(&self.laid) {
             return Err("the header's laid is not a UTC time to the second".to_owned());
         }
         Ok(length)
@@ -934,12 +1130,18 @@ pub struct RunAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlLine {
-    Grants { verbs: Vec<String> },
-    Started { run: String },
+    Grants {
+        verbs: Vec<String>,
+    },
+    Started {
+        run: String,
+    },
     Ran(Ran),
     Fault(Fault),
     Run(RunAnswer),
     Loop(LoopAnswer),
+    /// **The laid loops** (section 8.9), at version 10.
+    Loops(Vec<ListedLoop>),
     Prompt(PromptAnswer),
     Refused(Refused),
 }

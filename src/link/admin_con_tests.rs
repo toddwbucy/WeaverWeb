@@ -6352,7 +6352,7 @@ async fn admin_con_lays_the_schema_and_installs_the_state_at_version_8() {
 
 /// **admin-con takes a held turn's answer and the tables at version 9**
 /// (the contract's sections 8.17 and 8.18): a service of version 9 granting
-/// the twenty-one has the hello state `hold` and a ceiling of twenty-one; a
+/// the twenty-two has the hello state `hold` and a ceiling of twenty-two; a
 /// `held_turn` frame is its own ask on the line of its answer, the run and
 /// turn reaching the service as sent, answered `turn_released` or
 /// `turn_refused` in a `verb` frame naming that line; an `install_tables`
@@ -6377,8 +6377,8 @@ async fn admin_con_takes_a_held_turns_answer_and_the_tables_at_version_9() {
     let tables = br#"{"entries":{"tools":[],"rules":[]}}"#;
     let server = FakeServer::start().await;
     let trace = Trace::new();
-    let twenty_one = super::admin_service::lines(9);
-    let invoker = Service::new(&twenty_one, "unloaded");
+    let twenty_two = super::admin_service::lines(9);
+    let invoker = Service::new(&twenty_two, "unloaded");
     let con = Running::start(prompt_config(&server, &trace), invoker.clone());
     let (hello, mut reader, mut write) = server.admit_hello(15).await;
     let FromClient::Hello {
@@ -6396,7 +6396,7 @@ async fn admin_con_takes_a_held_turns_answer_and_the_tables_at_version_9() {
         "the hello states hold"
     );
     let ceiling = ceiling.expect("a ceiling");
-    assert_eq!(ceiling.len(), 21, "{ceiling:?}");
+    assert_eq!(ceiling.len(), 22, "{ceiling:?}");
 
     write
         .write_all(&frame_line(&ToClient::Verb {

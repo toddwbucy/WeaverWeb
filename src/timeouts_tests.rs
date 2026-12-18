@@ -165,7 +165,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/service_invoker.rs", "ask_verb", Socket), // the baseline's run answer
     ("src/link/service_invoker.rs", "ask_verb", Socket), // each line of a listing, within line_wait
     ("src/link/service_invoker.rs", "poll_once", Socket), // a `run` poll's answer, read
-    ("src/link/service_invoker.rs", "read_loop", Socket), // each line of a read, within line_wait
+    ("src/link/service_invoker.rs", "read_named_loop", Socket), // each line of a loop's read, within line_wait
+    ("src/link/service_invoker.rs", "list_loops", Socket), // each line of the loops' list, within line_wait
     ("src/link/service_invoker.rs", "read_prompt", Socket), // each line of a prompt's read, within line_wait
     ("src/link/setup_pull.rs", "fetch", Socket), // a transfer's read, within the stall bound
     ("src/listen.rs", "bounded", Socket),

@@ -1792,11 +1792,13 @@ pub enum AskPoint {
 type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 /// The most verbs a ceiling may name, and the longest name: the hello is
-/// bounded like every frame's content (Spec 8). Twenty-one, every line a
-/// grants answer may name at the operator contract's version 9 (its
-/// sections 8.17 and 8.18), which admin-con speaks; a test pins the two
-/// together, so a later version's lines move it in the same act.
-pub(crate) const CEILING_BOUND: usize = 21;
+/// bounded like every frame's content (Spec 8). Twenty-three, every line a
+/// grants answer may name at the operator contract's version 10 (its
+/// sections 8.3 and 8.9), which admin-con speaks; a test pins the two
+/// together, so a later version's lines move it in the same act. A bound
+/// that loosens refuses no hello it admitted before, and no stored row
+/// holds it.
+pub(crate) const CEILING_BOUND: usize = 23;
 const VERB_NAME_BOUND: usize = 32;
 
 /// What landing a verb's answer did: wrote an observation on the row,
@@ -5499,6 +5501,8 @@ impl LoopAnswer {
                     length: bytes.len() as u64,
                     sha256: laid.sha256.clone(),
                     laid: laid.laid.clone(),
+                    name: None,
+                    max_decodes: None,
                 };
                 if header.judge().is_err() {
                     return Err("its laid loop frames nothing the contract admits");

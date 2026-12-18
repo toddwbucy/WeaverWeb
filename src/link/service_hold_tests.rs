@@ -92,7 +92,7 @@ async fn a_held_turns_answer_is_carried_as_sent_and_answered_as_admin_wrote_it()
     let fake = FakeService::start(&lines, "loaded");
     let (invoker, entries) = invoker(&fake);
     assert_eq!(invoker.grants().await.unwrap(), lines);
-    assert_eq!(invoker.version(), Some(9));
+    assert_eq!(invoker.version(), Some(10));
     assert!(Invoker::speaks_hold(&invoker));
     assert!(Invoker::speaks_move(&invoker));
 
@@ -331,7 +331,7 @@ async fn a_version_8_service_is_sent_neither() {
         .unwrap_err();
     assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
     assert!(fault.message.contains("speaks version 8"), "{fault:?}");
-    assert_eq!(fake.with(|s| s.asked.clone())[..2], [9, 8]);
+    assert_eq!(fake.with(|s| s.asked.clone())[..2], [10, 8]);
     assert!(fake.with(|s| s.holds.is_empty() && s.tables.is_empty()));
     assert!(fake.with(|s| s.ran.is_empty()), "nothing ran");
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));

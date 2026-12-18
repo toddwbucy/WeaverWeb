@@ -259,6 +259,8 @@ struct QueryView {
 
 /// **The Loop lane.**
 struct LoopLane {
+    /// The loops' column's link, naming the turn shown as every link does.
+    loops_href: String,
     name: Option<String>,
     file: Option<String>,
     sha256: Option<String>,
@@ -631,6 +633,7 @@ async fn page(
         })
         .unwrap_or_default();
     let loop_lane = LoopLane {
+        loops_href: href(&agent, shown, "loops"),
         name: loop_name.clone(),
         file: loop_file.clone(),
         sha256: loop_sha.clone(),

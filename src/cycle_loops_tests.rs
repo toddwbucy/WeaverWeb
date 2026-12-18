@@ -228,7 +228,9 @@ async fn opening_the_loops_asks_nothing() {
 /// window, that there is none to compare with.
 ///
 /// Perturbation (measured 2026-12-18): compare by the name alone, and the
-/// loop laid again is said to run.
+/// loop laid again is said to run. Read the latest load before the ask's
+/// wait, and a load landing during the ask is not the one compared with
+/// (CodeRabbit on #475).
 #[tokio::test]
 async fn the_list_says_each_loops_status_against_the_load() {
     let Some(mut o) = rig().await else { return };
@@ -300,6 +302,41 @@ async fn the_list_says_each_loops_status_against_the_load() {
         );
     }
     assert!(page.contains("admin lists 3 laid loops."), "{page}");
+
+    // **A load landing during the ask is the one compared with**.
+    let asked = list(&mut o);
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::ListLoops { id, .. } => id,
+        other => panic!("expected the list, got {other:?}"),
+    };
+    o.rig.listener.windows().ingest(
+        &o.karl,
+        load(
+            1,
+            serde_json::json!([
+                {"name": "triage", "file": "c.lua", "sha256": cc, "max_decodes": 3},
+            ]),
+        ),
+    );
+    o.admin_con
+        .send(FromClient::Loop {
+            id,
+            laid: None,
+            none: false,
+            loops: Some(vec![listed("triage", &cc, 3)]),
+            outcome: None,
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let page = decoded(&page);
+    assert!(
+        page.contains(&format!(
+            "<td>triage</td><td>3</td><td class=\"mono\">{cc}</td><td>9</td><td>{LAID}</td><td>{LOOP_RUNS}</td>"
+        )),
+        "{page}"
+    );
 }
 
 /// **A read by name draws its text and status** (Spec 6.5, act d): the
@@ -459,7 +496,9 @@ async fn a_named_install_sends_the_saved_head_with_its_name_and_cap() {
 ///
 /// Perturbation (measured 2026-12-18, on the Planner's review of #475):
 /// judge the form after the grant, and the person with no grant meets 404
-/// and a refusal record.
+/// and a refusal record. Take any body on the list, or a field the named
+/// forms do not carry, and the list is asked or the read and install are
+/// (CodeRabbit on #475).
 #[tokio::test]
 async fn a_bad_name_or_cap_is_refused_before_any_record() {
     let Some(mut o) = rig().await else { return };
@@ -512,9 +551,37 @@ async fn a_bad_name_or_cap_is_refused_before_any_record() {
             "loop=triage".to_owned(),
             Some(NOT_THE_FORM),
         ),
+        // **A field the form does not carry** is another shape, and so is
+        // any body on the list, whose form carries none (CodeRabbit on
+        // #475).
+        (
+            &session,
+            "read",
+            "name=triage&extra=1".to_owned(),
+            Some(NOT_THE_FORM),
+        ),
+        (
+            &session,
+            "remove",
+            "name=triage&extra=1".to_owned(),
+            Some(NOT_THE_FORM),
+        ),
+        (
+            &session,
+            "install",
+            format!("name=triage&max_decodes=3&loop_id={lp}&extra=1"),
+            Some(NOT_THE_FORM),
+        ),
+        (
+            &session,
+            "list",
+            "name=wires".to_owned(),
+            Some(NOT_THE_FORM),
+        ),
         // **A person with no grant meets the same 400** and writes no
         // record: the form is judged before the grant is looked at.
         (&dan_session, "read", "name=Bad+Name".to_owned(), None),
+        (&dan_session, "list", "name=wires".to_owned(), None),
         (
             &dan_session,
             "install",

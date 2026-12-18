@@ -95,11 +95,13 @@ pub const PAST_THE_WAIT: &str =
 pub const FORM_REFUSED: &str = "A loop's form refused";
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NameForm {
     name: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
 pub struct InstallForm {
     name: String,
@@ -183,9 +185,21 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .route(
             "/agents/{agent}/cycle/loops/list",
             post(
-                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: axum::body::Bytes| {
                     let seams = list_seams.clone();
-                    async move { ask(store, &seams, headers, agent, Ok(Which::List)).await }
+                    async move {
+                        // **The list's form carries no field**: any body is
+                        // a form of another shape, refused before any ask.
+                        let which = if body.is_empty() {
+                            Ok(Which::List)
+                        } else {
+                            Err(NOT_THE_FORM.to_owned())
+                        };
+                        ask(store, &seams, headers, agent, which).await
+                    }
                 },
             ),
         )
@@ -528,8 +542,11 @@ async fn ask(
     let mut text = None;
     #[cfg_attr(not(feature = "enrollment"), allow(unused_mut))]
     let mut gate = None;
+    let waited = tokio::time::timeout(seams.asker.silence(), task).await;
+    // **The latest load is read once the ask has answered**, so a load
+    // landing during the ask is the one compared with.
     let load = Reader::new(seams.windows.clone()).latest_load(id.as_str());
-    let (status, pending, said) = match tokio::time::timeout(seams.asker.silence(), task).await {
+    let (status, pending, said) = match waited {
         Ok(Ok(Ok(Back::Listed(LoopsBack::Listed(loops))))) => {
             rows = loops
                 .iter()

@@ -10378,7 +10378,8 @@ post is one held ask of that person's, audited as section 7.12 has it:
 - **Remove** a loop by name, where `remove-loop` is granted.
 
 A name out of the contract's grammar or `wires`, a cap outside 1 to 63, or a form of
-another shape is 400, drawn on the framed page with the way back, with no record and
+another shape (a field the form does not carry, or any body on the list, whose form
+carries none) is 400, drawn on the framed page with the way back, with no record and
 nothing sent whatever the person's grants; the inputs carry the grammar and the range as
 their patterns. The steps after it are the loop
 tab's (section 7.4): the session, the admission, the grant (none: as an unknown agent,

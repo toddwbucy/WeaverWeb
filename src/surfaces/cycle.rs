@@ -13,8 +13,10 @@
 //! the entries the turn's `state.write` records say the loop wrote through
 //! the tee, the operator's pick of 2026-12-17), and along their foot a
 //! band from State back to Loop that only reads, lit while a query's read is
-//! the event shown. **No lane writes**: the page offers no form but the
-//! chat's, whose turn goes through the gate.
+//! the event shown. **No lane writes, and the page asks nothing as it
+//! draws**: its forms are the chat's, whose turn goes through the gate, and
+//! act d's faces in the left column (`open=loops`, `cycle_loops`), each a
+//! person's audited ask posted to its own route.
 //!
 //! **A turn, live**, through the one trace reader (`crate::cycle::Reader`):
 //! the page draws the window's events of the turn, and
@@ -103,7 +105,9 @@ pub struct StreamQuery {
 /// The cycle's routes, taking the reading surface's seams.
 pub fn routes(seams: Seams) -> Router<Store> {
     let page_seams = seams.clone();
+    let loops_seams = seams.clone();
     Router::new()
+        .merge(super::cycle_loops::routes(loops_seams))
         .route(
             "/agents/{agent}/cycle",
             get(
@@ -255,6 +259,8 @@ struct QueryView {
 
 /// **The Loop lane.**
 struct LoopLane {
+    /// The loops' column's link, naming the turn shown as every link does.
+    loops_href: String,
     name: Option<String>,
     file: Option<String>,
     sha256: Option<String>,
@@ -382,6 +388,8 @@ struct CyclePage {
     band: Option<String>,
     band_unlit: &'static str,
     opened: Opened,
+    /// The loops' forms, where `loops` is opened (act d).
+    loop_forms: Option<super::cycle_loops::LoopForms>,
     not_in_version: [&'static str; 2],
     chat: super::ring::Chat,
     chat_said: &'static str,
@@ -625,6 +633,7 @@ async fn page(
         })
         .unwrap_or_default();
     let loop_lane = LoopLane {
+        loops_href: href(&agent, shown, "loops"),
         name: loop_name.clone(),
         file: loop_file.clone(),
         sha256: loop_sha.clone(),
@@ -753,6 +762,21 @@ async fn page(
         Err(e) => return fault(e),
     };
 
+    let (loop_forms, opened) = if open == "loops" {
+        let head = match store.loop_head(&id).await {
+            Ok(head) => head.map(|h| super::cycle_loops::Offered {
+                version: h.version,
+                loop_id: h.loop_id,
+            }),
+            Err(e) => return fault(e),
+        };
+        (
+            Some(super::cycle_loops::forms(&granted, head)),
+            loops_opened(reader.latest_load(id.as_str()).as_ref()),
+        )
+    } else {
+        (None, opened)
+    };
     let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
     let chat_why = super::loop_grid::talk_said(
         row.admin_alone(),
@@ -804,6 +828,7 @@ async fn page(
         band,
         band_unlit: BAND_UNLIT,
         opened,
+        loop_forms,
         not_in_version: NOT_IN_THIS_VERSION,
         chat: super::ring::Chat {
             said: chat_why,
@@ -817,6 +842,41 @@ async fn page(
     match page.render() {
         Ok(html) => ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
         Err(e) => fault(e),
+    }
+}
+
+/// **The left column on the agent's loops** (act d): the loops the latest
+/// load the window holds runs, each said whole, or that it holds none.
+fn loops_opened(load: Option<&TraceEvent>) -> Opened {
+    let loops: Vec<String> = load
+        .and_then(|l| l.raw.get("payload")?.get("loops")?.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|l| {
+            let get = |k: &str| said_at(l, k).unwrap_or_else(|| "absent".to_owned());
+            format!(
+                "{}: {}, sha256 {}, max_decodes {}",
+                get("name"),
+                get("file"),
+                get("sha256"),
+                get("max_decodes")
+            )
+        })
+        .collect();
+    Opened {
+        crumb: "The loops",
+        title: "The agent's laid loops".to_owned(),
+        facts: Vec::new(),
+        list: match load {
+            None => vec![cycle::LOOP_NO_LOAD.to_owned()],
+            Some(_) if loops.is_empty() => {
+                vec![cycle::LOAD_NAMES_NO_LOOPS.to_owned()]
+            }
+            Some(_) => std::iter::once(cycle::LATEST_LOAD_RAN.to_owned())
+                .chain(loops)
+                .collect(),
+        },
+        pre: None,
     }
 }
 

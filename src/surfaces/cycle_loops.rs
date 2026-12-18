@@ -1,0 +1,688 @@
+//! conforms: web-the-loop-lane-lays-reads-and-removes-loops-by-name
+//!
+//! **The Loop lane's loops** (Spec 6.5, act d; the operator's approval of
+//! s115 on 2026-12-18): the agent's laid loops, asked of admin through
+//! admin-con at the operator contract's version 10. The cycle page's left
+//! column (`open=loops`) draws the forms by the person's grants and asks
+//! nothing itself: a GET sends no frame and writes no record. Each form's
+//! POST is one person's held ask, audited as the listener audits it:
+//!
+//! - `POST /agents/{agent}/cycle/loops/list`: the laid loops (`read-loop`);
+//! - `POST /agents/{agent}/cycle/loops/read`, `name`: one loop's text
+//!   (`read-loop`);
+//! - `POST /agents/{agent}/cycle/loops/install`, `name`, `max_decodes` and
+//!   `loop_id`: the saved version the button named laid as that loop at
+//!   that cap (`install-loop`), never a version saved after the page was
+//!   drawn, through `gate_enrollment::Console` as the Loop tab's install, so
+//!   gate-con's enrollment after it stands and the answer says what came of
+//!   it;
+//! - `POST /agents/{agent}/cycle/loops/remove`, `name`: the loop removed
+//!   (`remove-loop`).
+//!
+//! The steps are the Loop tab's (`surfaces::loop_install`): the agent's
+//! identity and the form parsed (400, no record: a name out of the
+//! contract's grammar or `wires`, a cap outside 1 to 63), the session, the
+//! admission (shed: 503, no record), the grant (none: 404 as an unknown
+//! agent, one refusal record), then the ask in a task the request cannot
+//! cut, answered at the silence bound (202 past it). The listener checks
+//! the grant's line, the ceiling and the `named` capability, each refusal
+//! one record. The answer page says each laid loop against the latest
+//! `load` the window holds, by name and digest (`cycle::loop_status`). An
+//! install or a removal changes no running agent: the next load runs what
+//! is laid, and the page says so. The old Loop tab keeps installing and
+//! reading `default` alone (the operator's answer Q4).
+
+use std::collections::BTreeSet;
+
+use askama::Template;
+use axum::Router;
+use axum::extract::rejection::FormRejection;
+use axum::extract::{Form, Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::post;
+use serde::Deserialize;
+
+use crate::cycle::{Reader, loop_status};
+use crate::link::frames::VerbOutcome;
+#[cfg(feature = "enrollment")]
+use crate::link::gate_enrollment::{Gate, Installed};
+use crate::link::listener::{Act, LoopBack, LoopName, LoopsBack};
+use crate::store::Store;
+use crate::store::identity::is_agent_id;
+use crate::surfaces::loop_install::{
+    Admitted, NOT_CONFIRMED, NOTHING_SAVED, admitted, in_its_words, is_loop_id, refused_answer,
+    unconfirmed,
+};
+#[cfg(feature = "enrollment")]
+use crate::surfaces::loop_install::{GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, gate_said};
+use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
+
+/// The list's refusal records' action.
+pub const LIST_ACTION: &str = "loops list";
+/// A read by name's.
+pub const READ_ACTION: &str = "loop read by name";
+/// A named install's.
+pub const INSTALL_ACTION: &str = "loop install by name";
+/// A removal's.
+pub const REMOVE_ACTION: &str = "loop remove";
+
+/// **What an install or a removal changes**, said beside every form and on
+/// every answer.
+pub const LOOPS_NOTE: &str =
+    "An install or a removal changes no running agent: the next load runs what is laid.";
+/// No grant the person holds carries a loop's ask.
+pub const NO_LOOP_GRANT: &str = "No grant you hold on this agent carries a loop's ask.";
+/// A read answered `none`.
+pub const NO_SUCH_LOOP: &str = "admin has no loop of that name laid.";
+/// A form not of its shape.
+pub const NOT_THE_FORM: &str =
+    "the form is not this ask's: a loop's name, and for an install a cap from 1 to 63";
+/// A cap outside the contract's range.
+pub const CAP_OUTSIDE: &str = "the cap is outside 1 to 63";
+/// **An install under a name already laid** (the contract's section 8.9,
+/// version 10), said beside the install's form and on its answer.
+pub const INSTALL_REPLACES: &str = "An install under a name already laid replaces that loop alone.";
+/// **A loop's name, as the browser is told it** beside the input's
+/// pattern, the contract's grammar (section 8.9).
+pub const NAME_RULE: &str = "1 to 64 of a to z, 0 to 9 and -, other than wires";
+/// A cap, as the browser is told it.
+pub const CAP_RULE: &str = "a whole number from 1 to 63";
+/// An ask still running when the page answers.
+pub const PAST_THE_WAIT: &str =
+    "The ask runs on past the page's wait; list the loops again for what it did.";
+/// The heading of a form refused before any ask.
+pub const FORM_REFUSED: &str = "A loop's form refused";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NameForm {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
+pub struct InstallForm {
+    name: String,
+    max_decodes: u64,
+    /// The saved version the button names, so a version saved after the
+    /// page was drawn is never the one laid.
+    loop_id: String,
+}
+
+/// **The saved version an install form offers**: its number and its
+/// identity, which the form carries.
+pub(crate) struct Offered {
+    pub(crate) version: i32,
+    pub(crate) loop_id: String,
+}
+
+/// **The left column's forms** (`open=loops`), each by its grant.
+pub(crate) struct LoopForms {
+    pub(crate) note: &'static str,
+    /// `read-loop`: the list and a read by name.
+    pub(crate) read: bool,
+    /// `install-loop`: the saved head's version, or why it is not offered.
+    pub(crate) install: Option<Result<Offered, &'static str>>,
+    pub(crate) replaces: &'static str,
+    pub(crate) name_rule: &'static str,
+    pub(crate) cap_rule: &'static str,
+    /// `remove-loop`.
+    pub(crate) remove: bool,
+    pub(crate) none: Option<&'static str>,
+}
+
+/// **The forms a person's grants carry**, the install's by the saved head.
+pub(crate) fn forms(granted: &BTreeSet<String>, head: Option<Offered>) -> LoopForms {
+    let read = granted.contains("read-loop");
+    let install = (cfg!(feature = "enrollment") && granted.contains("install-loop"))
+        .then(|| head.ok_or(NOTHING_SAVED));
+    let remove = granted.contains("remove-loop");
+    LoopForms {
+        note: LOOPS_NOTE,
+        read,
+        none: (!read && install.is_none() && !remove).then_some(NO_LOOP_GRANT),
+        install,
+        replaces: INSTALL_REPLACES,
+        name_rule: NAME_RULE,
+        cap_rule: CAP_RULE,
+        remove,
+    }
+}
+
+/// The cycle's loops' routes, taking the reading surface's seams.
+pub fn routes(seams: Seams) -> Router<Store> {
+    let (list_seams, read_seams, remove_seams) = (seams.clone(), seams.clone(), seams.clone());
+    #[cfg(feature = "enrollment")]
+    let router = {
+        let install_seams = seams.clone();
+        Router::new().route(
+            "/agents/{agent}/cycle/loops/install",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      form: Result<Form<InstallForm>, FormRejection>| {
+                    let seams = install_seams.clone();
+                    async move {
+                        let which = match form {
+                            Ok(Form(f)) => judged_install(&f.name, f.max_decodes, &f.loop_id),
+                            Err(_) => Err(NOT_THE_FORM.to_owned()),
+                        };
+                        ask(store, &seams, headers, agent, which).await
+                    }
+                },
+            ),
+        )
+    };
+    #[cfg(not(feature = "enrollment"))]
+    let router = {
+        let _ = seams;
+        Router::new()
+    };
+    router
+        .route(
+            "/agents/{agent}/cycle/loops/list",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: axum::body::Bytes| {
+                    let seams = list_seams.clone();
+                    async move {
+                        // **The list's form carries no field**: any body is
+                        // a form of another shape, refused before any ask.
+                        let which = if body.is_empty() {
+                            Ok(Which::List)
+                        } else {
+                            Err(NOT_THE_FORM.to_owned())
+                        };
+                        ask(store, &seams, headers, agent, which).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/cycle/loops/read",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      form: Result<Form<NameForm>, FormRejection>| {
+                    let seams = read_seams.clone();
+                    async move {
+                        let which = named(form).map(Which::Read);
+                        ask(store, &seams, headers, agent, which).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/cycle/loops/remove",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      form: Result<Form<NameForm>, FormRejection>| {
+                    let seams = remove_seams.clone();
+                    async move {
+                        let which = named(form).map(Which::Remove);
+                        ask(store, &seams, headers, agent, which).await
+                    }
+                },
+            ),
+        )
+}
+
+/// **The ask a form names.**
+enum Which {
+    List,
+    Read(LoopName),
+    Remove(LoopName),
+    /// The name, the cap and the saved version's identity.
+    #[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
+    Install(LoopName, u64, String),
+}
+
+impl Which {
+    fn action(&self) -> &'static str {
+        match self {
+            Which::List => LIST_ACTION,
+            Which::Read(_) => READ_ACTION,
+            Which::Remove(_) => REMOVE_ACTION,
+            Which::Install(..) => INSTALL_ACTION,
+        }
+    }
+}
+
+/// A name form's loop, judged by the contract's grammar.
+fn named(form: Result<Form<NameForm>, FormRejection>) -> Result<LoopName, String> {
+    match form {
+        Ok(Form(f)) => LoopName::new(&f.name),
+        Err(_) => Err(NOT_THE_FORM.to_owned()),
+    }
+}
+
+/// An install form's loop, cap and saved version, judged.
+#[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
+fn judged_install(name: &str, cap: u64, loop_id: &str) -> Result<Which, String> {
+    let name = LoopName::new(name)?;
+    if !crate::link::admin_service::MAX_DECODES.contains(&cap) {
+        return Err(CAP_OUTSIDE.to_owned());
+    }
+    if !is_loop_id(loop_id) {
+        return Err(NOT_THE_FORM.to_owned());
+    }
+    Ok(Which::Install(name, cap, loop_id.to_owned()))
+}
+
+/// The install's answer page's heading.
+const INSTALLED: &str = "A loop installed by name";
+
+/// A member of admin's answer, said as it came.
+fn member(outcome: &VerbOutcome, key: &str) -> String {
+    outcome
+        .answer
+        .as_ref()
+        .and_then(|a| a.get(key))
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| v.to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// **What came back.**
+enum Back {
+    Listed(LoopsBack),
+    Read(LoopBack),
+    Removed(VerbOutcome),
+    #[cfg(feature = "enrollment")]
+    Installed(Installed),
+}
+
+/// One laid loop on the answer page.
+struct LoopRow {
+    name: String,
+    max_decodes: String,
+    sha256: String,
+    bytes: String,
+    laid: String,
+    status: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "cycle_loops.html")]
+struct LoopsPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    agent_id: String,
+    what: &'static str,
+    pending: bool,
+    said: String,
+    rows: Vec<LoopRow>,
+    text: Option<String>,
+    read: bool,
+    remove: bool,
+    note: &'static str,
+    /// A form refused before any ask: its reason is drawn as a refusal.
+    refused: bool,
+    /// What came of gate-con, on an install's answer.
+    gate: Option<String>,
+    /// The install's sentence on a name already laid, on its answer.
+    replaces: Option<&'static str>,
+}
+
+/// The page, served under `status` and never cached.
+fn served(status: StatusCode, page: LoopsPage) -> Response {
+    match page.render() {
+        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// **A form refused before any ask** (Spec 6.5, act d): `status` and its
+/// reason on the framed page, with the way back to the loops. The session
+/// is read for the frame alone: no record is written and nothing is sent,
+/// whatever the person's grants.
+async fn refused_form(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: String,
+    status: StatusCode,
+    why: String,
+) -> Response {
+    let session = match session_of(store, &seams.policy, headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let (admin, chrome) = match (
+        store.is_admin(&session.person_id).await,
+        super::Chrome::for_agent(store, &session.person_id, &agent).await,
+    ) {
+        (Ok(admin), Ok(chrome)) => (admin, chrome),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    served(
+        status,
+        LoopsPage {
+            here: "agents",
+            who: session.name,
+            admin,
+            chrome,
+            agent_id: agent,
+            what: FORM_REFUSED,
+            pending: false,
+            said: why,
+            rows: Vec::new(),
+            text: None,
+            read: false,
+            remove: false,
+            note: LOOPS_NOTE,
+            refused: true,
+            gate: None,
+            replaces: None,
+        },
+    )
+}
+
+/// **One ask of the loops** (Spec 6.5, act d).
+async fn ask(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    which: Result<Which, String>,
+) -> Response {
+    if !is_agent_id(&agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let which = match which {
+        Ok(which) => which,
+        Err(why) => {
+            return refused_form(&store, seams, &headers, agent, StatusCode::BAD_REQUEST, why)
+                .await;
+        }
+    };
+    // **The name asked**, by which a read's status is said, whatever name
+    // admin's answer carries.
+    let asked_name = match &which {
+        Which::Read(name) | Which::Remove(name) | Which::Install(name, ..) => {
+            Some(name.as_str().to_owned())
+        }
+        Which::List => None,
+    };
+    let Admitted {
+        id,
+        asker,
+        name,
+        admission,
+    } = match admitted(&store, seams, &headers, &agent, which.action()).await {
+        Ok(a) => a,
+        Err(answer) => return answer,
+    };
+    let person = asker.person_id.clone();
+    // The saved version an install lays, named on its answer.
+    #[cfg_attr(not(feature = "enrollment"), allow(unused_mut, unused_variables))]
+    let mut saved_version: Option<i32> = None;
+    let (what, task) = match which {
+        Which::List => {
+            let (listener, task_agent) = (seams.asker.clone(), id.clone());
+            (
+                "The laid loops",
+                tokio::spawn(async move {
+                    let (_admission, asked) = listener
+                        .ask_under(admission, &asker, &task_agent, Act::ListLoops)
+                        .await;
+                    asked?.loops_read().await.map(Back::Listed)
+                }),
+            )
+        }
+        Which::Read(loop_name) => {
+            let (listener, task_agent) = (seams.asker.clone(), id.clone());
+            (
+                "A loop read by name",
+                tokio::spawn(async move {
+                    let (_admission, asked) = listener
+                        .ask_under(
+                            admission,
+                            &asker,
+                            &task_agent,
+                            Act::ReadNamedLoop(loop_name),
+                        )
+                        .await;
+                    asked?.loop_read().await.map(Back::Read)
+                }),
+            )
+        }
+        Which::Remove(loop_name) => {
+            let (listener, task_agent) = (seams.asker.clone(), id.clone());
+            (
+                "A loop removed",
+                tokio::spawn(async move {
+                    let (_admission, asked) = listener
+                        .ask_under(admission, &asker, &task_agent, Act::RemoveLoop(loop_name))
+                        .await;
+                    asked?.answer().await.map(Back::Removed)
+                }),
+            )
+        }
+        Which::Install(loop_name, cap, loop_id) => {
+            #[cfg(feature = "enrollment")]
+            {
+                // **The version the button named**, never the head at post
+                // time: a version saved since the page was drawn is not laid.
+                let version = match store.loop_version(&id, &loop_id).await {
+                    Ok(Some(version)) => version,
+                    Ok(None) => {
+                        return refused_form(
+                            &store,
+                            seams,
+                            &headers,
+                            agent,
+                            StatusCode::NOT_FOUND,
+                            NO_SUCH_VERSION.to_owned(),
+                        )
+                        .await;
+                    }
+                    Err(e) => return fault(e),
+                };
+                saved_version = Some(version.version);
+                let install = match crate::link::listener::LoopInstall::new(
+                    &version.loop_id,
+                    &version.sha256,
+                    version.text.into_bytes(),
+                )
+                .and_then(|i| i.named(loop_name.as_str(), Some(cap)))
+                {
+                    Ok(install) => install,
+                    Err(why) => {
+                        return fault(anyhow::anyhow!("a saved version is not installable: {why}"));
+                    }
+                };
+                let (listener, task_store, authority, cfg, task_agent) = (
+                    seams.asker.clone(),
+                    store.clone(),
+                    seams.authority.clone(),
+                    seams.cfg.clone(),
+                    id.clone(),
+                );
+                (
+                    INSTALLED,
+                    tokio::spawn(async move {
+                        crate::link::gate_enrollment::Console {
+                            listener: &listener,
+                            store: &task_store,
+                            authority: &authority,
+                            cfg: &cfg,
+                        }
+                        .install_loop_admitted(admission, &asker, &task_agent, install)
+                        .await
+                        .map(Back::Installed)
+                    }),
+                )
+            }
+            #[cfg(not(feature = "enrollment"))]
+            {
+                let _ = (loop_name, cap, loop_id, admission, asker);
+                return (StatusCode::NOT_FOUND, "no install here").into_response();
+            }
+        }
+    };
+    let mut rows = Vec::new();
+    let mut text = None;
+    #[cfg_attr(not(feature = "enrollment"), allow(unused_mut))]
+    let mut gate = None;
+    let waited = tokio::time::timeout(seams.asker.silence(), task).await;
+    // **The latest load is read once the ask has answered**, so a load
+    // landing during the ask is the one compared with.
+    let load = Reader::new(seams.windows.clone()).latest_load(id.as_str());
+    let (status, pending, said) = match waited {
+        Ok(Ok(Ok(Back::Listed(LoopsBack::Listed(loops))))) => {
+            rows = loops
+                .iter()
+                .map(|l| LoopRow {
+                    name: l.name.clone(),
+                    max_decodes: l.max_decodes.to_string(),
+                    sha256: l.sha256.clone(),
+                    bytes: l.bytes.to_string(),
+                    laid: l.laid.clone(),
+                    status: loop_status(load.as_ref(), &l.name, &l.sha256),
+                })
+                .collect();
+            let said = format!("admin lists {} laid loops.", loops.len());
+            (StatusCode::OK, false, said)
+        }
+        Ok(Ok(Ok(Back::Listed(LoopsBack::Refused(outcome)))))
+        | Ok(Ok(Ok(Back::Read(LoopBack::Refused(outcome))))) => (
+            StatusCode::OK,
+            false,
+            format!("admin's refusal, in its words: {}", in_its_words(&outcome)),
+        ),
+        Ok(Ok(Ok(Back::Read(LoopBack::Laid {
+            sha256,
+            laid,
+            bytes,
+            name: laid_name,
+            max_decodes,
+        })))) => {
+            // The status is said by the name asked; admin's answer names
+            // the same loop, the door having checked it.
+            let loop_name = asked_name.clone().or(laid_name).unwrap_or_default();
+            let size = bytes.len();
+            text = String::from_utf8(bytes).ok();
+            rows.push(LoopRow {
+                status: loop_status(load.as_ref(), &loop_name, &sha256),
+                name: loop_name,
+                max_decodes: max_decodes.map(|c| c.to_string()).unwrap_or_default(),
+                sha256,
+                bytes: size.to_string(),
+                laid,
+            });
+            let said = if text.is_some() {
+                "admin read the loop laid.".to_owned()
+            } else {
+                "admin read the loop laid; its file is not UTF-8, so its text is not drawn."
+                    .to_owned()
+            };
+            (StatusCode::OK, false, said)
+        }
+        Ok(Ok(Ok(Back::Read(LoopBack::None)))) => (StatusCode::OK, false, NO_SUCH_LOOP.to_owned()),
+        Ok(Ok(Ok(Back::Removed(outcome)))) => {
+            let said = if outcome.exit_code == Some(0) {
+                format!("admin removed the loop {}.", member(&outcome, "name"))
+            } else {
+                format!("admin's refusal, in its words: {}", in_its_words(&outcome))
+            };
+            (StatusCode::OK, false, said)
+        }
+        #[cfg(feature = "enrollment")]
+        Ok(Ok(Ok(Back::Installed(Installed { outcome, gate: g })))) => {
+            let said = if outcome.exit_code == Some(0) {
+                format!(
+                    "admin laid the loop {} at max_decodes {}: sha256 {}, {} bytes, the saved version {}.",
+                    member(&outcome, "name"),
+                    member(&outcome, "max_decodes"),
+                    member(&outcome, "sha256"),
+                    member(&outcome, "bytes"),
+                    saved_version.map(|v| v.to_string()).unwrap_or_default()
+                )
+            } else {
+                format!("admin's refusal, in its words: {}", in_its_words(&outcome))
+            };
+            gate = Some(gate_said(&g));
+            (StatusCode::OK, false, said)
+        }
+        // **Sent and not confirmed is no refusal**: an install or a
+        // removal may have happened with no answer read here.
+        Ok(Ok(Err(refused))) if unconfirmed(&refused) => {
+            #[cfg(feature = "enrollment")]
+            if what == INSTALLED {
+                gate = Some(GATE_NOT_ASKED_UNCONFIRMED.to_owned());
+            }
+            (
+                StatusCode::BAD_GATEWAY,
+                false,
+                if what == INSTALLED {
+                    format!("{NOT_CONFIRMED} ({refused})")
+                } else {
+                    format!("sent and not confirmed: {refused}")
+                },
+            )
+        }
+        Ok(Ok(Err(refused))) => {
+            if let Some(answer) = refused_answer(&refused) {
+                return answer;
+            }
+            #[cfg(feature = "enrollment")]
+            if what == INSTALLED {
+                gate = Some(gate_said(&Gate::NotAsked));
+            }
+            (
+                refusal_status(&refused),
+                false,
+                format!("not asked: {refused}"),
+            )
+        }
+        Ok(Err(e)) => return fault(anyhow::anyhow!("the loop's ask's task ended: {e}")),
+        Err(_) => (StatusCode::ACCEPTED, true, PAST_THE_WAIT.to_owned()),
+    };
+    let read = async {
+        let admin = store.is_admin(&person).await?;
+        let chrome = super::Chrome::for_agent(&store, &person, &agent).await?;
+        let granted = store.verbs_on(&person, &id).await?;
+        Ok::<_, anyhow::Error>((admin, chrome, granted))
+    };
+    let (admin, chrome, granted) = match read.await {
+        Ok(read) => read,
+        Err(e) => return fault(e),
+    };
+    let page = LoopsPage {
+        here: "agents",
+        who: name,
+        admin,
+        chrome,
+        agent_id: agent,
+        what,
+        pending,
+        said,
+        rows,
+        text,
+        read: granted.contains("read-loop"),
+        remove: granted.contains("remove-loop"),
+        note: LOOPS_NOTE,
+        refused: false,
+        gate,
+        replaces: (what == INSTALLED).then_some(INSTALL_REPLACES),
+    };
+    served(status, page)
+}

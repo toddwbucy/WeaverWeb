@@ -22,6 +22,7 @@ pub mod claude_conversation;
 pub mod columns;
 pub mod contracts;
 pub mod cycle;
+pub mod cycle_loops;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;

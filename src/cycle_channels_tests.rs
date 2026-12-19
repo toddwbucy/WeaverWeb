@@ -845,11 +845,13 @@ fn a_sets_answer_is_said_by_its_exit() {
 /// (Spec 6.5, act d, as the loops' asks): a set admin-con answers
 /// `unknown` is said sent and not confirmed beside its channel, and the
 /// page is 502; a set not answered within the silence bound is 202, the
-/// page naming the channel asked.
+/// page naming each channel asked, and the asks run on past it: the held
+/// set answered late is kept and the next channel is asked and kept.
 ///
 /// Perturbation (measured 2026-12-19): answer 200 where every set was
 /// unconfirmed, and the page is not 502; name no channel on the pending
-/// page, and channel 0 is not named.
+/// page, and channel 0 is not named; cancel the sets' task at the silence
+/// bound (CodeRabbit on #484), and channel 4 is never asked.
 #[tokio::test]
 async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
     let Some(mut o) = rig().await else { return };
@@ -883,17 +885,18 @@ async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
     else {
         return;
     };
-    routes(&o, &[0]).await;
-    let mut asked = posted(
-        &o,
-        &o.bea_session.clone(),
-        "set",
-        Some("channel=0&conversation=a".into()),
-    );
-    match next_frame(&mut o.admin_con).await {
-        ToClient::SetConversation { .. } => {}
+    routes(&o, &[0, 4]).await;
+    kept_set(&o, 0, "a").await;
+    kept_set(&o, 4, "c").await;
+    emptied(&o, "restore").await;
+    let mut asked = posted(&o, &o.bea_session.clone(), "set-again", None);
+    let held = match next_frame(&mut o.admin_con).await {
+        ToClient::SetConversation { id, channel, .. } => {
+            assert_eq!(channel, 0);
+            id
+        }
         other => panic!("expected a set, got {other:?}"),
-    }
+    };
     // admin-con kept alive past the bound, so the page's wait ends first.
     let (status, _, page) = loop {
         tokio::select! {
@@ -905,10 +908,47 @@ async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
     };
     let page = decoded(&page);
     assert_eq!(status, StatusCode::ACCEPTED, "{page}");
-    assert!(
-        page.contains(&format!("Channel 0: {ASKED_PENDING}")),
-        "{page}"
-    );
+    for channel in [0, 4] {
+        assert!(
+            page.contains(&format!("Channel {channel}: {ASKED_PENDING}")),
+            "{page}"
+        );
+    }
+
+    // **The asks run on past the 202** (CodeRabbit on #484): the held set
+    // answered late is kept, and the next channel is asked and kept.
+    o.admin_con
+        .send(FromClient::Verb {
+            id: held,
+            outcome: Some(ran(
+                0,
+                serde_json::json!({"kind": "conversation_kept", "channel": 0,
+                    "conversation": "a", "at": "next_load"}),
+            )),
+            error: None,
+        })
+        .await;
+    assert_eq!(answered(&mut o, true).await, (4, Some("c".into())));
+    let karl: AgentId = o.karl.parse().unwrap();
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let read = o.rig.store().kept_and_emptying(&karl).await.unwrap();
+        let (_, emptied_at) = read.emptying.clone().unwrap();
+        let after: Vec<u64> = read
+            .kept
+            .iter()
+            .filter(|(_, at)| *at > emptied_at)
+            .map(|(k, _)| k.channel)
+            .collect();
+        if after == [0, 4] {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "kept after the emptying: {after:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// **A refusal of set-again's first channel lists every channel** (Spec

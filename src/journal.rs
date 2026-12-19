@@ -11,8 +11,9 @@
 //! `JOURNAL_STREAM` for a process whose standard output or error it
 //! connects to the journal), each event's first line opens with its level's
 //! priority: `ERROR` err (3), `WARN` warning (4), `INFO` info (6), `DEBUG`
-//! and `TRACE` debug (7). A run at a terminal, where `JOURNAL_STREAM` is
-//! unset, writes its lines as before, with no prefix.
+//! and `TRACE` debug (7), and no line carries a terminal colour, which the
+//! journal would store as bytes. A run at a terminal, where
+//! `JOURNAL_STREAM` is unset, writes its lines as before, with no prefix.
 
 use std::fmt;
 
@@ -70,63 +71,47 @@ pub fn to_journal() -> bool {
 
 /// **A binary's log, set up once at its start**: `RUST_LOG`, else
 /// `default`, each line in the usual format, its priority before it where
-/// the output is the journal's.
+/// the output is the journal's. **And no terminal colours there**: a line
+/// holding an escape byte is stored by the journal as bytes and not as
+/// text, so a plain read of the journal shows it as a blob.
 pub fn init(default: &str) {
+    let journal = to_journal();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| default.into()),
         )
-        .event_format(Prioritized::new(Format::default(), to_journal()))
+        .with_ansi(!journal)
+        .event_format(Prioritized::new(Format::default(), journal))
         .init();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
-
-    /// The lines a subscriber wrote.
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Captured {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
-        type Writer = Captured;
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
+    use crate::test_log::Captured;
 
     /// One event of each level, written as `init`'s subscriber writes it,
     /// with or without the journal's prefix.
     fn written(on: bool) -> Vec<String> {
         let captured = Captured::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(captured.clone())
-            .with_ansi(false)
-            .with_max_level(Level::TRACE)
-            .event_format(Prioritized::new(
-                Format::default().with_ansi(false).without_time(),
-                on,
-            ))
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::error!("an error");
-            tracing::warn!("a warning");
-            tracing::info!("a note");
-            tracing::debug!("a detail");
-            tracing::trace!("a trace");
-        });
+        let logging = crate::test_log::scoped(
+            tracing_subscriber::fmt()
+                .with_writer(captured.clone())
+                .with_ansi(false)
+                .with_max_level(Level::TRACE)
+                .event_format(Prioritized::new(
+                    Format::default().with_ansi(false).without_time(),
+                    on,
+                ))
+                .finish(),
+        );
+        tracing::error!("an error");
+        tracing::warn!("a warning");
+        tracing::info!("a note");
+        tracing::debug!("a detail");
+        tracing::trace!("a trace");
+        drop(logging);
         let bytes = captured.0.lock().unwrap().clone();
         String::from_utf8(bytes)
             .unwrap()

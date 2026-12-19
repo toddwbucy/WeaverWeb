@@ -13499,7 +13499,9 @@ half-rendered.
   priority, `<3>` for an error, `<4>` a warning, `<6>` info and `<7>` debug
   and trace, which the journal reads and strips, so a read of the journal by
   priority finds each line at its level (`journal`, #477). Without it, every
-  line was stored at info. A run at a terminal writes no prefix.
+  line was stored at info. Nor does a line carry a terminal colour there,
+  which the journal stores as bytes, not text. A run at a terminal writes
+  no prefix and keeps its colours.
 
 **What admin-con's unit adds, and why:**
 

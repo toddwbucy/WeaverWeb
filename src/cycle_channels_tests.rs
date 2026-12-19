@@ -15,18 +15,19 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::cycle::{Recorded, channels};
 use crate::host;
-use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome, capability};
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::prepare_rows_tests::nodes_named;
 use crate::store::AgentId;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::surfaces::cycle_channels::{
-    AGAIN_NOT_THE_FORM, CANNOT_TELL, CHANNELS_NOTE, FORM_REFUSED, INSTALL_NOT_CONCLUDED,
-    NO_CONVERSATION, NO_ROUTES, NO_RUN, NOT_A_CHANNEL, NOT_THE_FORM, NOTHING_TO_SET_AGAIN, rows,
+    AGAIN_NOT_THE_FORM, ASKED_PENDING, CANNOT_TELL, CHANNELS_NOTE, FORM_REFUSED, LOCK_HELD,
+    NO_CONVERSATION, NO_ROUTES, NO_RUN, NOT_A_CHANNEL, NOT_THE_FORM, NOTHING_TO_SET_AGAIN,
+    SET_NOT_KNOWN, rows, set_said,
 };
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, operated_saying};
+use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 
 const CEILING: [&str; 2] = ["show", "set-conversation"];
 
@@ -378,7 +379,12 @@ async fn the_conversation_is_the_serving_runs_last_word() {
 /// the window cannot be told, never "no conversation".
 ///
 /// Perturbation (measured 2026-12-18): read a run with no load in the
-/// window as having none, and the channel says "no conversation".
+/// window as having none, and the channel says "no conversation". Measured
+/// 2026-12-19: take only a `turn.started` for a run's sign, and a
+/// `conversation.set` alone is said no run; draw a kept setting only beside
+/// a record, and it is not said where the record cannot tell; drop
+/// `seeding_mark`'s turn test, and the serving run with a turn's write is
+/// taken for a `Seeding` run.
 #[tokio::test]
 async fn what_the_record_cannot_tell_is_said_so() {
     let Some(o) = rig().await else { return };
@@ -399,6 +405,61 @@ async fn what_the_record_cannot_tell_is_said_so() {
         drawn.iter().map(|r| &r.recorded).collect::<Vec<_>>()
     );
     assert_eq!(channels(&[]), Recorded::NoRun);
+
+    // **A run's tail without its `load`**: a `conversation.set` alone, or a
+    // long turn's later records, cannot tell either (the Planner's read of
+    // #484); a `Seeding` run's records alone are no serving run.
+    assert_eq!(channels(&[set(41, "r0", 0, Some("a"))]), Recorded::Gone);
+    assert_eq!(
+        channels(&[event(
+            42,
+            "r0",
+            Some(7),
+            "message.user",
+            serde_json::json!({})
+        )]),
+        Recorded::Gone
+    );
+    assert_eq!(
+        channels(&[event(
+            43,
+            "s0",
+            None,
+            "state.write",
+            serde_json::json!({"key": "k"})
+        )]),
+        Recorded::NoRun
+    );
+
+    // **A serving run's turn writes** do not mark it `Seeding`: its
+    // opening is read.
+    match channels(&[
+        load(50, "r1"),
+        event(
+            51,
+            "r1",
+            Some(1),
+            "state.write",
+            serde_json::json!({"key": "k"}),
+        ),
+        set(52, "r1", 0, Some("a")),
+    ]) {
+        Recorded::Run { channels, .. } => {
+            assert_eq!(channels.get(&0), Some(&Some("a".to_owned())));
+        }
+        other => panic!("expected the run, got {other:?}"),
+    }
+
+    // **A kept setting where the record cannot tell** is said, as one the
+    // record cannot confirm.
+    let at = chrono::Utc::now();
+    let kept = BTreeMap::from([(0, (Some("b".to_owned()), at))]);
+    for recorded in [Recorded::Gone, Recorded::NoRun] {
+        let drawn = rows(&BTreeSet::from([0]), &recorded, &kept, None);
+        let line = drawn[0].kept.clone().unwrap_or_default();
+        assert!(line.starts_with("kept b at "), "{line}");
+        assert!(line.contains("cannot confirm"), "{line}");
+    }
 }
 
 /// **A kept setting shows until the record shows it** (Spec 6.5, act d;
@@ -451,7 +512,7 @@ async fn an_emptying_is_said_and_set_again_asks_each_last_kept() {
     set_by_form(&mut o, 4, "c", true).await;
     set_by_form(&mut o, 5, "y", true).await;
     let page = set_by_form(&mut o, 5, "x", false).await;
-    assert!(page.contains(INSTALL_NOT_CONCLUDED), "{page}");
+    assert!(page.contains(LOCK_HELD), "{page}");
     let (_, page) = column(&o, &o.bea_session).await;
     assert!(!page.contains("/cycle/channels/set-again"), "{page}");
 
@@ -476,7 +537,7 @@ async fn an_emptying_is_said_and_set_again_asks_each_last_kept() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Channel 0: kept b"), "{page}");
     assert!(
-        page.contains(&format!("Channel 4: not kept: {INSTALL_NOT_CONCLUDED}")),
+        page.contains(&format!("Channel 4: not kept: {LOCK_HELD}")),
         "{page}"
     );
     assert!(page.contains("Channel 5: kept y"), "{page}");
@@ -500,7 +561,9 @@ async fn an_emptying_is_said_and_set_again_asks_each_last_kept() {
 /// emptied is the same.
 ///
 /// Perturbation (measured 2026-12-18): draw the set whatever the grants,
-/// and the observer's column offers it. Take a field the set's form does
+/// and the observer's column offers it. Measured 2026-12-19: judge the
+/// channel whatever the grants, and the observer's set of channel 7 is 400
+/// with no record. Take a field the set's form does
 /// not carry, or a body on set-again, and the set is asked or set-again
 /// says nothing was emptied (measured 2026-12-19).
 #[tokio::test]
@@ -567,5 +630,261 @@ async fn the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing() {
     .unwrap();
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(audited(&o).await, before + 1);
+    nothing_asked(&mut o.admin_con).await;
+
+    // **A channel no route holds is judged only where the person may
+    // set**: the observer's set of channel 7 is refused by the grant, with
+    // its one record, as channel 0's is.
+    let (status, _, _) = posted(
+        &o,
+        &cat_session,
+        "set",
+        Some("channel=7&conversation=a".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(audited(&o).await, before + 2);
+    nothing_asked(&mut o.admin_con).await;
+}
+
+/// The next set admin-con receives, answered `outcome`, or `error` where
+/// none. What it named.
+async fn replied(
+    o: &mut Operated,
+    outcome: Option<VerbOutcome>,
+    error: Option<VerbFault>,
+) -> (u64, Option<String>) {
+    let (id, channel, conversation) = match next_frame(&mut o.admin_con).await {
+        ToClient::SetConversation {
+            id,
+            channel,
+            conversation,
+            ..
+        } => (id, channel, conversation),
+        other => panic!("expected a set, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb { id, outcome, error })
+        .await;
+    (channel, conversation)
+}
+
+/// A kept set of `channel` to `conversation`, as an `ok` answer leaves it,
+/// written straight into the store.
+async fn kept_set(o: &Operated, channel: u64, conversation: &str) {
+    let s = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let first = s
+        .audit_first(
+            Principal::Person {
+                person_id: &o.bea,
+                method: PersonMethod::Session,
+            },
+            Target::Agent(&o.karl),
+            "set-conversation",
+        )
+        .await
+        .unwrap();
+    s.record_conversation_set(&first, &karl, &o.bea, channel, Some(conversation))
+        .await
+        .unwrap();
+    s.audit_outcome(&first, true).await.unwrap();
+}
+
+/// **admin's answer to a set, said by its exit** (Spec 6.5, act d; the
+/// contract's section 8.19): kept at exit 0, from the channel's next turn
+/// or from the next load; refused at exit 1, `invocation_in_flight` with
+/// the lock's sentence and any other in admin's words; and at any other
+/// exit, or none, not known.
+///
+/// Perturbation (measured 2026-12-19): say "not kept" at every exit but 0,
+/// and exit 2 is said refused.
+#[test]
+fn a_sets_answer_is_said_by_its_exit() {
+    let at = |exit: Option<i32>, answer: serde_json::Value| {
+        let mut o = ran(0, answer);
+        o.exit_code = exit;
+        set_said(&o, Some("a"))
+    };
+    let kept = |when: &str| serde_json::json!({"kind": "conversation_kept", "at": when});
+    assert_eq!(
+        at(Some(0), kept("next_turn")),
+        "kept a: it holds from the channel's next turn"
+    );
+    assert_eq!(
+        at(Some(0), kept("next_load")),
+        "kept a: it holds from the next load"
+    );
+    let busy = at(Some(1), serde_json::json!({"kind": "invocation_in_flight"}));
+    assert!(
+        busy.starts_with(&format!(
+            "not kept: {LOCK_HELD} (admin's refusal, in its words: "
+        )),
+        "{busy}"
+    );
+    let other = at(Some(1), serde_json::json!({"kind": "no_such_channel"}));
+    assert!(
+        other.starts_with("not kept: admin's refusal, in its words: "),
+        "{other}"
+    );
+    assert!(other.contains("no_such_channel"), "{other}");
+    for exit in [Some(2), Some(64), None] {
+        let said = at(exit, serde_json::json!({"kind": "conversation_kept"}));
+        assert!(said.starts_with(SET_NOT_KNOWN), "{exit:?}: {said}");
+        assert!(!said.contains("not kept"), "{exit:?}: {said}");
+    }
+}
+
+/// **Sent and not confirmed is 502, and a set past the wait is 202**
+/// (Spec 6.5, act d, as the loops' asks): a set admin-con answers
+/// `unknown` is said sent and not confirmed beside its channel, and the
+/// page is 502; a set not answered within the silence bound is 202, the
+/// page naming the channel asked.
+///
+/// Perturbation (measured 2026-12-19): answer 200 where every set was
+/// unconfirmed, and the page is not 502; name no channel on the pending
+/// page, and channel 0 is not named.
+#[tokio::test]
+async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
+    let Some(mut o) = rig().await else { return };
+    routes(&o, &[0]).await;
+    let asked = posted(
+        &o,
+        &o.bea_session.clone(),
+        "set",
+        Some("channel=0&conversation=a".into()),
+    );
+    replied(
+        &mut o,
+        None,
+        Some(VerbFault {
+            kind: VerbFault::UNKNOWN.into(),
+            message: "the answer was lost".into(),
+        }),
+    )
+    .await;
+    let (status, _, page) = asked.await.unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    assert!(page.contains("Channel 0: sent and not confirmed"), "{page}");
+
+    let Some(mut o) = operated_saying_with(
+        &CEILING,
+        &[capability::CONVERSATION],
+        std::time::Duration::from_secs(4),
+    )
+    .await
+    else {
+        return;
+    };
+    routes(&o, &[0]).await;
+    let mut asked = posted(
+        &o,
+        &o.bea_session.clone(),
+        "set",
+        Some("channel=0&conversation=a".into()),
+    );
+    match next_frame(&mut o.admin_con).await {
+        ToClient::SetConversation { .. } => {}
+        other => panic!("expected a set, got {other:?}"),
+    }
+    // admin-con kept alive past the bound, so the page's wait ends first.
+    let (status, _, page) = loop {
+        tokio::select! {
+            done = &mut asked => break done.unwrap(),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
+                o.admin_con.send(FromClient::Heartbeat).await;
+            }
+        }
+    };
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::ACCEPTED, "{page}");
+    assert!(
+        page.contains(&format!("Channel 0: {ASKED_PENDING}")),
+        "{page}"
+    );
+}
+
+/// **A refusal of set-again's first channel lists every channel** (Spec
+/// 6.5, act d): where the listener refuses a set for a reason but an
+/// unknown agent or a server's fault (here the ceiling lacks the line), it
+/// is said beside its channel and the next is asked; the page takes the
+/// refusal's status.
+///
+/// Perturbation (measured 2026-12-19): return at the first refusal, as
+/// before, and channel 4 is not listed.
+#[tokio::test]
+async fn a_refusal_of_set_agains_first_channel_lists_them_all() {
+    let Some(mut o) = operated_saying(&["show"], &[capability::CONVERSATION]).await else {
+        return;
+    };
+    routes(&o, &[0, 4]).await;
+    kept_set(&o, 0, "a").await;
+    kept_set(&o, 4, "c").await;
+    emptied(&o, "restore").await;
+    let (status, _, page) = posted(&o, &o.bea_session.clone(), "set-again", None)
+        .await
+        .unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{page}");
+    assert!(page.contains("Channel 0: not asked: "), "{page}");
+    assert!(page.contains("Channel 4: not asked: "), "{page}");
+    nothing_asked(&mut o.admin_con).await;
+}
+
+/// **Each emptying line empties, only at its `ok`, and set-again skips a
+/// channel set after it** (Spec 6.5, act d; the contract's section 8.19):
+/// an `install-state` and an `install-tables` answered `ok` each mark the
+/// kept channel emptied by their line; a `restore` refused does not; and
+/// set-again asks only the channels whose last kept set came before the
+/// emptying.
+///
+/// Perturbations (measured 2026-12-19): drop `install-state` or
+/// `install-tables` from `EMPTYING`, and its emptying is not said; drop
+/// `latest_emptying`'s `ok` filter, and the refused `restore` is said;
+/// drop set-again's filter by the emptying's time, and channel 4, set after
+/// it, is asked again.
+#[tokio::test]
+async fn each_emptying_line_empties_at_its_ok_and_set_again_skips_a_later_set() {
+    let Some(mut o) = rig().await else { return };
+    routes(&o, &[0, 4]).await;
+    kept_set(&o, 0, "a").await;
+    for line in ["install-state", "install-tables"] {
+        emptied(&o, line).await;
+        let (_, page) = column(&o, &o.bea_session).await;
+        let r = row(&page, 0).unwrap();
+        assert!(r.contains(&format!("emptied by {line} at ")), "{line}: {r}");
+    }
+
+    // A refused `restore` empties nothing.
+    let s = o.rig.store();
+    let first = s
+        .audit_first(
+            Principal::Person {
+                person_id: &o.bea,
+                method: PersonMethod::Session,
+            },
+            Target::Agent(&o.karl),
+            "restore",
+        )
+        .await
+        .unwrap();
+    s.audit_outcome(&first, false).await.unwrap();
+    let (_, page) = column(&o, &o.bea_session).await;
+    assert!(!page.contains("emptied by restore"), "{page}");
+    assert!(
+        row(&page, 0).unwrap().contains("emptied by install-tables"),
+        "{page}"
+    );
+
+    // Channel 4 kept after the emptying is not set again.
+    set_by_form(&mut o, 4, "d", true).await;
+    let asked = posted(&o, &o.bea_session.clone(), "set-again", None);
+    assert_eq!(answered(&mut o, true).await, (0, Some("a".into())));
+    let (status, _, page) = asked.await.unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains("Channel 4:"), "{page}");
     nothing_asked(&mut o.admin_con).await;
 }

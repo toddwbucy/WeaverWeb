@@ -94,7 +94,7 @@
   </dl>
   {%- endfor %}
   {%- if c.set %}
-  <form method="post" action="/agents/{{ agent_id }}/cycle/channels/set"><label>Channel <input type="text" name="channel" inputmode="numeric" pattern="[0-9]{1,16}" title="{{ c.channel_rule }}" maxlength="16" required autocomplete="off"></label> <label>Conversation <input type="text" name="conversation" pattern="[A-Za-z0-9._\-]{0,64}" title="{{ c.conversation_rule }}" maxlength="64" autocomplete="off"></label> <button type="submit" class="verb">Set</button></form>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/channels/set"><label>Channel <select name="channel" required>{% for r in c.rows %}<option value="{{ r.channel }}">{{ r.channel }}</option>{% endfor %}</select></label> <label>Conversation <input type="text" name="conversation" pattern="[A-Za-z0-9._\-]{0,64}" title="{{ c.conversation_rule }}" maxlength="64" autocomplete="off"></label> <button type="submit" class="verb">Set</button></form>
   {%- endif %}
   {%- if c.set_again %}
   <form method="post" action="/agents/{{ agent_id }}/cycle/channels/set-again"><button type="submit" class="verb">Set the emptied channels again</button></form>

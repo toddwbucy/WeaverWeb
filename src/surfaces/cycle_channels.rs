@@ -14,14 +14,16 @@
 //! - **a kept setting the record does not show yet**: the channel's last
 //!   set answered `ok` (`Store::kept_conversations_at`) where it differs from
 //!   what the run records, which the agent takes at the channel's next turn
-//!   or at the next load;
+//!   or at the next load; where the record cannot tell, as one it cannot
+//!   confirm;
 //! - **emptied**, where an `install-state`, `install-tables` or `restore`
 //!   answered `ok` after the channel's last kept set
 //!   (`Store::latest_emptying`), each of which empties every setting.
 //!
 //! Drawing the column asks nothing. Its forms post person's held asks:
-//! `POST /agents/{agent}/cycle/channels/set` (`channel`, `conversation`,
-//! empty to clear; the position must be one the routes hold) and `POST
+//! `POST /agents/{agent}/cycle/channels/set` (`channel`, chosen from the
+//! rows, and `conversation`, empty to clear; the position must be one the
+//! routes hold, judged where the person holds `set-conversation`) and `POST
 //! /agents/{agent}/cycle/channels/set-again`, the button the operator
 //! presses after an emptying (Q1), which sets each emptied channel again to
 //! its last kept conversation, read from the audit's records (Q2), one ask
@@ -29,7 +31,10 @@
 //! `set-conversation` is granted. The steps are the Loop tab's
 //! (`surfaces::loop_install`): identity and form (400, no record), session,
 //! admission, grant, then the asks in a task the request cannot cut,
-//! answered at the silence bound.
+//! answered at the silence bound (202, naming each channel asked); 502
+//! where no set was answered and one was sent and not confirmed. Each
+//! answer is said by admin's exit: kept at 0, refused at 1, not known at
+//! any other.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -88,13 +93,17 @@ pub const FORM_REFUSED: &str = "A channel's form refused";
 /// pattern, the contract's grammar (section 8.19).
 pub const CONVERSATION_RULE: &str =
     "1 to 64 of ASCII letters, digits, ., _ and -, or empty to clear the channel's";
-/// A channel, as the browser is told it.
-pub const CHANNEL_RULE: &str = "a route's position, a whole number";
 
-/// The contract's words for a set refused while an install has not
-/// concluded (section 8.19).
-pub const INSTALL_NOT_CONCLUDED: &str =
-    "an install's Seeding run has not concluded; unload or load the agent first";
+/// **A set refused `invocation_in_flight`** (the contract's section 8.19):
+/// refused while any invocation holds the agent's lock, of which an
+/// install's `Seeding` run not concluded is one.
+pub const LOCK_HELD: &str =
+    "an invocation holds the agent's lock, or an install's Seeding run has not concluded";
+/// **A set's answer at an exit but 0 and 1**: the contract makes exit 1 the
+/// refusal alone, so whether the set was kept is not known.
+pub const SET_NOT_KNOWN: &str = "not known whether it was kept";
+/// A set asked and not answered within the silence bound.
+pub const ASKED_PENDING: &str = "asked; admin has not answered within the silence bound";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,7 +129,6 @@ pub(crate) struct ChannelsColumn {
     pub(crate) set: bool,
     /// The set-again button: granted, and a channel emptied.
     pub(crate) set_again: bool,
-    pub(crate) channel_rule: &'static str,
     pub(crate) conversation_rule: &'static str,
 }
 
@@ -171,6 +179,13 @@ pub(crate) fn rows(
                     said(c),
                     at.format("%Y-%m-%d %H:%M:%S UTC")
                 )),
+                // **Where the record cannot tell**, the audit's kept setting
+                // is said all the same, as one the record cannot confirm.
+                (Some((c, at)), None, None) => Some(format!(
+                    "kept {} at {}; the window's record cannot confirm whether the agent holds it",
+                    said(c),
+                    at.format("%Y-%m-%d %H:%M:%S UTC")
+                )),
                 _ => None,
             };
             ChannelRow {
@@ -215,7 +230,6 @@ pub(crate) async fn column(
         none: positions.is_empty().then_some(NO_ROUTES),
         set,
         rows,
-        channel_rule: CHANNEL_RULE,
         conversation_rule: CONVERSATION_RULE,
     })
 }
@@ -278,7 +292,9 @@ struct ChannelsPage {
     note: &'static str,
 }
 
-/// **admin's answer to one set, said** (the contract's section 8.19).
+/// **admin's answer to one set, said** (the contract's section 8.19): kept
+/// at exit 0, its `at` said; refused at exit 1, `invocation_in_flight` with
+/// the lock's sentence; and at any other exit not known.
 pub(crate) fn set_said(outcome: &VerbOutcome, conversation: Option<&str>) -> String {
     let answer = outcome.answer.as_ref();
     let value = conversation.unwrap_or(NO_CONVERSATION);
@@ -289,10 +305,16 @@ pub(crate) fn set_said(outcome: &VerbOutcome, conversation: Option<&str>) -> Str
             _ => format!("kept {value}"),
         };
     }
+    if outcome.exit_code != Some(1) {
+        return format!(
+            "{SET_NOT_KNOWN}: admin's answer, in its words: {}",
+            in_its_words(outcome)
+        );
+    }
     let kind = answer.and_then(|a| a.get("kind")).and_then(|k| k.as_str());
     if kind == Some("invocation_in_flight") {
         format!(
-            "not kept: {INSTALL_NOT_CONCLUDED} (admin's refusal, in its words: {})",
+            "not kept: {LOCK_HELD} (admin's refusal, in its words: {})",
             in_its_words(outcome)
         )
     } else {
@@ -351,6 +373,15 @@ async fn refused_form(
     }
 }
 
+/// **What came of one set**, for the page's status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Came {
+    Answered,
+    Unconfirmed,
+    Refused(StatusCode),
+    NotAsked,
+}
+
 /// **One set** (Spec 6.5, act d).
 async fn set_one(
     store: Store,
@@ -370,10 +401,19 @@ async fn set_one(
         Ok(a) => a,
         Err(answer) => return answer,
     };
-    match positions(&store, &a.id).await {
-        Ok(p) if p.contains(&channel) => {}
-        Ok(_) => return refused_form(&store, seams, &headers, agent, NOT_A_CHANNEL).await,
+    // **The channel is judged where the person may set one**: without
+    // `set-conversation` the listener refuses the set with its one record,
+    // whatever the channel.
+    let may_set = match store.verbs_on(&a.asker.person_id, &a.id).await {
+        Ok(granted) => granted.contains("set-conversation"),
         Err(e) => return fault(e),
+    };
+    if may_set {
+        match positions(&store, &a.id).await {
+            Ok(p) if p.contains(&channel) => {}
+            Ok(_) => return refused_form(&store, seams, &headers, agent, NOT_A_CHANNEL).await,
+            Err(e) => return fault(e),
+        }
     }
     asked(
         store,
@@ -448,22 +488,23 @@ async fn asked(
         admission,
     } = a;
     let person = asker.person_id.clone();
+    let asked: Vec<u64> = sets.iter().map(|(c, _)| *c).collect();
     let (listener, task_agent) = (seams.asker.clone(), id.clone());
     let task = tokio::spawn(async move {
         let mut admission = Some(admission);
-        let mut said = Vec::new();
+        let mut said: Vec<(u64, String, Came)> = Vec::new();
         for (channel, conversation) in sets {
             // **An ask whose task ended abnormally** takes the admission with
             // it: no later set is asked under a place no longer held.
             let Some(held) = admission.take() else {
-                said.push((channel, NOT_ASKED_ENDED.to_owned()));
+                said.push((channel, NOT_ASKED_ENDED.to_owned(), Came::NotAsked));
                 continue;
             };
             let set = match ConversationSet::new(channel, conversation.as_deref()) {
                 Ok(set) => set,
                 Err(why) => {
                     admission = Some(held);
-                    said.push((channel, format!("not asked: {why}")));
+                    said.push((channel, format!("not asked: {why}"), Came::NotAsked));
                     continue;
                 }
             };
@@ -471,28 +512,70 @@ async fn asked(
                 .ask_under(held, &asker, &task_agent, Act::SetConversation(set))
                 .await;
             admission = back;
-            let line = match enqueued {
+            let refused = match enqueued {
                 Ok(enqueued) => match enqueued.answer().await {
-                    Ok(outcome) => Ok(set_said(&outcome, conversation.as_deref())),
-                    Err(refused) if unconfirmed(&refused) => {
-                        Ok(format!("sent and not confirmed: {refused}"))
+                    Ok(outcome) => {
+                        let line = set_said(&outcome, conversation.as_deref());
+                        said.push((channel, line, Came::Answered));
+                        continue;
                     }
-                    Err(refused) => Err(refused),
+                    // **Sent and not confirmed is no refusal**: the set may
+                    // have been kept with no answer read here.
+                    Err(refused) if unconfirmed(&refused) => {
+                        said.push((
+                            channel,
+                            format!("sent and not confirmed: {refused}"),
+                            Came::Unconfirmed,
+                        ));
+                        continue;
+                    }
+                    Err(refused) => refused,
                 },
-                Err(refused) => Err(refused),
+                Err(refused) => refused,
             };
-            match line {
-                Ok(line) => said.push((channel, line)),
-                // **A refusal before anything was asked** answers the page
-                // where it is the first: a grant or a server's refusal.
-                Err(refused) if said.is_empty() => return Err(refused),
-                Err(refused) => said.push((channel, format!("not asked: {refused}"))),
+            // **An unknown agent or a server's fault ends the asks** where
+            // nothing was asked yet; every other refusal is said beside its
+            // channel, and the next is asked.
+            let status = refusal_status(&refused);
+            if said.is_empty()
+                && matches!(
+                    status,
+                    StatusCode::NOT_FOUND | StatusCode::INTERNAL_SERVER_ERROR
+                )
+            {
+                return Err(refused);
             }
+            said.push((
+                channel,
+                format!("not asked: {refused}"),
+                Came::Refused(status),
+            ));
         }
         Ok(said)
     });
     let (status, pending, said) = match tokio::time::timeout(seams.asker.silence(), task).await {
-        Ok(Ok(Ok(said))) => (StatusCode::OK, false, said),
+        Ok(Ok(Ok(said))) => {
+            // **The page's status**: 200 where admin answered any set; else
+            // 502 where any was sent and not confirmed; else the first
+            // refusal's.
+            let status = if said.iter().any(|(_, _, c)| *c == Came::Answered) {
+                StatusCode::OK
+            } else if said.iter().any(|(_, _, c)| *c == Came::Unconfirmed) {
+                StatusCode::BAD_GATEWAY
+            } else {
+                said.iter()
+                    .find_map(|(_, _, c)| match c {
+                        Came::Refused(status) => Some(*status),
+                        _ => None,
+                    })
+                    .unwrap_or(StatusCode::OK)
+            };
+            (
+                status,
+                false,
+                said.into_iter().map(|(c, line, _)| (c, line)).collect(),
+            )
+        }
         Ok(Ok(Err(refused))) => {
             if let Some(answer) = refused_answer(&refused) {
                 return answer;
@@ -504,7 +587,14 @@ async fn asked(
             )
         }
         Ok(Err(e)) => return fault(anyhow::anyhow!("the sets' task ended: {e}")),
-        Err(_) => (StatusCode::ACCEPTED, true, Vec::new()),
+        Err(_) => (
+            StatusCode::ACCEPTED,
+            true,
+            asked
+                .into_iter()
+                .map(|c| (c, ASKED_PENDING.to_owned()))
+                .collect(),
+        ),
     };
     let read = async {
         let admin = store.is_admin(&person).await?;

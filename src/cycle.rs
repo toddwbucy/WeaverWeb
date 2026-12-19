@@ -631,8 +631,9 @@ pub enum Recorded {
         run: String,
         channels: std::collections::BTreeMap<u64, Option<String>>,
     },
-    /// The window holds a run's turns but not the `load` it opened with, so
-    /// its opening is gone and no channel can be told.
+    /// The window holds events of a run not marked `Seeding` but not the
+    /// `load` it opened with, so its opening is gone and no channel can be
+    /// told.
     Gone,
     /// The window holds no serving run.
     NoRun,
@@ -654,8 +655,9 @@ fn seeding_mark(e: &TraceEvent) -> bool {
 /// then, in order, each `conversation.set` of that run (the run's opening
 /// and each change the worker took) and each `turn.started` naming its
 /// route and its `conversation` (absent and `null` are two values: an
-/// absent member says nothing). A run of the window with turns and no
-/// `load` there is [`Recorded::Gone`].
+/// absent member says nothing). Where the window holds no serving run's
+/// `load` but holds an event of a run not marked `Seeding`, that run's
+/// `load` has left it: [`Recorded::Gone`].
 pub fn channels(events: &[TraceEvent]) -> Recorded {
     let seeding: std::collections::BTreeSet<&str> = events
         .iter()
@@ -665,10 +667,13 @@ pub fn channels(events: &[TraceEvent]) -> Recorded {
     let serving = events.iter().rev().find(|e| {
         e.kind.as_deref() == Some("load") && e.run.as_deref().is_some_and(|r| !seeding.contains(r))
     });
+    // **A run whose `load` has left the window** says the record cannot
+    // tell: any event of a run not marked `Seeding`, a long turn's tail or a
+    // `conversation.set` alone among them.
     let Some(run) = serving.and_then(|e| e.run.clone()) else {
         return if events
             .iter()
-            .any(|e| e.kind.as_deref() == Some("turn.started"))
+            .any(|e| e.run.as_deref().is_some_and(|r| !seeding.contains(r)))
         {
             Recorded::Gone
         } else {

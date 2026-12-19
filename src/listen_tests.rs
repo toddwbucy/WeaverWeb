@@ -653,8 +653,8 @@ impl Captured {
 }
 
 /// A client that distrusts the listener's certificate, and so ends the
-/// handshake with a certificate alert, `unknown_ca`.
-async fn refuse_the_certificate(address: std::net::SocketAddr) {
+/// handshake with a certificate alert, `unknown_ca`: its own address.
+async fn refuse_the_certificate(address: std::net::SocketAddr) -> std::net::SocketAddr {
     let client = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
@@ -663,6 +663,7 @@ async fn refuse_the_certificate(address: std::net::SocketAddr) {
     .with_root_certificates(rustls::RootCertStore::empty())
     .with_no_client_auth();
     let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+    let own = socket.local_addr().unwrap();
     let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
     let refused = tokio_rustls::TlsConnector::from(Arc::new(client))
         .connect(name, socket)
@@ -671,12 +672,16 @@ async fn refuse_the_certificate(address: std::net::SocketAddr) {
         refused.is_err(),
         "a client with no roots accepted the certificate"
     );
+    own
 }
 
 /// **A client's certificate alert is logged at warn, at most once in the
-/// interval**: the first names the alert, a second within the interval is
-/// suppressed and counted in the next warning, and a client that does not
-/// speak TLS logs nothing at warn.
+/// interval**: the first names the alert and the client's address (#478),
+/// a second within the interval is suppressed and counted in the next
+/// warning, and a client that does not speak TLS logs nothing at warn.
+///
+/// Perturbation (measured 2026-12-19): leave the peer out of the warning,
+/// and the first warning names no client.
 #[tokio::test]
 async fn a_certificate_alert_is_warned_at_most_once_an_interval() {
     use tokio::io::AsyncWriteExt;
@@ -692,10 +697,14 @@ async fn a_certificate_alert_is_warned_at_most_once_an_interval() {
     let (_dir, address, _listener, _) =
         serving_bounded(4, crate::listen::HANDSHAKE_BOUND, interval).await;
 
-    refuse_the_certificate(address).await;
+    let client = refuse_the_certificate(address).await;
     let warned = captured.until(1).await;
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(warned[0].contains("UnknownCA"), "{warned:?}");
+    assert!(
+        warned[0].contains(&format!("a client at {client} refused")),
+        "{client}: {warned:?}"
+    );
     assert!(warned[0].contains("0 more refusals"), "{warned:?}");
 
     refuse_the_certificate(address).await;

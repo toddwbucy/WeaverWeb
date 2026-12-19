@@ -8,14 +8,18 @@
 //! read of the journal at warning level and above never shows it.
 //!
 //! So, where the output is the journal's (the service manager sets
-//! `JOURNAL_STREAM` for a process whose standard output or error it
-//! connects to the journal), each event's first line opens with its level's
-//! priority: `ERROR` err (3), `WARN` warning (4), `INFO` info (6), `DEBUG`
-//! and `TRACE` debug (7), and no line carries a terminal colour, which the
-//! journal would store as bytes. A run at a terminal, where
-//! `JOURNAL_STREAM` is unset, writes its lines as before, with no prefix.
+//! `JOURNAL_STREAM` to the device and inode of the stream it connects to the
+//! journal, and standard output is that stream), each event's first line
+//! opens with its level's priority: `ERROR` err (3), `WARN` warning (4),
+//! `INFO` info (6), `DEBUG` and `TRACE` debug (7), and no line carries a
+//! terminal colour, which the journal would store as bytes. Only an event's
+//! first line carries the prefix: the journal stores a continuation line of
+//! a multi-line event at the unit's own level, info. A run at a terminal,
+//! or a child whose output is a pipe though it inherited the variable,
+//! writes its lines as before, with no prefix.
 
 use std::fmt;
+use std::os::fd::AsFd;
 
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::fmt::format::{Format, Writer};
@@ -64,9 +68,40 @@ where
 }
 
 /// **Whether the output is the journal's**: the service manager sets
-/// `JOURNAL_STREAM` where it connects standard output or error to it.
+/// `JOURNAL_STREAM` to the device and inode, `<dev>:<ino>`, of the stream
+/// it connects to the journal. The variable is inherited, so a process our
+/// unit spawns with its output on a pipe sees it too: the output is the
+/// journal's only where standard output, the stream the log writes to, is
+/// that same file (the service manager's documented test).
 pub fn to_journal() -> bool {
-    std::env::var_os("JOURNAL_STREAM").is_some()
+    stream_is(
+        std::io::stdout().as_fd(),
+        std::env::var_os("JOURNAL_STREAM").as_deref(),
+    )
+}
+
+/// **Whether `fd` is the stream `journal_stream` names**, the variable's
+/// `<dev>:<ino>` against the file's own; `false` where either cannot be
+/// read.
+pub fn stream_is(
+    fd: std::os::fd::BorrowedFd<'_>,
+    journal_stream: Option<&std::ffi::OsStr>,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some((dev, ino)) = journal_stream
+        .and_then(|v| v.to_str())
+        .and_then(|v| v.split_once(':'))
+        .and_then(|(d, i)| Some((d.parse::<u64>().ok()?, i.parse::<u64>().ok()?)))
+    else {
+        return false;
+    };
+    let Ok(owned) = fd.try_clone_to_owned() else {
+        return false;
+    };
+    match std::fs::File::from(owned).metadata() {
+        Ok(meta) => meta.dev() == dev && meta.ino() == ino,
+        Err(_) => false,
+    }
 }
 
 /// **A binary's log, set up once at its start**: `RUST_LOG`, else
@@ -151,6 +186,35 @@ mod tests {
         assert_eq!(lines.len(), 5, "{lines:?}");
         assert!(lines.iter().all(|l| !l.starts_with('<')), "{lines:?}");
         assert!(lines[1].trim_start().starts_with("WARN"), "{lines:?}");
+    }
+
+    /// **The output is the journal's only where `JOURNAL_STREAM` names it**
+    /// (#477): a pipe whose own device and inode the variable names is the
+    /// journal's stream; the same pipe beside a variable naming another
+    /// file, as a child of our unit inherits it, is not; nor is it beside
+    /// none, or a variable not of the shape.
+    ///
+    /// Perturbation (measured 2026-12-19): take the variable's presence
+    /// alone, and the pipe beside another file's device and inode is taken
+    /// for the journal.
+    #[test]
+    fn the_output_is_the_journals_only_where_the_variable_names_it() {
+        use std::os::unix::fs::MetadataExt;
+        let (_ours_r, ours) = std::io::pipe().unwrap();
+        let (_other_r, other) = std::io::pipe().unwrap();
+        let named = |w: &std::io::PipeWriter| {
+            let meta = std::fs::File::from(w.as_fd().try_clone_to_owned().unwrap())
+                .metadata()
+                .unwrap();
+            std::ffi::OsString::from(format!("{}:{}", meta.dev(), meta.ino()))
+        };
+        assert!(stream_is(ours.as_fd(), Some(&named(&ours))));
+        assert!(!stream_is(ours.as_fd(), Some(&named(&other))));
+        assert!(!stream_is(ours.as_fd(), None));
+        assert!(!stream_is(
+            ours.as_fd(),
+            Some(std::ffi::OsStr::new("journal"))
+        ));
     }
 
     /// **The mapping is syslog's**: err 3, warning 4, info 6, debug 7.

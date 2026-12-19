@@ -13495,11 +13495,16 @@ half-rendered.
   group and one folder carries one group.
 - **No log setting**: each program writes its log to standard output, which
   the service manager carries to its journal. Where it does (it sets
-  `JOURNAL_STREAM`), each event's first line opens with its level's syslog
+  `JOURNAL_STREAM` to that stream's device and inode, and the program's
+  standard output is that same file: a child of the unit whose output is a
+  pipe inherits the variable and is not the journal's), each event's first
+  line opens with its level's syslog
   priority, `<3>` for an error, `<4>` a warning, `<6>` info and `<7>` debug
   and trace, which the journal reads and strips, so a read of the journal by
   priority finds each line at its level (`journal`, #477). Without it, every
-  line was stored at info. Nor does a line carry a terminal colour there,
+  line was stored at info. **Only an event's first line carries it**: a
+  continuation line of a multi-line event is stored at the unit's own level,
+  info. Nor does a line carry a terminal colour there,
   which the journal stores as bytes, not text. A run at a terminal writes
   no prefix and keeps its colours.
 

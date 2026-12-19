@@ -423,7 +423,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
         "{page}"
     );
     // The loops' and the channels' columns' links too (CodeRabbit on #475).
-    for open in ["loops", "channels"] {
+    for open in ["loops", "channels", "tables", "clear"] {
         assert!(
             page.contains(&format!(
                 r#"href="/agents/{karl}/cycle?turn=t1&open={open}""#

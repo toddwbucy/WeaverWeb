@@ -18,7 +18,8 @@
 //! as an unknown agent, with one refusal record); the install the store
 //! holds now (422, its sentence) and the one the page showed (409); then the
 //! person's `install_tables` through the held ask, in a task the request
-//! cannot cut, the save point kept beside its record at exit 0. A refusal
+//! cannot cut, the save point kept with the `ok` outcome by the connection
+//! that took the answer (#472) and read back for the page. A refusal
 //! at the run's leave, `save_point_not_taken` or `malformed`, is said not
 //! known, never as rows refused (the contract's section 8.18).
 //!
@@ -38,11 +39,12 @@ use crate::cycle::TablesRun;
 use crate::link::frames::VerbOutcome;
 use crate::link::listener::Act;
 use crate::link::state_install::TablesInstall;
+use crate::store::audit::SavePointOf;
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{Admitted, admitted};
 use crate::surfaces::prepare_move::{INSTALL_STALE, gathered, parse_move, unfit_why, why};
-use crate::surfaces::reading::{Seams, fault};
+use crate::surfaces::reading::{Seams, fault, session_of};
 
 /// The install's refusal records' action.
 pub const INSTALL_ACTION: &str = "tables install";
@@ -61,6 +63,11 @@ pub const NOT_THE_FORM: &str =
 pub const NOT_KNOWN: &str = "Not known: admin published nothing at the verb, but the install may still lay these tables at the next load; read that load's trace.";
 /// An install sent and not answered.
 pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the tables with no answer of it read here, so read the next load's trace";
+/// The answer page's heading.
+pub const INSTALLED: &str = "The tables installed";
+/// The heading of the install refused before any ask.
+pub const FORM_REFUSED: &str = "The tables' install refused";
+
 /// After an install, the channels to set again.
 pub const EMPTIED: &str =
     "Each channel's conversation was emptied; set them again from the channels' column.";
@@ -187,10 +194,56 @@ struct TablesPage {
     admin: bool,
     chrome: super::Chrome,
     agent_id: String,
+    what: &'static str,
     landed: bool,
+    /// **Refused before any ask**: `said` is its reason.
+    refused: bool,
     said: String,
     note: &'static str,
     emptied: &'static str,
+}
+
+/// **The install refused before any ask, drawn on the framed page** with
+/// the way back (Spec 6.5, act d): the form (400), judged before the grant,
+/// so its session is read for the frame alone and it writes no record; the
+/// install the store holds (422) and the one the page showed (409), after
+/// it.
+async fn refused(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: String,
+    status: StatusCode,
+    why: String,
+) -> Response {
+    let session = match session_of(store, &seams.policy, headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let (admin, chrome) = match (
+        store.is_admin(&session.person_id).await,
+        super::Chrome::for_agent(store, &session.person_id, &agent).await,
+    ) {
+        (Ok(admin), Ok(chrome)) => (admin, chrome),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    let page = TablesPage {
+        here: "agents",
+        who: session.name,
+        admin,
+        chrome,
+        agent_id: agent,
+        what: FORM_REFUSED,
+        landed: false,
+        refused: true,
+        said: why,
+        note: WHAT_IT_DOES,
+        emptied: EMPTIED,
+    };
+    match page.render() {
+        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Err(e) => fault(e),
+    }
 }
 
 /// **admin's refusal, said** (the contract's section 8.18): one at the
@@ -234,7 +287,17 @@ async fn install(
     }
     let (read, digest) = match parse_move(&body, "laid", NOT_THE_FORM) {
         Ok(read) => read,
-        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        Err(why) => {
+            return refused(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::BAD_REQUEST,
+                why.to_owned(),
+            )
+            .await;
+        }
     };
     let Admitted {
         id,
@@ -248,19 +311,39 @@ async fn install(
     let install = match prepared(&store, &id).await {
         Ok(Ok(install)) => install,
         Ok(Err((why, _))) if why == why::HELD => {
-            return (StatusCode::CONFLICT, why).into_response();
+            return refused(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::CONFLICT,
+                why.to_owned(),
+            )
+            .await;
         }
         Ok(Err((why, detail))) => {
-            return (
+            return refused(
+                &store,
+                seams,
+                &headers,
+                agent,
                 StatusCode::UNPROCESSABLE_ENTITY,
                 detail.unwrap_or_else(|| why.to_owned()),
             )
-                .into_response();
+            .await;
         }
         Err(e) => return fault(e),
     };
     if install.laid_version_id() != read || install.sha256() != digest {
-        return (StatusCode::CONFLICT, INSTALL_STALE).into_response();
+        return refused(
+            &store,
+            seams,
+            &headers,
+            agent,
+            StatusCode::CONFLICT,
+            INSTALL_STALE.to_owned(),
+        )
+        .await;
     }
     let (tables, rows) = (
         install.entries().len(),
@@ -273,9 +356,11 @@ async fn install(
     let keys = install.row_keys().clone();
     let person = asker.person_id.clone();
     let (listener, task_store, task_id) = (seams.asker.clone(), store.clone(), id.clone());
-    // **The ask and its answer's record in a task the request cannot cut**,
-    // as Install state's; a save point that cannot be kept is said.
-    let unkept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // **The ask and its answer in a task the request cannot cut**, as
+    // Install state's. The save point is kept with the `ok` outcome by the
+    // connection that took the answer (#472); the page reads what was kept,
+    // and says a save point that was not, or one it could not read.
+    let unkept = std::sync::Arc::new(std::sync::OnceLock::<&'static str>::new());
     let task_unkept = unkept.clone();
     let task = tokio::spawn(async move {
         let (_admission, asked) = listener
@@ -286,17 +371,22 @@ async fn install(
         let answer = enqueued.answer().await;
         if let Ok(outcome) = &answer
             && outcome.exit_code == Some(0)
-            && let Some(save_point) = outcome
-                .answer
-                .as_ref()
-                .and_then(|a| a.get("save_point"))
-                .and_then(|s| s.as_str())
-            && let Err(e) = task_store.tables_install_answered(&first, save_point).await
         {
-            task_unkept.store(true, std::sync::atomic::Ordering::SeqCst);
-            tracing::error!(
-                "{task_id}: the tables' install's save point could not be kept beside its record {first}: {e:#}"
-            );
+            match task_store
+                .save_point_kept(SavePointOf::Tables, &first)
+                .await
+            {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    let _ = task_unkept.set(super::prepare_move::INSTALL_UNKEPT);
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "{task_id}: whether the save point stands beside the tables' install's record {first} could not be read: {e:#}"
+                    );
+                    let _ = task_unkept.set(super::prepare_move::INSTALL_UNCHECKED);
+                }
+            }
         }
         answer
     });
@@ -315,10 +405,9 @@ async fn install(
                     .and_then(|s| s.as_str())
                     .unwrap_or("not named")
             );
-            if unkept.load(std::sync::atomic::Ordering::SeqCst) {
-                format!("{said} {}", super::prepare_move::INSTALL_UNKEPT)
-            } else {
-                said
+            match unkept.get() {
+                Some(why) => format!("{said} {why}"),
+                None => said,
             }
         },
         |outcome| refusal_said(outcome, &keys),
@@ -342,7 +431,9 @@ async fn install(
         admin,
         chrome,
         agent_id: agent,
+        what: INSTALLED,
         landed,
+        refused: false,
         said,
         note: WHAT_IT_DOES,
         emptied: EMPTIED,

@@ -10492,12 +10492,16 @@ of each of the nine tables it declares, judged as Install state judges them, gat
 one function both use. The form carries the version laid and the install's digest. Its post
 takes Install state's steps: switched off, 403 with no record; a form of another shape, 400;
 the session, the admission and the grant; the install the store holds now (422, its
-sentence) and the one the page showed (409); then the person's `install_tables`, its save
-point kept beside its record at exit 0. Opening the column asks nothing. The answer page
-says:
+sentence) and the one the page showed (409), each but the 403 drawn on the framed page
+with the way back, the form judged before the grant so that a person with none meets the
+same 400 and no record; then the person's `install_tables`, its save
+point kept with the `ok` outcome by the connection that took the answer (section 7.12, as
+Install state's since #472) and read back for the page. Opening the column asks nothing.
+The answer page says:
 
 - at exit 0, the save point published and what was kept, and that each channel's
-  conversation was emptied, with the channels' column linked;
+  conversation was emptied, with the channels' column linked; a save point this server
+  did not keep, or could not read back, is said as Install state says it;
 - a `tables_refused` naming `check` by its table, its row by key and its column, as the
   schema's page says it;
 - **`save_point_not_taken` and `malformed` as not known**, never as the rows refused: the

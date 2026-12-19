@@ -17,8 +17,10 @@ use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::prepare_move_tests::{MOVED, approved_route, laid, route_row, row, template};
 use crate::store::AgentId;
-use crate::surfaces::cycle_tables::{EMPTIED, NO_TABLES_GRANT, NOT_DOWN, NOT_KNOWN, WHAT_IT_DOES};
-use crate::surfaces::prepare_move::{INSTALL_STALE, why};
+use crate::surfaces::cycle_tables::{
+    EMPTIED, FORM_REFUSED, NO_TABLES_GRANT, NOT_DOWN, NOT_KNOWN, NOT_THE_FORM, WHAT_IT_DOES,
+};
+use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, operated_saying};
 
@@ -240,11 +242,14 @@ async fn the_install_form_is_drawn_where_granted_and_the_agent_is_down() {
 /// alone** (Spec 6.5, act d; the operator's answer Q3 of 2026-12-18): the
 /// frame is `routes` with its approved row as Install state spells it, the
 /// node table's row not sent; a form not of its shape is 400 and one not
-/// the install the page showed is 409, each with no frame and no record;
-/// the observer's post is refused with its one record.
+/// the install the page showed is 409, each drawn on the framed page with
+/// the way back, with no frame and no record, the 400 from a person with no
+/// grant too; the observer's post is refused with its one record.
 ///
 /// Perturbation (measured 2026-12-18): build the install from no rows, and
 /// none can be made: the stale form is answered 422 where 409 is due.
+/// Measured 2026-12-19: answer the stale form as plain text, and the page
+/// is not framed.
 #[tokio::test]
 async fn the_install_sends_the_rows_install_state_sends() {
     let Some((mut o, moved)) = rig().await else {
@@ -252,20 +257,42 @@ async fn the_install_sends_the_rows_install_state_sends() {
     };
     let s = o.rig.store().clone();
     let on = o.rig.with_install_state();
+    let (_dan, dan_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "dan").await;
     let before = audited(&o).await;
-    for (form, status, said) in [
-        ("laid=x&digest=y".to_owned(), StatusCode::BAD_REQUEST, None),
+    let bea = o.bea_session.clone();
+    for (who, form, status, said) in [
         (
+            &bea,
+            "laid=x&digest=y".to_owned(),
+            StatusCode::BAD_REQUEST,
+            NOT_THE_FORM,
+        ),
+        (
+            &bea,
+            format!("laid={moved}&digest={}&extra=1", "a".repeat(64)),
+            StatusCode::BAD_REQUEST,
+            NOT_THE_FORM,
+        ),
+        (
+            &dan_session,
+            "laid=x&digest=y".to_owned(),
+            StatusCode::BAD_REQUEST,
+            NOT_THE_FORM,
+        ),
+        (
+            &bea,
             format!("laid={moved}&digest={}", "a".repeat(64)),
             StatusCode::CONFLICT,
-            Some(INSTALL_STALE),
+            INSTALL_STALE,
         ),
     ] {
-        let (got, _, body) = posted(&o, &on, &o.bea_session, form.clone()).await.unwrap();
+        let (got, _, body) = posted(&o, &on, who, form.clone()).await.unwrap();
         assert_eq!(got, status, "{form}: {body}");
-        if let Some(said) = said {
-            assert_eq!(body, said);
-        }
+        crate::surfaces::assert_framed(&body);
+        let body = decoded(&body);
+        assert!(body.contains(FORM_REFUSED), "{form}: {body}");
+        assert!(body.contains(said), "{form}: {body}");
+        assert!(body.contains("?open=tables"), "{form}: {body}");
     }
     assert_eq!(audited(&o).await, before);
     nothing_asked(&mut o.admin_con).await;
@@ -329,6 +356,68 @@ async fn a_published_save_point_is_shown_and_the_channels_are_said_emptied() {
         page.contains(&format!("/agents/{}/cycle?open=channels", o.karl)),
         "{page}"
     );
+    assert!(!page.contains(INSTALL_UNKEPT), "{page}");
+    assert!(!page.contains(INSTALL_UNCHECKED), "{page}");
+}
+
+/// **A save point this server did not keep, or cannot read back, is said**
+/// (Spec 6.5, act d, as Install state's): the connection keeps the save
+/// point with the `ok` outcome (#472) and the page reads it back; where the
+/// row cannot be written the page says it was not kept, and where it was
+/// kept but cannot be read, that it could not check, never that it was not
+/// kept.
+///
+/// Perturbation (measured 2026-12-19): read a failed read back as unkept,
+/// and the unreadable install's page says it was not kept.
+#[tokio::test]
+async fn a_save_point_not_kept_or_not_read_back_is_said() {
+    // Not kept: the row's insert raises.
+    let Some((mut o, _)) = rig().await else {
+        return;
+    };
+    sqlx::raw_sql(
+        "CREATE FUNCTION wwt_refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$; \
+         CREATE TRIGGER wwt_refuse BEFORE INSERT ON tables_install_answer \
+         FOR EACH ROW EXECUTE FUNCTION wwt_refuse()",
+    )
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let on = o.rig.with_install_state();
+    let (_, page) = installed(
+        &mut o,
+        &on,
+        serde_json::json!({"kind": "tables_installed", "save_point": "d0c0ffee"}),
+    )
+    .await;
+    assert!(page.contains(INSTALL_UNKEPT), "{page}");
+    assert!(!page.contains(INSTALL_UNCHECKED), "{page}");
+
+    // Kept, and not read back: a policy that raises on every row read.
+    let Some((mut o, _)) = rig().await else {
+        return;
+    };
+    sqlx::raw_sql(
+        "CREATE FUNCTION wwt_unreadable() RETURNS boolean LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'unreadable for the test'; END $$; \
+         CREATE POLICY wwt_read ON tables_install_answer FOR SELECT USING (wwt_unreadable()); \
+         CREATE POLICY wwt_write ON tables_install_answer FOR INSERT WITH CHECK (true); \
+         ALTER TABLE tables_install_answer ENABLE ROW LEVEL SECURITY; \
+         ALTER TABLE tables_install_answer FORCE ROW LEVEL SECURITY",
+    )
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let on = o.rig.with_install_state();
+    let (_, page) = installed(
+        &mut o,
+        &on,
+        serde_json::json!({"kind": "tables_installed", "save_point": "d0c0ffee"}),
+    )
+    .await;
+    assert!(page.contains(INSTALL_UNCHECKED), "{page}");
+    assert!(!page.contains(INSTALL_UNKEPT), "{page}");
 }
 
 /// **A refusal at the run's leave is said not known** (Spec 6.5, act d;

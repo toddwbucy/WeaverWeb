@@ -158,7 +158,7 @@
   </section>
   <section class="cycle-lane" id="lane-state" aria-labelledby="lane-state-title">
     <h2 id="lane-state-title">State</h2>
-    <p><a href="/agents/{{ agent_id }}/cycle?open=tables">Install the tables</a> <a href="/agents/{{ agent_id }}/cycle?open=clear">The tables laid</a></p>
+    <p><a href="{{ state.tables_href }}">Install the tables</a> <a href="{{ state.clear_href }}">The tables laid</a></p>
     <p class="note read">{{ state_said }}</p>
     {%- if let Some(said) = state.install %}
     <p class="note read">{{ said }}</p>

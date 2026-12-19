@@ -306,6 +306,10 @@ struct StateLane {
     tables: Vec<TableView>,
     install: Option<&'static str>,
     entries: EntriesView,
+    /// The tables' form's and the tables laid's links, naming the turn
+    /// shown as every link does.
+    tables_href: String,
+    clear_href: String,
 }
 
 /// **One entry on the entries card.**
@@ -744,6 +748,8 @@ async fn page(
             "No install of state has been answered for the version laid, so no table's rows are counted.",
         ),
         entries: entries_view(&agent, shown, &held, turn.events.is_empty() || turn.started),
+        tables_href: href(&agent, shown, "tables"),
+        clear_href: href(&agent, shown, "clear"),
     };
 
     // The band, and what is opened.

@@ -447,7 +447,7 @@ impl TlsListener {
                                     .note(std::time::Instant::now());
                                 if let Some(suppressed) = warn {
                                     tracing::warn!(
-                                        "a client refused the browser's listener's certificate with the alert {alert:?} ({suppressed} more refusals since the last warning, not logged); the certificate is the operator's to fix"
+                                        "a client at {peer} refused the browser's listener's certificate with the alert {alert:?} ({suppressed} more refusals since the last warning, not logged); the certificate is the operator's to fix"
                                     );
                                 }
                             }

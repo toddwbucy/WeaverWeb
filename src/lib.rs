@@ -72,6 +72,8 @@ mod host_tests;
 pub mod hugging_face;
 #[cfg(all(test, feature = "passkeys"))]
 mod hugging_face_tests;
+/// Each log line's journal priority (#477).
+pub mod journal;
 #[cfg(all(test, feature = "passkeys"))]
 mod keys_tests;
 pub mod link;

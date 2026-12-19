@@ -414,12 +414,7 @@ where
 }
 
 async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "weaver_web=info,sqlx=warn".into()),
-        )
-        .init();
+    weaver_web::journal::init("weaver_web=info,sqlx=warn");
 
     // **The authority is loaded before anything listens, and never
     // minted here** (Spec section 8): absent, the server refuses to start.

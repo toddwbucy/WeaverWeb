@@ -170,14 +170,14 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/service_invoker.rs", "read_prompt", Socket), // each line of a prompt's read, within line_wait
     ("src/link/setup_pull.rs", "fetch", Socket), // a transfer's read, within the stall bound
     ("src/listen.rs", "bounded", Socket),
-    ("src/listen.rs", "serve_until_stopped", Socket), // the stop's wait, its connections abandoned past it
-    ("src/passkeys.rs", "from_config", NotTokio),     // the ceremony's lifetime
-    ("src/surfaces/alerts.rs", "choose", Join),       // the decision, 202 pending
+    ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the connections' tasks, abandoned past it, the warning counting them
+    ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
+    ("src/surfaces/alerts.rs", "choose", Join),     // the decision, 202 pending
     ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
-    ("src/surfaces/loop_install.rs", "read", Join),   // the read, 202 pending
-    ("src/surfaces/cycle_loops.rs", "ask", Join),     // a loop's ask on the cycle page, 202 pending
-    ("src/surfaces/prepare/seed.rs", "seed", Join),   // the state's seed, 202 pending
-    ("src/surfaces/prepare_move.rs", "lay", Join),    // the schema's lay, 202 pending
+    ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
+    ("src/surfaces/cycle_loops.rs", "ask", Join),   // a loop's ask on the cycle page, 202 pending
+    ("src/surfaces/prepare/seed.rs", "seed", Join), // the state's seed, 202 pending
+    ("src/surfaces/prepare_move.rs", "lay", Join),  // the schema's lay, 202 pending
     ("src/surfaces/prepare_move.rs", "install", Join), // the state's install, 202 pending
     ("src/surfaces/prompt_box.rs", "waited", Join), // each of the box's reads, said pending past the wait, its ask running on
     ("src/surfaces/prompt_box.rs", "in_place", Reads), // the box read again beside a refusal's words, the words and the text as typed answered past it

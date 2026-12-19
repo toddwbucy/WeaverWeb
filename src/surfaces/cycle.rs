@@ -106,8 +106,10 @@ pub struct StreamQuery {
 pub fn routes(seams: Seams) -> Router<Store> {
     let page_seams = seams.clone();
     let loops_seams = seams.clone();
+    let channels_seams = seams.clone();
     Router::new()
         .merge(super::cycle_loops::routes(loops_seams))
+        .merge(super::cycle_channels::routes(channels_seams))
         .route(
             "/agents/{agent}/cycle",
             get(
@@ -259,8 +261,10 @@ struct QueryView {
 
 /// **The Loop lane.**
 struct LoopLane {
-    /// The loops' column's link, naming the turn shown as every link does.
+    /// The loops' and the channels' columns' links, naming the turn shown
+    /// as every link does.
     loops_href: String,
+    channels_href: String,
     name: Option<String>,
     file: Option<String>,
     sha256: Option<String>,
@@ -390,6 +394,7 @@ struct CyclePage {
     opened: Opened,
     /// The loops' forms, where `loops` is opened (act d).
     loop_forms: Option<super::cycle_loops::LoopForms>,
+    channels: Option<super::cycle_channels::ChannelsColumn>,
     not_in_version: [&'static str; 2],
     chat: super::ring::Chat,
     chat_said: &'static str,
@@ -634,6 +639,7 @@ async fn page(
         .unwrap_or_default();
     let loop_lane = LoopLane {
         loops_href: href(&agent, shown, "loops"),
+        channels_href: href(&agent, shown, "channels"),
         name: loop_name.clone(),
         file: loop_file.clone(),
         sha256: loop_sha.clone(),
@@ -777,6 +783,25 @@ async fn page(
     } else {
         (None, opened)
     };
+    let channels = if open == "channels" {
+        match super::cycle_channels::column(&store, &reader, &id, &granted).await {
+            Ok(column) => Some(column),
+            Err(e) => return fault(e),
+        }
+    } else {
+        None
+    };
+    let opened = if open == "channels" {
+        Opened {
+            crumb: "The channels",
+            title: "The agent's channels".to_owned(),
+            facts: Vec::new(),
+            list: Vec::new(),
+            pre: None,
+        }
+    } else {
+        opened
+    };
     let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
     let chat_why = super::loop_grid::talk_said(
         row.admin_alone(),
@@ -829,6 +854,7 @@ async fn page(
         band_unlit: BAND_UNLIT,
         opened,
         loop_forms,
+        channels,
         not_in_version: NOT_IN_THIS_VERSION,
         chat: super::ring::Chat {
             said: chat_why,

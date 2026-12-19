@@ -22,8 +22,8 @@ use crate::prepare_rows_tests::nodes_named;
 use crate::store::AgentId;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::surfaces::cycle_channels::{
-    CANNOT_TELL, CHANNELS_NOTE, INSTALL_NOT_CONCLUDED, NO_CONVERSATION, NO_ROUTES, NO_RUN,
-    NOT_A_CHANNEL, NOT_THE_FORM, rows,
+    AGAIN_NOT_THE_FORM, CANNOT_TELL, CHANNELS_NOTE, FORM_REFUSED, INSTALL_NOT_CONCLUDED,
+    NO_CONVERSATION, NO_ROUTES, NO_RUN, NOT_A_CHANNEL, NOT_THE_FORM, NOTHING_TO_SET_AGAIN, rows,
 };
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, operated_saying};
@@ -494,10 +494,15 @@ async fn an_emptying_is_said_and_set_again_asks_each_last_kept() {
 /// act d): the observer's column offers no set and no set-again, and its
 /// post is refused with its one record and nothing sent; a channel no
 /// route holds, a conversation out of the grammar and a form of another
-/// shape are 400, with no frame and no record.
+/// shape (a field the form does not carry, a body on set-again) are 400,
+/// drawn on the framed page with the way back, with no frame and no
+/// record, from a person with no grant too; and set-again with nothing
+/// emptied is the same.
 ///
 /// Perturbation (measured 2026-12-18): draw the set whatever the grants,
-/// and the observer's column offers it.
+/// and the observer's column offers it. Take a field the set's form does
+/// not carry, or a body on set-again, and the set is asked or set-again
+/// says nothing was emptied (measured 2026-12-19).
 #[tokio::test]
 async fn the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing() {
     let Some(mut o) = rig().await else { return };
@@ -514,23 +519,40 @@ async fn the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing() {
     assert!(row(&page, 0).is_some(), "{page}");
     assert!(!page.contains("/cycle/channels/set"), "{page}");
 
+    let (_dan, dan_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "dan").await;
     let before = audited(&o).await;
-    for form in [
-        "channel=7&conversation=a",
-        "channel=0&conversation=a%20b",
-        "channel=zero&conversation=a",
-        "conversation=a",
+    let bea = o.bea_session.clone();
+    for (who, path, form, expected) in [
+        (&bea, "set", "channel=7&conversation=a", NOT_A_CHANNEL),
+        (&bea, "set", "channel=0&conversation=a%20b", NOT_THE_FORM),
+        (&bea, "set", "channel=zero&conversation=a", NOT_THE_FORM),
+        (&bea, "set", "conversation=a", NOT_THE_FORM),
+        (
+            &bea,
+            "set",
+            "channel=0&conversation=a&extra=1",
+            NOT_THE_FORM,
+        ),
+        (&bea, "set-again", "x=1", AGAIN_NOT_THE_FORM),
+        (&bea, "set-again", "", NOTHING_TO_SET_AGAIN),
+        // **A person with no grant meets the same 400** and writes no
+        // record: the form is judged before the grant is looked at.
+        (
+            &dan_session,
+            "set",
+            "channel=0&conversation=a%20b",
+            NOT_THE_FORM,
+        ),
+        (&dan_session, "set-again", "x=1", AGAIN_NOT_THE_FORM),
     ] {
-        let (status, _, body) = posted(&o, &o.bea_session.clone(), "set", Some(form.into()))
-            .await
-            .unwrap();
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{form}: {body}");
-        let expected = if form.starts_with("channel=7") {
-            NOT_A_CHANNEL
-        } else {
-            NOT_THE_FORM
-        };
-        assert!(body.contains(expected), "{form}: {body}");
+        let sent = (!form.is_empty()).then(|| form.to_owned());
+        let (status, _, body) = posted(&o, who, path, sent).await.unwrap();
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {form}: {body}");
+        crate::surfaces::assert_framed(&body);
+        let body = decoded(&body);
+        assert!(body.contains(FORM_REFUSED), "{path} {form}: {body}");
+        assert!(body.contains(expected), "{path} {form}: {body}");
+        assert!(body.contains("?open=channels"), "{path} {form}: {body}");
     }
     assert_eq!(audited(&o).await, before);
     nothing_asked(&mut o.admin_con).await;

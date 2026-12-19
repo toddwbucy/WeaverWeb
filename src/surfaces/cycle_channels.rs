@@ -51,7 +51,7 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{
     Admitted, admitted, in_its_words, refused_answer, unconfirmed,
 };
-use crate::surfaces::reading::{Seams, fault, refusal_status};
+use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 
 /// A set's refusal records' action.
 pub const SET_ACTION: &str = "conversation set";
@@ -78,12 +78,26 @@ pub const NOTHING_TO_SET_AGAIN: &str = "No channel was emptied with a conversati
 /// A set not asked since an earlier ask's task ended abnormally.
 pub const NOT_ASKED_ENDED: &str =
     "not asked: an earlier ask of these ended abnormally, and its place went with it";
+/// **Setting the emptied channels again carries no field**: a body is a
+/// form of another shape.
+pub const AGAIN_NOT_THE_FORM: &str =
+    "the form is not this ask's: setting the emptied channels again carries no field";
+/// The heading of a channel's form refused before any ask.
+pub const FORM_REFUSED: &str = "A channel's form refused";
+/// **A conversation, as the browser is told it** beside the input's
+/// pattern, the contract's grammar (section 8.19).
+pub const CONVERSATION_RULE: &str =
+    "1 to 64 of ASCII letters, digits, ., _ and -, or empty to clear the channel's";
+/// A channel, as the browser is told it.
+pub const CHANNEL_RULE: &str = "a route's position, a whole number";
+
 /// The contract's words for a set refused while an install has not
 /// concluded (section 8.19).
 pub const INSTALL_NOT_CONCLUDED: &str =
     "an install's Seeding run has not concluded; unload or load the agent first";
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetForm {
     channel: u64,
     conversation: String,
@@ -106,6 +120,8 @@ pub(crate) struct ChannelsColumn {
     pub(crate) set: bool,
     /// The set-again button: granted, and a channel emptied.
     pub(crate) set_again: bool,
+    pub(crate) channel_rule: &'static str,
+    pub(crate) conversation_rule: &'static str,
 }
 
 /// **The positions the agent's stored `routes` rows hold**, in order.
@@ -199,6 +215,8 @@ pub(crate) async fn column(
         none: positions.is_empty().then_some(NO_ROUTES),
         set,
         rows,
+        channel_rule: CHANNEL_RULE,
+        conversation_rule: CONVERSATION_RULE,
     })
 }
 
@@ -232,9 +250,12 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .route(
             "/agents/{agent}/cycle/channels/set-again",
             post(
-                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      body: axum::body::Bytes| {
                     let seams = again_seams.clone();
-                    async move { set_again(store, &seams, headers, agent).await }
+                    async move { set_again(store, &seams, headers, agent, body.is_empty()).await }
                 },
             ),
         )
@@ -252,6 +273,8 @@ struct ChannelsPage {
     pending: bool,
     said: Vec<(u64, String)>,
     lede: Option<String>,
+    /// **A form refused before any ask**: the lede is its reason.
+    refused: bool,
     note: &'static str,
 }
 
@@ -284,6 +307,50 @@ fn bad(why: impl Into<String>) -> Response {
     (StatusCode::BAD_REQUEST, why.into()).into_response()
 }
 
+/// **A form refused, drawn on the framed page** with the way back, 400,
+/// no frame and no record (Spec 6.5, act d).
+async fn refused_form(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: String,
+    why: &str,
+) -> Response {
+    let session = match session_of(store, &seams.policy, headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let (admin, chrome) = match (
+        store.is_admin(&session.person_id).await,
+        super::Chrome::for_agent(store, &session.person_id, &agent).await,
+    ) {
+        (Ok(admin), Ok(chrome)) => (admin, chrome),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    let page = ChannelsPage {
+        here: "agents",
+        who: session.name,
+        admin,
+        chrome,
+        agent_id: agent,
+        what: FORM_REFUSED,
+        pending: false,
+        said: Vec::new(),
+        lede: Some(why.to_owned()),
+        refused: true,
+        note: CHANNELS_NOTE,
+    };
+    match page.render() {
+        Ok(html) => (
+            StatusCode::BAD_REQUEST,
+            [(header::CACHE_CONTROL, "no-store")],
+            Html(html),
+        )
+            .into_response(),
+        Err(e) => fault(e),
+    }
+}
+
 /// **One set** (Spec 6.5, act d).
 async fn set_one(
     store: Store,
@@ -297,7 +364,7 @@ async fn set_one(
     }
     let (channel, conversation) = match set {
         Ok(set) => set,
-        Err(_) => return bad(NOT_THE_FORM),
+        Err(_) => return refused_form(&store, seams, &headers, agent, NOT_THE_FORM).await,
     };
     let a = match admitted(&store, seams, &headers, &agent, SET_ACTION).await {
         Ok(a) => a,
@@ -305,7 +372,7 @@ async fn set_one(
     };
     match positions(&store, &a.id).await {
         Ok(p) if p.contains(&channel) => {}
-        Ok(_) => return bad(NOT_A_CHANNEL),
+        Ok(_) => return refused_form(&store, seams, &headers, agent, NOT_A_CHANNEL).await,
         Err(e) => return fault(e),
     }
     asked(
@@ -321,9 +388,18 @@ async fn set_one(
 
 /// **Every emptied channel set again** to its last kept conversation (the
 /// operator's answers Q1 and Q2 of 2026-12-18).
-async fn set_again(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
+async fn set_again(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    empty: bool,
+) -> Response {
     if !is_agent_id(&agent) {
         return bad("the agent asked for is not of its identity's shape");
+    }
+    if !empty {
+        return refused_form(&store, seams, &headers, agent, AGAIN_NOT_THE_FORM).await;
     }
     let a = match admitted(&store, seams, &headers, &agent, SET_AGAIN_ACTION).await {
         Ok(a) => a,
@@ -340,7 +416,7 @@ async fn set_again(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         Err(e) => return fault(e),
     };
     let Some((_, emptied_at)) = emptying else {
-        return bad(NOTHING_TO_SET_AGAIN);
+        return refused_form(&store, seams, &headers, agent, NOTHING_TO_SET_AGAIN).await;
     };
     let sets: Vec<(u64, Option<String>)> = positions
         .iter()
@@ -350,7 +426,7 @@ async fn set_again(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         })
         .collect();
     if sets.is_empty() {
-        return bad(NOTHING_TO_SET_AGAIN);
+        return refused_form(&store, seams, &headers, agent, NOTHING_TO_SET_AGAIN).await;
     }
     asked(store, seams, agent, a, sets, "The channels set again").await
 }
@@ -453,6 +529,7 @@ async fn asked(
         pending,
         said,
         lede,
+        refused: false,
         note: CHANNELS_NOTE,
     };
     match page.render() {

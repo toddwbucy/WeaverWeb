@@ -94,7 +94,7 @@
   </dl>
   {%- endfor %}
   {%- if c.set %}
-  <form method="post" action="/agents/{{ agent_id }}/cycle/channels/set"><label>Channel <input type="text" name="channel" inputmode="numeric" pattern="[0-9]{1,16}" maxlength="16" required autocomplete="off"></label> <label>Conversation <input type="text" name="conversation" maxlength="64" autocomplete="off"></label> <button type="submit" class="verb">Set</button></form>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/channels/set"><label>Channel <input type="text" name="channel" inputmode="numeric" pattern="[0-9]{1,16}" title="{{ c.channel_rule }}" maxlength="16" required autocomplete="off"></label> <label>Conversation <input type="text" name="conversation" pattern="[A-Za-z0-9._\-]{0,64}" title="{{ c.conversation_rule }}" maxlength="64" autocomplete="off"></label> <button type="submit" class="verb">Set</button></form>
   {%- endif %}
   {%- if c.set_again %}
   <form method="post" action="/agents/{{ agent_id }}/cycle/channels/set-again"><button type="submit" class="verb">Set the emptied channels again</button></form>
@@ -108,7 +108,7 @@
 <div class="cycle-lanes">
   <section class="cycle-lane" id="lane-loop" aria-labelledby="lane-loop-title">
     <h2 id="lane-loop-title">Loop</h2>
-    <p><a href="{{ loop_lane.loops_href }}">The laid loops</a> <a href="/agents/{{ agent_id }}/cycle?open=channels">The channels</a></p>
+    <p><a href="{{ loop_lane.loops_href }}">The laid loops</a> <a href="{{ loop_lane.channels_href }}">The channels</a></p>
     <ul>
       <li><a href="{{ loop_lane.href }}">{% if let Some(n) = loop_lane.name %}{{ n }}{% else %}<span class="absent">absent</span>{% endif %}</a>{% if let Some(sha) = loop_lane.sha256 %} <span class="mono">{{ sha }}</span>{% endif %}</li>
       {%- for q in loop_lane.queries %}

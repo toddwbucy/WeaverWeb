@@ -10454,7 +10454,10 @@ emptied, **the operator's button** (the operator's answer Q1 of 2026-12-18), whi
 each emptied channel again to its last kept conversation, read from the audit's records
 and never from a set admin refused (Q2), one ask at a time, a refusal of one not stopping
 the next. A channel no route holds, a conversation out of the contract's grammar or a form
-of another shape is 400, with no record and nothing sent. The steps after it are the loop
+of another shape (a field the form does not carry, or any body on set-again, whose form
+carries none) is 400, drawn on the framed page with the way back, with no record and nothing
+sent, the form judged before the grant and the channel after it; set-again with nothing
+emptied is the same; the inputs carry the grammar as their patterns. The steps after it are the loop
 tab's. The answer page says each channel's answer: kept, from the channel's next turn or
 from the next load, or admin's refusal in its words, and for `InvocationInFlight` the
 contract's sentence that an install's `Seeding` run has not concluded and the agent is

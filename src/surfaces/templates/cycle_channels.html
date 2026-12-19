@@ -14,7 +14,11 @@
   <p>Asked. admin has not answered within the silence bound; the channels' column shows what the agent kept once it answers.</p>
   {%- endif %}
   {%- if let Some(lede) = lede %}
+  {%- if refused %}
+  <p class="note read" role="alert">{{ lede }}</p>
+  {%- else %}
   <p>{{ lede }}</p>
+  {%- endif %}
   {%- endif %}
   {%- for (channel, line) in said %}
   <p class="found">Channel {{ channel }}: {{ line }}</p>

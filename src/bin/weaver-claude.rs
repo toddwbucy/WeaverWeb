@@ -27,12 +27,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "weaver_web=info".into()),
-        )
-        .init();
+    weaver_web::journal::init("weaver_web=info");
     let args = Args::parse();
     let cfg = match ClaudeConfig::load(&args.config) {
         Ok(cfg) => cfg,

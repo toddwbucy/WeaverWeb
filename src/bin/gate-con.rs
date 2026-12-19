@@ -59,12 +59,7 @@ async fn main() -> anyhow::Result<ExitCode> {
     let config = args
         .config
         .expect("clap requires --config without a command");
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "gate_con=info,weaver_web=info".into()),
-        )
-        .init();
+    weaver_web::journal::init("gate_con=info,weaver_web=info");
     // Refuses to start on a config another party could read or swap, one
     // minted for the admin plane, or one missing a member.
     let cfg = GateConConfig::load(&config)?;

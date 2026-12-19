@@ -42,6 +42,8 @@ mod confirm_check_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod confirm_transfer_tests;
 pub mod cycle;
+#[cfg(all(test, feature = "passkeys"))]
+mod cycle_channels_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 mod cycle_loops_tests;
 #[cfg(all(test, feature = "passkeys"))]

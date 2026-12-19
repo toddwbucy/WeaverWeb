@@ -12,13 +12,14 @@
 //!   records, each change after, and each `turn.started`; or that the run's
 //!   opening has left the window, or that the window holds no serving run;
 //! - **a kept setting the record does not show yet**: the channel's last
-//!   set answered `ok` (`Store::kept_conversations_at`) where it differs from
+//!   set answered `ok` (`Store::kept_and_emptying`) where it differs from
 //!   what the run records, which the agent takes at the channel's next turn
 //!   or at the next load; where the record cannot tell, as one it cannot
 //!   confirm;
 //! - **emptied**, where an `install-state`, `install-tables` or `restore`
-//!   answered `ok` after the channel's last kept set
-//!   (`Store::latest_emptying`), each of which empties every setting.
+//!   answered `ok` after the channel's last kept set, each of which empties
+//!   every setting, read with the kept at one snapshot
+//!   (`Store::kept_and_emptying`).
 //!
 //! Drawing the column asks nothing. Its forms post person's held asks:
 //! `POST /agents/{agent}/cycle/channels/set` (`channel`, chosen from the
@@ -215,8 +216,8 @@ pub(crate) async fn column(
     granted: &BTreeSet<String>,
 ) -> anyhow::Result<ChannelsColumn> {
     let positions = positions(store, id).await?;
-    let kept = kept_by_channel(store.kept_conversations_at(id).await?);
-    let emptying = store.latest_emptying(id).await?;
+    let read = store.kept_and_emptying(id).await?;
+    let (kept, emptying) = (kept_by_channel(read.kept), read.emptying);
     let rows = rows(
         &positions,
         &reader.channels(id.as_str()),
@@ -447,8 +448,8 @@ async fn set_again(
     };
     let read = async {
         let positions = positions(&store, &a.id).await?;
-        let kept = kept_by_channel(store.kept_conversations_at(&a.id).await?);
-        let emptying = store.latest_emptying(&a.id).await?;
+        let read = store.kept_and_emptying(&a.id).await?;
+        let (kept, emptying) = (kept_by_channel(read.kept), read.emptying);
         Ok::<_, anyhow::Error>((positions, kept, emptying))
     };
     let (positions, kept, emptying) = match read.await {

@@ -21,6 +21,15 @@ pub struct KeptConversation {
     pub conversation: Option<String>,
 }
 
+/// **[`Store::kept_and_emptying`]'s answer**: each channel's last kept
+/// conversation with its `ok` outcome's time, and the latest emptying act's
+/// line and time, none where none is recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptAndEmptying {
+    pub kept: Vec<(KeptConversation, chrono::DateTime<chrono::Utc>)>,
+    pub emptying: Option<(String, chrono::DateTime<chrono::Utc>)>,
+}
+
 /// **The lines whose act empties every channel's setting** (the operator
 /// contract's section 8.19).
 pub const EMPTYING: [&str; 3] = ["install-state", "install-tables", "restore"];
@@ -82,12 +91,35 @@ impl Store {
             .collect()
     }
 
-    /// **Each channel's last kept conversation with when it was kept**:
-    /// [`Store::kept_conversations`], each with its `ok` outcome's time.
-    pub async fn kept_conversations_at(
+    /// **Each channel's last kept conversation with when it was kept, and
+    /// the latest act that emptied the channels' settings, at one snapshot**
+    /// (CodeRabbit on #484). The kept: [`Store::kept_conversations`], each
+    /// with its `ok` outcome's time. The emptying (the operator contract's
+    /// section 8.19: `install-state`, `install-tables` and `restore` each
+    /// empty them): a person's ask of the line whose outcome record answers
+    /// it `ok`, by its line and that outcome's time. Read at `REPEATABLE
+    /// READ`, since each statement of a `READ COMMITTED` transaction takes a
+    /// snapshot of its own: an emptying and a later keep landing between the
+    /// two reads would show the emptying without the keep, and set-again
+    /// would set the older conversation again.
+    pub async fn kept_and_emptying(&self, agent: &AgentId) -> anyhow::Result<KeptAndEmptying> {
+        self.kept_and_emptying_held(agent, None).await
+    }
+
+    /// [`Store::kept_and_emptying`], held between its two reads where a
+    /// test passes `hold`: it says the first is read, then waits for the go.
+    pub(crate) async fn kept_and_emptying_held(
         &self,
         agent: &AgentId,
-    ) -> anyhow::Result<Vec<(KeptConversation, chrono::DateTime<chrono::Utc>)>> {
+        hold: Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    ) -> anyhow::Result<KeptAndEmptying> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
         let rows: Vec<(i64, Option<String>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
             "SELECT DISTINCT ON (c.channel) c.channel, c.conversation, o.at \
              FROM conversation_set c \
@@ -96,9 +128,24 @@ impl Store {
              ORDER BY c.channel, o.at DESC, o.audit_id DESC",
         )
         .bind(agent.as_str())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
-        rows.into_iter()
+        if let Some((reached, go)) = hold {
+            let _ = reached.send(());
+            let _ = go.await;
+        }
+        let emptying = sqlx::query_as(
+            "SELECT f.action, o.at FROM audit o JOIN audit f ON o.answers = f.audit_id \
+             WHERE f.target_id = $1 AND f.action = ANY($2) AND o.outcome = 'ok' \
+             ORDER BY o.at DESC, o.audit_id DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(&EMPTYING[..])
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let kept = rows
+            .into_iter()
             .map(|(channel, conversation, at)| {
                 Ok((
                     KeptConversation {
@@ -108,26 +155,8 @@ impl Store {
                     at,
                 ))
             })
-            .collect()
-    }
-
-    /// **The latest act that emptied the channels' settings** (the operator
-    /// contract's section 8.19: `install-state`, `install-tables` and
-    /// `restore` each empty them), by its line and its `ok` outcome's time:
-    /// a person's ask of the line whose outcome record answers it `ok`.
-    pub async fn latest_emptying(
-        &self,
-        agent: &AgentId,
-    ) -> anyhow::Result<Option<(String, chrono::DateTime<chrono::Utc>)>> {
-        Ok(sqlx::query_as(
-            "SELECT f.action, o.at FROM audit o JOIN audit f ON o.answers = f.audit_id \
-             WHERE f.target_id = $1 AND f.action = ANY($2) AND o.outcome = 'ok' \
-             ORDER BY o.at DESC, o.audit_id DESC LIMIT 1",
-        )
-        .bind(agent.as_str())
-        .bind(&EMPTYING[..])
-        .fetch_optional(&self.pool)
-        .await?)
+            .collect::<anyhow::Result<_>>()?;
+        Ok(KeptAndEmptying { kept, emptying })
     }
 
     /// **A loop's removal**, beside its first: refused by the store's

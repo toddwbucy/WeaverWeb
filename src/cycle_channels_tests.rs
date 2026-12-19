@@ -384,7 +384,9 @@ async fn the_conversation_is_the_serving_runs_last_word() {
 /// `conversation.set` alone is said no run; draw a kept setting only beside
 /// a record, and it is not said where the record cannot tell; drop
 /// `seeding_mark`'s turn test, and the serving run with a turn's write is
-/// taken for a `Seeding` run.
+/// taken for a `Seeding` run. Read only the serving run, and r2's set
+/// after r1's `load` shows r1's `a`; take a set with no `conversation`
+/// member for a `null`, and it clears the channel.
 #[tokio::test]
 async fn what_the_record_cannot_tell_is_said_so() {
     let Some(o) = rig().await else { return };
@@ -430,6 +432,59 @@ async fn what_the_record_cannot_tell_is_said_so() {
         )]),
         Recorded::NoRun
     );
+
+    // **A later run whose `load` has left the window** (CodeRabbit on
+    // #484): r2's set after r1's `load`, past a discontinuity, cannot be
+    // told; a `Seeding` run's records after it leave r1 read.
+    assert_eq!(
+        channels(&[
+            load(60, "r1"),
+            set(61, "r1", 0, Some("a")),
+            set(63, "r2", 0, Some("b")),
+        ]),
+        Recorded::Gone
+    );
+    match channels(&[
+        load(70, "r1"),
+        set(71, "r1", 0, Some("a")),
+        event(
+            72,
+            "s1",
+            None,
+            "state.write",
+            serde_json::json!({"key": "k"}),
+        ),
+    ]) {
+        Recorded::Run { run, channels } => {
+            assert_eq!(run, "r1");
+            assert_eq!(channels.get(&0), Some(&Some("a".to_owned())));
+        }
+        other => panic!("expected r1, got {other:?}"),
+    }
+
+    // **A set with no `conversation` member says nothing**; a `null`
+    // clears.
+    let absent = event(
+        82,
+        "r1",
+        None,
+        "conversation.set",
+        serde_json::json!({"channel": 0, "uid": 0}),
+    );
+    match channels(&[load(80, "r1"), set(81, "r1", 0, Some("a")), absent]) {
+        Recorded::Run { channels, .. } => {
+            assert_eq!(channels.get(&0), Some(&Some("a".to_owned())));
+        }
+        other => panic!("expected the run, got {other:?}"),
+    }
+    match channels(&[
+        load(90, "r1"),
+        set(91, "r1", 0, Some("a")),
+        set(92, "r1", 0, None),
+    ]) {
+        Recorded::Run { channels, .. } => assert_eq!(channels.get(&0), Some(&None)),
+        other => panic!("expected the run, got {other:?}"),
+    }
 
     // **A serving run's turn writes** do not mark it `Seeding`: its
     // opening is read.
@@ -692,6 +747,56 @@ async fn kept_set(o: &Operated, channel: u64, conversation: &str) {
     s.audit_outcome(&first, true).await.unwrap();
 }
 
+/// **The kept and the emptying are read at one snapshot** (CodeRabbit on
+/// #484): an emptying and a later keep that land between the two reads are
+/// neither of them read, so set-again never sets an older conversation
+/// where a newer was kept after the emptying.
+///
+/// Perturbation (measured 2026-12-19): read at `READ COMMITTED`, and the
+/// emptying is read without the keep after it.
+#[tokio::test]
+async fn the_kept_and_the_emptying_are_read_at_one_snapshot() {
+    let Some(o) = rig().await else { return };
+    let karl: AgentId = o.karl.parse().unwrap();
+    kept_set(&o, 0, "a").await;
+    let (reached_tx, reached) = tokio::sync::oneshot::channel();
+    let (go, go_rx) = tokio::sync::oneshot::channel();
+    let store = o.rig.store().clone();
+    let read = tokio::spawn({
+        let karl = karl.clone();
+        async move {
+            store
+                .kept_and_emptying_held(&karl, Some((reached_tx, go_rx)))
+                .await
+                .unwrap()
+        }
+    });
+    reached.await.unwrap();
+    emptied(&o, "install-state").await;
+    kept_set(&o, 0, "b").await;
+    go.send(()).unwrap();
+    let read = read.await.unwrap();
+    assert_eq!(read.emptying, None, "{read:?}");
+    assert_eq!(read.kept.len(), 1, "{read:?}");
+    assert_eq!(
+        read.kept[0].0.conversation.as_deref(),
+        Some("a"),
+        "{read:?}"
+    );
+
+    // Read again, both are read.
+    let read = o.rig.store().kept_and_emptying(&karl).await.unwrap();
+    assert_eq!(
+        read.emptying.as_ref().map(|(line, _)| line.as_str()),
+        Some("install-state")
+    );
+    assert_eq!(
+        read.kept[0].0.conversation.as_deref(),
+        Some("b"),
+        "{read:?}"
+    );
+}
+
 /// **admin's answer to a set, said by its exit** (Spec 6.5, act d; the
 /// contract's section 8.19): kept at exit 0, from the channel's next turn
 /// or from the next load; refused at exit 1, `invocation_in_flight` with
@@ -842,7 +947,7 @@ async fn a_refusal_of_set_agains_first_channel_lists_them_all() {
 ///
 /// Perturbations (measured 2026-12-19): drop `install-state` or
 /// `install-tables` from `EMPTYING`, and its emptying is not said; drop
-/// `latest_emptying`'s `ok` filter, and the refused `restore` is said;
+/// the emptying read's `ok` filter, and the refused `restore` is said;
 /// drop set-again's filter by the emptying's time, and channel 4, set after
 /// it, is asked again.
 #[tokio::test]

@@ -655,22 +655,23 @@ fn seeding_mark(e: &TraceEvent) -> bool {
 /// then, in order, each `conversation.set` of that run (the run's opening
 /// and each change the worker took) and each `turn.started` naming its
 /// route and its `conversation` (absent and `null` are two values: an
-/// absent member says nothing). Where the window holds no serving run's
-/// `load` but holds an event of a run not marked `Seeding`, that run's
-/// `load` has left it: [`Recorded::Gone`].
+/// absent member says nothing, at a set as at a turn's start). Where the
+/// window holds no serving run's `load` but holds an event of a run not
+/// marked `Seeding`, or holds one of another such run after that `load`,
+/// a run's `load` has left it: [`Recorded::Gone`].
 pub fn channels(events: &[TraceEvent]) -> Recorded {
     let seeding: std::collections::BTreeSet<&str> = events
         .iter()
         .filter(|e| seeding_mark(e))
         .filter_map(|e| e.run.as_deref())
         .collect();
-    let serving = events.iter().rev().find(|e| {
+    let serving = events.iter().enumerate().rev().find(|(_, e)| {
         e.kind.as_deref() == Some("load") && e.run.as_deref().is_some_and(|r| !seeding.contains(r))
     });
     // **A run whose `load` has left the window** says the record cannot
     // tell: any event of a run not marked `Seeding`, a long turn's tail or a
     // `conversation.set` alone among them.
-    let Some(run) = serving.and_then(|e| e.run.clone()) else {
+    let Some((at, run)) = serving.and_then(|(at, e)| e.run.clone().map(|run| (at, run))) else {
         return if events
             .iter()
             .any(|e| e.run.as_deref().is_some_and(|r| !seeding.contains(r)))
@@ -680,6 +681,17 @@ pub fn channels(events: &[TraceEvent]) -> Recorded {
             Recorded::NoRun
         };
     };
+    // **A later run whose `load` has left the window** (CodeRabbit on #484):
+    // a record of another run not marked `Seeding` after the serving run's
+    // `load` is of a run newer than it, whose own opening is gone, so the
+    // serving run's word is not the channels' now.
+    if events[at + 1..].iter().any(|e| {
+        e.run
+            .as_deref()
+            .is_some_and(|r| r != run && !seeding.contains(r))
+    }) {
+        return Recorded::Gone;
+    }
     let mut channels = std::collections::BTreeMap::new();
     for e in events
         .iter()
@@ -692,11 +704,11 @@ pub fn channels(events: &[TraceEvent]) -> Recorded {
                     .and_then(|p| p.get("channel"))
                     .and_then(serde_json::Value::as_u64)
                 {
-                    let conversation = payload
-                        .and_then(|p| p.get("conversation"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned);
-                    channels.insert(channel, conversation);
+                    // **An absent member says nothing**, as at a turn's
+                    // start; only a `null` clears (CodeRabbit on #484).
+                    if let Some(conversation) = payload.and_then(|p| p.get("conversation")) {
+                        channels.insert(channel, conversation.as_str().map(str::to_owned));
+                    }
                 }
             }
             Some("turn.started") => {

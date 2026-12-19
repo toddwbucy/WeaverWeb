@@ -12436,19 +12436,19 @@ to: web-a-persons-answer-to-a-held-turn-goes-through-the-held-ask
 
 **From version 11 the trace streams to Weaver Web, its one customer, and is no file on the
 agent's machine** (the operator's approval of 2026-12-17; `weaver-admin-operator-contract`
-section 8.5 as it stands on WeaverAgent's draft #837 after its review round, head
-860b1ef7ca2c4cd73c0472b3d6fa91a2efbeea32), with the feed's line bound at 16 MiB, which the
-operator approved after that head, and section 8.5.4's buffer size as it stands at head
-e6380f61300fb2da029db70f4d8abb40816e246f. The agent's service holds each agent's trace in
+section 8.5 as merged on WeaverAgent's `main`, read at
+f802e21eb32de43817d83a0231843f6483cc0f96, its line bound of 16 MiB and section 8.5.4's buffer
+size among it). The agent's service holds each agent's trace in
 RAM, numbers and chains its lines, and keeps each line until it is reported taken. **Weaver
 Web is the catcher**: in the operator's words, "I would rather put the onus on the catcher
 to catch the ball once the ball is thrown." It catches every line at once, writes it to
 storage behind, reports it taken once it is stored, checks the chain, and decides what is
 kept. Weaver Web never calls the
 agent: admin-con dials the service and the server, as for every other exchange (section 8).
-This section is written against a draft. No code builds on it until WeaverAgent merges
-section 8.5, and this section then names the merged head. Below version 11 the relay of
-section 7.2 stands unchanged.
+Below version 11 the relay of section 7.2 stands unchanged. **A deployment note: the catcher
+is released and installed before any paired appliance's service moves to version 11**, since
+at version 11 the service refuses a trace opening of versions 1 to 10 `relay_unreachable`,
+and an admin-con that speaks no version 11 shows the trace's door closed.
 
 **The feed, as the contract has it.** Each agent has one feed for the life of the service's
 instance: lines numbered from 1, each one JSON object on one line, `n`, then `prev` (the
@@ -12464,7 +12464,15 @@ does not know is kept with its place in the chain.
 **admin-con carries the lines and reports them taken.** It opens a `trace` connection at
 version 11 naming its agent, and sends `from` with the number the server names as the next
 it needs, which the server gives admin-con on each opening of the plane (the last line the
-catch holds for that instance, plus one; 1 for an instance it has not seen). It relays each
+catch holds for that instance, plus one; 1 for an instance it has not seen). **admin-con opens
+the trace connection only once the server has named the instance and the number**, and sends
+`from` within 10 seconds of the service's `open`: the number named where `open`'s instance is
+the one named, and 1 where it is not. A `from` later than that, or above the next line's
+number, is refused `ask_malformed` (contract section 8.2). **The overlap**: a newer trace
+connection replaces the older, which the service closes once the line being written to it
+finishes, within 10 seconds, and until then both receive the feed (contract section 8.5.3).
+admin-con relays the lines of both, each naming the connection it came by, and the catch keeps
+each line once (below). It relays each
 line to the server as its exact bytes, base64 in one or more `feed` frames of at most 1 MiB
 of the line each, so a line of the wire's largest size crosses the link's 4 MiB frame bound
 and no byte is re-spelled. **A line is at most 16 MiB** (16,777,216 bytes), since a model
@@ -12485,7 +12493,16 @@ lines it never catches.
 
 **The catch is the server's memory first, and a line is acknowledged only once it is
 stored.** Each line is held in memory the moment it arrives, and a writer of its own writes
-the lines to storage behind, in order. **The server acknowledges a line only once it is
+the lines to storage behind, in order. **A line is acknowledged only once all four hold, in
+this order**: every frame of it has arrived and its bytes are whole; its `n` and `prev` are
+checked against the line before and a break, if any, is recorded; it is in the catch's
+memory; and it is written and synced, as below. "Checked against the chain" means the check
+ran and its verdict is recorded: a line that breaks the chain is kept as received and
+acknowledged like any other, since a line never acknowledged is held by the service for
+ever and holds the agent under `hold`. **A line the catch already holds**, which the overlap
+or a `from` sent again can bring, is compared byte for byte with the line held: the same
+bytes are no break and the line is kept once, since the service sends the same bytes every
+time it sends a line (contract section 8.5.1). **The server acknowledges a line only once it is
 written and synced** (the file's data synced to its storage, then the feed's catalog row
 naming it as the last line written committed), so `taken` means stored, as section 8.5.3
 defines it, and Weaver Web adds no loss to section 8.5.5's. The writer syncs at least once a
@@ -12527,6 +12544,10 @@ mark in the trace's window, its sentence naming what happened:
   them, "lines {first} to {last} were reported taken and are not held";
 - **a `prev` that is not the last line's hash**: "line {n} does not follow line {n-1}: the
   chain breaks here"; the line is kept, as received;
+- **the same number with different bytes**: "line {n} came twice with different bytes"; the
+  line held first stands and the second is recorded with the break, its length and sha256
+  (the Planner's ruling of 2026-12-19, inside this section's rule that every break is kept and
+  said);
 - **`gap`**: "the agent dropped {lines} lines ({bytes} bytes) while its buffer was full",
   which is the agent's own record and the operator's setting at work, not a fault;
 - **`malformed`**: "line {n} was not carried: the agent's line was {bytes} bytes and not one
@@ -12581,7 +12602,25 @@ listener's window (`TraceViews`) as the relay's records are today, its sequence 
 unchanged; a break is a mark in the window. An event at or below the highest line the catch
 held when the connection opened is `replayed`. **Before a verb**, admin-con's drain waits
 for the service's `idle` naming the line after the last it relayed, where at version 10 and
-below it waited for the relay's heartbeat.
+below it waited for the relay's heartbeat. **That wait is bounded at 10 seconds**, the bound
+of the heartbeat's drain (`DRAIN_BOUND`). A worker that writes without a 5-second pause gives
+the service no `idle`, so where none naming that line comes within the bound, the verb is
+invoked anyway, and what is relayed after is read after the answer and ordered behind it, as
+section 7.2 says of the heartbeat's drain.
+
+**What the agent's page says of the feed's refusals** (contract sections 8.2 and 8.5.5), in
+Weaver Web's words, with what the operator does:
+
+- a load refused `DescriptorsUnusable` naming `busy` while the catch has not caught the run's
+  `end`: the agent's service still holds the run's last lines, which an unload under `hold`
+  left while Weaver Web was away, and a load proceeds once Weaver Web has taken them;
+- naming `stopping`: the agent's service is stopping, and the load is asked again after it
+  starts;
+- naming `buffer_full`: the agent's buffer has no room for the service's own lines until
+  lines are taken;
+- a `trace_full` refused `buffer_full` changes nothing, `buffer` included, and the page shows
+  the settings still in force; one refused `agent_unknown` says the service holds no agent of
+  that name.
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
 is our administrative console so this is where that decision is made by the operator NOT in
@@ -12603,8 +12642,7 @@ the agent, audited as the other operator writes are:
   `hold`, and again when the operator changes it. The service's answer names the setting in
   force, and the page shows that answer, not the store's value, as what stands.
 - **The agent's buffer size** (the operator's pick of 2026-12-17: "Weaver Web sets it per
-  agent"; contract section 8.5.4 at WeaverAgent's draft #837 head
-  e6380f61300fb2da029db70f4d8abb40816e246f): the bytes the agent's service holds for that
+  agent"; contract section 8.5.4): the bytes the agent's service holds for that
   agent's untaken lines. It is kept per agent in the store, and an agent with none set takes
   the service's ceiling. admin-con sends it as `trace_full`'s `buffer` beside `on_full`, at
   each new instance it meets, since the service starts every agent at the ceiling, and again
@@ -12617,8 +12655,6 @@ the agent, audited as the other operator writes are:
   before anything is stored. A size the service refuses anyway (`buffer_refused`, naming the
   ceiling, which changes nothing, `on_full` included) is kept in the store as the
   operator's, and the page says it was refused, with the ceiling and the size still in force.
-  No code builds on the member before section 8.5.4 merges, and this section then names the
-  merged head.
 - **Keeping or dropping a run's trace**: every run is kept until a person drops it. A drop
   removes the run's file and keeps its catalog row, marked dropped with who and when, its
   first `prev` and its end hash kept, so the chain around it can still be checked. A run
@@ -13128,6 +13164,19 @@ start, a sequence from one, its source and the entry's object, and
 through. An entry is resent until acknowledged and taken once; its pump is
 the connection's own task, so no read of the trace, no answer and no turn
 waits on it, and an acknowledgement never blocks the server's read loop.
+
+**The trace's feed rides the link as its own frames at version 11** (section
+7.11). From the server, at each opening of the plane, `feed_next`: the instance
+the catch last held for the agent and the next number it needs. From
+admin-con: `feed_instance`, each instance it meets, at the trace connection's
+opening and before any line; `feed`, one part of a line, naming its number,
+the part's index and the parts' count, the connection it came by, and at most
+1 MiB of the line's bytes in base64; and `feed_idle` and `feed_gone`, as the
+service sent them. From the server: `feed_from`, asking again from a number,
+after a skip or when a full catch has room again; and `feed_stored`, the
+highest line written and synced with every line below it, which admin-con
+reports `taken` by the rule of section 7.11. A line past 16 MiB is a fault of
+the connection.
 
 ```graph
 node: web-server-never-asks-a-verb-outside-the-ceiling

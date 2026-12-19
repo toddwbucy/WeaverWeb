@@ -104,27 +104,110 @@ pub fn stream_is(
     }
 }
 
-/// **A binary's log, set up once at its start**: `RUST_LOG`, else
-/// `default`, each line in the usual format, its priority before it where
-/// the output is the journal's. **And no terminal colours there**: a line
-/// holding an escape byte is stored by the journal as bytes and not as
-/// text, so a plain read of the journal shows it as a blob.
+/// **A binary's log, set up once at its start**: [`subscriber`], for the
+/// output as [`to_journal`] reads it.
 pub fn init(default: &str) {
-    let journal = to_journal();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| default.into()),
-        )
-        .with_ansi(!journal)
-        .event_format(Prioritized::new(Format::default(), journal))
-        .init();
+    subscriber(default, to_journal()).init();
+}
+
+/// **The subscriber [`init`] sets**: `RUST_LOG`, else `default`, each line
+/// in the usual format, its priority before it where the output is the
+/// journal's. **And no terminal colours there**: a line holding an escape
+/// byte is stored by the journal as bytes and not as text, so a plain read
+/// of the journal shows it as a blob. Elsewhere the builder's own default
+/// stands, which honours `NO_COLOR`: `with_ansi(true)` would override it
+/// (CodeRabbit on #482).
+pub fn subscriber(
+    default: &str,
+    journal: bool,
+) -> tracing_subscriber::fmt::SubscriberBuilder<
+    tracing_subscriber::fmt::format::DefaultFields,
+    Prioritized<Format>,
+    tracing_subscriber::EnvFilter,
+> {
+    let built = tracing_subscriber::fmt().with_env_filter(
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| default.into()),
+    );
+    // The colour is the layer's, kept across `event_format`.
+    let built = if journal {
+        built.with_ansi(false)
+    } else {
+        built
+    };
+    built.event_format(Prioritized::new(Format::default(), journal))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_log::Captured;
+
+    /// **The probe the colour test runs in a child of this test binary**,
+    /// since `NO_COLOR` is read from the process's environment, which a
+    /// test cannot change beside the others running: one `info` event
+    /// through [`subscriber`], `WW_COLOUR_PROBE` saying what is expected
+    /// (`plain`, `colour`, or `journal`: plain, for the journal's output).
+    /// Run with no probe named, it passes at once.
+    #[test]
+    #[ignore = "run in a child process by the_journal_alone_turns_colour_off"]
+    fn colour_probe() {
+        let Some(expect) = std::env::var("WW_COLOUR_PROBE").ok() else {
+            return;
+        };
+        let captured = Captured::default();
+        let logging = crate::test_log::scoped(
+            subscriber("info", expect == "journal")
+                .with_writer(captured.clone())
+                .finish(),
+        );
+        tracing::info!("a note");
+        drop(logging);
+        let bytes = captured.0.lock().unwrap().clone();
+        assert_eq!(
+            bytes.contains(&0x1b),
+            expect == "colour",
+            "{expect}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+
+    /// **Colour is off for the journal alone, and `NO_COLOR` is honoured
+    /// elsewhere** (#477; CodeRabbit on #482): off the journal with
+    /// `NO_COLOR` set, the line is plain; without it, coloured, the
+    /// builder's default; for the journal, plain without it too. Each case
+    /// is [`colour_probe`] in a child of this test binary.
+    ///
+    /// Perturbation (measured 2026-12-19): set `with_ansi(!journal)` again,
+    /// and the line off the journal is coloured under `NO_COLOR`.
+    #[test]
+    fn the_journal_alone_turns_colour_off() {
+        for (expect, no_color) in [("plain", Some("1")), ("colour", None), ("journal", None)] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "journal::tests::colour_probe",
+                    "--ignored",
+                    "--test-threads=1",
+                ])
+                .env("WW_COLOUR_PROBE", expect)
+                .env_remove("JOURNAL_STREAM")
+                .env_remove("RUST_LOG")
+                .stdin(std::process::Stdio::null());
+            match no_color {
+                Some(v) => child.env("NO_COLOR", v),
+                None => child.env_remove("NO_COLOR"),
+            };
+            let out = child.output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success(),
+                "{expect}: {said}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(said.contains("1 passed"), "{expect}: {said}");
+        }
+    }
 
     /// One event of each level, written as `init`'s subscriber writes it,
     /// with or without the journal's prefix.

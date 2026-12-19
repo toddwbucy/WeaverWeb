@@ -13504,9 +13504,9 @@ half-rendered.
   priority finds each line at its level (`journal`, #477). Without it, every
   line was stored at info. **Only an event's first line carries it**: a
   continuation line of a multi-line event is stored at the unit's own level,
-  info. Nor does a line carry a terminal colour there,
-  which the journal stores as bytes, not text. A run at a terminal writes
-  no prefix and keeps its colours.
+  info. Nor does a line carry a terminal colour there, which the journal
+  stores as bytes, not text. A run at a terminal writes no prefix and keeps
+  the log's own colour rule, `NO_COLOR` turning colours off.
 
 **What admin-con's unit adds, and why:**
 

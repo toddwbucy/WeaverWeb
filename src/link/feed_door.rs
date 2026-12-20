@@ -284,6 +284,15 @@ impl FeedDoor {
                 self.caught = false;
                 parts(&instance, n, self.count, &bytes)
             }
+            // Lines are numbered from 1: an `idle` naming 0 is the
+            // service's defect, never relayed.
+            Got::Idle { next: 0 } => {
+                tracing::warn!(
+                    "{}: an idle naming line 0, the service's defect, dropped",
+                    self.agent
+                );
+                Vec::new()
+            }
             // An `idle` at or below the mark is the answer itself, of a
             // service holding nothing from the number named: one written
             // before names a line past the highest read.

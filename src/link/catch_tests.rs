@@ -1510,22 +1510,30 @@ async fn a_cut_back_that_failed_is_cut_again_before_a_write() {
 
 /// **At the server's start, what the catalog names and the store no
 /// longer holds is a break and an alert** (Spec 7.11): a run's file
-/// shorter than its row, and a feed's folder gone, each kept as a `lost`
-/// break, marked and raised, never skipped.
+/// shorter than its row where another file still holds the catalog's last
+/// line, so nothing sets the feed back, and a feed's folder gone, each
+/// kept as a `lost` break, marked and raised, never skipped. **A loss is
+/// said once**: a second start finds both again and marks nothing.
 ///
 /// Perturbation: in `Catch::open_inner`, skip the check of a file's length
-/// against its row. The short run's file then has no break.
+/// against its row. The short run's file then has no break. Mark and raise
+/// a loss already kept: the second start's window then holds its mark.
 ///
 /// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
 #[tokio::test]
 async fn at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said() {
     let Some(mut rig) = rig().await else { return };
-    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1)]);
+    // Line 5, after the run's end, is in the feed's own file.
+    let lines = chain(
+        1,
+        ZEROS,
+        &[feed(I01), RUN.into(), event(1), END.into(), event(2)],
+    );
     rig.instance(I01).await;
     for (i, bytes) in lines.iter().enumerate() {
         rig.send(I01, i as u64 + 1, bytes).await;
     }
-    rig.stored(I01, 3).await;
+    rig.stored(I01, 5).await;
     let karl = rig.feed().await;
     let lena = rig.lab.register("lena").await;
     let (mut other, _) = feed_connection(&rig.lab, &lena).await;
@@ -1556,22 +1564,30 @@ async fn at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said() 
         .set_len(short)
         .unwrap();
     std::fs::remove_dir_all(rig.dir.path().join(&lena_row.feed_id)).unwrap();
-    let (alerts, _tasks) = crate::alerting::Alerts::start(rig.lab.store.clone(), None);
-    Catch::open_with(
-        rig.lab.store.clone(),
-        Config {
-            dir: rig.dir.path().to_owned(),
-            agent_bytes: super::catch::AGENT_BYTES,
-            total_bytes: 1 << 30,
-        },
-        alerts,
-        crate::traceview::TraceViews::new(),
-        Duration::from_millis(200),
-        Duration::from_millis(300),
-    )
-    .await
-    .unwrap();
-    let full = with_newlines(&lines[1..3]).len() as u64;
+    let start = |windows: crate::traceview::TraceViews| {
+        let store = rig.lab.store.clone();
+        let dir = rig.dir.path().to_owned();
+        async move {
+            let (alerts, tasks) = crate::alerting::Alerts::start(store.clone(), None);
+            let catch = Catch::open_with(
+                store,
+                Config {
+                    dir,
+                    agent_bytes: super::catch::AGENT_BYTES,
+                    total_bytes: 1 << 30,
+                },
+                alerts,
+                windows,
+                Duration::from_millis(200),
+                Duration::from_millis(300),
+            )
+            .await
+            .unwrap();
+            (catch, tasks)
+        }
+    };
+    let _first = start(crate::traceview::TraceViews::new()).await;
+    let full = with_newlines(&lines[1..4]).len() as u64;
     assert_eq!(
         rig.breaks(&karl.feed_id)
             .await
@@ -1610,20 +1626,33 @@ async fn at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said() 
             "no alert of the loss for {agent}"
         );
     }
+    assert_eq!(rig.feed().await.last_n, 5, "karl's feed is not set back");
+    let windows = crate::traceview::TraceViews::new();
+    let _second = start(windows.clone()).await;
+    for agent in [&rig.karl.id, &lena.id] {
+        let marks: Vec<String> = windows
+            .snapshot(agent.as_str())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| e.mark)
+            .collect();
+        assert!(marks.is_empty(), "the loss was said again: {marks:?}");
+    }
+    assert_eq!(rig.breaks(&karl.feed_id).await.len(), 1);
 }
 
 /// **A line's values the catalog cannot hold never block the catch**
 /// (Spec 7.11): a body's name past 64 characters, a malformed line's
-/// digest text of any length, a count past `BIGINT` and an `idle` naming a
-/// number past it are bounded or dropped before the database, so every
-/// commit goes through.
+/// digest text of any length, a count past `BIGINT`, and an `idle` naming a
+/// number past it or naming 0 are bounded or dropped before the database,
+/// so every commit goes through.
 ///
 /// Perturbation: in `Catch::line`, keep a body's name whatever its length.
 /// The last line's commit is then refused at every try, and line 5 is
 /// never stored. In the malformed line's sentence, name the service's
 /// digest text whatever it is: the sentence passes the catalog's bound,
 /// and line 3 is never stored. In `Catch::idle`, take an `idle` past the
-/// catalog's numbers: line 6 is never stored.
+/// catalog's numbers, or one naming 0: line 6 is never stored.
 ///
 /// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
 #[tokio::test]
@@ -1658,13 +1687,15 @@ async fn a_value_the_catalog_cannot_hold_never_blocks_the_catch() {
     rig.stored(I01, 5).await;
     let row = rig.feed().await;
     assert_eq!(row.last_body.as_deref(), Some("unnamed"));
-    rig.fake
-        .send(FromClient::FeedIdle {
-            instance: I01.into(),
-            conn: 1,
-            next: big,
-        })
-        .await;
+    for next in [big, 0] {
+        rig.fake
+            .send(FromClient::FeedIdle {
+                instance: I01.into(),
+                conn: 1,
+                next,
+            })
+            .await;
+    }
     rig.send(I01, 6, &lines[5]).await;
     rig.stored(I01, 6).await;
     let breaks = rig.breaks(&row.feed_id).await;
@@ -1744,4 +1775,115 @@ async fn a_frame_not_sent_is_sent_again() {
         "{ask:?}"
     );
     drop(tx);
+}
+
+/// **A feed committed and then cut back is set back, not lost** (Spec
+/// 7.11): a commit whose answer was lost leaves the files cut back and the
+/// catalog ahead of them, and a crash before the retry meets them at the
+/// start. None of the lines past what the files hold was acknowledged, so
+/// the catalog is set back to them, no break is kept, `feed_next` names the
+/// line they hold, and the service's lines carried again are kept once.
+///
+/// Lines 4 to 6 (run 2's `end`, run 5 and its event) are cut from their
+/// files, as after the lost answer; run 5's row stands, read as not yet
+/// caught.
+///
+/// Perturbation: in `Catch::open_inner`, never set a feed back. The start
+/// then keeps two `lost` breaks.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            END.into(),
+            RUN.into(),
+            event(2),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 6).await;
+    let row = rig.feed().await;
+    let two = rig.file(&row.feed_id, "run-2.ndjson");
+    let five = rig.file(&row.feed_id, "run-5.ndjson");
+    for (path, len) in [(&two, with_newlines(&lines[1..3]).len() as u64), (&five, 0)] {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(len)
+            .unwrap();
+    }
+    let (alerts, _tasks) = crate::alerting::Alerts::start(rig.lab.store.clone(), None);
+    let catch = Catch::open_with(
+        rig.lab.store.clone(),
+        Config {
+            dir: rig.dir.path().to_owned(),
+            agent_bytes: super::catch::AGENT_BYTES,
+            total_bytes: 1 << 30,
+        },
+        alerts,
+        crate::traceview::TraceViews::new(),
+        Duration::from_millis(200),
+        Duration::from_millis(300),
+    )
+    .await
+    .unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    let set = rig.feed().await;
+    assert_eq!(
+        (set.last_n, set.last_hash.as_deref(), set.feed_bytes),
+        (
+            3,
+            Some(sha256_hex(&lines[2]).as_str()),
+            with_newlines(&lines[..1]).len() as u64
+        )
+    );
+    let runs = |rows: Vec<crate::store::catch::RunRow>| {
+        rows.iter()
+            .map(|r| (r.run_n, r.last_n, r.end_reason.clone(), r.file_bytes))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        runs(rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap()),
+        [
+            (2, 3, None, with_newlines(&lines[1..3]).len() as u64),
+            (5, 5, None, 0)
+        ]
+    );
+    match catch.next(&rig.karl.id).await.unwrap() {
+        ToClient::FeedNext { instance, next } => {
+            assert_eq!((instance.as_deref(), next), (Some(I01), 3))
+        }
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
+    // The service carries line 3 again and the lines past it.
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    for (i, bytes) in lines.iter().enumerate().skip(2) {
+        catch
+            .line(&rig.karl.id, I01, i as u64 + 1, bytes.clone())
+            .await
+            .unwrap();
+    }
+    rig.wait_feed("line 6 stored again", |r| r.last_n == 6)
+        .await;
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..4]));
+    assert_eq!(std::fs::read(&five).unwrap(), with_newlines(&lines[4..6]));
+    let ended = with_newlines(&lines[1..4]).len() as u64;
+    let open = with_newlines(&lines[4..6]).len() as u64;
+    assert_eq!(
+        runs(rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap()),
+        [(2, 4, Some("closed".to_owned()), ended), (5, 6, None, open)]
+    );
 }

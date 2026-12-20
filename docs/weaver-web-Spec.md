@@ -12508,7 +12508,8 @@ stored**, so the new connection carries that line again and its `taken` can go t
 agent writes nothing new (a held agent writes nothing until lines are taken). A line once
 sent as `taken` is freed, so an opening asks no `from` at or below it on its account. **A
 `feed_next`, `feed_from` or `feed_stored` naming line 0 is the server's defect**, logged and
-dropped, since lines are numbered from 1 and the contract refuses a `from` of 0. **What the
+dropped, since lines are numbered from 1 and the contract refuses a `from` of 0; **an
+`idle` naming 0 is the service's defect**, logged and not relayed. **What the
 server stored is reported while a verb runs too**: a `taken` relays nothing, so the order of
 the trace and the answer holds, and the service's buffer is freed for an `unload`'s leave
 (contract section 8.5.5). A `gone` from the
@@ -12605,7 +12606,8 @@ committed before it, and nothing more**: where cutting a file back after a faile
 fails too, the next write finds the file longer than the catalog names, cuts it again before
 it appends, and where it cannot, fails the batch, so a line never stands in a file beside its
 own earlier copy. A feed's folder and each file are synced into their parent folder when
-made, so a line acknowledged in them survives a crash. The writer syncs at least once a
+made, so a line acknowledged in them survives a crash, and a sync that fails is owed until
+one succeeds, since the next try finds the folder or file made. The writer syncs at least once a
 second while lines wait and at each run's `end`, and acknowledges the highest line synced.
 The agent does not wait on Weaver Web's disk while the service's own buffer has room: it
 holds only when the lines unacknowledged pass the service's mark, which is when the disk has
@@ -12649,12 +12651,22 @@ line is the catalog's: lines a file holds past it (synced and not yet named) are
 where their numbers and chain continue it, and named; only what lies past the catalog's
 length is read, and a partial last line, with no newline,
 was never acknowledged and is cut off. The service, still holding every line not taken,
-sends the rest. **What the catalog names and the store no longer holds is a loss, said**: a
-feed's folder gone where its rows name lines stored, or a file shorter than its row, is a
-`lost` break, "the trace store holds no folder for feed {feed}: every line it stored, through
+sends the rest. **A file shorter than its row in an agent's latest feed is set back, not
+lost, where no file holds the catalog's last line**: a commit whose answer was lost left the
+files cut back and the catalog ahead of them, and nothing past what the files hold was
+acknowledged, so the service still holds it. The feed's row is set back to the last line its
+files hold (its number, hash and body, and the feed file's length), each run's row to what
+its file holds, a run whose `end` the files lost open again, and a run that starts past that
+line read as not yet caught until its `run` line comes again; no break is kept, and
+`feed_next` names that line, so the service carries the rest again. **What the catalog
+names and the store no longer holds is otherwise a loss, said**: a feed's folder gone where
+its rows name lines stored, or a file shorter than its row where a file still holds the
+catalog's last line or in a feed before the latest, is a `lost` break, "the trace store holds no folder for feed {feed}: every line it stored, through
 line {n}, is lost" or "the trace store's {file} of feed {feed} holds {held} bytes where
 {length} were stored: what it held past them is lost", a mark in the agent's window and an
 alert ("trace store lost lines"), since the service freed those lines once they were taken.
+**A loss is said once**: a later start that finds it again keeps no second row, and marks
+and raises nothing.
 
 ```graph
 node: web-the-catch-is-bounded-and-asks-again-alone
@@ -12675,8 +12687,9 @@ same line, kind, sentence and digest is the row already kept. **A value the cata
 hold never blocks the catch**, since a commit it refuses would be tried again for ever: a
 body's name past 64 characters is kept as `unnamed` (the line itself is written whole), a
 malformed line's digest is named only where it is 64 hexadecimal digits, a count past the
-catalog's 64-bit integers is not recorded, and a line, `gone` or `idle` naming a number past
-them is dropped with a log line:
+catalog's 64-bit integers is not recorded, a line, `gone` or `idle` naming a number past
+them is dropped with a log line, and so is an `idle` naming 0, a defect since lines are
+numbered from 1:
 
 - **a number skipped** on one connection, that the server did not itself drop while its
   catch was full: the server asks again, once, with `feed_from` at the first number
@@ -12789,7 +12802,9 @@ with a line at or below the highest admin-con read when the `from` went, a `gone
 it holds nothing from there, an `idle` naming at most that line. An `idle` naming a line past
 it was written before the service read the `from`, as those written while a verb ran and the
 feed was not read are, and relayed it would let the server's skip stand on a line the
-service still holds.
+service still holds. **A `from` the server's word owes is sent before a drain reads**, so a
+verb queued behind another, drained as soon as the first answers, relays none of the `idle`
+lines the service wrote while the first ran.
 **No hold stands after a trace connection opens**: the `show` the server asks at each
 opening, a trace reconnection's included, is a verb like any other and is served after this
 drain, within its bound.
@@ -16248,6 +16263,8 @@ a local address, through the same seam that sets the API's base.
 | before a verb the drain waits for the `idle` naming the line after the last relayed, and past its bound the verb is invoked anyway (section 7.11) | `the_drain_waits_for_the_idle_and_past_its_bound_invokes_anyway` in `src/link/feed_tests.rs`: return from `drain_feed` at once, and the verb's answer comes before the `idle` (measured 2026-12-20) |
 | an `idle` read before the drain's start does not end it: what the socket holds is read first, and a `from` sent again makes the last `idle` stale (section 7.11) | `an_idle_read_before_the_drain_does_not_end_it` in `src/link/feed_tests.rs`: drop the read without waiting in `drain_feed`, and the `show`'s answer comes before lines 5 and 6, written while a `validate` ran; `a_from_sent_again_makes_the_last_idle_stale`: leave `caught` as it was after the `from` in `FeedDoor::settle`, and the answer comes before any `idle` (each measured 2026-12-20) |
 | an `idle` read after a `from` sent again and before its answer is not relayed, so the server never lets a skip stand on one written before the service read the `from` (section 7.11) | `an_idle_written_before_a_from_sent_again_is_not_relayed` in `src/link/feed_tests.rs`: relay an `idle` read while a `from` waits for its answer, and the `idle` lines written while the verb ran come before line 3 (measured 2026-12-20) |
+| a `from` the server's word owes is sent before a drain reads, so a verb queued behind another relays no `idle` written while the first ran (section 7.11) | `a_from_owed_goes_before_a_queued_verb_drains` in `src/link/feed_tests.rs`: drop the `from` sent before the drain reads, and the `idle` lines written while the first verb ran come before line 3 (measured 2026-12-20) |
+| an `idle` naming line 0 is the service's defect and is not relayed (section 7.11) | `an_idle_naming_line_0_is_not_relayed` in `src/link/feed_tests.rs`: relay an `idle` naming 0, and it comes after the first `idle` naming line 5 (measured 2026-12-20) |
 | the server names the feed's next line to an admin-con that states `feed` and takes the feed's frames from it alone, refusing a part that breaks the line's shape (sections 7.11, 8) | `the_server_names_the_next_line_and_takes_the_feed_only_where_stated` in `src/link/feed_tests.rs`: take an instance whatever the hello stated, and the connection that stated no `feed` is not refused (measured 2026-12-20) |
 | a line sent as `taken` is not asked for again at an opening of its instance, and a number 0 from the server is dropped (section 7.11) | `a_line_taken_is_not_carried_again` in `src/link/feed_tests.rs`: drop the check of the highest `taken` sent in `FeedDoor::open`, and the second connection asks from 4; `a_feed_stored_naming_line_0_is_dropped`: drop the check of 0 in `take_feed_word`, and the second connection asks from 0 (each measured 2026-12-20) |
 | a hello stating `feed` with its door open or a boundary is refused as malformed (sections 7.11, 8) | `a_hello_stating_feed_with_its_door_open_is_refused` in `src/link/feed_tests.rs`: drop the check in the listener, and the hello is answered (measured 2026-12-20) |
@@ -16260,8 +16277,9 @@ a local address, through the same seam that sets the API's base.
 | the line at the highest stored, carried again by every new connection, is compared by its digest and never read from its file, a line below it read a line at a time (section 7.11) | `a_line_at_the_highest_stored_is_compared_by_its_digest` in `src/link/catch_tests.rs`: compare the line at the highest stored by its file, and the changed copy makes line 4 a break (measured 2026-12-20) |
 | a feed's opening whose answer was lost is answered again as committed, with the runs it closed, never inserted twice (section 7.11) | `an_opening_whose_answer_was_lost_is_answered_again` in `src/link/catch_tests.rs`: drop the answer of an opening already committed, and the second opening is refused (measured 2026-12-20) |
 | a file is cut back to what was committed before anything is appended to it, and where it cannot be the batch fails (section 7.11) | `a_cut_back_that_failed_is_cut_again_before_a_write` in `src/link/catch_tests.rs`: drop the check of the file's length before a write, and line 4 is in the run's file twice (measured 2026-12-20) |
-| at the server's start a file shorter than its row and a feed's folder gone are each a `lost` break, a mark and an alert (section 7.11, migration `0080`) | `at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said` in `src/link/catch_tests.rs`: skip the check of a file's length against its row, and the short run's file has no break (measured 2026-12-20) |
-| a value the catalog cannot hold never blocks the catch: a body's name past its bound, a digest text of any length, a count past the catalog's integers, an `idle` past its numbers (section 7.11, migration `0080`) | `a_value_the_catalog_cannot_hold_never_blocks_the_catch` in `src/link/catch_tests.rs`: keep a body's name whatever its length, name the digest text whatever it is, or take an `idle` past the catalog's numbers, and a line is never stored (measured 2026-12-20) |
+| at the server's start a file shorter than its row where a file still holds the catalog's last line, and a feed's folder gone, are each a `lost` break, a mark and an alert, said once across starts (section 7.11, migration `0080`) | `at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said` in `src/link/catch_tests.rs`: skip the check of a file's length against its row, and the short run's file has no break; mark and raise a loss already kept, and the second start's window holds its mark (measured 2026-12-20) |
+| a feed committed and then cut back, its catalog ahead of every file, is set back to what the files hold with no break, and the lines carried again are kept once (section 7.11) | `at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again` in `src/link/catch_tests.rs`: never set a feed back, and the start keeps two `lost` breaks (measured 2026-12-20) |
+| a value the catalog cannot hold never blocks the catch: a body's name past its bound, a digest text of any length, a count past the catalog's integers, an `idle` past its numbers or naming 0 (section 7.11, migration `0080`) | `a_value_the_catalog_cannot_hold_never_blocks_the_catch` in `src/link/catch_tests.rs`: keep a body's name whatever its length, name the digest text whatever it is, or take an `idle` past the catalog's numbers or naming 0, and a line is never stored (measured 2026-12-20) |
 | a frame to admin-con not sent within the send bound is owed: the ask again of a full catch whose room returned is asked at the next pass (section 7.11) | `a_frame_not_sent_is_sent_again` in `src/link/catch_tests.rs`: leave the ask's first line marked asked, and the ask again never comes (measured 2026-12-20) |
 | `feed_next` names the highest line stored, so after an admin-con restart the lines stored and not taken are carried again, the same bytes and no break, and taken (sections 7.11, 8) | `after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken` in `src/link/catch_tests.rs`: name the line after the highest stored in `Catch::next`, and the second connection asks from 5, past line 4 (measured 2026-12-20) |
 | a number skipped is asked again once, at the first missing, the lines past it not kept until it comes; a skip that stands is said, and the server asks again from the first line it saw past it (section 7.11) | `a_number_skipped_is_asked_again_once_at_the_first_missing` in `src/link/catch_tests.rs`: leave the skip's `feed_from` unsent in `Catch::line`, and no ask comes (measured 2026-12-20); `a_skip_that_stands_is_said_and_the_catch_goes_on`: never let a skip stand in `Catch::idle`, and no ask from line 4 comes (measured 2026-12-20) |

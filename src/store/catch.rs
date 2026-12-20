@@ -345,15 +345,75 @@ impl Store {
 
     /// **Breaks found at the server's start** (Spec 7.11), kept as one
     /// commit's are, once each.
-    pub async fn keep_breaks(&self, feed_id: &str, breaks: &[BreakRow]) -> anyhow::Result<()> {
-        self.commit_catch(
-            feed_id,
-            &Commit {
-                breaks: breaks.to_vec(),
-                ..Commit::default()
-            },
+    /// Answers how many it added: a break already kept is not added again.
+    pub async fn keep_breaks(&self, feed_id: &str, breaks: &[BreakRow]) -> anyhow::Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let mut added = 0;
+        for b in breaks {
+            added += sqlx::query(
+                "INSERT INTO trace_break (feed_id, n, kind, said, bytes, sha256) \
+                 VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+            )
+            .bind(feed_id)
+            .bind(b.n as i64)
+            .bind(b.kind)
+            .bind(&b.said)
+            .bind(b.bytes.map(|v| v as i64))
+            .bind(&b.sha256)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        }
+        tx.commit().await?;
+        Ok(added)
+    }
+
+    /// **A feed set back to what its files hold** (Spec 7.11): a commit
+    /// whose answer was lost left the files cut back and the catalog ahead
+    /// of them, and none of the lines past what they hold was acknowledged,
+    /// so the service holds them and carries them again. In one
+    /// transaction: the feed's last line (`last`: its number, hash and
+    /// body's name, none where the files hold no line), the feed file's
+    /// length, and each run's row as the files hold it.
+    pub async fn rewind_feed(
+        &self,
+        feed_id: &str,
+        last: Option<(u64, String, String)>,
+        feed_bytes: u64,
+        runs: &[RunRow],
+    ) -> anyhow::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let (n, hash, body) = match last {
+            Some((n, hash, body)) => (n, Some(hash), Some(body)),
+            None => (0, None, None),
+        };
+        sqlx::query(
+            "UPDATE trace_feed SET last_n = $2, last_hash = $3, last_body = $4, \
+             feed_bytes = $5 WHERE feed_id = $1",
         )
-        .await
+        .bind(feed_id)
+        .bind(n as i64)
+        .bind(hash)
+        .bind(body)
+        .bind(feed_bytes as i64)
+        .execute(&mut *tx)
+        .await?;
+        for run in runs {
+            sqlx::query(
+                "UPDATE trace_run SET last_n = $3, end_reason = $4, end_hash = $5, \
+                 file_bytes = $6 WHERE feed_id = $1 AND run_n = $2",
+            )
+            .bind(feed_id)
+            .bind(run.run_n as i64)
+            .bind(run.last_n as i64)
+            .bind(&run.end_reason)
+            .bind(&run.end_hash)
+            .bind(run.file_bytes as i64)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// **One commit of the catch** (Spec 7.11): in one transaction, the

@@ -368,6 +368,80 @@ impl Catch {
                 path_of(&cfg.dir, &feed.feed_id, File::Feed),
                 feed.feed_bytes,
             );
+            let held_of = |path: &Path| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            let short = keep.iter().any(|(path, len)| held_of(path) < *len);
+            let mut feed = feed;
+            // **A file shorter than its row in the agent's latest feed is
+            // set back, not lost** (Spec 7.11), where no file holds the
+            // catalog's last line: a commit whose answer was lost left the
+            // files cut back and the catalog ahead of them. Nothing past what
+            // the files hold was acknowledged, so the service holds it, and
+            // `feed_next` naming the line the files hold carries it again.
+            let mut rewound = false;
+            if is_latest && short {
+                let mut tails = HashMap::new();
+                for (path, len) in &keep {
+                    tails.insert(path.clone(), last_whole_line(path, *len)?);
+                }
+                let top = tails.values().flatten().max_by_key(|(n, ..)| *n).cloned();
+                let to = top.as_ref().map_or(0, |(n, ..)| *n);
+                if to < feed.last_n {
+                    let last = top.as_ref().map(|(n, bytes, _)| {
+                        let value = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+                        (*n, sha256_hex(bytes), body_name(value.as_ref()))
+                    });
+                    let length = |path: &Path| {
+                        tails
+                            .get(path)
+                            .and_then(|t| t.as_ref())
+                            .map_or(0, |(_, _, cut)| *cut)
+                    };
+                    let feed_bytes = length(&path_of(&cfg.dir, &feed.feed_id, File::Feed));
+                    let mut rows = Vec::new();
+                    for run in &runs {
+                        let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
+                        let mut row = run.clone();
+                        row.file_bytes = length(&path);
+                        match tails.get(&path).and_then(|t| t.as_ref()) {
+                            Some((n, ..)) if run.run_n <= to => {
+                                if run.last_n > *n {
+                                    row.last_n = *n;
+                                    row.end_reason = None;
+                                    row.end_hash = None;
+                                }
+                            }
+                            // A run that starts past the line the files
+                            // hold: its row stands, read as not yet caught
+                            // until its `run` line comes again.
+                            _ => {
+                                row.last_n = run.run_n;
+                                row.end_reason = None;
+                                row.end_hash = None;
+                                row.file_bytes = 0;
+                            }
+                        }
+                        if row != *run {
+                            rows.push(row);
+                        }
+                    }
+                    store
+                        .rewind_feed(&feed.feed_id, last.clone(), feed_bytes, &rows)
+                        .await?;
+                    tracing::warn!(
+                        "{}: feed {} names line {} and its files hold through line {to}: set back to line {to}, the agent's service carrying the rest again",
+                        feed.agent_id,
+                        feed.feed_id,
+                        feed.last_n
+                    );
+                    for (path, len) in keep.iter_mut() {
+                        *len = length(path);
+                    }
+                    feed.last_n = to;
+                    feed.last_hash = last.map(|(_, hash, _)| hash);
+                    feed.feed_bytes = feed_bytes;
+                    rewound = true;
+                }
+            }
             // Each file the catalog names, held shorter than its row or not
             // at all: the bytes past what it holds are lost.
             let first_of = |path: &Path| -> u64 {
@@ -375,8 +449,8 @@ impl Catch {
                     .find(|r| path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)) == path)
                     .map_or(1, |r| r.run_n)
             };
-            for (path, len) in &keep {
-                let held = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            for (path, len) in keep.iter().filter(|_| !rewound) {
+                let held = held_of(path);
                 if held < *len {
                     let name = path
                         .file_name()
@@ -457,12 +531,17 @@ impl Catch {
             let id: AgentId = agent_id
                 .parse()
                 .map_err(|_| anyhow::anyhow!("a catalog row names agent {agent_id}"))?;
-            tracing::error!("{id}: {}", b.said);
-            catch
+            // **A loss is said once**: a later start that finds it again
+            // adds no row, and raises and marks nothing.
+            let added = catch
                 .inner
                 .store
                 .keep_breaks(&feed_id, std::slice::from_ref(&b))
                 .await?;
+            if added == 0 {
+                continue;
+            }
+            tracing::error!("{id}: {}", b.said);
             catch.mark(&id, &b.said);
             catch.raise(
                 &id,
@@ -540,7 +619,16 @@ impl Catch {
         let feed = match row {
             None => None,
             Some(row) => {
-                let runs = self.inner.store.runs_of_feed(&row.feed_id).await?;
+                // A run past the feed's last line, left by a feed set back,
+                // is not yet caught.
+                let runs: Vec<RunRow> = self
+                    .inner
+                    .store
+                    .runs_of_feed(&row.feed_id)
+                    .await?
+                    .into_iter()
+                    .filter(|r| r.run_n <= row.last_n)
+                    .collect();
                 let open = runs
                     .iter()
                     .rev()
@@ -880,18 +968,7 @@ impl Catch {
                 sha256: None,
             });
         }
-        let body = value
-            .as_ref()
-            .and_then(|v| v.as_object())
-            .and_then(|o| o.keys().find(|k| *k != "n" && *k != "prev").cloned())
-            .unwrap_or_else(|| "unparsed".to_owned());
-        // **A body's name the catalog cannot hold** is kept as `unnamed`:
-        // the line is still written whole, and its own bytes keep the name.
-        let body = if body.is_empty() || body.len() > BODY_NAME {
-            "unnamed".to_owned()
-        } else {
-            body
-        };
+        let body = body_name(value.as_ref());
         let member = value.as_ref().and_then(|v| v.get(&body));
         let mut file = f.run.as_ref().map_or(File::Feed, |r| File::Run(r.run_n));
         match (body.as_str(), member) {
@@ -1080,6 +1157,11 @@ impl Catch {
             tracing::warn!("{id}: an idle naming line {next}, past the catalog's numbers, dropped");
             return Ok(Vec::new());
         }
+        // Lines are numbered from 1, so an `idle` naming 0 is a defect.
+        if next == 0 {
+            tracing::warn!("{id}: an idle naming line 0, a defect, dropped");
+            return Ok(Vec::new());
+        }
         let agent = self.loaded(id).await?;
         let mut out = Vec::new();
         let mut state = agent.state.lock().expect("state");
@@ -1256,6 +1338,70 @@ type Numbered = (u64, Vec<u8>);
 
 /// **The whole lines of `bytes`**, each ended by a newline, by their
 /// number; a part with no newline after it is left out.
+/// **A line's body, as the catalog names it**: its first member past `n`
+/// and `prev`, `unparsed` where it is not an object.
+fn body_name(value: Option<&serde_json::Value>) -> String {
+    let body = value
+        .and_then(|v| v.as_object())
+        .and_then(|o| o.keys().find(|k| *k != "n" && *k != "prev").cloned())
+        .unwrap_or_else(|| "unparsed".to_owned());
+    // **A body's name the catalog cannot hold** is kept as `unnamed`: the
+    // line is still written whole, and its own bytes keep the name.
+    if body.is_empty() || body.len() > BODY_NAME {
+        "unnamed".to_owned()
+    } else {
+        body
+    }
+}
+
+/// **A file's last whole line within its first `end` bytes**: its number,
+/// its bytes and the length that ends with it; none where those bytes hold
+/// no whole line. Read backwards from `end`, so what is held in memory is
+/// the last line, never the file. A last line that is not one of the
+/// feed's is an error: the file is not what the catch wrote.
+fn last_whole_line(path: &Path, end: u64) -> anyhow::Result<Option<(u64, Vec<u8>, u64)>> {
+    use std::io::{Read, Seek};
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let end = end.min(file.metadata()?.len());
+    const CHUNK: u64 = 64 * 1024;
+    // The bytes from `at` to `end`, read backwards until they hold the
+    // newline before the last line, or reach the start.
+    let mut tail: Vec<u8> = Vec::new();
+    let mut at = end;
+    loop {
+        let cut = tail.iter().rposition(|b| *b == b'\n');
+        let enough = cut.is_some_and(|c| tail[..c].contains(&b'\n'));
+        if enough || at == 0 {
+            let Some(cut) = cut else {
+                return Ok(None);
+            };
+            let start = tail[..cut]
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(0, |p| p + 1);
+            let line = tail[start..cut].to_vec();
+            let n = serde_json::from_slice::<serde_json::Value>(&line)
+                .ok()
+                .and_then(|v| v.get("n")?.as_u64())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("{} ends with a line that is not the feed's", path.display())
+                })?;
+            return Ok(Some((n, line, at + cut as u64 + 1)));
+        }
+        let from = at.saturating_sub(CHUNK);
+        let mut chunk = vec![0; (at - from) as usize];
+        file.seek(std::io::SeekFrom::Start(from))?;
+        file.read_exact(&mut chunk)?;
+        chunk.extend_from_slice(&tail);
+        tail = chunk;
+        at = from;
+    }
+}
+
 fn whole_lines(bytes: &[u8]) -> Vec<Numbered> {
     let Some(last) = bytes.iter().rposition(|b| *b == b'\n') else {
         return Vec::new();
@@ -1336,6 +1482,7 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
     let mut stopping = catch.inner.windows.stopping();
     let mut durable: HashMap<PathBuf, u64> = HashMap::new();
     let mut files: HashMap<PathBuf, tokio::fs::File> = HashMap::new();
+    let mut unsynced: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     loop {
         if *stopping.borrow() {
             return;
@@ -1376,7 +1523,16 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
             }
             continue;
         }
-        match write(&catch, &agent, &batch, &mut durable, &mut files).await {
+        match write(
+            &catch,
+            &agent,
+            &batch,
+            &mut durable,
+            &mut files,
+            &mut unsynced,
+        )
+        .await
+        {
             Ok(frames) => {
                 let failing = std::mem::take(&mut agent.state.lock().expect("state").failing);
                 if failing {
@@ -1421,6 +1577,7 @@ async fn write(
     batch: &[Item],
     durable: &mut HashMap<PathBuf, u64>,
     files: &mut HashMap<PathBuf, tokio::fs::File>,
+    unsynced: &mut std::collections::HashSet<PathBuf>,
 ) -> anyhow::Result<Vec<ToClient>> {
     let dir = &catch.inner.cfg.dir;
     if let [Item::Feed { feed_id, instance }] = batch {
@@ -1478,24 +1635,34 @@ async fn write(
                             if let Some(parent) = path.parent()
                                 && !tokio::fs::try_exists(parent).await?
                             {
-                                tokio::fs::create_dir_all(parent).await?;
                                 // **A new folder is synced into the store's**,
-                                // so a line acknowledged in it survives a crash.
-                                sync_folder(dir).await?;
+                                // so a line acknowledged in it survives a crash;
+                                // owed until a sync succeeds, since the next try
+                                // finds the folder made.
+                                unsynced.insert(dir.to_path_buf());
+                                tokio::fs::create_dir_all(parent).await?;
                             }
-                            let existed = tokio::fs::try_exists(&path).await?;
+                            if !tokio::fs::try_exists(&path).await?
+                                && let Some(parent) = path.parent()
+                            {
+                                unsynced.insert(parent.to_path_buf());
+                            }
                             let f = tokio::fs::OpenOptions::new()
                                 .create(true)
                                 .append(true)
                                 .open(&path)
                                 .await?;
-                            if !existed && let Some(parent) = path.parent() {
-                                sync_folder(parent).await?;
-                            }
                             if !durable.contains_key(&path) {
                                 durable.insert(path.clone(), f.metadata().await?.len());
                             }
                             files.insert(path.clone(), f);
+                        }
+                        // The folders owed a sync, the store's first.
+                        let mut owed: Vec<PathBuf> = unsynced.iter().cloned().collect();
+                        owed.sort_by_key(|p| p.components().count());
+                        for folder in owed {
+                            sync_folder(&folder).await?;
+                            unsynced.remove(&folder);
                         }
                         // **The file holds what was committed before it,
                         // and nothing more** (Spec 7.11): a cut back after a

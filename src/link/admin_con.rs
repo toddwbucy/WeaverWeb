@@ -3438,6 +3438,14 @@ async fn drain_feed(conn: &Connection, feed: &mut FeedDoor, bound: Duration) -> 
     // it. A read that is always ready never lets `timeout_at` see its
     // deadline, so each loop checks it itself.
     let until = tokio::time::Instant::now() + bound;
+    // **A `from` the server's word owes goes before the drain reads**
+    // (Spec 7.11): an `idle` read before it is sent would be relayed though
+    // the service wrote it before reading the `from`, and the server would
+    // let a skip stand on it. Sent, its mark holds every such `idle` back.
+    if feed.settle_due() {
+        let frames = feed.settle().await;
+        send_frames(conn, frames).await?;
+    }
     // The feed's read is cancel-safe, so a read that would wait drops
     // nothing.
     while feed.is_open()

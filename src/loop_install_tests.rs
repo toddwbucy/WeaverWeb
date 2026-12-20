@@ -581,3 +581,52 @@ async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
     assert!(page.contains("not read: admin refused the read"), "{page}");
     assert!(!page.contains("no loop is laid"), "{page}");
 }
+
+/// **The grant of `install-loop` is judged before the saved version**
+/// (Spec 7.4; #489): an observer, whose roles on the agent do not carry the
+/// line, posting a version never saved and one saved is refused 403 with
+/// one refusal record each, the answer saying the grant's lack and nothing
+/// of the version; nothing is asked.
+///
+/// Perturbation (measured 2026-12-20): judge the grant on `show`, a line
+/// the observer holds, and the version never saved is answered 404.
+#[tokio::test]
+async fn the_grant_of_install_loop_is_judged_before_the_version() {
+    let Some(mut o) = operated_saying(&LOOP_CEILING, &["loop"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    saved(&s, &o.bea, &karl, 0, "loop = 1\n").await;
+    let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
+    let granted = host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let refusals = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit WHERE target_id = $1 AND action = 'loop install' \
+             AND refusal = 'the roles held on the agent do not carry the verb'",
+        )
+        .bind(&o.karl)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+    };
+    for version in [s.mint_key("lp").await.unwrap(), head_id(&o).await] {
+        let before = refusals().await;
+        let (status, _, said) = send_as(
+            &o.rig.app,
+            "POST",
+            &format!("/agents/{}/loop/install", o.karl),
+            Some(format!("loop={version}")),
+            &cay_session,
+        )
+        .await;
+        assert_eq!(
+            (status, said.as_str()),
+            (StatusCode::FORBIDDEN, INSTALL_NOT_GRANTED),
+            "{version}"
+        );
+        assert_eq!(refusals().await, before + 1, "{version}");
+    }
+    nothing_asked(&mut o.admin_con).await;
+}

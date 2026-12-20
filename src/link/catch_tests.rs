@@ -1,0 +1,1341 @@
+//! **The catch** (Spec 7.11): the listener's half against a fake admin-con
+//! stating `feed`, the catch over a trace store in a temporary directory.
+//! No test reaches a service or an agent.
+
+use super::catch::{Catch, Config, ZEROS};
+use super::frames::{FromClient, Plane, ToClient, capability};
+use super::tests::{Fake, Lab, Registered, SOON};
+use crate::link::admin_service::sha256_hex;
+use crate::store::catch::{BreakRow, FeedRow, join_said};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const I01: &str = "d07e4e5821f06451";
+const I02: &str = "5a17c0de0ddba11e";
+const I03: &str = "c0ffee00c0ffee00";
+const I04: &str = "0123456789abcdef";
+
+const RUN: &str =
+    r#""run":{"started":"2026-12-20T00:00:00Z","on_full":"mark_gap","buffer":33554432}"#;
+const HOLD_RUN: &str =
+    r#""run":{"started":"2026-12-20T00:01:00Z","on_full":"hold","buffer":33554432}"#;
+const END: &str = r#""end":{"reason":"closed"}"#;
+
+fn feed(instance: &str) -> String {
+    format!(r#""feed":{{"agent":"karl","instance":"{instance}"}}"#)
+}
+
+fn event(seq: u64) -> String {
+    format!(r#""event":{{"kind":"note","run":"r1","sequence":{seq},"wall_ms":1}}"#)
+}
+
+fn line(n: u64, prev: &str, body: &str) -> Vec<u8> {
+    format!("{{\"n\":{n},\"prev\":\"{prev}\",{body}}}").into_bytes()
+}
+
+/// A chain of lines numbered from `from`, the first after `prev`.
+fn chain(from: u64, prev: &str, bodies: &[String]) -> Vec<Vec<u8>> {
+    let mut prev = prev.to_owned();
+    let mut out = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        let bytes = line(from + i as u64, &prev, body);
+        prev = sha256_hex(&bytes);
+        out.push(bytes);
+    }
+    out
+}
+
+fn with_newlines(lines: &[Vec<u8>]) -> Vec<u8> {
+    lines
+        .iter()
+        .flat_map(|l| l.iter().copied().chain([b'\n']))
+        .collect()
+}
+
+struct Rig {
+    lab: Lab,
+    karl: Registered,
+    fake: Fake,
+    dir: tempfile::TempDir,
+}
+
+fn hello(agent: &str) -> FromClient {
+    FromClient::Hello {
+        agent: agent.into(),
+        plane: Plane::Admin,
+        tail: None,
+        ceiling: Some(Vec::new()),
+        door: Some(false),
+        no_transfer: None,
+        capabilities: Some(vec![capability::FEED.into()]),
+    }
+}
+
+/// A feed connection: hello, its answer, and the feed's next line.
+async fn feed_connection(lab: &Lab, karl: &Registered) -> (Fake, ToClient) {
+    let mut fake = lab.connect(&karl.admin).await;
+    fake.send(hello(&karl.name)).await;
+    assert!(matches!(
+        fake.recv().await,
+        Some(ToClient::HelloAnswer { .. })
+    ));
+    let next = fake.recv().await.expect("the feed's next line");
+    (fake, next)
+}
+
+async fn rig_with(agent_bytes: u64) -> Option<Rig> {
+    rig_bounded(agent_bytes, 1 << 30).await
+}
+
+async fn rig_bounded(agent_bytes: u64, total_bytes: u64) -> Option<Rig> {
+    let lab = Lab::open().await?;
+    let dir = crate::test_dir::tempdir().unwrap();
+    lab.listener
+        .catch_into_with(
+            Config {
+                dir: dir.path().to_owned(),
+                agent_bytes,
+                total_bytes,
+            },
+            Duration::from_millis(200),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap();
+    let karl = lab.register("karl").await;
+    let (fake, next) = feed_connection(&lab, &karl).await;
+    match next {
+        ToClient::FeedNext { instance, next } => assert_eq!((instance, next), (None, 1)),
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
+    Some(Rig {
+        lab,
+        karl,
+        fake,
+        dir,
+    })
+}
+
+async fn rig() -> Option<Rig> {
+    rig_with(super::catch::AGENT_BYTES).await
+}
+
+impl Rig {
+    async fn instance(&mut self, instance: &str) {
+        self.fake
+            .send(FromClient::FeedInstance {
+                instance: instance.into(),
+            })
+            .await;
+    }
+
+    async fn send(&mut self, instance: &str, n: u64, bytes: &[u8]) {
+        for frame in super::feed_door::parts(instance, n, 1, bytes) {
+            self.fake.send(frame).await;
+        }
+    }
+
+    /// Frames until one says line `n` of `instance` is stored, every other
+    /// frame answered.
+    async fn stored(&mut self, instance: &str, n: u64) -> Vec<ToClient> {
+        let mut seen = Vec::new();
+        loop {
+            match self.fake.recv().await {
+                Some(ToClient::FeedStored { instance: i, n: m }) if i == instance && m >= n => {
+                    return seen;
+                }
+                Some(other) => seen.push(other),
+                None => panic!("line {n} of {instance} was never stored; saw {seen:?}"),
+            }
+        }
+    }
+
+    async fn feed(&self) -> FeedRow {
+        self.lab
+            .store
+            .latest_feed(&self.karl.id)
+            .await
+            .unwrap()
+            .expect("a feed row")
+    }
+
+    fn file(&self, feed_id: &str, name: &str) -> PathBuf {
+        self.dir.path().join(feed_id).join(name)
+    }
+
+    async fn breaks(&self, feed_id: &str) -> Vec<BreakRow> {
+        self.lab.store.breaks_of_feed(feed_id).await.unwrap()
+    }
+
+    fn marks(&self) -> Vec<String> {
+        self.lab
+            .listener
+            .windows()
+            .snapshot(self.karl.id.as_str())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| e.mark)
+            .collect()
+    }
+
+    /// Poll until the feed's row holds.
+    async fn wait_feed(&self, what: &str, cond: impl Fn(&FeedRow) -> bool) -> FeedRow {
+        let until = tokio::time::Instant::now() + SOON;
+        loop {
+            if let Some(row) = self.lab.store.latest_feed(&self.karl.id).await.unwrap()
+                && cond(&row)
+            {
+                return row;
+            }
+            assert!(
+                tokio::time::Instant::now() < until,
+                "the feed never read {what}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+async fn alert(lab: &Lab, agent: &crate::store::AgentId, subject: &str) -> Option<String> {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let summary: Option<String> = sqlx::query_scalar(
+            "SELECT summary FROM alert WHERE agent_id = $1 AND subject = $2 AND kind = 'data_at_risk'",
+        )
+        .bind(agent.as_str())
+        .bind(subject)
+        .fetch_optional(&lab.store.pool)
+        .await
+        .unwrap();
+        if summary.is_some() || tokio::time::Instant::now() >= until {
+            return summary;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// **A line is acknowledged only once it is written, synced and named by
+/// the catalog** (Spec 7.11): each `feed_stored` comes once the feed's row
+/// names its line and the files hold it, as received with a newline, one
+/// file per run and one for the feed's own lines; the run's row keeps its
+/// `run` line's buffer and setting, its first `prev`, and its `end`'s reason
+/// and hash; an event enters the window live; and a new connection is told
+/// the instance last caught and the highest line stored.
+///
+/// Perturbation: in `link::catch::write`, skip the catalog's commit
+/// (`commit_catch`). The `feed_stored` then comes with the row naming no
+/// line, and the first assertion on the row fails.
+///
+/// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
+#[tokio::test]
+async fn a_line_is_acknowledged_only_once_written_synced_and_named() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(7), END.into()]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        let n = i as u64 + 1;
+        rig.send(I01, n, bytes).await;
+        rig.stored(I01, n).await;
+        let row = rig.feed().await;
+        assert!(
+            row.last_n >= n,
+            "stored before the catalog named line {n}: {row:?}"
+        );
+    }
+    let row = rig.feed().await;
+    assert_eq!(
+        (
+            row.instance.as_str(),
+            row.place,
+            row.last_n,
+            row.last_hash.as_deref(),
+            row.last_body.as_deref(),
+            row.feed_bytes,
+            row.joined.as_deref(),
+        ),
+        (
+            I01,
+            1,
+            4,
+            Some(sha256_hex(&lines[3]).as_str()),
+            Some("end"),
+            lines[0].len() as u64 + 1,
+            None,
+        )
+    );
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "feed.ndjson")).unwrap(),
+        with_newlines(&lines[..1])
+    );
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "run-2.ndjson")).unwrap(),
+        with_newlines(&lines[1..])
+    );
+    let runs = rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap();
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert_eq!(
+        (
+            run.run_n,
+            run.buffer,
+            run.on_full.as_deref(),
+            run.first_prev.as_str(),
+            run.last_n,
+            run.end_reason.as_deref(),
+            run.end_hash.as_deref(),
+            run.closed,
+            run.file_bytes,
+        ),
+        (
+            2,
+            Some(33554432),
+            Some("mark_gap"),
+            sha256_hex(&lines[0]).as_str(),
+            4,
+            Some("closed"),
+            Some(sha256_hex(&lines[3]).as_str()),
+            false,
+            with_newlines(&lines[1..]).len() as u64,
+        )
+    );
+    let window = rig
+        .lab
+        .listener
+        .windows()
+        .snapshot(rig.karl.id.as_str())
+        .unwrap();
+    let ev = window
+        .iter()
+        .find(|e| e.kind.as_deref() == Some("note"))
+        .expect("the event in the window");
+    assert_eq!(
+        (ev.seq, ev.replayed, ev.run.as_deref()),
+        (7, false, Some("r1"))
+    );
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    drop(rig.fake);
+    rig.lab
+        .wait_for(&rig.karl.id, "gone", |a| !a.admin.connected)
+        .await;
+    // The highest line stored, carried again so its `taken` can go.
+    let (_again, next) = feed_connection(&rig.lab, &rig.karl).await;
+    match next {
+        ToClient::FeedNext { instance, next } => {
+            assert_eq!((instance.as_deref(), next), (Some(I01), 4))
+        }
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
+}
+
+/// **Every break is kept and said** (Spec 7.11): a `prev` that is not the
+/// last line's hash, a `gap` under each setting, a `malformed`, the same
+/// number with different bytes (its length and sha256 kept, the first held
+/// standing), the same bytes again (no break), and a `gone` past the
+/// lines held, each a catalog row and a mark in the window with its
+/// sentence; a line past a `gone` has no `prev` to check.
+///
+/// Perturbation: in `Catch::line`, skip the chain's check (`&& false` on
+/// `prev != last`). The chain's break is then missing, and the breaks'
+/// comparison fails.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn every_break_is_kept_and_said() {
+    let Some(mut rig) = rig().await else { return };
+    let digest = "ab".repeat(32);
+    let mut lines = chain(1, ZEROS, &[feed(I01), RUN.into()]);
+    // Line 3 does not follow line 2.
+    lines.push(line(3, ZEROS, &event(1)));
+    let more = chain(
+        4,
+        &sha256_hex(&lines[2]),
+        &[
+            r#""gap":{"lines":5,"bytes":500}"#.into(),
+            format!(r#""malformed":{{"bytes":70000,"sha256":"{digest}"}}"#),
+            END.into(),
+            HOLD_RUN.into(),
+            r#""gap":{"lines":2,"bytes":20}"#.into(),
+        ],
+    );
+    lines.extend(more);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 8).await;
+    // Line 3 again with other bytes, line 4 again with its own.
+    let other = line(3, ZEROS, &event(2));
+    rig.send(I01, 3, &other).await;
+    rig.send(I01, 4, &lines[3]).await;
+    rig.fake
+        .send(FromClient::FeedGone {
+            instance: I01.into(),
+            conn: 1,
+            oldest: 12,
+        })
+        .await;
+    let past = line(12, ZEROS, &event(3));
+    rig.send(I01, 12, &past).await;
+    rig.stored(I01, 12).await;
+    let row = rig.feed().await;
+    let breaks = rig.breaks(&row.feed_id).await;
+    let said =
+        |kind: &'static str, n: u64, said: &str, bytes: Option<u64>, sha: Option<&str>| BreakRow {
+            n,
+            kind,
+            said: said.to_owned(),
+            bytes,
+            sha256: sha.map(str::to_owned),
+        };
+    let want = vec![
+        said(
+            "chain",
+            3,
+            "line 3 does not follow line 2: the chain breaks here",
+            None,
+            None,
+        ),
+        said(
+            "gap",
+            4,
+            "the agent dropped 5 lines (500 bytes) while its buffer was full",
+            Some(500),
+            None,
+        ),
+        said(
+            "malformed",
+            5,
+            &format!(
+                "line 5 was not carried: the agent's line was 70000 bytes and not one JSON object, or past the bound; its digest is {digest}"
+            ),
+            Some(70000),
+            Some(&digest),
+        ),
+        said(
+            "gap",
+            8,
+            "the agent's service closed the run's intake, a flow line not taken within 10 seconds: 2 lines (20 bytes) read and not kept, and what the worker wrote after is lost",
+            Some(20),
+            None,
+        ),
+        said(
+            "twice",
+            3,
+            "line 3 came twice with different bytes",
+            Some(other.len() as u64),
+            Some(&sha256_hex(&other)),
+        ),
+        said(
+            "gone",
+            9,
+            "lines 9 to 11 were reported taken and are not held",
+            None,
+            None,
+        ),
+    ];
+    assert_eq!(breaks, want);
+    let marks = rig.marks();
+    for b in &want {
+        assert!(marks.contains(&b.said), "no mark {:?} in {marks:?}", b.said);
+    }
+    // The line held first stands.
+    let run2 = std::fs::read(rig.file(&row.feed_id, "run-2.ndjson")).unwrap();
+    assert_eq!(run2, with_newlines(&lines[1..6]));
+    assert_eq!(row.last_n, 12);
+}
+
+/// **A number skipped is asked again once, at the first number missing,
+/// and the lines past it are not kept until it comes** (Spec 7.11): where
+/// the service sends it, the lines arrive in order and no break stands.
+///
+/// Perturbation: in `Catch::line`, leave the skip's `feed_from` unsent.
+/// No ask comes, and the wait for it fails.
+///
+/// conforms: web-the-catch-is-bounded-and-asks-again-alone
+#[tokio::test]
+async fn a_number_skipped_is_asked_again_once_at_the_first_missing() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[feed(I01), RUN.into(), event(1), event(2), event(3)],
+    );
+    rig.instance(I01).await;
+    rig.send(I01, 1, &lines[0]).await;
+    rig.send(I01, 2, &lines[1]).await;
+    rig.stored(I01, 2).await;
+    rig.send(I01, 4, &lines[3]).await;
+    match rig.fake.recv().await {
+        Some(ToClient::FeedFrom { instance, n }) => assert_eq!((instance.as_str(), n), (I01, 3)),
+        other => panic!("expected the ask again from line 3, got {other:?}"),
+    }
+    // Line 5 past the hole: dropped unread, never asked again.
+    rig.send(I01, 5, &lines[4]).await;
+    for (i, bytes) in lines.iter().enumerate().skip(2) {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    let seen = rig.stored(I01, 5).await;
+    assert!(
+        !seen.iter().any(|f| matches!(f, ToClient::FeedFrom { .. })),
+        "asked again more than once: {seen:?}"
+    );
+    let row = rig.feed().await;
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "run-2.ndjson")).unwrap(),
+        with_newlines(&lines[1..])
+    );
+}
+
+/// **A skip that stands is said, and the catch goes on** (Spec 7.11):
+/// where the line asked again does not come and an `idle` read past the
+/// ask's settling names a number past it, the line is a break, "line 3 was
+/// skipped", and the server asks again from the first line it saw past
+/// it, which is then kept with no `prev` to check.
+///
+/// Perturbation: in `Catch::idle`, never let a skip stand (`&& false` on
+/// `next > h.at`). No ask from line 4 comes, and its wait fails.
+///
+/// conforms: web-the-catch-is-bounded-and-asks-again-alone
+#[tokio::test]
+async fn a_skip_that_stands_is_said_and_the_catch_goes_on() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), event(2)]);
+    rig.instance(I01).await;
+    rig.send(I01, 1, &lines[0]).await;
+    rig.send(I01, 2, &lines[1]).await;
+    rig.stored(I01, 2).await;
+    rig.send(I01, 4, &lines[3]).await;
+    assert!(matches!(
+        rig.fake.recv().await,
+        Some(ToClient::FeedFrom { n: 3, .. })
+    ));
+    // The rig's ask settles in 300 ms.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    rig.fake
+        .send(FromClient::FeedIdle {
+            instance: I01.into(),
+            conn: 1,
+            next: 5,
+        })
+        .await;
+    match rig.fake.recv().await {
+        Some(ToClient::FeedFrom { instance, n }) => assert_eq!((instance.as_str(), n), (I01, 4)),
+        other => panic!("expected the ask again from line 4, got {other:?}"),
+    }
+    rig.send(I01, 4, &lines[3]).await;
+    rig.stored(I01, 4).await;
+    let row = rig.feed().await;
+    let breaks = rig.breaks(&row.feed_id).await;
+    let said = "line 3 was skipped: the agent's service did not send it when asked again";
+    assert_eq!(
+        breaks
+            .iter()
+            .map(|b| (b.n, b.kind, b.said.as_str()))
+            .collect::<Vec<_>>(),
+        [(3, "skipped", said)]
+    );
+    assert!(rig.marks().contains(&said.to_owned()));
+}
+
+/// **A failing trace store acknowledges nothing and is tried again; a full
+/// catch drops a line unread and asks again from it when room returns**
+/// (Spec 7.11): while the store refuses, no line is stored, the alert says
+/// the store refuses writes, the lines past the agent's bound are dropped
+/// with no break and the alert says the catch is full; once the store takes
+/// writes the lines held are stored and acknowledged, the server sends
+/// `feed_from` at the first line it dropped, and every line is kept once.
+///
+/// Perturbation: in `Catch::line`, drop the bound (`&& false` on the
+/// bound's test). No line is dropped, the full catch's alert is never
+/// raised, and its wait fails.
+///
+/// conforms: web-the-catch-is-bounded-and-asks-again-alone
+#[tokio::test]
+async fn a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns() {
+    let Some(mut rig) = rig_with(600).await else {
+        return;
+    };
+    let mut bodies = vec![feed(I01), RUN.into()];
+    bodies.extend((1..=6).map(event));
+    let lines = chain(1, ZEROS, &bodies);
+    // The first line the bound refuses: an empty catch admits one.
+    let mut held = 0;
+    let mut first_dropped = None;
+    for (i, l) in lines.iter().enumerate() {
+        if held > 0 && held + l.len() > 600 {
+            first_dropped = Some(i as u64 + 1);
+            break;
+        }
+        held += l.len();
+    }
+    let first_dropped = first_dropped.expect("the lines pass the bound");
+    std::fs::set_permissions(rig.dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    let refuses = alert(&rig.lab, &rig.karl.id, "trace store refuses writes").await;
+    let full = alert(&rig.lab, &rig.karl.id, "trace catch full").await;
+    std::fs::set_permissions(rig.dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        refuses.is_some_and(|s| s.contains("the trace store refuses writes")),
+        "no alert of the store"
+    );
+    assert!(
+        full.is_some_and(|s| s.contains("the trace's catch for this agent is full")),
+        "no alert of the full catch"
+    );
+    assert_eq!(
+        rig.feed().await.last_n,
+        0,
+        "nothing stored while the store refused"
+    );
+    let seen = rig.stored(I01, first_dropped - 1).await;
+    let ask = match seen
+        .into_iter()
+        .find(|f| matches!(f, ToClient::FeedFrom { .. }))
+    {
+        Some(ask) => ask,
+        None => rig.fake.recv().await.expect("the ask again"),
+    };
+    match ask {
+        ToClient::FeedFrom { instance, n } => {
+            assert_eq!((instance.as_str(), n), (I01, first_dropped))
+        }
+        other => panic!("expected the ask again, got {other:?}"),
+    }
+    for (i, bytes) in lines.iter().enumerate().skip(first_dropped as usize - 1) {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, lines.len() as u64).await;
+    let row = rig.feed().await;
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "run-2.ndjson")).unwrap(),
+        with_newlines(&lines[1..])
+    );
+    assert_eq!(rig.lab.listener.catch().unwrap().total_held(), 0);
+}
+
+/// The feed's own folder under the store, made before any line is
+/// written, shut so its writes fail until it is opened.
+async fn shut_feed(
+    lab: &Lab,
+    dir: &Path,
+    agent: &crate::store::AgentId,
+    instance: &str,
+) -> PathBuf {
+    let until = tokio::time::Instant::now() + SOON;
+    let row = loop {
+        if let Some(row) = lab.store.latest_feed(agent).await.unwrap()
+            && row.instance == instance
+        {
+            break row;
+        }
+        assert!(tokio::time::Instant::now() < until, "no feed row");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let folder = dir.join(&row.feed_id);
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    folder
+}
+
+/// **A catch full by the total asks again once its agent holds nothing**,
+/// whatever another agent still holds (Spec 7.11): another agent's one
+/// line holds past the whole total, since an empty catch admits one line;
+/// this agent's second line is dropped unread while its first waits, the
+/// alert says the catch is full across agents, and once its first is
+/// stored the server asks again from the line it dropped, so every line is
+/// stored though the total stays past its bound.
+///
+/// Perturbation: in `Catch::stored`, ask again only where both bounds have
+/// room (drop `state.held.is_empty() ||`). No ask comes while the other
+/// agent holds the total, and the wait for line 3 fails.
+///
+/// conforms: web-the-catch-is-bounded-and-asks-again-alone
+#[tokio::test]
+async fn a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing() {
+    let Some(mut rig) = rig_bounded(1 << 20, 700).await else {
+        return;
+    };
+    // Lena's one line, past the total, held while her store refuses.
+    let lena = rig.lab.register("lena").await;
+    let (mut other, _) = feed_connection(&rig.lab, &lena).await;
+    other
+        .send(FromClient::FeedInstance {
+            instance: I02.into(),
+        })
+        .await;
+    let lenas = shut_feed(&rig.lab, rig.dir.path(), &lena.id, I02).await;
+    let pad = "x".repeat(800);
+    let big = line(
+        1,
+        ZEROS,
+        &format!(r#""feed":{{"agent":"lena","instance":"{I02}","pad":"{pad}"}}"#),
+    );
+    for frame in super::feed_door::parts(I02, 1, 1, &big) {
+        other.send(frame).await;
+    }
+    let catch = rig.lab.listener.catch().unwrap();
+    let until = tokio::time::Instant::now() + SOON;
+    while catch.total_held() < big.len() as u64 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "lena's line never held"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Karl's lines: his first held while his own folder is shut, his second
+    // dropped.
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1)]);
+    rig.instance(I01).await;
+    let karls = shut_feed(&rig.lab, rig.dir.path(), &rig.karl.id, I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    let full = alert(&rig.lab, &rig.karl.id, "trace catch full").await;
+    assert!(
+        full.is_some_and(|s| s.contains("full across agents")),
+        "no alert of the total"
+    );
+    std::fs::set_permissions(&karls, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        match rig.fake.recv().await {
+            Some(ToClient::FeedFrom { instance, n }) => {
+                assert_eq!(instance, I01);
+                for (i, bytes) in lines.iter().enumerate().skip(n as usize - 1) {
+                    rig.send(I01, i as u64 + 1, bytes).await;
+                }
+            }
+            Some(ToClient::FeedStored { n: 3, .. }) => break,
+            Some(_) => {}
+            None => panic!("line 3 was never stored"),
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "line 3 was never stored"
+        );
+    }
+    assert!(
+        catch.total_held() >= 700,
+        "lena's line still holds the total"
+    );
+    let row = rig.feed().await;
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "run-2.ndjson")).unwrap(),
+        with_newlines(&lines[1..])
+    );
+    std::fs::set_permissions(&lenas, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// **A new instance closes the feed before it and is joined to it in the
+/// next place** (Spec 7.11): its open run closed, the `end` not caught
+/// said; the join says what Weaver Web saw, "an unknown number of lines"
+/// where nothing names them, "No loss seen" after an `end` and an `idle`
+/// naming the line after it, and the lines an `idle` named past the last
+/// caught; an instance with no line caught stands as a feed row.
+///
+/// Perturbation: in `Store::open_feed`, leave the earlier feed's runs open
+/// (skip the `UPDATE trace_run`). The run then reads not closed, and its
+/// assertion fails.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn a_new_instance_closes_the_feed_and_is_joined_to_it() {
+    let Some(mut rig) = rig().await else { return };
+    let first = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1)]);
+    rig.instance(I01).await;
+    for (i, bytes) in first.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    let one = rig.feed().await;
+    rig.instance(I02).await;
+    let two = rig
+        .wait_feed("the second instance", |r| r.instance == I02)
+        .await;
+    assert_eq!(
+        (two.place, two.joined.as_deref(), two.last_n),
+        (2, Some("an unknown number of lines"), 0)
+    );
+    let before: (Option<String>, Option<i64>, Option<String>) = sqlx::query_as(
+        "SELECT before_feed, before_last_n, before_last_hash FROM trace_feed WHERE feed_id = $1",
+    )
+    .bind(&two.feed_id)
+    .fetch_one(&rig.lab.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        before,
+        (
+            Some(one.feed_id.clone()),
+            Some(3),
+            Some(sha256_hex(&first[2]))
+        )
+    );
+    let closed = rig
+        .lab
+        .store
+        .every_feed()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|f| f.feed_id == one.feed_id)
+        .unwrap();
+    assert!(closed.closed);
+    let runs = rig.lab.store.runs_of_feed(&one.feed_id).await.unwrap();
+    assert!(runs[0].closed && runs[0].end_reason.is_none(), "{runs:?}");
+    let marks = rig.marks();
+    assert!(
+        marks.iter().any(|m| m.contains(I02)
+            && m.contains("an unknown number of lines")
+            && m.contains("the run's `end` was not caught")
+            && m.contains("not the agent's")),
+        "{marks:?}"
+    );
+    // The second instance ends its run and idles on the line after.
+    let second = chain(1, ZEROS, &[feed(I02), RUN.into(), END.into()]);
+    for (i, bytes) in second.iter().enumerate() {
+        rig.send(I02, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I02, 3).await;
+    rig.fake
+        .send(FromClient::FeedIdle {
+            instance: I02.into(),
+            conn: 1,
+            next: 4,
+        })
+        .await;
+    rig.wait_feed("the idle", |r| r.last_idle_next == Some(4))
+        .await;
+    rig.instance(I03).await;
+    let three = rig
+        .wait_feed("the third instance", |r| r.instance == I03)
+        .await;
+    assert_eq!(
+        (three.place, three.joined.as_deref()),
+        (3, Some("No loss seen"))
+    );
+    // The third idles past the last line caught.
+    rig.send(I03, 1, &chain(1, ZEROS, &[feed(I03)])[0]).await;
+    rig.stored(I03, 1).await;
+    rig.fake
+        .send(FromClient::FeedIdle {
+            instance: I03.into(),
+            conn: 1,
+            next: 5,
+        })
+        .await;
+    rig.wait_feed("the idle", |r| r.last_idle_next == Some(5))
+        .await;
+    rig.instance(I04).await;
+    let four = rig
+        .wait_feed("the fourth instance", |r| r.instance == I04)
+        .await;
+    assert_eq!(
+        (four.place, four.joined.as_deref()),
+        (
+            4,
+            Some(format!("lines 2 to 4 of instance {I03} were not caught").as_str())
+        )
+    );
+}
+
+/// **A join reads the `load` verbs answered** (Spec 7.11): one answered
+/// after the last `idle` takes "No loss seen" away, and one after the last
+/// line caught is named with its time.
+#[test]
+fn a_join_names_the_load_answered_after_the_last_line() {
+    let at = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    let before = FeedRow {
+        feed_id: "tf-0000000000000001".into(),
+        agent_id: "ag-0000000000000001".into(),
+        instance: I01.into(),
+        place: 1,
+        began_at: at("2026-12-20T00:00:00Z"),
+        last_n: 9,
+        last_hash: Some("00".repeat(32)),
+        last_body: Some("end".into()),
+        last_at: Some(at("2026-12-20T00:01:00Z")),
+        feed_bytes: 0,
+        last_idle_next: Some(10),
+        last_idle_at: Some(at("2026-12-20T00:02:00Z")),
+        joined: None,
+        closed: false,
+    };
+    assert_eq!(join_said(&before, None, None), "No loss seen");
+    let load = at("2026-12-20T00:03:00Z");
+    assert_eq!(
+        join_said(&before, Some(load), Some(load)),
+        "at least the run a load answered at 2026-12-20 00:03:00 UTC opened"
+    );
+    let past = FeedRow {
+        last_idle_next: Some(12),
+        ..before.clone()
+    };
+    assert_eq!(
+        join_said(&past, None, Some(load)),
+        format!(
+            "lines 10 to 11 of instance {I01} were not caught; at least the run a load answered at 2026-12-20 00:03:00 UTC opened"
+        )
+    );
+    let open = FeedRow {
+        last_body: Some("event".into()),
+        ..before
+    };
+    assert_eq!(join_said(&open, None, None), "an unknown number of lines");
+}
+
+/// Append `bytes` to the file at `path`.
+fn append(path: &Path, bytes: &[u8]) {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
+}
+
+/// **At the server's start, the lines synced past the catalog are kept
+/// where they continue it, and the rest cut** (Spec 7.11): an `end` past
+/// the run's row, a `run` and an event in a run's file no row names, are
+/// named; a line past a skip and a partial last line are cut off; the next
+/// line asked is the one after the highest named.
+///
+/// Perturbation: in `Catch::open_inner`, skip taking the lines read again
+/// (the `catch.line` call). The feed's row then stays at line 3, and the
+/// wait for line 6 fails.
+///
+/// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
+#[tokio::test]
+async fn at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            END.into(),
+            RUN.into(),
+            event(2),
+            event(3),
+            event(4),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().take(3).enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    let row = rig.feed().await;
+    // A crash after the sync and before the catalog: line 4 in the run's
+    // file, lines 5 and 6 in a run's file no row names, then line 8 past a
+    // skip, and line 7 as a partial last line.
+    append(
+        &rig.file(&row.feed_id, "run-2.ndjson"),
+        &with_newlines(&lines[3..4]),
+    );
+    let five = rig.file(&row.feed_id, "run-5.ndjson");
+    append(&five, &with_newlines(&lines[4..6]));
+    append(&five, &with_newlines(&lines[7..8]));
+    // Line 7 whole and continuing the chain, with no newline after it.
+    append(&five, &lines[6]);
+    let (alerts, _tasks) = crate::alerting::Alerts::start(rig.lab.store.clone(), None);
+    let windows = crate::traceview::TraceViews::new();
+    let catch = Catch::open_with(
+        rig.lab.store.clone(),
+        Config {
+            dir: rig.dir.path().to_owned(),
+            agent_bytes: super::catch::AGENT_BYTES,
+            total_bytes: 1 << 30,
+        },
+        alerts,
+        windows.clone(),
+        Duration::from_millis(200),
+        Duration::from_millis(300),
+    )
+    .await
+    .unwrap();
+    rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "run-2.ndjson")).unwrap(),
+        with_newlines(&lines[1..4])
+    );
+    assert_eq!(std::fs::read(&five).unwrap(), with_newlines(&lines[4..6]));
+    let runs = rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap();
+    assert_eq!(
+        runs.iter()
+            .map(|r| (r.run_n, r.last_n, r.end_reason.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![(2, 4, Some("closed")), (5, 6, None)]
+    );
+    match catch.next(&rig.karl.id).await.unwrap() {
+        ToClient::FeedNext { instance, next } => {
+            assert_eq!((instance.as_deref(), next), (Some(I01), 6))
+        }
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
+    let window = windows.snapshot(rig.karl.id.as_str()).unwrap();
+    assert!(
+        window.iter().any(|e| e.replayed && e.seq == 2),
+        "{window:?}"
+    );
+}
+
+/// **A server keeping no trace store sends no `feed_next`, and says the
+/// trace is not caught** (Spec 7.11): the log and the agent's alerts.
+#[tokio::test]
+async fn a_server_with_no_trace_store_sends_no_next_line_and_says_so() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let mut fake = lab.connect(&karl.admin).await;
+    fake.send(hello("karl")).await;
+    assert!(matches!(
+        fake.recv().await,
+        Some(ToClient::HelloAnswer { .. })
+    ));
+    fake.send(FromClient::FeedAsk).await;
+    assert!(fake.recv().await.is_none(), "no next line");
+    let said = alert(&lab, &karl.id, "no trace store").await;
+    assert!(
+        said.is_some_and(|s| s.contains("the agent's trace is not caught")),
+        "no alert"
+    );
+}
+
+/// **Catalog rows and break rows are never removed** (Spec 7.11, migration
+/// `0080`): a delete or a truncate of any is refused, and a break is never
+/// changed.
+#[tokio::test]
+async fn the_catalog_keeps_its_rows() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into()]);
+    rig.instance(I01).await;
+    rig.send(I01, 1, &lines[0]).await;
+    rig.send(I01, 2, &line(2, ZEROS, RUN)).await;
+    rig.stored(I01, 2).await;
+    for statement in [
+        "DELETE FROM trace_break",
+        "UPDATE trace_break SET said = 'x'",
+        "TRUNCATE trace_break",
+        "DELETE FROM trace_run",
+        "TRUNCATE trace_run CASCADE",
+        "DELETE FROM trace_feed",
+        "TRUNCATE trace_feed CASCADE",
+    ] {
+        let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&rig.lab.store.pool)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("the trace catalog keeps its rows"),
+            "{statement}: {refused}"
+        );
+    }
+}
+
+/// **A commit written again keeps its breaks once** (Spec 7.11): a
+/// commit whose answer was lost after the database committed it is cut
+/// back and written again, and its rows are the same rows, not twice.
+///
+/// Perturbation: in migration `0080`, drop the unique key on a break. The
+/// second commit then adds its break again, and the breaks are two.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn a_commit_written_again_keeps_its_breaks_once() {
+    let Some(rig) = rig().await else { return };
+    let store = &rig.lab.store;
+    let (row, _) = store
+        .open_feed("tf-00000000000000a1", &rig.karl.id, I01)
+        .await
+        .unwrap();
+    let commit = crate::store::catch::Commit {
+        last: Some((1, "a".repeat(64), "feed".to_owned(), chrono::Utc::now())),
+        feed_bytes: Some(10),
+        runs: Vec::new(),
+        breaks: vec![
+            BreakRow {
+                n: 1,
+                kind: "chain",
+                said: "line 1 does not follow line 0".to_owned(),
+                bytes: None,
+                sha256: None,
+            },
+            BreakRow {
+                n: 1,
+                kind: "twice",
+                said: "line 1 came twice with different bytes".to_owned(),
+                bytes: Some(3),
+                sha256: Some("b".repeat(64)),
+            },
+        ],
+        idle: None,
+    };
+    store.commit_catch(&row.feed_id, &commit).await.unwrap();
+    store.commit_catch(&row.feed_id, &commit).await.unwrap();
+    let breaks = store.breaks_of_feed(&row.feed_id).await.unwrap();
+    assert_eq!(
+        breaks.iter().map(|b| (b.n, b.kind)).collect::<Vec<_>>(),
+        [(1, "chain"), (1, "twice")]
+    );
+    // Another digest at the same line is another break.
+    let other = crate::store::catch::Commit {
+        breaks: vec![BreakRow {
+            sha256: Some("c".repeat(64)),
+            ..commit.breaks[1].clone()
+        }],
+        ..commit.clone()
+    };
+    store.commit_catch(&row.feed_id, &other).await.unwrap();
+    assert_eq!(store.breaks_of_feed(&row.feed_id).await.unwrap().len(), 3);
+}
+
+/// **The trace store is checked at the server's start** (Spec 7.11): unset
+/// is none; a relative path, a file and a directory the server cannot
+/// create a file in are refused; a directory it can is taken.
+#[test]
+fn the_trace_store_is_checked_at_start() {
+    assert!(Config::configured(None, 1, 1).unwrap().is_none());
+    let dir = crate::test_dir::tempdir().unwrap();
+    let why = Config::configured(Some(Path::new("relative")), 1, 1)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("not an absolute path"), "{why}");
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    let why = Config::configured(Some(&file), 1, 1)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("not a directory"), "{why}");
+    let shut = dir.path().join("shut");
+    std::fs::create_dir(&shut).unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let why = Config::configured(Some(&shut), 1, 1)
+        .unwrap_err()
+        .to_string();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(why.contains("cannot create a file"), "{why}");
+    let cfg = Config::configured(Some(dir.path()), 5, 9).unwrap().unwrap();
+    assert_eq!(
+        (cfg.dir.as_path(), cfg.agent_bytes, cfg.total_bytes),
+        (dir.path(), 5, 9)
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        2,
+        "the probe removed"
+    );
+}
+
+/// **End to end, admin-con reports `taken` for what the catch stored**
+/// (Spec 7.11, 8): admin-con at version 11 against the fake service serving
+/// the I01 row's recorded lines, the real listener and its catch. The lines
+/// are written as the service sent them, the chain holds with no break, and
+/// the service hears `taken` for the highest line once the catalog names it.
+#[tokio::test]
+async fn admin_con_reports_taken_for_what_the_catch_stored() {
+    use super::admin_con_tests::{Running, config, installed};
+    let Some(lab) = Lab::open().await else { return };
+    let store = crate::test_dir::tempdir().unwrap();
+    lab.listener
+        .catch_into(Config {
+            dir: store.path().to_owned(),
+            agent_bytes: super::catch::AGENT_BYTES,
+            total_bytes: super::catch::TOTAL_BYTES,
+        })
+        .await
+        .unwrap();
+    let fake = super::fake_service::FakeService::start(&["show"], "idle");
+    // The drain before the opening's `show` waits for an `idle`: one each
+    // 200 ms, not the fake's 5 s.
+    fake.with(|s| {
+        s.speaks = 11;
+        s.feed_idle = Duration::from_millis(200);
+    });
+    let served = super::fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let want: Vec<Vec<u8>> = served.lines.clone();
+    fake.with(|s| s.feeds.push_back(served));
+    let out = crate::test_dir::tempdir().unwrap();
+    let (id, path) = installed(&lab, &fake.socket, out.path(), None).await;
+    let invoker = std::sync::Arc::new(super::service_invoker::ServiceInvoker::new(
+        &fake.socket,
+        "karl",
+        super::admin_con::VERB_BOUND,
+    ));
+    let con = Running::start(config(&path), invoker);
+    let taken = format!("{{\"taken\":{{\"n\":{}}}}}", want.len());
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let heard: Vec<String> = fake.with(|s| {
+            s.feed_heard
+                .iter()
+                .map(|(_, l)| String::from_utf8_lossy(l).trim_end().to_owned())
+                .collect()
+        });
+        if heard.contains(&taken) {
+            break;
+        }
+        if tokio::time::Instant::now() >= until {
+            let row = lab.store.latest_feed(&id).await.unwrap();
+            panic!("the service never heard {taken}: {heard:?}; the feed {row:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let row = lab.store.latest_feed(&id).await.unwrap().unwrap();
+    assert_eq!(
+        (row.instance.as_str(), row.last_n),
+        (I01, want.len() as u64)
+    );
+    assert!(
+        lab.store
+            .breaks_of_feed(&row.feed_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // Every line held once, as the service sent it with its newline.
+    let mut held: Vec<Vec<u8>> = Vec::new();
+    for entry in std::fs::read_dir(store.path().join(&row.feed_id)).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(bytes.ends_with(b"\n"));
+        held.extend(bytes.split_inclusive(|b| *b == b'\n').map(<[u8]>::to_vec));
+    }
+    held.sort();
+    let mut sent = want.clone();
+    sent.sort();
+    assert_eq!(held, sent);
+    con.stop().await;
+}
+
+/// **After an admin-con restart, lines stored and not taken are taken**
+/// (Spec 7.11): the catch stores the lines while no admin-con stands, so no
+/// `taken` went; the new admin-con keeps nothing of the old one's, and
+/// `feed_next` names the highest line stored, so the new connection
+/// carries it again, the same bytes and no break, and the service hears
+/// `taken` for it. The second connection serves no line past it, as a held
+/// agent writes nothing new.
+///
+/// Perturbation: in `Catch::next`, name the line after the highest stored.
+/// The second connection then asks from 5, past line 4, which a service
+/// would then never send again, and the check of its `from` fails (the
+/// fake serves its lines whatever `from` asks, so the `from` is what this
+/// test checks).
+///
+/// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
+#[tokio::test]
+async fn after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken() {
+    use super::admin_con_tests::{Running, config, installed};
+    use std::os::unix::fs::PermissionsExt;
+    let Some(lab) = Lab::open().await else { return };
+    let store = crate::test_dir::tempdir().unwrap();
+    lab.listener
+        .catch_into_with(
+            Config {
+                dir: store.path().to_owned(),
+                agent_bytes: super::catch::AGENT_BYTES,
+                total_bytes: super::catch::TOTAL_BYTES,
+            },
+            Duration::from_millis(200),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap();
+    let fake = super::fake_service::FakeService::start(&["show"], "idle");
+    fake.with(|s| {
+        s.speaks = 11;
+        s.feed_idle = Duration::from_millis(200);
+    });
+    let served = super::fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let want: Vec<Vec<u8>> = served.lines.clone();
+    let last = want.len() as u64;
+    let again = super::fake_feed::Served {
+        open: served.open.clone(),
+        lines: vec![want.last().unwrap().clone()],
+        closes: false,
+    };
+    fake.with(|s| s.feeds.extend([served, again]));
+    // The store refuses writes, so the lines wait in memory and nothing is
+    // acknowledged while the first admin-con stands.
+    std::fs::set_permissions(store.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let out = crate::test_dir::tempdir().unwrap();
+    let (id, path) = installed(&lab, &fake.socket, out.path(), None).await;
+    let invoker = || {
+        std::sync::Arc::new(super::service_invoker::ServiceInvoker::new(
+            &fake.socket,
+            "karl",
+            super::admin_con::VERB_BOUND,
+        ))
+    };
+    let first = Running::start(config(&path), invoker());
+    assert!(
+        alert(&lab, &id, "trace store refuses writes")
+            .await
+            .is_some(),
+        "no alert of the refusing store"
+    );
+    first.stop().await;
+    lab.wait_for(&id, "admin-con gone", |a| !a.admin.connected)
+        .await;
+    // The store mends with no admin-con standing: the lines are stored, and
+    // no `taken` can go.
+    std::fs::set_permissions(store.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let until = tokio::time::Instant::now() + SOON;
+    while lab
+        .store
+        .latest_feed(&id)
+        .await
+        .unwrap()
+        .is_none_or(|row| row.last_n < last)
+    {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the lines were never stored"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let taken = format!("{{\"taken\":{{\"n\":{last}}}}}");
+    let heard = |conn: u64| -> Vec<String> {
+        fake.with(|s| {
+            s.feed_heard
+                .iter()
+                .filter(|(c, _)| *c == conn)
+                .map(|(_, l)| String::from_utf8_lossy(l).trim_end().to_owned())
+                .collect()
+        })
+    };
+    assert!(!heard(1).contains(&taken), "{:?}", heard(1));
+    let second = Running::start(config(&path), invoker());
+    let until = tokio::time::Instant::now() + SOON;
+    while !heard(2).contains(&taken) {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the service never heard {taken} on the second connection: {:?}",
+            heard(2)
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(heard(2)[0], format!("{{\"from\":{{\"n\":{last}}}}}"));
+    let row = lab.store.latest_feed(&id).await.unwrap().unwrap();
+    assert!(
+        lab.store
+            .breaks_of_feed(&row.feed_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    second.stop().await;
+}

@@ -526,6 +526,15 @@ async fn a_long_line_crosses_the_link_in_parts() {
 #[tokio::test]
 async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
     let Some(lab) = Lab::open().await else { return };
+    let store = crate::test_dir::tempdir().unwrap();
+    lab.listener
+        .catch_into(super::catch::Config {
+            dir: store.path().to_owned(),
+            agent_bytes: super::catch::AGENT_BYTES,
+            total_bytes: super::catch::TOTAL_BYTES,
+        })
+        .await
+        .unwrap();
     let karl = lab.register("karl").await;
     let hello = |capabilities: Vec<String>| FromClient::Hello {
         agent: "karl".into(),
@@ -572,7 +581,11 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
         next: 2,
     })
     .await;
-    assert!(fake.recv().await.is_none(), "taken, and nothing answered");
+    // **The line joined is the catch's** (Spec 7.11): stored, and said so.
+    assert!(matches!(
+        fake.recv().await,
+        Some(ToClient::FeedStored { n: 1, .. })
+    ));
     // A part of another line inside one breaks the shape.
     let mut broken = super::feed_door::parts(I01, 2, 1, &vec![b'a'; FEED_PART_BYTES + 1]);
     broken.insert(1, super::feed_door::parts(I01, 3, 1, b"x").remove(0));

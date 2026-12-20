@@ -12463,12 +12463,18 @@ read and not kept where the service closed the run's intake, a flow line not tak
 does not know is kept with its place in the chain.
 
 **admin-con carries the lines and reports them taken.** It opens a `trace` connection at
-version 11 naming its agent, and sends `from` with the number the server names as the next
-it needs, which the server gives admin-con on each opening of the plane (the last line the
-catch holds for that instance, plus one; 1 for an instance it has not seen). **admin-con opens
+version 11 naming its agent, and sends `from` with the number the server names, which the
+server gives admin-con on each opening of the plane: **the highest line the catch stored of
+that instance, not the one after it**; 1 where it stored none, and for an instance it has not
+seen. The service refuses a `taken` above the highest line sent on the connection (contract
+section 8.5.3), so a line stored while no admin-con stood, or by an admin-con since
+restarted, could otherwise never be reported taken, and a held agent, which writes nothing
+until lines are taken, would stay held. The new connection carries that line again, the
+same bytes and no break, and its `taken` goes; where it was taken already, the service
+answers `gone` naming the line after it, which is no break either. **admin-con opens
 the trace connection only once the server has named the instance and the number**, and a
 trace connection reopened while the plane stays up takes its `from` the same way: admin-con
-asks (`feed_ask`), and the server names the instance and the next number again first. admin-con sends
+asks (`feed_ask`), and the server names the instance and the number again first. admin-con sends
 `from` within 10 seconds of the service's `open`: the number named where `open`'s instance is
 the one named, and 1 where it is not. A `from` later than that, or above the next line's
 number, is refused `ask_malformed` (contract section 8.2). **The overlap**: a newer trace
@@ -12596,13 +12602,25 @@ The agent does not wait on Weaver Web's disk while the service's own buffer has 
 holds only when the lines unacknowledged pass the service's mark, which is when the disk has
 fallen that far behind.
 
+```graph
+node: web-the-catch-acknowledges-only-what-is-written-and-synced
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-catch-acknowledges-only-what-is-written-and-synced
+```
+
 **The catch is bounded**: 64 MiB of lines not yet acknowledged an agent, and 1 GiB across all
 agents, each the server's configuration (`trace_catch_agent_bytes` and
 `trace_catch_total_bytes`, with those defaults). An agent's catch holding nothing admits
 one line whatever either bound, so the largest line is always caught. **While a catch is
 full**, its agent's or the total, a line arriving for that agent is dropped unread and is no
 break: it was never acknowledged, so the service still holds it, and when room returns the
-server has admin-con send `from` at the first line it dropped. The operations log and the
+server has admin-con send `from` at the first line it dropped. Room has returned where
+both bounds have it, or where the agent's catch holds nothing, since its empty catch
+admits a line whatever the total. The operations log and the
 agent's alerts say the catch is full, naming the agent, or for the total each agent
 waiting, and how many bytes wait.
 
@@ -12617,18 +12635,38 @@ where their numbers and chain continue it, and named; a partial last line, with 
 was never acknowledged and is cut off. The service, still holding every line not taken,
 sends the rest.
 
+```graph
+node: web-the-catch-is-bounded-and-asks-again-alone
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-catch-is-bounded-and-asks-again-alone
+```
+
 **The chain is checked, and a break is shown.** The server hashes each line's bytes as
 received and compares the next line's `prev`; it checks that each `n` is one more than the
 last. A break is never repaired and never hidden. Each break is a row of the catalog and a
-mark in the trace's window, its sentence naming what happened:
+mark in the trace's window, its sentence naming what happened, and **a row once**: a commit
+whose answer was lost after the database committed it is written again, and a break of the
+same line, kind, sentence and digest is the row already kept:
 
 - **a number skipped** on one connection, that the server did not itself drop while its
   catch was full: the server asks again, once, with `feed_from` at the first number
   missing, and admin-con sends `from` on its word alone, never of its own; where the
-  service still holds it, the lines arrive and no break stands. **The server alone decides
-  every ask again**, after a skip and when a full catch has room again;
+  service still holds it, the lines arrive and no break stands. The lines past the first
+  number missing are not kept until it comes, since none was acknowledged and the service
+  holds them. **Where the line missing does not come** and an `idle` read at least 6
+  seconds after the ask (past the service's 5 seconds of quiet) names a number past it, the
+  skip stands: "line {n} was skipped: the agent's service did not send it when asked
+  again", or "lines {first} to {last} were skipped: ...", up to the first line seen past
+  it, and the server asks again from that line. **The server alone decides every ask
+  again**, after a skip and when a full catch has room again;
 - **`gone`**: the lines below `oldest` were taken already; where the catch does not hold
-  them, "lines {first} to {last} were reported taken and are not held";
+  them, "lines {first} to {last} were reported taken and are not held"; a line below
+  `oldest` that comes after is not kept, and the line at `oldest` is not checked against a
+  `prev`, since the line before it is not held;
 - **a `prev` that is not the last line's hash**: "line {n} does not follow line {n-1}: the
   chain breaks here"; the line is kept, as received;
 - **the same number with different bytes**: "line {n} came twice with different bytes"; the
@@ -12647,12 +12685,26 @@ mark in the trace's window, its sentence naming what happened:
   join between the two feeds (below) says what was seen lost. Every loaded agent's run ends
   unclean at a service stop or restart (contract section 8.5.5). A run's catalog row keeps
   its `end` line's reason where one was caught, `stopping` among them, and says "the run's
-  `end` was not caught" where none was.
+  `end` was not caught" where none was. A `run` line that comes while a run is open closes
+  that run the same way.
+
+```graph
+node: web-the-catch-keeps-each-line-once-and-says-each-break
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-catch-keeps-each-line-once-and-says-each-break
+```
 
 **Storage: the catalog in the database, the contents as files.** The files live under the
 configured `trace_store`, a directory on the storage attached to the server's machine,
 required for a server whose agents speak version 11 and refused at start where it is not a
-directory the server can write. No path of it enters the repository. **One file per run**,
+directory the server can write. No path of it enters the repository. **Where it is not
+configured**, the server sends no `feed_next` to an admin-con that states `feed`, so no
+trace connection opens and the service holds the agent's lines; the operations log and the
+agent's alerts say the trace is not caught. **One file per run**,
 from its `run` line through its `end` line, and one per feed for the lines outside every run
 (the `feed` line, a `gap` or `on_full` between runs). A run's file is named by its feed's
 identity and the number of its `run` line, never by the `load` event's `run`, which follows
@@ -12665,7 +12717,8 @@ written and that line's hash, and its place among the agent's feeds; for each ru
 (the `load` event's `run`, or absent where no well-formed `load` was caught), its first and
 last line, its first `prev`, its `end` reason and the hash of
 its `end` line, which joins the hashes Weaver Web records at each unload (the operator's
-ruling of 2026-12-12); and each break. The catalog is the index: a reader finds a run's
+ruling of 2026-12-12); and each break. Each feed's and each run's row also keeps its file's
+length at its last commit, by which the start reads the lines synced past it. The catalog is the index: a reader finds a run's
 file by it and checks the chain across files from its first `prev` and last hash.
 
 **One agent's instances are joined in order** (the operator's approval of 2026-12-17). The
@@ -13271,7 +13324,7 @@ waits on it, and an acknowledgement never blocks the server's read loop.
 7.11). From the server, at each opening of the plane and in answer to each
 `feed_ask` admin-con sends before a trace connection it opens while the plane
 stays up, `feed_next`: the instance the catch last held for the agent and the
-next number it needs. From admin-con: `feed_ask`; `feed_instance`, each instance it meets, at the trace connection's
+highest line it stored of it, or 1 (section 7.11). From admin-con: `feed_ask`; `feed_instance`, each instance it meets, at the trace connection's
 opening and before any line; `feed`, one part of a line, naming its number,
 the part's index and the parts' count, the connection it came by, and at most
 1 MiB of the line's bytes in base64; and `feed_idle` and `feed_gone`, as the
@@ -16164,6 +16217,16 @@ a local address, through the same seam that sets the API's base.
 | the server names the feed's next line to an admin-con that states `feed` and takes the feed's frames from it alone, refusing a part that breaks the line's shape (sections 7.11, 8) | `the_server_names_the_next_line_and_takes_the_feed_only_where_stated` in `src/link/feed_tests.rs`: take an instance whatever the hello stated, and the connection that stated no `feed` is not refused (measured 2026-12-20) |
 | a line sent as `taken` is not asked for again at an opening of its instance, and a number 0 from the server is dropped (section 7.11) | `a_line_taken_is_not_carried_again` in `src/link/feed_tests.rs`: drop the check of the highest `taken` sent in `FeedDoor::open`, and the second connection asks from 4; `a_feed_stored_naming_line_0_is_dropped`: drop the check of 0 in `take_feed_word`, and the second connection asks from 0 (each measured 2026-12-20) |
 | a hello stating `feed` with its door open or a boundary is refused as malformed (sections 7.11, 8) | `a_hello_stating_feed_with_its_door_open_is_refused` in `src/link/feed_tests.rs`: drop the check in the listener, and the hello is answered (measured 2026-12-20) |
+| a line is acknowledged only once it is written, synced and named by the feed's catalog row, as received with a newline, one file per run and one for the feed's own lines, the run's row keeping its `run` line's buffer and setting, its first `prev`, and its `end`'s reason and hash; an event enters the window live; a new connection is named the instance last caught and the highest line stored (section 7.11) | `a_line_is_acknowledged_only_once_written_synced_and_named` in `src/link/catch_tests.rs`: skip the catalog's commit in `link::catch::write`, and `feed_stored` comes with the row naming no line; leave the event out of what `Catch::line` answers, and the window holds none (each measured 2026-12-20); end to end in `admin_con_reports_taken_for_what_the_catch_stored`, admin-con against the fake service serving the I01 row, the service hearing `taken` 4 once the catalog names line 4 |
+| at the server's start the lines synced past the catalog are named where their numbers and chain continue it, a run's file no row names among them, and a line past a skip and a partial last line are cut off (section 7.11) | `at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut` in `src/link/catch_tests.rs`: skip taking the lines read again in `Catch::open_inner`, and the feed stays at line 3; take the partial last line as whole in `whole_lines`, and line 7, whole JSON with no newline, is named (each measured 2026-12-20) |
+| every break is kept as a catalog row and a window mark with its sentence: a `prev` that is not the last line's hash, a `gap` under each setting, a `malformed`, the same number with different bytes (its length and sha256 kept, the first held standing), and a `gone` past the lines held; the same bytes again are no break (section 7.11) | `every_break_is_kept_and_said` in `src/link/catch_tests.rs`: skip the chain's check in `Catch::line`, and the chain's break is missing; keep no break for a line that came twice with other bytes, and that break is missing (each measured 2026-12-20) |
+| a new instance closes the feed before it, its open run closed with its `end` not caught, and is joined to it in the next place, the join saying what was seen: "an unknown number of lines", "No loss seen" after an `end` and an `idle` naming the line after it, and the lines an `idle` named past the last caught; a load answered after the last line is named with its time (section 7.11) | `a_new_instance_closes_the_feed_and_is_joined_to_it` in `src/link/catch_tests.rs`: leave the earlier feed's runs open in `Store::open_feed`, and the run reads not closed; read no `end` as the earlier feed's last line in `join_said`, and the second join reads "an unknown number of lines" (each measured 2026-12-20); `a_join_names_the_load_answered_after_the_last_line`, the load's sentences |
+| catalog rows and break rows are never removed, and a break is never changed (section 7.11, migration `0080`) | `the_catalog_keeps_its_rows` in `src/link/catch_tests.rs`: drop the break's update and delete trigger, and the delete of the breaks goes through (measured 2026-12-20) |
+| a commit written again keeps its breaks once, a break of the same line, kind, sentence and digest being one row (section 7.11, migration `0080`) | `a_commit_written_again_keeps_its_breaks_once` in `src/link/catch_tests.rs`: drop the unique key on a break, and the second commit adds its breaks again (measured 2026-12-20) |
+| `feed_next` names the highest line stored, so after an admin-con restart the lines stored and not taken are carried again, the same bytes and no break, and taken (sections 7.11, 8) | `after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken` in `src/link/catch_tests.rs`: name the line after the highest stored in `Catch::next`, and the second connection asks from 5, past line 4 (measured 2026-12-20) |
+| a number skipped is asked again once, at the first missing, the lines past it not kept until it comes; a skip that stands is said, and the server asks again from the first line it saw past it (section 7.11) | `a_number_skipped_is_asked_again_once_at_the_first_missing` in `src/link/catch_tests.rs`: leave the skip's `feed_from` unsent in `Catch::line`, and no ask comes (measured 2026-12-20); `a_skip_that_stands_is_said_and_the_catch_goes_on`: never let a skip stand in `Catch::idle`, and no ask from line 4 comes (measured 2026-12-20) |
+| the catch is bounded: while the trace store refuses, nothing is acknowledged and the alert says so; past the agent's bound a line is dropped unread with no break and the alert says the catch is full; when room returns, where both bounds have it or the agent's catch holds nothing, the server asks again from the first line dropped, and every line is kept once (section 7.11) | `a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns` in `src/link/catch_tests.rs`: drop the bound in `Catch::line`, and the full catch's alert is never raised; `a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing`: ask again only where both bounds have room in `Catch::stored`, and line 3 is never stored while another agent holds the total (each measured 2026-12-20) |
+| a server keeping no trace store sends no `feed_next` and says the trace is not caught; a trace store set is checked at start (section 7.11) | `a_server_with_no_trace_store_sends_no_next_line_and_says_so` in `src/link/catch_tests.rs`: answer a `feed_next` with no store in the listener's `feed_next`, and the next line comes (measured 2026-12-20); `the_trace_store_is_checked_at_start`, a relative path, a file and a shut directory refused |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

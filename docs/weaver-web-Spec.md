@@ -12896,9 +12896,17 @@ opening, a trace reconnection's included, is a verb like any other and is served
 drain, within its bound.
 
 **What the agent's page says of the feed's refusals** (contract sections 8.2 and 8.5.5), in
-Weaver Web's words, with what the operator does:
+Weaver Web's words, with what the operator does. **A load the service refused answers exit 1
+with `{"kind": "descriptors_unusable"}` and no member naming the service's word**, as
+WeaverAgent's recorded fixture T10 (`tools/trace-catcher/fixtures/`, on its `main` at
+`3c1fa48da040ec178f5573f08eb7d5bc2bb1fe22`) has it, where the contract says the load is
+refused "naming the service's word"; the difference is an issue on WeaverAgent. So the page
+says one sentence for `descriptors_unusable`: the agent's service did not open the run's
+record, and the load is asked again once the trace's state below shows lines taken and the service
+standing. **It names the word only where one of the answer's members is one of the service's
+three words**, `busy`, `stopping` or `buffer_full`, and then says:
 
-- a load refused `DescriptorsUnusable` naming `busy` while the catch has not caught the run's
+- a load refused naming `busy` while the catch has not caught the run's
   `end`: the agent's service still holds the run's last lines, which an unload under `hold`
   left while Weaver Web was away, and a load proceeds once Weaver Web has taken them;
 - naming `busy` once the catch has caught the run's `end`: the agent's service is busy for
@@ -12910,6 +12918,15 @@ Weaver Web's words, with what the operator does:
 - a `trace_full` refused `buffer_full` changes nothing, `buffer` included, and the page shows
   the settings still in force; one refused `agent_unknown` says the service holds no agent of
   that name.
+
+**The trace's state, for every grant holder** (sections 2.13 and 6.3), read from the catch
+and its catalog, never asked of the agent: whether the trace is being caught and, where it is
+not, why (no trace store; admin-con down, or speaking below version 11; the catch full; the
+store refusing writes); the feed's instance and the highest line stored; the two settings
+as the service last answered them, dated, and the operator's values where they differ or
+wait; each run of the feed with its size in force, its end and its length stored; and each
+break with its sentence. Where on the agent's pages it is drawn is the operator's to rule,
+and is stated with it.
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
 is our administrative console so this is where that decision is made by the operator NOT in
@@ -12926,17 +12943,15 @@ the agent, audited as the other operator writes are:
   says so beside the setting and beside `unload` while the agent's lines are not being
   taken, and that setting `mark_gap` first lets the drain finish, at the cost of a marked
   gap. It is kept per
-  agent in the store. admin-con reads it from the server and sends `trace_full` on a
-  control connection at each new instance it meets, since the service starts every agent at
-  `hold`, and again when the operator changes it. The service's answer names the setting in
-  force, and the page shows that answer, not the store's value, as what stands.
+  agent in the store, and the server asks `trace_full` with it (below). The service's answer
+  names the setting in force, and the page shows that answer, not the store's value, as what
+  stands.
 - **The agent's buffer size** (the operator's pick of 2026-12-17: "Weaver Web sets it per
   agent"; contract section 8.5.4): the bytes the agent's service holds for that
   agent's untaken lines. It is kept per agent in the store, and an agent with none set takes
-  the service's ceiling. admin-con sends it as `trace_full`'s `buffer` beside `on_full`, at
-  each new instance it meets, since the service starts every agent at the ceiling, and again
-  when the operator changes it; a `trace_full` carrying neither member reads both and
-  changes nothing. The service's answer names `on_full`, `buffer` (the size it holds for the
+  the service's ceiling. The server's `trace_full` carries it as `buffer` beside `on_full`;
+  one carrying neither member reads both and changes nothing. The service's answer names
+  `on_full`, `buffer` (the size it holds for the
   agent's next run) and `ceiling`, and the page shows all three as what stands, not the
   store's values. A size takes effect from the next run's intake, and each run's `run` line
   names the size in force for it, which the catalog keeps on the run's row and the page
@@ -12944,13 +12959,61 @@ the agent, audited as the other operator writes are:
   before anything is stored. A size the service refuses anyway (`buffer_refused`, naming the
   ceiling, which changes nothing, `on_full` included) is kept in the store as the
   operator's, and the page says it was refused, with the ceiling and the size still in force.
+- **The server asks `trace_full`, and admin-con only carries it** (the Planner's answer of
+  2026-12-20). The service holds both settings in its RAM and starts every agent at `hold`
+  with the ceiling (contract section 8.5.4), so the server asks at each `feed_instance`
+  admin-con reports, at every opening of the trace connection, a new instance's among them,
+  with the values the store holds, and again after each change a person writes. Asking at
+  every opening, not only at a new instance, carries a change stored while admin-con was
+  away to an instance that stood all along; a setting already in force is no change and the
+  service writes no line for it (section 8.5.4). **admin-con asks nothing of its own**, since it is a
+  conduit (section 2.14): one path serves a service's start and a person's change, and every
+  ask that crosses the link has its first record before it (section 2.13). Each ask is the
+  server's own, audited as its `show` is: its first record, principal `server`, action
+  `trace_full`, target the agent, committed before the frame, and its outcome at the answer.
+  It carries the store's `on_full` and `buffer` where each is set, and `{}` where neither is,
+  which reads what stands; a size cleared by a person is asked as the ceiling last answered.
+  It is asked only of a connection whose hello stated `feed`. A setting stored while the
+  agent's admin-con speaks below version 11, or is down, is asked at the next opening of the
+  trace connection, and the page says the setting waits for it.
+- **admin-con runs `trace_full` outside the verb slot.** The contract answers it at once and
+  never `busy` (section 8.5.4, its K2 row), and a verb may hold admin-con's one invocation for
+  minutes, so a change asked while a load runs is not queued behind it: admin-con opens a
+  control connection of its own at version 11 for each ask, outside the invocation slot and
+  the drain before a verb, and answers within 10 seconds of the frame's receipt, the opening,
+  the ask and the service's answer included. Past that bound it answers a fault, and the
+  change is said not confirmed. Its asks run one at a time in the order received, at most 4
+  waiting, so the service applies two changes in the order they were written; a fifth is
+  answered a fault and the change is said not confirmed.
+- **The answer is kept per agent**, beside the operator's values: `on_full`, `buffer` and
+  `ceiling` with the time read, or the refusal's word (`buffer_full`; `buffer_refused` with
+  the ceiling it names; `agent_unknown`) with its time, the last values answered kept beside
+  it. An ask whose answer never came (the connection lost, the bound passed) keeps the last
+  answer, and the page says the change was not confirmed. The page dates what stands by the
+  time it was read.
+- **A person's change**, in the admin writes' order (section 2.13): the form parsed (400); the
+  session; the grant, none answered as an unknown agent (404) and one without the role
+  `operator` on the agent refused 403, each one refusal record; the agent resolved; the
+  value's bounds (`hold` or `mark_gap`; a size an integer from 33,554,432 to the ceiling last
+  answered, and refused while no ceiling has been answered), refused 422 before any record;
+  the version the page read, a stale one 409; then the audited write and the server's ask in
+  a task the request cannot cut. The page answers with the service's answer where it comes
+  within the page's wait, and says the change was asked where it does not.
 - **Keeping or dropping a run's trace**: every run is kept until a person drops it. A drop
   removes the run's file and keeps its catalog row, marked dropped with who and when, its
   first `prev` and its end hash kept, so the chain around it can still be checked. A run
   whose file is being written is not dropped; a run whose `end` was never caught is closed
   when its feed closes at a new instance, and can be dropped from then. A feed's own file
   (its lines outside every run) is dropped with the last of its runs, in the same act.
-  Catalog rows and break rows are never removed. **This manual drop is the first form of
+  Catalog rows and break rows are never removed. **A drop is an `operator` holder's**, in the
+  admin writes' order: the form parsed (400); the session; the grant as for a change of the
+  settings; the agent and the run resolved (unknown: 404, no record); a run not closed
+  refused 409 before any record; then the audited write through the catch's writer for the
+  agent, so no file being written is removed: the run's row marked with who, when and the
+  drop's first record, the file removed and its folder synced, and the feed's own file
+  removed with its last run, in the same act. **A dropped run's file is gone by its row**:
+  the start's recovery reads no dropped run's file and says no loss for it, and every reader
+  of a run's file says a dropped run as dropped. **This manual drop is the first form of
   the operator's keep-or-drop setting**: a retention rule, when one is ruled, takes its
   place beside it, under the same audit.
 
@@ -13472,6 +13535,14 @@ and 256 bytes, section 7.11) is a fault of the connection. **Only an admin-con t
 the capability `feed`**, which it does where its service opened at version 11, is sent
 `feed_next` or sends the feed's frames; its hello says the door is closed, and its `door`
 frames name no boundary (section 7.11).
+
+**`trace_full` rides the admin plane as its own frames at version 11** (section 7.11): from
+the server, `trace_full`, naming its ask's id and the `on_full` and `buffer` it sets, each
+where it is set; from admin-con, its answer naming the same id and one of three: `answer`,
+the service's `on_full`, `buffer` and `ceiling`; `refused`, the service's word and, for
+`buffer_refused`, the ceiling it names; or a fault, admin-con's own, where no answer came
+within its bound. It is sent only where the hello stated `feed`, and admin-con answers it
+outside its invocation slot.
 
 ```graph
 node: web-server-never-asks-a-verb-outside-the-ceiling

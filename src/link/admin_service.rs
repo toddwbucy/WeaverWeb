@@ -91,8 +91,15 @@ use tokio::net::UnixStream;
 /// state, gate-con's enrollment and the loop. **`seed` stays
 /// `install-state`'s alias at version 10**, and version 11 drops it
 /// (section 8.16): this connector sends a `seed_state` only to a service
-/// below 8, and must send none before it opens at 11.
-pub const VERSION: u64 = 10;
+/// below 8, and must send none before it opens at 11. **Version 11** (section
+/// 8.5) streams the trace to Weaver Web as the agent's feed, [`FEED_VERSION`],
+/// and changes no control exchange this connector sends.
+pub const VERSION: u64 = 11;
+
+/// **The version of the trace's feed** (section 8.5): a `trace` opening at it
+/// is the feed's exchange, and one below it is refused `relay_unreachable` by
+/// a service that speaks it.
+pub const FEED_VERSION: u64 = 11;
 
 /// **The version that names the loop** (section 8.9): an `install_loop`,
 /// a `loop` and a `remove_loop` name the loop they act on, `install_loop` a

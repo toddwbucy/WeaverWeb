@@ -78,7 +78,7 @@ async fn check(invoker: &ServiceInvoker) -> Result<VerbOutcome, VerbFault> {
 /// `admin_service::lines`, and version 5 names fifteen.
 #[test]
 fn version_5_names_sixteen_lines() {
-    assert_eq!(admin_service::VERSION, 10);
+    assert_eq!(admin_service::VERSION, 11);
     assert_eq!(admin_service::CHECK_VERSION, 5);
     assert_eq!(admin_service::lines(5), SIXTEEN.to_vec());
     for older in 1..5 {
@@ -172,7 +172,10 @@ async fn a_version_4_service_is_sent_no_check() {
     assert!(fault.message.contains("speaks version 4"), "{fault:?}");
     assert_eq!(invoker.version(), Some(4));
     assert!(!Invoker::speaks_check(&invoker));
-    assert_eq!(fake.with(|s| s.asked.clone())[..2], [10, 4]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone())[..2],
+        [admin_service::VERSION, 4]
+    );
     assert_eq!(fake.with(|s| s.checks), 0);
     assert!(fake.with(|s| s.ran.is_empty()), "nothing ran");
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));

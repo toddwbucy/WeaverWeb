@@ -95,9 +95,10 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/admin_con.rs", "relay", Join), // a verb's answer, `unknown` at the bound
     ("src/link/admin_con.rs", "relay", Join), // the stop's grace
     ("src/link/admin_con.rs", "drain", Socket),
-    ("src/link/admin_service.rs", "open", Socket), // the service's socket, connected
-    ("src/link/admin_service.rs", "open", Socket), // the opening line, written
-    ("src/link/admin_service.rs", "open", Socket), // the opening's answer, read
+    ("src/link/admin_con.rs", "drain_feed", Socket), // the feed read to its idle before a verb
+    ("src/link/admin_service.rs", "open", Socket),   // the service's socket, connected
+    ("src/link/admin_service.rs", "open", Socket),   // the opening line, written
+    ("src/link/admin_service.rs", "open", Socket),   // the opening's answer, read
     ("src/link/admin_service.rs", "ask_with_bytes", Socket), // a loop's line and bytes, written
     ("src/link/admin_service.rs", "read_bytes", Socket), // a loop's bytes, read
     ("src/link/client.rs", "connect", Socket),

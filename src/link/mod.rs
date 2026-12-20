@@ -34,6 +34,11 @@ mod dir_at_tests;
 pub mod entries;
 #[cfg(feature = "enrollment")]
 pub mod exchange;
+#[cfg(test)]
+pub(crate) mod fake_feed;
+pub mod feed;
+pub mod feed_door;
+pub mod feed_parts;
 pub mod frames;
 pub mod gate_con;
 #[cfg(feature = "enrollment")]
@@ -75,6 +80,8 @@ mod faces_asks_tests;
 pub(crate) mod fake_relay;
 #[cfg(test)]
 pub(crate) mod fake_service;
+#[cfg(test)]
+mod feed_tests;
 #[cfg(all(test, feature = "enrollment"))]
 mod gate_enrollment_tests;
 #[cfg(test)]

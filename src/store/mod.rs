@@ -20,6 +20,7 @@ pub mod audit;
 #[cfg(test)]
 mod audit_tests;
 pub mod base_identity;
+pub mod catch;
 pub mod claude;
 pub mod claude_conversation;
 pub mod claude_mode;

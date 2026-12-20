@@ -26,6 +26,9 @@ pub mod admin_service;
 pub mod authority;
 pub mod box_commands;
 pub mod box_line;
+pub mod catch;
+#[cfg(test)]
+mod catch_tests;
 pub mod checks;
 pub mod client;
 pub(crate) mod dir_at;

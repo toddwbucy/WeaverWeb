@@ -108,6 +108,25 @@ pub struct ServerConfig {
     /// names it, and no path enters the repository.
     #[serde(default)]
     pub model_cache: Option<PathBuf>,
+    /// **The trace store** (Spec 7.11): the directory the catch keeps the
+    /// trace's files in, one per run and one per feed, on the storage
+    /// attached to the server's machine. Optional, with no default: unset,
+    /// a connection whose admin-con carries the feed is sent no
+    /// `feed_next`, and the log and the agent's alerts say the trace is
+    /// not caught. Set, `serve` refuses to start where it is not an
+    /// absolute path to a directory the server can create a file in. The
+    /// install names it, and no path enters the repository.
+    #[serde(default)]
+    pub trace_store: Option<PathBuf>,
+    /// **The catch's bound on an agent's lines not yet acknowledged**
+    /// (Spec 7.11), 64 MiB where unset; at least 1 MiB and at most the
+    /// total's.
+    #[serde(default = "default_trace_catch_agent_bytes")]
+    pub trace_catch_agent_bytes: u64,
+    /// **The catch's bound across all agents** (Spec 7.11), 1 GiB where
+    /// unset.
+    #[serde(default = "default_trace_catch_total_bytes")]
+    pub trace_catch_total_bytes: u64,
     /// **The ways a person may sign in** (Spec 2.13, the operator's ruling
     /// of 2026-11-10): `passkey`, `token`, or both. `["passkey"]` where the
     /// config names none, so a server configured as before behaves as
@@ -260,6 +279,14 @@ fn default_enrollment_token_hours() -> u32 {
     24
 }
 
+fn default_trace_catch_agent_bytes() -> u64 {
+    crate::link::catch::AGENT_BYTES
+}
+
+fn default_trace_catch_total_bytes() -> u64 {
+    crate::link::catch::TOTAL_BYTES
+}
+
 fn default_model_pulls_at_once() -> usize {
     crate::hugging_face::pull::PULLS_AT_ONCE
 }
@@ -324,6 +351,15 @@ impl ServerConfig {
             anyhow::bail!(
                 "enrollment_token_hours is {}, outside 1 to {most} (seven days)",
                 cfg.enrollment_token_hours
+            );
+        }
+        if cfg.trace_catch_agent_bytes < 1024 * 1024
+            || cfg.trace_catch_agent_bytes > cfg.trace_catch_total_bytes
+        {
+            anyhow::bail!(
+                "trace_catch_agent_bytes is {}, outside 1048576 (1 MiB) to trace_catch_total_bytes ({})",
+                cfg.trace_catch_agent_bytes,
+                cfg.trace_catch_total_bytes
             );
         }
         let most = crate::hugging_face::pull::MAX_PULLS_AT_ONCE;
@@ -472,6 +508,42 @@ mod tests {
             std::fs::write(&path, format!("{base}enrollment_token_hours = {hours}\n")).unwrap();
             let loaded = ServerConfig::load(&path);
             assert_eq!(loaded.is_ok(), ok, "{hours}: {:?}", loaded.err());
+        }
+    }
+
+    /// **The catch's bounds are 64 MiB an agent and 1 GiB in all by
+    /// default** (Spec 7.11), an agent's refused under 1 MiB or past the
+    /// total's; the trace store is unset where the config names none.
+    #[test]
+    fn the_catchs_bounds_default_and_an_agents_is_held_under_the_total() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        let base =
+            "listen = \"127.0.0.1:0\"\ndatabase = \"postgres:///x\"\nauthority_dir = \"/a\"\n";
+        std::fs::write(&path, base).unwrap();
+        let cfg = ServerConfig::load(&path).unwrap();
+        assert_eq!(
+            (
+                cfg.trace_store.as_deref(),
+                cfg.trace_catch_agent_bytes,
+                cfg.trace_catch_total_bytes
+            ),
+            (None, 64 * 1024 * 1024, 1024 * 1024 * 1024)
+        );
+        for (agent, total, ok) in [
+            (1048576, 1048576, true),
+            (1048575, 1073741824, false),
+            (2097152, 1048576, false),
+        ] {
+            std::fs::write(
+                &path,
+                format!(
+                    "{base}trace_catch_agent_bytes = {agent}\ntrace_catch_total_bytes = {total}\n"
+                ),
+            )
+            .unwrap();
+            let loaded = ServerConfig::load(&path);
+            assert_eq!(loaded.is_ok(), ok, "{agent} {total}: {:?}", loaded.err());
         }
     }
 

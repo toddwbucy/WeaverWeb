@@ -526,6 +526,15 @@ async fn a_long_line_crosses_the_link_in_parts() {
 #[tokio::test]
 async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
     let Some(lab) = Lab::open().await else { return };
+    let store = crate::test_dir::tempdir().unwrap();
+    lab.listener
+        .catch_into(super::catch::Config {
+            dir: store.path().to_owned(),
+            agent_bytes: super::catch::AGENT_BYTES,
+            total_bytes: super::catch::TOTAL_BYTES,
+        })
+        .await
+        .unwrap();
     let karl = lab.register("karl").await;
     let hello = |capabilities: Vec<String>| FromClient::Hello {
         agent: "karl".into(),
@@ -572,7 +581,11 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
         next: 2,
     })
     .await;
-    assert!(fake.recv().await.is_none(), "taken, and nothing answered");
+    // **The line joined is the catch's** (Spec 7.11): stored, and said so.
+    assert!(matches!(
+        fake.recv().await,
+        Some(ToClient::FeedStored { n: 1, .. })
+    ));
     // A part of another line inside one breaks the shape.
     let mut broken = super::feed_door::parts(I01, 2, 1, &vec![b'a'; FEED_PART_BYTES + 1]);
     broken.insert(1, super::feed_door::parts(I01, 3, 1, b"x").remove(0));
@@ -709,6 +722,7 @@ async fn an_idle_read_before_the_drain_does_not_end_it() {
 #[tokio::test]
 async fn a_from_sent_again_makes_the_last_idle_stale() {
     let (served, want) = i01();
+    let again: Vec<Vec<u8>> = served.lines[2..].to_vec();
     let mut rig = Rig::start(
         vec![served],
         Duration::from_millis(400),
@@ -738,6 +752,8 @@ async fn a_from_sent_again_makes_the_last_idle_stale() {
             .any(|(_, l)| l.starts_with(br#"{"from":{"n":3}}"#))
     })
     .await;
+    // The service's answer: from line 3, those it holds.
+    rig.fake.with(|s| s.feed_later.extend(again));
     rig.send(ToClient::Verb {
         id: 2,
         verb: "validate".into(),
@@ -1037,5 +1053,244 @@ async fn a_feed_stored_naming_line_0_is_dropped() {
             .map(|(_, l)| String::from_utf8_lossy(l).trim_end().to_owned())
     });
     assert_eq!(first.as_deref(), Some(r#"{"from":{"n":5}}"#));
+    rig.con.stop().await;
+}
+
+/// **An `idle` written before a `from` sent again is not relayed**
+/// (Spec 7.11): the service goes on from the number named at once (the
+/// contract's section 8.5.3), so its answer starts with a line at or
+/// below the highest read when the `from` went. While a verb runs the feed
+/// is not read, and the `idle` lines the service wrote then are read after
+/// the `from`: relayed, the server would take one for an answer and let a
+/// skip stand where the service still holds the line.
+///
+/// Perturbation: in `FeedDoor::read`, relay an `idle` read while a `from`
+/// waits for its answer. The `idle` lines written while the verb ran then
+/// come before line 3.
+///
+/// conforms: web-admin-con-drains-the-feed-to-its-idle-before-a-verb
+#[tokio::test]
+async fn an_idle_written_before_a_from_sent_again_is_not_relayed() {
+    let (served, want) = i01();
+    let again: Vec<Vec<u8>> = served.lines[2..].to_vec();
+    let mut rig = Rig::start(
+        vec![served],
+        Duration::from_millis(200),
+        Duration::from_millis(1500),
+    )
+    .await;
+    rig.admit_show().await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    rig.fake.script(held_validate(&release));
+    rig.send(ToClient::Verb {
+        id: 2,
+        verb: "validate".into(),
+        principal: Principal::Server,
+    })
+    .await;
+    until(&rig.fake, "the validate's start", |s| {
+        s.runs.contains(&"start validate".to_owned())
+    })
+    .await;
+    rig.send(ToClient::FeedFrom {
+        instance: I01.into(),
+        n: 3,
+    })
+    .await;
+    // Idle lines written while the verb runs and the feed is not read.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    release.notify_one();
+    loop {
+        if let FromClient::Verb { id: 2, .. } = rig.next().await {
+            break;
+        }
+    }
+    until(&rig.fake, "the from again", |s| {
+        s.feed_heard
+            .iter()
+            .any(|(_, l)| l.starts_with(br#"{"from":{"n":3}}"#))
+    })
+    .await;
+    rig.fake.with(|s| s.feed_later.extend(again));
+    let mut parts = Parts::default();
+    loop {
+        match rig.next().await {
+            FromClient::FeedIdle { next, .. } => {
+                panic!("an idle naming line {next} came before the from's answer")
+            }
+            FromClient::Feed {
+                instance,
+                n,
+                part,
+                parts: of,
+                conn,
+                bytes,
+            } => {
+                if let Some(line) = parts.take(instance, n, part, of, conn, &bytes).unwrap() {
+                    assert_eq!(line.n, 3, "the from's answer starts at line 3");
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    // The answer read, the next idle is relayed again.
+    loop {
+        if let FromClient::FeedIdle { next, .. } = rig.next().await {
+            assert_eq!(next, 5);
+            break;
+        }
+    }
+    rig.con.stop().await;
+}
+
+/// **An `idle` naming line 0 is not relayed** (Spec 7.11): lines are
+/// numbered from 1, so it is the service's defect, and the server's
+/// catalog could not hold it.
+///
+/// Perturbation: in `FeedDoor::read`, relay an `idle` naming 0. It then
+/// comes after the first `idle` naming line 5.
+///
+/// conforms: web-admin-con-drains-the-feed-to-its-idle-before-a-verb
+#[tokio::test]
+async fn an_idle_naming_line_0_is_not_relayed() {
+    let (served, want) = i01();
+    let mut rig = Rig::start(
+        vec![served],
+        Duration::from_millis(200),
+        Duration::from_millis(1500),
+    )
+    .await;
+    rig.admit_show().await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    loop {
+        if let FromClient::FeedIdle { .. } = rig.next().await {
+            break;
+        }
+    }
+    rig.fake.with(|s| {
+        s.feed_later
+            .push_back(b"{\"idle\":{\"next\":0}}\n".to_vec())
+    });
+    until(&rig.fake, "the idle naming 0 written", |s| {
+        s.feed_later_written == 1
+    })
+    .await;
+    for _ in 0..2 {
+        loop {
+            if let FromClient::FeedIdle { next, .. } = rig.next().await {
+                assert_eq!(next, 5, "an idle naming line {next} relayed");
+                break;
+            }
+        }
+    }
+    rig.con.stop().await;
+}
+
+/// **A `from` the server's word owes goes before the drain reads** (Spec
+/// 7.11): a second verb queued behind a first drains as soon as the first
+/// answers, before the loop's own turn to send the `from`, and the `idle`
+/// lines the service wrote while the first ran would be relayed though it
+/// wrote them before reading the `from`.
+///
+/// Perturbation: in `drain_feed`, drop the `from` sent before the drain
+/// reads. The `idle` lines written while the first verb ran then come
+/// before line 3.
+///
+/// conforms: web-admin-con-drains-the-feed-to-its-idle-before-a-verb
+#[tokio::test]
+async fn a_from_owed_goes_before_a_queued_verb_drains() {
+    let (served, want) = i01();
+    let again: Vec<Vec<u8>> = served.lines[2..].to_vec();
+    let mut rig = Rig::start(
+        vec![served],
+        Duration::from_millis(200),
+        Duration::from_millis(1500),
+    )
+    .await;
+    rig.admit_show().await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    rig.fake.script(held_validate(&release));
+    rig.send(ToClient::Verb {
+        id: 2,
+        verb: "validate".into(),
+        principal: Principal::Server,
+    })
+    .await;
+    until(&rig.fake, "the validate's start", |s| {
+        s.runs.contains(&"start validate".to_owned())
+    })
+    .await;
+    rig.send(ToClient::FeedFrom {
+        instance: I01.into(),
+        n: 3,
+    })
+    .await;
+    rig.send(ToClient::Verb {
+        id: 3,
+        verb: "show".into(),
+        principal: Principal::Server,
+    })
+    .await;
+    // Idle lines written while the first verb runs and the feed is not read.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    release.notify_one();
+    // What came before the first verb's answer was read before it began.
+    loop {
+        if let FromClient::Verb { id: 2, .. } = rig.next().await {
+            break;
+        }
+    }
+    until(&rig.fake, "the from again", |s| {
+        s.feed_heard
+            .iter()
+            .any(|(_, l)| l.starts_with(br#"{"from":{"n":3}}"#))
+    })
+    .await;
+    rig.fake.with(|s| s.feed_later.extend(again));
+    let mut parts = Parts::default();
+    loop {
+        match rig.next().await {
+            FromClient::FeedIdle { next, .. } => {
+                panic!("an idle naming line {next} came before the from's answer")
+            }
+            FromClient::Feed {
+                instance,
+                n,
+                part,
+                parts: of,
+                conn,
+                bytes,
+            } => {
+                if let Some(line) = parts.take(instance, n, part, of, conn, &bytes).unwrap() {
+                    assert_eq!(line.n, 3, "the from's answer starts at line 3");
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    loop {
+        if let FromClient::Verb { id: 3, .. } = rig.next().await {
+            break;
+        }
+    }
     rig.con.stop().await;
 }

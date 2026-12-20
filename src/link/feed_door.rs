@@ -49,6 +49,14 @@ pub(crate) struct FeedDoor {
     freed: Option<(String, u64)>,
     /// **The server's `feed_from`**, sent on the connection of its instance.
     again: Option<(String, u64)>,
+    /// **A `from` sent again, its answer not yet read**: the highest line
+    /// its answer may start at. The service goes on from the number named
+    /// at once, those it holds first, or a `gone` (contract section
+    /// 8.5.3), so its answer starts with a line at or below the highest
+    /// read when the `from` went, or a `gone`. An `idle` read before that
+    /// was written before the `from` and says nothing of it: it is not
+    /// relayed, so the server never lets a skip stand on it.
+    answering: Option<u64>,
     /// The next line the feed will send on this connection, by what it
     /// carried: the `from` sent, a `gone`'s `oldest`, a line's number and one.
     expect: u64,
@@ -76,6 +84,7 @@ impl FeedDoor {
             last_instance: None,
             taken: 0,
             freed: None,
+            answering: None,
             again: None,
             expect: 1,
             caught: false,
@@ -204,6 +213,7 @@ impl FeedDoor {
             self.stored = None;
         }
         self.again = None;
+        self.answering = None;
         let instance = conn.instance.clone();
         self.last_instance = Some(instance.clone());
         tracing::info!(
@@ -267,11 +277,34 @@ impl FeedDoor {
         let carried = conn.highest().is_some();
         match got {
             Got::Line { n, bytes, .. } => {
+                if self.answering.is_some_and(|at| n <= at) {
+                    self.answering = None;
+                }
                 self.expect = n.saturating_add(1);
                 self.caught = false;
                 parts(&instance, n, self.count, &bytes)
             }
+            // Lines are numbered from 1: an `idle` naming 0 is the
+            // service's defect, never relayed.
+            Got::Idle { next: 0 } => {
+                tracing::warn!(
+                    "{}: an idle naming line 0, the service's defect, dropped",
+                    self.agent
+                );
+                Vec::new()
+            }
+            // An `idle` at or below the mark is the answer itself, of a
+            // service holding nothing from the number named: one written
+            // before names a line past the highest read.
+            Got::Idle { next } if self.answering.is_some_and(|at| next > at) => {
+                tracing::debug!(
+                    "{}: an idle naming line {next}, written before the from sent again, not relayed",
+                    self.agent
+                );
+                Vec::new()
+            }
             Got::Idle { next } => {
+                self.answering = None;
                 self.caught = next == self.expect;
                 vec![FromClient::FeedIdle {
                     instance,
@@ -280,6 +313,7 @@ impl FeedDoor {
                 }]
             }
             Got::Gone { oldest } => {
+                self.answering = None;
                 self.expect = oldest;
                 self.caught = false;
                 vec![FromClient::FeedGone {
@@ -310,6 +344,7 @@ impl FeedDoor {
             }
             // **A rewind makes the last `idle` stale**: the service sends
             // from `n` again, and a drain waits for the `idle` after it.
+            self.answering = Some(conn.highest().unwrap_or(0).max(n));
             self.expect = n;
             self.caught = false;
         }

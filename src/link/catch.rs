@@ -40,6 +40,21 @@ pub const RETRY: Duration = Duration::from_secs(5);
 /// service read the ask, since the service idles only after 5 seconds of
 /// quiet: one that names a line past the hole says the hole stands.
 pub const ASK_SETTLES: Duration = Duration::from_secs(6);
+/// How long a frame to admin-con's connection waits for room.
+pub const SEND_BOUND: Duration = Duration::from_secs(5);
+/// **The highest number the catalog holds**: its columns are `BIGINT`, so a
+/// number past it from the wire would be refused at every commit and
+/// block the catch for good. A line, `gone` or `idle` naming one is
+/// dropped before it is kept.
+pub const MAX_N: u64 = i64::MAX as u64;
+/// The catalog's bound on a body's name (`last_body`).
+pub const BODY_NAME: usize = 64;
+
+/// **A count from a line, kept where the catalog can hold it**: a value
+/// past `BIGINT` is none, never a negative number a `CHECK` refuses.
+fn fits(v: Option<u64>) -> Option<u64> {
+    v.filter(|v| *v <= MAX_N)
+}
 
 /// The catch's bounds and its store, from the server's configuration.
 #[derive(Debug, Clone)]
@@ -115,6 +130,9 @@ struct Inner {
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     retry: Duration,
     ask_settles: Duration,
+    /// How long a frame to the connection waits for room: five seconds,
+    /// or the retry where it is shorter, as in the tests.
+    send_bound: Duration,
 }
 
 struct Agent {
@@ -135,6 +153,10 @@ struct State {
     hole: Option<Hole>,
     full: bool,
     failing: bool,
+    /// **A `feed_stored` whose send failed**, sent again at the writer's
+    /// next pass: a held agent writes nothing new, so no later commit
+    /// would send it.
+    owed: Option<ToClient>,
 }
 
 /// Where a line is written: the feed's own file, or a run's.
@@ -153,6 +175,10 @@ struct Feed {
     /// skip that stood), so the next line's `prev` is not checked.
     last_hash: Option<String>,
     stored: u64,
+    /// **The stored line's digest**, the sha256 of line `stored`: a new
+    /// connection carries that line again (`feed_next` names it), and it is
+    /// compared by this digest, never by reading its file.
+    stored_hash: Option<String>,
     on_full: Option<String>,
     run: Option<RunRow>,
     /// The highest held when the trace connection opened: an event at or
@@ -301,13 +327,34 @@ impl Catch {
             *place = (*place).max(feed.place);
         }
         let mut again: Vec<(crate::store::catch::FeedRow, Vec<Numbered>)> = Vec::new();
+        // **What the catalog names and the store no longer holds** (Spec
+        // 7.11): a feed's folder gone, or a file shorter than its row, is a
+        // loss, a break and an alert, never skipped.
+        let mut lost: Vec<(String, String, BreakRow)> = Vec::new();
         for feed in feeds {
             let dir = folder(&cfg.dir, &feed.feed_id);
+            let runs = store.runs_of_feed(&feed.feed_id).await?;
+            let stored_anything = feed.feed_bytes > 0 || runs.iter().any(|r| r.file_bytes > 0);
             if !dir.is_dir() {
+                if stored_anything {
+                    lost.push((
+                        feed.agent_id.clone(),
+                        feed.feed_id.clone(),
+                        BreakRow {
+                            n: 1,
+                            kind: "lost",
+                            said: format!(
+                                "the trace store holds no folder for feed {}: every line it stored, through line {}, is lost",
+                                feed.feed_id, feed.last_n
+                            ),
+                            bytes: None,
+                            sha256: None,
+                        },
+                    ));
+                }
                 continue;
             }
             let is_latest = latest.get(&feed.agent_id) == Some(&feed.place);
-            let runs = store.runs_of_feed(&feed.feed_id).await?;
             let mut keep: HashMap<PathBuf, u64> = runs
                 .iter()
                 .map(|r| {
@@ -321,6 +368,35 @@ impl Catch {
                 path_of(&cfg.dir, &feed.feed_id, File::Feed),
                 feed.feed_bytes,
             );
+            // Each file the catalog names, held shorter than its row or not
+            // at all: the bytes past what it holds are lost.
+            let first_of = |path: &Path| -> u64 {
+                runs.iter()
+                    .find(|r| path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)) == path)
+                    .map_or(1, |r| r.run_n)
+            };
+            for (path, len) in &keep {
+                let held = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+                if held < *len {
+                    let name = path
+                        .file_name()
+                        .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+                    lost.push((
+                        feed.agent_id.clone(),
+                        feed.feed_id.clone(),
+                        BreakRow {
+                            n: first_of(path),
+                            kind: "lost",
+                            said: format!(
+                                "the trace store's {name} of feed {} holds {held} bytes where {len} were stored: what it held past them is lost",
+                                feed.feed_id
+                            ),
+                            bytes: Some(len - held),
+                            sha256: None,
+                        },
+                    ));
+                }
+            }
             let mut lines = Vec::new();
             for entry in std::fs::read_dir(&dir)? {
                 let path = entry?.path();
@@ -330,8 +406,13 @@ impl Catch {
                     continue;
                 }
                 if is_latest {
-                    let bytes = std::fs::read(&path)?;
-                    lines.extend(whole_lines(&bytes[len.unwrap_or(0) as usize..]));
+                    // Only what lies past the catalog's length is read.
+                    use std::io::{Read, Seek};
+                    let mut file = std::fs::File::open(&path)?;
+                    file.seek(std::io::SeekFrom::Start(len.unwrap_or(0)))?;
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes)?;
+                    lines.extend(whole_lines(&bytes));
                 }
                 match len {
                     Some(len) => {
@@ -369,8 +450,30 @@ impl Catch {
                 agents: Mutex::new(HashMap::new()),
                 retry,
                 ask_settles,
+                send_bound: retry.min(SEND_BOUND),
             }),
         };
+        for (agent_id, feed_id, b) in lost {
+            let id: AgentId = agent_id
+                .parse()
+                .map_err(|_| anyhow::anyhow!("a catalog row names agent {agent_id}"))?;
+            tracing::error!("{id}: {}", b.said);
+            catch
+                .inner
+                .store
+                .keep_breaks(&feed_id, std::slice::from_ref(&b))
+                .await?;
+            catch.mark(&id, &b.said);
+            catch.raise(
+                &id,
+                "trace store lost lines",
+                format!(
+                    "{}; the agent's service no longer holds them, since they were taken",
+                    b.said
+                ),
+                b.said.clone(),
+            );
+        }
         for (feed, mut lines) in again {
             let id: AgentId = feed
                 .agent_id
@@ -451,6 +554,7 @@ impl Catch {
                     feed_id: row.feed_id,
                     instance: row.instance,
                     highest: row.last_n,
+                    stored_hash: row.last_hash.clone(),
                     last_hash: Some(row.last_hash.unwrap_or_else(|| ZEROS.to_owned())),
                     stored: row.last_n,
                     on_full: open.as_ref().and_then(|r| r.on_full.clone()),
@@ -508,6 +612,8 @@ impl Catch {
         let same = {
             let mut state = agent.state.lock().expect("state");
             state.link = Some(link);
+            // The opening sends what is stored itself.
+            state.owed = None;
             match &mut state.feed {
                 Some(f) if f.instance == instance => {
                     f.opened_at = f.highest;
@@ -535,6 +641,7 @@ impl Catch {
             highest: 0,
             last_hash: Some(ZEROS.to_owned()),
             stored: 0,
+            stored_hash: None,
             on_full: None,
             run: None,
             opened_at: 0,
@@ -599,6 +706,12 @@ impl Catch {
         n: u64,
         bytes: Vec<u8>,
     ) -> anyhow::Result<Vec<Out>> {
+        if n > MAX_N {
+            tracing::warn!(
+                "{id}: line {n} of instance {instance} is past the catalog's numbers, dropped"
+            );
+            return Ok(Vec::new());
+        }
         let agent = self.loaded(id).await?;
         let value: Option<serde_json::Value> = serde_json::from_slice(&bytes).ok();
         // **A line the catch already holds** is compared byte for byte, with
@@ -606,6 +719,7 @@ impl Catch {
         enum Again {
             New,
             Held(Arc<Vec<u8>>),
+            Digest(String),
             Filed(PathBuf),
         }
         let again = {
@@ -624,6 +738,10 @@ impl Catch {
                 .find(|(fid, m, _)| *fid == f.feed_id && *m == n)
             {
                 Again::Held(held.clone())
+            } else if n == f.stored
+                && let Some(digest) = &f.stored_hash
+            {
+                Again::Digest(digest.clone())
             } else {
                 let file = f
                     .segments
@@ -635,22 +753,25 @@ impl Catch {
                 Again::Filed(path_of(&self.inner.cfg.dir, &f.feed_id, file))
             }
         };
-        let again = match again {
+        // Whether the line came again with the same bytes: none where the
+        // catch never held it.
+        let same: Option<Option<bool>> = match again {
             Again::New => None,
-            Again::Held(held) => Some(Some(held.as_ref().clone())),
-            Again::Filed(path) => Some(read_line(&path, n).await),
+            Again::Held(held) => Some(Some(held.as_slice() == bytes.as_slice())),
+            Again::Digest(digest) => Some(Some(sha256_hex(&bytes) == digest)),
+            Again::Filed(path) => Some(read_line(&path, n).await.map(|held| held == bytes)),
         };
-        if let Some(held) = again {
+        if let Some(same) = same {
             // **A line below the highest held that no file holds** is one
             // a `gone` or a skip passed: the catch never had it, and keeps
             // nothing of it now.
-            if held.is_none() {
+            if same.is_none() {
                 tracing::warn!(
                     "{id}: line {n} of instance {instance} came below the highest held and the catch never held it, dropped"
                 );
                 return Ok(Vec::new());
             }
-            if held.as_deref() != Some(bytes.as_slice()) {
+            if same == Some(false) {
                 let mut state = agent.state.lock().expect("state");
                 let feed_id = state
                     .feed
@@ -764,6 +885,13 @@ impl Catch {
             .and_then(|v| v.as_object())
             .and_then(|o| o.keys().find(|k| *k != "n" && *k != "prev").cloned())
             .unwrap_or_else(|| "unparsed".to_owned());
+        // **A body's name the catalog cannot hold** is kept as `unnamed`:
+        // the line is still written whole, and its own bytes keep the name.
+        let body = if body.is_empty() || body.len() > BODY_NAME {
+            "unnamed".to_owned()
+        } else {
+            body
+        };
         let member = value.as_ref().and_then(|v| v.get(&body));
         let mut file = f.run.as_ref().map_or(File::Feed, |r| File::Run(r.run_n));
         match (body.as_str(), member) {
@@ -792,7 +920,7 @@ impl Catch {
                 f.run = Some(RunRow {
                     feed_id: f.feed_id.clone(),
                     run_n: n,
-                    buffer: run.get("buffer").and_then(|b| b.as_u64()),
+                    buffer: fits(run.get("buffer").and_then(|b| b.as_u64())),
                     on_full: text(run, "on_full")
                         .filter(|s| *s == "hold" || *s == "mark_gap")
                         .map(str::to_owned),
@@ -829,22 +957,27 @@ impl Catch {
                     n,
                     kind: "gap",
                     said: gap_said(f.on_full.as_deref(), lines, bytes),
-                    bytes: Some(bytes),
+                    bytes: fits(Some(bytes)),
                     sha256: None,
                 });
             }
             ("malformed", Some(m)) => {
                 let bytes = m.get("bytes").and_then(|b| b.as_u64()).unwrap_or(0);
-                let digest = text(m, "sha256").unwrap_or("not named");
+                // **Only a digest's own shape enters the sentence**: the
+                // service's text is otherwise unbounded, and a sentence past
+                // the catalog's bound would be refused at every commit.
+                let digest = text(m, "sha256")
+                    .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .map(str::to_ascii_lowercase);
+                let named = digest.as_deref().unwrap_or("not named");
                 breaks.push(BreakRow {
                     n,
                     kind: "malformed",
                     said: format!(
-                        "line {n} was not carried: the agent's line was {bytes} bytes and not one JSON object, or past the bound; its digest is {digest}"
+                        "line {n} was not carried: the agent's line was {bytes} bytes and not one JSON object, or past the bound; its digest is {named}"
                     ),
-                    bytes: Some(bytes),
-                    sha256: (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
-                        .then(|| digest.to_ascii_lowercase()),
+                    bytes: fits(Some(bytes)),
+                    sha256: digest,
                 });
             }
             ("on_full", Some(setting)) => {
@@ -902,6 +1035,12 @@ impl Catch {
     /// **A `gone`** (Spec 7.11): the lines below `oldest` were taken
     /// already; those the catch does not hold are a break.
     pub async fn gone(&self, id: &AgentId, instance: &str, oldest: u64) -> anyhow::Result<()> {
+        if oldest > MAX_N {
+            tracing::warn!(
+                "{id}: a gone naming line {oldest}, past the catalog's numbers, dropped"
+            );
+            return Ok(());
+        }
         let agent = self.loaded(id).await?;
         let mut state = agent.state.lock().expect("state");
         let state = &mut *state;
@@ -937,6 +1076,10 @@ impl Catch {
     /// settled with the hole's first line still not sent, the skip stands
     /// as a break and the catch goes on from the first line it dropped.
     pub async fn idle(&self, id: &AgentId, instance: &str, next: u64) -> anyhow::Result<Vec<Out>> {
+        if next > MAX_N {
+            tracing::warn!("{id}: an idle naming line {next}, past the catalog's numbers, dropped");
+            return Ok(Vec::new());
+        }
         let agent = self.loaded(id).await?;
         let mut out = Vec::new();
         let mut state = agent.state.lock().expect("state");
@@ -992,10 +1135,76 @@ impl Catch {
         Ok(out)
     }
 
+    /// **A frame not sent, left owed**: a `feed_stored` is kept to send
+    /// again, the highest kept; an ask again unmarks its hole.
+    fn owe(&self, agent: &Agent, frame: ToClient) {
+        let mut state = agent.state.lock().expect("state");
+        match frame {
+            ToClient::FeedStored { n, .. } => {
+                let higher = match &state.owed {
+                    Some(ToClient::FeedStored { n: owed, .. }) => n > *owed,
+                    _ => true,
+                };
+                if higher {
+                    state.owed = Some(frame);
+                }
+            }
+            ToClient::FeedFrom { n, .. } => {
+                if let Some(h) = &mut state.hole
+                    && h.at == n
+                {
+                    h.asked = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// **What is owed now**: the `feed_stored` not sent, and the ask again
+    /// of a full catch whose room has returned and that nobody asked.
+    fn due(&self, agent: &Agent) -> Vec<ToClient> {
+        let mut state = agent.state.lock().expect("state");
+        let state = &mut *state;
+        if state.link.is_none() {
+            return Vec::new();
+        }
+        let mut due: Vec<ToClient> = state.owed.take().into_iter().collect();
+        if let Some(f) = &state.feed
+            && let Some(h) = &mut state.hole
+            && h.why == Why::Full
+            && h.asked.is_none()
+        {
+            let total = self.inner.total.load(Ordering::Relaxed);
+            let room = state.held.is_empty()
+                || (state.held_bytes < self.inner.cfg.agent_bytes
+                    && total < self.inner.cfg.total_bytes);
+            if room {
+                h.asked = Some(Instant::now());
+                state.full = false;
+                due.push(ToClient::FeedFrom {
+                    instance: f.instance.clone(),
+                    n: h.at,
+                });
+            }
+        }
+        due
+    }
+
+    /// Whether anything is owed, for the writer's next pass.
+    fn owes(&self, agent: &Agent) -> bool {
+        let state = agent.state.lock().expect("state");
+        state.link.is_some()
+            && (state.owed.is_some()
+                || state
+                    .hole
+                    .as_ref()
+                    .is_some_and(|h| h.why == Why::Full && h.asked.is_none()))
+    }
+
     /// **Stored**: the writer committed every line through `n` of
     /// `feed_id`. They leave memory, and where the catch was full and room
     /// has returned, the server asks again from the first line it dropped.
-    fn stored(&self, agent: &Agent, feed_id: &str, n: u64) -> Vec<ToClient> {
+    fn stored(&self, agent: &Agent, feed_id: &str, n: u64, hash: String) -> Vec<ToClient> {
         let mut frames = Vec::new();
         let mut state = agent.state.lock().expect("state");
         let state = &mut *state;
@@ -1010,7 +1219,10 @@ impl Catch {
         state.held_bytes -= freed;
         self.inner.total.fetch_sub(freed, Ordering::Relaxed);
         if let Some(f) = state.feed.as_mut().filter(|f| f.feed_id == feed_id) {
-            f.stored = f.stored.max(n);
+            if n >= f.stored {
+                f.stored = n;
+                f.stored_hash = Some(hash);
+            }
             frames.push(ToClient::FeedStored {
                 instance: f.instance.clone(),
                 n: f.stored,
@@ -1058,14 +1270,62 @@ fn whole_lines(bytes: &[u8]) -> Vec<Numbered> {
 }
 
 /// **A line held in a file**, found by its number, for comparing one that
-/// came again: none where the file does not hold it.
+/// came again: none where the file does not hold it. Read a line at a
+/// time, so what is held in memory is one line, never the file: a run's
+/// file can be gigabytes. The line at the highest stored, the one a new
+/// connection carries again, is compared by its digest and never read.
 async fn read_line(path: &Path, n: u64) -> Option<Vec<u8>> {
-    let bytes = tokio::fs::read(path).await.ok()?;
+    let file = tokio::fs::File::open(path).await.ok()?;
+    let mut reader = tokio::io::BufReader::new(file);
     let head = format!("{{\"n\":{n},");
-    bytes
-        .split(|b| *b == b'\n')
-        .find(|line| line.starts_with(head.as_bytes()))
-        .map(<[u8]>::to_vec)
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = tokio::io::AsyncBufReadExt::read_until(&mut reader, b'\n', &mut line)
+            .await
+            .ok()?;
+        if read == 0 {
+            return None;
+        }
+        if line.starts_with(head.as_bytes()) {
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            }
+            return Some(line);
+        }
+    }
+}
+
+/// **The catch's frames to admin-con**, each waiting at most the send
+/// bound for room. One that is not sent is left owed (Spec 7.11): a
+/// `feed_stored` goes again at the writer's next pass, and an ask again is
+/// unmarked, so the next pass asks again. Nothing is owed with no
+/// connection: the next one's opening names the line and what is stored.
+async fn send(catch: &Catch, agent: &Agent, frames: Vec<ToClient>) {
+    let link = agent.state.lock().expect("state").link.clone();
+    for frame in frames {
+        let sent = match &link {
+            Some(link) => tokio::time::timeout(catch.inner.send_bound, link.send(frame.clone()))
+                .await
+                .is_ok_and(|r| r.is_ok()),
+            None => false,
+        };
+        if !sent && link.is_some() {
+            tracing::warn!(
+                "{}: {} not sent to admin-con within {:?}; sent again at the next pass",
+                agent.id,
+                crate::link::client::to_client_name(&frame),
+                catch.inner.send_bound
+            );
+            catch.owe(agent, frame);
+        }
+    }
+    agent.wake.notify_one();
+}
+
+/// **Sync a folder**, so the names created in it survive a crash.
+async fn sync_folder(dir: &Path) -> std::io::Result<()> {
+    tokio::fs::File::open(dir).await?.sync_all().await
 }
 
 /// **One agent's writer** (Spec 7.11): appends the lines to their files in
@@ -1102,9 +1362,17 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
             batch
         };
         if batch.is_empty() {
+            // **What a failed send left owed** goes again: a `feed_stored`,
+            // and the ask again of a full catch whose room has returned.
+            let due = catch.due(&agent);
+            if !due.is_empty() {
+                send(&catch, &agent, due).await;
+            }
+            let waiting = catch.owes(&agent);
             tokio::select! {
                 _ = agent.wake.notified() => {}
                 _ = stopping.changed() => {}
+                _ = tokio::time::sleep(catch.inner.retry), if waiting => {}
             }
             continue;
         }
@@ -1114,13 +1382,7 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
                 if failing {
                     tracing::info!("{}: the trace store takes writes again", agent.id);
                 }
-                let link = agent.state.lock().expect("state").link.clone();
-                if let Some(link) = link {
-                    for frame in frames {
-                        let _ =
-                            tokio::time::timeout(Duration::from_secs(5), link.send(frame)).await;
-                    }
-                }
+                send(&catch, &agent, frames).await;
             }
             Err(e) => {
                 let first = {
@@ -1213,18 +1475,53 @@ async fn write(
                     let path = path_of(dir, &feed_id, *file);
                     if *n > 0 {
                         if !files.contains_key(&path) {
-                            if let Some(parent) = path.parent() {
+                            if let Some(parent) = path.parent()
+                                && !tokio::fs::try_exists(parent).await?
+                            {
                                 tokio::fs::create_dir_all(parent).await?;
+                                // **A new folder is synced into the store's**,
+                                // so a line acknowledged in it survives a crash.
+                                sync_folder(dir).await?;
                             }
+                            let existed = tokio::fs::try_exists(&path).await?;
                             let f = tokio::fs::OpenOptions::new()
                                 .create(true)
                                 .append(true)
                                 .open(&path)
                                 .await?;
+                            if !existed && let Some(parent) = path.parent() {
+                                sync_folder(parent).await?;
+                            }
                             if !durable.contains_key(&path) {
                                 durable.insert(path.clone(), f.metadata().await?.len());
                             }
                             files.insert(path.clone(), f);
+                        }
+                        // **The file holds what was committed before it,
+                        // and nothing more** (Spec 7.11): a cut back after a
+                        // failure may itself have failed, and a line
+                        // appended past bytes no commit names would stand
+                        // beside its own earlier copy. It is cut again, and
+                        // where it cannot be, the batch fails.
+                        if !touched.contains_key(&path) {
+                            let f = files.get(&path).expect("opened above");
+                            let held = f.metadata().await?.len();
+                            let want = durable[&path];
+                            if held != want {
+                                tracing::warn!(
+                                    "{}: {} holds {held} bytes where {want} were committed, cut back before it is written",
+                                    agent.id,
+                                    path.display()
+                                );
+                                f.set_len(want).await?;
+                                let now = f.metadata().await?.len();
+                                if now != want {
+                                    anyhow::bail!(
+                                        "{} holds {now} bytes where {want} were committed, and cutting it back failed",
+                                        path.display()
+                                    );
+                                }
+                            }
                         }
                         touched.entry(path.clone()).or_insert(durable[&path]);
                         let f = files.get_mut(&path).expect("opened above");
@@ -1234,7 +1531,7 @@ async fn write(
                         f.write_all(&line).await?;
                         f.flush().await?;
                         commit.last = Some((*n, hash.clone(), body.clone(), Utc::now()));
-                        last_n = Some(*n);
+                        last_n = Some((*n, hash.clone()));
                     }
                     if let Some(run) = run {
                         runs.retain(|r| r.run_n != run.run_n);
@@ -1285,15 +1582,26 @@ async fn write(
                 }
             }
             Ok(match last_n {
-                Some(n) => catch.stored(agent, &feed_id, n),
+                Some((n, hash)) => catch.stored(agent, &feed_id, n, hash),
                 None => Vec::new(),
             })
         }
         Err(e) => {
             files.clear();
+            // Cut back to what was committed; where that fails, the next
+            // batch finds the file's length and cuts it again before it
+            // writes, or fails.
             for (path, len) in &touched {
-                if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
-                    let _ = f.set_len(*len);
+                let cut = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .and_then(|f| f.set_len(*len));
+                if let Err(cut) = cut {
+                    tracing::warn!(
+                        "{}: cutting {} back to {len} bytes failed: {cut}; the next write cuts it first",
+                        agent.id,
+                        path.display()
+                    );
                 }
             }
             Err(e)

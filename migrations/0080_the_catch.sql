@@ -77,7 +77,7 @@ CREATE TABLE trace_break (
   feed_id trace_feed_id NOT NULL REFERENCES trace_feed (feed_id),
   n BIGINT NOT NULL CHECK (n IS NOT NULL AND n >= 1),
   kind TEXT NOT NULL CHECK (kind IS NOT NULL AND kind IN (
-    'skipped', 'gone', 'chain', 'twice', 'gap', 'malformed'
+    'skipped', 'gone', 'chain', 'twice', 'gap', 'malformed', 'lost'
   )),
   said TEXT NOT NULL CHECK (said IS NOT NULL AND length(said) BETWEEN 1 AND 1024),
   bytes BIGINT CHECK (bytes IS NULL OR bytes >= 0),

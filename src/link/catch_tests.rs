@@ -1059,10 +1059,8 @@ async fn the_catalog_keeps_its_rows() {
 async fn a_commit_written_again_keeps_its_breaks_once() {
     let Some(rig) = rig().await else { return };
     let store = &rig.lab.store;
-    let (row, _) = store
-        .open_feed("tf-00000000000000a1", &rig.karl.id, I01)
-        .await
-        .unwrap();
+    let id = store.mint_key("tf").await.unwrap();
+    let (row, _) = store.open_feed(&id, &rig.karl.id, I01).await.unwrap();
     let commit = crate::store::catch::Commit {
         last: Some((1, "a".repeat(64), "feed".to_owned(), chrono::Utc::now())),
         feed_bytes: Some(10),
@@ -1338,4 +1336,412 @@ async fn after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken() {
             .is_empty()
     );
     second.stop().await;
+}
+
+/// Frames from a channel until one matches, within `SOON`.
+async fn recv_until(
+    rx: &mut tokio::sync::mpsc::Receiver<ToClient>,
+    what: &str,
+    want: impl Fn(&ToClient) -> bool,
+) -> ToClient {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        match tokio::time::timeout_at(until, rx.recv()).await {
+            Ok(Some(frame)) if want(&frame) => return frame,
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("the channel closed before {what}"),
+            Err(_) => panic!("never {what}"),
+        }
+    }
+}
+
+/// **A line carried again at the highest stored is compared by its
+/// digest, never by reading its file** (Spec 7.11): `feed_next` names that
+/// line, so every reconnection sends it, and a run's file can be
+/// gigabytes. A line below it is read from its file a line at a time.
+///
+/// The run's file is extended to 1 GiB, and its copy of line 4 is changed:
+/// line 4 sent again, the same bytes, is no break, since its digest is the
+/// one stored; line 3, read from the file, is no break the same bytes and
+/// a break with others.
+///
+/// Perturbation: in `Catch::line`, compare the line at the highest stored
+/// by its file. The changed copy then makes line 4 a break.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn a_line_at_the_highest_stored_is_compared_by_its_digest() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), event(2)]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 4).await;
+    let row = rig.feed().await;
+    let run = rig.file(&row.feed_id, "run-2.ndjson");
+    // Line 4's copy changed in place, then a gigabyte, sparse, past it.
+    let mut held = std::fs::read(&run).unwrap();
+    let at = held.len() - lines[3].len() - 1;
+    held[at + 20] ^= 0x01;
+    std::fs::write(&run, &held).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&run)
+        .unwrap()
+        .set_len(1 << 30)
+        .unwrap();
+    rig.send(I01, 4, &lines[3]).await;
+    rig.send(I01, 3, &lines[2]).await;
+    let mut other = lines[2].clone();
+    let last = other.len() - 2;
+    other[last] = b'9';
+    rig.send(I01, 3, &other).await;
+    let until = tokio::time::Instant::now() + SOON;
+    while rig.breaks(&row.feed_id).await.is_empty() {
+        assert!(tokio::time::Instant::now() < until, "no break kept");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        rig.breaks(&row.feed_id)
+            .await
+            .iter()
+            .map(|b| (b.n, b.kind))
+            .collect::<Vec<_>>(),
+        [(3, "twice")]
+    );
+}
+
+/// **An opening whose answer was lost is answered again** (Spec 7.11):
+/// the writer tries again and finds its own feed the latest, and the store
+/// answers that feed, with the runs its opening closed, never a refusal
+/// that would hold the catch for good.
+///
+/// Perturbation: in `Store::open_feed`, drop the answer of an opening
+/// already committed. The second opening then inserts the feed again and
+/// is refused.
+///
+/// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
+#[tokio::test]
+async fn an_opening_whose_answer_was_lost_is_answered_again() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into()]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 2).await;
+    let store = &rig.lab.store;
+    let id = store.mint_key("tf").await.unwrap();
+    let first = store.open_feed(&id, &rig.karl.id, I02).await.unwrap();
+    let again = store.open_feed(&id, &rig.karl.id, I02).await.unwrap();
+    assert_eq!(first, again);
+    assert_eq!(first.1, [2]);
+    assert!(
+        store.open_feed(&id, &rig.karl.id, I03).await.is_err(),
+        "the same feed of another instance"
+    );
+}
+
+/// **A file is cut back to what was committed before anything is
+/// appended to it** (Spec 7.11): where the cut after a failed commit fails
+/// too, the next write finds the file's length and cuts it first, so no
+/// line stands beside its own earlier copy.
+///
+/// The commit is refused by a trigger on this feed's row and the run's
+/// file is made read only, so the cut back fails; both are then undone.
+///
+/// Perturbation: in `link::catch::write`, drop the check of the file's
+/// length before it is written. Line 4 is then in the run's file twice.
+///
+/// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
+#[tokio::test]
+async fn a_cut_back_that_failed_is_cut_again_before_a_write() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), event(2)]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().take(3).enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    let row = rig.feed().await;
+    let run = rig.file(&row.feed_id, "run-2.ndjson");
+    let refuse = format!("refuse_{}", &row.feed_id[3..]);
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION {refuse}() RETURNS trigger AS $$ BEGIN \
+         IF NEW.feed_id = '{id}' THEN RAISE EXCEPTION 'refused for the test'; END IF; \
+         RETURN NEW; END $$ LANGUAGE plpgsql; \
+         CREATE TRIGGER {refuse} BEFORE UPDATE ON trace_feed \
+         FOR EACH ROW EXECUTE FUNCTION {refuse}();",
+        id = row.feed_id
+    )))
+    .execute(&rig.lab.store.pool)
+    .await
+    .unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o400)).unwrap();
+    rig.send(I01, 4, &lines[3]).await;
+    assert!(
+        alert(&rig.lab, &rig.karl.id, "trace store refuses writes")
+            .await
+            .is_some(),
+        "no alert of the refused commit"
+    );
+    // The run's file holds line 4, which no commit names, and cannot be
+    // cut while it is read only.
+    let until = tokio::time::Instant::now() + SOON;
+    while std::fs::metadata(&run).unwrap().len() < with_newlines(&lines[1..4]).len() as u64 {
+        assert!(tokio::time::Instant::now() < until, "line 4 never written");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The trigger first: while the file stays read only no try writes, so
+    // the first try after both commits.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DROP TRIGGER {refuse} ON trace_feed; DROP FUNCTION {refuse}();"
+    )))
+    .execute(&rig.lab.store.pool)
+    .await
+    .unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o600)).unwrap();
+    rig.stored(I01, 4).await;
+    assert_eq!(std::fs::read(&run).unwrap(), with_newlines(&lines[1..4]));
+}
+
+/// **At the server's start, what the catalog names and the store no
+/// longer holds is a break and an alert** (Spec 7.11): a run's file
+/// shorter than its row, and a feed's folder gone, each kept as a `lost`
+/// break, marked and raised, never skipped.
+///
+/// Perturbation: in `Catch::open_inner`, skip the check of a file's length
+/// against its row. The short run's file then has no break.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1)]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    let karl = rig.feed().await;
+    let lena = rig.lab.register("lena").await;
+    let (mut other, _) = feed_connection(&rig.lab, &lena).await;
+    other
+        .send(FromClient::FeedInstance {
+            instance: I02.into(),
+        })
+        .await;
+    let first = line(1, ZEROS, &feed(I02));
+    for frame in super::feed_door::parts(I02, 1, 1, &first) {
+        other.send(frame).await;
+    }
+    loop {
+        match other.recv().await {
+            Some(ToClient::FeedStored { n: 1, .. }) => break,
+            Some(_) => {}
+            None => panic!("lena's line 1 was never stored"),
+        }
+    }
+    let lena_row = rig.lab.store.latest_feed(&lena.id).await.unwrap().unwrap();
+    // Line 3 cut from karl's run, and lena's folder gone.
+    let run = rig.file(&karl.feed_id, "run-2.ndjson");
+    let short = with_newlines(&lines[1..2]).len() as u64;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&run)
+        .unwrap()
+        .set_len(short)
+        .unwrap();
+    std::fs::remove_dir_all(rig.dir.path().join(&lena_row.feed_id)).unwrap();
+    let (alerts, _tasks) = crate::alerting::Alerts::start(rig.lab.store.clone(), None);
+    Catch::open_with(
+        rig.lab.store.clone(),
+        Config {
+            dir: rig.dir.path().to_owned(),
+            agent_bytes: super::catch::AGENT_BYTES,
+            total_bytes: 1 << 30,
+        },
+        alerts,
+        crate::traceview::TraceViews::new(),
+        Duration::from_millis(200),
+        Duration::from_millis(300),
+    )
+    .await
+    .unwrap();
+    let full = with_newlines(&lines[1..3]).len() as u64;
+    assert_eq!(
+        rig.breaks(&karl.feed_id)
+            .await
+            .iter()
+            .map(|b| (b.n, b.kind, b.said.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            2,
+            "lost",
+            format!(
+                "the trace store's run-2.ndjson of feed {} holds {short} bytes where {full} were stored: what it held past them is lost",
+                karl.feed_id
+            )
+        )]
+    );
+    assert_eq!(
+        rig.breaks(&lena_row.feed_id)
+            .await
+            .iter()
+            .map(|b| (b.n, b.kind, b.said.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            1,
+            "lost",
+            format!(
+                "the trace store holds no folder for feed {}: every line it stored, through line 1, is lost",
+                lena_row.feed_id
+            )
+        )]
+    );
+    for agent in [&rig.karl.id, &lena.id] {
+        assert!(
+            alert(&rig.lab, agent, "trace store lost lines")
+                .await
+                .is_some(),
+            "no alert of the loss for {agent}"
+        );
+    }
+}
+
+/// **A line's values the catalog cannot hold never block the catch**
+/// (Spec 7.11): a body's name past 64 characters, a malformed line's
+/// digest text of any length, a count past `BIGINT` and an `idle` naming a
+/// number past it are bounded or dropped before the database, so every
+/// commit goes through.
+///
+/// Perturbation: in `Catch::line`, keep a body's name whatever its length.
+/// The last line's commit is then refused at every try, and line 5 is
+/// never stored. In the malformed line's sentence, name the service's
+/// digest text whatever it is: the sentence passes the catalog's bound,
+/// and line 3 is never stored. In `Catch::idle`, take an `idle` past the
+/// catalog's numbers: line 6 is never stored.
+///
+/// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
+#[tokio::test]
+async fn a_value_the_catalog_cannot_hold_never_blocks_the_catch() {
+    let Some(mut rig) = rig().await else { return };
+    let big = u64::MAX;
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            format!(
+                r#""run":{{"started":"2026-12-20T00:00:00Z","on_full":"mark_gap","buffer":{big}}}"#
+            ),
+            format!(
+                r#""malformed":{{"bytes":{big},"sha256":"{}"}}"#,
+                "z".repeat(2000)
+            ),
+            format!(r#""gap":{{"lines":1,"bytes":{big}}}"#),
+            format!(r#""{}":{{}}"#, "b".repeat(100)),
+            event(1),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().take(3).enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    for (i, bytes) in lines.iter().enumerate().skip(3).take(2) {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 5).await;
+    let row = rig.feed().await;
+    assert_eq!(row.last_body.as_deref(), Some("unnamed"));
+    rig.fake
+        .send(FromClient::FeedIdle {
+            instance: I01.into(),
+            conn: 1,
+            next: big,
+        })
+        .await;
+    rig.send(I01, 6, &lines[5]).await;
+    rig.stored(I01, 6).await;
+    let breaks = rig.breaks(&row.feed_id).await;
+    assert_eq!(
+        breaks
+            .iter()
+            .map(|b| (b.n, b.kind, b.bytes, b.sha256.is_some()))
+            .collect::<Vec<_>>(),
+        [(3, "malformed", None, false), (4, "gap", None, false)]
+    );
+    assert!(
+        breaks[0].said.ends_with("its digest is not named"),
+        "{}",
+        breaks[0].said
+    );
+    let runs = rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap();
+    assert_eq!(runs[0].buffer, None);
+}
+
+/// **A frame not sent is sent again** (Spec 7.11): where the connection's
+/// channel stays full past the send bound, the ask again of a full catch
+/// whose room has returned is left unasked and asked at the writer's next
+/// pass, and the `feed_stored` is sent again, so neither is lost.
+///
+/// Perturbation: in `Catch::owe`, leave the ask's hole marked asked. The
+/// ask again then never comes.
+///
+/// conforms: web-the-catch-is-bounded-and-asks-again-alone
+#[tokio::test]
+async fn a_frame_not_sent_is_sent_again() {
+    let Some(mut rig) = rig_with(600).await else {
+        return;
+    };
+    let mut bodies = vec![feed(I01), RUN.into()];
+    bodies.extend((1..=6).map(event));
+    let lines = chain(1, ZEROS, &bodies);
+    let mut held = 0;
+    let mut first_dropped = None;
+    for (i, l) in lines.iter().enumerate() {
+        if held > 0 && held + l.len() > 600 {
+            first_dropped = Some(i as u64 + 1);
+            break;
+        }
+        held += l.len();
+    }
+    let first_dropped = first_dropped.expect("the lines pass the bound");
+    std::fs::set_permissions(rig.dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    rig.instance(I01).await;
+    rig.wait_feed("the feed's row", |_| true).await;
+    // The catch's frames go to a channel of one, kept full.
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    tx.try_send(ToClient::Accepted).unwrap();
+    let catch = rig.lab.listener.catch().unwrap();
+    catch.instance(&rig.karl.id, I01, tx.clone()).await.unwrap();
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    assert!(
+        alert(&rig.lab, &rig.karl.id, "trace catch full")
+            .await
+            .is_some(),
+        "no alert of the full catch"
+    );
+    std::fs::set_permissions(rig.dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    rig.wait_feed("the lines stored", |r| r.last_n == first_dropped - 1)
+        .await;
+    // Both frames waited past the bound (the rig's, 200 ms) with the
+    // channel full.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(matches!(rx.recv().await, Some(ToClient::Accepted)));
+    let ask = recv_until(&mut rx, "the ask again", |f| {
+        matches!(f, ToClient::FeedFrom { .. })
+    })
+    .await;
+    assert!(
+        matches!(ask, ToClient::FeedFrom { n, .. } if n == first_dropped),
+        "{ask:?}"
+    );
+    drop(tx);
 }

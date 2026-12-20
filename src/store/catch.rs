@@ -209,6 +209,7 @@ impl Store {
                     "chain" => "chain",
                     "twice" => "twice",
                     "gap" => "gap",
+                    "lost" => "lost",
                     _ => "malformed",
                 },
                 said: r.get("said"),
@@ -259,6 +260,29 @@ impl Store {
         .await?
         .as_ref()
         .map(feed_of);
+        // **An opening already committed is answered again** (Spec 7.11):
+        // where its commit's answer was lost, the writer tries again and
+        // finds its own feed the latest. It is that feed, never a second
+        // one, with the runs its opening closed.
+        if let Some(b) = before.as_ref().filter(|b| b.feed_id == feed_id) {
+            if b.instance != instance {
+                anyhow::bail!(
+                    "feed {feed_id} is of instance {}, not {instance}",
+                    b.instance
+                );
+            }
+            let closed = sqlx::query_scalar::<_, i64>(
+                "SELECT run_n FROM trace_run WHERE feed_id =                  (SELECT before_feed FROM trace_feed WHERE feed_id = $1)                  AND closed AND end_reason IS NULL ORDER BY run_n",
+            )
+            .bind(feed_id)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|n| n as u64)
+            .collect();
+            tx.commit().await?;
+            return Ok((b.clone(), closed));
+        }
         let mut closed = Vec::new();
         let (place, joined, before_id, before_n, before_hash) = match &before {
             None => (1, None, None, None, None),
@@ -317,6 +341,19 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok((feed_of(&row), closed))
+    }
+
+    /// **Breaks found at the server's start** (Spec 7.11), kept as one
+    /// commit's are, once each.
+    pub async fn keep_breaks(&self, feed_id: &str, breaks: &[BreakRow]) -> anyhow::Result<()> {
+        self.commit_catch(
+            feed_id,
+            &Commit {
+                breaks: breaks.to_vec(),
+                ..Commit::default()
+            },
+        )
+        .await
     }
 
     /// **One commit of the catch** (Spec 7.11): in one transaction, the

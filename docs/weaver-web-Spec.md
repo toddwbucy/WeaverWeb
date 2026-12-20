@@ -12479,10 +12479,13 @@ each line once (below). **`taken` goes on the newer connection** once it has car
 and on the older until then. It relays each
 line to the server as its exact bytes, base64 in one or more `feed` frames of at most 1 MiB
 of the line each, so a line of the wire's largest size crosses the link's 4 MiB frame bound
-and no byte is re-spelled. **A line is at most 16 MiB** (16,777,216 bytes), since a model
-event can carry up to 8 MiB of a decode seam message (`weaver-types-Spec` section 4.4) with
-its envelope; the server refuses a line past it as a fault of the connection, and the
-bound follows the contract as merged. **admin-con reports `taken` only for lines the server has
+and no byte is re-spelled. **A worker's line is at most 16 MiB** (16,777,216 bytes), since
+a model event can carry up to 8 MiB of a decode seam message (`weaver-types-Spec` section
+4.4) with its envelope, and the service sends one past it as `malformed`; **a feed line is
+that body in its own envelope**, its number, its `prev` and its body's name, so the bound
+on a feed line is 16,777,216 bytes and 256 more, which no envelope passes, in at most 17
+parts. admin-con and the server each refuse a feed line past it as a fault of the
+connection, and the bound follows the contract as merged. **admin-con reports `taken` only for lines the server has
 acknowledged as stored**, never for a line it only relayed: the server's acknowledgment
 names the instance and the highest number it has written and synced with every line below
 it (below), and admin-con sends that number as `taken` on a connection of that instance
@@ -12497,6 +12500,65 @@ service and an `idle` are relayed as they come. admin-con holds no line past the
 acknowledgment and writes none to disk. **admin-con reports each instance it meets**, at
 the trace connection's opening, before any line, so the server knows an instance whose
 lines it never catches.
+
+**The door at version 11 is the trace connection.** admin-con states the capability `feed`
+in its hello only where the service it read the grants from opened at version 11, and that
+hello says the door is closed, with no boundary, since the trace connection opens only once
+the server has named the next line, after the hello's answer. Its `door` frames name no
+boundary either: the door opens with each trace connection, before its `feed_instance`,
+and closes when the connection ends. The server takes such an opening as one with no
+replay, its events caught up at once, and asks `show` at it as at every opening where the
+ceiling grants it (section 7.2); the replay is the catch's, by line number. A `door` frame
+with a boundary from an admin-con that states `feed`, one without from one that does not,
+and any feed frame from one that does not, is malformed. **admin-con holds one trace
+connection at a time**: a reopening follows the end of the one before, so an overlap is the
+service's alone, with a connection admin-con has already let go. **During a verb the feed
+is not read**, as the relay is not at version 10, so that nothing written during the
+invocation is relayed ahead of its answer. Where what the agent writes meanwhile passes
+what the connection's socket holds, a line is not taken whole within 10 seconds of its
+first byte, and the service closes the connection (contract section 8.5.3); its lines stay
+held, and after the answer admin-con asks (`feed_ask`) and opens another from the number
+the server names. Below version 11 the hello and the door are section 7.2's.
+
+```graph
+node: web-admin-con-sends-taken-only-for-what-the-server-stored
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-admin-con-sends-taken-only-for-what-the-server-stored
+```
+
+```graph
+node: web-admin-con-holds-taken-until-the-connection-carries-it
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-admin-con-holds-taken-until-the-connection-carries-it
+```
+
+```graph
+node: web-admin-con-drains-the-feed-to-its-idle-before-a-verb
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-admin-con-drains-the-feed-to-its-idle-before-a-verb
+```
+
+```graph
+node: web-link-takes-the-feed-only-where-the-hello-states-it
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-link-takes-the-feed-only-where-the-hello-states-it
+```
 
 **The catch is the server's memory first, and a line is acknowledged only once it is
 stored.** Each line is held in memory the moment it arrives, and a writer of its own writes
@@ -13193,8 +13255,11 @@ service sent them. From the server, each naming the instance it is for:
 has room again, which admin-con sends as `from` on a connection of that
 instance alone; and `feed_stored`, the highest line written and synced with
 every line below it, which admin-con reports `taken` by the rule of section
-7.11, dropping one of an instance it no longer carries. A line past 16 MiB is a fault of
-the connection.
+7.11, dropping one of an instance it no longer carries. A feed line past its bound (16 MiB
+and 256 bytes, section 7.11) is a fault of the connection. **Only an admin-con that states
+the capability `feed`**, which it does where its service opened at version 11, is sent
+`feed_next` or sends the feed's frames; its hello says the door is closed, and its `door`
+frames name no boundary (section 7.11).
 
 ```graph
 node: web-server-never-asks-a-verb-outside-the-ceiling
@@ -16062,6 +16127,13 @@ a local address, through the same seam that sets the API's base.
 | the Loop lane's loops (section 6.5, act d): opening them asks nothing, no frame and no record; the column lists the latest load's loops, or says the window holds no load, or that the latest load names none; it draws the list and a read where `read-loop` is granted, the install of a saved version by a name and a cap where `install-loop` is, disabled with its reason where none is saved, and a removal where `remove-loop` is; an agent without a grant answers as an unknown one; the list says each laid loop against the latest load the window holds by its name and digest together; a read by name names its loop and draws its file and status, and `none` is said; a named install sends the version its button named, never one saved after the page was drawn, with the name and cap asked, its record keeping both, and its answer names the version, says what came of gate-con and that a name already laid is replaced; an identity of no saved version is 404 with nothing sent; a bad name or cap is 400 on the framed page with no frame and no record, from a person with no grant too; admin's refusal is said in its words on the list, a removal and an install; sent and not confirmed is 502, an install's saying gate-con was not asked; an ask past the page's wait is 202; a removal names its loop, and a person without `remove-loop` is refused with its one record and nothing sent | perturbations in `src/cycle_loops_tests.rs`, each measured 2026-12-18: `the_loops_column_draws_each_form_where_its_grant_carries_it`: draw the removal whatever the grants, and the observer's column offers it; `opening_the_loops_asks_nothing`: ask the list as the column is drawn, and a frame leaves the server; `the_list_says_each_loops_status_against_the_load`: compare by the name alone, and the loop laid again is said to run; `a_read_by_name_draws_its_text_and_status`: ask the read of `default` whatever the form names, and the frame names no loop; `a_named_install_sends_the_saved_head_with_its_name_and_cap`: install at the default cap whatever the form asks, and the frame's cap is not 3; and, on the Planner's review of #475, measured the same day: `an_install_lays_the_version_its_button_named`: install the head at post time, and the frame carries the later version's bytes; `a_named_install_sends_the_saved_head_with_its_name_and_cap`: leave gate-con's step off the answer, and the page does not say it; `a_bad_name_or_cap_is_refused_before_any_record`: judge the form after the grant, and the person with no grant meets 404 and a refusal record |
 | a channel's conversation on the Loop lane (section 6.5, act d): the channels are the positions the stored `routes` rows hold and nothing else, a set the trace records of another channel not drawn; opening them asks nothing; each says the conversation the window's latest serving run records, its opening's sets, each later change and each turn's `conversation`, the last word standing, a `null` clearing and an absent member saying nothing, a `Seeding` run passed over and a serving run's turn writes not taken for one; a channel none names has no conversation, and a run whose `load` has left the window, a tail of it alone in the window or after the serving run's `load`, cannot be told; a set naming no `conversation` says nothing; a set kept and not yet on the record is said beside it until a load's opening records it, and where the record cannot tell, as one it cannot confirm; after an `install-state`, `install-tables` or `restore` answered `ok`, and only at `ok`, each channel whose last set was kept before it is said emptied, the kept sets and the emptying read at one snapshot, and the button sets each such channel again to its last kept conversation, never a refused one, one at a time, a refusal of one by this server said beside its channel and the next asked; admin's answer is said by its exit, kept at 0, refused at 1 (`invocation_in_flight` in the lock's words), not known at any other; sent and not confirmed is 502, past the silence bound 202 naming each channel asked, the asks running on past it; the set is drawn where `set-conversation` is granted, its channel a choice from the rows, the observer's post refused with its one record and nothing sent, whatever the channel; a channel no route holds, a conversation out of the grammar or a form of another shape is 400, framed, with no frame and no record | perturbations in `src/cycle_channels_tests.rs`, measured 2026-12-18 and again on the rebased tree on 2026-12-19: `the_channels_are_the_routes_positions_and_nothing_else`: draw the channels from the trace's sets too, and channel 9 is drawn; `the_conversation_is_the_serving_runs_last_word`: keep each channel's first word, and channel 0 reads `a`; `what_the_record_cannot_tell_is_said_so`: say a run with no load in the window has no conversation, and the channel does not say it cannot tell; take only a `turn.started` for a run's sign, and a `conversation.set` alone is said no run; draw a kept setting only beside a record, and it is not said where the record cannot tell; drop `seeding_mark`'s turn test, and the serving run with a turn's write is taken for a `Seeding` run; read only the serving run (CodeRabbit on #484), and a later run's set after its `load` shows the serving run's word; take a set naming no `conversation` for a `null`, and it clears the channel; `a_kept_setting_shows_until_the_record_shows_it`: say the kept setting whatever the record shows, and it stands beside the load that took it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: read the last set whether or not it was kept, and channel 5's last kept conversation is said to be the refused one; `the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing`: draw the set whatever the grants, and the observer's column offers it; take a field the form does not carry, or a body on set-again, and the set is asked or set-again says nothing was emptied; answer a channel no route holds as plain text, and the page is not framed; judge the channel whatever the grants, and the observer's set of channel 7 is 400 with no record; `src/cycle_routes_tests.rs`, `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read`: draw the channels' link without the turn, and it names none; measured 2026-12-19: `a_sets_answer_is_said_by_its_exit`: say "not kept" at every exit but 0, and exit 2 is said refused; `sent_and_not_confirmed_is_502_and_past_the_wait_202`: answer 200 where every set was unconfirmed, and the page is not 502; cancel the sets' task at the silence bound (CodeRabbit on #484), and channel 4 is never asked; `a_refusal_of_set_agains_first_channel_lists_them_all`: return at the first refusal, and channel 4 is not listed; `each_emptying_line_empties_at_its_ok_and_set_again_skips_a_later_set`: drop `install-state` or `install-tables` from `EMPTYING`, and its emptying is not said; drop the emptying read's `ok` filter, and the refused `restore` is said; drop set-again's filter by the emptying's time, and the channel set after it is asked again; `the_kept_and_the_emptying_are_read_at_one_snapshot` (CodeRabbit on #484): read at `READ COMMITTED`, and the emptying is read without the keep after it |
 | every other event is marked trace only, a `state.append` and a `match` among them until the caught mark arrives with WeaverAgent's filter (section 6.5, act b) | perturbation in `src/cycle/tests.rs`: mark a `state.append` read, and its card is no longer trace only |
+| the recorded exchanges of the trace's feed are WeaverAgent's as `SOURCE.txt` names them, each file's bytes its derived digest, every row's file present and every file its row (section 7.11) | `every_fixture_is_the_one_source_names` in `src/link/fake_feed.rs`: change one byte of a fixture, and it fails (measured 2026-12-20) |
+| every recorded trace connection at version 11 reads through admin-con's client as the service sent it, each line's bytes exactly (section 7.11) | `every_recorded_feed_reads_through_the_client_as_it_was_sent` in `src/link/feed_tests.rs`: hand on a line parsed and written again, and it fails at I01's first line, its members written back in another order (measured 2026-12-20) |
+| a feed line crosses the link in parts of at most 1 MiB and joins byte for byte (section 7.11) | `a_long_line_crosses_the_link_in_parts` in `src/link/feed_tests.rs`: send a line whole in one part, and its frame passes the link's 4 MiB line and the connection ends (measured 2026-12-20) |
+| admin-con sends `taken` only for what the server stored, of the instance the connection carries, and `from` again only at the server's `feed_from` (section 7.11) | `at_version_11_admin_con_relays_the_feed_whole_and_reports_taken_only_once_stored` in `src/link/feed_tests.rs`: keep a `feed_stored` of any instance in `FeedDoor::stored`, and the other instance's 4 is sent as `taken` (measured 2026-12-20) |
+| a stored line the trace connection has not carried waits, never sent as `taken` early (section 7.11) | `a_stored_line_the_connection_has_not_carried_waits` in `src/link/feed_tests.rs`: drop the carried check in `FeedDoor::settle_due` and `Feed::taken`, and `taken` 3 goes on a connection that carried nothing (measured 2026-12-20) |
+| before a verb the drain waits for the `idle` naming the line after the last relayed, and past its bound the verb is invoked anyway (section 7.11) | `the_drain_waits_for_the_idle_and_past_its_bound_invokes_anyway` in `src/link/feed_tests.rs`: return from `drain_feed` at once, and the verb's answer comes before the `idle` (measured 2026-12-20) |
+| the server names the feed's next line to an admin-con that states `feed` and takes the feed's frames from it alone, refusing a part that breaks the line's shape (sections 7.11, 8) | `the_server_names_the_next_line_and_takes_the_feed_only_where_stated` in `src/link/feed_tests.rs`: take an instance whatever the hello stated, and the connection that stated no `feed` is not refused (measured 2026-12-20) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

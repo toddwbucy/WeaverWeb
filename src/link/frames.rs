@@ -91,6 +91,12 @@ pub mod capability {
     /// config names** (Spec 8.3): stated only where `models_dir` stands as a
     /// directory admin-con's own user owns, reached without a link.
     pub const TRANSFER: &str = "transfer";
+    /// **The connector carries the trace's feed** (Spec 7.11): stated only
+    /// where its service opened at the operator contract's version 11 (its
+    /// section 8.5), so the server names the feed's next line and takes the
+    /// `feed_*` frames from it alone; a connector below it relays the trace
+    /// as section 7.2 has it.
+    pub const FEED: &str = "feed";
 }
 
 /// **A wire file's bytes on the link, in standard base64** (Spec 7.4): at
@@ -129,6 +135,46 @@ impl std::fmt::Debug for WireBytes {
 
 /// The base64 of the contract's 262,144 bytes.
 pub const WIRE_BYTES_BOUND: usize = 349_528;
+
+/// **A feed line's part carries at most this many of the line's bytes**
+/// (Spec 7.11, 8): a line of up to 16 MiB rides in parts, each well within
+/// the link's line once encoded.
+pub const FEED_PART_BYTES: usize = 1024 * 1024;
+
+/// The base64 of [`FEED_PART_BYTES`].
+pub const FEED_PART_BASE64: usize = 1_398_104;
+
+/// **A worker's line is at most this many bytes** (Spec 7.11; contract
+/// section 8.5.1): the service sends one past it as `malformed`, so the
+/// body a feed line carries is never longer.
+pub const FEED_BODY_BOUND: usize = 16 * 1024 * 1024;
+
+/// **A feed line's envelope past its body**: `{"n":`, a number of at most
+/// 20 digits, `,"prev":"`, 64 hex digits, `",`, the body member's name, the
+/// colon and the closing brace, well within this.
+pub const FEED_ENVELOPE_BOUND: usize = 256;
+
+/// **A feed line is at most this many bytes**, without its newline
+/// (Spec 7.11): a body of [`FEED_BODY_BOUND`] in its envelope. Past it is a
+/// fault of the connection.
+pub const FEED_LINE_BOUND: usize = FEED_BODY_BOUND + FEED_ENVELOPE_BOUND;
+
+/// **The parts of the longest feed line**, at [`FEED_PART_BYTES`] each.
+pub const FEED_PARTS_BOUND: u32 = FEED_LINE_BOUND.div_ceil(FEED_PART_BYTES) as u32;
+
+impl WireBytes {
+    /// The bytes of one feed line's part, decoded, or why not: past the
+    /// base64 of [`FEED_PART_BYTES`], or not standard base64.
+    pub fn decode_part(&self) -> Result<Vec<u8>, &'static str> {
+        use base64::Engine as _;
+        if self.0.len() > FEED_PART_BASE64 {
+            return Err("its bytes pass the base64 of 1048576");
+        }
+        base64::engine::general_purpose::STANDARD
+            .decode(&self.0)
+            .map_err(|_| "its bytes are not standard base64")
+    }
+}
 
 /// **The loop a `read_loop` found laid** (Spec 7.4): its digest, the
 /// file's modification time in UTC as the service named it, and its bytes;
@@ -600,6 +646,42 @@ pub enum FromClient {
         source: String,
         entry: serde_json::Value,
     },
+    /// **admin-con asks for the feed's next line** (Spec 7.11) before a
+    /// trace connection it opens while the plane stays up; the server
+    /// answers `feed_next`. At the plane's opening the server names it
+    /// unasked.
+    FeedAsk,
+    /// **An instance of the agent's service admin-con met** (Spec 7.11),
+    /// at a trace connection's opening and before any of its lines, so
+    /// the server knows an instance whose lines it never catches.
+    FeedInstance { instance: String },
+    /// **One part of one feed line** (Spec 7.11): the instance, the line's
+    /// number, the part's index from 0 and the parts' count, the trace
+    /// connection it came by (admin-con's own count of them), and at most
+    /// [`FEED_PART_BYTES`] of the line's bytes as sent, its newline left
+    /// off.
+    Feed {
+        instance: String,
+        n: u64,
+        part: u32,
+        parts: u32,
+        conn: u64,
+        bytes: WireBytes,
+    },
+    /// **The service's `idle`**, as it came: the number its next line
+    /// will take.
+    FeedIdle {
+        instance: String,
+        conn: u64,
+        next: u64,
+    },
+    /// **The service's `gone`**, as it came: the lines below `oldest` were
+    /// taken already.
+    FeedGone {
+        instance: String,
+        conn: u64,
+        oldest: u64,
+    },
     /// **A setup ask, the setup connection's first frame and its only one**
     /// (Spec 8.3): `admin-con setup` under the admin plane's credential, its
     /// roster a check against the certificate's binding as a hello's is. It
@@ -991,6 +1073,31 @@ pub enum ToClient {
     /// but the connection's end.
     Landed {
         id: u64,
+    },
+    /// **The feed's next line, as the catch holds it** (Spec 7.11): the
+    /// instance it last held for the agent, none where it holds none, and
+    /// the next number it needs, at each opening of the plane and in
+    /// answer to each `feed_ask`. admin-con opens a trace connection only
+    /// once it has this.
+    FeedNext {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+        next: u64,
+    },
+    /// **Ask again from `n`** (Spec 7.11): the server's alone, after a
+    /// skip or when a full catch has room again; admin-con sends `from` on
+    /// a trace connection of that instance alone.
+    FeedFrom {
+        instance: String,
+        n: u64,
+    },
+    /// **The highest line of the instance written and synced with every
+    /// line below it** (Spec 7.11): admin-con reports it `taken` by the
+    /// rule of section 7.11, and drops one of an instance it no longer
+    /// carries.
+    FeedStored {
+        instance: String,
+        n: u64,
     },
     /// **The server took the connector's entries of the run through the
     /// sequence** (Spec 2.14): logged, or met before as a resend.

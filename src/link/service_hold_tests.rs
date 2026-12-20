@@ -212,7 +212,7 @@ async fn the_fake_refuses_a_held_turn_of_another_shape() {
             &fake.socket,
             Purpose::Control,
             AGENT,
-            admin_service::VERSION,
+            fake.with(|s| s.speaks),
             SOON,
         )
         .await;
@@ -331,7 +331,10 @@ async fn a_version_8_service_is_sent_neither() {
         .unwrap_err();
     assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{fault:?}");
     assert!(fault.message.contains("speaks version 8"), "{fault:?}");
-    assert_eq!(fake.with(|s| s.asked.clone())[..2], [10, 8]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone())[..2],
+        [admin_service::VERSION, 8]
+    );
     assert!(fake.with(|s| s.holds.is_empty() && s.tables.is_empty()));
     assert!(fake.with(|s| s.ran.is_empty()), "nothing ran");
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));

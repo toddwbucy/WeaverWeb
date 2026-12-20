@@ -219,7 +219,10 @@ async fn a_version_5_service_is_sent_no_seed() {
     assert_eq!(invoker.version(), Some(5));
     assert!(!Invoker::speaks_seed(&invoker));
     assert!(Invoker::speaks_check(&invoker));
-    assert_eq!(fake.with(|s| s.asked.clone())[..2], [10, 5]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone())[..2],
+        [admin_service::VERSION, 5]
+    );
     assert!(fake.with(|s| s.seeds.is_empty()));
     assert!(fake.with(|s| s.ran.is_empty()), "nothing ran");
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));

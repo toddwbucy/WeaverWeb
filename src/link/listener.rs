@@ -14,6 +14,7 @@
 //! conforms: web-a-persons-answer-to-a-held-turn-goes-through-the-held-ask
 //! conforms: web-a-held-turn-is-read-from-the-trace-and-cleared-by-its-end
 //! conforms: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
+//! conforms: web-link-takes-the-feed-only-where-the-hello-states-it
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -8455,6 +8456,15 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::CLOSE_SHOW));
+    // **The trace rides the feed where admin-con states `feed`** (Spec
+    // 7.11, 8): its door opens with no boundary and no replay, and only it
+    // sends the feed's frames or is sent `feed_next`.
+    let feeds = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::FEED));
+    // A feed line's parts as they arrive.
+    let mut feed_parts = crate::link::feed_parts::Parts::default();
     // **The loop's frames go only to an admin-con that states `loop`**
     // (Spec 7.4, 8).
     let loops = plane == Plane::Admin
@@ -8704,6 +8714,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             reason = why;
             break 'serve;
         }
+        // **The feed's next line, at each opening of the plane** (Spec
+        // 7.11): the catch holds none yet, so every instance is one it has
+        // not seen, and its feed is asked from line 1.
+        if feeds && let Err(why) = enqueue(&tx, feed_next(), inner.silence, &mut close_rx).await {
+            reason = why;
+            break 'serve;
+        }
         // **The admission's `show` is the connection's initialisation.**
         // Until it answers with a usable observation the row's tuple and
         // load state are from before the reconnect; an admin-con that
@@ -8942,6 +8959,84 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             agent.agent_id
                         ),
                     }
+                }
+                // **The feed's frames** (Spec 7.11, 8), from an admin-con
+                // that stated `feed` alone: a `feed_ask` answered with the
+                // next line, a line's parts joined and checked, and an
+                // instance, an `idle` and a `gone` checked for their shape.
+                // The catch that keeps them is section 7.11's.
+                (Plane::Admin, FromClient::FeedAsk) if feeds => {
+                    send(&tx, feed_next()).await;
+                }
+                (
+                    Plane::Admin,
+                    FromClient::Feed {
+                        instance,
+                        n,
+                        part,
+                        parts,
+                        conn,
+                        bytes,
+                    },
+                ) if feeds => match feed_parts.take(instance, n, part, parts, conn, &bytes) {
+                    Ok(Some(line)) => tracing::debug!(
+                        "link from {peer}: {} (admin) relayed line {} of instance {}, {} bytes, by trace connection {}",
+                        agent.agent_id,
+                        line.n,
+                        line.instance,
+                        line.bytes.len(),
+                        line.conn
+                    ),
+                    Ok(None) => {}
+                    Err(why) => {
+                        tracing::warn!(
+                            "link from {peer}: {} (admin) sent a feed part that breaks its shape ({why}), refused",
+                            agent.agent_id
+                        );
+                        send(
+                            &tx,
+                            ToClient::Refusal {
+                                reason: Refusal::Malformed,
+                            },
+                        )
+                        .await;
+                        reason = "refused as malformed";
+                        break;
+                    }
+                },
+                (
+                    Plane::Admin,
+                    FromClient::FeedInstance { instance }
+                    | FromClient::FeedIdle { instance, .. }
+                    | FromClient::FeedGone { instance, .. },
+                ) if feeds && crate::link::admin_service::is_id(&instance) => {}
+                (
+                    _,
+                    frame @ (FromClient::FeedAsk
+                    | FromClient::Feed { .. }
+                    | FromClient::FeedInstance { .. }
+                    | FromClient::FeedIdle { .. }
+                    | FromClient::FeedGone { .. }),
+                ) => {
+                    tracing::warn!(
+                        "link from {peer}: {} ({plane}) sent {} {}, refused",
+                        agent.agent_id,
+                        frame_name(&frame),
+                        if feeds {
+                            "naming an instance that is not 16 hex digits"
+                        } else {
+                            "on a connection whose hello stated no feed"
+                        }
+                    );
+                    send(
+                        &tx,
+                        ToClient::Refusal {
+                            reason: Refusal::Malformed,
+                        },
+                    )
+                    .await;
+                    reason = "refused as malformed";
+                    break;
                 }
                 (_, FromClient::Hello { .. }) => {
                     tracing::warn!(
@@ -9487,7 +9582,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // any replay: nothing is behind a closed door. A door
                     // and boundary that disagree are malformed.
                     let tail = match (open, tail) {
-                        (true, Some(tail)) => Some(tail),
+                        // **The feed's door carries no boundary** (Spec
+                        // 7.11): its replay is the catch's, by line number.
+                        (true, None) if feeds => None,
+                        (true, Some(tail)) if !feeds => Some(tail),
                         (false, None) => None,
                         _ => {
                             tracing::warn!(
@@ -9567,7 +9665,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             break;
                         }
                     }
-                    caught_up = !open;
+                    caught_up = !open || feeds;
                     boundary = tail;
                     close_show = None;
                     // An opening asks where the ceiling grants `show`; a
@@ -10032,6 +10130,15 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     );
 }
 
+/// **The feed's next line as the catch holds it** (Spec 7.11): no instance
+/// held and line 1, until the catch stores.
+fn feed_next() -> ToClient {
+    ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    }
+}
+
 fn frame_name(frame: &FromClient) -> &'static str {
     match frame {
         FromClient::Hello { .. } => "hello",
@@ -10047,6 +10154,11 @@ fn frame_name(frame: &FromClient) -> &'static str {
         FromClient::Setup { .. } => "setup",
         FromClient::TransferProgress { .. } => "transfer_progress",
         FromClient::TransferDone { .. } => "transfer_done",
+        FromClient::FeedAsk => "feed_ask",
+        FromClient::FeedInstance { .. } => "feed_instance",
+        FromClient::Feed { .. } => "feed",
+        FromClient::FeedIdle { .. } => "feed_idle",
+        FromClient::FeedGone { .. } => "feed_gone",
     }
 }
 

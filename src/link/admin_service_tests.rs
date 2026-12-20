@@ -27,15 +27,21 @@ fn person() -> Principal {
     }
 }
 
+/// **The version the fake speaks**, which every opening here asks: the
+/// connector's own may be past it, as against a service not yet moved.
+fn spoken(fake: &FakeService) -> u64 {
+    fake.with(|s| s.speaks)
+}
+
 async fn open(fake: &FakeService, purpose: Purpose) -> admin_service::Connection {
-    match admin_service::open(&fake.socket, purpose, AGENT, admin_service::VERSION, SHORT).await {
+    match admin_service::open(&fake.socket, purpose, AGENT, spoken(fake), SHORT).await {
         Ok(Opened::Open(connection)) => connection,
         other => panic!("the opening was not answered open: {other:?}"),
     }
 }
 
 async fn refused(fake: &FakeService, purpose: Purpose) -> admin_service::Refused {
-    match admin_service::open(&fake.socket, purpose, AGENT, admin_service::VERSION, SHORT).await {
+    match admin_service::open(&fake.socket, purpose, AGENT, spoken(fake), SHORT).await {
         Ok(Opened::Refused(refusal)) => refusal,
         other => panic!("the opening was not refused: {other:?}"),
     }
@@ -253,15 +259,7 @@ async fn an_answer_past_its_bound_is_malformed() {
     .unwrap();
     raw.push(b'\n');
     fake.with(|s| s.raw_answer = Some(raw));
-    match admin_service::open(
-        &fake.socket,
-        Purpose::Control,
-        AGENT,
-        admin_service::VERSION,
-        SHORT,
-    )
-    .await
-    {
+    match admin_service::open(&fake.socket, Purpose::Control, AGENT, spoken(&fake), SHORT).await {
         Err(OpenError::Malformed(why)) => assert!(why.contains("4096"), "{why}"),
         other => panic!("an answer past its bound was taken: {other:?}"),
     }
@@ -289,14 +287,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
         (b"{\"opened\":{}}\n", "parse"),
     ] {
         fake.with(|s| s.raw_answer = Some(raw.to_vec()));
-        match admin_service::open(
-            &fake.socket,
-            Purpose::Control,
-            AGENT,
-            admin_service::VERSION,
-            SHORT,
-        )
-        .await
+        match admin_service::open(&fake.socket, Purpose::Control, AGENT, spoken(&fake), SHORT).await
         {
             Err(OpenError::Malformed(why)) => assert!(why.contains(says), "{why}"),
             other => panic!("{says}: {other:?}"),
@@ -304,15 +295,9 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     }
     fake.with(|s| s.raw_answer = Some(Vec::new()));
     assert_eq!(
-        admin_service::open(
-            &fake.socket,
-            Purpose::Control,
-            AGENT,
-            admin_service::VERSION,
-            SHORT
-        )
-        .await
-        .unwrap_err(),
+        admin_service::open(&fake.socket, Purpose::Control, AGENT, spoken(&fake), SHORT)
+            .await
+            .unwrap_err(),
         OpenError::Closed
     );
     fake.with(|s| {
@@ -324,7 +309,7 @@ async fn an_answer_of_another_shape_or_time_is_named() {
             &fake.socket,
             Purpose::Control,
             AGENT,
-            admin_service::VERSION,
+            spoken(&fake),
             Duration::from_millis(100)
         )
         .await
@@ -333,27 +318,14 @@ async fn an_answer_of_another_shape_or_time_is_named() {
     );
     let gone = fake.socket.with_file_name("n");
     assert!(matches!(
-        admin_service::open(
-            &gone,
-            Purpose::Control,
-            AGENT,
-            admin_service::VERSION,
-            SHORT
-        )
-        .await,
+        admin_service::open(&gone, Purpose::Control, AGENT, spoken(&fake), SHORT).await,
         Err(OpenError::Unreachable(_))
     ));
     let long = "a".repeat(OPENING_BOUND);
     assert_eq!(
-        admin_service::open(
-            &fake.socket,
-            Purpose::Control,
-            &long,
-            admin_service::VERSION,
-            SHORT
-        )
-        .await
-        .unwrap_err(),
+        admin_service::open(&fake.socket, Purpose::Control, &long, spoken(&fake), SHORT)
+            .await
+            .unwrap_err(),
         OpenError::TooLong
     );
     assert_eq!(ANSWER_WAIT, Duration::from_secs(11));
@@ -857,15 +829,7 @@ async fn the_fake_judges_the_principal_the_grant_and_the_agent_as_a_service() {
     .await
     .unwrap();
     assert!(matches!(next(&mut c).await, ControlLine::Refused(r) if r.word == word::NOT_GRANTED));
-    match admin_service::open(
-        &fake.socket,
-        Purpose::Control,
-        "a2",
-        admin_service::VERSION,
-        SHORT,
-    )
-    .await
-    {
+    match admin_service::open(&fake.socket, Purpose::Control, "a2", spoken(&fake), SHORT).await {
         Ok(Opened::Refused(r)) => assert_eq!(r.word, word::NAME_REFUSED),
         other => panic!("another agent was admitted: {other:?}"),
     }
@@ -1015,7 +979,7 @@ async fn a_log_connection_carries_its_messages_and_the_newest_replaces_the_older
 }
 
 /// **The listener's ceiling bound holds every line admin-con can name**:
-/// twenty-three at version 10, the sixteen, then `lay-schema` and
+/// twenty-three at versions 10 and 11, the sixteen, then `lay-schema` and
 /// `install-state` (the contract's section 8.16), then `release-turn`,
 /// `refuse-turn`, `install-tables` and `set-conversation` (sections 8.17,
 /// 8.18 and 8.19), then `remove-loop` (section 8.9), so a version 10
@@ -1027,8 +991,13 @@ async fn a_log_connection_carries_its_messages_and_the_newest_replaces_the_older
 #[test]
 fn the_ceiling_bound_holds_every_line_admin_con_names() {
     let lines = admin_service::lines(admin_service::VERSION);
-    assert_eq!(admin_service::VERSION, 10);
+    assert_eq!(admin_service::VERSION, 11);
     assert_eq!(lines.len(), 23);
+    assert_eq!(
+        lines,
+        admin_service::lines(10),
+        "version 11 names version 10's"
+    );
     assert_eq!(&lines[16..18], admin_service::MOVE_LINES);
     assert_eq!(
         &lines[18..],

@@ -239,13 +239,15 @@ impl Store {
     /// if any, is closed, its runs with no `end` caught closed with it, and
     /// the new feed takes the next place, joined to it with what was seen.
     /// One transaction, the agent's feeds locked. Answers the new row and
-    /// the `run` line of each run it closed with no `end` caught.
+    /// the `run` line of each run it closed with no `end` caught, with
+    /// whether its `run` line was caught: a run past the feed's last line,
+    /// left by a feed set back, had none of its lines caught.
     pub async fn open_feed(
         &self,
         feed_id: &str,
         agent: &AgentId,
         instance: &str,
-    ) -> anyhow::Result<(FeedRow, Vec<u64>)> {
+    ) -> anyhow::Result<(FeedRow, Vec<(u64, bool)>)> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
             .bind(agent.as_str())
@@ -271,14 +273,17 @@ impl Store {
                     b.instance
                 );
             }
-            let closed = sqlx::query_scalar::<_, i64>(
-                "SELECT run_n FROM trace_run WHERE feed_id =                  (SELECT before_feed FROM trace_feed WHERE feed_id = $1)                  AND closed AND end_reason IS NULL ORDER BY run_n",
+            let closed = sqlx::query_as::<_, (i64, bool)>(
+                "SELECT r.run_n, r.run_n <= f.last_n FROM trace_run r \
+                 JOIN trace_feed f ON f.feed_id = r.feed_id \
+                 WHERE r.feed_id = (SELECT before_feed FROM trace_feed WHERE feed_id = $1) \
+                 AND r.closed AND r.end_reason IS NULL ORDER BY r.run_n",
             )
             .bind(feed_id)
             .fetch_all(&mut *tx)
             .await?
             .into_iter()
-            .map(|n| n as u64)
+            .map(|(n, caught)| (n as u64, caught))
             .collect();
             tx.commit().await?;
             return Ok((b.clone(), closed));
@@ -312,7 +317,7 @@ impl Store {
                 .fetch_all(&mut *tx)
                 .await?
                 .into_iter()
-                .map(|n| n as u64)
+                .map(|n| (n as u64, n as u64 <= b.last_n))
                 .collect();
                 closed.sort_unstable();
                 (

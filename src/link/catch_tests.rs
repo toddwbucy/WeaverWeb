@@ -1437,7 +1437,7 @@ async fn an_opening_whose_answer_was_lost_is_answered_again() {
     let first = store.open_feed(&id, &rig.karl.id, I02).await.unwrap();
     let again = store.open_feed(&id, &rig.karl.id, I02).await.unwrap();
     assert_eq!(first, again);
-    assert_eq!(first.1, [2]);
+    assert_eq!(first.1, [(2, true)]);
     assert!(
         store.open_feed(&id, &rig.karl.id, I03).await.is_err(),
         "the same feed of another instance"
@@ -1885,5 +1885,249 @@ async fn at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again() 
     assert_eq!(
         runs(rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap()),
         [(2, 4, Some("closed".to_owned()), ended), (5, 6, None, open)]
+    );
+}
+
+/// A catch opened on the rig's store and folder, as at a server's start.
+async fn start_on(
+    rig: &Rig,
+    windows: crate::traceview::TraceViews,
+) -> anyhow::Result<(Catch, crate::alerting::AlertTasks)> {
+    let (alerts, tasks) = crate::alerting::Alerts::start(rig.lab.store.clone(), None);
+    let catch = Catch::open_with(
+        rig.lab.store.clone(),
+        Config {
+            dir: rig.dir.path().to_owned(),
+            agent_bytes: super::catch::AGENT_BYTES,
+            total_bytes: 1 << 30,
+        },
+        alerts,
+        windows,
+        Duration::from_millis(200),
+        Duration::from_millis(300),
+    )
+    .await?;
+    Ok((catch, tasks))
+}
+
+fn cut(path: &Path, len: u64) {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(len)
+        .unwrap();
+}
+
+/// **A feed is set back only where every line missing is past the line
+/// its files hold** (Spec 7.11): run 2 held lines 2 to 5 and keeps 2 and
+/// 3, run 6 held 6 to 8 and keeps 6 and 7. The highest held is 7, but
+/// lines 4 and 5 sit below it: acknowledged and freed, no `from` asks for
+/// them, so both short files are lost and said, and the feed is not set
+/// back.
+///
+/// Perturbation: in `recover_feed`, set a feed back whatever is missing.
+/// The start then keeps no break, and the feed reads line 7.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_line_missing_below_the_highest_held_is_lost_and_nothing_set_back() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            event(2),
+            END.into(),
+            RUN.into(),
+            event(3),
+            event(4),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 8).await;
+    let row = rig.feed().await;
+    cut(
+        &rig.file(&row.feed_id, "run-2.ndjson"),
+        with_newlines(&lines[1..3]).len() as u64,
+    );
+    cut(
+        &rig.file(&row.feed_id, "run-6.ndjson"),
+        with_newlines(&lines[5..7]).len() as u64,
+    );
+    let _catch = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.breaks(&row.feed_id)
+            .await
+            .iter()
+            .map(|b| (b.n, b.kind))
+            .collect::<Vec<_>>(),
+        [(2, "lost"), (6, "lost")]
+    );
+    assert_eq!(rig.feed().await.last_n, 8, "the feed is not set back");
+}
+
+/// **A file that does not end with a line of the feed is that agent's
+/// loss, and the start goes on for every other agent** (Spec 7.11):
+/// karl's run file, short of its row, holds bytes the catch never wrote;
+/// lena's feed file holds a line synced past her catalog. The start keeps
+/// karl's `lost` break and alert and names lena's line.
+///
+/// Perturbation: in `Catch::open_inner`, let a fault in a feed's files
+/// stop the start. The catch then does not open.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_damaged_file_is_its_agents_loss_and_the_start_goes_on() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), event(2)]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 4).await;
+    let karl = rig.feed().await;
+    let lena = rig.lab.register("lena").await;
+    let (mut other, _) = feed_connection(&rig.lab, &lena).await;
+    other
+        .send(FromClient::FeedInstance {
+            instance: I02.into(),
+        })
+        .await;
+    let theirs = chain(1, ZEROS, &[feed(I02), event(1)]);
+    for frame in super::feed_door::parts(I02, 1, 1, &theirs[0]) {
+        other.send(frame).await;
+    }
+    loop {
+        match other.recv().await {
+            Some(ToClient::FeedStored { n: 1, .. }) => break,
+            Some(_) => {}
+            None => panic!("lena's line 1 was never stored"),
+        }
+    }
+    let lena_row = rig.lab.store.latest_feed(&lena.id).await.unwrap().unwrap();
+    std::fs::write(
+        rig.file(&karl.feed_id, "run-2.ndjson"),
+        b"bytes the catch never wrote\n",
+    )
+    .unwrap();
+    append(
+        &rig.dir.path().join(&lena_row.feed_id).join("feed.ndjson"),
+        &with_newlines(&theirs[1..2]),
+    );
+    let _catch = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.breaks(&karl.feed_id)
+            .await
+            .iter()
+            .map(|b| (b.n, b.kind, b.said.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            2,
+            "lost",
+            format!(
+                "the trace store's run-2.ndjson of feed {} does not end with a line the catch wrote: it was not read at the server's start, and what it held past its last line stored is lost",
+                karl.feed_id
+            )
+        )]
+    );
+    assert!(
+        alert(&rig.lab, &rig.karl.id, "trace store lost lines")
+            .await
+            .is_some(),
+        "no alert of karl's loss"
+    );
+    let until = tokio::time::Instant::now() + SOON;
+    while rig
+        .lab
+        .store
+        .latest_feed(&lena.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .last_n
+        < 2
+    {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "lena's line synced past the catalog was never named"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// **A run past the line a feed was set back to, closed by the next
+/// instance, says its lines were not caught** (Spec 7.11), never that its
+/// `end` was not: its `run` line was not caught either.
+///
+/// Perturbation: in `Store::open_feed`, read every run it closes as
+/// caught. The join then says run 5's `end` was not caught.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn a_run_past_a_feed_set_back_closed_by_a_new_instance_says_its_lines_not_caught() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            END.into(),
+            RUN.into(),
+            event(2),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 6).await;
+    let row = rig.feed().await;
+    cut(
+        &rig.file(&row.feed_id, "run-2.ndjson"),
+        with_newlines(&lines[1..3]).len() as u64,
+    );
+    cut(&rig.file(&row.feed_id, "run-5.ndjson"), 0);
+    let windows = crate::traceview::TraceViews::new();
+    let (catch, _tasks) = start_on(&rig, windows.clone()).await.unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I02, tx).await.unwrap();
+    let until = tokio::time::Instant::now() + SOON;
+    let said = loop {
+        let joined = windows
+            .snapshot(rig.karl.id.as_str())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| e.mark)
+            .find(|m| m.starts_with("a new instance"));
+        if let Some(said) = joined {
+            break said;
+        }
+        assert!(tokio::time::Instant::now() < until, "no join said");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(
+        said.contains(
+            "the earlier feed's run whose run line is line 2: the run's `end` was not caught"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "the earlier feed's run whose run line is line 5: the run's lines were not caught"
+        ),
+        "{said}"
     );
 }

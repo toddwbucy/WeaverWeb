@@ -12652,21 +12652,33 @@ where their numbers and chain continue it, and named; only what lies past the ca
 length is read, and a partial last line, with no newline,
 was never acknowledged and is cut off. The service, still holding every line not taken,
 sends the rest. **A file shorter than its row in an agent's latest feed is set back, not
-lost, where no file holds the catalog's last line**: a commit whose answer was lost left the
-files cut back and the catalog ahead of them, and nothing past what the files hold was
-acknowledged, so the service still holds it. The feed's row is set back to the last line its
+lost, where only lines past the last line its files hold are missing**: no file holds the
+catalog's last line, a file whose row ends at or below that line is whole, and one whose row
+ends past it holds every line of its own through it. That is the shape a commit whose answer
+was lost leaves, the files cut back and the catalog ahead of them, and nothing past what the
+files hold was acknowledged, so the service still holds it. A number below that line no file
+holds outside every run, as a skip or a `gone` leaves, is read as missing, so the rule errs
+toward saying a loss. The feed's row is set back to the last line its
 files hold (its number, hash and body, and the feed file's length), each run's row to what
 its file holds, a run whose `end` the files lost open again, and a run that starts past that
-line read as not yet caught until its `run` line comes again; no break is kept, and
+line read as not yet caught until its `run` line comes again, and where a new instance
+closes it first, said as a run whose lines were not caught; no break is kept, and
 `feed_next` names that line, so the service carries the rest again. **What the catalog
 names and the store no longer holds is otherwise a loss, said**: a feed's folder gone where
-its rows name lines stored, or a file shorter than its row where a file still holds the
-catalog's last line or in a feed before the latest, is a `lost` break, "the trace store holds no folder for feed {feed}: every line it stored, through
+its rows name lines stored, or a file shorter than its row that is not set back, is a
+`lost` break, "the trace store holds no folder for feed {feed}: every line it stored, through
 line {n}, is lost" or "the trace store's {file} of feed {feed} holds {held} bytes where
 {length} were stored: what it held past them is lost", a mark in the agent's window and an
 alert ("trace store lost lines"), since the service freed those lines once they were taken.
 **A loss is said once**: a later start that finds it again keeps no second row, and marks
-and raises nothing.
+and raises nothing. **A fault in one feed's files is that agent's loss, and the start goes
+on for every other agent**: a file that does not end with a line the catch wrote is "the
+trace store's {file} of feed {feed} does not end with a line the catch wrote: it was not
+read at the server's start, and what it held past its last line stored is lost", and files
+that cannot be read "the trace store's files of feed {feed} could not be read at the
+server's start ({error}): what they held past the catalog's last line is lost", each a
+`lost` break, a mark and an alert. A fault of the catalog itself stops the start, since
+nothing can be read.
 
 ```graph
 node: web-the-catch-is-bounded-and-asks-again-alone
@@ -16279,6 +16291,9 @@ a local address, through the same seam that sets the API's base.
 | a file is cut back to what was committed before anything is appended to it, and where it cannot be the batch fails (section 7.11) | `a_cut_back_that_failed_is_cut_again_before_a_write` in `src/link/catch_tests.rs`: drop the check of the file's length before a write, and line 4 is in the run's file twice (measured 2026-12-20) |
 | at the server's start a file shorter than its row where a file still holds the catalog's last line, and a feed's folder gone, are each a `lost` break, a mark and an alert, said once across starts (section 7.11, migration `0080`) | `at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said` in `src/link/catch_tests.rs`: skip the check of a file's length against its row, and the short run's file has no break; mark and raise a loss already kept, and the second start's window holds its mark (measured 2026-12-20) |
 | a feed committed and then cut back, its catalog ahead of every file, is set back to what the files hold with no break, and the lines carried again are kept once (section 7.11) | `at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again` in `src/link/catch_tests.rs`: never set a feed back, and the start keeps two `lost` breaks (measured 2026-12-20) |
+| a feed is set back only where every line missing is past the last line its files hold; a line missing below it is lost, for each short file (section 7.11) | `at_start_a_line_missing_below_the_highest_held_is_lost_and_nothing_set_back` in `src/link/catch_tests.rs`: set a feed back whatever is missing, and the start keeps no break (measured 2026-12-20) |
+| a fault in one feed's files at the start is that agent's `lost` break and alert, and the start goes on for every other agent (section 7.11) | `at_start_a_damaged_file_is_its_agents_loss_and_the_start_goes_on` in `src/link/catch_tests.rs`: let a fault in a feed's files stop the start, and the catch does not open (measured 2026-12-20) |
+| a run past the line a feed was set back to, closed by a new instance, is said as a run whose lines were not caught (section 7.11) | `a_run_past_a_feed_set_back_closed_by_a_new_instance_says_its_lines_not_caught` in `src/link/catch_tests.rs`: read every run a new feed closes as caught, and the join says run 5's `end` was not caught (measured 2026-12-20) |
 | a value the catalog cannot hold never blocks the catch: a body's name past its bound, a digest text of any length, a count past the catalog's integers, an `idle` past its numbers or naming 0 (section 7.11, migration `0080`) | `a_value_the_catalog_cannot_hold_never_blocks_the_catch` in `src/link/catch_tests.rs`: keep a body's name whatever its length, name the digest text whatever it is, or take an `idle` past the catalog's numbers or naming 0, and a line is never stored (measured 2026-12-20) |
 | a frame to admin-con not sent within the send bound is owed: the ask again of a full catch whose room returned is asked at the next pass (section 7.11) | `a_frame_not_sent_is_sent_again` in `src/link/catch_tests.rs`: leave the ask's first line marked asked, and the ask again never comes (measured 2026-12-20) |
 | `feed_next` names the highest line stored, so after an admin-con restart the lines stored and not taken are carried again, the same bytes and no break, and taken (sections 7.11, 8) | `after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken` in `src/link/catch_tests.rs`: name the line after the highest stored in `Catch::next`, and the second connection asks from 5, past line 4 (measured 2026-12-20) |

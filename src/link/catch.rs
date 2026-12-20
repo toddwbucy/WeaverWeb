@@ -355,163 +355,21 @@ impl Catch {
                 continue;
             }
             let is_latest = latest.get(&feed.agent_id) == Some(&feed.place);
-            let mut keep: HashMap<PathBuf, u64> = runs
-                .iter()
-                .map(|r| {
-                    (
-                        path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)),
-                        r.file_bytes,
-                    )
-                })
-                .collect();
-            keep.insert(
-                path_of(&cfg.dir, &feed.feed_id, File::Feed),
-                feed.feed_bytes,
-            );
-            let held_of = |path: &Path| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-            let short = keep.iter().any(|(path, len)| held_of(path) < *len);
-            let mut feed = feed;
-            // **A file shorter than its row in the agent's latest feed is
-            // set back, not lost** (Spec 7.11), where no file holds the
-            // catalog's last line: a commit whose answer was lost left the
-            // files cut back and the catalog ahead of them. Nothing past what
-            // the files hold was acknowledged, so the service holds it, and
-            // `feed_next` naming the line the files hold carries it again.
-            let mut rewound = false;
-            if is_latest && short {
-                let mut tails = HashMap::new();
-                for (path, len) in &keep {
-                    tails.insert(path.clone(), last_whole_line(path, *len)?);
-                }
-                let top = tails.values().flatten().max_by_key(|(n, ..)| *n).cloned();
-                let to = top.as_ref().map_or(0, |(n, ..)| *n);
-                if to < feed.last_n {
-                    let last = top.as_ref().map(|(n, bytes, _)| {
-                        let value = serde_json::from_slice::<serde_json::Value>(bytes).ok();
-                        (*n, sha256_hex(bytes), body_name(value.as_ref()))
-                    });
-                    let length = |path: &Path| {
-                        tails
-                            .get(path)
-                            .and_then(|t| t.as_ref())
-                            .map_or(0, |(_, _, cut)| *cut)
-                    };
-                    let feed_bytes = length(&path_of(&cfg.dir, &feed.feed_id, File::Feed));
-                    let mut rows = Vec::new();
-                    for run in &runs {
-                        let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
-                        let mut row = run.clone();
-                        row.file_bytes = length(&path);
-                        match tails.get(&path).and_then(|t| t.as_ref()) {
-                            Some((n, ..)) if run.run_n <= to => {
-                                if run.last_n > *n {
-                                    row.last_n = *n;
-                                    row.end_reason = None;
-                                    row.end_hash = None;
-                                }
-                            }
-                            // A run that starts past the line the files
-                            // hold: its row stands, read as not yet caught
-                            // until its `run` line comes again.
-                            _ => {
-                                row.last_n = run.run_n;
-                                row.end_reason = None;
-                                row.end_hash = None;
-                                row.file_bytes = 0;
-                            }
-                        }
-                        if row != *run {
-                            rows.push(row);
-                        }
-                    }
-                    store
-                        .rewind_feed(&feed.feed_id, last.clone(), feed_bytes, &rows)
-                        .await?;
-                    tracing::warn!(
-                        "{}: feed {} names line {} and its files hold through line {to}: set back to line {to}, the agent's service carrying the rest again",
-                        feed.agent_id,
-                        feed.feed_id,
-                        feed.last_n
+            let (agent_id, feed_id) = (feed.agent_id.clone(), feed.feed_id.clone());
+            match recover_feed(&store, &cfg, feed, runs, is_latest, &mut lost).await {
+                Ok(Some(found)) => again.push(found),
+                Ok(None) => {}
+                // **A fault in one feed's files is that agent's loss, said**
+                // (Spec 7.11), and the start goes on for every other agent.
+                // The catalog's own fault stops it: nothing can be read.
+                Err(e) if e.downcast_ref::<sqlx::Error>().is_none() => {
+                    tracing::error!(
+                        "{agent_id}: feed {feed_id}'s files could not be read at the server's start: {e:#}"
                     );
-                    for (path, len) in keep.iter_mut() {
-                        *len = length(path);
-                    }
-                    feed.last_n = to;
-                    feed.last_hash = last.map(|(_, hash, _)| hash);
-                    feed.feed_bytes = feed_bytes;
-                    rewound = true;
+                    let b = fault_break(&feed_id, &e);
+                    lost.push((agent_id, feed_id, b));
                 }
-            }
-            // Each file the catalog names, held shorter than its row or not
-            // at all: the bytes past what it holds are lost.
-            let first_of = |path: &Path| -> u64 {
-                runs.iter()
-                    .find(|r| path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)) == path)
-                    .map_or(1, |r| r.run_n)
-            };
-            for (path, len) in keep.iter().filter(|_| !rewound) {
-                let held = held_of(path);
-                if held < *len {
-                    let name = path
-                        .file_name()
-                        .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-                    lost.push((
-                        feed.agent_id.clone(),
-                        feed.feed_id.clone(),
-                        BreakRow {
-                            n: first_of(path),
-                            kind: "lost",
-                            said: format!(
-                                "the trace store's {name} of feed {} holds {held} bytes where {len} were stored: what it held past them is lost",
-                                feed.feed_id
-                            ),
-                            bytes: Some(len - held),
-                            sha256: None,
-                        },
-                    ));
-                }
-            }
-            let mut lines = Vec::new();
-            for entry in std::fs::read_dir(&dir)? {
-                let path = entry?.path();
-                let len = keep.get(&path).copied();
-                let held = std::fs::metadata(&path)?.len();
-                if len.is_some_and(|len| held <= len) {
-                    continue;
-                }
-                if is_latest {
-                    // Only what lies past the catalog's length is read.
-                    use std::io::{Read, Seek};
-                    let mut file = std::fs::File::open(&path)?;
-                    file.seek(std::io::SeekFrom::Start(len.unwrap_or(0)))?;
-                    let mut bytes = Vec::new();
-                    file.read_to_end(&mut bytes)?;
-                    lines.extend(whole_lines(&bytes));
-                }
-                match len {
-                    Some(len) => {
-                        tracing::warn!(
-                            "{}: {} holds {} bytes past its catalog row, cut back to {len}",
-                            feed.agent_id,
-                            path.display(),
-                            held - len
-                        );
-                        let file = std::fs::OpenOptions::new().write(true).open(&path)?;
-                        file.set_len(len)?;
-                        file.sync_all()?;
-                    }
-                    None => {
-                        tracing::warn!(
-                            "{}: {} is named by no catalog row, removed",
-                            feed.agent_id,
-                            path.display()
-                        );
-                        std::fs::remove_file(&path)?;
-                    }
-                }
-            }
-            if !lines.is_empty() {
-                again.push((feed, lines));
+                Err(e) => return Err(e),
             }
         }
         let catch = Self {
@@ -1338,6 +1196,268 @@ type Numbered = (u64, Vec<u8>);
 
 /// **The whole lines of `bytes`**, each ended by a newline, by their
 /// number; a part with no newline after it is left out.
+/// **One feed's files at the server's start** (Spec 7.11): set back where a
+/// lost answer left them cut, each loss said, the lines synced past the
+/// catalog found again for the latest feed, and the rest cut. A fault in
+/// the files is answered as an error the caller says as that agent's loss.
+async fn recover_feed(
+    store: &Store,
+    cfg: &Config,
+    mut feed: crate::store::catch::FeedRow,
+    runs: Vec<RunRow>,
+    is_latest: bool,
+    lost: &mut Vec<(String, String, BreakRow)>,
+) -> anyhow::Result<Option<(crate::store::catch::FeedRow, Vec<Numbered>)>> {
+    let dir = folder(&cfg.dir, &feed.feed_id);
+    let mut keep: HashMap<PathBuf, u64> = runs
+        .iter()
+        .map(|r| {
+            (
+                path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)),
+                r.file_bytes,
+            )
+        })
+        .collect();
+    keep.insert(
+        path_of(&cfg.dir, &feed.feed_id, File::Feed),
+        feed.feed_bytes,
+    );
+    // The first line a file names: its run's `run` line, or 1.
+    let feed_id = feed.feed_id.clone();
+    let first_of = |path: &Path| -> u64 {
+        runs.iter()
+            .find(|r| path_of(&cfg.dir, &feed_id, File::Run(r.run_n)) == path)
+            .map_or(1, |r| r.run_n)
+    };
+    let held_of = |path: &Path| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let short = keep.iter().any(|(path, len)| held_of(path) < *len);
+    // **A file shorter than its row in the agent's latest feed is
+    // set back, not lost** (Spec 7.11), where no file holds the
+    // catalog's last line: a commit whose answer was lost left the
+    // files cut back and the catalog ahead of them. Nothing past what
+    // the files hold was acknowledged, so the service holds it, and
+    // `feed_next` naming the line the files hold carries it again.
+    let mut rewound = false;
+    if is_latest && short {
+        let mut tails = HashMap::new();
+        for (path, len) in &keep {
+            let tail = last_whole_line(path, *len).map_err(|e| match e.downcast::<Damaged>() {
+                Ok(d) => anyhow::Error::from(Damaged {
+                    n: first_of(path),
+                    ..d
+                }),
+                Err(e) => e,
+            })?;
+            tails.insert(path.clone(), tail);
+        }
+        let top = tails.values().flatten().max_by_key(|(n, ..)| *n).cloned();
+        let to = top.as_ref().map_or(0, |(n, ..)| *n);
+        // **Only lines past R are missing** (Spec 7.11), the shape a lost
+        // answer leaves: a file whose row ends at or below R is whole, and
+        // one whose row ends past R holds every line of its own through R.
+        // Anything else lost an acknowledged line, which no `from` asks for,
+        // and is a loss, said for each short file.
+        let tail_of = |path: &Path| tails.get(path).and_then(|t| t.as_ref()).map(|(n, ..)| *n);
+        let only_past = runs.iter().all(|run| {
+            let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
+            held_of(&path) >= run.file_bytes
+                || run.run_n > to
+                || (run.last_n > to && tail_of(&path) == Some(to))
+        }) && {
+            // The feed's own file holds the lines outside every run: the
+            // last of them at or below R is held.
+            let path = path_of(&cfg.dir, &feed.feed_id, File::Feed);
+            held_of(&path) >= feed.feed_bytes
+                || last_outside_runs(&runs, to)
+                    .is_none_or(|m| tail_of(&path).is_some_and(|l| l >= m))
+        };
+        if to < feed.last_n && only_past {
+            let last = top.as_ref().map(|(n, bytes, _)| {
+                let value = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+                (*n, sha256_hex(bytes), body_name(value.as_ref()))
+            });
+            let length = |path: &Path| {
+                tails
+                    .get(path)
+                    .and_then(|t| t.as_ref())
+                    .map_or(0, |(_, _, cut)| *cut)
+            };
+            let feed_bytes = length(&path_of(&cfg.dir, &feed.feed_id, File::Feed));
+            let mut rows = Vec::new();
+            for run in &runs {
+                let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
+                let mut row = run.clone();
+                row.file_bytes = length(&path);
+                match tails.get(&path).and_then(|t| t.as_ref()) {
+                    Some((n, ..)) if run.run_n <= to => {
+                        if run.last_n > *n {
+                            row.last_n = *n;
+                            row.end_reason = None;
+                            row.end_hash = None;
+                        }
+                    }
+                    // A run that starts past the line the files
+                    // hold: its row stands, read as not yet caught
+                    // until its `run` line comes again.
+                    _ => {
+                        row.last_n = run.run_n;
+                        row.end_reason = None;
+                        row.end_hash = None;
+                        row.file_bytes = 0;
+                    }
+                }
+                if row != *run {
+                    rows.push(row);
+                }
+            }
+            store
+                .rewind_feed(&feed.feed_id, last.clone(), feed_bytes, &rows)
+                .await?;
+            tracing::warn!(
+                "{}: feed {} names line {} and its files hold through line {to}: set back to line {to}, the agent's service carrying the rest again",
+                feed.agent_id,
+                feed.feed_id,
+                feed.last_n
+            );
+            for (path, len) in keep.iter_mut() {
+                *len = length(path);
+            }
+            feed.last_n = to;
+            feed.last_hash = last.map(|(_, hash, _)| hash);
+            feed.feed_bytes = feed_bytes;
+            rewound = true;
+        }
+    }
+    // Each file the catalog names, held shorter than its row or not
+    // at all: the bytes past what it holds are lost.
+    // In the order of their lines, so the breaks are said in it.
+    let mut named: Vec<(&PathBuf, &u64)> = keep.iter().filter(|_| !rewound).collect();
+    named.sort_by_key(|(path, _)| (first_of(path), path.to_path_buf()));
+    for (path, len) in named {
+        let held = held_of(path);
+        if held < *len {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+            lost.push((
+                feed.agent_id.clone(),
+                feed.feed_id.clone(),
+                BreakRow {
+                    n: first_of(path),
+                    kind: "lost",
+                    said: format!(
+                        "the trace store's {name} of feed {} holds {held} bytes where {len} were stored: what it held past them is lost",
+                        feed.feed_id
+                    ),
+                    bytes: Some(len - held),
+                    sha256: None,
+                },
+            ));
+        }
+    }
+    let mut lines = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        let path = entry?.path();
+        let len = keep.get(&path).copied();
+        let held = std::fs::metadata(&path)?.len();
+        if len.is_some_and(|len| held <= len) {
+            continue;
+        }
+        if is_latest {
+            // Only what lies past the catalog's length is read.
+            use std::io::{Read, Seek};
+            let mut file = std::fs::File::open(&path)?;
+            file.seek(std::io::SeekFrom::Start(len.unwrap_or(0)))?;
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            lines.extend(whole_lines(&bytes));
+        }
+        match len {
+            Some(len) => {
+                tracing::warn!(
+                    "{}: {} holds {} bytes past its catalog row, cut back to {len}",
+                    feed.agent_id,
+                    path.display(),
+                    held - len
+                );
+                let file = std::fs::OpenOptions::new().write(true).open(&path)?;
+                file.set_len(len)?;
+                file.sync_all()?;
+            }
+            None => {
+                tracing::warn!(
+                    "{}: {} is named by no catalog row, removed",
+                    feed.agent_id,
+                    path.display()
+                );
+                std::fs::remove_file(&path)?;
+            }
+        }
+    }
+    Ok((!lines.is_empty()).then_some((feed, lines)))
+}
+
+/// The highest number at or below `to` outside every run's lines, the
+/// feed's own file's last at or below it; none where every number is a
+/// run's.
+fn last_outside_runs(runs: &[RunRow], to: u64) -> Option<u64> {
+    let mut m = to;
+    while m > 0 {
+        match runs.iter().find(|r| r.run_n <= m && m <= r.last_n) {
+            Some(r) => m = r.run_n - 1,
+            None => return Some(m),
+        }
+    }
+    None
+}
+
+/// **A file that does not end with a line of the feed**: its name, and
+/// the first line it names.
+#[derive(Debug)]
+struct Damaged {
+    name: String,
+    n: u64,
+}
+
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} does not end with a line of the feed", self.name)
+    }
+}
+
+impl std::error::Error for Damaged {}
+
+/// **A fault in a feed's files at the start, said as a loss**: what the
+/// files held past the catalog's last line is not read again.
+fn fault_break(feed_id: &str, e: &anyhow::Error) -> BreakRow {
+    match e.downcast_ref::<Damaged>() {
+        Some(d) => BreakRow {
+            n: d.n,
+            kind: "lost",
+            said: format!(
+                "the trace store's {} of feed {feed_id} does not end with a line the catch wrote: it was not read at the server's start, and what it held past its last line stored is lost",
+                d.name
+            ),
+            bytes: None,
+            sha256: None,
+        },
+        None => {
+            let kind = e
+                .downcast_ref::<std::io::Error>()
+                .map_or_else(|| "an error".to_owned(), |e| e.kind().to_string());
+            BreakRow {
+                n: 1,
+                kind: "lost",
+                said: format!(
+                    "the trace store's files of feed {feed_id} could not be read at the server's start ({kind}): what they held past the catalog's last line is lost"
+                ),
+                bytes: None,
+                sha256: None,
+            }
+        }
+    }
+}
+
 /// **A line's body, as the catalog names it**: its first member past `n`
 /// and `prev`, `unparsed` where it is not an object.
 fn body_name(value: Option<&serde_json::Value>) -> String {
@@ -1387,8 +1507,11 @@ fn last_whole_line(path: &Path, end: u64) -> anyhow::Result<Option<(u64, Vec<u8>
             let n = serde_json::from_slice::<serde_json::Value>(&line)
                 .ok()
                 .and_then(|v| v.get("n")?.as_u64())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("{} ends with a line that is not the feed's", path.display())
+                .ok_or_else(|| Damaged {
+                    name: path
+                        .file_name()
+                        .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                    n: 0,
                 })?;
             return Ok(Some((n, line, at + cut as u64 + 1)));
         }
@@ -1587,18 +1710,29 @@ async fn write(
             .store
             .open_feed(feed_id, &agent.id, instance)
             .await?;
-        let unended = if closed.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "; the earlier feed's run whose run line is line {}: the run's `end` was not caught",
-                closed
-                    .iter()
-                    .map(u64::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+        let lines_of = |caught: bool| {
+            closed
+                .iter()
+                .filter(|(_, c)| *c == caught)
+                .map(|(n, _)| n.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         };
+        let mut unended = String::new();
+        if closed.iter().any(|(_, caught)| *caught) {
+            unended.push_str(&format!(
+                "; the earlier feed's run whose run line is line {}: the run's `end` was not caught",
+                lines_of(true)
+            ));
+        }
+        // A run past the feed's last line, left by a feed set back: none of
+        // its lines was caught, its `run` line included.
+        if closed.iter().any(|(_, caught)| !*caught) {
+            unended.push_str(&format!(
+                "; the earlier feed's run whose run line is line {}: the run's lines were not caught",
+                lines_of(false)
+            ));
+        }
         let said = match &row.joined {
             Some(joined) => format!(
                 "a new instance of the agent's service, {instance}, feed {} in place {}: {joined}{unended} (Weaver Web's record of what it saw, not the agent's)",

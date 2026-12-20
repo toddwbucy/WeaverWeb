@@ -908,3 +908,134 @@ async fn a_hello_stating_feed_with_its_door_open_is_refused() {
     .await;
     fake.expect_refusal(Refusal::Malformed).await;
 }
+
+/// **A line taken is not carried again**: an opening of the same instance
+/// asks from the server's number once the stored line went as `taken`, so
+/// the service is never asked for lines it freed.
+///
+/// Perturbation: in `FeedDoor::open`, drop the check of the highest
+/// `taken` sent. The second connection then asks from 4, a line freed.
+#[tokio::test]
+async fn a_line_taken_is_not_carried_again() {
+    let (served, want) = i01();
+    let again = Served {
+        open: served.open.clone(),
+        lines: Vec::new(),
+        closes: false,
+    };
+    let mut rig = Rig::start(
+        vec![served, again],
+        Duration::from_millis(300),
+        admin_con::DRAIN_BOUND,
+    )
+    .await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    rig.send(ToClient::FeedStored {
+        instance: I01.into(),
+        n: 4,
+    })
+    .await;
+    until(&rig.fake, "taken 4 on the first connection", |s| {
+        s.feed_heard
+            .iter()
+            .any(|(c, l)| *c == 1 && l.starts_with(br#"{"taken":{"n":4}}"#))
+    })
+    .await;
+    rig.fake.with(|s| s.close_feeds = true);
+    loop {
+        if let FromClient::Door { open: false, .. } = rig.next().await {
+            break;
+        }
+    }
+    rig.fake.with(|s| s.close_feeds = false);
+    loop {
+        if let FromClient::FeedAsk = rig.next().await {
+            break;
+        }
+    }
+    rig.send(ToClient::FeedNext {
+        instance: Some(I01.into()),
+        next: 5,
+    })
+    .await;
+    until(&rig.fake, "the second connection's from", |s| {
+        s.feed_heard.iter().any(|(c, _)| *c == 2)
+    })
+    .await;
+    let second: Vec<String> = rig.fake.with(|s| {
+        s.feed_heard
+            .iter()
+            .filter(|(c, _)| *c == 2)
+            .map(|(_, l)| String::from_utf8_lossy(l).trim_end().to_owned())
+            .collect()
+    });
+    assert_eq!(second, [r#"{"from":{"n":5}}"#]);
+    rig.con.stop().await;
+}
+
+/// **A number 0 from the server is dropped** (the contract refuses a
+/// `from` of 0): a `feed_stored` naming line 0 between connections leaves
+/// the next opening's `from` the server's number.
+///
+/// Perturbation: in `take_feed_word`, drop the check of 0. The second
+/// connection then asks from 0.
+#[tokio::test]
+async fn a_feed_stored_naming_line_0_is_dropped() {
+    let (served, want) = i01();
+    let again = Served {
+        open: served.open.clone(),
+        lines: Vec::new(),
+        closes: false,
+    };
+    let mut rig = Rig::start(
+        vec![served, again],
+        Duration::from_millis(300),
+        admin_con::DRAIN_BOUND,
+    )
+    .await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    rig.fake.with(|s| s.close_feeds = true);
+    loop {
+        if let FromClient::Door { open: false, .. } = rig.next().await {
+            break;
+        }
+    }
+    rig.fake.with(|s| s.close_feeds = false);
+    rig.send(ToClient::FeedStored {
+        instance: I01.into(),
+        n: 0,
+    })
+    .await;
+    loop {
+        if let FromClient::FeedAsk = rig.next().await {
+            break;
+        }
+    }
+    rig.send(ToClient::FeedNext {
+        instance: Some(I01.into()),
+        next: 5,
+    })
+    .await;
+    until(&rig.fake, "the second connection's from", |s| {
+        s.feed_heard.iter().any(|(c, _)| *c == 2)
+    })
+    .await;
+    let first = rig.fake.with(|s| {
+        s.feed_heard
+            .iter()
+            .find(|(c, _)| *c == 2)
+            .map(|(_, l)| String::from_utf8_lossy(l).trim_end().to_owned())
+    });
+    assert_eq!(first.as_deref(), Some(r#"{"from":{"n":5}}"#));
+    rig.con.stop().await;
+}

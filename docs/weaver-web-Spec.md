@@ -12499,7 +12499,10 @@ the service keeps those lines, which costs nothing but its buffer. **An acknowle
 comes while no trace connection stands is kept** where it names the instance the last one
 carried, and **an opening of that instance asks `from` at most the highest line the server
 stored**, so the new connection carries that line again and its `taken` can go though the
-agent writes nothing new (a held agent writes nothing until lines are taken). **What the
+agent writes nothing new (a held agent writes nothing until lines are taken). A line once
+sent as `taken` is freed, so an opening asks no `from` at or below it on its account. **A
+`feed_next`, `feed_from` or `feed_stored` naming line 0 is the server's defect**, logged and
+dropped, since lines are numbered from 1 and the contract refuses a `from` of 0. **What the
 server stored is reported while a verb runs too**: a `taken` relays nothing, so the order of
 the trace and the answer holds, and the service's buffer is freed for an `unload`'s leave
 (contract section 8.5.5). A `gone` from the
@@ -12697,7 +12700,9 @@ invoked anyway, and what is relayed after is read after the answer and ordered b
 section 7.2 says of the heartbeat's drain. **An `idle` read before the drain's start says
 nothing of what the service wrote since**, as a heartbeat dated before the drain says
 nothing at version 10: the drain first reads what the trace connection's socket already
-holds, without waiting, and only then trusts the last `idle`, since a line read clears it;
+holds, without waiting, and only then trusts the last `idle`, since a line read clears it,
+**the bound covering that first step too**, since a socket that never runs dry would
+otherwise hold the verb past it;
 a `from` sent again clears it too, since the service then sends from that number again.
 **No hold stands after a trace connection opens**: the `show` the server asks at each
 opening, a trace reconnection's included, is a verb like any other and is served after this
@@ -16157,6 +16162,7 @@ a local address, through the same seam that sets the API's base.
 | before a verb the drain waits for the `idle` naming the line after the last relayed, and past its bound the verb is invoked anyway (section 7.11) | `the_drain_waits_for_the_idle_and_past_its_bound_invokes_anyway` in `src/link/feed_tests.rs`: return from `drain_feed` at once, and the verb's answer comes before the `idle` (measured 2026-12-20) |
 | an `idle` read before the drain's start does not end it: what the socket holds is read first, and a `from` sent again makes the last `idle` stale (section 7.11) | `an_idle_read_before_the_drain_does_not_end_it` in `src/link/feed_tests.rs`: drop the read without waiting in `drain_feed`, and the `show`'s answer comes before lines 5 and 6, written while a `validate` ran; `a_from_sent_again_makes_the_last_idle_stale`: leave `caught` as it was after the `from` in `FeedDoor::settle`, and the answer comes before any `idle` (each measured 2026-12-20) |
 | the server names the feed's next line to an admin-con that states `feed` and takes the feed's frames from it alone, refusing a part that breaks the line's shape (sections 7.11, 8) | `the_server_names_the_next_line_and_takes_the_feed_only_where_stated` in `src/link/feed_tests.rs`: take an instance whatever the hello stated, and the connection that stated no `feed` is not refused (measured 2026-12-20) |
+| a line sent as `taken` is not asked for again at an opening of its instance, and a number 0 from the server is dropped (section 7.11) | `a_line_taken_is_not_carried_again` in `src/link/feed_tests.rs`: drop the check of the highest `taken` sent in `FeedDoor::open`, and the second connection asks from 4; `a_feed_stored_naming_line_0_is_dropped`: drop the check of 0 in `take_feed_word`, and the second connection asks from 0 (each measured 2026-12-20) |
 | a hello stating `feed` with its door open or a boundary is refused as malformed (sections 7.11, 8) | `a_hello_stating_feed_with_its_door_open_is_refused` in `src/link/feed_tests.rs`: drop the check in the listener, and the hello is answered (measured 2026-12-20) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

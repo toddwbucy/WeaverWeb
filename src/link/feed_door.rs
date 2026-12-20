@@ -43,6 +43,10 @@ pub(crate) struct FeedDoor {
     last_instance: Option<String>,
     /// The highest `taken` sent on the connection standing.
     taken: u64,
+    /// **The highest `taken` sent of an instance**, kept across its
+    /// connections: a line it names is freed, so an opening asks no `from`
+    /// at or below it on the stored line's account.
+    freed: Option<(String, u64)>,
     /// **The server's `feed_from`**, sent on the connection of its instance.
     again: Option<(String, u64)>,
     /// The next line the feed will send on this connection, by what it
@@ -71,6 +75,7 @@ impl FeedDoor {
             stored: None,
             last_instance: None,
             taken: 0,
+            freed: None,
             again: None,
             expect: 1,
             caught: false,
@@ -170,7 +175,15 @@ impl FeedDoor {
         // once it is read again.
         let from = if named.as_deref() == Some(conn.instance.as_str()) {
             match &self.stored {
-                Some((of, n)) if *of == conn.instance => next.min(*n),
+                Some((of, n))
+                    if *of == conn.instance
+                        && self
+                            .freed
+                            .as_ref()
+                            .is_none_or(|(freed_of, freed)| freed_of != of || n > freed) =>
+                {
+                    next.min(*n)
+                }
                 _ => next,
             }
         } else {
@@ -322,6 +335,7 @@ impl FeedDoor {
         match conn.taken(n).await {
             Ok(()) => {
                 self.taken = n;
+                self.freed = Some((conn.instance.clone(), n));
                 Vec::new()
             }
             // **After a reconnection admin-con waits** until this connection

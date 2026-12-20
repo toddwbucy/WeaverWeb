@@ -3432,15 +3432,28 @@ async fn drain(
 /// first, without waiting, and only then is the last `idle` trusted, since
 /// a line read clears it.
 async fn drain_feed(conn: &Connection, feed: &mut FeedDoor, bound: Duration) -> Result<(), Ended> {
+    // **The bound covers the whole drain**, its first step too: a socket
+    // that never runs dry (a backlog after a reconnection, a worker
+    // writing faster than the link) would otherwise hold the verb past
+    // it. A read that is always ready never lets `timeout_at` see its
+    // deadline, so each loop checks it itself.
+    let until = tokio::time::Instant::now() + bound;
     // The feed's read is cancel-safe, so a read that would wait drops
     // nothing.
     while feed.is_open()
         && let Some(frames) = futures::FutureExt::now_or_never(feed.read())
     {
         send_frames(conn, frames).await?;
+        if tokio::time::Instant::now() >= until {
+            tracing::warn!("{}", feed.drain_note(bound));
+            return Ok(());
+        }
     }
-    let until = tokio::time::Instant::now() + bound;
     while !feed.caught() {
+        if tokio::time::Instant::now() >= until {
+            tracing::warn!("{}", feed.drain_note(bound));
+            return Ok(());
+        }
         // The feed's read is cancel-safe, so the bound drops nothing.
         let Ok(frames) = tokio::time::timeout_at(until, feed.read()).await else {
             tracing::warn!("{}", feed.drain_note(bound));
@@ -3470,6 +3483,18 @@ fn take_feed_word(feed: Option<&mut FeedDoor>, frame: ToClient, agent: &str) {
         );
         return;
     };
+    // **A number 0 is the server's defect**, logged and dropped: lines are
+    // numbered from 1, and the contract refuses a `from` of 0.
+    if let ToClient::FeedNext { next: 0, .. }
+    | ToClient::FeedFrom { n: 0, .. }
+    | ToClient::FeedStored { n: 0, .. } = &frame
+    {
+        tracing::warn!(
+            "{agent}: the server sent {} naming line 0; dropped",
+            client::to_client_name(&frame)
+        );
+        return;
+    }
     match frame {
         ToClient::FeedNext { instance, next } => feed.name(instance, next),
         ToClient::FeedFrom { instance, n } => feed.ask_again(instance, n),

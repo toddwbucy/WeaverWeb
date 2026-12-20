@@ -24,8 +24,8 @@ use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::surfaces::cycle_channels::{
     AGAIN_NOT_THE_FORM, ASKED_PENDING, CANNOT_TELL, CHANNELS_NOTE, FORM_REFUSED, LOCK_HELD,
     NO_CONVERSATION, NO_ROUTES, NO_RUN, NOT_A_CHANNEL, NOT_THE_FORM, NOTHING_TO_SET_AGAIN,
-    SET_AGAIN, SET_NOT_KNOWN, SET_ONE, SETS_ANSWERED, SETS_NOT_ASKED, SETS_UNANSWERED, rows,
-    set_said,
+    ONE_NOT_ASKED, ONE_UNANSWERED, SET_AGAIN, SET_NOT_KNOWN, SET_ONE, SETS_ANSWERED,
+    SETS_NOT_ASKED, SETS_UNANSWERED, rows, set_said,
 };
 
 /// The heading as the page draws it.
@@ -887,7 +887,7 @@ async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
     let page = decoded(&page);
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
     assert!(page.contains("Channel 0: sent and not confirmed"), "{page}");
-    assert!(page.contains(&heading(SETS_UNANSWERED)), "{page}");
+    assert!(page.contains(&heading(ONE_UNANSWERED)), "{page}");
 
     let Some(mut o) = operated_saying_with(
         &CEILING,
@@ -973,6 +973,8 @@ async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
 ///
 /// Perturbation (measured 2026-12-19): return at the first refusal, as
 /// before, and channel 4 is not listed.
+/// Measured 2026-12-20: head a single set by set-again's headings, and its
+/// refusal says the channels were not set again (#486's review round 2).
 #[tokio::test]
 async fn a_refusal_of_set_agains_first_channel_lists_them_all() {
     let Some(mut o) = operated_saying(&["show"], &[capability::CONVERSATION]).await else {
@@ -990,6 +992,20 @@ async fn a_refusal_of_set_agains_first_channel_lists_them_all() {
     assert!(page.contains("Channel 0: not asked: "), "{page}");
     assert!(page.contains("Channel 4: not asked: "), "{page}");
     assert!(page.contains(&heading(SETS_NOT_ASKED)), "{page}");
+    // **One channel's set refused is headed as one** (#486's review round
+    // 2), never as set-again's.
+    let (status, _, page) = posted(
+        &o,
+        &o.bea_session.clone(),
+        "set",
+        Some("channel=0&conversation=b".into()),
+    )
+    .await
+    .unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{page}");
+    assert!(page.contains(&heading(ONE_NOT_ASKED)), "{page}");
+    assert!(!page.contains("set again"), "{page}");
     nothing_asked(&mut o.admin_con).await;
 }
 

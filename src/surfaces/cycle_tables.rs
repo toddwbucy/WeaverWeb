@@ -72,6 +72,17 @@ pub const ANSWERED: &str = "The tables' install answered";
 /// The heading where no answer was read: sent and not confirmed (502), or
 /// past the server's wait (202).
 pub const UNANSWERED: &str = "The tables' install asked, its answer not read";
+/// The heading where the server refused the install before any ask
+/// reached admin-con: admin-con away, the link busy, a grant or the
+/// ceiling lacking, or an ask already outstanding.
+pub const NOT_ASKED: &str = "The tables' install not asked";
+/// The answer page's headings, by what came of the install.
+const HEADS: super::prompt_box::Heads = super::prompt_box::Heads {
+    landed: INSTALLED,
+    answered: ANSWERED,
+    unanswered: UNANSWERED,
+    not_asked: NOT_ASKED,
+};
 /// The install past the server's wait.
 pub const TABLES_PENDING: &str = "The install runs on past the server's wait; its outcome is in the agent's trace: open the tables laid, or read the next load's trace.";
 /// The heading of the install refused before any ask.
@@ -392,7 +403,7 @@ async fn install(
         answer
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
-    let (status, landed, said) = match super::prompt_box::written(
+    let (status, came, said) = match super::prompt_box::written(
         asked,
         |outcome| {
             let said = format!(
@@ -433,15 +444,11 @@ async fn install(
         admin,
         chrome,
         agent_id: agent,
-        what: if landed {
-            INSTALLED
-        } else if status == StatusCode::OK {
-            ANSWERED
-        } else {
-            UNANSWERED
-        },
-        landed,
-        refused: false,
+        what: HEADS.of(came),
+        landed: came == super::prompt_box::Came::Landed,
+        // **Refused before any ask** is drawn as the form's refusals are,
+        // never under admin's answer.
+        refused: came == super::prompt_box::Came::NotAsked,
         said,
         note: WHAT_IT_DOES,
         emptied: EMPTIED,

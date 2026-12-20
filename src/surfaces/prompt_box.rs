@@ -1191,6 +1191,40 @@ async fn redrawn(
     }
 }
 
+/// **What came of an ask, by class**, for its page's heading (#486's
+/// review: a heading never says the ask happened where the answer does
+/// not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Came {
+    /// admin answered exit 0.
+    Landed,
+    /// admin answered otherwise: refused, or not known.
+    Answered,
+    /// Sent and not confirmed (502), or past the server's wait (202).
+    Unanswered,
+    /// Refused here before any ask reached admin-con.
+    NotAsked,
+}
+
+/// **The four headings of one ask**, by what came of it.
+pub(crate) struct Heads {
+    pub(crate) landed: &'static str,
+    pub(crate) answered: &'static str,
+    pub(crate) unanswered: &'static str,
+    pub(crate) not_asked: &'static str,
+}
+
+impl Heads {
+    pub(crate) fn of(&self, came: Came) -> &'static str {
+        match came {
+            Came::Landed => self.landed,
+            Came::Answered => self.answered,
+            Came::Unanswered => self.unanswered,
+            Came::NotAsked => self.not_asked,
+        }
+    }
+}
+
 /// **What came of a write, said**, at its status: `Ok(words)` to draw,
 /// `Err(answer)` for a refusal answered at its own status alone. A write
 /// sent and not answered may have run, so it is said not confirmed before
@@ -1204,29 +1238,29 @@ pub(crate) fn written(
     refused_said: impl Fn(&VerbOutcome) -> String,
     not_confirmed: &str,
     pending: &str,
-) -> Result<(StatusCode, bool, String), Box<Response>> {
+) -> Result<(StatusCode, Came, String), Box<Response>> {
     match asked {
         Ok(Ok(Ok(outcome))) if outcome.exit_code == Some(0) => {
-            Ok((StatusCode::OK, true, landed(&outcome)))
+            Ok((StatusCode::OK, Came::Landed, landed(&outcome)))
         }
-        Ok(Ok(Ok(outcome))) => Ok((StatusCode::OK, false, refused_said(&outcome))),
+        Ok(Ok(Ok(outcome))) => Ok((StatusCode::OK, Came::Answered, refused_said(&outcome))),
         Ok(Ok(Err(refused))) if unconfirmed(&refused) => Ok((
             StatusCode::BAD_GATEWAY,
-            false,
+            Came::Unanswered,
             format!("{not_confirmed} ({refused})"),
         )),
         Ok(Ok(Err(refused))) => match refused_answer(&refused) {
             Some(answer) => Err(Box::new(answer)),
             None => Ok((
                 refusal_status(&refused),
-                false,
+                Came::NotAsked,
                 format!("Not asked: {refused}"),
             )),
         },
         Ok(Err(e)) => Err(Box::new(fault(anyhow::anyhow!(
             "the ask's task ended: {e}"
         )))),
-        Err(_) => Ok((StatusCode::ACCEPTED, false, pending.to_owned())),
+        Err(_) => Ok((StatusCode::ACCEPTED, Came::Unanswered, pending.to_owned())),
     }
 }
 

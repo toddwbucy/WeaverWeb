@@ -24,9 +24,14 @@ use crate::loop_tests::{decoded, saved};
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::surfaces::cycle_loops::{
-    CAP_OUTSIDE, FORM_REFUSED, INSTALL_REPLACES, LOOPS_NOTE, NO_LOOP_GRANT, NO_SUCH_LOOP,
-    NOT_THE_FORM, PAST_THE_WAIT,
+    CAP_OUTSIDE, FORM_REFUSED, INSTALL_HEADS, INSTALL_REPLACES, LIST_HEADS, LOOPS_NOTE,
+    NO_LOOP_GRANT, NO_SUCH_LOOP, NOT_THE_FORM, PAST_THE_WAIT, REMOVE_HEADS,
 };
+
+/// The heading as the page draws it.
+fn heading(what: &str) -> String {
+    format!("<h1>{what}</h1>")
+}
 use crate::surfaces::loop_install::{
     GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
 };
@@ -477,6 +482,7 @@ async fn a_named_install_sends_the_saved_head_with_its_name_and_cap() {
     );
     assert!(page.contains(LOOPS_NOTE), "{page}");
     assert!(page.contains(INSTALL_REPLACES), "{page}");
+    assert!(page.contains(&heading(INSTALL_HEADS.landed)), "{page}");
     assert!(page.contains(&gate_now(&o).await), "{page}");
     let names: Vec<(String, u64)> = s
         .loop_install_names(&karl)
@@ -637,6 +643,10 @@ async fn a_removal_names_the_loop_and_without_its_grant_is_refused() {
         decoded(&page).contains("admin removed the loop triage."),
         "{page}"
     );
+    assert!(
+        decoded(&page).contains(&heading(REMOVE_HEADS.landed)),
+        "{page}"
+    );
 
     let (cat, cat_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cat").await;
     let granted = host::grant_add(&s, &cat, "observer", Some(&o.karl), None).await;
@@ -766,7 +776,10 @@ async fn the_column_lists_the_latest_loads_loops() {
 
 /// **admin's refusal is said in its words** (Spec 6.5, act d) on the
 /// list, a removal and an install, and an install's answer says gate-con
-/// was not asked.
+/// was not asked; each is headed as answered, never as the ask done.
+///
+/// Perturbation (measured 2026-12-20): head every answer by its ask's
+/// own heading, as before, and the refused install is headed installed.
 #[tokio::test]
 async fn admins_refusal_is_said_in_its_words() {
     let Some(mut o) = rig().await else { return };
@@ -794,6 +807,12 @@ async fn admins_refusal_is_said_in_its_words() {
     let (status, _, page) = asked.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(decoded(&page).contains(words), "{page}");
+    // **An answer that refused is never headed as the ask done** (#486's
+    // review round 2).
+    assert!(
+        decoded(&page).contains(&heading(LIST_HEADS.answered)),
+        "{page}"
+    );
 
     let asked = posted(&o, &session, "remove", Some("name=triage".into()));
     let id = match next_frame(&mut o.admin_con).await {
@@ -810,6 +829,10 @@ async fn admins_refusal_is_said_in_its_words() {
     let (status, _, page) = asked.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(decoded(&page).contains(words), "{page}");
+    assert!(
+        decoded(&page).contains(&heading(REMOVE_HEADS.answered)),
+        "{page}"
+    );
 
     let (_, column_page) = column(&o, &session).await;
     let loop_id = offered(&column_page);
@@ -835,6 +858,8 @@ async fn admins_refusal_is_said_in_its_words() {
     let page = decoded(&page);
     assert!(page.contains(words), "{page}");
     assert!(page.contains(&gate_said(&Gate::NotAsked)), "{page}");
+    assert!(page.contains(&heading(INSTALL_HEADS.answered)), "{page}");
+    assert!(!page.contains(&heading(INSTALL_HEADS.landed)), "{page}");
 }
 
 /// **Sent and not confirmed is 502, and no refusal** (Spec 6.5, act d):
@@ -879,6 +904,7 @@ async fn sent_and_not_confirmed_is_said_as_such() {
     let page = decoded(&page);
     assert!(page.contains(NOT_CONFIRMED), "{page}");
     assert!(page.contains(GATE_NOT_ASKED_UNCONFIRMED), "{page}");
+    assert!(page.contains(&heading(INSTALL_HEADS.unanswered)), "{page}");
 
     let asked = posted(&o, &session, "remove", Some("name=triage".into()));
     let id = match next_frame(&mut o.admin_con).await {
@@ -895,6 +921,10 @@ async fn sent_and_not_confirmed_is_said_as_such() {
     let (status, _, page) = asked.await.unwrap();
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
     assert!(decoded(&page).contains("sent and not confirmed"), "{page}");
+    assert!(
+        decoded(&page).contains(&heading(REMOVE_HEADS.unanswered)),
+        "{page}"
+    );
 }
 
 /// **An ask past the page's wait is 202** (Spec 6.5, act d): the page
@@ -927,4 +957,34 @@ async fn an_ask_past_the_pages_wait_is_accepted() {
     };
     assert_eq!(status, StatusCode::ACCEPTED, "{page}");
     assert!(decoded(&page).contains(PAST_THE_WAIT), "{page}");
+    assert!(
+        decoded(&page).contains(&heading(LIST_HEADS.unanswered)),
+        "{page}"
+    );
+}
+
+/// **An ask refused before it reaches admin-con is headed not asked**
+/// (Spec 6.5, act d; #486's review round 2): a removal outside the
+/// ceiling admin-con declared is refused by the listener, 403, and the
+/// page says the loop was not removed, never that it was or that its
+/// answer was not read.
+///
+/// Perturbation (measured 2026-12-20): head every answer by its ask's
+/// own heading, as before, and this page says the loop was removed.
+#[tokio::test]
+async fn an_ask_refused_before_admin_con_is_headed_not_asked() {
+    let Some(mut o) = operated_saying(&["show"], &[capability::LOOP, capability::NAMED]).await
+    else {
+        return;
+    };
+    let session = o.bea_session.clone();
+    let (status, _, page) = posted(&o, &session, "remove", Some("name=triage".into()))
+        .await
+        .unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{page}");
+    assert!(page.contains("not asked: "), "{page}");
+    assert!(page.contains(&heading(REMOVE_HEADS.not_asked)), "{page}");
+    assert!(!page.contains(&heading(REMOVE_HEADS.landed)), "{page}");
+    nothing_asked(&mut o.admin_con).await;
 }

@@ -57,6 +57,7 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{
     Admitted, admitted, in_its_words, refused_answer, unconfirmed,
 };
+use crate::surfaces::prompt_box::{Came as Answer, Heads};
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 
 /// A set's refusal records' action.
@@ -105,19 +106,32 @@ pub const LOCK_HELD: &str =
 pub const SET_NOT_KNOWN: &str = "not known whether it was kept";
 /// A set asked and not answered within the silence bound.
 pub const ASKED_PENDING: &str = "asked; admin has not answered within the silence bound";
-/// The answer page's heading where admin kept every set asked: set-again's.
+/// **Set-again's headings**, by what came of its sets (#486's review: a
+/// heading never says the channels were set where a line does not): set
+/// again where admin kept every set asked; answered where it answered any;
+/// asked with no answer read where one was sent and not confirmed or the
+/// wait passed; not set again where none was asked.
 pub const SET_AGAIN: &str = "The channels set again";
-/// The same, for one channel's set.
-pub const SET_ONE: &str = "A channel's conversation set";
-/// The heading where admin answered and a set was not kept, or not known
-/// to be (#486's review: a heading never says the channels were set where
-/// a line does not).
 pub const SETS_ANSWERED: &str = "The channels' sets answered";
-/// The heading where no answer was read: sent and not confirmed (502), or
-/// past the server's wait (202).
 pub const SETS_UNANSWERED: &str = "The channels' sets asked, their answers not read";
-/// The heading where no set was asked.
 pub const SETS_NOT_ASKED: &str = "The channels not set again";
+const AGAIN_HEADS: Heads = Heads {
+    landed: SET_AGAIN,
+    answered: SETS_ANSWERED,
+    unanswered: SETS_UNANSWERED,
+    not_asked: SETS_NOT_ASKED,
+};
+/// **One channel's set's headings**, the same way.
+pub const SET_ONE: &str = "A channel's conversation set";
+pub const ONE_ANSWERED: &str = "A channel's set answered";
+pub const ONE_UNANSWERED: &str = "A channel's set asked, its answer not read";
+pub const ONE_NOT_ASKED: &str = "A channel's conversation not set";
+const ONE_HEADS: Heads = Heads {
+    landed: SET_ONE,
+    answered: ONE_ANSWERED,
+    unanswered: ONE_UNANSWERED,
+    not_asked: ONE_NOT_ASKED,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -437,7 +451,7 @@ async fn set_one(
         agent,
         a,
         vec![(channel, conversation)],
-        SET_ONE,
+        &ONE_HEADS,
     )
     .await
 }
@@ -484,7 +498,7 @@ async fn set_again(
     if sets.is_empty() {
         return refused_form(&store, seams, &headers, agent, NOTHING_TO_SET_AGAIN).await;
     }
-    asked(store, seams, agent, a, sets, SET_AGAIN).await
+    asked(store, seams, agent, a, sets, &AGAIN_HEADS).await
 }
 
 /// **The sets asked one at a time**, under one admission, a refusal of one
@@ -495,7 +509,7 @@ async fn asked(
     agent: String,
     a: Admitted,
     sets: Vec<(u64, Option<String>)>,
-    kept: &'static str,
+    heads: &Heads,
 ) -> Response {
     let Admitted {
         id,
@@ -578,16 +592,16 @@ async fn asked(
     let (status, pending, said, what) = match answers {
         Ok(Ok(Ok(said))) => {
             let what = if !said.is_empty() && said.iter().all(|(_, _, c)| *c == Came::Kept) {
-                kept
+                heads.of(Answer::Landed)
             } else if said
                 .iter()
                 .any(|(_, _, c)| matches!(c, Came::Kept | Came::Answered))
             {
-                SETS_ANSWERED
+                heads.of(Answer::Answered)
             } else if said.iter().any(|(_, _, c)| *c == Came::Unconfirmed) {
-                SETS_UNANSWERED
+                heads.of(Answer::Unanswered)
             } else {
-                SETS_NOT_ASKED
+                heads.of(Answer::NotAsked)
             };
             // **The page's status**: 200 where admin answered any set; else
             // 502 where any was sent and not confirmed; else the first
@@ -622,7 +636,7 @@ async fn asked(
                 refusal_status(&refused),
                 false,
                 vec![(u64::MAX, format!("not asked: {refused}"))],
-                SETS_NOT_ASKED,
+                heads.of(Answer::NotAsked),
             )
         }
         Ok(Err(e)) => return fault(anyhow::anyhow!("the sets' task ended: {e}")),
@@ -633,7 +647,7 @@ async fn asked(
                 .into_iter()
                 .map(|c| (c, ASKED_PENDING.to_owned()))
                 .collect(),
-            SETS_UNANSWERED,
+            heads.of(Answer::Unanswered),
         ),
     };
     let read = async {

@@ -18,8 +18,8 @@ use crate::passkeys_tests::authenticator;
 use crate::prepare_move_tests::{MOVED, approved_route, laid, route_row, row, template};
 use crate::store::AgentId;
 use crate::surfaces::cycle_tables::{
-    ANSWERED, EMPTIED, FORM_REFUSED, INSTALLED, NO_TABLES_GRANT, NOT_CONFIRMED, NOT_DOWN,
-    NOT_KNOWN, NOT_THE_FORM, TABLES_PENDING, UNANSWERED, WHAT_IT_DOES,
+    ANSWERED, EMPTIED, FORM_REFUSED, INSTALLED, NO_TABLES_GRANT, NOT_ASKED, NOT_CONFIRMED,
+    NOT_DOWN, NOT_KNOWN, NOT_THE_FORM, TABLES_PENDING, UNANSWERED, WHAT_IT_DOES,
 };
 use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
 use crate::traceview::TraceEvent;
@@ -580,6 +580,56 @@ async fn an_unconfirmed_install_is_502_past_the_wait_202_and_one_not_made_now_42
     assert!(page.contains(TABLES_PENDING), "{page}");
     assert!(!page.contains("read the box again"), "{page}");
     assert!(page.contains(&heading(UNANSWERED)), "{page}");
+}
+
+/// **An install refused before any ask is headed not asked** (Spec 6.5,
+/// act d; #486's review round 2): with admin-con away the listener refuses
+/// the ask, and the page is 503, headed "not asked" and drawn under
+/// "Refused here", never "asked, its answer not read" or under admin's
+/// answer.
+///
+/// Perturbation (measured 2026-12-20): class a refusal before the ask as
+/// unanswered, and the page is headed asked with no answer read.
+#[tokio::test]
+async fn an_install_refused_before_any_ask_is_headed_not_asked() {
+    let Some((o, _)) = rig().await else {
+        return;
+    };
+    let on = o.rig.with_install_state();
+    let page = column(&o, &on, &o.bea_session.clone(), "tables").await;
+    let (laid, digest) = offered(&page);
+    let id: AgentId = o.karl.parse().unwrap();
+    let Operated {
+        rig,
+        karl,
+        admin_con,
+        bea_session,
+        ..
+    } = o;
+    drop(admin_con);
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while rig
+        .listener
+        .connected(&id, crate::link::frames::Plane::Admin)
+    {
+        assert!(tokio::time::Instant::now() < until, "admin-con never left");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let (status, _, body) = send_as(
+        &on,
+        "POST",
+        &format!("/agents/{karl}/cycle/tables/install"),
+        Some(format!("laid={laid}&digest={digest}")),
+        &bea_session,
+    )
+    .await;
+    let body = decoded(&body);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains(&heading(NOT_ASKED)), "{body}");
+    assert!(!body.contains(&heading(UNANSWERED)), "{body}");
+    assert!(body.contains("<h2>Refused here</h2>"), "{body}");
+    assert!(!body.contains("<h2>admin's answer</h2>"), "{body}");
+    assert!(body.contains("Not asked: "), "{body}");
 }
 
 /// **A check's refusal names its table, its row by key and its column**

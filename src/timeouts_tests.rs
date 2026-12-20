@@ -179,8 +179,9 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
     ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
-    ("src/surfaces/prepare/seed.rs", "seed", Join), // the state's seed, 202 pending
-    ("src/surfaces/prepare_move.rs", "lay", Join), // the schema's lay, 202 pending
+    ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending
+    ("src/surfaces/prepare/seed.rs", "seed", Join),    // the state's seed, 202 pending
+    ("src/surfaces/prepare_move.rs", "lay", Join),     // the schema's lay, 202 pending
     ("src/surfaces/prepare_move.rs", "install", Join), // the state's install, 202 pending
     ("src/surfaces/prompt_box.rs", "waited", Join), // each of the box's reads, said pending past the wait, its ask running on
     ("src/surfaces/prompt_box.rs", "in_place", Reads), // the box read again beside a refusal's words, the words and the text as typed answered past it

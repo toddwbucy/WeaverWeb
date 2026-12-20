@@ -34,7 +34,7 @@ use crate::state_value::SEED_FRAME_BOUND;
 use crate::store::audit::SavePointOf;
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{Admitted, admitted};
-use crate::surfaces::prompt_box::{unfit_said, written as said_of};
+use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said, written as said_of};
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 
 /// Lay schema's address.
@@ -233,14 +233,22 @@ pub(crate) async fn laid_tables(
     ))
 }
 
-/// **The install the store holds now, or why none can be sent**: a version
-/// laid and staged, the prompt and every head as a seed reads them, and
-/// each table of the version laid with its live rows, every row judged
-/// against it; then the frame, within its bound.
-pub(crate) async fn install_prepared(
+/// **What an install gathers from the store** (the operator's ruling Q3 of
+/// 2026-12-18: the tables' install sends the rows Install state sends): the
+/// version laid, which must be the one staged, its file, and each table it
+/// declares with its live rows.
+pub(crate) struct Gathered {
+    pub(crate) laid_version_id: String,
+    pub(crate) file: crate::schema_file::SchemaFile,
+    pub(crate) rows: BTreeMap<String, Vec<crate::store::state_row::StateRow>>,
+}
+
+/// **The version laid and its rows, or why none can be gathered**, for
+/// Install state and the tables' install alike.
+pub(crate) async fn gathered(
     store: &Store,
     id: &AgentId,
-) -> anyhow::Result<Result<StateInstall, (&'static str, Option<String>)>> {
+) -> anyhow::Result<Result<Gathered, (&'static str, Option<String>)>> {
     let Some(laid) = store.schema_laid(id).await? else {
         return Ok(Err((why::NOT_LAID, None)));
     };
@@ -260,23 +268,21 @@ pub(crate) async fn install_prepared(
             )));
         }
     };
-    let (prompt, heads) = match crate::surfaces::prepare::seed_heads(store, id).await? {
-        Ok(read) => read,
-        Err(why) => return Ok(Err((why, None))),
-    };
     let mut rows = BTreeMap::new();
     for table in &file.tables {
         rows.insert(table.name.clone(), store.state_rows(id, &table.name).await?);
     }
-    Ok(StateInstall::new(
-        &laid.version_id,
-        &file,
-        prompt.version,
-        &prompt.text,
-        &heads,
-        &rows,
-    )
-    .map_err(|unfit| match unfit {
+    Ok(Ok(Gathered {
+        laid_version_id: laid.version_id,
+        file,
+        rows,
+    }))
+}
+
+/// **Why an install cannot be made, said**, for Install state and the
+/// tables' install alike.
+pub(crate) fn unfit_why(unfit: InstallUnfit) -> (&'static str, Option<String>) {
+    match unfit {
         InstallUnfit::Prompt(unfit) => (unfit_said(&unfit), None),
         InstallUnfit::EntryNamesTable(key) => (
             why::ENTRY_NAMES_TABLE,
@@ -312,7 +318,38 @@ pub(crate) async fn install_prepared(
         InstallUnfit::TooMany(_) => (why::TOO_MANY, None),
         InstallUnfit::PastBound(_) => (why::PAST_BOUND, None),
         InstallUnfit::Frame(_) => (why::REFUSED, None),
-    }))
+    }
+}
+
+/// **The install the store holds now, or why none can be sent**: a version
+/// laid and staged, the prompt and every head as a seed reads them, and
+/// each table of the version laid with its live rows, every row judged
+/// against it; then the frame, within its bound.
+pub(crate) async fn install_prepared(
+    store: &Store,
+    id: &AgentId,
+) -> anyhow::Result<Result<StateInstall, (&'static str, Option<String>)>> {
+    let Gathered {
+        laid_version_id,
+        file,
+        rows,
+    } = match gathered(store, id).await? {
+        Ok(g) => g,
+        Err(why) => return Ok(Err(why)),
+    };
+    let (prompt, heads) = match crate::surfaces::prepare::seed_heads(store, id).await? {
+        Ok(read) => read,
+        Err(why) => return Ok(Err((why, None))),
+    };
+    Ok(StateInstall::new(
+        &laid_version_id,
+        &file,
+        prompt.version,
+        &prompt.text,
+        &heads,
+        &rows,
+    )
+    .map_err(unfit_why))
 }
 
 /// **One of the pane's two buttons as it draws.**
@@ -628,6 +665,7 @@ pub async fn lay(
         },
         |outcome| crate::surfaces::tables_refused::lay_refusal_said(outcome, &queries),
         LAY_NOT_CONFIRMED,
+        WRITE_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,
@@ -648,7 +686,9 @@ pub const INSTALL_UNCHECKED: &str =
 /// **Install state** (`POST`, Spec 6.4, 7.9): switched off, 403 with no
 /// record; else the form parsed (400); the session, the admission and any
 /// grant on the agent (none answered as an unknown agent, one refusal
-/// record naming [`INSTALL_ACTION`]); then the install the store holds now,
+/// record naming [`INSTALL_ACTION`]); then the grant of `install-state`
+/// (403, one refusal record naming it, before the store's install is read);
+/// then the install the store holds now,
 /// refused before any record where it cannot be made (422, its sentence:
 /// none laid, the staged version not the one laid, a row that does not
 /// fit, a table past its bound), where a change is held (409), or where it
@@ -685,6 +725,20 @@ pub async fn install(
         Ok(a) => a,
         Err(answer) => return answer,
     };
+    match super::loop_install::carried(
+        &store,
+        &asker,
+        &id,
+        "install-state",
+        INSTALL_ACTION,
+        why::INSTALL_NOT_GRANTED,
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
+        Err(answer) => return answer,
+    }
     let install = match install_prepared(&store, &id).await {
         Ok(Ok(install)) => install,
         Ok(Err((why, _))) if why == why::HELD => {
@@ -765,6 +819,7 @@ pub async fn install(
         },
         |outcome| crate::surfaces::tables_refused::install_refusal_said(outcome, &keys),
         INSTALL_NOT_CONFIRMED,
+        WRITE_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,

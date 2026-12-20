@@ -56,6 +56,7 @@ use crate::surfaces::loop_install::{
 };
 #[cfg(feature = "enrollment")]
 use crate::surfaces::loop_install::{GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, gate_said};
+use crate::surfaces::prompt_box::{Came, Heads};
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 
 /// The list's refusal records' action.
@@ -277,8 +278,57 @@ fn judged_install(name: &str, cap: u64, loop_id: &str) -> Result<Which, String> 
     Ok(Which::Install(name, cap, loop_id.to_owned()))
 }
 
-/// The install's answer page's heading.
+/// **The answer page's headings**, each ask's four by what came of it
+/// (#486's review round 2: a heading never says the ask happened where the
+/// answer does not). The first of each is the ask's own, said only where
+/// admin answered it.
+const LISTED: &str = "The laid loops";
+const READ: &str = "A loop read by name";
 const INSTALLED: &str = "A loop installed by name";
+const REMOVED: &str = "A loop removed";
+pub(crate) const LIST_HEADS: Heads = Heads {
+    landed: LISTED,
+    answered: "The laid loops' read answered",
+    unanswered: "The laid loops' read asked, its answer not read",
+    not_asked: "The laid loops not read",
+};
+pub(crate) const READ_HEADS: Heads = Heads {
+    landed: READ,
+    answered: "A loop's read answered",
+    unanswered: "A loop's read asked, its answer not read",
+    not_asked: "A loop not read",
+};
+pub(crate) const INSTALL_HEADS: Heads = Heads {
+    landed: INSTALLED,
+    answered: "A loop's install answered",
+    unanswered: "A loop's install asked, its answer not read",
+    not_asked: "A loop not installed",
+};
+pub(crate) const REMOVE_HEADS: Heads = Heads {
+    landed: REMOVED,
+    answered: "A loop's removal answered",
+    unanswered: "A loop's removal asked, its answer not read",
+    not_asked: "A loop not removed",
+};
+
+/// The headings of the ask whose own heading is `what`.
+fn heads(what: &str) -> &'static Heads {
+    match what {
+        INSTALLED => &INSTALL_HEADS,
+        REMOVED => &REMOVE_HEADS,
+        READ => &READ_HEADS,
+        _ => &LIST_HEADS,
+    }
+}
+
+/// Landed where admin answered exit 0, answered otherwise.
+fn landed_at(outcome: &VerbOutcome) -> Came {
+    if outcome.exit_code == Some(0) {
+        Came::Landed
+    } else {
+        Came::Answered
+    }
+}
 
 /// A member of admin's answer, said as it came.
 fn member(outcome: &VerbOutcome, key: &str) -> String {
@@ -438,7 +488,7 @@ async fn ask(
         Which::List => {
             let (listener, task_agent) = (seams.asker.clone(), id.clone());
             (
-                "The laid loops",
+                LISTED,
                 tokio::spawn(async move {
                     let (_admission, asked) = listener
                         .ask_under(admission, &asker, &task_agent, Act::ListLoops)
@@ -450,7 +500,7 @@ async fn ask(
         Which::Read(loop_name) => {
             let (listener, task_agent) = (seams.asker.clone(), id.clone());
             (
-                "A loop read by name",
+                READ,
                 tokio::spawn(async move {
                     let (_admission, asked) = listener
                         .ask_under(
@@ -467,7 +517,7 @@ async fn ask(
         Which::Remove(loop_name) => {
             let (listener, task_agent) = (seams.asker.clone(), id.clone());
             (
-                "A loop removed",
+                REMOVED,
                 tokio::spawn(async move {
                     let (_admission, asked) = listener
                         .ask_under(admission, &asker, &task_agent, Act::RemoveLoop(loop_name))
@@ -546,7 +596,7 @@ async fn ask(
     // **The latest load is read once the ask has answered**, so a load
     // landing during the ask is the one compared with.
     let load = Reader::new(seams.windows.clone()).latest_load(id.as_str());
-    let (status, pending, said) = match waited {
+    let (status, pending, said, came) = match waited {
         Ok(Ok(Ok(Back::Listed(LoopsBack::Listed(loops))))) => {
             rows = loops
                 .iter()
@@ -560,13 +610,14 @@ async fn ask(
                 })
                 .collect();
             let said = format!("admin lists {} laid loops.", loops.len());
-            (StatusCode::OK, false, said)
+            (StatusCode::OK, false, said, Came::Landed)
         }
         Ok(Ok(Ok(Back::Listed(LoopsBack::Refused(outcome)))))
         | Ok(Ok(Ok(Back::Read(LoopBack::Refused(outcome))))) => (
             StatusCode::OK,
             false,
             format!("admin's refusal, in its words: {}", in_its_words(&outcome)),
+            Came::Answered,
         ),
         Ok(Ok(Ok(Back::Read(LoopBack::Laid {
             sha256,
@@ -594,16 +645,21 @@ async fn ask(
                 "admin read the loop laid; its file is not UTF-8, so its text is not drawn."
                     .to_owned()
             };
-            (StatusCode::OK, false, said)
+            (StatusCode::OK, false, said, Came::Landed)
         }
-        Ok(Ok(Ok(Back::Read(LoopBack::None)))) => (StatusCode::OK, false, NO_SUCH_LOOP.to_owned()),
+        Ok(Ok(Ok(Back::Read(LoopBack::None)))) => (
+            StatusCode::OK,
+            false,
+            NO_SUCH_LOOP.to_owned(),
+            Came::Answered,
+        ),
         Ok(Ok(Ok(Back::Removed(outcome)))) => {
             let said = if outcome.exit_code == Some(0) {
                 format!("admin removed the loop {}.", member(&outcome, "name"))
             } else {
                 format!("admin's refusal, in its words: {}", in_its_words(&outcome))
             };
-            (StatusCode::OK, false, said)
+            (StatusCode::OK, false, said, landed_at(&outcome))
         }
         #[cfg(feature = "enrollment")]
         Ok(Ok(Ok(Back::Installed(Installed { outcome, gate: g })))) => {
@@ -620,7 +676,7 @@ async fn ask(
                 format!("admin's refusal, in its words: {}", in_its_words(&outcome))
             };
             gate = Some(gate_said(&g));
-            (StatusCode::OK, false, said)
+            (StatusCode::OK, false, said, landed_at(&outcome))
         }
         // **Sent and not confirmed is no refusal**: an install or a
         // removal may have happened with no answer read here.
@@ -637,6 +693,7 @@ async fn ask(
                 } else {
                     format!("sent and not confirmed: {refused}")
                 },
+                Came::Unanswered,
             )
         }
         Ok(Ok(Err(refused))) => {
@@ -651,10 +708,16 @@ async fn ask(
                 refusal_status(&refused),
                 false,
                 format!("not asked: {refused}"),
+                Came::NotAsked,
             )
         }
         Ok(Err(e)) => return fault(anyhow::anyhow!("the loop's ask's task ended: {e}")),
-        Err(_) => (StatusCode::ACCEPTED, true, PAST_THE_WAIT.to_owned()),
+        Err(_) => (
+            StatusCode::ACCEPTED,
+            true,
+            PAST_THE_WAIT.to_owned(),
+            Came::Unanswered,
+        ),
     };
     let read = async {
         let admin = store.is_admin(&person).await?;
@@ -672,7 +735,7 @@ async fn ask(
         admin,
         chrome,
         agent_id: agent,
-        what,
+        what: heads(what).of(came),
         pending,
         said,
         rows,

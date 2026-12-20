@@ -137,6 +137,12 @@ impl Reader {
             .find(|e| e.kind.as_deref() == Some("load"))
     }
 
+    /// **The window's latest tables-form install run** (Spec 6.5, act d):
+    /// [`tables_run`] over the window's events.
+    pub fn tables_run(&self, agent: &str) -> Option<TablesRun> {
+        tables_run(&self.windows.snapshot(agent).unwrap_or_default())
+    }
+
     /// **The channels' conversations as the window records them** (Spec
     /// 6.5, act d): [`channels`] over the window's events.
     pub fn channels(&self, agent: &str) -> Recorded {
@@ -726,4 +732,53 @@ pub fn channels(events: &[TraceEvent]) -> Recorded {
         }
     }
     Recorded::Run { run, channels }
+}
+
+/// **A tables-form install run, as the trace records it** (Spec 6.5, act
+/// d; the operator contract's section 8.18, the trace Spec's section 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TablesRun {
+    pub run: String,
+    /// The tables its `state.clear` names, in its order.
+    pub tables: Vec<String>,
+    /// Each turnless `state.write` after the clear: its key and its value,
+    /// said on one line.
+    pub laid: Vec<(String, String)>,
+}
+
+/// **The window's latest tables-form install run**: the latest turnless
+/// `state.clear`, which only a tables-form `Seeding` run authors, then each
+/// turnless `state.write` of its run after it, in order, the rows the
+/// install laid. None where the window holds no clear.
+pub fn tables_run(events: &[TraceEvent]) -> Option<TablesRun> {
+    let clear = events
+        .iter()
+        .rev()
+        .find(|e| e.kind.as_deref() == Some("state.clear") && e.turn.is_none())?;
+    let run = clear.run.clone()?;
+    let tables = match at(&clear.raw, "tables") {
+        Some(Value::Array(names)) => names.iter().map(said).collect(),
+        Some(other) => vec![said(other)],
+        None => Vec::new(),
+    };
+    let laid = events
+        .iter()
+        .filter(|e| {
+            e.run.as_deref() == Some(run.as_str())
+                && e.seq > clear.seq
+                && e.turn.is_none()
+                && e.kind.as_deref() == Some("state.write")
+        })
+        .map(|e| {
+            let key = at(&e.raw, "key")
+                .map(said)
+                .unwrap_or_else(|| "absent".to_owned());
+            let value = at(&e.raw, "value")
+                .filter(|v| !v.is_null())
+                .map(|v| one_line(&said(v)))
+                .unwrap_or_else(|| "absent".to_owned());
+            (key, value)
+        })
+        .collect();
+    Some(TablesRun { run, tables, laid })
 }

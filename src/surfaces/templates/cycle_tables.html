@@ -1,0 +1,32 @@
+{% extends "instrument.html" %}
+{% block title %}{{ what }} - weaver-web{% endblock %}
+{% block body %}
+{#- **The tables' install, answered** (Spec 6.5, act d): admin's answer,
+    a refusal at the run's leave said not known, and after an install the
+    channels to set again; or the install refused before any ask, with the
+    way back, never under admin's answer. The heading says the tables
+    installed only where admin answered exit 0. No inline script. -#}
+<h1>{{ what }}</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<section class="pane">
+  {%- if refused %}
+  <header><h2>Refused here</h2><span class="source">Weaver Web, before any ask</span></header>
+  {%- else %}
+  <header><h2>admin's answer</h2><span class="source">admin-con, admin's answer</span></header>
+  {%- endif %}
+  <div class="body">
+  {%- if refused %}
+  <p class="note read" role="alert">{{ said }}</p>
+  {%- else if landed %}
+  <p class="found">{{ said }}</p>
+  <p>{{ emptied }} <a href="/agents/{{ agent_id }}/cycle?open=channels">The channels</a></p>
+  {%- else %}
+  <p>{{ said }}</p>
+  {%- endif %}
+  </div>
+  <footer>{{ note }}</footer>
+</section>
+<p class="back"><a href="/agents/{{ agent_id }}/cycle?open=clear">The tables laid</a> <a href="/agents/{{ agent_id }}/cycle?open=tables">Back to the data cycle</a></p>
+</div>
+{% endblock %}

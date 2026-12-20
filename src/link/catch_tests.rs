@@ -2131,3 +2131,101 @@ async fn a_run_past_a_feed_set_back_closed_by_a_new_instance_says_its_lines_not_
         "{said}"
     );
 }
+
+/// **The writer takes what the catalog names as committed, never a file's
+/// own length** (Spec 7.11): karl's feed faults at the start (its own file
+/// no longer ends with a line the catch wrote), so its run's file is not
+/// cut back, and it holds line 4, synced and never acknowledged. When the
+/// service carries lines 3 and 4 again, the first append cuts the file
+/// back to its row, and each line stands in it once.
+///
+/// Perturbation: in `link::catch::write`, take a file's own length as
+/// committed at its first open. Line 4 is then in the run's file twice.
+///
+/// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
+#[tokio::test]
+async fn a_feed_that_faulted_at_start_is_cut_back_to_its_rows_before_a_write() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), event(2)]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().take(3).enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    let row = rig.feed().await;
+    let run = rig.file(&row.feed_id, "run-2.ndjson");
+    append(&run, &with_newlines(&lines[3..4]));
+    std::fs::write(rig.file(&row.feed_id, "feed.ndjson"), b"x\n").unwrap();
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.breaks(&row.feed_id)
+            .await
+            .iter()
+            .map(|b| (b.n, b.kind))
+            .collect::<Vec<_>>(),
+        [(1, "lost")],
+        "the feed's own file faulted"
+    );
+    assert_eq!(
+        std::fs::read(&run).unwrap(),
+        with_newlines(&lines[1..4]),
+        "the run's file is not cut at the start"
+    );
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    for (i, bytes) in lines.iter().enumerate().skip(2) {
+        catch
+            .line(&rig.karl.id, I01, i as u64 + 1, bytes.clone())
+            .await
+            .unwrap();
+    }
+    rig.wait_feed("line 4 stored", |r| r.last_n == 4).await;
+    assert_eq!(std::fs::read(&run).unwrap(), with_newlines(&lines[1..4]));
+}
+
+/// **A file that cannot be read at the start is said so**, never as
+/// holding no bytes (Spec 7.11): the folder of karl's earlier feed is shut,
+/// so its files' lengths cannot be read.
+///
+/// Perturbation: in `recover_feed`, read a file that cannot be read as
+/// holding 0 bytes. Its break then says it holds 0 bytes.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_file_that_cannot_be_read_is_said_so() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1)]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    let earlier = rig.feed().await;
+    rig.instance(I02).await;
+    rig.send(I02, 1, &line(1, ZEROS, &feed(I02))).await;
+    rig.stored(I02, 1).await;
+    let shut = rig.dir.path().join(&earlier.feed_id);
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let started = start_on(&rig, crate::traceview::TraceViews::new()).await;
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _catch = started.unwrap();
+    let said: Vec<String> = rig
+        .breaks(&earlier.feed_id)
+        .await
+        .into_iter()
+        .map(|b| b.said)
+        .collect();
+    assert!(
+        said.iter().all(|s| !s.contains("holds 0 bytes")),
+        "{said:?}"
+    );
+    assert!(
+        said.contains(&format!(
+            "the trace store's run-2.ndjson of feed {} could not be read at the server's start: what it held is lost",
+            earlier.feed_id
+        )),
+        "{said:?}"
+    );
+}

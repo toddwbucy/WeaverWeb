@@ -186,6 +186,10 @@ struct Feed {
     opened_at: u64,
     /// Which file holds which numbers, for comparing a line that came again.
     segments: Vec<(u64, u64, File)>,
+    /// **Each file's length the catalog names**, read at load: what the
+    /// writer takes as committed at its first open of a file, never the
+    /// file's own length, since bytes past it were never acknowledged.
+    lengths: HashMap<File, u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -493,8 +497,10 @@ impl Catch {
                     .find(|r| r.end_reason.is_none() && !r.closed)
                     .cloned();
                 let mut segments = Vec::new();
+                let mut lengths = HashMap::from([(File::Feed, row.feed_bytes)]);
                 for r in &runs {
                     segments.push((r.run_n, r.last_n, File::Run(r.run_n)));
+                    lengths.insert(File::Run(r.run_n), r.file_bytes);
                 }
                 Some(Feed {
                     feed_id: row.feed_id,
@@ -507,6 +513,7 @@ impl Catch {
                     run: open,
                     opened_at: row.last_n,
                     segments,
+                    lengths,
                 })
             }
         };
@@ -592,6 +599,7 @@ impl Catch {
             run: None,
             opened_at: 0,
             segments: Vec::new(),
+            lengths: HashMap::new(),
         });
         state.queue.push_back(Item::Feed {
             feed_id,
@@ -1229,8 +1237,15 @@ async fn recover_feed(
             .find(|r| path_of(&cfg.dir, &feed_id, File::Run(r.run_n)) == path)
             .map_or(1, |r| r.run_n)
     };
-    let held_of = |path: &Path| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let short = keep.iter().any(|(path, len)| held_of(path) < *len);
+    // A file's length, 0 where it is gone, none where it cannot be read.
+    let held_of = |path: &Path| match std::fs::metadata(path) {
+        Ok(m) => Some(m.len()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
+        Err(_) => None,
+    };
+    let short = keep
+        .iter()
+        .any(|(path, len)| held_of(path).is_none_or(|held| held < *len));
     // **A file shorter than its row in the agent's latest feed is
     // set back, not lost** (Spec 7.11), where no file holds the
     // catalog's last line: a commit whose answer was lost left the
@@ -1260,14 +1275,14 @@ async fn recover_feed(
         let tail_of = |path: &Path| tails.get(path).and_then(|t| t.as_ref()).map(|(n, ..)| *n);
         let only_past = runs.iter().all(|run| {
             let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
-            held_of(&path) >= run.file_bytes
+            held_of(&path).is_some_and(|held| held >= run.file_bytes)
                 || run.run_n > to
                 || (run.last_n > to && tail_of(&path) == Some(to))
         }) && {
             // The feed's own file holds the lines outside every run: the
             // last of them at or below R is held.
             let path = path_of(&cfg.dir, &feed.feed_id, File::Feed);
-            held_of(&path) >= feed.feed_bytes
+            held_of(&path).is_some_and(|held| held >= feed.feed_bytes)
                 || last_outside_runs(&runs, to)
                     .is_none_or(|m| tail_of(&path).is_some_and(|l| l >= m))
         };
@@ -1335,21 +1350,30 @@ async fn recover_feed(
     named.sort_by_key(|(path, _)| (first_of(path), path.to_path_buf()));
     for (path, len) in named {
         let held = held_of(path);
-        if held < *len {
+        if held.is_none_or(|held| held < *len) {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+            // **A file that cannot be read is said so**, never as holding
+            // no bytes.
+            let said = match held {
+                Some(held) => format!(
+                    "the trace store's {name} of feed {} holds {held} bytes where {len} were stored: what it held past them is lost",
+                    feed.feed_id
+                ),
+                None => format!(
+                    "the trace store's {name} of feed {} could not be read at the server's start: what it held is lost",
+                    feed.feed_id
+                ),
+            };
             lost.push((
                 feed.agent_id.clone(),
                 feed.feed_id.clone(),
                 BreakRow {
                     n: first_of(path),
                     kind: "lost",
-                    said: format!(
-                        "the trace store's {name} of feed {} holds {held} bytes where {len} were stored: what it held past them is lost",
-                        feed.feed_id
-                    ),
-                    bytes: Some(len - held),
+                    said,
+                    bytes: held.map(|held| len - held),
                     sha256: None,
                 },
             ));
@@ -1787,7 +1811,26 @@ async fn write(
                                 .open(&path)
                                 .await?;
                             if !durable.contains_key(&path) {
-                                durable.insert(path.clone(), f.metadata().await?.len());
+                                // **What the catalog names is what was
+                                // committed** (Spec 7.11): a feed whose files
+                                // faulted at the start was not cut back to its
+                                // rows, and a line appended after bytes never
+                                // acknowledged would stand beside its own copy
+                                // when the service sends it again. The first
+                                // append cuts the file back to it. A file
+                                // shorter than its row lost what it held past
+                                // its length, said at the start.
+                                let named = agent
+                                    .state
+                                    .lock()
+                                    .expect("state")
+                                    .feed
+                                    .as_ref()
+                                    .filter(|f| f.feed_id == feed_id)
+                                    .and_then(|f| f.lengths.get(file).copied())
+                                    .unwrap_or(0);
+                                let held = f.metadata().await?.len();
+                                durable.insert(path.clone(), held.min(named));
                             }
                             files.insert(path.clone(), f);
                         }

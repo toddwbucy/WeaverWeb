@@ -12602,7 +12602,10 @@ run's file can be gigabytes. **The server acknowledges a line only once it is
 written and synced** (the file's data synced to its storage, then the feed's catalog row
 naming it as the last line written committed), so `taken` means stored, as section 8.5.3
 defines it, and Weaver Web adds no loss to section 8.5.5's. **A file holds what was
-committed before it, and nothing more**: where cutting a file back after a failed commit
+committed before it, and nothing more**: what was committed is the catalog's length for
+the file, read when the agent's feed is loaded, or the file's own length where that is
+shorter, never a length past the catalog's, since a feed whose files faulted at the start
+was not cut back to its rows. Where cutting a file back after a failed commit
 fails too, the next write finds the file longer than the catalog names, cuts it again before
 it appends, and where it cannot, fails the batch, so a line never stands in a file beside its
 own earlier copy. A feed's folder and each file are synced into their parent folder when
@@ -12677,7 +12680,9 @@ trace store's {file} of feed {feed} does not end with a line the catch wrote: it
 read at the server's start, and what it held past its last line stored is lost", and files
 that cannot be read "the trace store's files of feed {feed} could not be read at the
 server's start ({error}): what they held past the catalog's last line is lost", each a
-`lost` break, a mark and an alert. A fault of the catalog itself stops the start, since
+`lost` break, a mark and an alert. A file whose length cannot be read is said as "the
+trace store's {file} of feed {feed} could not be read at the server's start: what it held is
+lost", never as holding no bytes. A fault of the catalog itself stops the start, since
 nothing can be read.
 
 ```graph
@@ -16293,6 +16298,8 @@ a local address, through the same seam that sets the API's base.
 | a feed committed and then cut back, its catalog ahead of every file, is set back to what the files hold with no break, and the lines carried again are kept once (section 7.11) | `at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again` in `src/link/catch_tests.rs`: never set a feed back, and the start keeps two `lost` breaks (measured 2026-12-20) |
 | a feed is set back only where every line missing is past the last line its files hold; a line missing below it is lost, for each short file (section 7.11) | `at_start_a_line_missing_below_the_highest_held_is_lost_and_nothing_set_back` in `src/link/catch_tests.rs`: set a feed back whatever is missing, and the start keeps no break (measured 2026-12-20) |
 | a fault in one feed's files at the start is that agent's `lost` break and alert, and the start goes on for every other agent (section 7.11) | `at_start_a_damaged_file_is_its_agents_loss_and_the_start_goes_on` in `src/link/catch_tests.rs`: let a fault in a feed's files stop the start, and the catch does not open (measured 2026-12-20) |
+| the writer takes the catalog's length for a file as committed, never the file's own length past it, so a feed whose files faulted at the start is cut back before a write (section 7.11) | `a_feed_that_faulted_at_start_is_cut_back_to_its_rows_before_a_write` in `src/link/catch_tests.rs`: take a file's own length as committed at its first open, and line 4 is in the run's file twice (measured 2026-12-20) |
+| a file whose length cannot be read at the start is said so, never as holding no bytes (section 7.11) | `at_start_a_file_that_cannot_be_read_is_said_so` in `src/link/catch_tests.rs`: read a file that cannot be read as holding 0 bytes, and its break says it holds 0 bytes (measured 2026-12-20) |
 | a run past the line a feed was set back to, closed by a new instance, is said as a run whose lines were not caught (section 7.11) | `a_run_past_a_feed_set_back_closed_by_a_new_instance_says_its_lines_not_caught` in `src/link/catch_tests.rs`: read every run a new feed closes as caught, and the join says run 5's `end` was not caught (measured 2026-12-20) |
 | a value the catalog cannot hold never blocks the catch: a body's name past its bound, a digest text of any length, a count past the catalog's integers, an `idle` past its numbers or naming 0 (section 7.11, migration `0080`) | `a_value_the_catalog_cannot_hold_never_blocks_the_catch` in `src/link/catch_tests.rs`: keep a body's name whatever its length, name the digest text whatever it is, or take an `idle` past the catalog's numbers or naming 0, and a line is never stored (measured 2026-12-20) |
 | a frame to admin-con not sent within the send bound is owed: the ask again of a full catch whose room returned is asked at the next pass (section 7.11) | `a_frame_not_sent_is_sent_again` in `src/link/catch_tests.rs`: leave the ask's first line marked asked, and the ask again never comes (measured 2026-12-20) |

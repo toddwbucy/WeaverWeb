@@ -35,7 +35,7 @@ use crate::surfaces::prepare_move::{
 use crate::verbs_tests::{Operated, operated_saying};
 
 /// A schema whose one query proves.
-const MOVED: &str = r#"about = "One node table, and the routes every laid schema declares."
+pub(crate) const MOVED: &str = r#"about = "One node table, and the routes every laid schema declares."
 
 [[table]]
 name = "node"
@@ -218,7 +218,13 @@ fn answered(id: u64, line: &str, answer: serde_json::Value) -> FromClient {
 
 /// `person` makes a template named `name` of `text`, staging nothing; its
 /// version 1's identity.
-async fn template(s: &Store, person: &str, agent: &AgentId, name: &str, text: &str) -> String {
+pub(crate) async fn template(
+    s: &Store,
+    person: &str,
+    agent: &AgentId,
+    name: &str,
+    text: &str,
+) -> String {
     let schema_id = s.mint_key("sc").await.unwrap();
     let version_id = s.mint_key("sv").await.unwrap();
     let first = s
@@ -342,7 +348,7 @@ fn install_form(read: &str, digest: &str) -> String {
 /// A row of `table` written as `value` straight into the store, judged by
 /// `version_id`, as an older rule or a hand outside this server could have
 /// left it: the store's own checks are its digest and length alone.
-async fn row(o: &Operated, version_id: &str, table: &str, key: &str, value: &str) {
+pub(crate) async fn row(o: &Operated, version_id: &str, table: &str, key: &str, value: &str) {
     let s = o.rig.store();
     let row_id = s.mint_key("sr").await.unwrap();
     let first = s.mint_key("au").await.unwrap();
@@ -368,7 +374,7 @@ async fn row(o: &Operated, version_id: &str, table: &str, key: &str, value: &str
 /// **The one route an install needs** (Spec 7.9): an empty `routes`
 /// refuses Install state, and a route not approved does too. The row is
 /// written as Approve writes it, its source `approve` and bea its approver.
-async fn approved_route(o: &Operated, version_id: &str) {
+pub(crate) async fn approved_route(o: &Operated, version_id: &str) {
     let s = o.rig.store();
     let row_id = s.mint_key("sr").await.unwrap();
     let first = s.mint_key("au").await.unwrap();
@@ -390,7 +396,7 @@ async fn approved_route(o: &Operated, version_id: &str) {
 }
 
 /// The approved route's spelling, as Install state sends it.
-fn route_row(o: &Operated) -> String {
+pub(crate) fn route_row(o: &Operated) -> String {
     format!(
         r#"{{"position":0,"caller_kind":"uid","caller":1001,"loop":"main","approved_by":"{}","approved_at":"2026-12-17T01:02:03Z"}}"#,
         o.bea
@@ -404,7 +410,7 @@ fn routes_sent(o: &Operated) -> String {
 
 /// The version `version_id` recorded as laid on karl, as a lay's record
 /// and its `schema_laid` answer leave it.
-async fn laid(o: &Operated, version_id: &str) {
+pub(crate) async fn laid(o: &Operated, version_id: &str) {
     let s = o.rig.store();
     let karl: AgentId = o.karl.parse().unwrap();
     let first = s.mint_key("au").await.unwrap();
@@ -1390,10 +1396,13 @@ async fn once_laid_seed_waits_for_the_switch_and_sends_no_table_named_entry() {
 /// `install-state`, never on `seed`, so with the operator narrowed to
 /// 0066's fifteen both buttons are disabled with their grant's reason, and
 /// each post that reaches the held ask is refused 403 with one refusal
-/// record and nothing sent.
+/// record and nothing sent; Install state's grant is judged before the
+/// form, so a stale form is 403 too, never 409 (CodeRabbit on #486).
 ///
 /// Perturbation (measured 2026-12-15): read Install state's grant on
-/// `seed`, and the install is sent.
+/// `seed`, and the install is sent. Measured 2026-12-20: judge Install
+/// state's grant before the store's install on `show`, and the stale form
+/// is answered 409.
 #[tokio::test]
 async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
     let Some(mut o) = rigged().await else {
@@ -1455,6 +1464,23 @@ async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    assert_eq!(records(&o).await, before + 1, "one refusal record");
+    nothing_asked(&mut o.admin_con).await;
+
+    // A stale form is judged only once the grant is: 403, never 409.
+    let before = records(&o).await;
+    let (status, _, said) = send_as(
+        &on,
+        "POST",
+        &format!("/agents/{}/prepare/schema/install", o.karl),
+        Some(install_form(&moved, &"a".repeat(64))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(
+        (status, said.as_str()),
+        (StatusCode::FORBIDDEN, why::INSTALL_NOT_GRANTED)
+    );
     assert_eq!(records(&o).await, before + 1, "one refusal record");
     nothing_asked(&mut o.admin_con).await;
 }

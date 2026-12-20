@@ -48,6 +48,8 @@ mod cycle_channels_tests;
 mod cycle_loops_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_routes_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod cycle_tables_tests;
 pub(crate) mod deadline;
 pub mod declaration;
 #[cfg(all(test, feature = "passkeys"))]

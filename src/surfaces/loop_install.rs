@@ -321,6 +321,41 @@ pub(super) async fn admitted(
     })
 }
 
+/// **The verb's grant before the form's facts** (Spec 2.13; CodeRabbit on
+/// #486): a person whose roles on the agent do not carry `verb` is refused
+/// with one record naming `action`, before the store's install is read, so
+/// a stale form or an install that cannot be made now is never said to
+/// them. Answers `why` where it refused, and the ask checks again.
+pub(super) async fn carried(
+    store: &Store,
+    asker: &Asker,
+    id: &AgentId,
+    verb: &str,
+    action: &str,
+    why: &'static str,
+) -> Result<Option<&'static str>, Response> {
+    let granted = store.verbs_on(&asker.person_id, id).await.map_err(fault)?;
+    if granted.contains(verb) {
+        return Ok(None);
+    }
+    let principal = Principal::Person {
+        person_id: &asker.person_id,
+        method: PersonMethod::Session,
+    };
+    match store
+        .audit_refusal(
+            principal,
+            Target::Agent(id.as_str()),
+            action,
+            "the roles held on the agent do not carry the verb",
+        )
+        .await
+    {
+        Ok(_) => Ok(Some(why)),
+        Err(e) => Err(fault(e.context("the refusal could not be recorded"))),
+    }
+}
+
 /// A refusal before anything was asked, at its own status: no grant as an
 /// unknown agent, and a server's refusal a fault.
 pub(super) fn refused_answer(refused: &VerbError) -> Option<Response> {

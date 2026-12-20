@@ -76,6 +76,17 @@
   <p class="note read">{{ none }}</p>
   {%- endif %}
   {%- endif %}
+  {%- if let Some(t) = tables %}
+  {#- **The tables' install** (Spec 6.5, act d), where install-tables is
+      granted; drawing it asked nothing. -#}
+  <p class="note">{{ t.note }}</p>
+  {%- match t.offered %}
+  {%- when Ok((laid, digest, total)) %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/tables/install"><input type="hidden" name="laid" value="{{ laid }}"><input type="hidden" name="digest" value="{{ digest }}"><button type="submit" class="verb">Install the tables: {{ total }}</button></form>
+  {%- when Err(why) %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/tables/install"><button type="submit" class="verb" disabled aria-describedby="tables-install-why">Install the tables</button></form><span class="why" id="tables-install-why">{{ why }}</span>
+  {%- endmatch %}
+  {%- endif %}
   {%- if let Some(c) = channels %}
   {#- **The channels** (Spec 6.5, act d): each channel's conversation as
       the record shows it, a kept setting not yet on it, an emptying; drawing
@@ -147,6 +158,7 @@
   </section>
   <section class="cycle-lane" id="lane-state" aria-labelledby="lane-state-title">
     <h2 id="lane-state-title">State</h2>
+    <p><a href="{{ state.tables_href }}">Install the tables</a> <a href="{{ state.clear_href }}">The tables laid</a></p>
     <p class="note read">{{ state_said }}</p>
     {%- if let Some(said) = state.install %}
     <p class="note read">{{ said }}</p>

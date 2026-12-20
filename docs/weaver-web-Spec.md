@@ -12456,8 +12456,9 @@ sha256 of the line before's bytes as sent, without its newline; line 1's is 64 z
 one body member: `feed` (line 1: the agent and the instance), `run` (a run's intake opened:
 its start, the full-buffer setting in force and the buffer's size), `event` (the worker's
 line byte for byte), `malformed` (a worker line that is not one object or is past
-16,777,216 bytes: its length and sha256 alone), `gap` (lines dropped under `mark_gap`:
-their count and bytes), `on_full` (the setting changed) and `end` (a run's intake ended:
+16,777,216 bytes: its length and sha256 alone), `gap` (lines dropped under `mark_gap`, or
+read and not kept where the service closed the run's intake, a flow line not taken within
+10 seconds under `hold`: their count and bytes; contract sections 8.5.1 and 8.5.2), `on_full` (the setting changed) and `end` (a run's intake ended:
 `closed`, `broken` or `stopping`). A new instance begins a new feed at 1. A body Weaver Web
 does not know is kept with its place in the chain.
 
@@ -12465,14 +12466,17 @@ does not know is kept with its place in the chain.
 version 11 naming its agent, and sends `from` with the number the server names as the next
 it needs, which the server gives admin-con on each opening of the plane (the last line the
 catch holds for that instance, plus one; 1 for an instance it has not seen). **admin-con opens
-the trace connection only once the server has named the instance and the number**, and sends
+the trace connection only once the server has named the instance and the number**, and a
+trace connection reopened while the plane stays up takes its `from` the same way: admin-con
+asks (`feed_ask`), and the server names the instance and the next number again first. admin-con sends
 `from` within 10 seconds of the service's `open`: the number named where `open`'s instance is
 the one named, and 1 where it is not. A `from` later than that, or above the next line's
 number, is refused `ask_malformed` (contract section 8.2). **The overlap**: a newer trace
 connection replaces the older, which the service closes once the line being written to it
 finishes, within 10 seconds, and until then both receive the feed (contract section 8.5.3).
 admin-con relays the lines of both, each naming the connection it came by, and the catch keeps
-each line once (below). It relays each
+each line once (below). **`taken` goes on the newer connection** once it has carried a line,
+and on the older until then. It relays each
 line to the server as its exact bytes, base64 in one or more `feed` frames of at most 1 MiB
 of the line each, so a line of the wire's largest size crosses the link's 4 MiB frame bound
 and no byte is re-spelled. **A line is at most 16 MiB** (16,777,216 bytes), since a model
@@ -12480,8 +12484,11 @@ event can carry up to 8 MiB of a decode seam message (`weaver-types-Spec` sectio
 its envelope; the server refuses a line past it as a fault of the connection, and the
 bound follows the contract as merged. **admin-con reports `taken` only for lines the server has
 acknowledged as stored**, never for a line it only relayed: the server's acknowledgment
-names the highest number it has written and synced with every line below it (below), and
-admin-con sends that number as `taken`. **After a reconnection admin-con waits**: the
+names the instance and the highest number it has written and synced with every line below
+it (below), and admin-con sends that number as `taken` on a connection of that instance
+alone. **An acknowledgment of an instance admin-con no longer carries is dropped, never
+sent**: numbers start at 1 for each instance, so an old instance's number sent on the new
+instance's connection after the service restarts would free lines never stored. **After a reconnection admin-con waits**: the
 contract refuses a `taken` above the highest line sent on the connection
 (`ask_malformed`, section 8.5.3), so an acknowledgment of lines caught on an earlier
 connection is sent once the new connection has carried a line at or past it, and until then
@@ -12538,8 +12545,10 @@ last. A break is never repaired and never hidden. Each break is a row of the cat
 mark in the trace's window, its sentence naming what happened:
 
 - **a number skipped** on one connection, that the server did not itself drop while its
-  catch was full: admin-con asks again with `from` at the first number missing, once; where
-  the service still holds it, the lines arrive and no break stands;
+  catch was full: the server asks again, once, with `feed_from` at the first number
+  missing, and admin-con sends `from` on its word alone, never of its own; where the
+  service still holds it, the lines arrive and no break stands. **The server alone decides
+  every ask again**, after a skip and when a full catch has room again;
 - **`gone`**: the lines below `oldest` were taken already; where the catch does not hold
   them, "lines {first} to {last} were reported taken and are not held";
 - **a `prev` that is not the last line's hash**: "line {n} does not follow line {n-1}: the
@@ -12548,8 +12557,12 @@ mark in the trace's window, its sentence naming what happened:
   line held first stands and the second is recorded with the break, its length and sha256
   (the Planner's ruling of 2026-12-19, inside this section's rule that every break is kept and
   said);
-- **`gap`**: "the agent dropped {lines} lines ({bytes} bytes) while its buffer was full",
-  which is the agent's own record and the operator's setting at work, not a fault;
+- **`gap`**, the agent's own record and not a fault, said by the setting in force when it
+  came: under `mark_gap`, "the agent dropped {lines} lines ({bytes} bytes) while its buffer
+  was full", the operator's setting at work; under `hold`, which drops nothing, "the agent's
+  service closed the run's intake, a flow line not taken within 10 seconds: {lines} lines
+  ({bytes} bytes) read and not kept, and what the worker wrote after is lost" (contract
+  section 8.5.2);
 - **`malformed`**: "line {n} was not carried: the agent's line was {bytes} bytes and not one
   JSON object, or past the bound; its digest is {sha256}";
 - **a new instance**: the old feed is closed, its open run's file closed with it, and the
@@ -12614,6 +12627,8 @@ Weaver Web's words, with what the operator does:
 - a load refused `DescriptorsUnusable` naming `busy` while the catch has not caught the run's
   `end`: the agent's service still holds the run's last lines, which an unload under `hold`
   left while Weaver Web was away, and a load proceeds once Weaver Web has taken them;
+- naming `busy` once the catch has caught the run's `end`: the agent's service is busy for
+  another reason, and the load is asked again;
 - naming `stopping`: the agent's service is stopping, and the load is asked again after it
   starts;
 - naming `buffer_full`: the agent's buffer has no room for the service's own lines until
@@ -13166,16 +13181,19 @@ the connection's own task, so no read of the trace, no answer and no turn
 waits on it, and an acknowledgement never blocks the server's read loop.
 
 **The trace's feed rides the link as its own frames at version 11** (section
-7.11). From the server, at each opening of the plane, `feed_next`: the instance
-the catch last held for the agent and the next number it needs. From
-admin-con: `feed_instance`, each instance it meets, at the trace connection's
+7.11). From the server, at each opening of the plane and in answer to each
+`feed_ask` admin-con sends before a trace connection it opens while the plane
+stays up, `feed_next`: the instance the catch last held for the agent and the
+next number it needs. From admin-con: `feed_ask`; `feed_instance`, each instance it meets, at the trace connection's
 opening and before any line; `feed`, one part of a line, naming its number,
 the part's index and the parts' count, the connection it came by, and at most
 1 MiB of the line's bytes in base64; and `feed_idle` and `feed_gone`, as the
-service sent them. From the server: `feed_from`, asking again from a number,
-after a skip or when a full catch has room again; and `feed_stored`, the
-highest line written and synced with every line below it, which admin-con
-reports `taken` by the rule of section 7.11. A line past 16 MiB is a fault of
+service sent them. From the server, each naming the instance it is for:
+`feed_from`, asking again from a number, after a skip or when a full catch
+has room again, which admin-con sends as `from` on a connection of that
+instance alone; and `feed_stored`, the highest line written and synced with
+every line below it, which admin-con reports `taken` by the rule of section
+7.11, dropping one of an instance it no longer carries. A line past 16 MiB is a fault of
 the connection.
 
 ```graph

@@ -42,7 +42,7 @@ use crate::link::state_install::TablesInstall;
 use crate::store::audit::SavePointOf;
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
-use crate::surfaces::loop_install::{Admitted, admitted};
+use crate::surfaces::loop_install::{Admitted, admitted, carried};
 use crate::surfaces::prepare_move::{INSTALL_STALE, gathered, parse_move, unfit_why, why};
 use crate::surfaces::reading::{Seams, fault, session_of};
 
@@ -226,8 +226,9 @@ struct TablesPage {
 /// **The install refused before any ask, drawn on the framed page** with
 /// the way back (Spec 6.5, act d): the form (400), judged before the grant,
 /// so its session is read for the frame alone and it writes no record; the
-/// install the store holds (422) and the one the page showed (409), after
-/// it.
+/// grant of `install-tables` (403, its one record written before this draws
+/// it); the install the store holds (422) and the one the page showed (409),
+/// after it.
 async fn refused(
     store: &Store,
     seams: &Seams,
@@ -328,6 +329,30 @@ async fn install(
         Ok(a) => a,
         Err(answer) => return answer,
     };
+    match carried(
+        &store,
+        &asker,
+        &id,
+        "install-tables",
+        INSTALL_ACTION,
+        NO_TABLES_GRANT,
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(why)) => {
+            return refused(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::FORBIDDEN,
+                why.to_owned(),
+            )
+            .await;
+        }
+        Err(answer) => return answer,
+    }
     let install = match prepared(&store, &id).await {
         Ok(Ok(install)) => install,
         // **No held change reaches this form**: `gathered` reads no seed,
@@ -434,9 +459,16 @@ async fn install(
         let chrome = super::Chrome::for_agent(&store, &person, &agent).await?;
         Ok::<_, anyhow::Error>((admin, chrome))
     };
+    // **The install's outcome is never lost to the page's chrome**
+    // (CodeRabbit on #486), as the prompt box's: the ask has settled, so a
+    // chrome that cannot be read is logged and the result drawn under a
+    // bare frame, never a fault that would have the person ask again.
     let (admin, chrome) = match read.await {
         Ok(read) => read,
-        Err(e) => return fault(e),
+        Err(e) => {
+            tracing::error!("the tables' install's page chrome could not be read: {e:#}");
+            (false, super::Chrome::default())
+        }
     };
     let page = TablesPage {
         here: "agents",

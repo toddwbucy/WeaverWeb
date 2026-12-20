@@ -760,3 +760,122 @@ async fn the_clear_and_each_row_laid_are_drawn_from_the_trace() {
     assert!(!page.contains("routes: old"), "{page}");
     assert!(!page.contains("plan: "), "{page}");
 }
+
+/// **The grant of `install-tables` is judged before the store's install**
+/// (Spec 6.5, act d; CodeRabbit on #486): a person whose roles on the agent
+/// do not carry it posting a stale form, or one whose install cannot be made
+/// now, is refused 403 with one record each, the page saying the grant's
+/// lack and nothing of the form or the tables; nothing is asked.
+///
+/// Perturbation (measured 2026-12-20): judge the grant on `show`, a line
+/// the observer holds, and the observer's stale form is answered 409.
+#[tokio::test]
+async fn the_grant_of_install_tables_is_judged_before_the_form_and_the_install() {
+    let Some((mut o, moved)) = rig().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let on = o.rig.with_install_state();
+    let (cat, cat_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cat").await;
+    let granted = host::grant_add(&s, &cat, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let stale = format!("laid={moved}&digest={}", "a".repeat(64));
+    let page = column(&o, &on, &o.bea_session.clone(), "tables").await;
+    let (laid, digest) = offered(&page);
+    let karl: AgentId = o.karl.parse().unwrap();
+    let other = template(&s, &o.bea, &karl, "Other", MOVED).await;
+    for (form, unmade) in [
+        (stale, false),
+        (format!("laid={laid}&digest={digest}"), true),
+    ] {
+        if unmade {
+            sqlx::query(
+                "INSERT INTO agent_schema_staged (agent_id, version_id, person_id, first_record) \
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(&o.karl)
+            .bind(&other)
+            .bind(&o.bea)
+            .bind(s.mint_key("au").await.unwrap())
+            .execute(&s.pool)
+            .await
+            .unwrap();
+        }
+        let before = audited(&o).await;
+        let (status, _, body) = posted(&o, &on, &cat_session, form.clone()).await.unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{form}: {body}");
+        crate::surfaces::assert_framed(&body);
+        let body = decoded(&body);
+        assert!(body.contains(&heading(FORM_REFUSED)), "{body}");
+        assert!(body.contains(NO_TABLES_GRANT), "{body}");
+        assert!(!body.contains(INSTALL_STALE), "{body}");
+        assert!(!body.contains(why::STAGED_NOT_LAID), "{body}");
+        assert_eq!(audited(&o).await, before + 1, "{form}");
+        let (action, refusal): (String, String) = sqlx::query_as(
+            "SELECT action, refusal FROM audit WHERE target_id = $1 \
+             ORDER BY at DESC, audit_id DESC LIMIT 1",
+        )
+        .bind(&o.karl)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            (action.as_str(), refusal.as_str()),
+            (
+                crate::surfaces::cycle_tables::INSTALL_ACTION,
+                "the roles held on the agent do not carry the verb"
+            )
+        );
+        nothing_asked(&mut o.admin_con).await;
+    }
+}
+
+/// **An install's outcome is never lost to the page's chrome** (Spec 6.5,
+/// act d; CodeRabbit on #486): where the chrome cannot be read once admin
+/// has answered, the page still says the tables installed and their save
+/// point, never a fault that would have the person install again.
+///
+/// Perturbation (measured 2026-12-20): answer a failed chrome read with a
+/// fault, and the page is a 500.
+#[tokio::test]
+async fn an_installs_outcome_is_drawn_though_the_chrome_cannot_be_read() {
+    let Some((mut o, _)) = rig().await else {
+        return;
+    };
+    let on = o.rig.with_install_state();
+    let bea = o.bea_session.clone();
+    let page = column(&o, &on, &bea, "tables").await;
+    let (laid, digest) = offered(&page);
+    let asked = posted(&o, &on, &bea, format!("laid={laid}&digest={digest}"));
+    let (id, sha256, bytes) = match next_frame(&mut o.admin_con).await {
+        ToClient::InstallTables {
+            id, sha256, bytes, ..
+        } => (id, sha256, bytes.decode().unwrap().len()),
+        other => panic!("expected the tables, got {other:?}"),
+    };
+    // The grants, which the chrome's first read (`is_admin`) scans, now
+    // raise on every row read. The ask's own grant check has run.
+    sqlx::raw_sql(
+        "CREATE FUNCTION wwt_unreadable() RETURNS boolean LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'unreadable for the test'; END $$; \
+         CREATE POLICY wwt_read ON role_grant FOR SELECT USING (wwt_unreadable()); \
+         ALTER TABLE role_grant ENABLE ROW LEVEL SECURITY; \
+         ALTER TABLE role_grant FORCE ROW LEVEL SECURITY",
+    )
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(ran(serde_json::json!({"kind": "tables_installed",
+                "save_point": "d0c0ffee", "sha256": sha256, "bytes": bytes}))),
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(&heading(INSTALLED)), "{page}");
+    assert!(page.contains("save point d0c0ffee"), "{page}");
+}

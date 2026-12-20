@@ -686,7 +686,9 @@ pub const INSTALL_UNCHECKED: &str =
 /// **Install state** (`POST`, Spec 6.4, 7.9): switched off, 403 with no
 /// record; else the form parsed (400); the session, the admission and any
 /// grant on the agent (none answered as an unknown agent, one refusal
-/// record naming [`INSTALL_ACTION`]); then the install the store holds now,
+/// record naming [`INSTALL_ACTION`]); then the grant of `install-state`
+/// (403, one refusal record naming it, before the store's install is read);
+/// then the install the store holds now,
 /// refused before any record where it cannot be made (422, its sentence:
 /// none laid, the staged version not the one laid, a row that does not
 /// fit, a table past its bound), where a change is held (409), or where it
@@ -723,6 +725,20 @@ pub async fn install(
         Ok(a) => a,
         Err(answer) => return answer,
     };
+    match super::loop_install::carried(
+        &store,
+        &asker,
+        &id,
+        "install-state",
+        INSTALL_ACTION,
+        why::INSTALL_NOT_GRANTED,
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
+        Err(answer) => return answer,
+    }
     let install = match install_prepared(&store, &id).await {
         Ok(Ok(install)) => install,
         Ok(Err((why, _))) if why == why::HELD => {

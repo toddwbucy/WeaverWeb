@@ -1396,10 +1396,13 @@ async fn once_laid_seed_waits_for_the_switch_and_sends_no_table_named_entry() {
 /// `install-state`, never on `seed`, so with the operator narrowed to
 /// 0066's fifteen both buttons are disabled with their grant's reason, and
 /// each post that reaches the held ask is refused 403 with one refusal
-/// record and nothing sent.
+/// record and nothing sent; Install state's grant is judged before the
+/// form, so a stale form is 403 too, never 409 (CodeRabbit on #486).
 ///
 /// Perturbation (measured 2026-12-15): read Install state's grant on
-/// `seed`, and the install is sent.
+/// `seed`, and the install is sent. Measured 2026-12-20: judge Install
+/// state's grant before the store's install on `show`, and the stale form
+/// is answered 409.
 #[tokio::test]
 async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
     let Some(mut o) = rigged().await else {
@@ -1461,6 +1464,23 @@ async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    assert_eq!(records(&o).await, before + 1, "one refusal record");
+    nothing_asked(&mut o.admin_con).await;
+
+    // A stale form is judged only once the grant is: 403, never 409.
+    let before = records(&o).await;
+    let (status, _, said) = send_as(
+        &on,
+        "POST",
+        &format!("/agents/{}/prepare/schema/install", o.karl),
+        Some(install_form(&moved, &"a".repeat(64))),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(
+        (status, said.as_str()),
+        (StatusCode::FORBIDDEN, why::INSTALL_NOT_GRANTED)
+    );
     assert_eq!(records(&o).await, before + 1, "one refusal record");
     nothing_asked(&mut o.admin_con).await;
 }

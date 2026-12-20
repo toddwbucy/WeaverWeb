@@ -12518,7 +12518,12 @@ invocation is relayed ahead of its answer. Where what the agent writes meanwhile
 what the connection's socket holds, a line is not taken whole within 10 seconds of its
 first byte, and the service closes the connection (contract section 8.5.3); its lines stay
 held, and after the answer admin-con asks (`feed_ask`) and opens another from the number
-the server names. Below version 11 the hello and the door are section 7.2's.
+the server names. **The control connection at version 11 asks as at version 10**: its
+grants are the same twenty-three, `seed` among them, since the feed and its `trace_full` ask
+run no root line, and `seed`'s removal moves to a later version, not yet named (the
+contract's sections 8.3 and 8.16 as merged on WeaverAgent's `main` at
+b2e38060c3145c5d6f8b51eb1044351d632f8bc2), so the ceiling admin-con derives and the
+listener's bound are version 10's. Below version 11 the hello and the door are section 7.2's.
 
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored

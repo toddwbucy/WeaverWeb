@@ -2933,6 +2933,19 @@ async fn relay<I: Invoker>(
         }
         held_logged = held;
         if !in_flight.is_empty() {
+            // **What the server stored is reported while the verb runs**
+            // (Spec 7.11): a `taken` relays nothing, so the order of the
+            // trace and the answer holds, and the service's buffer is freed
+            // for the leave of an `unload` in flight.
+            if let Some(feed) = &mut feed
+                && feed.taken_due()
+            {
+                let frames = feed.settle_taken().await;
+                if let Err(end) = send_frames(conn, frames).await {
+                    return end;
+                }
+                continue;
+            }
             // The connection is still read, so asks queue and a refusal is
             // seen; the door is not, so nothing written during the
             // invocation is emitted ahead of its answer.
@@ -3413,8 +3426,19 @@ async fn drain(
 /// **The drain before a verb at version 11** (Spec 7.11): the feed is read
 /// until the service's `idle` names the line after the last relayed, within
 /// `bound`; past it the verb is invoked anyway, and what is relayed after is
-/// read after the answer.
+/// read after the answer. **An `idle` read before the drain's start says
+/// nothing of what the service wrote since**, as a heartbeat dated before
+/// it says nothing at version 10: what the socket already holds is read
+/// first, without waiting, and only then is the last `idle` trusted, since
+/// a line read clears it.
 async fn drain_feed(conn: &Connection, feed: &mut FeedDoor, bound: Duration) -> Result<(), Ended> {
+    // The feed's read is cancel-safe, so a read that would wait drops
+    // nothing.
+    while feed.is_open()
+        && let Some(frames) = futures::FutureExt::now_or_never(feed.read())
+    {
+        send_frames(conn, frames).await?;
+    }
     let until = tokio::time::Instant::now() + bound;
     while !feed.caught() {
         // The feed's read is cancel-safe, so the bound drops nothing.

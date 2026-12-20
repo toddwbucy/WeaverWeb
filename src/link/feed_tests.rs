@@ -381,9 +381,10 @@ async fn at_version_11_admin_con_relays_the_feed_whole_and_reports_taken_only_on
 /// refuses a `taken` above the highest line sent on the connection, so the
 /// server's acknowledgment is held, never sent early.
 ///
-/// Perturbation: in `Feed::taken`, send whatever the highest line carried.
-/// `taken` 3 then goes on a connection that carried nothing, and the test
-/// fails at the heard lines.
+/// Two guards hold it, `FeedDoor::taken_due` and `Feed::taken`, each
+/// alone enough. Perturbation: in both, drop the carried check. `taken` 3
+/// then goes on a connection that carried nothing, and the test fails at
+/// the heard lines.
 ///
 /// conforms: web-admin-con-holds-taken-until-the-connection-carries-it
 #[tokio::test]
@@ -592,4 +593,318 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
         })
         .await;
     plain.expect_refusal(Refusal::Malformed).await;
+}
+
+/// The service's line `n` after `prev`, an event of the I01 row's shape.
+fn later_line(n: u64, prev: &[u8]) -> Vec<u8> {
+    let prev = super::admin_service::sha256_hex(prev.strip_suffix(b"\n").unwrap_or(prev));
+    format!("{{\"n\":{n},\"prev\":\"{prev}\",\"event\":{{\"kind\":\"note\",\"sequence\":{n}}}}}\n")
+        .into_bytes()
+}
+
+/// Poll the fake until `cond` holds.
+async fn until(fake: &FakeService, what: &str, cond: impl Fn(&super::fake_service::State) -> bool) {
+    let by = tokio::time::Instant::now() + SOON;
+    while !fake.with(|s| cond(s)) {
+        assert!(
+            tokio::time::Instant::now() < by,
+            "the fake never read {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A `validate` held until `release` is notified.
+fn held_validate(release: &Arc<tokio::sync::Notify>) -> super::fake_service::Script {
+    let mut script =
+        super::fake_service::Script::of(Some("validate"), super::fake_service::Act::State);
+    script.release = Some(release.clone());
+    script
+}
+
+/// **An `idle` read before the drain's start does not end it**: lines the
+/// service wrote after it, while a verb ran and the feed was not read, are
+/// read and relayed before the next verb is invoked.
+///
+/// Perturbation: in `drain_feed`, drop the read without waiting. The last
+/// `idle` then ends the drain at once, and the `show`'s answer comes before
+/// lines 5 and 6.
+///
+/// conforms: web-admin-con-drains-the-feed-to-its-idle-before-a-verb
+#[tokio::test]
+async fn an_idle_read_before_the_drain_does_not_end_it() {
+    let (served, want) = i01();
+    let last = served.lines.last().unwrap().clone();
+    let mut rig = Rig::start(
+        vec![served],
+        Duration::from_millis(300),
+        Duration::from_millis(1500),
+    )
+    .await;
+    rig.admit_show().await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    loop {
+        if let FromClient::FeedIdle { next, .. } = rig.next().await {
+            assert_eq!(next, 5);
+            break;
+        }
+    }
+    let release = Arc::new(tokio::sync::Notify::new());
+    rig.fake.script(held_validate(&release));
+    rig.send(ToClient::Verb {
+        id: 2,
+        verb: "validate".into(),
+        principal: Principal::Server,
+    })
+    .await;
+    until(&rig.fake, "the validate's start", |s| {
+        s.runs.contains(&"start validate".to_owned())
+    })
+    .await;
+    let five = later_line(5, &last);
+    let six = later_line(6, &five);
+    rig.fake.with(|s| s.feed_later.extend([five, six]));
+    until(&rig.fake, "lines 5 and 6 written", |s| {
+        s.feed_later_written == 2
+    })
+    .await;
+    rig.send(ToClient::Verb {
+        id: 3,
+        verb: "show".into(),
+        principal: Principal::Server,
+    })
+    .await;
+    // The `show` queued behind the `validate` before it ends, so it is
+    // served at the loop's top, before the feed is read again.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    release.notify_one();
+    let mut relayed = Vec::new();
+    loop {
+        match rig.next().await {
+            FromClient::Feed { n, part: 0, .. } => relayed.push(n),
+            FromClient::Verb { id: 3, .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        relayed,
+        [5, 6],
+        "the lines written since the idle, before the answer"
+    );
+    rig.con.stop().await;
+}
+
+/// **A `from` sent again makes the last `idle` stale**: a drain after it
+/// waits for an `idle` naming the line after what the service sends again,
+/// here to its bound, never ended by the `idle` read before.
+///
+/// Perturbation: in `FeedDoor::settle`, leave `caught` as it was after the
+/// `from`. The drain then returns at once and the answer comes before any
+/// `idle`.
+#[tokio::test]
+async fn a_from_sent_again_makes_the_last_idle_stale() {
+    let (served, want) = i01();
+    let mut rig = Rig::start(
+        vec![served],
+        Duration::from_millis(400),
+        Duration::from_millis(1500),
+    )
+    .await;
+    rig.admit_show().await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    loop {
+        if let FromClient::FeedIdle { .. } = rig.next().await {
+            break;
+        }
+    }
+    rig.send(ToClient::FeedFrom {
+        instance: I01.into(),
+        n: 3,
+    })
+    .await;
+    until(&rig.fake, "the from again", |s| {
+        s.feed_heard
+            .iter()
+            .any(|(_, l)| l.starts_with(br#"{"from":{"n":3}}"#))
+    })
+    .await;
+    rig.send(ToClient::Verb {
+        id: 2,
+        verb: "validate".into(),
+        principal: Principal::Server,
+    })
+    .await;
+    let mut idled = false;
+    loop {
+        match rig.next().await {
+            FromClient::FeedIdle { .. } => idled = true,
+            FromClient::Verb { id: 2, .. } => break,
+            _ => {}
+        }
+    }
+    assert!(idled, "the drain waited past the stale idle");
+    rig.con.stop().await;
+}
+
+/// **What the server stored goes as `taken` while a verb runs** (Spec
+/// 7.11): the service's buffer is freed for an `unload`'s leave, and the
+/// `taken` relays nothing, so the answer's order holds.
+///
+/// Perturbation: in admin-con's loop, drop the `taken` while a verb is in
+/// flight. The `taken` then waits for the answer, and the wait for it
+/// fails.
+///
+/// conforms: web-admin-con-sends-taken-only-for-what-the-server-stored
+#[tokio::test]
+async fn a_taken_goes_out_while_a_verb_runs() {
+    let (served, want) = i01();
+    let mut rig = Rig::start(
+        vec![served],
+        Duration::from_millis(300),
+        admin_con::DRAIN_BOUND,
+    )
+    .await;
+    rig.admit_show().await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    rig.fake.script(held_validate(&release));
+    rig.send(ToClient::Verb {
+        id: 2,
+        verb: "validate".into(),
+        principal: Principal::Server,
+    })
+    .await;
+    until(&rig.fake, "the validate's start", |s| {
+        s.runs.contains(&"start validate".to_owned())
+    })
+    .await;
+    rig.send(ToClient::FeedStored {
+        instance: I01.into(),
+        n: 4,
+    })
+    .await;
+    until(&rig.fake, "taken 4 while the verb runs", |s| {
+        s.feed_heard
+            .iter()
+            .any(|(_, l)| l.starts_with(br#"{"taken":{"n":4}}"#))
+    })
+    .await;
+    release.notify_one();
+    loop {
+        if let FromClient::Verb { id: 2, .. } = rig.next().await {
+            break;
+        }
+    }
+    rig.con.stop().await;
+}
+
+/// **A `feed_stored` between trace connections is kept for the last
+/// instance, and the next opening carries that line again** (Spec 7.11):
+/// its `from` is at most the stored line, so the `taken` the service
+/// refuses above the highest line sent can go once it is read again.
+///
+/// Perturbation: in `FeedDoor::open`, take `from` from the server's number
+/// alone. The opening then asks from 5, line 4 is never carried again, and
+/// the heard lines fail.
+#[tokio::test]
+async fn a_line_stored_between_connections_is_carried_again_and_taken() {
+    let (served, want) = i01();
+    // The second connection: line 4, held since it was never taken.
+    let again = Served {
+        open: served.open.clone(),
+        lines: vec![served.lines[3].clone()],
+        closes: false,
+    };
+    let mut rig = Rig::start(
+        vec![served, again],
+        Duration::from_millis(300),
+        admin_con::DRAIN_BOUND,
+    )
+    .await;
+    rig.send(ToClient::FeedNext {
+        instance: None,
+        next: 1,
+    })
+    .await;
+    rig.lines(want.len()).await;
+    // The service closes the trace connection; the server's word comes
+    // while none stands.
+    rig.fake.with(|s| s.close_feeds = true);
+    loop {
+        if let FromClient::Door { open: false, .. } = rig.next().await {
+            break;
+        }
+    }
+    rig.fake.with(|s| s.close_feeds = false);
+    rig.send(ToClient::FeedStored {
+        instance: I01.into(),
+        n: 4,
+    })
+    .await;
+    loop {
+        if let FromClient::FeedAsk = rig.next().await {
+            break;
+        }
+    }
+    rig.send(ToClient::FeedNext {
+        instance: Some(I01.into()),
+        next: 5,
+    })
+    .await;
+    until(&rig.fake, "taken 4 on the second connection", |s| {
+        s.feed_heard
+            .iter()
+            .any(|(c, l)| *c == 2 && l.starts_with(br#"{"taken":{"n":4}}"#))
+    })
+    .await;
+    let second: Vec<String> = rig.fake.with(|s| {
+        s.feed_heard
+            .iter()
+            .filter(|(c, _)| *c == 2)
+            .map(|(_, l)| String::from_utf8_lossy(l).trim_end().to_owned())
+            .collect()
+    });
+    assert_eq!(second, [r#"{"from":{"n":4}}"#, r#"{"taken":{"n":4}}"#]);
+    rig.con.stop().await;
+}
+
+/// **A hello stating `feed` says its door closed, with no boundary**
+/// (Spec 7.11, 8): one stating it with the door open and a boundary is
+/// refused as malformed.
+///
+/// Perturbation: in the listener, drop the check. The hello is then
+/// answered, and the refusal's wait fails.
+///
+/// conforms: web-link-takes-the-feed-only-where-the-hello-states-it
+#[tokio::test]
+async fn a_hello_stating_feed_with_its_door_open_is_refused() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let mut fake = lab.connect(&karl.admin).await;
+    fake.send(FromClient::Hello {
+        agent: "karl".into(),
+        plane: Plane::Admin,
+        tail: Some(super::tests::position(100)),
+        ceiling: Some(Vec::new()),
+        door: Some(true),
+        no_transfer: None,
+        capabilities: Some(vec![capability::FEED.into()]),
+    })
+    .await;
+    fake.expect_refusal(Refusal::Malformed).await;
 }

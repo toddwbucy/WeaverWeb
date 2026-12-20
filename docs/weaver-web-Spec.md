@@ -12495,7 +12495,14 @@ instance's connection after the service restarts would free lines never stored. 
 contract refuses a `taken` above the highest line sent on the connection
 (`ask_malformed`, section 8.5.3), so an acknowledgment of lines caught on an earlier
 connection is sent once the new connection has carried a line at or past it, and until then
-the service keeps those lines, which costs nothing but its buffer. A `gone` from the
+the service keeps those lines, which costs nothing but its buffer. **An acknowledgment that
+comes while no trace connection stands is kept** where it names the instance the last one
+carried, and **an opening of that instance asks `from` at most the highest line the server
+stored**, so the new connection carries that line again and its `taken` can go though the
+agent writes nothing new (a held agent writes nothing until lines are taken). **What the
+server stored is reported while a verb runs too**: a `taken` relays nothing, so the order of
+the trace and the answer holds, and the service's buffer is freed for an `unload`'s leave
+(contract section 8.5.5). A `gone` from the
 service and an `idle` are relayed as they come. admin-con holds no line past the server's
 acknowledgment and writes none to disk. **admin-con reports each instance it meets**, at
 the trace connection's opening, before any line, so the server knows an instance whose
@@ -12510,7 +12517,8 @@ and closes when the connection ends. The server takes such an opening as one wit
 replay, its events caught up at once, and asks `show` at it as at every opening where the
 ceiling grants it (section 7.2); the replay is the catch's, by line number. A `door` frame
 with a boundary from an admin-con that states `feed`, one without from one that does not,
-and any feed frame from one that does not, is malformed. **admin-con holds one trace
+and any feed frame from one that does not, is malformed, and so is a hello stating `feed`
+whose door is open or names a boundary. **admin-con holds one trace
 connection at a time**: a reopening follows the end of the one before, so an overlap is the
 service's alone, with a connection admin-con has already let go. **During a verb the feed
 is not read**, as the relay is not at version 10, so that nothing written during the
@@ -12686,7 +12694,14 @@ below it waited for the relay's heartbeat. **That wait is bounded at 10 seconds*
 of the heartbeat's drain (`DRAIN_BOUND`). A worker that writes without a 5-second pause gives
 the service no `idle`, so where none naming that line comes within the bound, the verb is
 invoked anyway, and what is relayed after is read after the answer and ordered behind it, as
-section 7.2 says of the heartbeat's drain.
+section 7.2 says of the heartbeat's drain. **An `idle` read before the drain's start says
+nothing of what the service wrote since**, as a heartbeat dated before the drain says
+nothing at version 10: the drain first reads what the trace connection's socket already
+holds, without waiting, and only then trusts the last `idle`, since a line read clears it;
+a `from` sent again clears it too, since the service then sends from that number again.
+**No hold stands after a trace connection opens**: the `show` the server asks at each
+opening, a trace reconnection's included, is a verb like any other and is served after this
+drain, within its bound.
 
 **What the agent's page says of the feed's refusals** (contract sections 8.2 and 8.5.5), in
 Weaver Web's words, with what the operator does:
@@ -16136,9 +16151,13 @@ a local address, through the same seam that sets the API's base.
 | every recorded trace connection at version 11 reads through admin-con's client as the service sent it, each line's bytes exactly (section 7.11) | `every_recorded_feed_reads_through_the_client_as_it_was_sent` in `src/link/feed_tests.rs`: hand on a line parsed and written again, and it fails at I01's first line, its members written back in another order (measured 2026-12-20) |
 | a feed line crosses the link in parts of at most 1 MiB and joins byte for byte (section 7.11) | `a_long_line_crosses_the_link_in_parts` in `src/link/feed_tests.rs`: send a line whole in one part, and its frame passes the link's 4 MiB line and the connection ends (measured 2026-12-20) |
 | admin-con sends `taken` only for what the server stored, of the instance the connection carries, and `from` again only at the server's `feed_from` (section 7.11) | `at_version_11_admin_con_relays_the_feed_whole_and_reports_taken_only_once_stored` in `src/link/feed_tests.rs`: keep a `feed_stored` of any instance in `FeedDoor::stored`, and the other instance's 4 is sent as `taken` (measured 2026-12-20) |
-| a stored line the trace connection has not carried waits, never sent as `taken` early (section 7.11) | `a_stored_line_the_connection_has_not_carried_waits` in `src/link/feed_tests.rs`: drop the carried check in `FeedDoor::settle_due` and `Feed::taken`, and `taken` 3 goes on a connection that carried nothing (measured 2026-12-20) |
+| a stored line the trace connection has not carried waits, never sent as `taken` early (section 7.11) | `a_stored_line_the_connection_has_not_carried_waits` in `src/link/feed_tests.rs`: drop the carried check in `FeedDoor::taken_due` and `Feed::taken`, and `taken` 3 goes on a connection that carried nothing (measured 2026-12-20) |
+| what the server stored goes as `taken` while a verb runs (section 7.11) | `a_taken_goes_out_while_a_verb_runs` in `src/link/feed_tests.rs`: drop the `taken` while a verb is in flight in admin-con's loop, and `taken` 4 waits for the answer (measured 2026-12-20) |
+| a `feed_stored` that comes while no trace connection stands is kept for the last instance, and the next opening of it asks `from` at most that line, so it is carried again and taken (section 7.11) | `a_line_stored_between_connections_is_carried_again_and_taken` in `src/link/feed_tests.rs`: take `from` from the server's number alone in `FeedDoor::open`, and the second connection asks from 5; drop the acknowledgment kept between connections in `FeedDoor::stored`, and `taken` 4 never goes on the second connection (each measured 2026-12-20) |
 | before a verb the drain waits for the `idle` naming the line after the last relayed, and past its bound the verb is invoked anyway (section 7.11) | `the_drain_waits_for_the_idle_and_past_its_bound_invokes_anyway` in `src/link/feed_tests.rs`: return from `drain_feed` at once, and the verb's answer comes before the `idle` (measured 2026-12-20) |
+| an `idle` read before the drain's start does not end it: what the socket holds is read first, and a `from` sent again makes the last `idle` stale (section 7.11) | `an_idle_read_before_the_drain_does_not_end_it` in `src/link/feed_tests.rs`: drop the read without waiting in `drain_feed`, and the `show`'s answer comes before lines 5 and 6, written while a `validate` ran; `a_from_sent_again_makes_the_last_idle_stale`: leave `caught` as it was after the `from` in `FeedDoor::settle`, and the answer comes before any `idle` (each measured 2026-12-20) |
 | the server names the feed's next line to an admin-con that states `feed` and takes the feed's frames from it alone, refusing a part that breaks the line's shape (sections 7.11, 8) | `the_server_names_the_next_line_and_takes_the_feed_only_where_stated` in `src/link/feed_tests.rs`: take an instance whatever the hello stated, and the connection that stated no `feed` is not refused (measured 2026-12-20) |
+| a hello stating `feed` with its door open or a boundary is refused as malformed (sections 7.11, 8) | `a_hello_stating_feed_with_its_door_open_is_refused` in `src/link/feed_tests.rs`: drop the check in the listener, and the hello is answered (measured 2026-12-20) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

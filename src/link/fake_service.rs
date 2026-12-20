@@ -371,6 +371,14 @@ pub(crate) struct State {
     /// Every line a connector sent on a trace connection at version 11,
     /// each with the connection's count from 1.
     pub(crate) feed_heard: Vec<(u64, Vec<u8>)>,
+    /// **Lines a test queues after the recorded ones**, written on the
+    /// trace connection standing within 20 ms, as a worker writes while
+    /// the feed was quiet; counted in `feed_later_written` once written.
+    pub(crate) feed_later: VecDeque<Vec<u8>>,
+    pub(crate) feed_later_written: usize,
+    /// **The service closes every trace connection** within 20 ms while
+    /// set, as at a restart of its intake.
+    pub(crate) close_feeds: bool,
     /// Trace connections opened at version 11.
     pub(crate) feed_conns: u64,
     /// While nothing is sent, an `idle` this often (5 s at the service).
@@ -572,6 +580,9 @@ impl FakeService {
             relay: None,
             feeds: VecDeque::new(),
             feed_heard: Vec::new(),
+            feed_later: VecDeque::new(),
+            feed_later_written: 0,
+            close_feeds: false,
             feed_conns: 0,
             feed_idle: Duration::from_secs(5),
             relay_died: false,
@@ -2836,7 +2847,7 @@ async fn feed(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>, version: 
     };
     // **`idle` names the next line's number**: one past the last line sent,
     // 1 where none was.
-    let next = queued
+    let mut next = queued
         .iter()
         .rev()
         .find_map(|line| {
@@ -2846,7 +2857,6 @@ async fn feed(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>, version: 
                 .as_u64()
         })
         .map_or(1, |n| n + 1);
-    let idle_line = to_line(&serde_json::json!({"idle": {"next": next}}));
     let reading = async {
         loop {
             let mut line = Vec::new();
@@ -2865,10 +2875,37 @@ async fn feed(reader: BufReader<UnixStream>, state: Arc<Mutex<State>>, version: 
         if closes {
             return;
         }
+        // **`idle` once the feed has been quiet for `idle`**, and a line a
+        // test queues written within 20 ms.
+        let mut quiet = tokio::time::Instant::now();
         loop {
-            tokio::time::sleep(idle).await;
-            if write.write_all(&idle_line).await.is_err() {
+            tokio::time::sleep(idle.min(Duration::from_millis(20))).await;
+            if state.lock().unwrap().close_feeds {
                 return;
+            }
+            let later: Vec<Vec<u8>> = state.lock().unwrap().feed_later.drain(..).collect();
+            if !later.is_empty() {
+                for line in &later {
+                    if write.write_all(line).await.is_err() {
+                        return;
+                    }
+                    if let Some(n) = serde_json::from_slice::<serde_json::Value>(line)
+                        .ok()
+                        .and_then(|v| v.get("n")?.as_u64())
+                    {
+                        next = n + 1;
+                    }
+                }
+                state.lock().unwrap().feed_later_written += later.len();
+                quiet = tokio::time::Instant::now();
+                continue;
+            }
+            if quiet.elapsed() >= idle {
+                let idle_line = to_line(&serde_json::json!({"idle": {"next": next}}));
+                if write.write_all(&idle_line).await.is_err() {
+                    return;
+                }
+                quiet = tokio::time::Instant::now();
             }
         }
     };

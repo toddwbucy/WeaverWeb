@@ -8463,6 +8463,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::FEED));
+    // **A hello stating `feed` says its door closed, with no boundary**
+    // (Spec 7.11, 8): the trace opens by the feed alone, never by a
+    // boundary's replay.
+    if feeds && door != Some(false) {
+        tracing::warn!(
+            "link from {peer}: admin-con of {} stated feed with its door open, refused",
+            agent.agent_id
+        );
+        refuse(tx, writer, Refusal::Malformed).await;
+        return;
+    }
     // A feed line's parts as they arrive.
     let mut feed_parts = crate::link::feed_parts::Parts::default();
     // **The loop's frames go only to an admin-con that states `loop`**

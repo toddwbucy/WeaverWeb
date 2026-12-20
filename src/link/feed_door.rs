@@ -36,8 +36,11 @@ pub(crate) struct FeedDoor {
     /// A `feed_ask` is out, or the plane's own `feed_next` is still owed.
     asked: bool,
     /// **The highest line the server stored**, of its instance, sent as
-    /// `taken` once the connection of that instance has carried it.
+    /// `taken` once the connection of that instance has carried it. Kept
+    /// between connections where it names the last instance carried.
     stored: Option<(String, u64)>,
+    /// The instance the last trace connection carried, kept after it ends.
+    last_instance: Option<String>,
     /// The highest `taken` sent on the connection standing.
     taken: u64,
     /// **The server's `feed_from`**, sent on the connection of its instance.
@@ -66,6 +69,7 @@ impl FeedDoor {
             named: None,
             asked: true,
             stored: None,
+            last_instance: None,
             taken: 0,
             again: None,
             expect: 1,
@@ -105,16 +109,26 @@ impl FeedDoor {
     }
 
     /// **The server's `feed_stored`**: kept for the connection of its
-    /// instance. One of an instance that is not the standing connection's
-    /// is dropped, never sent, since numbers start at 1 for each instance.
+    /// instance, or between connections for the last instance carried, so
+    /// the next opening of that instance reports it. One of another
+    /// instance is dropped, never sent, since numbers start at 1 for each
+    /// instance.
     pub(crate) fn stored(&mut self, instance: String, n: u64) {
-        match &self.conn {
-            Some(conn) if conn.instance == instance => {
-                if self.stored.as_ref().is_none_or(|(_, held)| n > *held) {
+        let carried = match &self.conn {
+            Some(conn) => conn.instance == instance,
+            None => self.last_instance.as_deref() == Some(instance.as_str()),
+        };
+        match carried {
+            true => {
+                if self
+                    .stored
+                    .as_ref()
+                    .is_none_or(|(held_of, held)| *held_of != instance || n > *held)
+                {
                     self.stored = Some((instance, n));
                 }
             }
-            _ => tracing::info!(
+            false => tracing::info!(
                 "{}: the server stored line {n} of instance {instance}, which no trace connection carries now; dropped",
                 self.agent
             ),
@@ -149,8 +163,16 @@ impl FeedDoor {
             Dial::Open(conn) => conn,
             Dial::Shut { why, .. } | Dial::Closed(why) => return self.failed(why),
         };
+        // **A line stored and not yet taken is carried again** (Spec 7.11):
+        // the service refuses a `taken` above the highest line sent on the
+        // connection, so the opening's `from` is at most the highest line
+        // the server stored of this instance, which then goes as `taken`
+        // once it is read again.
         let from = if named.as_deref() == Some(conn.instance.as_str()) {
-            next
+            match &self.stored {
+                Some((of, n)) if *of == conn.instance => next.min(*n),
+                _ => next,
+            }
         } else {
             1
         };
@@ -170,6 +192,7 @@ impl FeedDoor {
         }
         self.again = None;
         let instance = conn.instance.clone();
+        self.last_instance = Some(instance.clone());
         tracing::info!(
             "{}: the trace's feed opened, instance {instance}, from line {from}",
             self.agent
@@ -267,15 +290,31 @@ impl FeedDoor {
         let Some(conn) = &mut self.conn else {
             return Vec::new();
         };
-        if let Some((_, n)) = self.again.take()
-            && let Err(e) = conn.from(n).await
-        {
-            let carried = conn.highest().is_some();
-            return self.ended(&format!("sending from {n}: {e}"), carried);
+        if let Some((_, n)) = self.again.take() {
+            if let Err(e) = conn.from(n).await {
+                let carried = conn.highest().is_some();
+                return self.ended(&format!("sending from {n}: {e}"), carried);
+            }
+            // **A rewind makes the last `idle` stale**: the service sends
+            // from `n` again, and a drain waits for the `idle` after it.
+            self.expect = n;
+            self.caught = false;
         }
-        let Some((_, n)) = &self.stored else {
+        self.settle_taken().await
+    }
+
+    /// **The `taken` the server's word owes the connection**, alone: sent
+    /// while a verb runs too, since it relays nothing.
+    pub(crate) async fn settle_taken(&mut self) -> Vec<FromClient> {
+        let Some(conn) = &mut self.conn else {
             return Vec::new();
         };
+        let Some((of, n)) = &self.stored else {
+            return Vec::new();
+        };
+        if *of != conn.instance {
+            return Vec::new();
+        }
         let n = *n;
         if n <= self.taken {
             return Vec::new();
@@ -295,17 +334,21 @@ impl FeedDoor {
         }
     }
 
-    /// **Whether a `taken` waits on the connection standing** that it could
-    /// now carry, so the loop settles before it reads again.
+    /// **Whether a `from` or a `taken` waits on the connection standing**
+    /// that it could now carry, so the loop settles before it reads again.
     pub(crate) fn settle_due(&self) -> bool {
+        self.conn.is_some() && self.again.is_some() || self.taken_due()
+    }
+
+    /// **Whether a `taken` waits on the connection standing** that it could
+    /// now carry: of its instance, above the last sent, and carried.
+    pub(crate) fn taken_due(&self) -> bool {
         let Some(conn) = &self.conn else {
             return false;
         };
-        self.again.is_some()
-            || self
-                .stored
-                .as_ref()
-                .is_some_and(|(_, n)| *n > self.taken && conn.highest().is_some_and(|h| h >= *n))
+        self.stored.as_ref().is_some_and(|(of, n)| {
+            *of == conn.instance && *n > self.taken && conn.highest().is_some_and(|h| h >= *n)
+        })
     }
 
     /// **Every line the service holds has been relayed**: the drain is done.

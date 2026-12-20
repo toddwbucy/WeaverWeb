@@ -63,8 +63,17 @@ pub const NOT_THE_FORM: &str =
 pub const NOT_KNOWN: &str = "Not known: admin published nothing at the verb, but the install may still lay these tables at the next load; read that load's trace.";
 /// An install sent and not answered.
 pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the tables with no answer of it read here, so read the next load's trace";
-/// The answer page's heading.
+/// The answer page's heading where admin answered exit 0.
 pub const INSTALLED: &str = "The tables installed";
+/// The heading where admin answered and the tables were not installed, or
+/// not known to be (#486's review: a heading never says they landed where
+/// the answer does not).
+pub const ANSWERED: &str = "The tables' install answered";
+/// The heading where no answer was read: sent and not confirmed (502), or
+/// past the server's wait (202).
+pub const UNANSWERED: &str = "The tables' install asked, its answer not read";
+/// The install past the server's wait.
+pub const TABLES_PENDING: &str = "The install runs on past the server's wait; its outcome is in the agent's trace: open the tables laid, or read the next load's trace.";
 /// The heading of the install refused before any ask.
 pub const FORM_REFUSED: &str = "The tables' install refused";
 
@@ -310,17 +319,9 @@ async fn install(
     };
     let install = match prepared(&store, &id).await {
         Ok(Ok(install)) => install,
-        Ok(Err((why, _))) if why == why::HELD => {
-            return refused(
-                &store,
-                seams,
-                &headers,
-                agent,
-                StatusCode::CONFLICT,
-                why.to_owned(),
-            )
-            .await;
-        }
+        // **No held change reaches this form**: `gathered` reads no seed,
+        // whose held confirm is Install state's alone, so every reason the
+        // install cannot be made now is 422.
         Ok(Err((why, detail))) => {
             return refused(
                 &store,
@@ -412,6 +413,7 @@ async fn install(
         },
         |outcome| refusal_said(outcome, &keys),
         NOT_CONFIRMED,
+        TABLES_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,
@@ -431,7 +433,13 @@ async fn install(
         admin,
         chrome,
         agent_id: agent,
-        what: INSTALLED,
+        what: if landed {
+            INSTALLED
+        } else if status == StatusCode::OK {
+            ANSWERED
+        } else {
+            UNANSWERED
+        },
         landed,
         refused: false,
         said,

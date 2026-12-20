@@ -12,13 +12,14 @@ use axum::http::StatusCode;
 use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::host;
-use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome, capability};
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::prepare_move_tests::{MOVED, approved_route, laid, route_row, row, template};
 use crate::store::AgentId;
 use crate::surfaces::cycle_tables::{
-    EMPTIED, FORM_REFUSED, NO_TABLES_GRANT, NOT_DOWN, NOT_KNOWN, NOT_THE_FORM, WHAT_IT_DOES,
+    ANSWERED, EMPTIED, FORM_REFUSED, INSTALLED, NO_TABLES_GRANT, NOT_CONFIRMED, NOT_DOWN,
+    NOT_KNOWN, NOT_THE_FORM, TABLES_PENDING, UNANSWERED, WHAT_IT_DOES,
 };
 use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
 use crate::traceview::TraceEvent;
@@ -30,7 +31,16 @@ const CEILING: [&str; 2] = ["show", "install-tables"];
 /// `MOVED` staged and laid with its one approved route and a node row; the
 /// version's identity.
 async fn rig() -> Option<(Operated, String)> {
-    let o = operated_saying(&CEILING, &[capability::HOLD]).await?;
+    rig_on(operated_saying(&CEILING, &[capability::HOLD]).await?).await
+}
+
+/// As [`rig`], the listener's silence bound `silence`.
+async fn rig_with(silence: std::time::Duration) -> Option<(Operated, String)> {
+    rig_on(crate::verbs_tests::operated_saying_with(&CEILING, &[capability::HOLD], silence).await?)
+        .await
+}
+
+async fn rig_on(o: Operated) -> Option<(Operated, String)> {
     let s = o.rig.store().clone();
     sqlx::query("UPDATE agent SET load_state = 'unloaded' WHERE agent_id = $1")
         .bind(&o.karl)
@@ -352,6 +362,7 @@ async fn a_published_save_point_is_shown_and_the_channels_are_said_emptied() {
         "{page}"
     );
     assert!(page.contains(EMPTIED), "{page}");
+    assert!(page.contains(&heading(INSTALLED)), "{page}");
     assert!(
         page.contains(&format!("/agents/{}/cycle?open=channels", o.karl)),
         "{page}"
@@ -426,7 +437,8 @@ async fn a_save_point_not_kept_or_not_read_back_is_said() {
 /// said in its words.
 ///
 /// Perturbation (measured 2026-12-18): say them as any other refusal, and
-/// the page does not say not known.
+/// the page does not say not known. Measured 2026-12-20: head every answer
+/// as installed, and these pages are headed so.
 #[tokio::test]
 async fn a_refusal_at_the_leave_is_said_not_known() {
     let Some((mut o, _)) = rig().await else {
@@ -441,10 +453,133 @@ async fn a_refusal_at_the_leave_is_said_not_known() {
         assert!(page.contains(NOT_KNOWN), "{answer}: {page}");
         assert!(!page.contains("refused the install"), "{answer}: {page}");
         assert!(!page.contains(EMPTIED), "{answer}: {page}");
+        answered_not_installed(&page);
     }
     let (_, page) = installed(&mut o, &on, serde_json::json!({"kind": "no_save_point"})).await;
     assert!(!page.contains(NOT_KNOWN), "{page}");
     assert!(page.contains("no_save_point"), "{page}");
+    answered_not_installed(&page);
+}
+
+/// The heading as the page draws it.
+fn heading(what: &str) -> String {
+    format!("<h1>{what}</h1>")
+}
+
+/// **A page whose answer did not install the tables never says they
+/// installed** (#486's review): its heading says the install was answered.
+fn answered_not_installed(page: &str) {
+    assert!(page.contains(&heading(ANSWERED)), "{page}");
+    assert!(!page.contains(&heading(INSTALLED)), "{page}");
+    assert!(!page.contains(&format!("<title>{INSTALLED}")), "{page}");
+}
+
+/// **Sent and not confirmed is 502, past the wait 202, and an install that
+/// cannot be made now 422** (Spec 6.5, act d; #486's review): the 502 and
+/// the 202 are headed as asked with no answer read, never as installed,
+/// the 202 with this page's own sentence; the 422 is framed, under
+/// "Refused here" and never "admin's answer", with no frame sent.
+///
+/// Perturbations (each measured 2026-12-20): head every answer as
+/// installed, and the 502 is headed so; answer every refusal as the link's
+/// busy, past the shared answer mapping's 502, and the page is not 502; give
+/// the 202 the box's sentence, and the page tells the person to read a box
+/// it has not; draw a refusal before any ask under admin's answer, and the
+/// 422 is.
+#[tokio::test]
+async fn an_unconfirmed_install_is_502_past_the_wait_202_and_one_not_made_now_422() {
+    let Some((mut o, _)) = rig().await else {
+        return;
+    };
+    let on = o.rig.with_install_state();
+    let page = column(&o, &on, &o.bea_session.clone(), "tables").await;
+    let (laid, digest) = offered(&page);
+    let form = format!("laid={laid}&digest={digest}");
+
+    // 502: admin-con answers the ask `unknown`.
+    let asked = posted(&o, &on, &o.bea_session.clone(), form.clone());
+    let id = match next_frame(&mut o.admin_con).await {
+        ToClient::InstallTables { id, .. } => id,
+        other => panic!("expected the tables, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: None,
+            error: Some(VerbFault {
+                kind: VerbFault::UNKNOWN.into(),
+                message: "the answer was lost".into(),
+            }),
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    assert!(page.contains(NOT_CONFIRMED), "{page}");
+    assert!(page.contains(&heading(UNANSWERED)), "{page}");
+    assert!(!page.contains(&heading(INSTALLED)), "{page}");
+
+    // 422: another version staged after the form was drawn, so the
+    // install the store holds cannot be made; refused before any ask. A
+    // staging is refused once a lay is answered, so it is written as one
+    // made while the lay was in flight leaves it (as Install state's test).
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let other = template(&s, &o.bea, &karl, "Other", MOVED).await;
+    sqlx::query(
+        "INSERT INTO agent_schema_staged (agent_id, version_id, person_id, first_record) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(&o.karl)
+    .bind(&other)
+    .bind(&o.bea)
+    .bind(s.mint_key("au").await.unwrap())
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let before = audited(&o).await;
+    let (status, _, body) = posted(&o, &on, &o.bea_session.clone(), form).await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    crate::surfaces::assert_framed(&body);
+    let body = decoded(&body);
+    assert!(body.contains(&heading(FORM_REFUSED)), "{body}");
+    assert!(body.contains(why::STAGED_NOT_LAID), "{body}");
+    assert!(body.contains("<h2>Refused here</h2>"), "{body}");
+    assert!(!body.contains("<h2>admin's answer</h2>"), "{body}");
+    assert_eq!(audited(&o).await, before);
+    nothing_asked(&mut o.admin_con).await;
+
+    // 202: admin-con kept alive past the silence bound, the page's wait
+    // ends first.
+    let Some((mut o, _)) = rig_with(std::time::Duration::from_secs(4)).await else {
+        return;
+    };
+    let on = o.rig.with_install_state();
+    let page = column(&o, &on, &o.bea_session.clone(), "tables").await;
+    let (laid, digest) = offered(&page);
+    let mut asked = posted(
+        &o,
+        &on,
+        &o.bea_session.clone(),
+        format!("laid={laid}&digest={digest}"),
+    );
+    match next_frame(&mut o.admin_con).await {
+        ToClient::InstallTables { .. } => {}
+        other => panic!("expected the tables, got {other:?}"),
+    }
+    let (status, _, page) = loop {
+        tokio::select! {
+            done = &mut asked => break done.unwrap(),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
+                o.admin_con.send(FromClient::Heartbeat).await;
+            }
+        }
+    };
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::ACCEPTED, "{page}");
+    assert!(page.contains(TABLES_PENDING), "{page}");
+    assert!(!page.contains("read the box again"), "{page}");
+    assert!(page.contains(&heading(UNANSWERED)), "{page}");
 }
 
 /// **A check's refusal names its table, its row by key and its column**

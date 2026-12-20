@@ -326,6 +326,9 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
 /// event trace only**, on the page: the turn drawn from the window, each card
 /// with its mark, the write's entry in the State lane's entries card, and
 /// the band lit when the opened event is the read.
+///
+/// Perturbation (measured 2026-12-19): link the State lane's tables without
+/// the turn shown, and the tables' link drops the turn.
 #[tokio::test]
 async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
     let Some((rig, karl, _, _, session)) = granted().await else {

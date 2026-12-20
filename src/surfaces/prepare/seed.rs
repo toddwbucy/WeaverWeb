@@ -22,7 +22,7 @@ use crate::state_value::{SEED_FRAME_BOUND, written};
 use crate::store::state::{Draft, Entry};
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{Admitted, admitted};
-use crate::surfaces::prompt_box::{unfit_said, written as said_of};
+use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said, written as said_of};
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 
 /// Seed's address.
@@ -354,6 +354,7 @@ pub async fn seed(
         },
         refusal_said,
         SEED_NOT_CONFIRMED,
+        WRITE_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,

@@ -105,6 +105,19 @@ pub const LOCK_HELD: &str =
 pub const SET_NOT_KNOWN: &str = "not known whether it was kept";
 /// A set asked and not answered within the silence bound.
 pub const ASKED_PENDING: &str = "asked; admin has not answered within the silence bound";
+/// The answer page's heading where admin kept every set asked: set-again's.
+pub const SET_AGAIN: &str = "The channels set again";
+/// The same, for one channel's set.
+pub const SET_ONE: &str = "A channel's conversation set";
+/// The heading where admin answered and a set was not kept, or not known
+/// to be (#486's review: a heading never says the channels were set where
+/// a line does not).
+pub const SETS_ANSWERED: &str = "The channels' sets answered";
+/// The heading where no answer was read: sent and not confirmed (502), or
+/// past the server's wait (202).
+pub const SETS_UNANSWERED: &str = "The channels' sets asked, their answers not read";
+/// The heading where no set was asked.
+pub const SETS_NOT_ASKED: &str = "The channels not set again";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -377,6 +390,8 @@ async fn refused_form(
 /// **What came of one set**, for the page's status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Came {
+    /// admin answered exit 0: the set was kept.
+    Kept,
     Answered,
     Unconfirmed,
     Refused(StatusCode),
@@ -422,7 +437,7 @@ async fn set_one(
         agent,
         a,
         vec![(channel, conversation)],
-        "A channel's conversation set",
+        SET_ONE,
     )
     .await
 }
@@ -469,7 +484,7 @@ async fn set_again(
     if sets.is_empty() {
         return refused_form(&store, seams, &headers, agent, NOTHING_TO_SET_AGAIN).await;
     }
-    asked(store, seams, agent, a, sets, "The channels set again").await
+    asked(store, seams, agent, a, sets, SET_AGAIN).await
 }
 
 /// **The sets asked one at a time**, under one admission, a refusal of one
@@ -480,7 +495,7 @@ async fn asked(
     agent: String,
     a: Admitted,
     sets: Vec<(u64, Option<String>)>,
-    what: &'static str,
+    kept: &'static str,
 ) -> Response {
     let Admitted {
         id,
@@ -517,7 +532,12 @@ async fn asked(
                 Ok(enqueued) => match enqueued.answer().await {
                     Ok(outcome) => {
                         let line = set_said(&outcome, conversation.as_deref());
-                        said.push((channel, line, Came::Answered));
+                        let came = if outcome.exit_code == Some(0) {
+                            Came::Kept
+                        } else {
+                            Came::Answered
+                        };
+                        said.push((channel, line, came));
                         continue;
                     }
                     // **Sent and not confirmed is no refusal**: the set may
@@ -554,12 +574,28 @@ async fn asked(
         }
         Ok(said)
     });
-    let (status, pending, said) = match tokio::time::timeout(seams.asker.silence(), task).await {
+    let answers = tokio::time::timeout(seams.asker.silence(), task).await;
+    let (status, pending, said, what) = match answers {
         Ok(Ok(Ok(said))) => {
+            let what = if !said.is_empty() && said.iter().all(|(_, _, c)| *c == Came::Kept) {
+                kept
+            } else if said
+                .iter()
+                .any(|(_, _, c)| matches!(c, Came::Kept | Came::Answered))
+            {
+                SETS_ANSWERED
+            } else if said.iter().any(|(_, _, c)| *c == Came::Unconfirmed) {
+                SETS_UNANSWERED
+            } else {
+                SETS_NOT_ASKED
+            };
             // **The page's status**: 200 where admin answered any set; else
             // 502 where any was sent and not confirmed; else the first
             // refusal's.
-            let status = if said.iter().any(|(_, _, c)| *c == Came::Answered) {
+            let status = if said
+                .iter()
+                .any(|(_, _, c)| matches!(c, Came::Kept | Came::Answered))
+            {
                 StatusCode::OK
             } else if said.iter().any(|(_, _, c)| *c == Came::Unconfirmed) {
                 StatusCode::BAD_GATEWAY
@@ -575,6 +611,7 @@ async fn asked(
                 status,
                 false,
                 said.into_iter().map(|(c, line, _)| (c, line)).collect(),
+                what,
             )
         }
         Ok(Ok(Err(refused))) => {
@@ -585,6 +622,7 @@ async fn asked(
                 refusal_status(&refused),
                 false,
                 vec![(u64::MAX, format!("not asked: {refused}"))],
+                SETS_NOT_ASKED,
             )
         }
         Ok(Err(e)) => return fault(anyhow::anyhow!("the sets' task ended: {e}")),
@@ -595,6 +633,7 @@ async fn asked(
                 .into_iter()
                 .map(|c| (c, ASKED_PENDING.to_owned()))
                 .collect(),
+            SETS_UNANSWERED,
         ),
     };
     let read = async {

@@ -1203,6 +1203,7 @@ pub(crate) fn written(
     landed: impl Fn(&VerbOutcome) -> String,
     refused_said: impl Fn(&VerbOutcome) -> String,
     not_confirmed: &str,
+    pending: &str,
 ) -> Result<(StatusCode, bool, String), Box<Response>> {
     match asked {
         Ok(Ok(Ok(outcome))) if outcome.exit_code == Some(0) => {
@@ -1225,15 +1226,13 @@ pub(crate) fn written(
         Ok(Err(e)) => Err(Box::new(fault(anyhow::anyhow!(
             "the ask's task ended: {e}"
         )))),
-        Err(_) => Ok((
-            StatusCode::ACCEPTED,
-            false,
-            "The ask runs on past the server's wait; read the box again for its outcome."
-                .to_owned(),
-        )),
+        Err(_) => Ok((StatusCode::ACCEPTED, false, pending.to_owned())),
     }
 }
 
+/// A write of the box's past the server's wait.
+pub const WRITE_PENDING: &str =
+    "The ask runs on past the server's wait; read the box again for its outcome.";
 /// A seed sent and not answered.
 pub const SEED_NOT_CONFIRMED: &str = "The install was not confirmed: admin may have entered the prompt with no answer of it read here, so the box reads what the next load seats";
 /// A named restore sent and not answered.
@@ -1342,6 +1341,7 @@ async fn install_asked(
         },
         refusal_said,
         SEED_NOT_CONFIRMED,
+        WRITE_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,
@@ -1619,6 +1619,7 @@ async fn restore_asked(
         },
         |outcome| format!("admin's refusal, in its words: {}", in_its_words(outcome)),
         RESTORE_NOT_CONFIRMED,
+        WRITE_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,

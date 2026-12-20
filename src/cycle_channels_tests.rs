@@ -24,8 +24,14 @@ use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::surfaces::cycle_channels::{
     AGAIN_NOT_THE_FORM, ASKED_PENDING, CANNOT_TELL, CHANNELS_NOTE, FORM_REFUSED, LOCK_HELD,
     NO_CONVERSATION, NO_ROUTES, NO_RUN, NOT_A_CHANNEL, NOT_THE_FORM, NOTHING_TO_SET_AGAIN,
-    SET_NOT_KNOWN, rows, set_said,
+    SET_AGAIN, SET_NOT_KNOWN, SET_ONE, SETS_ANSWERED, SETS_NOT_ASKED, SETS_UNANSWERED, rows,
+    set_said,
 };
+
+/// The heading as the page draws it.
+fn heading(what: &str) -> String {
+    format!("<h1>{what}</h1>")
+}
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 
@@ -534,6 +540,7 @@ async fn a_kept_setting_shows_until_the_record_shows_it() {
         "{page}"
     );
     assert!(page.contains(CHANNELS_NOTE), "{page}");
+    assert!(page.contains(&heading(SET_ONE)), "{page}");
 
     let (_, page) = column(&o, &o.bea_session).await;
     assert_eq!(on_record(&page, 0), "a");
@@ -557,6 +564,8 @@ async fn a_kept_setting_shows_until_the_record_shows_it() {
 /// Perturbation (measured 2026-12-18): read the last set whether or not it
 /// was kept, and channel 5's last kept conversation is said to be the
 /// refused `x`.
+/// Measured 2026-12-20: head every answer as set again, and this page,
+/// whose channel 4 was not kept, is headed so (#486's review).
 #[tokio::test]
 async fn an_emptying_is_said_and_set_again_asks_each_last_kept() {
     let Some(mut o) = rig().await else { return };
@@ -596,6 +605,9 @@ async fn an_emptying_is_said_and_set_again_asks_each_last_kept() {
         "{page}"
     );
     assert!(page.contains("Channel 5: kept y"), "{page}");
+    // **A set not kept is never headed as set** (#486's review).
+    assert!(page.contains(&heading(SETS_ANSWERED)), "{page}");
+    assert!(!page.contains(&heading(SET_AGAIN)), "{page}");
     nothing_asked(&mut o.admin_con).await;
 
     let (_, page) = column(&o, &o.bea_session).await;
@@ -875,6 +887,7 @@ async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
     let page = decoded(&page);
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
     assert!(page.contains("Channel 0: sent and not confirmed"), "{page}");
+    assert!(page.contains(&heading(SETS_UNANSWERED)), "{page}");
 
     let Some(mut o) = operated_saying_with(
         &CEILING,
@@ -908,6 +921,7 @@ async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
     };
     let page = decoded(&page);
     assert_eq!(status, StatusCode::ACCEPTED, "{page}");
+    assert!(page.contains(&heading(SETS_UNANSWERED)), "{page}");
     for channel in [0, 4] {
         assert!(
             page.contains(&format!("Channel {channel}: {ASKED_PENDING}")),
@@ -975,6 +989,7 @@ async fn a_refusal_of_set_agains_first_channel_lists_them_all() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{page}");
     assert!(page.contains("Channel 0: not asked: "), "{page}");
     assert!(page.contains("Channel 4: not asked: "), "{page}");
+    assert!(page.contains(&heading(SETS_NOT_ASKED)), "{page}");
     nothing_asked(&mut o.admin_con).await;
 }
 

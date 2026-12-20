@@ -34,7 +34,7 @@ use crate::state_value::SEED_FRAME_BOUND;
 use crate::store::audit::SavePointOf;
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_install::{Admitted, admitted};
-use crate::surfaces::prompt_box::{unfit_said, written as said_of};
+use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said, written as said_of};
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 
 /// Lay schema's address.
@@ -665,6 +665,7 @@ pub async fn lay(
         },
         |outcome| crate::surfaces::tables_refused::lay_refusal_said(outcome, &queries),
         LAY_NOT_CONFIRMED,
+        WRITE_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,
@@ -802,6 +803,7 @@ pub async fn install(
         },
         |outcome| crate::surfaces::tables_refused::install_refusal_said(outcome, &keys),
         INSTALL_NOT_CONFIRMED,
+        WRITE_PENDING,
     ) {
         Ok(said) => said,
         Err(answer) => return *answer,

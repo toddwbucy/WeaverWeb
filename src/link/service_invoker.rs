@@ -2250,6 +2250,13 @@ impl Invoker for ServiceInvoker {
         self.version().is_some_and(|v| v >= NAMED_VERSION)
     }
 
+    /// **`feed` is stated where the grants' connection opened at version
+    /// 11** (the contract's section 8.5), read as `named` is.
+    fn speaks_feed(&self) -> bool {
+        self.version()
+            .is_some_and(|v| v >= admin_service::FEED_VERSION)
+    }
+
     async fn install_named_loop(
         &self,
         agent: &str,

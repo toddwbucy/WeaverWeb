@@ -880,6 +880,9 @@ pub fn to_client_name(frame: &ToClient) -> &'static str {
         ToClient::Accepted => "accepted",
         ToClient::Serving { .. } => "serving",
         ToClient::Transfer { .. } => "transfer",
+        ToClient::FeedNext { .. } => "feed_next",
+        ToClient::FeedFrom { .. } => "feed_from",
+        ToClient::FeedStored { .. } => "feed_stored",
     }
 }
 

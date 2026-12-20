@@ -14,6 +14,7 @@
 //! conforms: web-a-persons-answer-to-a-held-turn-goes-through-the-held-ask
 //! conforms: web-a-held-turn-is-read-from-the-trace-and-cleared-by-its-end
 //! conforms: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
+//! conforms: web-link-takes-the-feed-only-where-the-hello-states-it
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -2319,6 +2320,9 @@ struct Inner {
     /// **The model cache a pull is served from** (Spec 8.3), set once the
     /// server has it; none, and every pull is refused `cache_fault`.
     models: std::sync::RwLock<Option<crate::hugging_face::cache::Cache>>,
+    /// **The trace's catch** (Spec 7.11), where the server keeps a trace
+    /// store.
+    catch: std::sync::RwLock<Option<crate::link::catch::Catch>>,
     /// The transfers in flight, `TRANSFERS_IN_FLIGHT` permits.
     transfers: Arc<tokio::sync::Semaphore>,
     /// **The cache opens in flight**, `TRANSFERS_IN_FLIGHT` permits, each
@@ -2691,6 +2695,7 @@ impl Listener {
                 #[cfg(test)]
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
                 models: std::sync::RwLock::new(None),
+                catch: std::sync::RwLock::new(None),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
@@ -2931,6 +2936,48 @@ impl Listener {
     /// `cache_fault`.
     pub fn serve_models_from(&self, cache: Option<crate::hugging_face::cache::Cache>) {
         *self.inner.models.write().unwrap() = cache;
+    }
+
+    /// **The trace's catch over the trace store** (Spec 7.11): opened over
+    /// the listener's store, alerts and window, each file cut back to its
+    /// catalog and the lines synced past it taken again, then kept for
+    /// every feed connection after.
+    pub async fn catch_into(&self, cfg: crate::link::catch::Config) -> anyhow::Result<()> {
+        let catch = crate::link::catch::Catch::open(
+            self.inner.store.clone(),
+            cfg,
+            self.inner.alerts.clone(),
+            self.inner.windows.clone(),
+        )
+        .await?;
+        *self.inner.catch.write().unwrap() = Some(catch);
+        Ok(())
+    }
+
+    /// The trace's catch, where the server keeps one.
+    pub fn catch(&self) -> Option<crate::link::catch::Catch> {
+        self.inner.catch()
+    }
+
+    /// A test's catch, with its own retry and settle bounds.
+    #[cfg(test)]
+    pub(crate) async fn catch_into_with(
+        &self,
+        cfg: crate::link::catch::Config,
+        retry: Duration,
+        settles: Duration,
+    ) -> anyhow::Result<()> {
+        let catch = crate::link::catch::Catch::open_with(
+            self.inner.store.clone(),
+            cfg,
+            self.inner.alerts.clone(),
+            self.inner.windows.clone(),
+            retry,
+            settles,
+        )
+        .await?;
+        *self.inner.catch.write().unwrap() = Some(catch);
+        Ok(())
     }
 
     /// The data door's bound address, or `None` where one door serves both
@@ -8455,6 +8502,26 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::CLOSE_SHOW));
+    // **The trace rides the feed where admin-con states `feed`** (Spec
+    // 7.11, 8): its door opens with no boundary and no replay, and only it
+    // sends the feed's frames or is sent `feed_next`.
+    let feeds = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::FEED));
+    // **A hello stating `feed` says its door closed, with no boundary**
+    // (Spec 7.11, 8): the trace opens by the feed alone, never by a
+    // boundary's replay.
+    if feeds && door != Some(false) {
+        tracing::warn!(
+            "link from {peer}: admin-con of {} stated feed with its door open, refused",
+            agent.agent_id
+        );
+        refuse(tx, writer, Refusal::Malformed).await;
+        return;
+    }
+    // A feed line's parts as they arrive.
+    let mut feed_parts = crate::link::feed_parts::Parts::default();
     // **The loop's frames go only to an admin-con that states `loop`**
     // (Spec 7.4, 8).
     let loops = plane == Plane::Admin
@@ -8704,6 +8771,16 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             reason = why;
             break 'serve;
         }
+        // **The feed's next line, at each opening of the plane** (Spec
+        // 7.11): the instance the catch last caught and the line after the
+        // highest it holds.
+        if feeds
+            && let Some(next) = inner.feed_next(&agent.agent_id).await
+            && let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await
+        {
+            reason = why;
+            break 'serve;
+        }
         // **The admission's `show` is the connection's initialisation.**
         // Until it answers with a usable observation the row's tuple and
         // load state are from before the reconnect; an admin-con that
@@ -8942,6 +9019,123 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             agent.agent_id
                         ),
                     }
+                }
+                // **The feed's frames** (Spec 7.11, 8), from an admin-con
+                // that stated `feed` alone: a `feed_ask` answered with the
+                // next line, a line's parts joined and checked and the line
+                // given to the catch, and an instance, an `idle` and a
+                // `gone` checked for their shape and given to it.
+                (Plane::Admin, FromClient::FeedAsk) if feeds => {
+                    if let Some(next) = inner.feed_next(&agent.agent_id).await {
+                        send(&tx, next).await;
+                    }
+                }
+                (
+                    Plane::Admin,
+                    FromClient::Feed {
+                        instance,
+                        n,
+                        part,
+                        parts,
+                        conn,
+                        bytes,
+                    },
+                ) if feeds => match feed_parts.take(instance, n, part, parts, conn, &bytes) {
+                    Ok(Some(line)) => match inner.catch() {
+                        Some(catch) => {
+                            match catch
+                                .line(&agent.agent_id, &line.instance, line.n, line.bytes)
+                                .await
+                            {
+                                Ok(outs) => inner.carry_catch(&agent.agent_id, &tx, outs).await,
+                                Err(e) => tracing::error!(
+                                    "link from {peer}: {} (admin) relayed line {} the catch could not take, not acknowledged: {e:#}",
+                                    agent.agent_id,
+                                    line.n
+                                ),
+                            }
+                        }
+                        None => tracing::debug!(
+                            "link from {peer}: {} (admin) relayed line {} of instance {}, which no trace store keeps",
+                            agent.agent_id,
+                            line.n,
+                            line.instance
+                        ),
+                    },
+                    Ok(None) => {}
+                    Err(why) => {
+                        tracing::warn!(
+                            "link from {peer}: {} (admin) sent a feed part that breaks its shape ({why}), refused",
+                            agent.agent_id
+                        );
+                        send(
+                            &tx,
+                            ToClient::Refusal {
+                                reason: Refusal::Malformed,
+                            },
+                        )
+                        .await;
+                        reason = "refused as malformed";
+                        break;
+                    }
+                },
+                (
+                    Plane::Admin,
+                    frame @ (FromClient::FeedInstance { .. }
+                    | FromClient::FeedIdle { .. }
+                    | FromClient::FeedGone { .. }),
+                ) if feeds
+                    && feed_instance(&frame).is_some_and(crate::link::admin_service::is_id) =>
+                {
+                    if let Some(catch) = inner.catch() {
+                        let id = &agent.agent_id;
+                        let taken = match frame {
+                            FromClient::FeedInstance { instance } => {
+                                catch.instance(id, &instance, tx.clone()).await
+                            }
+                            FromClient::FeedIdle { instance, next, .. } => {
+                                catch.idle(id, &instance, next).await
+                            }
+                            FromClient::FeedGone {
+                                instance, oldest, ..
+                            } => catch.gone(id, &instance, oldest).await.map(|()| Vec::new()),
+                            _ => Ok(Vec::new()),
+                        };
+                        match taken {
+                            Ok(outs) => inner.carry_catch(id, &tx, outs).await,
+                            Err(e) => tracing::error!(
+                                "link from {peer}: {id} (admin) sent a feed report the catch could not take: {e:#}"
+                            ),
+                        }
+                    }
+                }
+                (
+                    _,
+                    frame @ (FromClient::FeedAsk
+                    | FromClient::Feed { .. }
+                    | FromClient::FeedInstance { .. }
+                    | FromClient::FeedIdle { .. }
+                    | FromClient::FeedGone { .. }),
+                ) => {
+                    tracing::warn!(
+                        "link from {peer}: {} ({plane}) sent {} {}, refused",
+                        agent.agent_id,
+                        frame_name(&frame),
+                        if feeds {
+                            "naming an instance that is not 16 hex digits"
+                        } else {
+                            "on a connection whose hello stated no feed"
+                        }
+                    );
+                    send(
+                        &tx,
+                        ToClient::Refusal {
+                            reason: Refusal::Malformed,
+                        },
+                    )
+                    .await;
+                    reason = "refused as malformed";
+                    break;
                 }
                 (_, FromClient::Hello { .. }) => {
                     tracing::warn!(
@@ -9487,7 +9681,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // any replay: nothing is behind a closed door. A door
                     // and boundary that disagree are malformed.
                     let tail = match (open, tail) {
-                        (true, Some(tail)) => Some(tail),
+                        // **The feed's door carries no boundary** (Spec
+                        // 7.11): its replay is the catch's, by line number.
+                        (true, None) if feeds => None,
+                        (true, Some(tail)) if !feeds => Some(tail),
                         (false, None) => None,
                         _ => {
                             tracing::warn!(
@@ -9567,7 +9764,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             break;
                         }
                     }
-                    caught_up = !open;
+                    caught_up = !open || feeds;
                     boundary = tail;
                     close_show = None;
                     // An opening asks where the ceiling grants `show`; a
@@ -10024,12 +10221,26 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         ));
     }
     pending.lock().unwrap().clear();
+    // **The catch no longer acknowledges by this connection.**
+    if feeds && let Some(catch) = inner.catch() {
+        catch.unlink(&agent.agent_id, &tx);
+    }
     drop(tx);
     drain_writer(writer).await;
     tracing::info!(
         "link from {peer}: {} ({plane}) incarnation {incarnation} closed",
         agent.agent_id
     );
+}
+
+/// The instance a feed report names.
+fn feed_instance(frame: &FromClient) -> Option<&str> {
+    match frame {
+        FromClient::FeedInstance { instance }
+        | FromClient::FeedIdle { instance, .. }
+        | FromClient::FeedGone { instance, .. } => Some(instance),
+        _ => None,
+    }
 }
 
 fn frame_name(frame: &FromClient) -> &'static str {
@@ -10047,6 +10258,11 @@ fn frame_name(frame: &FromClient) -> &'static str {
         FromClient::Setup { .. } => "setup",
         FromClient::TransferProgress { .. } => "transfer_progress",
         FromClient::TransferDone { .. } => "transfer_done",
+        FromClient::FeedAsk => "feed_ask",
+        FromClient::FeedInstance { .. } => "feed_instance",
+        FromClient::Feed { .. } => "feed",
+        FromClient::FeedIdle { .. } => "feed_idle",
+        FromClient::FeedGone { .. } => "feed_gone",
     }
 }
 
@@ -10208,6 +10424,17 @@ impl Inner {
                 if behind { "replayed" } else { "live" }
             );
         }
+        Ok(self.take_event(agent, event).await.is_ok())
+    }
+
+    /// **An event, its position settled**: a loss it names raised, a hold
+    /// it sets or ends observed, a live load, unload or turn landed on the
+    /// row, and the event given to the window. The relay's events (above)
+    /// and the catch's (Spec 7.11) take this path alike, `replayed` set on
+    /// the event by the caller. A landing that failed gives the event back,
+    /// not in the window.
+    async fn take_event(&self, agent: &AgentId, event: TraceEvent) -> Result<(), TraceEvent> {
+        let behind = event.replayed;
         let kind = event.kind.clone();
         let payload = event.raw.get("payload").cloned();
         // **A loss that already happened** (Spec 2.14, the operator's ruling
@@ -10325,17 +10552,78 @@ impl Inner {
         // closes the connection would leave the event in the window and the
         // replay would ingest it a second time around the reconnect mark.
         // Every other event enters as it arrives.
-        match observation {
-            Some(observation) => {
-                if !self.land(agent, observation).await {
-                    return Ok(false);
+        if let Some(observation) = observation
+            && !self.land(agent, observation).await
+        {
+            return Err(event);
+        }
+        self.windows.ingest(agent.as_str(), event);
+        Ok(())
+    }
+
+    /// **What the catch answers for a line or a report** (Spec 7.11): an
+    /// event taken as the relay's are, and a frame for admin-con. The
+    /// catch holds the line already, and no replay brings it again, so an
+    /// event whose landing failed still enters the window.
+    async fn carry_catch(
+        &self,
+        agent: &AgentId,
+        tx: &mpsc::Sender<ToClient>,
+        outs: Vec<crate::link::catch::Out>,
+    ) {
+        for out in outs {
+            match out {
+                crate::link::catch::Out::Event(event) => {
+                    if let Err(event) = self.take_event(agent, event).await {
+                        tracing::warn!(
+                            "{agent}: a caught event's landing failed; the event enters the window"
+                        );
+                        self.windows.ingest(agent.as_str(), event);
+                    }
                 }
-                self.windows.ingest(agent.as_str(), event);
-                Ok(true)
+                crate::link::catch::Out::Send(frame) => send(tx, frame).await,
             }
-            None => {
-                self.windows.ingest(agent.as_str(), event);
-                Ok(true)
+        }
+    }
+
+    /// The catch, where the server keeps one.
+    fn catch(&self) -> Option<crate::link::catch::Catch> {
+        self.catch.read().unwrap().clone()
+    }
+
+    /// **The feed's next line, as the catch holds it** (Spec 7.11), none
+    /// where the server keeps no trace store or the catalog cannot be
+    /// read, each said.
+    async fn feed_next(&self, agent: &AgentId) -> Option<ToClient> {
+        let Some(catch) = self.catch() else {
+            let summary = "admin-con carries the trace's feed and the server keeps no trace store: the agent's trace is not caught, and the agent's service holds its lines".to_owned();
+            tracing::error!("{agent}: {summary}");
+            self.alerts.raise(Failure {
+                raise: Raise {
+                    agent: agent.clone(),
+                    kind: AlertKind::DataAtRisk,
+                    subject: "no trace store".to_owned(),
+                    summary: summary.clone(),
+                    detail: summary,
+                    first: None,
+                    options: Vec::new(),
+                    source: "server",
+                    once: false,
+                },
+                plane: "admin",
+                principal: "server".to_owned(),
+                outcome: "failed",
+                reason: serde_json::json!({ "trace": "no trace store" }),
+            });
+            return None;
+        };
+        match catch.next(agent).await {
+            Ok(frame) => Some(frame),
+            Err(e) => {
+                tracing::error!(
+                    "{agent}: the catch's catalog could not be read, the feed's next line not sent: {e:#}"
+                );
+                None
             }
         }
     }

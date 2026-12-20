@@ -1205,7 +1205,10 @@ async fn a_version_2_service_is_opened_at_2_and_grants_the_ten_lines() {
     assert_eq!(invoker.version(), None, "no connection yet");
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 2]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![super::admin_service::VERSION, 2]
+    );
     assert!(invoker.speaks_loop() && !invoker.speaks_gate() && !invoker.speaks_prompt());
     let fault = tokio::time::timeout(SOON, invoker.gate_request(AGENT, &person()))
         .await
@@ -1253,7 +1256,10 @@ async fn a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TWELVE.to_vec());
     assert_eq!(invoker.version(), Some(3));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 3]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![super::admin_service::VERSION, 3]
+    );
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && !invoker.speaks_prompt());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
@@ -1294,7 +1300,10 @@ async fn a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), FIFTEEN.to_vec());
     assert_eq!(invoker.version(), Some(4));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 4]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![super::admin_service::VERSION, 4]
+    );
     assert!(invoker.speaks_loop() && invoker.speaks_gate() && invoker.speaks_prompt());
     assert!(!invoker.speaks_check());
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
@@ -1345,13 +1354,19 @@ async fn a_service_that_restarts_speaking_less_is_stepped_down_to_again() {
     invoker.grants().await.unwrap();
     assert_eq!(invoker.version(), Some(8));
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 8, 8]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![super::admin_service::VERSION, 8, 8]
+    );
     fake.with(|s| s.speaks = 7);
     fake.restart();
     fake.with(|s| s.asked.clear());
     let done = run(&invoker, "show").await.unwrap();
     assert_eq!(done.exit_code, Some(0), "{done:?}");
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![8, 10, 7]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![8, super::admin_service::VERSION, 7]
+    );
     assert!(kinds(&entries).is_empty(), "{:?}", kinds(&entries));
 }
 
@@ -1373,11 +1388,14 @@ async fn a_version_1_service_is_served_at_version_1() {
     let (invoker, entries) = invoker(&fake, SOON);
     assert_eq!(invoker.grants().await.unwrap(), TEN[..8].to_vec());
     assert_eq!(invoker.version(), Some(1));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![10, 1]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![super::admin_service::VERSION, 1]
+    );
     assert_eq!(run(&invoker, "show").await.unwrap().exit_code, Some(0));
     assert_eq!(
         fake.with(|s| s.asked.clone()),
-        vec![10, 1, 1],
+        vec![super::admin_service::VERSION, 1, 1],
         "the service's start is known to speak 1 alone"
     );
     let (bytes, sha) = wire("loop = 1\n");
@@ -1397,7 +1415,10 @@ async fn a_version_1_service_is_served_at_version_1() {
     fake.with(|s| s.asked.clear());
     assert_eq!(invoker.grants().await.unwrap(), TEN.to_vec());
     assert_eq!(invoker.version(), Some(2));
-    assert_eq!(fake.with(|s| s.asked.clone()), vec![1, 10, 2]);
+    assert_eq!(
+        fake.with(|s| s.asked.clone()),
+        vec![1, super::admin_service::VERSION, 2]
+    );
 }
 
 /// **A loop goes in as sent and reads back as laid** (Spec 7.4): before
@@ -1507,7 +1528,7 @@ async fn bytes_late_are_refused_ask_malformed() {
         &fake.socket,
         Purpose::Control,
         AGENT,
-        admin_service::VERSION,
+        fake.with(|s| s.speaks),
         SOON,
     )
     .await

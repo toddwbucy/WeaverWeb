@@ -231,12 +231,13 @@ fn every_service_line_parses() {
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
             // **The transcript is of a version 10 service**, so a refusal
             // here names 10, the loops by name, as the highest, the one
-            // opening refused asked 11; admin-con speaks 10, the highest.
+            // opening refused asked 11; admin-con asks 11, the feed's
+            // version, and steps down to 10 on control.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
                 assert_eq!(versions.iter().max(), Some(&10), "{versions:?}");
-                assert_eq!(admin_service::VERSION, 10);
+                assert_eq!(admin_service::VERSION, 11);
             }
             continue;
         }

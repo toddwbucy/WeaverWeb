@@ -1,6 +1,7 @@
 //! conforms: web-a-connector-never-acts-on-the-agent
 //! conforms: web-the-schema-is-laid-and-the-state-installed-at-version-8
 //! conforms: web-a-held-turns-answer-and-the-tables-are-carried-at-version-9
+//! conforms: web-admin-con-drains-the-feed-to-its-idle-before-a-verb
 //!
 //! admin-con, the management plane's connector (Spec sections 7.2 and 8):
 //! beside the agent as its own unprivileged service user, a client of the
@@ -34,6 +35,7 @@ use crate::link::client::{
     self, Backoff, Connection, Ended, Incoming, Link, LinkConfig, LinkStatus,
 };
 use crate::link::entries::Entries;
+use crate::link::feed_door::FeedDoor;
 use crate::link::frames::{
     FromClient, KeptPrompt, LINE_BOUND, LaidLoop, Plane, Position, Principal, ToClient,
     UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome, WireBytes, capability,
@@ -424,6 +426,13 @@ pub trait Invoker: Send + Sync + 'static {
     /// read from speaks the operator contract's version 10. One that says
     /// no is never sent a loop by name, the list or a removal.
     fn speaks_named(&self) -> bool {
+        false
+    }
+    /// **Whether the trace rides the feed** (Spec 7.11): read after
+    /// [`Invoker::grants`], true only where the service the grants were
+    /// read from speaks the operator contract's version 11, whose trace
+    /// connection is the feed and refuses the relay's.
+    fn speaks_feed(&self) -> bool {
         false
     }
     /// **Install a loop by name, with its cap** (the contract's section
@@ -1845,6 +1854,8 @@ struct Prepared {
     /// Whether the hello stated `move`: the line an `install_prompt` is
     /// admitted under follows it ([`admin_service::prompt_line`]).
     moves: bool,
+    /// Whether the hello stated `feed`: the trace rides the feed's door.
+    feed: bool,
     opened: Option<Opened>,
     /// When the hello left for the server: the server connection's time
     /// from here is not the opening's.
@@ -1988,6 +1999,7 @@ pub async fn run<I: Invoker>(
                 let mut holds = false;
                 let mut conversations = false;
                 let mut named = false;
+                let mut feed = false;
                 let ceiling: BTreeSet<String> =
                     match tokio::time::timeout(grants_bound, invoker.grants()).await {
                         Ok(Ok(verbs)) => {
@@ -2000,6 +2012,7 @@ pub async fn run<I: Invoker>(
                             holds = invoker.speaks_hold();
                             conversations = invoker.speaks_conversation();
                             named = invoker.speaks_named();
+                            feed = invoker.speaks_feed();
                             verbs.into_iter().collect()
                         }
                         Ok(Err(e)) => {
@@ -2031,17 +2044,26 @@ pub async fn run<I: Invoker>(
                 // redialed on the backoff.
                 let mut shared = shared.lock().await;
                 let from = shared.cursor.clone();
-                let opened = match measure(&socket, &from, backfill, boundary_bound).await {
-                    Ok(opened) => Some(opened),
-                    Err(why) => {
-                        tracing::info!("the trace door is closed at the hello: {why}");
-                        None
+                // **At version 11 the hello's door is closed** (Spec 7.11):
+                // the feed's connection opens only once the server has named
+                // the instance and the next number, which it does after the
+                // hello's answer, and no relay is measured.
+                let opened = if feed {
+                    None
+                } else {
+                    match measure(&socket, &from, backfill, boundary_bound).await {
+                        Ok(opened) => Some(opened),
+                        Err(why) => {
+                            tracing::info!("the trace door is closed at the hello: {why}");
+                            None
+                        }
                     }
                 };
                 let tail = opened.as_ref().map(|o| o.boundary.clone());
                 shared.prepared = Some(Prepared {
                     ceiling: ceiling.clone(),
                     moves,
+                    feed,
                     opened,
                     measured: tokio::time::Instant::now(),
                 });
@@ -2072,6 +2094,7 @@ pub async fn run<I: Invoker>(
                             holds,
                             conversations,
                             named,
+                            feed,
                         },
                         offered.is_ok(),
                     )),
@@ -2334,6 +2357,9 @@ struct Asks {
     waiting: VecDeque<Ask>,
     /// The ids the server reported landed, for the hold to read.
     landed: Vec<u64>,
+    /// **The server's word on the feed** (Spec 7.11), in arrival order, for
+    /// the feed's door to take.
+    feed: Vec<ToClient>,
     /// **The line an `install_prompt` runs on** on this connection, which
     /// the ceiling must carry beside `seed`: `install-state` where the hello
     /// stated `move`, `seed` where not (the contract's section 8.16).
@@ -2345,6 +2371,7 @@ impl Asks {
         Self {
             waiting: VecDeque::new(),
             landed: Vec::new(),
+            feed: Vec::new(),
             prompt_line: if moves { INSTALL_STATE } else { SEED },
         }
     }
@@ -2566,9 +2593,14 @@ async fn relay<I: Invoker>(
     let Prepared {
         ceiling,
         moves,
+        feed: feeds,
         mut opened,
         measured,
     } = prepared;
+    // **The feed's door at version 11** (Spec 7.11), in place of the
+    // relay's, which then stays closed and is never dialed.
+    let mut feed =
+        feeds.then(|| FeedDoor::new(opts.socket.path.clone(), &opts.agent, opts.backoff));
     // **The server connection's time is not the opening's**: the hello's
     // opening was measured before the handshake and the hello, and its
     // deadline moves forward by what they took, so the reserve the
@@ -2658,6 +2690,9 @@ async fn relay<I: Invoker>(
                 opening_show = false;
             }
         }
+        for frame in queue.feed.drain(..) {
+            take_feed_word(feed.as_mut(), frame, &opts.agent);
+        }
         // Only a `show` the server asked is served while this holds.
         let restricted = replaying || opening_show;
         // **A verb, one at a time, its answer placed at the invocation**
@@ -2694,7 +2729,12 @@ async fn relay<I: Invoker>(
                 let stopped = tokio::select! {
                     biased;
                     _ = shutdown.changed() => true,
-                    drained = drain(conn, &mut door, shared, opts.drain_bound) => match drained {
+                    drained = async {
+                        match &mut feed {
+                            Some(feed) => drain_feed(conn, feed, opts.drain_bound).await,
+                            None => drain(conn, &mut door, shared, opts.drain_bound).await,
+                        }
+                    } => match drained {
                         Ok(()) => false,
                         Err(end) => return end,
                     },
@@ -2893,6 +2933,19 @@ async fn relay<I: Invoker>(
         }
         held_logged = held;
         if !in_flight.is_empty() {
+            // **What the server stored is reported while the verb runs**
+            // (Spec 7.11): a `taken` relays nothing, so the order of the
+            // trace and the answer holds, and the service's buffer is freed
+            // for the leave of an `unload` in flight.
+            if let Some(feed) = &mut feed
+                && feed.taken_due()
+            {
+                let frames = feed.settle_taken().await;
+                if let Err(end) = send_frames(conn, frames).await {
+                    return end;
+                }
+                continue;
+            }
             // The connection is still read, so asks queue and a refusal is
             // seen; the door is not, so nothing written during the
             // invocation is emitted ahead of its answer.
@@ -3042,9 +3095,33 @@ async fn relay<I: Invoker>(
         // **No new opening while an opening's hold stands**: the hold
         // resolves first, its `show` answered or the connection ended, so a
         // `show` from an earlier opening never clears a later one's hold.
-        let opening_due =
-            !door.open && !opening_show && opts.slot.free() && !queue.servable(restricted);
+        let opening_due = feed.is_none()
+            && !door.open
+            && !opening_show
+            && opts.slot.free()
+            && !queue.servable(restricted);
         let next_try = door.next_try;
+        // **The feed's own sends go out between reads** (Spec 7.11): its
+        // `feed_ask`, and the `from` and `taken` the server's word owes the
+        // connection, never inside a read that a select may drop.
+        if let Some(feed) = &mut feed {
+            if feed.ask_due() {
+                let ask = feed.ask();
+                if let Err(why) = conn.send(ask).await {
+                    return Ended::Lost(why);
+                }
+            }
+            if feed.settle_due() {
+                let frames = feed.settle().await;
+                if let Err(end) = send_frames(conn, frames).await {
+                    return end;
+                }
+                continue;
+            }
+        }
+        let feed_open = feed.as_ref().is_some_and(FeedDoor::is_open);
+        let feed_due = feed.as_ref().is_some_and(FeedDoor::opening_due);
+        let feed_try = feed.as_ref().map_or(next_try, |f| f.next_try);
         tokio::select! {
             _ = shutdown.changed() => {
                 decline_waiting(conn, &mut queue).await;
@@ -3055,6 +3132,17 @@ async fn relay<I: Invoker>(
             () = opts.slot.freed(), if !opts.slot.free() && (queue.servable(restricted) || !door.open) => {}
             step = door.read(), if door.open => {
                 if let Err(end) = send_outs(conn, shared, step_outs(step)).await {
+                    return end;
+                }
+            }
+            frames = async { feed.as_mut().expect("the feed's door").read().await }, if feed_open => {
+                if let Err(end) = send_frames(conn, frames).await {
+                    return end;
+                }
+            }
+            () = tokio::time::sleep_until(feed_try), if feed_due => {
+                let frames = feed.as_mut().expect("the feed's door").open().await;
+                if let Err(end) = send_frames(conn, frames).await {
                     return end;
                 }
             }
@@ -3335,6 +3423,94 @@ async fn drain(
     Ok(())
 }
 
+/// **The drain before a verb at version 11** (Spec 7.11): the feed is read
+/// until the service's `idle` names the line after the last relayed, within
+/// `bound`; past it the verb is invoked anyway, and what is relayed after is
+/// read after the answer. **An `idle` read before the drain's start says
+/// nothing of what the service wrote since**, as a heartbeat dated before
+/// it says nothing at version 10: what the socket already holds is read
+/// first, without waiting, and only then is the last `idle` trusted, since
+/// a line read clears it.
+async fn drain_feed(conn: &Connection, feed: &mut FeedDoor, bound: Duration) -> Result<(), Ended> {
+    // **The bound covers the whole drain**, its first step too: a socket
+    // that never runs dry (a backlog after a reconnection, a worker
+    // writing faster than the link) would otherwise hold the verb past
+    // it. A read that is always ready never lets `timeout_at` see its
+    // deadline, so each loop checks it itself.
+    let until = tokio::time::Instant::now() + bound;
+    // **A `from` the server's word owes goes before the drain reads**
+    // (Spec 7.11): an `idle` read before it is sent would be relayed though
+    // the service wrote it before reading the `from`, and the server would
+    // let a skip stand on it. Sent, its mark holds every such `idle` back.
+    if feed.settle_due() {
+        let frames = feed.settle().await;
+        send_frames(conn, frames).await?;
+    }
+    // The feed's read is cancel-safe, so a read that would wait drops
+    // nothing.
+    while feed.is_open()
+        && let Some(frames) = futures::FutureExt::now_or_never(feed.read())
+    {
+        send_frames(conn, frames).await?;
+        if tokio::time::Instant::now() >= until {
+            tracing::warn!("{}", feed.drain_note(bound));
+            return Ok(());
+        }
+    }
+    while !feed.caught() {
+        if tokio::time::Instant::now() >= until {
+            tracing::warn!("{}", feed.drain_note(bound));
+            return Ok(());
+        }
+        // The feed's read is cancel-safe, so the bound drops nothing.
+        let Ok(frames) = tokio::time::timeout_at(until, feed.read()).await else {
+            tracing::warn!("{}", feed.drain_note(bound));
+            return Ok(());
+        };
+        send_frames(conn, frames).await?;
+    }
+    Ok(())
+}
+
+/// Send the feed's frames in order.
+async fn send_frames(conn: &Connection, frames: Vec<FromClient>) -> Result<(), Ended> {
+    for frame in frames {
+        conn.send(frame).await.map_err(Ended::Lost)?;
+    }
+    Ok(())
+}
+
+/// **The server's word on the feed**, given to the feed's door; on a
+/// connection whose hello stated no `feed` it is the server's defect,
+/// logged and dropped.
+fn take_feed_word(feed: Option<&mut FeedDoor>, frame: ToClient, agent: &str) {
+    let Some(feed) = feed else {
+        tracing::warn!(
+            "{agent}: the server sent {} to a connection whose hello stated no feed; dropped",
+            client::to_client_name(&frame)
+        );
+        return;
+    };
+    // **A number 0 is the server's defect**, logged and dropped: lines are
+    // numbered from 1, and the contract refuses a `from` of 0.
+    if let ToClient::FeedNext { next: 0, .. }
+    | ToClient::FeedFrom { n: 0, .. }
+    | ToClient::FeedStored { n: 0, .. } = &frame
+    {
+        tracing::warn!(
+            "{agent}: the server sent {} naming line 0; dropped",
+            client::to_client_name(&frame)
+        );
+        return;
+    }
+    match frame {
+        ToClient::FeedNext { instance, next } => feed.name(instance, next),
+        ToClient::FeedFrom { instance, n } => feed.ask_again(instance, n),
+        ToClient::FeedStored { instance, n } => feed.stored(instance, n),
+        _ => {}
+    }
+}
+
 /// Read whatever the server has sent without waiting, during the replay.
 async fn take_incoming(
     conn: &mut Connection,
@@ -3441,6 +3617,7 @@ struct Speaks {
     holds: bool,
     conversations: bool,
     named: bool,
+    feed: bool,
 }
 
 fn capabilities(speaks: Speaks, transfer: bool) -> Vec<String> {
@@ -3454,6 +3631,7 @@ fn capabilities(speaks: Speaks, transfer: bool) -> Vec<String> {
         holds,
         conversations,
         named,
+        feed,
     } = speaks;
     let mut names = vec![capability::CLOSE_SHOW.to_owned()];
     if transfer {
@@ -3486,6 +3664,9 @@ fn capabilities(speaks: Speaks, transfer: bool) -> Vec<String> {
     if named {
         names.push(capability::NAMED.to_owned());
     }
+    if feed {
+        names.push(capability::FEED.to_owned());
+    }
     names
 }
 
@@ -3516,6 +3697,14 @@ async fn handle(
         Incoming::Frame(ToClient::Ack { .. }) => None,
         Incoming::Frame(ToClient::Landed { id }) => {
             queue.landed.push(id);
+            None
+        }
+        Incoming::Frame(
+            frame @ (ToClient::FeedNext { .. }
+            | ToClient::FeedFrom { .. }
+            | ToClient::FeedStored { .. }),
+        ) => {
+            queue.feed.push(frame);
             None
         }
         Incoming::Frame(ToClient::Verb {

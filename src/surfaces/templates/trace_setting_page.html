@@ -1,0 +1,18 @@
+{% extends "instrument.html" %}
+{% block title %}The trace's settings on {{ label }} - weaver-web{% endblock %}
+{% block body %}
+{#- A change of the trace's settings and its answer, as a page of its own
+    for a post made without htmx, and the way back. No inline script. -#}
+<p class="page-stage"><span class="stage"><b>3</b> Run</span></p>
+<h1>The trace's settings on {{ label }}</h1>
+<p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<div class="stack">
+<section class="pane">
+  <header><h2>Answer</h2><span class="backing built">built</span><span class="source">the store, and the agent's service through admin-con</span></header>
+  <div class="body">
+  {% include "trace_setting_answer.html" %}
+  </div>
+</section>
+<p class="back"><a href="/agents/{{ agent_id }}">Back to {{ label }}</a></p>
+</div>
+{% endblock %}

@@ -498,11 +498,28 @@ impl Connector {
         Self::dial_saying(config, ceiling, capabilities, None).await
     }
 
+    /// **Dial as an admin-con whose service speaks version 11** (Spec
+    /// 7.11, 8): its hello states `feed` beside `close_show`, its door
+    /// closed and no position, since the feed is the trace's way.
+    pub(crate) async fn dial_feeding(config: &str, ceiling: &[&str]) -> Self {
+        Self::dial_hello(config, ceiling, true, None, None).await
+    }
+
     /// **Dial with the hello's capabilities and `no_transfer` as given**, an
     /// admin-con of any build (Spec 8, 8.3).
     pub(crate) async fn dial_saying(
         config: &str,
         ceiling: &[&str],
+        capabilities: Option<Vec<String>>,
+        no_transfer: Option<String>,
+    ) -> Self {
+        Self::dial_hello(config, ceiling, false, capabilities, no_transfer).await
+    }
+
+    async fn dial_hello(
+        config: &str,
+        ceiling: &[&str],
+        feeding: bool,
         capabilities: Option<Vec<String>>,
         no_transfer: Option<String>,
     ) -> Self {
@@ -533,16 +550,23 @@ impl Connector {
             .send(FromClient::Hello {
                 agent: field("agent"),
                 plane,
-                tail: Some(Position {
+                tail: (!feeding).then(|| Position {
                     generation: "g".into(),
                     offset: 0,
                     digest: "d".into(),
                 }),
                 ceiling: (plane == Plane::Admin)
                     .then(|| ceiling.iter().map(|v| (*v).to_owned()).collect()),
-                door: (plane == Plane::Admin).then_some(true),
+                door: (plane == Plane::Admin).then_some(!feeding),
                 no_transfer: no_transfer.filter(|_| plane == Plane::Admin),
-                capabilities: capabilities.filter(|_| plane == Plane::Admin),
+                capabilities: if feeding {
+                    Some(vec![
+                        capability::CLOSE_SHOW.to_owned(),
+                        capability::FEED.to_owned(),
+                    ])
+                } else {
+                    capabilities.filter(|_| plane == Plane::Admin)
+                },
             })
             .await;
         connector

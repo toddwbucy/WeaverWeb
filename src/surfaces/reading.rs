@@ -160,6 +160,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     );
     let choose_seams = seams.clone();
     let grants_seams = seams.clone();
+    let (on_full_seams, buffer_seams, store_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let cycle_seams = seams.clone();
     let import_seams = seams.clone();
@@ -303,6 +304,61 @@ pub fn routes(seams: Seams) -> Router<Store> {
                     let seams = choose_seams.clone();
                     async move {
                         super::alerts::choose(store, &seams, headers, agent, alert, form.option).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/trace/on-full",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Form(form): Form<super::trace_settings::SettingForm>| {
+                    let seams = on_full_seams.clone();
+                    async move {
+                        super::trace_settings::change(
+                            store,
+                            &seams,
+                            headers,
+                            agent,
+                            super::trace_settings::Which::OnFull,
+                            form,
+                        )
+                        .await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/trace/buffer",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Form(form): Form<super::trace_settings::SettingForm>| {
+                    let seams = buffer_seams.clone();
+                    async move {
+                        super::trace_settings::change(
+                            store,
+                            &seams,
+                            headers,
+                            agent,
+                            super::trace_settings::Which::Buffer,
+                            form,
+                        )
+                        .await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/trace/store",
+            get(
+                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                    let seams = store_seams.clone();
+                    async move {
+                        super::trace_settings::store_page(store, &seams, headers, agent).await
                     }
                 },
             ),
@@ -594,6 +650,8 @@ struct AgentPage {
     admin_plane: String,
     /// The trace door, said, for the live trace's pane.
     door: String,
+    /// **The trace's state and the operator's two settings** (Spec 7.11).
+    trace: super::trace_settings::TracePane,
     window: &'static str,
     /// Run's two panes, the load state and the verbs, re-fetched every
     /// 15 s.
@@ -646,6 +704,9 @@ struct RunView {
     warned: bool,
     /// The commit admin's state table was read at, which that line names.
     state_table_at: &'static str,
+    /// **The unload's risk under `hold` while the lines are not taken**
+    /// (Spec 7.11, contract section 8.5.5), said beside the verbs.
+    unload_risk: Option<&'static str>,
 }
 
 /// Why a verb the person's grants carry is not offered where the
@@ -800,6 +861,7 @@ impl RunView {
             warned: verbs.iter().any(|v| v.warning.is_some()),
             verbs,
             state_table_at: super::admin_table::STATE_TABLE_READ_AT,
+            unload_risk: None,
         }
     }
 }
@@ -1083,12 +1145,24 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         Ok(granted) => granted,
         Err(e) => return fault(e),
     };
-    fragment(
-        RunFragment {
-            run: RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id)),
-        }
-        .render(),
-    )
+    let mut run = RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id));
+    run.unload_risk = match unload_risk(&store, &seams.asker, &row).await {
+        Ok(risk) => risk,
+        Err(e) => return fault(e),
+    };
+    fragment(RunFragment { run }.render())
+}
+
+/// **The unload's risk, said beside the verbs** (Spec 7.11), where
+/// `unload` is among them, `hold` is in force and the lines are not taken.
+async fn unload_risk(
+    store: &Store,
+    listener: &Listener,
+    row: &Agent,
+) -> anyhow::Result<Option<&'static str>> {
+    Ok(super::trace_settings::unload_at_risk(store, listener, row)
+        .await?
+        .then_some(super::trace_settings::UNLOAD_RISK))
 }
 
 /// An open decision prompt, as its `<dialog open>` shows it.
@@ -1255,6 +1329,20 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             version: a.version,
         })
         .collect();
+    let mut run = RunView::of(
+        &row,
+        &granted,
+        seams.asker.asks_show_at_close(&row.agent_id),
+    );
+    run.unload_risk = match unload_risk(&store, &seams.asker, &row).await {
+        Ok(risk) => risk,
+        Err(e) => return fault(e),
+    };
+    let trace =
+        match super::trace_settings::TracePane::of(&store, &seams.asker, &row, can_ack).await {
+            Ok(trace) => trace,
+            Err(e) => return fault(e),
+        };
     let page = AgentPage {
         one_door: seams.asker.one_door(),
         here: "agents",
@@ -1271,11 +1359,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         admin_plane: plane(&row.admin),
         door: door_said(&row),
         window: LIVE_WINDOW,
-        run: RunView::of(
-            &row,
-            &granted,
-            seams.asker.asks_show_at_close(&row.agent_id),
-        ),
+        run,
+        trace,
         turn_form,
         shared,
         chrome,
@@ -1372,6 +1457,9 @@ struct Answer {
     missed: Option<String>,
     /// admin's stderr beside its answer, where it wrote any.
     stderr: Option<Said>,
+    /// **What the page says of a load the agent's service refused** (Spec
+    /// 7.11), with what the operator does.
+    feed_said: Option<String>,
 }
 
 #[derive(Template)]
@@ -1431,6 +1519,7 @@ pub(super) fn refuse(
             took: None,
             missed: None,
             stderr: None,
+            feed_said: None,
         },
     )
 }
@@ -1510,6 +1599,8 @@ struct Shown {
     took: Option<String>,
     missed: Option<String>,
     stderr: Option<Said>,
+    /// admin's answer itself, where it came, for what the page says of it.
+    outcome: Option<crate::link::frames::VerbOutcome>,
 }
 
 /// **A run's time as the answer says it**: how long it took and when its
@@ -1538,6 +1629,7 @@ impl Shown {
             took: None,
             missed: None,
             stderr: None,
+            outcome: None,
         }
     }
 
@@ -1650,6 +1742,12 @@ async fn act(
     } else {
         verb_shown(bound, &asked, enqueued).await
     };
+    let feed_said = match &shown.outcome {
+        Some(outcome) => {
+            super::trace_settings::load_refusal_said(&store, &id, &asked, outcome).await
+        }
+        None => None,
+    };
     let answer = Answer {
         agent_id: row.agent_id.as_str().to_owned(),
         label: format!("{}/{}", row.r#box, row.name),
@@ -1662,6 +1760,7 @@ async fn act(
         took: shown.took,
         missed: shown.missed,
         stderr: shown.stderr,
+        feed_said,
     };
     if htmx {
         return answered_in_place(shown.status, answer);
@@ -1738,6 +1837,7 @@ fn outcome_shown(
         took: outcome.took.map(took_said),
         missed: crate::link::listener::stopped_at_save_point(verb, outcome).map(str::to_owned),
         stderr: Said::of(outcome.stderr.as_deref()),
+        outcome: Some(outcome.clone()),
     }
 }
 
@@ -1932,6 +2032,7 @@ async fn held_answer(
         took: shown.took,
         missed: shown.missed,
         stderr: shown.stderr,
+        feed_said: None,
     };
     if htmx {
         return answered_in_place(shown.status, answer);
@@ -2483,6 +2584,7 @@ mod tests {
             took: Some("took 1.84 s, started 2026-12-12 01:20:00 UTC".into()),
             missed: Some("finished".into()),
             stderr: super::Said::of(Some("<words> & more")),
+            feed_said: None,
         };
         let fragment = super::AnswerFragment {
             answer: answer.clone(),

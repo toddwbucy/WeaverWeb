@@ -1,0 +1,55 @@
+{#- **The trace's state and the operator's two settings** (Spec 7.11, the
+    operator's ruling of 2026-12-21): a short state line, what the agent's
+    service last answered with the operator's values where they differ or
+    wait, and the two forms, an operator holder's. The runs and breaks are
+    the trace store's page, opened from here. No inline script. -#}
+  <section class="pane">
+    <header><h2>Trace store</h2><span class="backing built">built</span><span class="source">the catch and its catalog, never asked of the agent</span></header>
+    <div class="body">
+    {%- if trace.not_caught.is_empty() %}
+    <p><span class="status ok">caught</span> The agent's lines are being taken{% if !trace.feed.is_empty() %}: {{ trace.feed }}{% endif %}.</p>
+    {%- else %}
+    <p><span class="status fail">not caught</span> {{ trace.not_caught }}.{% if !trace.feed.is_empty() %} Last caught: {{ trace.feed }}.{% endif %}</p>
+    {%- endif %}
+    <p><a href="/agents/{{ trace.agent_id }}/trace/store">The runs and breaks the trace store holds</a></p>
+    </div>
+    <div class="body flush">
+    <table>
+      <tbody>
+      {%- for line in trace.lines %}
+      <tr><th>{{ line.label }}</th><td>{{ line.value }}{% if let Some(op) = line.operator %} <span class="status hold">{{ op }}</span>{% endif %}</td></tr>
+      {%- endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="body">
+    {%- if !trace.outcome.is_empty() %}
+    <p class="note">{{ trace.outcome }}</p>
+    {%- endif %}
+    {%- if trace.waits %}
+    <p class="note">The operator's values wait for the next opening of the trace connection, where the server asks them.</p>
+    {%- endif %}
+    {%- if let Some(risk) = trace.risk %}
+    <p><span class="status hold warning">hold</span> {{ risk }}</p>
+    {%- endif %}
+    {%- if trace.operator %}
+    <form method="post" action="/agents/{{ trace.agent_id }}/trace/on-full" class="row" hx-post="/agents/{{ trace.agent_id }}/trace/on-full" hx-target="#trace-setting-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+      <input type="hidden" name="version" value="{{ trace.version }}">
+      <label for="trace-on-full">When the buffer fills</label>
+      <select id="trace-on-full" name="on_full" required>
+        <option value="hold"{% if trace.hold %} selected{% endif %}>hold</option>
+        <option value="mark_gap"{% if !trace.hold %} selected{% endif %}>mark_gap</option>
+      </select>
+      <button type="submit" class="verb">Set</button>
+    </form>
+    <form method="post" action="/agents/{{ trace.agent_id }}/trace/buffer" class="row" hx-post="/agents/{{ trace.agent_id }}/trace/buffer" hx-target="#trace-setting-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+      <input type="hidden" name="version" value="{{ trace.version }}">
+      <label for="trace-buffer">Buffer, in bytes{% if !trace.bounds.is_empty() %}, {{ trace.bounds }}{% endif %}; empty takes the ceiling</label>
+      <input type="text" id="trace-buffer" name="buffer" inputmode="numeric" value="{{ trace.buffer }}">
+      <button type="submit" class="verb">Set</button>
+    </form>
+    <div class="answer" id="trace-setting-answer" aria-live="polite"></div>
+    {%- endif %}
+    </div>
+    <footer>What stands is the agent's service's last answer, dated; a size takes effect from the next run's intake. Setting either is an operator's, audited, and the server asks the service at once.</footer>
+  </section>

@@ -201,8 +201,8 @@ async fn the_agent_page_carries_the_eight_stages_with_run_current() {
     );
     assert_eq!(
         page.matches(r#"<span class="backing "#).count(),
-        8 + 7,
-        "a backing badge on each stage and on each of the seven panes, Declare's among them, no decision standing"
+        8 + 8,
+        "a backing badge on each stage and on each of the eight panes, Declare's and the trace store's among them, no decision standing"
     );
 }
 

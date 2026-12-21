@@ -1,0 +1,745 @@
+//! **The trace's state, the operator's two settings and the trace store's
+//! page** (`src/surfaces/trace_settings.rs`; Spec 7.11; D2 of the catch's
+//! settings): the agent page's state line and what the agent's service
+//! last answered; a person's change in the admin writes' order, answered
+//! with the service's answer; the runs and breaks on a page of their own;
+//! and a load the service refused said in Weaver Web's words. Each test
+//! runs on a store of its own with a real listener and a fake admin-con. No
+//! name is a real one.
+
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use serde_json::json;
+
+use crate::admin_tests::{form, send_as, signed_in};
+use crate::agents_tests::Connector;
+use crate::host;
+use crate::link::admin_service::{OnFull, TraceFull};
+use crate::link::frames::{FromClient, ToClient};
+use crate::passkeys_tests::authenticator;
+use crate::store::AgentId;
+use crate::verbs_tests::{Operated, answer, ask, operated, take_verb};
+
+const UNKNOWN: &str = "ag-0123456789abcdef";
+const MIB: u64 = 1_048_576;
+
+/// The service's answer kept on karl's row, as D1's landing writes it.
+async fn answered(o: &Operated, on_full: OnFull, buffer: u64, ceiling: u64) {
+    answered_on(o.rig.store(), &o.karl, on_full, buffer, ceiling).await;
+}
+
+async fn answered_on(
+    s: &crate::store::Store,
+    karl: &str,
+    on_full: OnFull,
+    buffer: u64,
+    ceiling: u64,
+) {
+    let id: AgentId = karl.parse().unwrap();
+    s.trace_asked(&id, "au-0000000000000001").await.unwrap();
+    s.trace_answered(
+        &id,
+        "au-0000000000000001",
+        &TraceFull {
+            on_full,
+            buffer,
+            ceiling,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+/// bea's view of karl's page.
+async fn page(o: &Operated, session: &str) -> String {
+    let (status, _, page) = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{}", o.karl),
+        None,
+        session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    crate::surfaces::assert_framed(&page);
+    page
+}
+
+/// A change posted from the page.
+async fn post(
+    o: &Operated,
+    session: &str,
+    setting: &str,
+    fields: &[(&str, &str)],
+) -> (StatusCode, String) {
+    let (status, _, body) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/trace/{setting}", o.karl),
+        Some(form(fields)),
+        session,
+    )
+    .await;
+    (status, body)
+}
+
+/// The audit's records of the settings' action on karl, in the order
+/// written: each refusal's reason, and each outcome; a first record
+/// carries neither.
+async fn records(o: &Operated) -> Vec<(Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT refusal, outcome FROM audit WHERE action = 'trace_setting' \
+         AND target_id = $1 ORDER BY at, audit_id",
+    )
+    .bind(&o.karl)
+    .fetch_all(&o.rig.store().pool)
+    .await
+    .unwrap()
+}
+
+/// **The state line says why the trace is not caught, and the settings as
+/// the service last answered them, dated**, with the operator's value where
+/// it differs and waits; under `hold` while nothing is taken the unload's
+/// risk is said beside the setting and beside the verbs; the forms are an
+/// operator holder's alone.
+///
+/// Perturbation: draw the store's values as what stands. The page then
+/// says the operator's `mark_gap` and 48 MiB as the answer, and the test
+/// fails on the service's `hold`.
+#[tokio::test]
+async fn the_page_says_the_trace_state_and_the_services_answer() {
+    let Some(o) = operated(&["show", "unload"]).await else {
+        return;
+    };
+    // Before any answer: the service's own start.
+    let before = page(&o, &o.bea_session).await;
+    for said in [
+        "Trace store",
+        "not caught",
+        "no trace store is set on this server",
+        "not yet answered: the agent&#39;s service starts every agent at hold",
+    ] {
+        assert!(before.contains(said), "{said}: {before}");
+    }
+    answered(&o, OnFull::Hold, 64 * MIB, 64 * MIB).await;
+    sqlx::query(
+        "UPDATE trace_setting SET on_full = 'mark_gap', buffer = $2, version = 1, \
+         set_by = $3, set_at = now(), set_record = 'au-0000000000000002' WHERE agent_id = $1",
+    )
+    .bind(&o.karl)
+    .bind((48 * MIB) as i64)
+    .bind(&o.bea)
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let id: AgentId = o.karl.parse().unwrap();
+    o.rig
+        .store()
+        .trace_asked(&id, "au-0000000000000003")
+        .await
+        .unwrap();
+    o.rig
+        .store()
+        .trace_refused(&id, "au-0000000000000003", "buffer_refused", Some(40 * MIB))
+        .await
+        .unwrap();
+    let now = page(&o, &o.bea_session).await;
+    for said in [
+        "hold: the agent takes no new turn until room returns, read ",
+        "67108864 bytes (64 MiB) for the next run, of a ceiling of 67108864 bytes (64 MiB)",
+        "the operator&#39;s: mark_gap",
+        "the operator&#39;s: 50331648 bytes (48 MiB)",
+        "the agent&#39;s service refused the size: its ceiling is 41943040 bytes (40 MiB); the size in force stays 67108864 bytes (64 MiB)",
+        "The operator's values wait for the next opening of the trace connection",
+        "/agents/".to_owned().as_str(),
+    ] {
+        assert!(now.contains(said), "{said}: {now}");
+    }
+    assert!(
+        now.contains(&format!("/agents/{}/trace/store", o.karl)),
+        "{now}"
+    );
+    let risk = "an unload can lose the run&#39;s last records";
+    assert_eq!(
+        now.matches(risk).count(),
+        2,
+        "beside the setting and beside the verbs: {now}"
+    );
+    assert!(now.contains(&format!("action=\"/agents/{}/trace/on-full\"", o.karl)));
+    assert!(now.contains(&format!("action=\"/agents/{}/trace/buffer\"", o.karl)));
+    assert!(
+        now.contains("from 33554432 to the ceiling, 67108864"),
+        "{now}"
+    );
+
+    // **An observer reads the state and no form.**
+    let s = o.rig.store();
+    let (cal, cal_session) = signed_in(&o.rig.app, s, &mut authenticator(), "cal").await;
+    assert!(
+        host::grant_add(s, &cal, "observer", Some(&o.karl), None)
+            .await
+            .ok
+    );
+    let observed = page(&o, &cal_session).await;
+    assert!(
+        observed.contains("the operator&#39;s: mark_gap"),
+        "{observed}"
+    );
+    assert!(!observed.contains("/trace/on-full") && !observed.contains("/trace/buffer"));
+
+    // **Under mark_gap in force no risk is said.**
+    answered(&o, OnFull::MarkGap, 64 * MIB, 64 * MIB).await;
+    let marked = page(&o, &o.bea_session).await;
+    assert!(!marked.contains(risk), "{marked}");
+}
+
+/// **A change is refused in the admin writes' order** (Spec 7.11, 2.13):
+/// the form first (400), then the grant, none answered exactly as an
+/// unknown agent and an observer 403, each one refusal record; the value's
+/// bounds (422) before any record, a size refused while no ceiling was
+/// answered; a stale version 409 after its first record. A change that goes
+/// through moves the row, and where no admin-con states the feed it says
+/// the setting waits.
+///
+/// Perturbation: judge the size after the first record is written. The
+/// refused size then leaves a record, and the count of records fails.
+#[tokio::test]
+async fn a_change_is_refused_in_the_admin_writes_order() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store();
+    let (status, _) = post(
+        &o,
+        &o.bea_session,
+        "on-full",
+        &[("version", "x"), ("on_full", "hold")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post(&o, &o.bea_session, "buffer", &[("version", "0")]).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a form carrying no setting"
+    );
+    let (status, _, _) = send_as(
+        &o.rig.app,
+        "POST",
+        "/agents/box-a%2Fkarl/trace/on-full",
+        Some(form(&[("version", "0"), ("on_full", "hold")])),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        records(&o).await.is_empty(),
+        "nothing recorded of a malformed form"
+    );
+
+    // No grant: as an unknown agent, one refusal record.
+    let (dan, dan_session) = signed_in(&o.rig.app, s, &mut authenticator(), "dan").await;
+    let _ = dan;
+    let unknown = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{UNKNOWN}/trace/on-full"),
+        Some(form(&[("version", "0"), ("on_full", "hold")])),
+        &dan_session,
+    )
+    .await;
+    let (status, body) = post(
+        &o,
+        &dan_session,
+        "on-full",
+        &[("version", "0"), ("on_full", "hold")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, unknown.2, "identical to an unknown agent's");
+    // An observer: 403, one refusal record.
+    let (cal, cal_session) = signed_in(&o.rig.app, s, &mut authenticator(), "cal").await;
+    assert!(
+        host::grant_add(s, &cal, "observer", Some(&o.karl), None)
+            .await
+            .ok
+    );
+    let (status, _) = post(
+        &o,
+        &cal_session,
+        "on-full",
+        &[("version", "0"), ("on_full", "hold")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let refusals = records(&o).await;
+    assert_eq!(
+        refusals,
+        vec![
+            (Some("no grant on the agent".to_owned()), None),
+            (
+                Some("only a person holding operator on the agent sets its trace".to_owned()),
+                None
+            ),
+        ]
+    );
+
+    // The bounds, before any record.
+    for (setting, fields, why) in [
+        (
+            "on-full",
+            vec![("version", "0"), ("on_full", "sometimes")],
+            "hold or mark_gap",
+        ),
+        (
+            "buffer",
+            vec![("version", "0"), ("buffer", "40000000")],
+            "has not yet named its ceiling",
+        ),
+    ] {
+        let (status, body) = post(&o, &o.bea_session, setting, &fields).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(body.contains(why), "{why}: {body}");
+    }
+    answered(&o, OnFull::Hold, 64 * MIB, 64 * MIB).await;
+    for size in ["33554431", "67108865", "48 MiB", "-1"] {
+        let (status, body) = post(
+            &o,
+            &o.bea_session,
+            "buffer",
+            &[("version", "0"), ("buffer", size)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{size}: {body}");
+    }
+    assert_eq!(
+        records(&o).await.len(),
+        2,
+        "no record of a value out of its bounds"
+    );
+
+    // Through: the row moves, and with no admin-con stating the feed the
+    // setting waits.
+    let (status, body) = post(
+        &o,
+        &o.bea_session,
+        "on-full",
+        &[("version", "0"), ("on_full", "mark_gap")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    crate::surfaces::assert_framed(&body);
+    assert!(
+        body.contains("waits for the next opening of the trace connection"),
+        "{body}"
+    );
+    let id: AgentId = o.karl.parse().unwrap();
+    let row = s.trace_setting(&id).await.unwrap().unwrap();
+    assert_eq!(
+        (row.on_full, row.buffer, row.version),
+        (Some(OnFull::MarkGap), None, 1)
+    );
+    assert_eq!(row.set_by.as_deref(), Some(o.bea.as_str()));
+    let (status, _) = post(
+        &o,
+        &o.bea_session,
+        "buffer",
+        &[("version", "1"), ("buffer", "50331648")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let row = s.trace_setting(&id).await.unwrap().unwrap();
+    assert_eq!(
+        (row.on_full, row.buffer, row.version),
+        (Some(OnFull::MarkGap), Some(48 * MIB), 2),
+        "a size's change keeps the other setting"
+    );
+    // A stale version: 409 after its first record, which names the failure.
+    let (status, body) = post(
+        &o,
+        &o.bea_session,
+        "buffer",
+        &[("version", "1"), ("buffer", "")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let after = records(&o).await;
+    assert_eq!(
+        after.len(),
+        8,
+        "two refusals, then each change's first and outcome: {after:?}"
+    );
+    let outcomes: Vec<_> = after
+        .iter()
+        .filter_map(|(_, outcome)| outcome.as_deref())
+        .collect();
+    assert_eq!(
+        outcomes,
+        ["ok", "ok", "failed"],
+        "the stale change failed: {after:?}"
+    );
+    // A cleared size, at the version read.
+    let (status, _) = post(
+        &o,
+        &o.bea_session,
+        "buffer",
+        &[("version", "2"), ("buffer", "")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let row = s.trace_setting(&id).await.unwrap().unwrap();
+    assert_eq!((row.buffer, row.version), (None, 3));
+}
+
+/// **A change is answered with the service's answer within the page's
+/// wait** (Spec 7.11): the server asks `trace_full` of the admin-con that
+/// stated the feed, with the store's values, and the page draws the answer;
+/// through htmx in the pane that asked.
+///
+/// Perturbation: answer the page before the ask, saying it was stored. No
+/// `trace_full` is then asked of the connection, and the test fails waiting
+/// for it.
+#[tokio::test]
+async fn a_change_is_answered_with_the_services_answer() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    drop(o.admin_con);
+    // Dialed again, stating the feed.
+    let by = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut con = loop {
+        let mut con = Connector::dial_feeding(&o.admin_config, &["show"]).await;
+        match con.recv().await {
+            Some(ToClient::HelloAnswer { .. }) => break con,
+            Some(ToClient::Refusal { reason }) if tokio::time::Instant::now() < by => {
+                tracing::debug!("refused {reason:?}, dialed again");
+                tokio::time::sleep(Duration::from_millis(20)).await
+            }
+            other => panic!("expected the hello's answer, got {other:?}"),
+        }
+    };
+    // The opening's show, answered.
+    let show = loop {
+        match con.recv().await {
+            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => break id,
+            Some(_) => {}
+            None => panic!("no show at the opening"),
+        }
+    };
+    con.send(FromClient::Verb {
+        id: show,
+        outcome: Some(answer("show", json!({"kind": "state", "state": "idle"}), 0)),
+        error: None,
+    })
+    .await;
+    answered_on(o.rig.store(), &o.karl, OnFull::Hold, 64 * MIB, 64 * MIB).await;
+    let id: AgentId = o.karl.parse().unwrap();
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    while o.rig.listener.feeds(&id) != Some(true) {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the feed connection was never ready"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (app, session, uri) = (
+        o.rig.app.clone(),
+        o.bea_session.clone(),
+        format!("/agents/{}/trace/on-full", o.karl),
+    );
+    let posted = tokio::spawn(async move {
+        htmx(
+            &app,
+            &uri,
+            &form(&[("version", "0"), ("on_full", "mark_gap")]),
+            &session,
+        )
+        .await
+    });
+    let (ask, on_full, buffer) = loop {
+        match con.recv().await {
+            Some(ToClient::TraceFull {
+                id,
+                on_full,
+                buffer,
+            }) => break (id, on_full, buffer),
+            Some(_) => {}
+            None => panic!("no trace_full asked"),
+        }
+    };
+    assert_eq!(
+        (on_full, buffer),
+        (Some(OnFull::MarkGap), Some(64 * MIB)),
+        "the store's values, a size none set asked as the ceiling last answered"
+    );
+    con.send(FromClient::TraceFull {
+        id: ask,
+        answer: Some(TraceFull {
+            on_full: OnFull::MarkGap,
+            buffer: 64 * MIB,
+            ceiling: 64 * MIB,
+        }),
+        refused: None,
+        error: None,
+    })
+    .await;
+    let (status, _, body) = posted.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains("The agent&#39;s service answered: when the buffer fills, mark_gap; the buffer 67108864 bytes (64 MiB) for the next run, of a ceiling of 67108864 bytes (64 MiB)."),
+        "{body}"
+    );
+    assert!(
+        !body.contains("<html"),
+        "through htmx, the pane's fragment alone: {body}"
+    );
+    let row = o.rig.store().trace_setting(&id).await.unwrap().unwrap();
+    assert_eq!(row.answered.map(|(a, _)| a.on_full), Some(OnFull::MarkGap));
+}
+
+/// **The trace store's page lists every feed of the agent, the latest
+/// first, with its runs and breaks**, for every grant holder; no grant
+/// answers exactly as an unknown agent; a malformed identity 400. The
+/// agent's page reads no run and no break.
+///
+/// Perturbation: list the runs on the agent's page. The page then carries
+/// the run's identity, and the test fails on it.
+#[tokio::test]
+async fn the_store_page_lists_the_feeds_runs_and_breaks() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let pool = &o.rig.store().pool;
+    for (feed, place, instance, last, joined) in [
+        (
+            "tf-00000000000000a1",
+            1,
+            "00000000000000a1",
+            9_i64,
+            None::<&str>,
+        ),
+        (
+            "tf-00000000000000a2",
+            2,
+            "00000000000000a2",
+            3,
+            Some("No loss: line 9 was the last"),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash, joined, closed_at) \
+             VALUES ($1, $2, $3, $4, $5, repeat('a', 64), $6, CASE WHEN $4 = 1 THEN now() END)",
+        )
+        .bind(feed)
+        .bind(&o.karl)
+        .bind(instance)
+        .bind(place)
+        .bind(last)
+        .bind(joined)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO trace_run (feed_id, run_n, buffer, on_full, started, run_id, first_prev, last_n, \
+         end_reason, end_hash, closed, file_bytes) VALUES \
+         ('tf-00000000000000a1', 2, 67108864, 'hold', '2026-12-21T10:00:00Z', 'run-ended-0001', repeat('b', 64), 8, 'unloaded', repeat('c', 64), true, 4096), \
+         ('tf-00000000000000a2', 1, 50331648, 'mark_gap', NULL, 'run-open-0002', repeat('d', 64), 3, NULL, NULL, false, 512)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO trace_break (feed_id, n, kind, said) VALUES \
+         ('tf-00000000000000a1', 5, 'gap', 'the agent dropped 4 lines (900 bytes) while its buffer was full')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let uri = format!("/agents/{}/trace/store", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    crate::surfaces::assert_framed(&page);
+    let second = page.find("Feed 2").expect("the latest feed");
+    let first = page.find("Feed 1").expect("the earlier feed");
+    assert!(second < first, "the latest first");
+    for said in [
+        "instance 00000000000000a2, line 3 the highest stored",
+        "No loss: line 9 was the last",
+        "run-ended-0001",
+        "ended: unloaded",
+        "67108864 bytes (64 MiB)",
+        "run-open-0002",
+        "<td>open</td>",
+        "mark_gap",
+        "the agent dropped 4 lines (900 bytes) while its buffer was full",
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+    let agent = page_of(&o).await;
+    assert!(!agent.contains("run-open-0002") && !agent.contains("dropped 4 lines"));
+    assert!(
+        agent.contains("instance 00000000000000a2, line 3 the highest stored"),
+        "{agent}"
+    );
+
+    let s = o.rig.store();
+    let (_, dan_session) = signed_in(&o.rig.app, s, &mut authenticator(), "dan").await;
+    let unknown = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{UNKNOWN}/trace/store"),
+        None,
+        &dan_session,
+    )
+    .await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    let (status, _, body) = send_as(&o.rig.app, "GET", &uri, None, &dan_session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, unknown.2);
+    let (status, _, _) = send_as(
+        &o.rig.app,
+        "GET",
+        "/agents/box-a%2Fkarl/trace/store",
+        None,
+        &dan_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+async fn page_of(o: &Operated) -> String {
+    page(o, &o.bea_session).await
+}
+
+/// **A load the agent's service refused is said in Weaver Web's words**
+/// (Spec 7.11): exit 1 with `descriptors_unusable` and no member naming
+/// the service's word is one sentence; a member naming `busy`, `stopping`
+/// or `buffer_full` names it, `busy` by whether the catch caught the run's
+/// `end`; any other answer says nothing of the feed.
+///
+/// Perturbation: read the word from the answer's `kind` alone. No member
+/// then names it, every refusal is said as the one sentence, and the case
+/// naming `busy` fails.
+#[tokio::test]
+async fn a_load_refused_is_said_in_weaver_webs_words() {
+    let Some(mut o) = operated(&["show", "load"]).await else {
+        return;
+    };
+    let pool = o.rig.store().pool.clone();
+    sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash) \
+         VALUES ('tf-00000000000000b1', $1, '00000000000000b1', 1, 3, repeat('a', 64))",
+    )
+    .bind(&o.karl)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+         VALUES ('tf-00000000000000b1', 1, repeat('b', 64), 3)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let cases: Vec<(serde_json::Value, i32, Option<&str>)> = vec![
+        (
+            json!({"kind": "descriptors_unusable"}),
+            1,
+            Some("The agent&#39;s service did not open the run&#39;s record."),
+        ),
+        (
+            json!({"kind": "descriptors_unusable", "word": "busy"}),
+            1,
+            Some("it still holds the run&#39;s last lines"),
+        ),
+        (
+            json!({"kind": "descriptors_unusable", "word": "stopping"}),
+            1,
+            Some("naming stopping: it is stopping"),
+        ),
+        (
+            json!({"kind": "descriptors_unusable", "service": "buffer_full"}),
+            1,
+            Some("naming buffer_full"),
+        ),
+        (json!({"kind": "not_idle", "word": "busy"}), 1, None),
+        (json!({"kind": "loaded"}), 0, None),
+    ];
+    for (object, exit, said) in cases.clone() {
+        let asked = ask(&o.rig, &o.bea_session, &o.karl, "load");
+        let (id, verb, _) = take_verb(&mut o.admin_con).await;
+        assert_eq!(verb, "load");
+        o.admin_con
+            .send(FromClient::Verb {
+                id,
+                outcome: Some(answer("load", object.clone(), exit)),
+                error: None,
+            })
+            .await;
+        let (_, _, body) = asked.await.unwrap();
+        match said {
+            Some(said) => assert!(body.contains(said), "{object} {exit}: {said}: {body}"),
+            None => assert!(
+                !body.contains("The agent&#39;s service did not open")
+                    && !body.contains("refused the load"),
+                "{object} {exit}: {body}"
+            ),
+        }
+    }
+    // The run's end caught: `busy` is another reason.
+    sqlx::query("UPDATE trace_run SET closed = true WHERE feed_id = 'tf-00000000000000b1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let asked = ask(&o.rig, &o.bea_session, &o.karl, "load");
+    let (id, _, _) = take_verb(&mut o.admin_con).await;
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(answer(
+                "load",
+                json!({"kind": "descriptors_unusable", "word": "busy"}),
+                1,
+            )),
+            error: None,
+        })
+        .await;
+    let (_, _, body) = asked.await.unwrap();
+    assert!(
+        body.contains("it is busy for another reason. Ask the load again."),
+        "{body}"
+    );
+}
+
+/// A post made through htmx, its `HX-Request` header set.
+async fn htmx(
+    app: &axum::Router,
+    uri: &str,
+    body: &str,
+    session: &str,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    use tower::ServiceExt;
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(axum::http::header::ORIGIN, crate::passkeys_tests::ORIGIN)
+        .header(
+            axum::http::header::COOKIE,
+            format!("__Host-weaver_session={session}"),
+        )
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .header("hx-request", "true")
+        .body(axum::body::Body::from(body.to_owned()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}

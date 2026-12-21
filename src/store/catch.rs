@@ -171,6 +171,18 @@ impl Store {
         Ok(row.as_ref().map(feed_of))
     }
 
+    /// **The agent's feeds, the latest first** (Spec 7.11), for the trace
+    /// store's page.
+    pub async fn feeds_of(&self, agent: &AgentId) -> anyhow::Result<Vec<FeedRow>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {FEED_COLUMNS} FROM trace_feed WHERE agent_id = $1 ORDER BY place DESC"
+        )))
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(feed_of).collect())
+    }
+
     /// Every feed, for the start's cut back.
     pub async fn every_feed(&self) -> anyhow::Result<Vec<FeedRow>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(

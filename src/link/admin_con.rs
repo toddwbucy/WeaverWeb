@@ -109,10 +109,6 @@ pub const STOP_GRACE: Duration = Duration::from_secs(1080);
 
 // ---------- the invoker ----------
 
-/// **The verb plane's one reach to admin** (Spec 7.2, 8): `grants` answers
-/// which verbs the box grants admin-con on this agent, and `run` invokes
-/// one. The service's implementation is
-/// [`crate::link::service_invoker::ServiceInvoker`].
 /// **The bound on one `trace_full`** (Spec 7.11): from the frame's receipt
 /// to the service's answer, the wait behind the asks before it, the
 /// opening, the ask and the answer included. Past it the ask is answered a
@@ -196,6 +192,10 @@ impl Drop for TraceFullWorker {
     }
 }
 
+/// **The verb plane's one reach to admin** (Spec 7.2, 8): `grants` answers
+/// which verbs the box grants admin-con on this agent, and `run` invokes
+/// one. The service's implementation is
+/// [`crate::link::service_invoker::ServiceInvoker`].
 pub trait Invoker: Send + Sync + 'static {
     /// The connector's entries, handed over once at the start, where an
     /// invoker raises its own failures (Spec 2.14). Most keep none.

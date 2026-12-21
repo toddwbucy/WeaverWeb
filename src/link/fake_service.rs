@@ -400,6 +400,9 @@ pub(crate) struct State {
     /// A word each `trace_full` that passes its shape is refused with,
     /// `agent_unknown` or `buffer_full`, nothing changed.
     pub(crate) trace_full_refuse: Option<&'static str>,
+    /// The ceiling that refusal names, of any word, for a refusal outside
+    /// the contract's shape.
+    pub(crate) trace_full_refuse_ceiling: Option<u64>,
     /// Every log opening is admitted and closed at once, nothing sent.
     pub(crate) log_closes_at_once: bool,
     log: Option<(u64, mpsc::UnboundedSender<LogOut>)>,
@@ -607,6 +610,7 @@ impl FakeService {
             trace_full_heard: Vec::new(),
             trace_full_delay: Duration::ZERO,
             trace_full_refuse: None,
+            trace_full_refuse_ceiling: None,
             log_closes_at_once: false,
             log: None,
             log_seq: 0,
@@ -1902,9 +1906,12 @@ async fn control(
                             .filter(|b| (admin_service::BUFFER_FLOOR..=ceiling).contains(b))
                     });
                     if let Some(word) = s.trace_full_refuse {
-                        Err(to_line(
-                            &serde_json::json!({"refused": {"word": word, "detail": "the fake's word"}}),
-                        ))
+                        let mut refused =
+                            serde_json::json!({"word": word, "detail": "the fake's word"});
+                        if let Some(ceiling) = s.trace_full_refuse_ceiling {
+                            refused["ceiling"] = ceiling.into();
+                        }
+                        Err(to_line(&serde_json::json!({ "refused": refused })))
                     } else if let Some(None) = buffer {
                         Err(format!(
                             "{{\"refused\":{{\"word\":\"{}\",\"detail\":\"the buffer is not an integer from 33554432 to the ceiling\",\"ceiling\":{ceiling}}}}}\n",

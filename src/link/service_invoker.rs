@@ -1668,11 +1668,23 @@ impl ServiceInvoker {
             Ok(Some(ControlLine::TraceFull(answer))) if answer.holds() => {
                 Ok(TraceFullBack::Answer(answer))
             }
+            // **A refusal outside the contract's shape is not carried**: the
+            // server's door would refuse the whole connection for it, every
+            // verb in flight with it, and each reconnection again. It is
+            // the service's defect, answered `unknown` as a bad answer is.
             Ok(Some(ControlLine::Refused(refusal))) => {
-                Ok(TraceFullBack::Refused(TraceFullRefused {
+                let refused = TraceFullRefused {
                     word: refusal.word,
                     ceiling: refusal.ceiling,
-                }))
+                };
+                if refused.holds() {
+                    Ok(TraceFullBack::Refused(refused))
+                } else {
+                    unknown(
+                        "the service refused trace_full outside the contract's shape (a word not of [a-z_], 1 to 64 bytes, or a ceiling on a word other than buffer_refused)"
+                            .to_owned(),
+                    )
+                }
             }
             Ok(Some(other)) => unknown(format!("the service answered trace_full with {other:?}")),
             Ok(None) => unknown("the service closed trace_full's connection unanswered".to_owned()),

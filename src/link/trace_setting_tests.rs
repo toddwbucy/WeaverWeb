@@ -984,3 +984,310 @@ fn what_is_asked_and_a_size_judged() {
     assert!(trace_setting::judge_buffer(CEILING + 1, Some(&known)).is_err());
     assert!(trace_setting::judge_buffer(FLOOR, None).is_err());
 }
+
+/// The row's last ask, by its first record, read as the store holds it.
+async fn last_asked(lab: &Lab, karl: &Registered) -> Option<String> {
+    sqlx::query_scalar("SELECT asked_record::text FROM trace_setting WHERE agent_id = $1")
+        .bind(karl.id.as_str())
+        .fetch_optional(&lab.store.pool)
+        .await
+        .unwrap()
+        .flatten()
+}
+
+/// The server's latest `trace_full` first record of the agent.
+async fn latest_first(lab: &Lab, karl: &Registered) -> String {
+    sqlx::query_scalar(
+        "SELECT audit_id::text FROM audit WHERE action = $1 AND target_id = $2 \
+         AND answers IS NULL AND refusal IS NULL ORDER BY at DESC, audit_id DESC LIMIT 1",
+    )
+    .bind(TRACE_FULL)
+    .bind(karl.id.as_str())
+    .fetch_one(&lab.store.pool)
+    .await
+    .unwrap()
+}
+
+/// The server asks `trace_full` of karl in a task of its own.
+fn ask_in_task(
+    lab: &Lab,
+    karl: &Registered,
+) -> tokio::task::JoinHandle<Result<TraceFullLanded, super::listener::VerbError>> {
+    let (listener, id) = (lab.listener.clone(), karl.id.clone());
+    tokio::spawn(async move { listener.ask_trace_full(&id).await })
+}
+
+/// **An older answer never writes over a later ask's outcome** (Spec 7.11):
+/// ask B is answered admin-con's fault at once, past the four waiting,
+/// while ask A still waits for the service; A's answer then lands on the
+/// values alone, and the row's outcome stays B's, not confirmed, naming
+/// B. And **each ask is on the row before its frame is sent**, so B's fault,
+/// at once, meets a row naming B.
+///
+/// Perturbation: write an answer's outcome whatever ask it answers, as
+/// before. A's answer then lands its outcome over B's, the outcome names
+/// A, and the test fails on it. And write the ask on the row only once the
+/// frame is in the channel, holding that write 200 ms: the row read at the
+/// frame's receipt then names A, and the test fails there.
+#[tokio::test]
+async fn an_older_answer_never_writes_over_a_later_asks_outcome() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    let mut fake = connected(&lab, &karl, true).await;
+    let a = ask_in_task(&lab, &karl);
+    let (a_id, _, _) = asked(&mut fake).await;
+    let a_first = latest_first(&lab, &karl).await;
+    assert_eq!(
+        last_asked(&lab, &karl).await,
+        Some(a_first.clone()),
+        "A on the row at its frame"
+    );
+    let b = ask_in_task(&lab, &karl);
+    let (b_id, _, _) = asked(&mut fake).await;
+    let b_first = latest_first(&lab, &karl).await;
+    assert_ne!(a_first, b_first);
+    assert_eq!(
+        last_asked(&lab, &karl).await,
+        Some(b_first.clone()),
+        "B on the row before its frame was sent"
+    );
+    fake.send(FromClient::TraceFull {
+        id: b_id,
+        answer: None,
+        refused: None,
+        error: Some(VerbFault {
+            kind: VerbFault::BUSY.into(),
+            message: "admin-con holds 4 trace_full asks waiting".into(),
+        }),
+    })
+    .await;
+    assert!(matches!(
+        b.await.unwrap().unwrap(),
+        TraceFullLanded::Unconfirmed(_)
+    ));
+    row_until(
+        &lab,
+        &karl,
+        "B not confirmed",
+        |r| matches!(&r.outcome, Some(Outcome::Unconfirmed { record, .. }) if *record == b_first),
+    )
+    .await;
+    answered(&mut fake, a_id, answer(OnFull::MarkGap, FLOOR)).await;
+    assert!(matches!(
+        a.await.unwrap().unwrap(),
+        TraceFullLanded::Answered(_)
+    ));
+    let row = row_until(&lab, &karl, "A's values", |r| r.answered.is_some()).await;
+    assert_eq!(
+        row.answered.unwrap().0,
+        answer(OnFull::MarkGap, FLOOR),
+        "A's values land"
+    );
+    assert!(
+        matches!(&row.outcome, Some(Outcome::Unconfirmed { record, .. }) if *record == b_first),
+        "the outcome stays B's: {:?}",
+        row.outcome
+    );
+}
+
+/// **Past the server's own wait an ask is not confirmed, and an answer
+/// that comes after still lands; an older ask's not confirmed never writes
+/// over a later ask's outcome** (Spec 7.11): the server's wait set short,
+/// A unanswered past it is written not confirmed and its late answer then
+/// lands, values and outcome; then A2 waits while B is answered at once,
+/// and A2's not confirmed past the wait leaves B's outcome.
+///
+/// Perturbation: drop the last-ask guard from `trace_unconfirmed`. A2's
+/// not confirmed then writes over B's answer, and the last assertion
+/// fails. And land a late answer's outcome only where none of its ask
+/// stands: A's answer after its not confirmed then leaves it, and the
+/// first part fails.
+#[tokio::test]
+async fn past_the_servers_wait_an_ask_is_not_confirmed_and_a_late_answer_lands() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    lab.listener.trace_full_wait(Duration::from_millis(400));
+    let karl = lab.register("karl").await;
+    let mut fake = connected(&lab, &karl, true).await;
+    let a = ask_in_task(&lab, &karl);
+    let (a_id, _, _) = asked(&mut fake).await;
+    let a_first = latest_first(&lab, &karl).await;
+    match a.await.unwrap().unwrap() {
+        TraceFullLanded::Unconfirmed(why) => assert!(why.contains("400 ms"), "{why}"),
+        other => panic!("expected not confirmed, got {other:?}"),
+    }
+    let row = lab.store.trace_setting(&karl.id).await.unwrap().unwrap();
+    assert!(
+        matches!(&row.outcome, Some(Outcome::Unconfirmed { record, .. }) if *record == a_first),
+        "{:?}",
+        row.outcome
+    );
+    answered(&mut fake, a_id, answer(OnFull::Hold, CEILING)).await;
+    let row = row_until(
+        &lab,
+        &karl,
+        "the late answer",
+        |r| matches!(&r.outcome, Some(Outcome::Answered { record, .. }) if *record == a_first),
+    )
+    .await;
+    assert_eq!(row.answered.unwrap().0, answer(OnFull::Hold, CEILING));
+
+    let a2 = ask_in_task(&lab, &karl);
+    let _ = asked(&mut fake).await;
+    let b = ask_in_task(&lab, &karl);
+    let (b_id, _, _) = asked(&mut fake).await;
+    let b_first = latest_first(&lab, &karl).await;
+    answered(&mut fake, b_id, answer(OnFull::MarkGap, CEILING)).await;
+    assert!(matches!(
+        b.await.unwrap().unwrap(),
+        TraceFullLanded::Answered(_)
+    ));
+    assert!(matches!(
+        a2.await.unwrap().unwrap(),
+        TraceFullLanded::Unconfirmed(_)
+    ));
+    let row = lab.store.trace_setting(&karl.id).await.unwrap().unwrap();
+    assert!(
+        matches!(&row.outcome, Some(Outcome::Answered { record, .. }) if *record == b_first),
+        "B's answer stands past A2's not confirmed: {:?}",
+        row.outcome
+    );
+}
+
+/// **A cleared size refused against a lower ceiling is read again** (Spec
+/// 7.11): a size a person cleared is asked as the ceiling last answered; a
+/// new instance with a lower ceiling refuses it `buffer_refused`, the server
+/// asks again as a read, and the row takes the new ceiling, so the next
+/// opening asks it and is not refused again.
+///
+/// Perturbation: drop the read asked again. No ask comes after the
+/// refusal, the row keeping the old ceiling for the next opening, and the
+/// test fails waiting for the read.
+#[tokio::test]
+async fn a_cleared_size_refused_against_a_lower_ceiling_is_read_again() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    let mut fake = connected(&lab, &karl, true).await;
+    fake.send(FromClient::FeedInstance {
+        instance: I01.into(),
+    })
+    .await;
+    let (id, _, _) = asked(&mut fake).await;
+    answered(&mut fake, id, answer(OnFull::Hold, CEILING)).await;
+    let row = row_until(&lab, &karl, "the answer", |r| r.answered.is_some()).await;
+    // A person clears both: the size then stands in as the ceiling.
+    let bea = super::tests::operator(&lab.store, &karl.id).await;
+    let first = lab
+        .store
+        .audit_first(
+            AuditPrincipal::Person {
+                person_id: &bea.person_id,
+                method: PersonMethod::Session,
+            },
+            Target::Agent(karl.id.as_str()),
+            "trace_setting",
+        )
+        .await
+        .unwrap();
+    let changed = trace_setting::change(
+        &lab.store,
+        bea.session_id,
+        &bea.person_id,
+        &karl.id,
+        None,
+        None,
+        row.version,
+        &first,
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed, Changed::Done);
+    const LOWER: u64 = 41_943_040;
+    fake.send(FromClient::FeedInstance {
+        instance: "a1b2c3d4e5f60718".into(),
+    })
+    .await;
+    let (id, on_full, buffer) = asked(&mut fake).await;
+    assert_eq!(
+        (on_full, buffer),
+        (None, Some(CEILING)),
+        "the cleared size, as the ceiling"
+    );
+    fake.send(FromClient::TraceFull {
+        id,
+        answer: None,
+        refused: Some(TraceFullRefused {
+            word: word::BUFFER_REFUSED.into(),
+            ceiling: Some(LOWER),
+        }),
+        error: None,
+    })
+    .await;
+    let (id, on_full, buffer) = asked(&mut fake).await;
+    assert_eq!((on_full, buffer), (None, None), "asked again as a read");
+    let lower = TraceFull {
+        on_full: OnFull::Hold,
+        buffer: LOWER,
+        ceiling: LOWER,
+    };
+    answered(&mut fake, id, lower).await;
+    row_until(&lab, &karl, "the lower ceiling", |r| {
+        r.answered.as_ref().is_some_and(|(a, _)| a.ceiling == LOWER)
+    })
+    .await;
+    fake.send(FromClient::FeedInstance {
+        instance: "a1b2c3d4e5f60718".into(),
+    })
+    .await;
+    let (_, on_full, buffer) = asked(&mut fake).await;
+    assert_eq!(
+        (on_full, buffer),
+        (None, Some(LOWER)),
+        "the next opening asks the new ceiling"
+    );
+}
+
+/// **admin-con carries no refusal outside the contract's shape** (Spec
+/// 7.11): a word not of `[a-z_]`, or a ceiling on a word other than
+/// `buffer_refused`, is answered `unknown`, as a bad answer is, so the
+/// server's door never closes the connection for the service's defect.
+///
+/// Perturbation: carry every refusal as the service gave it. Each case
+/// then comes back a refusal, and the test fails on the first.
+#[tokio::test]
+async fn a_refusal_outside_the_contracts_shape_is_answered_unknown() {
+    let fake = fake_at(11, &["show"]);
+    let invoker = ServiceInvoker::new(&fake.socket, "karl", admin_con::VERB_BOUND);
+    for (refuse, ceiling) in [
+        ("Not-A-Word", None),
+        ("", None),
+        (word::BUFFER_FULL, Some(CEILING)),
+    ] {
+        fake.with(|s| {
+            s.trace_full_refuse = Some(refuse);
+            s.trace_full_refuse_ceiling = ceiling;
+        });
+        let fault = invoker.trace_full(None, None).await.unwrap_err();
+        assert_eq!(
+            fault.kind,
+            VerbFault::UNKNOWN,
+            "{refuse:?} {ceiling:?}: {}",
+            fault.message
+        );
+    }
+    fake.with(|s| s.trace_full_refuse_ceiling = None);
+    fake.with(|s| s.trace_full_refuse = Some(word::BUFFER_FULL));
+    assert_eq!(
+        invoker.trace_full(None, None).await.unwrap(),
+        TraceFullBack::Refused(TraceFullRefused {
+            word: word::BUFFER_FULL.into(),
+            ceiling: None,
+        }),
+        "a refusal of the shape is carried"
+    );
+}

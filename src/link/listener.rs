@@ -2355,6 +2355,13 @@ struct Inner {
     /// **The trace's catch** (Spec 7.11), where the server keeps a trace
     /// store.
     catch: std::sync::RwLock<Option<crate::link::catch::Catch>>,
+    /// **The server's `trace_full` asks, one at a time from the row's write
+    /// to the frame in the channel** (Spec 7.11), so the frames go in the
+    /// order the row names them and the service applies them in it.
+    trace_full_order: tokio::sync::Mutex<()>,
+    /// The server's wait for a `trace_full`'s answer: [`TRACE_FULL_WAIT`],
+    /// shorter in a test, in milliseconds.
+    trace_full_wait_ms: AtomicU64,
     /// The transfers in flight, `TRANSFERS_IN_FLIGHT` permits.
     transfers: Arc<tokio::sync::Semaphore>,
     /// **The cache opens in flight**, `TRANSFERS_IN_FLIGHT` permits, each
@@ -2728,6 +2735,8 @@ impl Listener {
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
                 models: std::sync::RwLock::new(None),
                 catch: std::sync::RwLock::new(None),
+                trace_full_order: tokio::sync::Mutex::new(()),
+                trace_full_wait_ms: AtomicU64::new(TRACE_FULL_WAIT.as_millis() as u64),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
@@ -2997,6 +3006,15 @@ impl Listener {
         .await?;
         *self.inner.catch.write().unwrap() = Some(catch);
         Ok(())
+    }
+
+    /// **The server's wait for a `trace_full`'s answer, shortened** in a
+    /// test of what lands past it.
+    #[cfg(test)]
+    pub(crate) fn trace_full_wait(&self, wait: Duration) {
+        self.inner
+            .trace_full_wait_ms
+            .store(wait.as_millis() as u64, Ordering::Relaxed);
     }
 
     /// The trace's catch, where the server keeps one.
@@ -4527,7 +4545,9 @@ impl Inner {
                 Err(AskError::OutsideCeiling(ceiling.into_iter().collect()))
             }
         };
-        let enqueued = self.enqueue(agent, verb, principal, admits, make).await?;
+        let enqueued = self
+            .enqueue(agent, verb, principal, admits, make, false)
+            .await?;
         // Enqueued: from here an ended connection leaves the ask's outcome
         // unknown rather than never sent.
         enqueued.reply.await.map_err(|_| AskError::Unanswered)
@@ -4545,6 +4565,7 @@ impl Inner {
         principal: audit::Principal<'_>,
         admits: impl FnOnce(&LiveConnection) -> Result<(), AskError>,
         make: impl FnOnce(u64) -> ToClient,
+        trace_asked: bool,
     ) -> Result<AskEnqueued, AskError> {
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
         let plane = Plane::Admin;
@@ -4574,6 +4595,19 @@ impl Inner {
             }
         };
         let first = unsent.first.clone();
+        // **A `trace_full` is written on the agent's row before its frame**
+        // (Spec 7.11), so no landing of it, a fault at once among them,
+        // meets a row that does not name it. A row that cannot be written
+        // asks nothing, its first answered `failed`.
+        if trace_asked
+            && let Some(first) = &first
+            && let Err(e) = self.store.trace_asked(agent, first).await
+        {
+            tracing::error!(
+                "{agent}: trace_full {first} could not be written on its row, nothing asked: {e:#}"
+            );
+            return Err(AskError::Audit);
+        }
         let (reply_tx, reply_rx) = oneshot::channel();
         // **The sender is inserted in the same critical section that found
         // the connection**: a teardown then either sees the entry and drops
@@ -4655,6 +4689,7 @@ impl Inner {
         on_full: Option<OnFull>,
         buffer: Option<u64>,
     ) -> Result<TraceFullLanded, AskError> {
+        let order = self.trace_full_order.lock().await;
         let enqueued = self
             .enqueue(
                 agent,
@@ -4672,15 +4707,14 @@ impl Inner {
                     on_full,
                     buffer,
                 },
+                true,
             )
-            .await?;
+            .await;
+        drop(order);
+        let enqueued = enqueued?;
         let first = enqueued.first.clone().unwrap_or_default();
-        if let Err(e) = self.store.trace_asked(agent, &first).await {
-            tracing::error!(
-                "{agent}: trace_full {first} was asked and not written on its row: {e:#}"
-            );
-        }
-        let answer = tokio::time::timeout(TRACE_FULL_WAIT, enqueued.reply).await;
+        let wait = Duration::from_millis(self.trace_full_wait_ms.load(Ordering::Relaxed));
+        let answer = tokio::time::timeout(wait, enqueued.reply).await;
         let unconfirmed = |why: String| async move {
             if let Err(e) = self.store.trace_unconfirmed(agent, &first).await {
                 tracing::error!(
@@ -4704,7 +4738,7 @@ impl Inner {
             })) => Ok(TraceFullLanded::Unconfirmed(fault.message)),
             Ok(Ok(other)) => unconfirmed(format!("answered with {}", frame_name(&other))).await,
             Ok(Err(_)) => unconfirmed("the connection ended with it in flight".to_owned()).await,
-            Err(_) => unconfirmed(format!("no answer within {}s", TRACE_FULL_WAIT.as_secs())).await,
+            Err(_) => unconfirmed(format!("no answer within {} ms", wait.as_millis())).await,
         }
     }
 
@@ -4714,8 +4748,13 @@ impl Inner {
     /// alone, so it stands while the size waits for the operator against
     /// the ceiling the refusal named. Answers the last ask's landing.
     async fn ask_trace_full(&self, agent: &AgentId) -> Result<TraceFullLanded, AskError> {
-        let (on_full, buffer) = match self.store.trace_setting(agent).await {
-            Ok(row) => row.map(|row| row.ask()).unwrap_or((None, None)),
+        let (on_full, buffer, stood_in) = match self.store.trace_setting(agent).await {
+            Ok(row) => row
+                .map(|row| {
+                    let (on_full, buffer) = row.ask();
+                    (on_full, buffer, row.buffer.is_none() && buffer.is_some())
+                })
+                .unwrap_or((None, None, false)),
             Err(e) => {
                 tracing::error!(
                     "{agent}: the trace's settings did not read, trace_full not asked: {e:#}"
@@ -4733,6 +4772,19 @@ impl Inner {
                     refused.ceiling
                 );
                 self.trace_full_once(agent, Some(on_full), None).await
+            }
+            // **A cleared size stood in by the ceiling last answered**,
+            // refused against a lower one (a new instance's): asked again
+            // as a read, so the row takes the new ceiling and the next
+            // opening asks it, never the same refusal at each opening.
+            (TraceFullLanded::Refused(refused), None)
+                if refused.word == admin_service::word::BUFFER_REFUSED && stood_in =>
+            {
+                tracing::warn!(
+                    "{agent}: the cleared size, asked as the ceiling last answered, was refused against {:?}; reading what stands",
+                    refused.ceiling
+                );
+                self.trace_full_once(agent, None, None).await
             }
             _ => Ok(landed),
         }
@@ -9409,15 +9461,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // protocol violation, refused as malformed.
                     let shaped = match (&answer, &refused, &error) {
                         (Some(answer), None, None) => answer.holds(),
-                        (None, Some(refused), None) => {
-                            (1..=64).contains(&refused.word.len())
-                                && refused
-                                    .word
-                                    .bytes()
-                                    .all(|b| b.is_ascii_lowercase() || b == b'_')
-                                && (refused.ceiling.is_none()
-                                    || refused.word == admin_service::word::BUFFER_REFUSED)
-                        }
+                        (None, Some(refused), None) => refused.holds(),
                         (None, None, Some(_)) => true,
                         _ => false,
                     };

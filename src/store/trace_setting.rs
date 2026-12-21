@@ -171,7 +171,8 @@ impl Store {
     }
 
     /// **An ask made**, by its first record, the row made where it is the
-    /// agent's first.
+    /// agent's first: written before the frame is sent (Spec 7.11), so no
+    /// landing of the ask meets a row that does not yet name it.
     pub async fn trace_asked(&self, agent: &AgentId, record: &str) -> anyhow::Result<()> {
         sqlx::query(
             "INSERT INTO trace_setting (agent_id, asked_record, asked_at) \
@@ -187,6 +188,14 @@ impl Store {
     }
 
     /// **The service's answer to the ask `record`**, kept as what stands.
+    /// **The values land whatever ask they answer**: the server sends its
+    /// asks of an agent one at a time in the order written, and admin-con
+    /// carries the service's answers in the order received, so they come
+    /// in the order the service applied them; only admin-con's own faults
+    /// (`busy`, `not_started`) come out of that order, and they carry no
+    /// values. **The outcome lands only where `record` is still the row's
+    /// last ask**, so an older ask's answer never writes over a later ask's
+    /// outcome (Spec 7.11).
     pub async fn trace_answered(
         &self,
         agent: &AgentId,
@@ -194,16 +203,17 @@ impl Store {
         answer: &TraceFull,
     ) -> anyhow::Result<()> {
         sqlx::query(
-            "INSERT INTO trace_setting (agent_id, answered_on_full, answered_buffer, \
-             answered_ceiling, answered_at, outcome, outcome_record, outcome_at) \
-             VALUES ($1, $2, $3, $4, clock_timestamp(), 'answered', $5, clock_timestamp()) \
-             ON CONFLICT (agent_id) DO UPDATE SET \
-             answered_on_full = EXCLUDED.answered_on_full, \
-             answered_buffer = EXCLUDED.answered_buffer, \
-             answered_ceiling = EXCLUDED.answered_ceiling, \
-             answered_at = EXCLUDED.answered_at, outcome = 'answered', \
-             outcome_record = EXCLUDED.outcome_record, outcome_at = EXCLUDED.outcome_at, \
-             refused_word = NULL, refused_ceiling = NULL",
+            "UPDATE trace_setting SET answered_on_full = $2, answered_buffer = $3, \
+             answered_ceiling = $4, answered_at = clock_timestamp(), \
+             outcome = CASE WHEN asked_record = $5 THEN 'answered' ELSE outcome END, \
+             outcome_record = CASE WHEN asked_record = $5 THEN asked_record \
+             ELSE outcome_record END, \
+             outcome_at = CASE WHEN asked_record = $5 THEN clock_timestamp() \
+             ELSE outcome_at END, \
+             refused_word = CASE WHEN asked_record = $5 THEN NULL ELSE refused_word END, \
+             refused_ceiling = CASE WHEN asked_record = $5 THEN NULL \
+             ELSE refused_ceiling END \
+             WHERE agent_id = $1",
         )
         .bind(agent.as_str())
         .bind(answer.on_full.as_str())
@@ -216,7 +226,8 @@ impl Store {
     }
 
     /// **The service's refusal of the ask `record`**: its word and the
-    /// ceiling it named, the last answer kept beside it.
+    /// ceiling it named, the last answer kept beside it, written only where
+    /// `record` is still the row's last ask.
     pub async fn trace_refused(
         &self,
         agent: &AgentId,
@@ -225,12 +236,9 @@ impl Store {
         ceiling: Option<u64>,
     ) -> anyhow::Result<()> {
         sqlx::query(
-            "INSERT INTO trace_setting (agent_id, outcome, outcome_record, outcome_at, \
-             refused_word, refused_ceiling) \
-             VALUES ($1, 'refused', $2, clock_timestamp(), $3, $4) \
-             ON CONFLICT (agent_id) DO UPDATE SET outcome = 'refused', \
-             outcome_record = EXCLUDED.outcome_record, outcome_at = EXCLUDED.outcome_at, \
-             refused_word = EXCLUDED.refused_word, refused_ceiling = EXCLUDED.refused_ceiling",
+            "UPDATE trace_setting SET outcome = 'refused', outcome_record = asked_record, \
+             outcome_at = clock_timestamp(), refused_word = $3, refused_ceiling = $4 \
+             WHERE agent_id = $1 AND asked_record = $2",
         )
         .bind(agent.as_str())
         .bind(record)
@@ -242,16 +250,15 @@ impl Store {
     }
 
     /// **admin-con's fault for the ask `record`**, written not confirmed
-    /// as it lands at the door, whether or not the ask was yet written on
-    /// the row: admin-con answers in the order asked, so no later ask's
-    /// outcome stands before it.
+    /// as it lands at the door, only where `record` is still the row's last
+    /// ask: a fault comes at once (`busy` past four waiting), ahead of the
+    /// answers to the asks before it, and those land after it on the values
+    /// alone.
     pub async fn trace_faulted(&self, agent: &AgentId, record: &str) -> anyhow::Result<()> {
         sqlx::query(
-            "INSERT INTO trace_setting (agent_id, outcome, outcome_record, outcome_at) \
-             VALUES ($1, 'unconfirmed', $2, clock_timestamp()) \
-             ON CONFLICT (agent_id) DO UPDATE SET outcome = 'unconfirmed', \
-             outcome_record = EXCLUDED.outcome_record, outcome_at = EXCLUDED.outcome_at, \
-             refused_word = NULL, refused_ceiling = NULL",
+            "UPDATE trace_setting SET outcome = 'unconfirmed', outcome_record = asked_record, \
+             outcome_at = clock_timestamp(), refused_word = NULL, refused_ceiling = NULL \
+             WHERE agent_id = $1 AND asked_record = $2",
         )
         .bind(agent.as_str())
         .bind(record)

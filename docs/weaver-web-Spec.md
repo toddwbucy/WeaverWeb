@@ -12978,9 +12978,16 @@ the agent, audited as the other operator writes are:
   trace connection, and the page says the setting waits for it. **A size refused
   `buffer_refused` while an `on_full` is set is asked again at once with `on_full` alone**,
   so the setting stands while the size waits for the operator against the ceiling the
-  refusal names, as at a new instance whose ceiling is below the one last answered. The
+  refusal names, as at a new instance whose ceiling is below the one last answered. **A
+  size a person cleared, asked as the ceiling last answered, refused `buffer_refused` with
+  no `on_full` set is asked again at once as a read**, so the row takes the new ceiling and
+  the next opening asks it, never the same refusal at each opening. The
   ask at an opening runs in a task of its own, never in the connection's read, which lands
-  its answer. The server waits 15 seconds for an answer, admin-con's bound and a margin
+  its answer. **The server's asks go one at a time from the row to the channel**: each is
+  written on the agent's row, by its first record, before its frame is sent, and the next
+  is not written until that frame is in the channel, so the frames go in the order the row
+  names them and no landing of an ask, a fault at once among them, meets a row that does
+  not name it. The server waits 15 seconds for an answer, admin-con's bound and a margin
   for the link; past them the ask is written not confirmed, and an answer that comes later
   still lands.
 - **admin-con runs `trace_full` outside the verb slot.** The contract answers it at once and
@@ -12992,15 +12999,24 @@ the agent, audited as the other operator writes are:
   change is said not confirmed. Its asks run one at a time in the order received, at most 4
   waiting, so the service applies two changes in the order they were written; a fifth is
   answered the fault `busy` and the change is said not confirmed. A connection whose hello
-  stated no `feed` answers one `not_started` and asks nothing.
+  stated no `feed` answers one `not_started` and asks nothing. **A refusal outside the
+  contract's shape is not carried** (a word not of `[a-z_]`, 1 to 64 bytes, or a ceiling on
+  a word other than `buffer_refused`): admin-con answers it the fault `unknown`, as a bad
+  answer, since the server's door would refuse the connection for it, every verb in flight
+  with it, and each reconnection again.
 - **The answer is kept per agent**, beside the operator's values: `on_full`, `buffer` and
   `ceiling` with the time read, or the refusal's word (`buffer_full`; `buffer_refused` with
   the ceiling it names; `agent_unknown`) with its time, the last values answered kept beside
   it. An ask whose answer never came (the connection lost, the bound passed) keeps the last
   answer, and the page says the change was not confirmed. The page dates what stands by the
   time it was read. The row names the last ask's first record and the ask its outcome is
-  of, so a late answer or a later ask is never written over by an older ask's not
-  confirmed (migration `0081`). **An answer is checked at the door**: exactly one of the
+  of, and **an outcome lands only where its ask is still the row's last**, so a late
+  answer or a later ask is never written over by an older ask's answer, refusal or not
+  confirmed (migration `0081`). The answered values land whatever ask they answer: the
+  asks go in order and admin-con carries the service's answers in the order received, so
+  the values come in the order the service applied them; only admin-con's own faults
+  (`busy`, `not_started`), which carry no values, come out of that order. A late answer to
+  the last ask lands its outcome over that ask's not confirmed. **An answer is checked at the door**: exactly one of the
   three, of the contract's shape, answering an ask of `trace_full`; anything else is
   refused as malformed. **A refusal raises a `refused` alert and admin-con's fault an
   `unknown` one** (section 2.14), each naming `trace_full`. The connection ending with an
@@ -16489,6 +16505,10 @@ a local address, through the same seam that sets the API's base.
 | a size the service refuses against its ceiling is asked again with its setting alone, and the refusal is an alert (section 7.11) | `a_size_refused_against_the_ceiling_is_asked_again_with_its_setting_alone` in `src/link/trace_setting_tests.rs`: answer the first landing, and the second ask never comes |
 | an ask never answered is written not confirmed; admin-con's fault raises `unknown`, and the connection ending with an ask in flight raises nothing of `trace_full` (section 7.11) | `an_ask_never_answered_is_written_not_confirmed` in `src/link/trace_setting_tests.rs`: leave the server's `trace_full` among the asks in flight at a teardown, and an `unknown` of it is raised again at the cut |
 | the fake service answers every recorded `trace_full` as WeaverAgent's service did, and the ask and its answers are the recorded lines (section 7.11) | `the_fake_answers_trace_full_as_the_recorded_service` and `the_ask_is_written_and_the_answer_read_as_recorded` in `src/link/trace_setting_tests.rs`: apply `on_full` before the size is judged, and T05's read after a refused size answers `mark_gap` |
+| an outcome lands only where its ask is still the row's last, the values whatever ask they answer, and each ask is on the row before its frame (section 7.11, migration `0081`) | `an_older_answer_never_writes_over_a_later_asks_outcome` in `src/link/trace_setting_tests.rs`: write an answer's outcome whatever ask it answers, and an older answer lands over a later ask's fault; write the ask after its frame, held 200 ms, and the row at the frame's receipt names no ask |
+| past the server's own wait an ask is written not confirmed, a late answer to it still lands, and an older ask's not confirmed never writes over a later ask's answer (section 7.11) | `past_the_servers_wait_an_ask_is_not_confirmed_and_a_late_answer_lands` in `src/link/trace_setting_tests.rs`: drop the last-ask guard from `trace_unconfirmed`, and the older ask's not confirmed writes over the later answer; land a late answer's outcome only where none of its ask stands, and the late answer never lands |
+| a cleared size refused against a lower ceiling is asked again as a read (section 7.11) | `a_cleared_size_refused_against_a_lower_ceiling_is_read_again` in `src/link/trace_setting_tests.rs`: drop the read asked again, and none comes after the refusal |
+| admin-con answers a refusal outside the contract's shape `unknown` and never carries it (section 7.11) | `a_refusal_outside_the_contracts_shape_is_answered_unknown` in `src/link/trace_setting_tests.rs`: carry every refusal as the service gave it, and the first case comes back a refusal |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

@@ -477,6 +477,21 @@ pub struct TraceFullRefused {
     pub ceiling: Option<u64>,
 }
 
+impl TraceFullRefused {
+    /// **Of the contract's shape** (section 8.5.4): a word of `[a-z_]`,
+    /// 1 to 64 bytes, naming a ceiling only on `buffer_refused`. admin-con
+    /// carries no other, and the server's door refuses any other.
+    pub fn holds(&self) -> bool {
+        (1..=64).contains(&self.word.len())
+            && self
+                .word
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'_')
+            && (self.ceiling.is_none()
+                || self.word == crate::link::admin_service::word::BUFFER_REFUSED)
+    }
+}
+
 impl VerbFault {
     /// The ask names a verb outside the ceiling admin-con declared: the
     /// server's own defect, answered and not run, the connection kept.

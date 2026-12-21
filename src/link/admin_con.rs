@@ -30,7 +30,7 @@
 //! only one verb runs at a time.
 
 use crate::link::admin_log;
-use crate::link::admin_service::{self, HeldAnswer};
+use crate::link::admin_service::{self, HeldAnswer, OnFull};
 use crate::link::client::{
     self, Backoff, Connection, Ended, Incoming, Link, LinkConfig, LinkStatus,
 };
@@ -38,7 +38,7 @@ use crate::link::entries::Entries;
 use crate::link::feed_door::FeedDoor;
 use crate::link::frames::{
     FromClient, KeptPrompt, LINE_BOUND, LaidLoop, Plane, Position, Principal, ToClient,
-    UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome, WireBytes, capability,
+    TraceFullRefused, UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome, WireBytes, capability,
 };
 use crate::link::relay::{self, Dial, Read};
 use crate::link::service_invoker;
@@ -108,6 +108,89 @@ pub const VERBS_IN_FLIGHT: usize = 1;
 pub const STOP_GRACE: Duration = Duration::from_secs(1080);
 
 // ---------- the invoker ----------
+
+/// **The bound on one `trace_full`** (Spec 7.11): from the frame's receipt
+/// to the service's answer, the wait behind the asks before it, the
+/// opening, the ask and the answer included. Past it the ask is answered a
+/// fault and the change is said not confirmed.
+pub const TRACE_FULL_BOUND: Duration = Duration::from_secs(10);
+
+/// **The `trace_full` asks that wait behind the one running** (Spec 7.11):
+/// one more is answered a fault and never asked.
+pub const TRACE_FULL_WAITING: usize = 4;
+
+/// **What a `trace_full` came back as** (Spec 7.11): the service's answer
+/// or its refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TraceFullBack {
+    Answer(admin_service::TraceFull),
+    Refused(TraceFullRefused),
+}
+
+/// One `trace_full` the server asked, with the end of its bound.
+struct TraceFullAsk {
+    id: u64,
+    on_full: Option<OnFull>,
+    buffer: Option<u64>,
+    by: tokio::time::Instant,
+}
+
+/// **The `trace_full` asks' own worker** (Spec 7.11): one task per
+/// connection whose hello stated `feed`, beside the invocation slot and
+/// the drain, taking its asks one at a time in the order received, each
+/// on a control connection of its own, its answer sent on the connection's
+/// write path. It ends with the connection: the guard aborts it, and an
+/// ask it held then has no answer, which the server reads as not
+/// confirmed and asks again at the next opening.
+fn trace_full_worker<I: Invoker>(
+    invoker: Arc<I>,
+    tx: tokio::sync::mpsc::Sender<FromClient>,
+) -> (tokio::sync::mpsc::Sender<TraceFullAsk>, TraceFullWorker) {
+    let (asks, mut taken) = tokio::sync::mpsc::channel::<TraceFullAsk>(TRACE_FULL_WAITING);
+    let worker = tokio::spawn(async move {
+        while let Some(ask) = taken.recv().await {
+            let back = match tokio::time::timeout_at(
+                ask.by,
+                invoker.trace_full(ask.on_full, ask.buffer),
+            )
+            .await
+            {
+                Ok(back) => back,
+                Err(_) => Err(VerbFault {
+                    kind: VerbFault::UNKNOWN.into(),
+                    message: format!(
+                        "no answer to trace_full within {}s of its receipt, so whether it was applied is unknown",
+                        TRACE_FULL_BOUND.as_secs()
+                    ),
+                }),
+            };
+            let (answer, refused, error) = match back {
+                Ok(TraceFullBack::Answer(answer)) => (Some(answer), None, None),
+                Ok(TraceFullBack::Refused(refused)) => (None, Some(refused), None),
+                Err(fault) => (None, None, Some(fault)),
+            };
+            let frame = FromClient::TraceFull {
+                id: ask.id,
+                answer,
+                refused,
+                error,
+            };
+            if tx.send(frame).await.is_err() {
+                return;
+            }
+        }
+    });
+    (asks, TraceFullWorker(worker))
+}
+
+/// The worker's guard, aborting it with its connection.
+struct TraceFullWorker(tokio::task::JoinHandle<()>);
+
+impl Drop for TraceFullWorker {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 /// **The verb plane's one reach to admin** (Spec 7.2, 8): `grants` answers
 /// which verbs the box grants admin-con on this agent, and `run` invokes
@@ -434,6 +517,21 @@ pub trait Invoker: Send + Sync + 'static {
     /// connection is the feed and refuses the relay's.
     fn speaks_feed(&self) -> bool {
         false
+    }
+    /// **The full-buffer setting and the buffer's size, set or read** (the
+    /// contract's section 8.5.4, version 11), on a control connection of
+    /// the invoker's own, outside the invocation slot: the service's answer
+    /// or its refusal, or a fault where neither came. An invoker that
+    /// carries no feed answers `not_started`.
+    fn trace_full(
+        &self,
+        _on_full: Option<OnFull>,
+        _buffer: Option<u64>,
+    ) -> impl Future<Output = Result<TraceFullBack, VerbFault>> + Send {
+        std::future::ready(Err(VerbFault {
+            kind: VerbFault::NOT_STARTED.into(),
+            message: "this invoker carries no feed; trace_full was not asked".into(),
+        }))
     }
     /// **Install a loop by name, with its cap** (the contract's section
     /// 8.9, version 10), as [`Invoker::install_loop`] does `default`'s. An
@@ -2360,6 +2458,9 @@ struct Asks {
     /// **The server's word on the feed** (Spec 7.11), in arrival order, for
     /// the feed's door to take.
     feed: Vec<ToClient>,
+    /// **Where a `trace_full` goes** (Spec 7.11): the worker's queue, on a
+    /// connection whose hello stated `feed`.
+    trace_full: Option<tokio::sync::mpsc::Sender<TraceFullAsk>>,
     /// **The line an `install_prompt` runs on** on this connection, which
     /// the ceiling must carry beside `seed`: `install-state` where the hello
     /// stated `move`, `seed` where not (the contract's section 8.16).
@@ -2372,6 +2473,7 @@ impl Asks {
             waiting: VecDeque::new(),
             landed: Vec::new(),
             feed: Vec::new(),
+            trace_full: None,
             prompt_line: if moves { INSTALL_STATE } else { SEED },
         }
     }
@@ -2650,6 +2752,16 @@ async fn relay<I: Invoker>(
         None => door.close(false),
     }
     let mut queue = Asks::new(moves);
+    // **`trace_full` goes beside the slot** (Spec 7.11), on a connection
+    // whose hello stated `feed`.
+    let _trace_full = match (feeds, conn.sender()) {
+        (true, Some(tx)) => {
+            let (asks, worker) = trace_full_worker(invoker.clone(), tx);
+            queue.trace_full = Some(asks);
+            Some(worker)
+        }
+        _ => None,
+    };
     let mut in_flight = futures::stream::FuturesUnordered::new();
     // Whether a waiting ask's hold behind a detached process was logged.
     let mut held_logged = false;
@@ -3695,6 +3807,56 @@ async fn handle(
             None
         }
         Incoming::Frame(ToClient::Ack { .. }) => None,
+        // **A `trace_full`, to its worker** (Spec 7.11): never queued behind
+        // a verb, at most `TRACE_FULL_WAITING` waiting, and on a connection
+        // that stated no feed answered and never asked.
+        Incoming::Frame(ToClient::TraceFull {
+            id,
+            on_full,
+            buffer,
+        }) => {
+            let fault = |kind: &str, message: String| FromClient::TraceFull {
+                id,
+                answer: None,
+                refused: None,
+                error: Some(VerbFault {
+                    kind: kind.to_owned(),
+                    message,
+                }),
+            };
+            let ask = TraceFullAsk {
+                id,
+                on_full,
+                buffer,
+                by: tokio::time::Instant::now() + TRACE_FULL_BOUND,
+            };
+            let unasked = match &queue.trace_full {
+                None => Some(fault(
+                    VerbFault::NOT_STARTED,
+                    "this connection's hello stated no feed; trace_full was not asked".to_owned(),
+                )),
+                Some(asks) => match asks.try_send(ask) {
+                    Ok(()) => None,
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Some(fault(
+                        VerbFault::BUSY,
+                        format!(
+                            "admin-con holds {TRACE_FULL_WAITING} trace_full asks waiting, its bound; this one was not asked"
+                        ),
+                    )),
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Some(fault(
+                        VerbFault::NOT_STARTED,
+                        "the trace_full worker has ended; this one was not asked".to_owned(),
+                    )),
+                },
+            };
+            match unasked {
+                Some(frame) => {
+                    tracing::warn!("{agent}: trace_full {id} answered and not asked");
+                    conn.send(frame).await.err().map(Ended::Lost)
+                }
+                None => None,
+            }
+        }
         Incoming::Frame(ToClient::Landed { id }) => {
             queue.landed.push(id);
             None

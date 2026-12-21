@@ -48,11 +48,12 @@ use crate::alerting::{Alerts, Failure};
 #[cfg(test)]
 use crate::deadline::hold::{self, Point};
 use crate::deadline::{self, Passed};
+use crate::link::admin_service::{self, OnFull};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
     FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal,
-    Refusal, SetupAsk, ToClient, TurnFault, UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome,
-    WireBytes, capability, no_transfer,
+    Refusal, SetupAsk, ToClient, TraceFullRefused, TurnFault, UnkeptPrompt, UnknownPrompt,
+    VerbFault, VerbOutcome, WireBytes, capability, no_transfer,
 };
 use crate::link::held_turn::HeldTurnAnswer;
 use crate::link::prompt_box::{PromptBack, PromptInstall, SaveName, SavePoints, SavePointsBack};
@@ -603,6 +604,9 @@ struct LiveConnection {
     /// names, since one built before the names would drop them and lay
     /// `default`.
     named: bool,
+    /// **Whether this connection takes `trace_full`** (Spec 7.11): its hello
+    /// stated [`capability::FEED`], as `loops` is held.
+    feeds: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -855,6 +859,7 @@ struct Claimant<'a> {
 }
 
 /// Why an ask did not reach a connection.
+#[derive(Debug)]
 enum AskError {
     /// No ready connection on the plane, or the ask could not be enqueued
     /// on it: nothing left the server.
@@ -1991,6 +1996,33 @@ impl Enqueued {
 /// finds it gone.
 struct Unask(Pending, u64);
 
+/// **An ask in the channel** ([`Inner::enqueue`]): its first record, where
+/// it is audited, and its answer's receiver with the guard that takes it
+/// out of the pending map.
+struct AskEnqueued {
+    first: Option<String>,
+    reply: oneshot::Receiver<FromClient>,
+    _unask: Unask,
+}
+
+/// **The server's `trace_full`, by its action's name** (Spec 7.11).
+pub const TRACE_FULL: &str = "trace_full";
+
+/// **How long the server waits for a `trace_full`'s answer** (Spec 7.11):
+/// admin-con's bound and a margin for the link. Past it the ask is written
+/// not confirmed, and an answer that comes later still lands.
+pub const TRACE_FULL_WAIT: Duration =
+    Duration::from_secs(crate::link::admin_con::TRACE_FULL_BOUND.as_secs() + 5);
+
+/// **What a `trace_full` came to** (Spec 7.11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TraceFullLanded {
+    Answered(admin_service::TraceFull),
+    Refused(TraceFullRefused),
+    /// No answer came, or admin-con answered a fault: why.
+    Unconfirmed(String),
+}
+
 impl Drop for Unask {
     fn drop(&mut self) {
         self.0.lock().unwrap().remove(&self.1);
@@ -2323,6 +2355,21 @@ struct Inner {
     /// **The trace's catch** (Spec 7.11), where the server keeps a trace
     /// store.
     catch: std::sync::RwLock<Option<crate::link::catch::Catch>>,
+    /// **The server's `trace_full` asks of one agent, one at a time from
+    /// the row's write to the frame in the channel** (Spec 7.11), so the
+    /// frames go in the order the row names them and the service applies
+    /// them in it. **One lock per agent**, since the order is of one
+    /// agent's row: a send to one agent's admin-con that waits, its channel
+    /// full, never holds another agent's ask. An entry is removed once no
+    /// ask holds or waits on it.
+    trace_full_order: Mutex<HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>,
+    /// A `trace_full`'s send to the named agent, held until notified, in a
+    /// test of one agent's waiting send.
+    #[cfg(test)]
+    trace_full_stall: Mutex<Option<(AgentId, Arc<tokio::sync::Notify>)>>,
+    /// The server's wait for a `trace_full`'s answer: [`TRACE_FULL_WAIT`],
+    /// shorter in a test, in milliseconds.
+    trace_full_wait_ms: AtomicU64,
     /// The transfers in flight, `TRANSFERS_IN_FLIGHT` permits.
     transfers: Arc<tokio::sync::Semaphore>,
     /// **The cache opens in flight**, `TRANSFERS_IN_FLIGHT` permits, each
@@ -2696,6 +2743,10 @@ impl Listener {
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
                 models: std::sync::RwLock::new(None),
                 catch: std::sync::RwLock::new(None),
+                trace_full_order: Mutex::new(HashMap::new()),
+                #[cfg(test)]
+                trace_full_stall: Mutex::new(None),
+                trace_full_wait_ms: AtomicU64::new(TRACE_FULL_WAIT.as_millis() as u64),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
@@ -2880,6 +2931,19 @@ impl Listener {
         self.inner.lock_pid
     }
 
+    /// **The server's `trace_full` of the agent** (Spec 7.11), as at each
+    /// opening of its trace connection: after a person's change, with the
+    /// values the store holds. Not connected where no admin-con of the
+    /// agent stated `feed`; audited as the server's own.
+    pub async fn ask_trace_full(&self, agent: &AgentId) -> Result<TraceFullLanded, VerbError> {
+        match self.inner.ask_trace_full(agent).await {
+            Ok(landed) => Ok(landed),
+            Err(AskError::Audit) => Err(VerbError::Audit),
+            Err(AskError::Unanswered) => Err(VerbError::Unanswered),
+            Err(_) => Err(VerbError::NotConnected),
+        }
+    }
+
     /// Resolves with why, once the listener has halted itself.
     pub async fn halted(&self) -> String {
         let mut rx = self.inner.halted.subscribe();
@@ -2952,6 +3016,24 @@ impl Listener {
         .await?;
         *self.inner.catch.write().unwrap() = Some(catch);
         Ok(())
+    }
+
+    /// **A `trace_full`'s send to `agent` held** until the returned
+    /// notify, in a test of one agent's waiting send.
+    #[cfg(test)]
+    pub(crate) fn trace_full_stall(&self, agent: &AgentId) -> Arc<tokio::sync::Notify> {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        *self.inner.trace_full_stall.lock().unwrap() = Some((agent.clone(), notify.clone()));
+        notify
+    }
+
+    /// **The server's wait for a `trace_full`'s answer, shortened** in a
+    /// test of what lands past it.
+    #[cfg(test)]
+    pub(crate) fn trace_full_wait(&self, wait: Duration) {
+        self.inner
+            .trace_full_wait_ms
+            .store(wait.as_millis() as u64, Ordering::Relaxed);
     }
 
     /// The trace's catch, where the server keeps one.
@@ -4472,6 +4554,38 @@ impl Inner {
         principal: audit::Principal<'_>,
         make: impl FnOnce(u64) -> ToClient,
     ) -> Result<FromClient, AskError> {
+        // **The ceiling is the live connection's own**, checked under the
+        // same lock that found the connection (Spec 8).
+        let admits = |conn: &LiveConnection| {
+            let ceiling = conn.ceiling.as_deref().cloned().unwrap_or_default();
+            if ceiling.contains(verb) {
+                Ok(())
+            } else {
+                Err(AskError::OutsideCeiling(ceiling.into_iter().collect()))
+            }
+        };
+        let enqueued = self
+            .enqueue(agent, verb, principal, admits, make, false)
+            .await?;
+        // Enqueued: from here an ended connection leaves the ask's outcome
+        // unknown rather than never sent.
+        enqueued.reply.await.map_err(|_| AskError::Unanswered)
+    }
+
+    /// **An ask of the server's or a person's, to its enqueue**: the
+    /// connection found and admitted by `admits` under the live map's lock,
+    /// the first record committed, the frame in the channel. Answers the
+    /// first record and the answer's receiver, whose guard takes the ask
+    /// out of the pending map when dropped.
+    async fn enqueue(
+        &self,
+        agent: &AgentId,
+        verb: &str,
+        principal: audit::Principal<'_>,
+        admits: impl FnOnce(&LiveConnection) -> Result<(), AskError>,
+        make: impl FnOnce(u64) -> ToClient,
+        trace_asked: bool,
+    ) -> Result<AskEnqueued, AskError> {
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
         let plane = Plane::Admin;
         // **Checked before any record**: no ready connection, or a verb
@@ -4482,12 +4596,7 @@ impl Inner {
                 .get(&(agent.clone(), plane))
                 .filter(|c| c.takes_work())
                 .ok_or(AskError::NotConnected)?;
-            // **The ceiling is the live connection's own**, checked under
-            // the same lock that found the connection (Spec 8).
-            let ceiling = conn.ceiling.as_deref().cloned().unwrap_or_default();
-            if !ceiling.contains(verb) {
-                return Err(AskError::OutsideCeiling(ceiling.into_iter().collect()));
-            }
+            admits(conn)?;
             conn.incarnation
         };
         // **The first record commits before the frame enters the channel**
@@ -4505,6 +4614,19 @@ impl Inner {
             }
         };
         let first = unsent.first.clone();
+        // **A `trace_full` is written on the agent's row before its frame**
+        // (Spec 7.11), so no landing of it, a fault at once among them,
+        // meets a row that does not name it. A row that cannot be written
+        // asks nothing, its first answered `failed`.
+        if trace_asked
+            && let Some(first) = &first
+            && let Err(e) = self.store.trace_asked(agent, first).await
+        {
+            tracing::error!(
+                "{agent}: trace_full {first} could not be written on its row, nothing asked: {e:#}"
+            );
+            return Err(AskError::Audit);
+        }
         let (reply_tx, reply_rx) = oneshot::channel();
         // **The sender is inserted in the same critical section that found
         // the connection**: a teardown then either sees the entry and drops
@@ -4555,6 +4677,19 @@ impl Inner {
         // sends nothing of its own, would otherwise live on while every
         // ask failed. The ask fails and the connection is closed as silent.
         // A send that does not complete leaves nothing in the channel.
+        #[cfg(test)]
+        if trace_asked {
+            let stall = self
+                .trace_full_stall
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(a, _)| a == agent)
+                .map(|(_, n)| n.clone());
+            if let Some(stall) = stall {
+                stall.notified().await;
+            }
+        }
         match tokio::time::timeout(self.silence, tx.send(make(id))).await {
             Ok(Ok(())) => unsent.disarm(),
             Ok(Err(_)) => return Err(AskError::NotConnected),
@@ -4567,10 +4702,139 @@ impl Inner {
                 return Err(AskError::NotConnected);
             }
         }
-        let _unask = Unask(pending.clone(), id);
-        // Enqueued: from here an ended connection leaves the ask's outcome
-        // unknown rather than never sent.
-        reply_rx.await.map_err(|_| AskError::Unanswered)
+        Ok(AskEnqueued {
+            first,
+            reply: reply_rx,
+            _unask: Unask(pending.clone(), id),
+        })
+    }
+
+    /// **The server's `trace_full`** (Spec 7.11): the store's values, or
+    /// `on_full` and `buffer` where given, asked of the agent's admin-con
+    /// where its hello stated `feed`, audited as the server's own, the ask
+    /// written on the agent's row. The answer lands at the door; this
+    /// waits for it within [`TRACE_FULL_WAIT`] and writes the ask not
+    /// confirmed where none came.
+    async fn trace_full_once(
+        &self,
+        agent: &AgentId,
+        on_full: Option<OnFull>,
+        buffer: Option<u64>,
+    ) -> Result<TraceFullLanded, AskError> {
+        let order = self
+            .trace_full_order
+            .lock()
+            .unwrap()
+            .entry(agent.clone())
+            .or_default()
+            .clone();
+        let held = order.lock().await;
+        let enqueued = self
+            .enqueue(
+                agent,
+                TRACE_FULL,
+                audit::Principal::Server,
+                |conn| {
+                    if conn.feeds {
+                        Ok(())
+                    } else {
+                        Err(AskError::NotConnected)
+                    }
+                },
+                |id| ToClient::TraceFull {
+                    id,
+                    on_full,
+                    buffer,
+                },
+                true,
+            )
+            .await;
+        drop(held);
+        {
+            // Cloned only under the map's lock, so two counts are the map's
+            // and this ask's alone: nothing else holds or waits on it.
+            let mut map = self.trace_full_order.lock().unwrap();
+            if Arc::strong_count(&order) == 2 {
+                map.remove(agent);
+            }
+        }
+        let enqueued = enqueued?;
+        let first = enqueued.first.clone().unwrap_or_default();
+        let wait = Duration::from_millis(self.trace_full_wait_ms.load(Ordering::Relaxed));
+        let answer = tokio::time::timeout(wait, enqueued.reply).await;
+        let unconfirmed = |why: String| async move {
+            if let Err(e) = self.store.trace_unconfirmed(agent, &first).await {
+                tracing::error!(
+                    "{agent}: trace_full {first} not confirmed, and that was not written: {e:#}"
+                );
+            }
+            Ok(TraceFullLanded::Unconfirmed(why))
+        };
+        match answer {
+            Ok(Ok(FromClient::TraceFull {
+                answer: Some(answer),
+                ..
+            })) => Ok(TraceFullLanded::Answered(answer)),
+            Ok(Ok(FromClient::TraceFull {
+                refused: Some(refused),
+                ..
+            })) => Ok(TraceFullLanded::Refused(refused)),
+            // **A fault is written not confirmed at the door**, as it lands.
+            Ok(Ok(FromClient::TraceFull {
+                error: Some(fault), ..
+            })) => Ok(TraceFullLanded::Unconfirmed(fault.message)),
+            Ok(Ok(other)) => unconfirmed(format!("answered with {}", frame_name(&other))).await,
+            Ok(Err(_)) => unconfirmed("the connection ended with it in flight".to_owned()).await,
+            Err(_) => unconfirmed(format!("no answer within {} ms", wait.as_millis())).await,
+        }
+    }
+
+    /// **The server's `trace_full`, with its one retry** (Spec 7.11): the
+    /// store's values asked, and where the service refuses the size as
+    /// `buffer_refused` while an `on_full` is set, that setting asked again
+    /// alone, so it stands while the size waits for the operator against
+    /// the ceiling the refusal named. Answers the last ask's landing.
+    async fn ask_trace_full(&self, agent: &AgentId) -> Result<TraceFullLanded, AskError> {
+        let (on_full, buffer, stood_in) = match self.store.trace_setting(agent).await {
+            Ok(row) => row
+                .map(|row| {
+                    let (on_full, buffer) = row.ask();
+                    (on_full, buffer, row.buffer.is_none() && buffer.is_some())
+                })
+                .unwrap_or((None, None, false)),
+            Err(e) => {
+                tracing::error!(
+                    "{agent}: the trace's settings did not read, trace_full not asked: {e:#}"
+                );
+                return Err(AskError::Audit);
+            }
+        };
+        let landed = self.trace_full_once(agent, on_full, buffer).await?;
+        match (&landed, on_full) {
+            (TraceFullLanded::Refused(refused), Some(on_full))
+                if refused.word == admin_service::word::BUFFER_REFUSED && buffer.is_some() =>
+            {
+                tracing::warn!(
+                    "{agent}: the size was refused against the ceiling {:?}; asking on_full alone",
+                    refused.ceiling
+                );
+                self.trace_full_once(agent, Some(on_full), None).await
+            }
+            // **A cleared size stood in by the ceiling last answered**,
+            // refused against a lower one (a new instance's): asked again
+            // as a read, so the row takes the new ceiling and the next
+            // opening asks it, never the same refusal at each opening.
+            (TraceFullLanded::Refused(refused), None)
+                if refused.word == admin_service::word::BUFFER_REFUSED && stood_in =>
+            {
+                tracing::warn!(
+                    "{agent}: the cleared size, asked as the ceiling last answered, was refused against {:?}; reading what stands",
+                    refused.ceiling
+                );
+                self.trace_full_once(agent, None, None).await
+            }
+            _ => Ok(landed),
+        }
     }
 
     /// **A person's verb, from its slot to its enqueue** (Spec 2.13, as
@@ -8648,6 +8912,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         holds,
                         conversations,
                         named,
+                        feeds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         torn: false,
@@ -9087,6 +9352,19 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 ) if feeds
                     && feed_instance(&frame).is_some_and(crate::link::admin_service::is_id) =>
                 {
+                    // **Every opening of the trace connection is asked
+                    // `trace_full`** (Spec 7.11), in a task of its own so the
+                    // read loop, which lands the answer, never waits on it.
+                    if let FromClient::FeedInstance { .. } = &frame {
+                        let (inner, id) = (inner.clone(), agent.agent_id.clone());
+                        tokio::spawn(async move {
+                            if let Err(e) = inner.ask_trace_full(&id).await {
+                                tracing::warn!(
+                                    "{id}: trace_full at the feed's opening was not asked: {e:?}"
+                                );
+                            }
+                        });
+                    }
                     if let Some(catch) = inner.catch() {
                         let id = &agent.agent_id;
                         let taken = match frame {
@@ -9212,6 +9490,146 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         ));
                     }
                     resolve(&pending, id, answer.into_frame(id));
+                }
+                (
+                    Plane::Admin,
+                    FromClient::TraceFull {
+                        id,
+                        answer,
+                        refused,
+                        error,
+                    },
+                ) => {
+                    // **A `trace_full`'s answer is checked at the door**
+                    // (Spec 7.11): of the ask it names, exactly one of the
+                    // three, an answer of the contract's shape, a refusal's
+                    // word of its shape naming a ceiling only on
+                    // `buffer_refused`. Anything else is the peer's
+                    // protocol violation, refused as malformed.
+                    let shaped = match (&answer, &refused, &error) {
+                        (Some(answer), None, None) => answer.holds(),
+                        (None, Some(refused), None) => refused.holds(),
+                        (None, None, Some(_)) => true,
+                        _ => false,
+                    };
+                    let asked = asks.lock().unwrap().remove(&id);
+                    let checked = match asked {
+                        None => Err("it answers no ask"),
+                        Some(asked) if asked.verb != TRACE_FULL || !shaped => {
+                            let why = if asked.verb != TRACE_FULL {
+                                "it answers an ask that is not a trace_full"
+                            } else {
+                                "it is not one of the three of the contract's shape"
+                            };
+                            asks.lock().unwrap().insert(id, asked);
+                            Err(why)
+                        }
+                        Some(asked) => Ok(asked),
+                    };
+                    let asked = match checked {
+                        Ok(asked) => asked,
+                        Err(why) => {
+                            tracing::warn!(
+                                "link from {peer}: {} (admin) answered trace_full {id} outside the contract's shape ({why}), refused",
+                                agent.agent_id
+                            );
+                            send(
+                                &tx,
+                                ToClient::Refusal {
+                                    reason: Refusal::Malformed,
+                                },
+                            )
+                            .await;
+                            reason = "refused as malformed";
+                            break;
+                        }
+                    };
+                    let id_of = &agent.agent_id;
+                    let first = asked.first.clone().unwrap_or_default();
+                    // **Landed on the agent's row** within the silence
+                    // bound, as an outcome is: what the service answered,
+                    // its refusal, or a fault written not confirmed.
+                    let landing = async {
+                        match (&answer, &refused) {
+                            (Some(answer), _) => {
+                                inner.store.trace_answered(id_of, &first, answer).await
+                            }
+                            (_, Some(refused)) => {
+                                inner
+                                    .store
+                                    .trace_refused(id_of, &first, &refused.word, refused.ceiling)
+                                    .await
+                            }
+                            _ => inner.store.trace_faulted(id_of, &first).await,
+                        }
+                    };
+                    match crate::deadline::before(
+                        landing,
+                        tokio::time::Instant::now() + inner.silence,
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => tracing::error!(
+                            "{id_of}: trace_full {first}'s answer did not land: {e:#}"
+                        ),
+                        Err(_) => tracing::error!(
+                            "{id_of}: trace_full {first}'s answer did not land within the bound"
+                        ),
+                    }
+                    if let Some(first) = &asked.first {
+                        inner
+                            .record_outcome(id_of, first, answer.is_some(), None, None)
+                            .await;
+                    }
+                    // **A refusal or a fault is an alert** (Spec 2.14): the
+                    // operator's setting may not stand.
+                    let raised = match (&refused, &error) {
+                        (Some(refused), _) => Some(Raised {
+                            kind: AlertKind::Refused,
+                            summary: format!(
+                                "trace_full: the agent's service refused the trace's settings, {}",
+                                refused.word
+                            ),
+                            detail: refused
+                                .ceiling
+                                .map(|c| format!("the ceiling it names is {c}"))
+                                .unwrap_or_default(),
+                            reason: serde_json::json!({ "refused": refused }),
+                            options: Vec::new(),
+                            outcome: "refused",
+                        }),
+                        (_, Some(fault)) => Some(Raised {
+                            kind: AlertKind::Unknown,
+                            summary: "trace_full: the trace's settings were not confirmed"
+                                .to_owned(),
+                            detail: fault.message.clone(),
+                            reason: serde_json::json!({ "fault": fault.kind }),
+                            options: Vec::new(),
+                            outcome: "unknown",
+                        }),
+                        _ => None,
+                    };
+                    if let Some(raised) = raised {
+                        inner.alerts.raise(failure_of(
+                            id_of,
+                            plane,
+                            TRACE_FULL,
+                            asked.first,
+                            asked.principal,
+                            raised,
+                        ));
+                    }
+                    resolve(
+                        &pending,
+                        id,
+                        FromClient::TraceFull {
+                            id,
+                            answer,
+                            refused,
+                            error,
+                        },
+                    );
                 }
                 (
                     Plane::Admin,
@@ -10192,13 +10610,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // the agent possibly still running (Spec 2.14), each raised without
     // waiting. **The server's own `show` is left out**: it acts on nothing,
     // so its outcome cannot matter, and the teardown's lost contact already
-    // stands for the connection.
+    // stands for the connection. **So is its own `trace_full`** (Spec 7.11):
+    // it is asked again at the next opening of the trace connection, and
+    // its row says it not confirmed meanwhile.
     let in_flight: Vec<Asked> = asks
         .lock()
         .unwrap()
         .drain()
         .map(|(_, asked)| asked)
-        .filter(|asked| !(asked.principal == "server" && asked.verb == "show"))
+        .filter(|asked| {
+            !(asked.principal == "server" && (asked.verb == "show" || asked.verb == TRACE_FULL))
+        })
         .collect();
     for asked in in_flight {
         inner.alerts.raise(failure_of(
@@ -10248,6 +10670,7 @@ fn frame_name(frame: &FromClient) -> &'static str {
         FromClient::Hello { .. } => "hello",
         FromClient::Heartbeat => "heartbeat",
         FromClient::CaughtUp => "caught_up",
+        FromClient::TraceFull { .. } => "trace_full",
         FromClient::Turn { .. } => "turn",
         FromClient::Verb { .. } => "verb",
         FromClient::Loop { .. } => "loop",

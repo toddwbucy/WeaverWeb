@@ -136,12 +136,24 @@ impl Rig {
         }
     }
 
+    /// The connection's next frame but the server's `trace_full` asks,
+    /// which each opening is asked in a task of its own (Spec 7.11) and so
+    /// may come between any two frames of the catch's.
+    async fn recv(&mut self) -> Option<ToClient> {
+        loop {
+            match self.fake.recv().await {
+                Some(ToClient::TraceFull { .. }) => {}
+                other => return other,
+            }
+        }
+    }
+
     /// Frames until one says line `n` of `instance` is stored, every other
     /// frame answered.
     async fn stored(&mut self, instance: &str, n: u64) -> Vec<ToClient> {
         let mut seen = Vec::new();
         loop {
-            match self.fake.recv().await {
+            match self.recv().await {
                 Some(ToClient::FeedStored { instance: i, n: m }) if i == instance && m >= n => {
                     return seen;
                 }
@@ -466,7 +478,7 @@ async fn a_number_skipped_is_asked_again_once_at_the_first_missing() {
     rig.send(I01, 2, &lines[1]).await;
     rig.stored(I01, 2).await;
     rig.send(I01, 4, &lines[3]).await;
-    match rig.fake.recv().await {
+    match rig.recv().await {
         Some(ToClient::FeedFrom { instance, n }) => assert_eq!((instance.as_str(), n), (I01, 3)),
         other => panic!("expected the ask again from line 3, got {other:?}"),
     }
@@ -508,7 +520,7 @@ async fn a_skip_that_stands_is_said_and_the_catch_goes_on() {
     rig.stored(I01, 2).await;
     rig.send(I01, 4, &lines[3]).await;
     assert!(matches!(
-        rig.fake.recv().await,
+        rig.recv().await,
         Some(ToClient::FeedFrom { n: 3, .. })
     ));
     // The rig's ask settles in 300 ms.
@@ -520,7 +532,7 @@ async fn a_skip_that_stands_is_said_and_the_catch_goes_on() {
             next: 5,
         })
         .await;
-    match rig.fake.recv().await {
+    match rig.recv().await {
         Some(ToClient::FeedFrom { instance, n }) => assert_eq!((instance.as_str(), n), (I01, 4)),
         other => panic!("expected the ask again from line 4, got {other:?}"),
     }
@@ -598,7 +610,7 @@ async fn a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns() {
         .find(|f| matches!(f, ToClient::FeedFrom { .. }))
     {
         Some(ask) => ask,
-        None => rig.fake.recv().await.expect("the ask again"),
+        None => rig.recv().await.expect("the ask again"),
     };
     match ask {
         ToClient::FeedFrom { instance, n } => {
@@ -704,7 +716,7 @@ async fn a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing() {
     std::fs::set_permissions(&karls, std::fs::Permissions::from_mode(0o700)).unwrap();
     let until = tokio::time::Instant::now() + SOON;
     loop {
-        match rig.fake.recv().await {
+        match rig.recv().await {
             Some(ToClient::FeedFrom { instance, n }) => {
                 assert_eq!(instance, I01);
                 for (i, bytes) in lines.iter().enumerate().skip(n as usize - 1) {

@@ -120,6 +120,8 @@ pub(crate) mod service_transcript_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod trace_setting_tests;
+#[cfg(test)]
 mod trust_tests;
 #[cfg(test)]
 mod verbs_audit_tests;

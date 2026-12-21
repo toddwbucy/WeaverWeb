@@ -12925,8 +12925,14 @@ not, why (no trace store; admin-con down, or speaking below version 11; the catc
 store refusing writes); the feed's instance and the highest line stored; the two settings
 as the service last answered them, dated, and the operator's values where they differ or
 wait; each run of the feed with its size in force, its end and its length stored; and each
-break with its sentence. Where on the agent's pages it is drawn is the operator's to rule,
-and is stated with it.
+break with its sentence. **Where it is drawn** (the operator's ruling of 2026-12-21): the
+agent's page carries a short line of the trace's state (whether it is caught, and why not; the
+instance and the highest line stored; the two settings as last answered, dated, and the
+operator's values where they differ or wait) with the two settings' forms beside it, for an
+`operator` holder; the runs, the breaks and the drops are a page of their own,
+`/agents/{ag}/trace/store`, opened from that line and read only when it is opened, so the
+agent's page reads no run's row and no break's. That page answers as the agent's page does:
+no grant is the unknown agent's 404, the identity's shape is checked first (400).
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
 is our administrative console so this is where that decision is made by the operator NOT in

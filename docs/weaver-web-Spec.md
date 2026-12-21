@@ -12798,12 +12798,16 @@ numbered from 1:
   line held first stands and the second is recorded with the break, its length and sha256
   (the Planner's ruling of 2026-12-19, inside this section's rule that every break is kept and
   said);
-- **`gap`**, the agent's own record and not a fault, said by the setting in force when it
-  came: under `mark_gap`, "the agent dropped {lines} lines ({bytes} bytes) while its buffer
-  was full", the operator's setting at work; under `hold`, which drops nothing, "the agent's
-  service closed the run's intake, a flow line not taken within 10 seconds: {lines} lines
-  ({bytes} bytes) read and not kept, and what the worker wrote after is lost" (contract
-  section 8.5.2);
+- **`gap`**, the agent's own record and not a fault, said by the setting its drop happened
+  under: `mark_gap` wherever `mark_gap` stood between the last kept worker line (a run's
+  start or an event) and the gap, `hold` otherwise. A change from `mark_gap` to `hold`
+  writes its `on_full` line, and a count of dropped lines still pending is written as its
+  gap after it (contract section 8.5.4), so that gap is `mark_gap`'s. Under `mark_gap`, "the
+  agent dropped {lines} lines ({bytes} bytes) while its buffer was full", the operator's
+  setting at work; under `hold`, which drops nothing, "the agent's service closed the run's
+  intake, a flow line not taken within 10 seconds: {lines} lines ({bytes} bytes) read and
+  not kept, and what the worker wrote after is lost" (contract section 8.5.2). At the
+  server's start a feed's span begins at the setting its open run names;
 - **`malformed`**: "line {n} was not carried: the agent's line was {bytes} bytes and not one
   JSON object, or past the bound; its digest is {sha256}";
 - **a new instance**: the old feed is closed, its open run's file closed with it, and the
@@ -16532,6 +16536,7 @@ a local address, through the same seam that sets the API's base.
 | a change is answered with the service's answer within the page's wait, the server asking `trace_full` with the store's values (section 7.11) | `a_change_is_answered_with_the_services_answer` in `src/trace_settings_tests.rs`: answer the page before the ask, and no `trace_full` is asked of the connection |
 | the trace store's page lists every feed of the agent, the latest first, with its runs and breaks, and the agent's page reads none of them (section 7.11) | `the_store_page_lists_the_feeds_runs_and_breaks` in `src/trace_settings_tests.rs`: list the runs on the agent's page, and it carries a run's identity |
 | a load refused `descriptors_unusable` is one sentence, the service's word named only where a member carries `busy`, `stopping` or `buffer_full`, `busy` by whether the run's `end` was caught (section 7.11) | `a_load_refused_is_said_in_weaver_webs_words` in `src/trace_settings_tests.rs`: read the word from the answer's `kind` alone, and a member naming `busy` is said as the one sentence |
+| a gap is said by the setting its drop happened under, `mark_gap` wherever it stood since the last kept worker line (section 7.11) | `a_gap_is_said_by_the_setting_its_drop_happened_under` in `src/link/catch_tests.rs`: say a gap by the setting in force when it comes, and the gap after the `on_full` naming `hold` is said as `hold`'s |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

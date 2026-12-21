@@ -2241,3 +2241,74 @@ async fn at_start_a_file_that_cannot_be_read_is_said_so() {
         "{said:?}"
     );
 }
+
+/// **A gap is said by the setting its drop happened under** (Spec 7.11;
+/// contract section 8.5.4): a count still pending when `on_full` turns to
+/// `hold` is written as its gap after the `on_full` line, and is said
+/// `mark_gap`'s sentence, since its lines were dropped under it; a gap
+/// with only `hold` since the last worker line is said `hold`'s; and a
+/// `mark_gap` that stood between two `on_full` lines alone is `mark_gap`.
+///
+/// Perturbation: say a gap by the setting in force when it comes (drop
+/// `mark_stood` from the gap's sentence). Line 5 is then said as `hold`'s,
+/// and the comparison fails.
+#[tokio::test]
+async fn a_gap_is_said_by_the_setting_its_drop_happened_under() {
+    let Some(mut rig) = rig().await else { return };
+    let gap = |lines: u64, bytes: u64| format!(r#""gap":{{"lines":{lines},"bytes":{bytes}}}"#);
+    let hold: String = r#""on_full":"hold""#.into();
+    let mark: String = r#""on_full":"mark_gap""#.into();
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            hold.clone(),
+            gap(3, 30),
+            event(2),
+            gap(1, 10),
+            mark,
+            hold,
+            gap(2, 20),
+            event(3),
+            gap(4, 40),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 12).await;
+    let row = rig.feed().await;
+    let said: Vec<(u64, String)> = rig
+        .breaks(&row.feed_id)
+        .await
+        .into_iter()
+        .map(|b| (b.n, b.said))
+        .collect();
+    let dropped = |n: u64, lines: u64, bytes: u64| {
+        (
+            n,
+            format!("the agent dropped {lines} lines ({bytes} bytes) while its buffer was full"),
+        )
+    };
+    let closed = |n: u64, lines: u64, bytes: u64| {
+        (
+            n,
+            format!(
+                "the agent's service closed the run's intake, a flow line not taken within 10 seconds: {lines} lines ({bytes} bytes) read and not kept, and what the worker wrote after is lost"
+            ),
+        )
+    };
+    assert_eq!(
+        said,
+        vec![
+            dropped(5, 3, 30),
+            closed(7, 1, 10),
+            dropped(10, 2, 20),
+            closed(12, 4, 40),
+        ]
+    );
+}

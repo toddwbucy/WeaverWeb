@@ -191,6 +191,11 @@ struct Feed {
     /// compared by this digest, never by reading its file.
     stored_hash: Option<String>,
     on_full: Option<String>,
+    /// **Whether `mark_gap` stood since the last kept worker line** (a
+    /// run's start or an event): a `gap` is said by the setting its drop
+    /// happened under, and the service writes a count still pending as its
+    /// gap after an `on_full` naming `hold` (contract section 8.5.4).
+    mark_stood: bool,
     run: Option<RunRow>,
     /// The highest held when the trace connection opened: an event at or
     /// below it is replayed.
@@ -282,7 +287,9 @@ fn window_event(n: u64, event: &serde_json::Value, replayed: bool) -> TraceEvent
     ev
 }
 
-/// The sentence of a `gap`, by the setting in force when it came.
+/// The sentence of a `gap`, by the setting its drop happened under:
+/// `mark_gap` wherever it stood since the last kept worker line, `hold`
+/// otherwise.
 fn gap_said(on_full: Option<&str>, lines: u64, bytes: u64) -> String {
     match on_full {
         Some("mark_gap") => {
@@ -540,6 +547,9 @@ impl Catch {
                     last_hash: Some(row.last_hash.unwrap_or_else(|| ZEROS.to_owned())),
                     stored: row.last_n,
                     on_full: open.as_ref().and_then(|r| r.on_full.clone()),
+                    mark_stood: open
+                        .as_ref()
+                        .is_some_and(|r| r.on_full.as_deref() == Some("mark_gap")),
                     run: open,
                     opened_at: row.last_n,
                     segments,
@@ -626,6 +636,7 @@ impl Catch {
             stored: 0,
             stored_hash: None,
             on_full: None,
+            mark_stood: false,
             run: None,
             opened_at: 0,
             segments: Vec::new(),
@@ -929,7 +940,15 @@ impl Catch {
                 breaks.push(BreakRow {
                     n,
                     kind: "gap",
-                    said: gap_said(f.on_full.as_deref(), lines, bytes),
+                    said: gap_said(
+                        if f.mark_stood {
+                            Some("mark_gap")
+                        } else {
+                            f.on_full.as_deref()
+                        },
+                        lines,
+                        bytes,
+                    ),
                     bytes: fits(Some(bytes)),
                     sha256: None,
                 });
@@ -955,8 +974,14 @@ impl Catch {
             }
             ("on_full", Some(setting)) => {
                 f.on_full = setting.as_str().map(str::to_owned);
+                f.mark_stood |= f.on_full.as_deref() == Some("mark_gap");
             }
             _ => {}
+        }
+        // **A kept worker line starts the span a later gap is said by**:
+        // the setting in force at it, and every `on_full` after it.
+        if matches!(body.as_str(), "run" | "event") {
+            f.mark_stood = f.on_full.as_deref() == Some("mark_gap");
         }
         let run = match &mut f.run {
             Some(run) if file == File::Run(run.run_n) => {

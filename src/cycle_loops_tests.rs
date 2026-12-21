@@ -988,3 +988,44 @@ async fn an_ask_refused_before_admin_con_is_headed_not_asked() {
     assert!(!page.contains(&heading(REMOVE_HEADS.landed)), "{page}");
     nothing_asked(&mut o.admin_con).await;
 }
+
+/// **The grant of `install-loop` is judged before the version** (Spec 6.5,
+/// act d; #489): an observer, whose roles on the agent do not carry the
+/// line, posting an install of a version never saved and of one saved is
+/// refused 403 on the framed page with one refusal record each, saying the
+/// grant's lack and nothing of the version; nothing is asked.
+///
+/// Perturbation (measured 2026-12-20): judge the grant on `show`, a line
+/// the observer holds, and the version never saved is answered 404.
+#[tokio::test]
+async fn the_grant_of_install_loop_is_judged_before_the_version() {
+    let Some(mut o) = rig().await else { return };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    saved(&s, &o.bea, &karl, 0, "loop = 1\n").await;
+    let head = s.loop_head(&karl).await.unwrap().unwrap().loop_id;
+    let (cat, cat_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cat").await;
+    let granted = host::grant_add(&s, &cat, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    for version in ["lp-0123456789abcdef".to_owned(), head] {
+        let before = audited(&o).await;
+        let (status, _, page) = posted(
+            &o,
+            &cat_session,
+            "install",
+            Some(format!("name=triage&max_decodes=8&loop_id={version}")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{version}: {page}");
+        crate::surfaces::assert_framed(&page);
+        let page = decoded(&page);
+        assert!(
+            page.contains(crate::surfaces::loop_install::INSTALL_NOT_GRANTED),
+            "{page}"
+        );
+        assert!(!page.contains(NO_SUCH_VERSION), "{page}");
+        assert_eq!(audited(&o).await, before + 1, "{version}");
+    }
+    nothing_asked(&mut o.admin_con).await;
+}

@@ -2111,3 +2111,51 @@ async fn the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first() {
         "{said}"
     );
 }
+
+/// **The grant of `lay-schema` is judged before the store's lay** (Spec
+/// 7.9; #489): with the operator narrowed to lack the line, a lay with
+/// nothing staged and a stale one are refused 403 with one refusal record
+/// each, the answer saying the grant's lack and nothing of what the store
+/// holds; nothing is asked.
+///
+/// Perturbation (measured 2026-12-20): judge the grant on `show`, a line
+/// the operator holds, and the lay with nothing staged is answered 422.
+#[tokio::test]
+async fn the_grant_of_lay_schema_is_judged_before_the_lay() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    sqlx::query(
+        "UPDATE role SET verbs = array_remove(verbs, 'lay-schema'), \
+         version = version + 1 WHERE name = 'operator'",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    for staged in [false, true] {
+        if staged {
+            crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
+        }
+        let before = records(&o).await;
+        let (status, _, said) = send_as(
+            &on,
+            "POST",
+            &format!("/agents/{}/prepare/schema/lay", o.karl),
+            Some(form(&moved, &"a".repeat(64))),
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(
+            (status, said.as_str()),
+            (StatusCode::FORBIDDEN, why::LAY_NOT_GRANTED),
+            "staged {staged}"
+        );
+        assert_eq!(records(&o).await, before + 1, "one refusal record");
+    }
+    nothing_asked(&mut o.admin_con).await;
+}

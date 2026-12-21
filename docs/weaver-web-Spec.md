@@ -12946,11 +12946,11 @@ operator's values where they differ or wait) with the two settings' forms beside
 `/agents/{ag}/trace/store`, opened from that line and read only when it is opened, so the
 agent's page reads no run's row and no break's. That page answers as the agent's page does:
 no grant is the unknown agent's 404, the identity's shape is checked first (400). **It is
-bounded**: the agent's latest 20 feeds, and a link to the 20 before the last shown
-(`?before=` its place, any other value 400), which links back to the latest; each feed with
-its latest 100 runs and its latest 100 breaks, and a count of those not shown, read in one
-query per level whatever the number of feeds. The catalog's rows are never removed, so its
-page never reads all of them.
+bounded** (the operator's approval of 2026-12-21): the agent's latest 20 feeds, and a link
+to the 20 before the last shown (`?before=` its place, any other value 400), which links
+back to the latest; each feed with its latest 100 runs and its latest 100 breaks, and a
+count of those not shown, read in one query per level whatever the number of feeds. The
+catalog's rows are never removed, so its page never reads all of them.
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
 is our administrative console so this is where that decision is made by the operator NOT in

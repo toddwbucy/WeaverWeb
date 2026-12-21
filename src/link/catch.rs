@@ -1,6 +1,7 @@
 //! conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
 //! conforms: web-the-catch-keeps-each-line-once-and-says-each-break
 //! conforms: web-the-catch-is-bounded-and-asks-again-alone
+//! conforms: web-a-dropped-runs-file-is-gone-by-its-row
 //!
 //! **The catch** (Spec 7.11): the server's memory of each agent's feed
 //! first, and its files and catalog behind. A line admin-con relays is
@@ -9,7 +10,7 @@
 //! names it, and only then acknowledges it, so `taken` means stored. Every
 //! break is kept and said; the server alone decides every ask again.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,13 +18,13 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::alerting::{Alerts, Failure};
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::ToClient;
 use crate::store::alerts::{AlertKind, Raise};
-use crate::store::catch::{BreakRow, Commit, RunRow};
+use crate::store::catch::{BreakRow, Commit, Dropped, RunRow};
 use crate::store::{AgentId, Store};
 use crate::traceview::{TraceEvent, TraceViews, parse_line};
 
@@ -49,6 +50,16 @@ pub const SEND_BOUND: Duration = Duration::from_secs(5);
 pub const MAX_N: u64 = i64::MAX as u64;
 /// The catalog's bound on a body's name (`last_body`).
 pub const BODY_NAME: usize = 64;
+
+/// **A feed's identity's shape**, the catalog's own (migration `0080`):
+/// `tf-` and 16 lowercase hexadecimal digits.
+pub fn is_feed_id(id: &str) -> bool {
+    id.len() == 19
+        && id.starts_with("tf-")
+        && id[3..]
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// **A count from a line, kept where the catalog can hold it**: a value
 /// past `BIGINT` is none, never a negative number a `CHECK` refuses.
@@ -206,6 +217,11 @@ struct Feed {
     /// writer takes as committed at its first open of a file, never the
     /// file's own length, since bytes past it were never acknowledged.
     lengths: HashMap<File, u64>,
+    /// **The runs whose trace was dropped**, by their `run` line: their
+    /// files are gone by their rows (Spec 7.11).
+    dropped: HashSet<u64>,
+    /// The highest line a drop took with the feed's own file, 0 where none.
+    own_dropped: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +256,29 @@ enum Item {
         feed_id: String,
         instance: String,
     },
+    /// **A person's drop of a run's trace** (Spec 7.11), taken by the
+    /// writer in its order, so no file being written is removed.
+    Drop(Box<DropAsk>),
+}
+
+/// A drop as the writer takes it, and where it answers.
+struct DropAsk {
+    feed_id: String,
+    run_n: u64,
+    session_id: i64,
+    person: String,
+    first: String,
+    answer: oneshot::Sender<anyhow::Result<DropDone>>,
+}
+
+/// **A drop's answer** (Spec 7.11): the catalog's, and where it was done,
+/// whether every file it named is removed and its folder synced.
+#[derive(Debug)]
+pub struct DropDone {
+    pub dropped: Dropped,
+    /// Why a file of the drop could not be removed or its folder synced;
+    /// the next start removes it, named by no row, and never reads it.
+    pub left: Option<String>,
 }
 
 impl Item {
@@ -249,6 +288,7 @@ impl Item {
                 feed_id
             }
             Item::Feed { feed_id, .. } => feed_id,
+            Item::Drop(ask) => &ask.feed_id,
         }
     }
 }
@@ -356,7 +396,9 @@ impl Catch {
         for feed in feeds {
             let dir = folder(&cfg.dir, &feed.feed_id);
             let runs = store.runs_of_feed(&feed.feed_id).await?;
-            let stored_anything = feed.feed_bytes > 0 || runs.iter().any(|r| r.file_bytes > 0);
+            // A dropped run's file is gone by its row, never a loss.
+            let stored_anything =
+                feed.feed_bytes > 0 || runs.iter().any(|r| r.dropped.is_none() && r.file_bytes > 0);
             if !dir.is_dir() {
                 if stored_anything {
                     lost.push((
@@ -539,6 +581,12 @@ impl Catch {
                     segments.push((r.run_n, r.last_n, File::Run(r.run_n)));
                     lengths.insert(File::Run(r.run_n), r.file_bytes);
                 }
+                let dropped = runs
+                    .iter()
+                    .filter(|r| r.dropped.is_some())
+                    .map(|r| r.run_n)
+                    .collect();
+                let own_dropped = row.own_dropped.as_ref().map_or(0, |(n, ..)| *n);
                 Some(Feed {
                     feed_id: row.feed_id,
                     instance: row.instance,
@@ -554,6 +602,8 @@ impl Catch {
                     opened_at: row.last_n,
                     segments,
                     lengths,
+                    dropped,
+                    own_dropped,
                 })
             }
         };
@@ -641,6 +691,8 @@ impl Catch {
             opened_at: 0,
             segments: Vec::new(),
             lengths: HashMap::new(),
+            dropped: HashSet::new(),
+            own_dropped: 0,
         });
         state.queue.push_back(Item::Feed {
             feed_id,
@@ -649,6 +701,39 @@ impl Catch {
         drop(state);
         agent.wake.notify_one();
         Ok(Vec::new())
+    }
+
+    /// **A person's drop of a run's trace** (Spec 7.11), its first record
+    /// written by the caller: queued to the agent's writer behind every item
+    /// before it, so no file being written is removed, and answered once the
+    /// writer has taken it. The agent's state is loaded first, so the drop
+    /// it marks is the one a line that comes again is compared by.
+    pub async fn drop_run(
+        &self,
+        id: &AgentId,
+        feed_id: &str,
+        run_n: u64,
+        session_id: i64,
+        person: &str,
+        first: &str,
+    ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<DropDone>>> {
+        let agent = self.loaded(id).await?;
+        let (answer, answered) = oneshot::channel();
+        agent
+            .state
+            .lock()
+            .expect("state")
+            .queue
+            .push_back(Item::Drop(Box::new(DropAsk {
+                feed_id: feed_id.to_owned(),
+                run_n,
+                session_id,
+                person: person.to_owned(),
+                first: first.to_owned(),
+                answer,
+            })));
+        agent.wake.notify_one();
+        Ok(answered)
     }
 
     /// **The trace connection ended**: the catch no longer has its sender.
@@ -716,6 +801,10 @@ impl Catch {
             Held(Arc<Vec<u8>>),
             Digest(String),
             Filed(PathBuf),
+            /// **A line a drop took** (Spec 7.11): its file is gone by its
+            /// row, so it is not compared, and never read as one the catch
+            /// never held.
+            Dropped,
         }
         let again = {
             let state = agent.state.lock().expect("state");
@@ -745,13 +834,23 @@ impl Catch {
                     .find(|(a, b, _)| *a <= n && n <= *b)
                     .map(|(_, _, file)| *file)
                     .unwrap_or(File::Feed);
-                Again::Filed(path_of(&self.inner.cfg.dir, &f.feed_id, file))
+                match file {
+                    File::Run(r) if f.dropped.contains(&r) => Again::Dropped,
+                    File::Feed if n <= f.own_dropped => Again::Dropped,
+                    _ => Again::Filed(path_of(&self.inner.cfg.dir, &f.feed_id, file)),
+                }
             }
         };
         // Whether the line came again with the same bytes: none where the
         // catch never held it.
         let same: Option<Option<bool>> = match again {
             Again::New => None,
+            Again::Dropped => {
+                tracing::warn!(
+                    "{id}: line {n} of instance {instance} came again, and its trace was dropped: not compared, dropped"
+                );
+                return Ok(Vec::new());
+            }
             Again::Held(held) => Some(Some(held.as_slice() == bytes.as_slice())),
             Again::Digest(digest) => Some(Some(sha256_hex(&bytes) == digest)),
             Again::Filed(path) => Some(read_line(&path, n).await.map(|held| held == bytes)),
@@ -922,6 +1021,7 @@ impl Catch {
                     end_hash: None,
                     closed: false,
                     file_bytes: 0,
+                    dropped: None,
                 });
                 file = File::Run(n);
             }
@@ -1272,8 +1372,18 @@ async fn recover_feed(
     lost: &mut Vec<(String, String, BreakRow)>,
 ) -> anyhow::Result<Option<(crate::store::catch::FeedRow, Vec<Numbered>)>> {
     let dir = folder(&cfg.dir, &feed.feed_id);
+    // **A dropped run's file is gone by its row** (Spec 7.11): it is not
+    // kept, read or said lost, and one a drop left is removed below,
+    // unread, as no row names it.
+    let dropped: HashSet<PathBuf> = runs
+        .iter()
+        .filter(|r| r.dropped.is_some())
+        .map(|r| path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)))
+        .collect();
+    let own_dropped = feed.own_dropped.as_ref().map_or(0, |(n, ..)| *n);
     let mut keep: HashMap<PathBuf, u64> = runs
         .iter()
+        .filter(|r| r.dropped.is_none())
         .map(|r| {
             (
                 path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)),
@@ -1320,7 +1430,29 @@ async fn recover_feed(
             })?;
             tails.insert(path.clone(), tail);
         }
-        let top = tails.values().flatten().max_by_key(|(n, ..)| *n).cloned();
+        // **The highest line held**: a file's last whole line, or the last
+        // line a drop took, its hash kept on its row (Spec 7.11). A drop
+        // takes only lines stored and taken, so no `from` asks for them,
+        // and the feed is never set back below one.
+        let filed = tails
+            .values()
+            .flatten()
+            .max_by_key(|(n, ..)| *n)
+            .map(|(n, bytes, _)| {
+                let value = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+                (*n, sha256_hex(bytes), body_name(value.as_ref()))
+            });
+        let took = runs
+            .iter()
+            .filter(|r| r.dropped.is_some())
+            .filter_map(|r| {
+                r.end_hash
+                    .clone()
+                    .map(|hash| (r.last_n, hash, "end".to_owned()))
+            })
+            .chain(feed.own_dropped.clone())
+            .max_by_key(|(n, ..)| *n);
+        let top = [filed, took].into_iter().flatten().max_by_key(|(n, ..)| *n);
         let to = top.as_ref().map_or(0, |(n, ..)| *n);
         // **Only lines past R are missing** (Spec 7.11), the shape a lost
         // answer leaves: a file whose row ends at or below R is whole, and
@@ -1328,7 +1460,7 @@ async fn recover_feed(
         // Anything else lost an acknowledged line, which no `from` asks for,
         // and is a loss, said for each short file.
         let tail_of = |path: &Path| tails.get(path).and_then(|t| t.as_ref()).map(|(n, ..)| *n);
-        let only_past = runs.iter().all(|run| {
+        let only_past = runs.iter().filter(|r| r.dropped.is_none()).all(|run| {
             let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
             held_of(&path).is_some_and(|held| held >= run.file_bytes)
                 || run.run_n > to
@@ -1339,13 +1471,10 @@ async fn recover_feed(
             let path = path_of(&cfg.dir, &feed.feed_id, File::Feed);
             held_of(&path).is_some_and(|held| held >= feed.feed_bytes)
                 || last_outside_runs(&runs, to)
-                    .is_none_or(|m| tail_of(&path).is_some_and(|l| l >= m))
+                    .is_none_or(|m| m <= own_dropped || tail_of(&path).is_some_and(|l| l >= m))
         };
         if to < feed.last_n && only_past {
-            let last = top.as_ref().map(|(n, bytes, _)| {
-                let value = serde_json::from_slice::<serde_json::Value>(bytes).ok();
-                (*n, sha256_hex(bytes), body_name(value.as_ref()))
-            });
+            let last = top.clone();
             let length = |path: &Path| {
                 tails
                     .get(path)
@@ -1354,7 +1483,7 @@ async fn recover_feed(
             };
             let feed_bytes = length(&path_of(&cfg.dir, &feed.feed_id, File::Feed));
             let mut rows = Vec::new();
-            for run in &runs {
+            for run in runs.iter().filter(|r| r.dropped.is_none()) {
                 let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
                 let mut row = run.clone();
                 row.file_bytes = length(&path);
@@ -1437,6 +1566,15 @@ async fn recover_feed(
     let mut lines = Vec::new();
     for entry in std::fs::read_dir(&dir)? {
         let path = entry?.path();
+        if dropped.contains(&path) {
+            tracing::warn!(
+                "{}: {} is a dropped run's file a drop left, removed unread",
+                feed.agent_id,
+                path.display()
+            );
+            std::fs::remove_file(&path)?;
+            continue;
+        }
         let len = keep.get(&path).copied();
         let held = std::fs::metadata(&path)?.len();
         if len.is_some_and(|len| held <= len) {
@@ -1449,7 +1587,13 @@ async fn recover_feed(
             file.seek(std::io::SeekFrom::Start(len.unwrap_or(0)))?;
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)?;
-            lines.extend(whole_lines(&bytes));
+            // A feed's own file a drop left holds lines the drop took,
+            // never lines past the catalog.
+            lines.extend(
+                whole_lines(&bytes)
+                    .into_iter()
+                    .filter(|(n, _)| *n > own_dropped),
+            );
         }
         match len {
             Some(len) => {
@@ -1691,10 +1835,11 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
         }
         let batch: Vec<Item> = {
             let mut state = agent.state.lock().expect("state");
-            // One feed's items at a time: a new feed ends the batch.
+            // One feed's items at a time: a new feed ends the batch, and a
+            // drop is a batch of its own.
             let mut batch = Vec::new();
             while let Some(item) = state.queue.front() {
-                if let Item::Feed { .. } = item {
+                if let Item::Feed { .. } | Item::Drop(_) = item {
                     if batch.is_empty() {
                         batch.push(state.queue.pop_front().expect("front"));
                     }
@@ -1722,6 +1867,12 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
                 _ = agent.wake.notified() => {}
                 _ = stopping.changed() => {}
                 _ = tokio::time::sleep(catch.inner.retry), if waiting => {}
+            }
+            continue;
+        }
+        if let [Item::Drop(_)] = batch.as_slice() {
+            if let Some(Item::Drop(ask)) = batch.into_iter().next() {
+                take_drop(&catch, &agent, *ask, &mut durable, &mut files).await;
             }
             continue;
         }
@@ -1769,6 +1920,108 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
             }
         }
     }
+}
+
+/// **A drop, taken in the writer's order** (Spec 7.11): the catalog's
+/// transaction first, so a file is removed only once its row says it is
+/// dropped; then the run's file, and the feed's own file where it went with
+/// it, each closed, removed, and its folder synced. A file a failure leaves
+/// is named by no row, so the next start removes it and never reads it. A
+/// drop is answered and never tried again: the person asks it again. The
+/// writer closes the act's record whatever the page does, which may stop
+/// waiting: a drop refused, or failed with its outcome known, is written
+/// failed.
+async fn take_drop(
+    catch: &Catch,
+    agent: &Agent,
+    ask: DropAsk,
+    durable: &mut HashMap<PathBuf, u64>,
+    files: &mut HashMap<PathBuf, tokio::fs::File>,
+) {
+    let DropAsk {
+        feed_id,
+        run_n,
+        session_id,
+        person,
+        first,
+        answer,
+    } = ask;
+    let dropped = catch
+        .inner
+        .store
+        .drop_run(session_id, &person, &agent.id, &feed_id, run_n, &first)
+        .await;
+    let failed = match &dropped {
+        Ok(Dropped::Done { .. }) => false,
+        Ok(_) => true,
+        Err(_) => !crate::store::commit::outcome_unknown(&dropped),
+    };
+    if failed && let Err(e) = catch.inner.store.audit_outcome(&first, false).await {
+        tracing::error!(
+            "{}: the drop's outcome could not be written: {e:#}",
+            agent.id
+        );
+    }
+    let done = match dropped {
+        Ok(Dropped::Done { own }) => {
+            let dir = &catch.inner.cfg.dir;
+            let mut gone = vec![path_of(dir, &feed_id, File::Run(run_n))];
+            {
+                let mut state = agent.state.lock().expect("state");
+                if let Some(f) = state.feed.as_mut().filter(|f| f.feed_id == feed_id) {
+                    f.dropped.insert(run_n);
+                    if let Some(n) = own {
+                        f.own_dropped = n;
+                        f.lengths.insert(File::Feed, 0);
+                    }
+                }
+            }
+            if own.is_some() {
+                gone.push(path_of(dir, &feed_id, File::Feed));
+            }
+            let mut left = Vec::new();
+            for path in &gone {
+                files.remove(path);
+                durable.remove(path);
+                match tokio::fs::remove_file(path).await {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => left.push(format!("{}: {e}", path.display())),
+                }
+            }
+            match sync_folder(&folder(dir, &feed_id)).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => left.push(format!("syncing the feed's folder: {e}")),
+            }
+            let left = (!left.is_empty()).then(|| left.join("; "));
+            match &left {
+                None => tracing::info!(
+                    "{}: run {run_n} of feed {feed_id} dropped by {person}{}",
+                    agent.id,
+                    if own.is_some() {
+                        ", the feed's own file with it"
+                    } else {
+                        ""
+                    }
+                ),
+                Some(why) => tracing::error!(
+                    "{}: run {run_n} of feed {feed_id} dropped by {person}, and a file of it could not be removed ({why}): the next start removes it",
+                    agent.id
+                ),
+            }
+            Ok(DropDone {
+                dropped: Dropped::Done { own },
+                left,
+            })
+        }
+        Ok(dropped) => Ok(DropDone {
+            dropped,
+            left: None,
+        }),
+        Err(e) => Err(e),
+    };
+    let _ = answer.send(done);
 }
 
 /// One batch: written, synced and committed, or on any failure every file
@@ -1939,7 +2192,7 @@ async fn write(
                 }
                 Item::Break(_, b) => commit.breaks.push(b.clone()),
                 Item::Idle(_, next, at) => commit.idle = Some((*next, *at)),
-                Item::Feed { .. } => {}
+                Item::Feed { .. } | Item::Drop(_) => {}
             }
         }
         for path in touched.keys() {

@@ -949,3 +949,232 @@ fn a_catalog_not_read_is_said_as_weaver_webs_fault() {
     assert!(crate::surfaces::trace_settings::busy_said(Ok(false)).contains("another reason"));
     assert!(crate::surfaces::trace_settings::busy_said(Ok(true)).contains("last lines"));
 }
+
+/// A drop posted from the store's page, as a plain form.
+async fn drop_post(
+    o: &Operated,
+    session: &str,
+    feed: &str,
+    run: &str,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/trace/drop", o.karl),
+        Some(form(&[("feed", feed), ("run", run)])),
+        session,
+    )
+    .await
+}
+
+/// The audit's records of the drop's action on karl, in the order written.
+async fn drop_records(o: &Operated) -> Vec<(Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT refusal, outcome FROM audit WHERE action = 'trace_drop' \
+         AND target_id = $1 ORDER BY at, audit_id",
+    )
+    .bind(&o.karl)
+    .fetch_all(&o.rig.store().pool)
+    .await
+    .unwrap()
+}
+
+/// **A drop is an `operator` holder's, in the admin writes' order, and goes
+/// through the catch's writer** (Spec 7.11): the form's shape 400 and an
+/// unknown run 404, with no record; no trace store 503 and a run not closed
+/// 409, before any record; an observer 403 and no grant 404, each one
+/// refusal record. Then the drop: the run's file removed and its row marked
+/// with who, when and the drop's first record; the feed's own file kept
+/// while a run of the feed is kept, and removed with the last of them, the
+/// feed naming the line it went with. A run dropped already is 409, with no
+/// record. The store's page says who dropped a run and when, and offers an
+/// operator the drop of each closed run kept, and an observer none.
+///
+/// Perturbation: in `trace_settings::drop_run`, leave out the refusal of a
+/// run not closed. The catch's writer then refuses it in its own
+/// transaction, after a first record, and the test fails on the records.
+/// And in `Store::drop_run`, take the feed's own file with every drop: it
+/// is then gone while run 4 is kept.
+///
+/// conforms: web-a-drop-is-an-operators-through-the-catchs-writer
+#[tokio::test]
+async fn a_drop_is_an_operators_through_the_catchs_writer() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store();
+    let pool = &s.pool;
+    const FEED: &str = "tf-00000000000000b1";
+    sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash, last_body, feed_bytes) \
+         VALUES ($1, $2, '00000000000000b1', 1, 6, repeat('a', 64), 'event', 5)",
+    )
+    .bind(FEED)
+    .bind(&o.karl)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n, end_reason, end_hash, file_bytes) VALUES \
+         ($1, 2, repeat('b', 64), 3, 'unloaded', repeat('c', 64), 7), \
+         ($1, 4, repeat('d', 64), 6, NULL, NULL, 9)",
+    )
+    .bind(FEED)
+    .execute(pool)
+    .await
+    .unwrap();
+    let dir = crate::test_dir::tempdir().unwrap();
+    let folder = dir.path().join(FEED);
+    std::fs::create_dir(&folder).unwrap();
+    let (own, two, four) = (
+        folder.join("feed.ndjson"),
+        folder.join("run-2.ndjson"),
+        folder.join("run-4.ndjson"),
+    );
+    for (path, len) in [(&own, 5), (&two, 7), (&four, 9)] {
+        std::fs::write(path, vec![b'x'; len]).unwrap();
+    }
+
+    // The form's shape, before anything is read.
+    for (feed, run) in [("tf-x", "2"), (FEED, "0"), (FEED, "two"), (FEED, "")] {
+        let (status, _, body) = drop_post(&o, &o.bea_session, feed, run).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{feed} {run}: {body}");
+    }
+    // No trace store on this server.
+    let (status, _, body) = drop_post(&o, &o.bea_session, FEED, "2").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    o.rig
+        .listener
+        .catch_into_with(
+            crate::link::catch::Config {
+                dir: dir.path().to_owned(),
+                agent_bytes: crate::link::catch::AGENT_BYTES,
+                total_bytes: 1 << 30,
+            },
+            Duration::from_millis(200),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap();
+    // An unknown run, and a run not closed.
+    let (status, _, body) = drop_post(&o, &o.bea_session, FEED, "9").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _, body) = drop_post(&o, &o.bea_session, FEED, "4").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("not closed"), "{body}");
+    assert!(drop_records(&o).await.is_empty(), "nothing recorded yet");
+
+    // An observer, and a person holding no grant: one refusal each.
+    let (cal, cal_session) = signed_in(&o.rig.app, s, &mut authenticator(), "cal").await;
+    assert!(
+        host::grant_add(s, &cal, "observer", Some(&o.karl), None)
+            .await
+            .ok
+    );
+    let (status, _, _) = drop_post(&o, &cal_session, FEED, "2").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, dan_session) = signed_in(&o.rig.app, s, &mut authenticator(), "dan").await;
+    let (status, _, _) = drop_post(&o, &dan_session, FEED, "2").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        drop_records(&o).await,
+        vec![
+            (
+                Some("only a person holding operator on the agent drops a run's trace".to_owned()),
+                None
+            ),
+            (Some("no grant on the agent".to_owned()), None),
+        ]
+    );
+    assert!(two.exists() && own.exists() && four.exists());
+
+    // The drop: run 2's file removed, its row marked, the feed's own file
+    // kept while run 4 is kept.
+    let (status, headers, body) = drop_post(&o, &o.bea_session, FEED, "2").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let store_page = format!("/agents/{}/trace/store", o.karl);
+    assert_eq!(
+        headers.get(axum::http::header::LOCATION).unwrap(),
+        &store_page
+    );
+    assert!(!two.exists(), "the run's file is removed");
+    assert!(own.exists() && four.exists());
+    let (by, record): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT dropped_by, dropped_record FROM trace_run WHERE feed_id = $1 AND run_n = 2",
+    )
+    .bind(FEED)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let first: String = sqlx::query_scalar(
+        "SELECT audit_id FROM audit WHERE action = 'trace_drop' AND target_id = $1 \
+         AND refusal IS NULL AND outcome IS NULL ORDER BY at, audit_id LIMIT 1",
+    )
+    .bind(&o.karl)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((by.as_deref(), record), (Some(o.bea.as_str()), Some(first)));
+    let feed = s
+        .latest_feed(&o.karl.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((feed.own_dropped, feed.feed_bytes), (None, 5));
+    // Dropped already: 409, and no record.
+    let (status, _, body) = drop_post(&o, &o.bea_session, FEED, "2").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let records = drop_records(&o).await;
+    assert_eq!(
+        records
+            .iter()
+            .filter_map(|(_, outcome)| outcome.as_deref())
+            .collect::<Vec<_>>(),
+        ["ok"],
+        "{records:?}"
+    );
+    assert_eq!(
+        records.len(),
+        4,
+        "two refusals, the drop's first and outcome"
+    );
+
+    // The store's page: who dropped run 2, and run 4 kept with no drop
+    // while it is open.
+    let drop_form = format!("action=\"/agents/{}/trace/drop\"", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &store_page, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("dropped by bea at "), "{page}");
+    assert_eq!(page.matches(&drop_form).count(), 0, "{page}");
+    sqlx::query(
+        "UPDATE trace_run SET end_reason = 'unloaded', end_hash = repeat('e', 64) \
+         WHERE feed_id = $1 AND run_n = 4",
+    )
+    .bind(FEED)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (_, _, page) = send_as(&o.rig.app, "GET", &store_page, None, &o.bea_session).await;
+    assert_eq!(page.matches(&drop_form).count(), 1, "{page}");
+    assert!(page.contains("name=\"run\" value=\"4\""), "{page}");
+    let (_, _, observed) = send_as(&o.rig.app, "GET", &store_page, None, &cal_session).await;
+    assert_eq!(observed.matches(&drop_form).count(), 0, "{observed}");
+    assert!(observed.contains("dropped by bea at "), "{observed}");
+
+    // The last run: the feed's own file goes with it.
+    let (status, _, body) = drop_post(&o, &o.bea_session, FEED, "4").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        !four.exists() && !own.exists(),
+        "the feed's own file with the last run"
+    );
+    let feed = s
+        .latest_feed(&o.karl.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (feed.own_dropped, feed.feed_bytes),
+        (Some((6, "a".repeat(64), "event".to_owned())), 0)
+    );
+}

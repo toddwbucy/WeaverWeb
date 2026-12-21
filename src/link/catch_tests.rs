@@ -882,6 +882,7 @@ fn a_join_names_the_load_answered_after_the_last_line() {
         last_idle_at: Some(at("2026-12-20T00:02:00Z")),
         joined: None,
         closed: false,
+        own_dropped: None,
     };
     assert_eq!(join_said(&before, None, None), "No loss seen");
     let load = at("2026-12-20T00:03:00Z");
@@ -2311,4 +2312,192 @@ async fn a_gap_is_said_by_the_setting_its_drop_happened_under() {
             closed(12, 4, 40),
         ]
     );
+}
+
+/// **A run's drop as the catalog keeps it**, written as the drop's own
+/// transaction writes it, its file left for the test to keep or remove: the
+/// drop's act, its order and its files, is `trace_settings_tests`'.
+async fn mark_dropped(rig: &Rig, feed_id: &str, run_n: u64) {
+    let pool = &rig.lab.store.pool;
+    let person: String = sqlx::query_scalar(
+        "INSERT INTO person (name, name_key) VALUES ('dee', 'dee') \
+         ON CONFLICT (name_key) DO UPDATE SET name = EXCLUDED.name RETURNING person_id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let marked = sqlx::query(
+        "UPDATE trace_run SET dropped_by = $3, dropped_at = now(), \
+         dropped_record = 'au-00000000000000d1' WHERE feed_id = $1 AND run_n = $2",
+    )
+    .bind(feed_id)
+    .bind(run_n as i64)
+    .bind(person)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(marked.rows_affected(), 1);
+}
+
+/// **A dropped run's file is gone by its row** (Spec 7.11): run 2's drop
+/// left its file and run 5's removed it. At the server's start neither is a
+/// loss, the file the drop left is removed unread, and line 10, synced into
+/// run 8's file past the catalog, is taken. A line of a dropped run that
+/// comes again is said as dropped, never compared or read; and a drop is
+/// never undone.
+///
+/// Perturbation: in `recover_feed`, read a dropped run's file as one no row
+/// names. Its lines, below the catalog's last, then come first among the
+/// lines read again, and the wait for line 10 fails. And keep a dropped
+/// run among the files the catalog names: run 5's file gone is then a loss,
+/// and the start keeps a break. And in `Catch::line`, read a dropped run's
+/// line as any other: it is then said as one the catch never held. And
+/// drop the trigger `trace_run_drop_stands` from migration `0082`: the
+/// drop is then undone.
+///
+/// conforms: web-a-dropped-runs-file-is-gone-by-its-row
+#[tokio::test]
+async fn at_start_a_dropped_runs_file_is_gone_by_its_row() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            END.into(),
+            RUN.into(),
+            event(2),
+            END.into(),
+            RUN.into(),
+            event(3),
+            event(4),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().take(9).enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 9).await;
+    let row = rig.feed().await;
+    mark_dropped(&rig, &row.feed_id, 2).await;
+    mark_dropped(&rig, &row.feed_id, 5).await;
+    let two = rig.file(&row.feed_id, "run-2.ndjson");
+    let five = rig.file(&row.feed_id, "run-5.ndjson");
+    let eight = rig.file(&row.feed_id, "run-8.ndjson");
+    assert!(two.exists());
+    std::fs::remove_file(&five).unwrap();
+    append(&eight, &with_newlines(&lines[9..10]));
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    rig.wait_feed("line 10 taken again", |r| r.last_n == 10)
+        .await;
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    assert!(!two.exists(), "the file the drop left is removed");
+    assert_eq!(std::fs::read(&eight).unwrap(), with_newlines(&lines[7..10]));
+    let runs = rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap();
+    assert_eq!(
+        runs.iter()
+            .map(|r| (r.run_n, r.last_n, r.dropped.is_some()))
+            .collect::<Vec<_>>(),
+        vec![(2, 4, true), (5, 7, true), (8, 10, false)]
+    );
+
+    // **A dropped run's line that comes again** is said as dropped.
+    let captured = crate::test_log::Captured::default();
+    let _logging = crate::test_log::scoped(
+        tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .finish(),
+    );
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    let other = line(3, &sha256_hex(&lines[1]), &event(9));
+    catch.line(&rig.karl.id, I01, 3, other).await.unwrap();
+    let logged = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    assert!(
+        logged.contains("line 3 of instance") && logged.contains("its trace was dropped"),
+        "{logged}"
+    );
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+
+    // **A drop is never undone.**
+    let undone = sqlx::query(
+        "UPDATE trace_run SET dropped_at = NULL, dropped_by = NULL, dropped_record = NULL \
+         WHERE feed_id = $1 AND run_n = 2",
+    )
+    .bind(&row.feed_id)
+    .execute(&rig.lab.store.pool)
+    .await;
+    assert!(undone.is_err(), "{undone:?}");
+}
+
+/// **A feed set back at the start takes the last line a drop took as
+/// held** (Spec 7.11): run 2's drop removed its file, lines 2 to 4, and a
+/// lost answer left run 5's file cut back to nothing past a commit. No file
+/// holds line 4, but the drop took it, stored and taken, so the feed is set
+/// back to line 4 by the hash its row keeps, never below it, and the
+/// dropped row stands.
+///
+/// Perturbation: in `recover_feed`, take no line a drop took as held. The
+/// feed is then set back to line 1, below lines stored and taken that no
+/// `from` asks for, and the test fails on line 4.
+///
+/// conforms: web-a-dropped-runs-file-is-gone-by-its-row
+#[tokio::test]
+async fn at_start_a_feed_set_back_takes_the_last_line_a_drop_took_as_held() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            END.into(),
+            RUN.into(),
+            event(2),
+            event(3),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 7).await;
+    let row = rig.feed().await;
+    mark_dropped(&rig, &row.feed_id, 2).await;
+    std::fs::remove_file(rig.file(&row.feed_id, "run-2.ndjson")).unwrap();
+    cut(&rig.file(&row.feed_id, "run-5.ndjson"), 0);
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    let set = rig.feed().await;
+    assert_eq!(
+        (set.last_n, set.last_hash.as_deref()),
+        (4, Some(sha256_hex(&lines[3]).as_str()))
+    );
+    let runs = rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap();
+    assert_eq!(
+        runs.iter()
+            .map(|r| (
+                r.run_n,
+                r.last_n,
+                r.end_reason.as_deref(),
+                r.dropped.is_some()
+            ))
+            .collect::<Vec<_>>(),
+        vec![(2, 4, Some("closed"), true), (5, 5, None, false)]
+    );
+    match catch.next(&rig.karl.id).await.unwrap() {
+        ToClient::FeedNext { instance, next } => {
+            assert_eq!((instance.as_deref(), next), (Some(I01), 4))
+        }
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
 }

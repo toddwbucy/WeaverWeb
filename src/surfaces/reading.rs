@@ -161,6 +161,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let choose_seams = seams.clone();
     let grants_seams = seams.clone();
     let (on_full_seams, buffer_seams, store_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let drop_seams = seams.clone();
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let cycle_seams = seams.clone();
     let import_seams = seams.clone();
@@ -348,6 +349,20 @@ pub fn routes(seams: Seams) -> Router<Store> {
                             form,
                         )
                         .await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/trace/drop",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Form(form): Form<super::trace_settings::DropForm>| {
+                    let seams = drop_seams.clone();
+                    async move {
+                        super::trace_settings::drop_run(store, &seams, headers, agent, form).await
                     }
                 },
             ),

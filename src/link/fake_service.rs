@@ -387,6 +387,19 @@ pub(crate) struct State {
     pub(crate) die_next: bool,
     pub(crate) window_next: bool,
     pub(crate) stall_next: bool,
+    /// **Each agent's full-buffer setting and size** (section 8.5.4), held
+    /// in the fake's memory as the service holds them: an agent with no
+    /// entry is `hold` at the ceiling.
+    pub(crate) trace_settings: std::collections::BTreeMap<String, (admin_service::OnFull, u64)>,
+    /// The ceiling every agent's size is judged against (section 8.5.2).
+    pub(crate) trace_ceiling: u64,
+    /// Every `trace_full` line a connector sent, as sent.
+    pub(crate) trace_full_heard: Vec<Vec<u8>>,
+    /// A wait before each `trace_full` is answered.
+    pub(crate) trace_full_delay: Duration,
+    /// A word each `trace_full` that passes its shape is refused with,
+    /// `agent_unknown` or `buffer_full`, nothing changed.
+    pub(crate) trace_full_refuse: Option<&'static str>,
     /// Every log opening is admitted and closed at once, nothing sent.
     pub(crate) log_closes_at_once: bool,
     log: Option<(u64, mpsc::UnboundedSender<LogOut>)>,
@@ -589,6 +602,11 @@ impl FakeService {
             die_next: false,
             window_next: false,
             stall_next: false,
+            trace_settings: std::collections::BTreeMap::new(),
+            trace_ceiling: 67_108_864,
+            trace_full_heard: Vec::new(),
+            trace_full_delay: Duration::ZERO,
+            trace_full_refuse: None,
             log_closes_at_once: false,
             log: None,
             log_seq: 0,
@@ -863,24 +881,24 @@ async fn serve(mut stream: UnixStream, state: Arc<Mutex<State>>, mut epoch: watc
         if version > s.speaks {
             let mut refusal = Refused::new(word::VERSION_UNKNOWN, "a version above the service's");
             refusal.versions = Some((1..=s.speaks).collect());
-            return Err(refusal);
+            return Err(Box::new(refusal));
         }
         match &s.agent {
-            Some(served) if *served != agent => Err(Refused::new(
+            Some(served) if *served != agent => Err(Box::new(Refused::new(
                 word::NAME_REFUSED,
                 "the fake serves one agent, and this is another",
-            )),
-            Some(_) => Ok((version, purpose)),
+            ))),
+            Some(_) => Ok((version, purpose, agent)),
             None => {
-                s.agent = Some(agent);
-                Ok((version, purpose))
+                s.agent = Some(agent.clone());
+                Ok((version, purpose, agent))
             }
         }
     });
-    let (version, purpose) = match judged {
+    let (version, purpose, agent) = match judged {
         Ok(judged) => judged,
         Err(refusal) => {
-            write(reader.get_mut(), &refused(refusal)).await;
+            write(reader.get_mut(), &refused(*refusal)).await;
             return;
         }
     };
@@ -899,7 +917,7 @@ async fn serve(mut stream: UnixStream, state: Arc<Mutex<State>>, mut epoch: watc
     // and log futures are dropped with their streams; a control connection
     // closes its shared writer itself, since a verb's task holds it.
     match purpose {
-        Purpose::Control => control(reader, state, epoch, version).await,
+        Purpose::Control => control(reader, state, epoch, version, agent).await,
         Purpose::Trace => {
             tokio::select! {
                 () = trace(reader, state, version) => {}
@@ -918,7 +936,7 @@ async fn serve(mut stream: UnixStream, state: Arc<Mutex<State>>, mut epoch: watc
 /// **Judge an opening line** as the contract's table does: its version,
 /// judged against what the fake speaks by the caller, its purpose and its
 /// agent.
-fn judge(line: &[u8]) -> Result<(u64, Purpose, String), Refused> {
+fn judge(line: &[u8]) -> Result<(u64, Purpose, String), Box<Refused>> {
     let malformed = |why: &str| Refused::new(word::OPENING_MALFORMED, why);
     let value: serde_json::Value =
         serde_json::from_slice(line).map_err(|_| malformed("does not parse"))?;
@@ -937,7 +955,7 @@ fn judge(line: &[u8]) -> Result<(u64, Purpose, String), Refused> {
         body.get("purpose").and_then(|p| p.as_str()),
         body.get("agent").and_then(|a| a.as_str()),
     ) else {
-        return Err(malformed("lacks a member"));
+        return Err(Box::new(malformed("lacks a member")));
     };
     let purpose = match purpose {
         "control" => Purpose::Control,
@@ -946,11 +964,14 @@ fn judge(line: &[u8]) -> Result<(u64, Purpose, String), Refused> {
         _ => {
             let mut refusal = Refused::new(word::PURPOSE_UNKNOWN, "not a purpose of version 1");
             refusal.purposes = Some(vec!["control".into(), "trace".into(), "log".into()]);
-            return Err(refusal);
+            return Err(Box::new(refusal));
         }
     };
     if !name_judges(agent) {
-        return Err(Refused::new(word::NAME_REFUSED, "the name fails the rule"));
+        return Err(Box::new(Refused::new(
+            word::NAME_REFUSED,
+            "the name fails the rule",
+        )));
     }
     Ok((version, purpose, agent.to_owned()))
 }
@@ -1005,6 +1026,7 @@ async fn control(
     state: Arc<Mutex<State>>,
     mut epoch: watch::Receiver<u64>,
     version: u64,
+    agent: String,
 ) {
     let open = open_line(&state, Purpose::Control, version);
     let (read, mut write_half) = reader.into_inner().into_split();
@@ -1849,6 +1871,68 @@ async fn control(
                     )
                     .await;
                 });
+            }
+            // **The full-buffer setting and the size** (section 8.5.4): any
+            // member but the two, or an `on_full` of another word, is
+            // `ask_malformed` and closes; the word a test sets is answered
+            // next, as `agent_unknown` comes before the size is judged; a
+            // size outside the floor to the ceiling is `buffer_refused`,
+            // naming the ceiling, and changes nothing. Answered at once,
+            // never `busy`, its lines in the service's member order.
+            "trace_full" if version >= admin_service::FEED_VERSION => {
+                state.lock().unwrap().trace_full_heard.push(line.clone());
+                let members = body.as_object().unwrap();
+                let on_full = members
+                    .get("on_full")
+                    .map(|v| v.as_str().and_then(admin_service::OnFull::parse));
+                let shaped = members.keys().all(|k| k == "on_full" || k == "buffer")
+                    && on_full.is_none_or(|o| o.is_some());
+                if !shaped {
+                    say(&writer, &malformed()).await;
+                    close(&writer).await;
+                    return;
+                }
+                let delay = state.lock().unwrap().trace_full_delay;
+                tokio::time::sleep(delay).await;
+                let answer = {
+                    let mut s = state.lock().unwrap();
+                    let ceiling = s.trace_ceiling;
+                    let buffer = members.get("buffer").map(|b| {
+                        b.as_u64()
+                            .filter(|b| (admin_service::BUFFER_FLOOR..=ceiling).contains(b))
+                    });
+                    if let Some(word) = s.trace_full_refuse {
+                        Err(to_line(
+                            &serde_json::json!({"refused": {"word": word, "detail": "the fake's word"}}),
+                        ))
+                    } else if let Some(None) = buffer {
+                        Err(format!(
+                            "{{\"refused\":{{\"word\":\"{}\",\"detail\":\"the buffer is not an integer from 33554432 to the ceiling\",\"ceiling\":{ceiling}}}}}\n",
+                            word::BUFFER_REFUSED
+                        )
+                        .into_bytes())
+                    } else {
+                        let entry = s
+                            .trace_settings
+                            .entry(agent.clone())
+                            .or_insert((admin_service::OnFull::Hold, ceiling));
+                        if let Some(Some(on_full)) = on_full {
+                            entry.0 = on_full;
+                        }
+                        if let Some(Some(buffer)) = buffer {
+                            entry.1 = buffer;
+                        }
+                        Ok(format!(
+                            "{{\"trace_full\":{{\"on_full\":\"{}\",\"buffer\":{},\"ceiling\":{ceiling}}}}}\n",
+                            entry.0.as_str(),
+                            entry.1
+                        )
+                        .into_bytes())
+                    }
+                };
+                match answer {
+                    Ok(line) | Err(line) => say(&writer, &line).await,
+                }
             }
             _ => {
                 say(

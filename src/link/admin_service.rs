@@ -326,6 +326,12 @@ pub mod word {
     pub const BUSY: &str = "busy";
     pub const NOT_STARTED: &str = "not_started";
     pub const LOG_BEHIND: &str = "log_behind";
+    /// **`trace_full`'s three words** (section 8.5.4): an agent with no
+    /// entry; a `buffer` outside 33554432 to the ceiling, naming it; and a
+    /// change whose line would not fit the room for the service's own.
+    pub const AGENT_UNKNOWN: &str = "agent_unknown";
+    pub const BUFFER_REFUSED: &str = "buffer_refused";
+    pub const BUFFER_FULL: &str = "buffer_full";
 
     /// The words that can answer an opening, on any purpose but the two
     /// that name their own.
@@ -576,7 +582,8 @@ pub const VERBS: [&str; 8] = [
 
 /// **One `refused` line** (section 8.2): its word, its detail, and the
 /// members a word names beside them, `run` on `busy`, `versions` on
-/// `version_unknown` and `purposes` on `purpose_unknown`.
+/// `version_unknown`, `purposes` on `purpose_unknown` and `ceiling` on
+/// `buffer_refused` (section 8.5.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refused {
     pub word: String,
@@ -588,6 +595,8 @@ pub struct Refused {
     pub versions: Option<Vec<u64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purposes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<u64>,
 }
 
 impl Refused {
@@ -599,6 +608,7 @@ impl Refused {
             run: None,
             versions: None,
             purposes: None,
+            ceiling: None,
         }
     }
 }
@@ -633,6 +643,15 @@ pub enum Ask {
         principal: Principal,
     },
     Run {},
+    /// **The full-buffer setting and the buffer's size, set or read**
+    /// (section 8.5.4), at version 11: either member, both or neither, the
+    /// last a read. No grant names it and it runs no root line.
+    TraceFull {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on_full: Option<OnFull>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        buffer: Option<u64>,
+    },
     /// **The loop in** (section 8.9), at version 2: the line, then exactly
     /// `length` raw bytes whose digest is `sha256`. From version 10 it names
     /// the loop, and a cap where the server named one; below, neither.
@@ -1150,7 +1169,56 @@ pub enum ControlLine {
     /// **The laid loops** (section 8.9), at version 10.
     Loops(Vec<ListedLoop>),
     Prompt(PromptAnswer),
+    /// **What stands for the agent** (section 8.5.4), at version 11.
+    TraceFull(TraceFull),
     Refused(Refused),
+}
+
+/// **The setting when an agent's buffer fills** (section 8.5.4): the
+/// service holds its lines, or drops and counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnFull {
+    Hold,
+    MarkGap,
+}
+
+impl OnFull {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OnFull::Hold => "hold",
+            OnFull::MarkGap => "mark_gap",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "hold" => Some(OnFull::Hold),
+            "mark_gap" => Some(OnFull::MarkGap),
+            _ => None,
+        }
+    }
+}
+
+/// **The least buffer the service takes** (section 8.5.2): 32 MiB.
+pub const BUFFER_FLOOR: u64 = 33_554_432;
+
+/// **A `trace_full` answer** (section 8.5.4): the setting in force, the
+/// size the service holds for the agent's next run, and its ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraceFull {
+    pub on_full: OnFull,
+    pub buffer: u64,
+    pub ceiling: u64,
+}
+
+impl TraceFull {
+    /// **Of the contract's shape**: a ceiling at least the floor, and a
+    /// size from the floor to it.
+    pub fn holds(&self) -> bool {
+        self.ceiling >= BUFFER_FLOOR && (BUFFER_FLOOR..=self.ceiling).contains(&self.buffer)
+    }
 }
 
 /// What a truncation or a replacement of `admin.log` is sent as.

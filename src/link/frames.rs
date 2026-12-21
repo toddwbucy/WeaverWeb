@@ -468,6 +468,15 @@ pub struct VerbFault {
     pub message: String,
 }
 
+/// **The service's refusal of a `trace_full`** (Spec 7.11): its word, and
+/// the ceiling a `buffer_refused` names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceFullRefused {
+    pub word: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<u64>,
+}
+
 impl VerbFault {
     /// The ask names a verb outside the ceiling admin-con declared: the
     /// server's own defect, answered and not run, the connection kept.
@@ -681,6 +690,20 @@ pub enum FromClient {
         instance: String,
         conn: u64,
         oldest: u64,
+    },
+    /// **A `trace_full`'s answer** (Spec 7.11, 8), naming the ask's id and
+    /// exactly one of three: the service's `answer`; its `refused`, with
+    /// the ceiling a `buffer_refused` names; or admin-con's own fault, where
+    /// no answer came within [`crate::link::admin_con::TRACE_FULL_BOUND`],
+    /// its queue was full, or its service speaks below version 11.
+    TraceFull {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<crate::link::admin_service::TraceFull>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<TraceFullRefused>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<VerbFault>,
     },
     /// **A setup ask, the setup connection's first frame and its only one**
     /// (Spec 8.3): `admin-con setup` under the admin plane's credential, its
@@ -1098,6 +1121,18 @@ pub enum ToClient {
     FeedStored {
         instance: String,
         n: u64,
+    },
+    /// **The full-buffer setting and the buffer's size** (Spec 7.11, 8),
+    /// the server's own ask, sent only to a connection whose hello stated
+    /// [`capability::FEED`]: each member where the store sets it, neither
+    /// a read. admin-con carries it on a control connection of its own,
+    /// outside its invocation slot, and answers `trace_full`.
+    TraceFull {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on_full: Option<crate::link::admin_service::OnFull>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        buffer: Option<u64>,
     },
     /// **The server took the connector's entries of the run through the
     /// sequence** (Spec 2.14): logged, or met before as a resend.

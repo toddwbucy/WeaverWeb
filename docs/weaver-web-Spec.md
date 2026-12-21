@@ -12975,7 +12975,14 @@ the agent, audited as the other operator writes are:
   which reads what stands; a size cleared by a person is asked as the ceiling last answered.
   It is asked only of a connection whose hello stated `feed`. A setting stored while the
   agent's admin-con speaks below version 11, or is down, is asked at the next opening of the
-  trace connection, and the page says the setting waits for it.
+  trace connection, and the page says the setting waits for it. **A size refused
+  `buffer_refused` while an `on_full` is set is asked again at once with `on_full` alone**,
+  so the setting stands while the size waits for the operator against the ceiling the
+  refusal names, as at a new instance whose ceiling is below the one last answered. The
+  ask at an opening runs in a task of its own, never in the connection's read, which lands
+  its answer. The server waits 15 seconds for an answer, admin-con's bound and a margin
+  for the link; past them the ask is written not confirmed, and an answer that comes later
+  still lands.
 - **admin-con runs `trace_full` outside the verb slot.** The contract answers it at once and
   never `busy` (section 8.5.4, its K2 row), and a verb may hold admin-con's one invocation for
   minutes, so a change asked while a load runs is not queued behind it: admin-con opens a
@@ -12984,13 +12991,21 @@ the agent, audited as the other operator writes are:
   the ask and the service's answer included. Past that bound it answers a fault, and the
   change is said not confirmed. Its asks run one at a time in the order received, at most 4
   waiting, so the service applies two changes in the order they were written; a fifth is
-  answered a fault and the change is said not confirmed.
+  answered the fault `busy` and the change is said not confirmed. A connection whose hello
+  stated no `feed` answers one `not_started` and asks nothing.
 - **The answer is kept per agent**, beside the operator's values: `on_full`, `buffer` and
   `ceiling` with the time read, or the refusal's word (`buffer_full`; `buffer_refused` with
   the ceiling it names; `agent_unknown`) with its time, the last values answered kept beside
   it. An ask whose answer never came (the connection lost, the bound passed) keeps the last
   answer, and the page says the change was not confirmed. The page dates what stands by the
-  time it was read.
+  time it was read. The row names the last ask's first record and the ask its outcome is
+  of, so a late answer or a later ask is never written over by an older ask's not
+  confirmed (migration `0081`). **An answer is checked at the door**: exactly one of the
+  three, of the contract's shape, answering an ask of `trace_full`; anything else is
+  refused as malformed. **A refusal raises a `refused` alert and admin-con's fault an
+  `unknown` one** (section 2.14), each naming `trace_full`. The connection ending with an
+  ask in flight raises none of it, as the server's own `show` raises none, since the next
+  opening asks again and the row says it not confirmed meanwhile.
 - **A person's change**, in the admin writes' order (section 2.13): the form parsed (400); the
   session; the grant, none answered as an unknown agent (404) and one without the role
   `operator` on the agent refused 403, each one refusal record; the agent resolved; the
@@ -13016,6 +13031,26 @@ the agent, audited as the other operator writes are:
   of a run's file says a dropped run as dropped. **This manual drop is the first form of
   the operator's keep-or-drop setting**: a retention rule, when one is ruled, takes its
   place beside it, under the same audit.
+
+```graph
+node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-server-asks-trace-full-at-every-opening-of-the-trace
+```
+
+```graph
+node: web-admin-con-carries-trace-full-outside-the-verb-slot
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-admin-con-carries-trace-full-outside-the-verb-slot
+```
 
 **What this section does not plan**: the Weaver Analysis tabs read this store later, and
 nothing here is shaped for them.
@@ -16448,6 +16483,12 @@ a local address, through the same seam that sets the API's base.
 | a number skipped is asked again once, at the first missing, the lines past it not kept until it comes; a skip that stands is said, and the server asks again from the first line it saw past it (section 7.11) | `a_number_skipped_is_asked_again_once_at_the_first_missing` in `src/link/catch_tests.rs`: leave the skip's `feed_from` unsent in `Catch::line`, and no ask comes (measured 2026-12-20); `a_skip_that_stands_is_said_and_the_catch_goes_on`: never let a skip stand in `Catch::idle`, and no ask from line 4 comes (measured 2026-12-20) |
 | the catch is bounded: while the trace store refuses, nothing is acknowledged and the alert says so; past the agent's bound a line is dropped unread with no break and the alert says the catch is full; when room returns, where both bounds have it or the agent's catch holds nothing, the server asks again from the first line dropped, and every line is kept once (section 7.11) | `a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns` in `src/link/catch_tests.rs`: drop the bound in `Catch::line`, and the full catch's alert is never raised; `a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing`: ask again only where both bounds have room in `Catch::stored`, and line 3 is never stored while another agent holds the total (each measured 2026-12-20) |
 | a server keeping no trace store sends no `feed_next` and says the trace is not caught; a trace store set is checked at start (section 7.11) | `a_server_with_no_trace_store_sends_no_next_line_and_says_so` in `src/link/catch_tests.rs`: answer a `feed_next` with no store in the listener's `feed_next`, and the next line comes (measured 2026-12-20); `the_trace_store_is_checked_at_start`, a relative path, a file and a shut directory refused |
+| the server asks `trace_full` at every opening of the trace connection with the store's values, audited as its own, and after a person's change; the answer lands on the agent's row (section 7.11, migration `0081`) | `each_opening_is_asked_trace_full_with_the_stores_values` in `src/link/trace_setting_tests.rs`: ask only at an instance the catch has not met, and the third opening, of the same instance, is not asked |
+| admin-con carries `trace_full` on a control connection of its own, outside its invocation slot, so a change goes through while a held load runs (section 7.11) | `a_change_goes_through_while_a_held_load_runs` in `src/link/trace_setting_tests.rs`: have the worker wait for the invocation slot to free before it asks, and the ask waits behind the load until its bound, a fault coming in place of the answer |
+| past four waiting a `trace_full` is answered `busy` and never asked, and the four are asked in the order received; no answer within 10 seconds of its receipt is `unknown`; a hello stating no `feed` asks none (section 7.11) | `past_four_waiting_a_trace_full_is_answered_a_fault_and_never_asked`, `no_answer_within_the_bound_is_answered_unknown` and `below_version_11_a_trace_full_is_answered_and_never_asked` in `src/link/trace_setting_tests.rs`: let the queue hold five, and the fault never comes; drop the worker's bound, and no fault comes |
+| a size the service refuses against its ceiling is asked again with its setting alone, and the refusal is an alert (section 7.11) | `a_size_refused_against_the_ceiling_is_asked_again_with_its_setting_alone` in `src/link/trace_setting_tests.rs`: answer the first landing, and the second ask never comes |
+| an ask never answered is written not confirmed; admin-con's fault raises `unknown`, and the connection ending with an ask in flight raises nothing of `trace_full` (section 7.11) | `an_ask_never_answered_is_written_not_confirmed` in `src/link/trace_setting_tests.rs`: leave the server's `trace_full` among the asks in flight at a teardown, and an `unknown` of it is raised again at the cut |
+| the fake service answers every recorded `trace_full` as WeaverAgent's service did, and the ask and its answers are the recorded lines (section 7.11) | `the_fake_answers_trace_full_as_the_recorded_service` and `the_ask_is_written_and_the_answer_read_as_recorded` in `src/link/trace_setting_tests.rs`: apply `on_full` before the size is judged, and T05's read after a refused size answers `mark_gap` |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

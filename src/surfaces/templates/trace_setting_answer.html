@@ -1,0 +1,7 @@
+{#- **A change of the trace's settings refused before its agent is
+    resolved** (Spec 7.11), drawn in the pane's answer slot through htmx.
+    No inline script. -#}
+<p>{% if let Some(mark) = mark %}<span class="status hold">{{ mark }}</span> {% endif %}{{ said }}</p>
+{%- if !first.is_empty() %}
+<p class="note read">Recorded as <span class="mono">{{ first }}</span>.</p>
+{%- endif %}

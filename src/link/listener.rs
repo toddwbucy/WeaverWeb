@@ -3398,6 +3398,16 @@ impl Listener {
             .map(|c| c.close_shows)
     }
 
+    /// **Whether the agent's live admin connection stated `feed`** (Spec
+    /// 7.11), so its trace is the catch's; `None` where no admin connection
+    /// stands ready.
+    pub fn feeds(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.feeds)
+    }
+
     /// **The silence bound**, which a caller waiting for a verb's answer
     /// holds its own wait to.
     pub fn silence(&self) -> Duration {

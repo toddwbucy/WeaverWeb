@@ -6,11 +6,11 @@
 -- checked. Only a closed run is dropped: one whose `end` was caught, or
 -- one its feed closed at a new instance. A drop is never undone.
 --
--- A feed's own file, its lines outside every run, is dropped with the
--- last of its runs: the feed's row then names the highest line the drop
--- took, that line's hash and its body's name (the feed's own last line at
--- the drop), and its file's length starts again from 0. A feed whose runs
--- are dropped again later names a higher line, never a lower one.
+-- A closed feed's own file, its lines outside every run, is dropped with
+-- the last of its runs, or by its close where every run is dropped
+-- already: the feed's row then names its last line, that line's hash and
+-- its body's name, and its file's length is 0. An open feed keeps its own
+-- file whole, so its own lines are never split across two files.
 --
 -- Rows saved before this migration hold no drop. Each CHECK is false,
 -- never unknown, on a missing value, 0014's rule.
@@ -34,32 +34,47 @@ ALTER TABLE trace_feed
     (own_dropped_n IS NULL) = (own_dropped_hash IS NULL)
     AND (own_dropped_n IS NULL) = (own_dropped_body IS NULL)
     AND (own_dropped_n IS NULL OR own_dropped_n <= last_n)
+    AND (own_dropped_n IS NULL OR closed_at IS NOT NULL)
   );
 
 -- **A drop is never undone**: a run's drop, once written, is never
--- changed or cleared, and a feed's own drop only moves to a higher line.
+-- changed or cleared, nor the lines it names (its `run` line, its last,
+-- its first `prev`, its end and whether it is closed); a feed's own drop,
+-- once written, is never changed; and no row is written dropped already.
 CREATE FUNCTION trace_drop_stands() RETURNS trigger AS $$
 BEGIN
   IF TG_TABLE_NAME = 'trace_run' THEN
-    IF OLD.dropped_at IS NOT NULL AND (
-      NEW.dropped_at IS DISTINCT FROM OLD.dropped_at
-      OR NEW.dropped_by IS DISTINCT FROM OLD.dropped_by
-      OR NEW.dropped_record IS DISTINCT FROM OLD.dropped_record
+    IF TG_OP = 'INSERT' THEN
+      IF NEW.dropped_at IS NOT NULL OR NEW.dropped_by IS NOT NULL OR NEW.dropped_record IS NOT NULL THEN
+        RAISE EXCEPTION 'a run is written dropped only by its drop';
+      END IF;
+    ELSIF OLD.dropped_at IS NOT NULL AND (
+      NEW.dropped_at, NEW.dropped_by, NEW.dropped_record, NEW.feed_id, NEW.run_n, NEW.last_n,
+      NEW.first_prev, NEW.end_reason, NEW.end_hash, NEW.closed
+    ) IS DISTINCT FROM (
+      OLD.dropped_at, OLD.dropped_by, OLD.dropped_record, OLD.feed_id, OLD.run_n, OLD.last_n,
+      OLD.first_prev, OLD.end_reason, OLD.end_hash, OLD.closed
     ) THEN
       RAISE EXCEPTION 'a run''s drop is never undone or changed';
     END IF;
+  ELSIF TG_OP = 'INSERT' THEN
+    IF NEW.own_dropped_n IS NOT NULL OR NEW.own_dropped_hash IS NOT NULL OR NEW.own_dropped_body IS NOT NULL THEN
+      RAISE EXCEPTION 'a feed is written with its own file dropped only by a drop';
+    END IF;
   ELSIF OLD.own_dropped_n IS NOT NULL AND (
-    NEW.own_dropped_n IS NULL OR NEW.own_dropped_n < OLD.own_dropped_n
+    NEW.own_dropped_n, NEW.own_dropped_hash, NEW.own_dropped_body
+  ) IS DISTINCT FROM (
+    OLD.own_dropped_n, OLD.own_dropped_hash, OLD.own_dropped_body
   ) THEN
-    RAISE EXCEPTION 'a feed''s own drop only moves to a higher line';
+    RAISE EXCEPTION 'a feed''s own drop is never undone or changed';
   END IF;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trace_run_drop_stands
-  BEFORE UPDATE ON trace_run
+  BEFORE INSERT OR UPDATE ON trace_run
   FOR EACH ROW EXECUTE FUNCTION trace_drop_stands();
 CREATE TRIGGER trace_feed_drop_stands
-  BEFORE UPDATE ON trace_feed
+  BEFORE INSERT OR UPDATE ON trace_feed
   FOR EACH ROW EXECUTE FUNCTION trace_drop_stands();

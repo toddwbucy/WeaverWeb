@@ -28,9 +28,10 @@ pub struct FeedRow {
     pub last_idle_at: Option<DateTime<Utc>>,
     pub joined: Option<String>,
     pub closed: bool,
-    /// **The feed's own file dropped with the last of its runs** (migration
-    /// `0082`): the highest line the drop took, its hash and its body's
-    /// name; none where no drop took the feed's own lines.
+    /// **A closed feed's own file dropped with the last of its runs**
+    /// (migration `0082`): its last line, that line's hash and its body's
+    /// name; none where no drop took the feed's own lines, and always none
+    /// on an open feed.
     pub own_dropped: Option<(u64, String, String)>,
 }
 
@@ -75,8 +76,8 @@ impl RunRow {
 /// **A drop's answer from its transaction** (Spec 7.11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dropped {
-    /// The row is marked; `own`, the highest line the feed's own file went
-    /// with, where it went with this run.
+    /// The row is marked; `own`, the last line of a closed feed whose own
+    /// file went with this run, the last of the feed's runs.
     Done { own: Option<u64> },
     /// The session or the `operator` grant ended before the drop.
     AuthorityGone,
@@ -388,12 +389,13 @@ impl Store {
     /// removed: under the identity exclusion held shared, the session and
     /// the `operator` grant checked again; the run's row read locked and
     /// refused where it is not closed or is dropped already; the row marked
-    /// with who, when and the record; where no run of the feed is then left
-    /// undropped, the feed's own file taken with it, the feed naming its
-    /// last line and its file's length set to 0; and the outcome committed
-    /// with it. The files are removed after the commit, the caller's: a
-    /// file a drop left is named by no row at the next start and removed
-    /// there, never read.
+    /// with who, when and the record; where the feed is closed and no run
+    /// of it is then left undropped, the feed's own file taken with it
+    /// ([`Store::take_own_file`]); and the outcome committed with it. An
+    /// open feed keeps its own file whole until it closes. The files are
+    /// removed after the commit, the caller's: at the next start a run's
+    /// file a drop left is named by no row and removed unread, and a closed
+    /// feed's own file is named at length 0 and cut.
     pub async fn drop_run(
         &self,
         session_id: i64,
@@ -459,26 +461,36 @@ impl Store {
         .bind(first)
         .execute(&mut *tx)
         .await?;
-        let left: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM trace_run WHERE feed_id = $1 AND dropped_at IS NULL)",
-        )
-        .bind(feed_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        // **The feed's own lines go with its last run**: every line of the
-        // feed through its last is then a dropped run's or the feed's own.
-        let own = (!left && feed.last_n >= 1).then_some(feed.last_n);
-        if own.is_some() {
-            sqlx::query(
-                "UPDATE trace_feed SET own_dropped_n = last_n, own_dropped_hash = last_hash, \
-                 own_dropped_body = coalesce(last_body, 'line'), feed_bytes = 0 WHERE feed_id = $1",
-            )
-            .bind(feed_id)
-            .execute(&mut *tx)
-            .await?;
-        }
+        let own = if feed.closed {
+            Self::take_own_file(&mut tx, feed_id).await?
+        } else {
+            None
+        };
         super::commit::commit_with_outcome(tx, "trace drop", self, first).await?;
         Ok(Dropped::Done { own })
+    }
+
+    /// **A closed feed's own file taken with its last run** (Spec 7.11),
+    /// inside the transaction of the drop or of the close that makes it so:
+    /// where the feed holds a run and every run of it is dropped, the feed
+    /// names its last line, that line's hash and its body's name, and its
+    /// own file's length is 0. Answers that last line where it took it.
+    async fn take_own_file(
+        tx: &mut sqlx::PgConnection,
+        feed_id: &str,
+    ) -> anyhow::Result<Option<u64>> {
+        let taken: Option<i64> = sqlx::query_scalar(
+            "UPDATE trace_feed SET own_dropped_n = last_n, own_dropped_hash = last_hash, \
+             own_dropped_body = coalesce(last_body, 'line'), feed_bytes = 0 \
+             WHERE feed_id = $1 AND last_n >= 1 AND own_dropped_n IS NULL \
+             AND EXISTS (SELECT 1 FROM trace_run WHERE feed_id = $1) \
+             AND NOT EXISTS (SELECT 1 FROM trace_run WHERE feed_id = $1 AND dropped_at IS NULL) \
+             RETURNING last_n",
+        )
+        .bind(feed_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        Ok(taken.map(|n| n as u64))
     }
 
     /// The feed's breaks, in the order kept.
@@ -515,13 +527,18 @@ impl Store {
     /// One transaction, the agent's feeds locked. Answers the new row and
     /// the `run` line of each run it closed with no `end` caught, with
     /// whether its `run` line was caught: a run past the feed's last line,
-    /// left by a feed set back, had none of its lines caught.
+    /// left by a feed set back, had none of its lines caught. Where every
+    /// run of the feed it closes is dropped already, the close takes that
+    /// feed's own file ([`Store::take_own_file`]), and the answer names the
+    /// feed whose own file is to be removed: the one closed, or on an
+    /// opening answered again, the one before it where its own file was
+    /// taken.
     pub async fn open_feed(
         &self,
         feed_id: &str,
         agent: &AgentId,
         instance: &str,
-    ) -> anyhow::Result<(FeedRow, Vec<(u64, bool)>)> {
+    ) -> anyhow::Result<(FeedRow, Vec<(u64, bool)>, Option<String>)> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
             .bind(agent.as_str())
@@ -559,10 +576,19 @@ impl Store {
             .into_iter()
             .map(|(n, caught)| (n as u64, caught))
             .collect();
+            let own: Option<String> = sqlx::query_scalar(
+                "SELECT feed_id FROM trace_feed WHERE feed_id = \
+                 (SELECT before_feed FROM trace_feed WHERE feed_id = $1) \
+                 AND own_dropped_n IS NOT NULL",
+            )
+            .bind(feed_id)
+            .fetch_optional(&mut *tx)
+            .await?;
             tx.commit().await?;
-            return Ok((b.clone(), closed));
+            return Ok((b.clone(), closed, own));
         }
         let mut closed = Vec::new();
+        let mut own = None;
         let (place, joined, before_id, before_n, before_hash) = match &before {
             None => (1, None, None, None, None),
             Some(b) => {
@@ -594,6 +620,9 @@ impl Store {
                 .map(|n| (n as u64, n as u64 <= b.last_n))
                 .collect();
                 closed.sort_unstable();
+                if Self::take_own_file(&mut tx, &b.feed_id).await?.is_some() {
+                    own = Some(b.feed_id.clone());
+                }
                 (
                     b.place + 1,
                     Some(join_said(b, after_idle, after_last)),
@@ -619,7 +648,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok((feed_of(&row), closed))
+        Ok((feed_of(&row), closed, own))
     }
 
     /// **Breaks found at the server's start** (Spec 7.11), kept as one

@@ -1073,7 +1073,7 @@ async fn a_commit_written_again_keeps_its_breaks_once() {
     let Some(rig) = rig().await else { return };
     let store = &rig.lab.store;
     let id = store.mint_key("tf").await.unwrap();
-    let (row, _) = store.open_feed(&id, &rig.karl.id, I01).await.unwrap();
+    let (row, _, _) = store.open_feed(&id, &rig.karl.id, I01).await.unwrap();
     let commit = crate::store::catch::Commit {
         last: Some((1, "a".repeat(64), "feed".to_owned(), chrono::Utc::now())),
         feed_bytes: Some(10),
@@ -2353,7 +2353,9 @@ async fn mark_dropped(rig: &Rig, feed_id: &str, run_n: u64) {
 /// and the start keeps a break. And in `Catch::line`, read a dropped run's
 /// line as any other: it is then said as one the catch never held. And
 /// drop the trigger `trace_run_drop_stands` from migration `0082`: the
-/// drop is then undone.
+/// drop is then undone, and the test fails on its update. The trigger's
+/// other refusals, each change of the lines a dropped run names and a row
+/// written dropped, are asserted after it.
 ///
 /// conforms: web-a-dropped-runs-file-is-gone-by-its-row
 #[tokio::test]
@@ -2434,6 +2436,30 @@ async fn at_start_a_dropped_runs_file_is_gone_by_its_row() {
     .execute(&rig.lab.store.pool)
     .await;
     assert!(undone.is_err(), "{undone:?}");
+    // Nor are the lines it names changed, nor a row written dropped.
+    for change in [
+        "end_hash = repeat('0', 64)",
+        "last_n = 3",
+        "first_prev = repeat('0', 64)",
+    ] {
+        let changed = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE trace_run SET {change} WHERE feed_id = $1 AND run_n = 2"
+        )))
+        .bind(&row.feed_id)
+        .execute(&rig.lab.store.pool)
+        .await;
+        assert!(changed.is_err(), "{change}: {changed:?}");
+    }
+    let written = sqlx::query(
+        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n, end_reason, end_hash, \
+         dropped_by, dropped_at, dropped_record) SELECT feed_id, 20, repeat('0', 64), 20, \
+         'closed', repeat('0', 64), dropped_by, now(), 'au-00000000000000d2' \
+         FROM trace_run WHERE feed_id = $1 AND run_n = 2",
+    )
+    .bind(&row.feed_id)
+    .execute(&rig.lab.store.pool)
+    .await;
+    assert!(written.is_err(), "{written:?}");
 }
 
 /// **A feed set back at the start takes the last line a drop took as
@@ -2500,4 +2526,259 @@ async fn at_start_a_feed_set_back_takes_the_last_line_a_drop_took_as_held() {
         }
         other => panic!("expected the feed's next line, got {other:?}"),
     }
+}
+
+/// A feed's row, by its identity.
+async fn feed_of_id(rig: &Rig, feed_id: &str) -> FeedRow {
+    rig.lab
+        .store
+        .every_feed()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|f| f.feed_id == feed_id)
+        .unwrap()
+}
+
+/// Poll until `cond` holds.
+async fn eventually(what: &str, cond: impl Fn() -> bool) {
+    let until = tokio::time::Instant::now() + SOON;
+    while !cond() {
+        assert!(tokio::time::Instant::now() < until, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// **A feed's close takes its own file where every run of it is dropped
+/// already, and keeps it where a run is kept** (Spec 7.11): feed 1's one
+/// run is dropped, so the new instance's opening takes feed 1's own file,
+/// the feed naming its last line; feed 2's run, closed by the next opening
+/// with no `end`, is kept, and so is feed 2's own file. A closed feed's own
+/// file a removal left is cut to its row's 0 at the next start, never a
+/// loss; and a feed's own drop is never changed, nor written on a new row.
+///
+/// Perturbation: in `Store::open_feed`, take no own file at a close. Feed
+/// 1's own file then stands, and the wait for its removal fails. And in
+/// `Store::take_own_file`, leave out the check that every run is dropped:
+/// feed 2's own file is then taken with its run kept.
+///
+/// conforms: web-a-dropped-runs-file-is-gone-by-its-row
+#[tokio::test]
+async fn a_feeds_close_takes_its_own_file_once_every_run_is_dropped() {
+    let Some(mut rig) = rig().await else { return };
+    let one = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), END.into()]);
+    rig.instance(I01).await;
+    for (i, bytes) in one.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 4).await;
+    let first = rig.feed().await;
+    mark_dropped(&rig, &first.feed_id, 2).await;
+    std::fs::remove_file(rig.file(&first.feed_id, "run-2.ndjson")).unwrap();
+    let own = rig.file(&first.feed_id, "feed.ndjson");
+    assert!(own.exists());
+
+    let two = chain(1, ZEROS, &[feed(I02), RUN.into(), event(2)]);
+    rig.instance(I02).await;
+    for (i, bytes) in two.iter().enumerate() {
+        rig.send(I02, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I02, 3).await;
+    eventually("feed 1's own file removed", || !own.exists()).await;
+    let closed = feed_of_id(&rig, &first.feed_id).await;
+    assert_eq!(
+        (closed.own_dropped, closed.feed_bytes),
+        (Some((4, sha256_hex(&one[3]), "end".to_owned())), 0)
+    );
+
+    // A feed's own drop is never changed, and no feed is written with one.
+    let changed =
+        sqlx::query("UPDATE trace_feed SET own_dropped_hash = repeat('0', 64) WHERE feed_id = $1")
+            .bind(&first.feed_id)
+            .execute(&rig.lab.store.pool)
+            .await;
+    assert!(changed.is_err(), "{changed:?}");
+    let written = sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash, joined, \
+         closed_at, own_dropped_n, own_dropped_hash, own_dropped_body) VALUES \
+         ('tf-00000000000000ee', $1, '00000000000000ee', 99, 1, repeat('0', 64), 'x', now(), \
+         1, repeat('0', 64), 'end')",
+    )
+    .bind(rig.karl.id.as_str())
+    .execute(&rig.lab.store.pool)
+    .await;
+    assert!(written.is_err(), "{written:?}");
+
+    // Feed 2 closes with its run kept: its own file stays.
+    let second = rig.feed().await;
+    let kept = rig.file(&second.feed_id, "feed.ndjson");
+    let three = chain(1, ZEROS, &[feed(I03)]);
+    rig.instance(I03).await;
+    rig.send(I03, 1, &three[0]).await;
+    rig.stored(I03, 1).await;
+    let after = feed_of_id(&rig, &second.feed_id).await;
+    assert!(after.closed);
+    assert_eq!(after.own_dropped, None);
+    assert!(kept.exists());
+
+    // A closed feed's own file a removal left: cut at the next start.
+    append(&own, &with_newlines(&one[..1]));
+    let _started = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::metadata(&own).unwrap().len(), 0);
+    assert!(rig.breaks(&first.feed_id).await.is_empty());
+}
+
+/// A folder made read-only for a test, made writable again when dropped.
+struct ReadOnly(PathBuf);
+
+impl ReadOnly {
+    fn of(path: &Path) -> Self {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Self(path.to_owned())
+    }
+}
+
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// **A dropped run's file a drop left that cannot be removed at the start
+/// is no loss** (Spec 7.11): it is logged and left, unread, and the start
+/// goes on for the feed, which keeps no break.
+///
+/// Perturbation: in `recover_feed`, answer a failed removal of a dropped
+/// run's file as the feed's fault. The start then says the feed's files a
+/// fault, a break, and the test fails on the breaks.
+///
+/// conforms: web-a-dropped-runs-file-is-gone-by-its-row
+#[tokio::test]
+async fn at_start_a_dropped_runs_file_that_cannot_be_removed_is_no_loss() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            END.into(),
+            RUN.into(),
+            event(2),
+        ],
+    );
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 6).await;
+    let row = rig.feed().await;
+    mark_dropped(&rig, &row.feed_id, 2).await;
+    let two = rig.file(&row.feed_id, "run-2.ndjson");
+    let _held = ReadOnly::of(&rig.dir.path().join(&row.feed_id));
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    assert!(two.exists(), "left, since its folder refuses the removal");
+    match catch.next(&rig.karl.id).await.unwrap() {
+        ToClient::FeedNext { instance, next } => {
+            assert_eq!((instance.as_deref(), next), (Some(I01), 6))
+        }
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
+}
+
+/// **The writer closes the record of a drop it refuses, and of one it did
+/// not take before it stopped** (Spec 7.11): a drop whose session no
+/// longer stands is refused in the writer's transaction and written
+/// failed; a drop queued as the server stops is written failed and its
+/// answer dropped, and one asked after it is refused before it is queued.
+///
+/// Perturbation: in `take_drop`, write no outcome for a refusal: the first
+/// drop's record then stays open. And in `close_queued_drops`, write none:
+/// the second's then stays open.
+///
+/// conforms: web-a-drop-is-an-operators-through-the-catchs-writer
+#[tokio::test]
+async fn the_writer_closes_a_drops_record_it_refuses_or_does_not_take() {
+    use crate::store::audit::{PersonMethod, Principal, Target};
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), END.into()]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 4).await;
+    let row = rig.feed().await;
+    let store = &rig.lab.store;
+    let person: String = sqlx::query_scalar(
+        "INSERT INTO person (name, name_key) VALUES ('dee', 'dee') \
+         ON CONFLICT (name_key) DO UPDATE SET name = EXCLUDED.name RETURNING person_id",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    let first_of = || async {
+        store
+            .audit_first(
+                Principal::Person {
+                    person_id: &person,
+                    method: PersonMethod::Session,
+                },
+                Target::Agent(rig.karl.id.as_str()),
+                "trace_drop",
+            )
+            .await
+            .unwrap()
+    };
+    let outcome = |first: String| async move {
+        sqlx::query_scalar::<_, String>("SELECT outcome FROM audit WHERE answers = $1")
+            .bind(first)
+            .fetch_optional(&store.pool)
+            .await
+            .unwrap()
+    };
+
+    // No session stands under session 0: refused in the transaction.
+    let catch = rig.lab.listener.catch().unwrap();
+    let first = first_of().await;
+    let answered = catch
+        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first)
+        .await
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        answered.dropped,
+        crate::store::catch::Dropped::AuthorityGone
+    );
+    assert_eq!(outcome(first).await.as_deref(), Some("failed"));
+    assert!(rig.file(&row.feed_id, "run-2.ndjson").exists());
+
+    // Queued as the server stops: closed failed, its answer dropped; and
+    // refused once the writer has stopped.
+    let windows = crate::traceview::TraceViews::new();
+    let (stopping, _tasks) = start_on(&rig, windows.clone()).await.unwrap();
+    let first = first_of().await;
+    let queued = stopping
+        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first)
+        .await
+        .unwrap();
+    windows.stop();
+    assert!(queued.await.is_err(), "the answer is dropped");
+    assert_eq!(outcome(first).await.as_deref(), Some("failed"));
+    let refused = stopping
+        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first_of().await)
+        .await;
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|e| e.is::<super::catch::Stopping>()),
+        "{refused:?}"
+    );
 }

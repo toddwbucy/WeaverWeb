@@ -816,6 +816,26 @@ pub(super) const DROP_ACTION: &str = "trace_drop";
 /// later, and the act's record is closed by the writer.
 pub(crate) const DROP_WAIT: Duration = Duration::from_secs(10);
 
+/// A drop the stopping server's writer did not take, said.
+const NOT_TAKEN: &str = "the server is stopping, and the trace store's writer did not take the drop; ask it again once the server is back";
+
+/// The page's wait for the writer: [`DROP_WAIT`], or a test's own.
+fn drop_wait() -> Duration {
+    #[cfg(test)]
+    if let Some(wait) = DROP_WAIT_FOR_TEST.with(|w| w.get()) {
+        return wait;
+    }
+    DROP_WAIT
+}
+
+#[cfg(test)]
+thread_local! {
+    /// **A test's own wait for the writer**, on the test's thread, where its
+    /// request runs.
+    pub(crate) static DROP_WAIT_FOR_TEST: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The drop's form: the run's feed and its `run` line.
 #[derive(serde::Deserialize)]
 pub(super) struct DropForm {
@@ -956,11 +976,15 @@ pub(super) async fn drop_run(
         Ok(taken) => taken,
         Err(e) => {
             let _ = store.audit_outcome(&first, false).await;
+            if e.is::<crate::link::catch::Stopping>() {
+                return (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response();
+            }
             return fault(e);
         }
     };
     let back = format!("/agents/{}/trace/store", id.as_str());
-    match tokio::time::timeout(DROP_WAIT, taken).await {
+    let wait = drop_wait();
+    match tokio::time::timeout(wait, taken).await {
         Ok(Ok(Ok(done))) => match (done.dropped, done.left) {
             (Dropped::Done { .. }, None) => (
                 StatusCode::SEE_OTHER,
@@ -969,7 +993,7 @@ pub(super) async fn drop_run(
                 .into_response(),
             (Dropped::Done { .. }, Some(_)) => (
                 StatusCode::OK,
-                "Dropped: the run's row is marked, and a file of it could not be removed; the server's log says why, and its next start removes the file.",
+                "Dropped: the run's row is marked, and a file of it could not be removed; the server's log says why, and its next start removes or cuts the file.",
             )
                 .into_response(),
             (Dropped::AuthorityGone, _) => (
@@ -983,19 +1007,13 @@ pub(super) async fn drop_run(
             }
         },
         Ok(Ok(Err(e))) => fault(e),
-        Ok(Err(_)) => {
-            let _ = store.audit_outcome(&first, false).await;
-            (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the trace store's writer stopped before it took the drop; ask it again",
-        )
-            .into_response()
-        }
+        // The writer, stopping, closed the record and dropped the answer.
+        Ok(Err(_)) => (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response(),
         Err(_) => (
             StatusCode::ACCEPTED,
             format!(
                 "Asked: the drop waits behind the trace store's writes and is done when its writer reaches it, past the page's wait of {} s.",
-                DROP_WAIT.as_secs()
+                wait.as_secs()
             ),
         )
             .into_response(),

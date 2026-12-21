@@ -13065,32 +13065,43 @@ the agent, audited as the other operator writes are:
 - **Keeping or dropping a run's trace**: every run is kept until a person drops it. A drop
   removes the run's file and keeps its catalog row, marked dropped with who, when and the
   drop's first record (migration `0082`), its first `prev` and its end hash kept, so the
-  chain around it can still be checked. A run whose file is being written is not dropped; a
-  run whose `end` was never caught is closed when its feed closes at a new instance, and can
-  be dropped from then. A feed's own file (its lines outside every run) is dropped with the
-  last of its runs, in the same act: the feed's row then names the highest line the drop
-  took, its hash and its body, and the feed's own file starts again from nothing, so a run
-  caught later in the same feed is dropped in its turn and the feed's own lines with it
-  again. Catalog rows and break rows are never removed, and a drop is never undone.
-  **A drop is an `operator` holder's**, in the admin writes' order: the form parsed (400);
-  the session; the grant as for a change of the settings; the agent and the run resolved
-  (unknown: 404, no record); a run not closed, or one dropped already, refused 409 before
-  any record; a server with no trace store 503; then the audited write through the catch's
-  writer for the agent, so no file being written is removed: the run's row marked, and the
-  feed's with its last run, with the drop's outcome in one transaction; then the files
-  removed and their folder synced. The writer closes the act's record whatever the page
-  does, a drop refused in its transaction written failed. The store's page offers an
-  `operator` holder the drop of each closed run kept, a plain form: a done drop answers 303
-  to that page, one the writer has not taken within 10 seconds 202, the writer taking it
-  later, and a file the drop could not remove is said, the server's next start removing it.
-  **A dropped run's file is gone by its row**: the start's recovery reads no dropped run's
-  file and says no loss for it, and removes one a drop left, unread; it sets a feed back
-  never below the last line a drop took, which no file holds and no `from` asks for, taking
-  that line as held by the hash its row keeps; a dropped run's line that comes again is said
-  as dropped, never compared or said as one the catch never held; and the store's page says
-  who dropped the run and when. **This manual drop is the first form of the operator's
-  keep-or-drop setting**: a retention rule, when one is ruled, takes its place beside it,
-  under the same audit.
+  chain around it can still be checked. A run whose file is being written is not dropped;
+  a run whose `end` was never caught is closed when its feed closes at a new instance, and
+  can be dropped from then. **A closed feed's own file** (its lines outside every run) is
+  dropped with the last of its runs, in the same act, or by the feed's close where every
+  run of it is dropped already: the feed's row then names its last line, that line's hash
+  and its body, and its own file's length is 0. **An open feed keeps its own file whole**
+  until it closes, every run of it dropped or not, so its own lines are never split across
+  two files, which would make the chain harder to check downstream (the Planner's ruling
+  of 2026-12-21). The latest feed is never closed, since its close opens the next in the
+  same transaction, so the catch never drops a file of a feed it carries but a closed
+  run's. Catalog rows and break rows are never removed, and a drop is never undone: a
+  dropped run's row and the lines it names, and a feed's own drop, are never changed, and
+  no row is written dropped (migration `0082`'s trigger). **A drop is an `operator`
+  holder's**, in the admin writes' order: the form parsed (400); the session; the grant as
+  for a change of the settings; the agent and the run resolved (unknown: 404, no record);
+  a run not closed, or one dropped already, refused 409 before any record; a server with
+  no trace store 503; then the audited write through the catch's writer for the agent, so
+  no file being written is removed: the run's row marked, and the feed's with its last
+  run, with the drop's outcome in one transaction; then the files removed and their folder
+  synced. The writer closes the act's record whatever the page does: a drop refused in its
+  transaction is written failed, and one still queued when the server stops is written
+  failed and answered 503, as is one asked after the writer has stopped. The store's page
+  offers an `operator` holder the drop of each closed run kept, a plain form: a done drop
+  answers 303 to that page, one the writer has not taken within 10 seconds 202, the writer
+  taking it later, and a file the drop could not remove is said, the server's next start
+  removing it or cutting it. The same holds where a drop's commit answer was lost and its
+  outcome stays unknown: the row is read at the next start and acted on as it stands. **A
+  dropped run's file is gone by its row**: the start's recovery reads no dropped run's
+  file and says no loss for it, and removes one a drop left, unread, one that cannot be
+  removed logged and left, never a loss, and the folder synced after any removal; a closed
+  feed's own file a drop or a close left is named at length 0 and cut; it sets a feed back
+  never below the last line a drop took, which no file holds and no `from` asks for,
+  taking that line as held by the hash its row keeps; a dropped run's line that comes
+  again is said as dropped, never compared or said as one the catch never held; and the
+  store's page says who dropped the run and when. **This manual drop is the first form of
+  the operator's keep-or-drop setting**: a retention rule, when one is ruled, takes its
+  place beside it, under the same audit.
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -16593,7 +16604,11 @@ a local address, through the same seam that sets the API's base.
 | a load refused `descriptors_unusable` is one sentence, the service's word named only where a member carries `busy`, `stopping` or `buffer_full`, `busy` by whether the run's `end` was caught (section 7.11) | `a_load_refused_is_said_in_weaver_webs_words` in `src/trace_settings_tests.rs`: read the word from the answer's `kind` alone, and a member naming `busy` is said as the one sentence |
 | a load refused naming `busy` where the catalog cannot be read is said as Weaver Web's fault, never as another reason (section 7.11) | `a_catalog_not_read_is_said_as_weaver_webs_fault` in `src/trace_settings_tests.rs`: read a failed catalog as no run open, and the sentence says another reason |
 | a gap is said by the setting its drop happened under, `mark_gap` wherever it stood since the last kept worker line (section 7.11) | `a_gap_is_said_by_the_setting_its_drop_happened_under` in `src/link/catch_tests.rs`: say a gap by the setting in force when it comes, and the gap after the `on_full` naming `hold` is said as `hold`'s |
-| a drop is an `operator` holder's, in the admin writes' order: the form's shape 400 and an unknown run 404 with no record, no trace store 503 and a run not closed or dropped already 409 before any record, an observer 403 and no grant 404 each one refusal record; then through the catch's writer the run's file removed and its row marked with who, when and the first record, the feed's own file kept while a run of it is kept and removed with the last, the feed naming the line it went with; the store's page says who dropped a run and offers an operator alone each closed run's drop (section 7.11, migration `0082`) | `a_drop_is_an_operators_through_the_catchs_writer` in `src/trace_settings_tests.rs`: leave out the refusal of a run not closed, and the writer refuses it after a first record; take the feed's own file with every drop, and it is gone while run 4 is kept |
+| a drop is an `operator` holder's, in the admin writes' order: the form's shape 400 and an unknown run 404 with no record, no trace store 503 and a run not closed or dropped already 409 before any record, an observer 403 and no grant 404 each one refusal record; then through the catch's writer the run's file removed and its row marked with who, when and the first record; a closed feed's own file kept while a run of it is kept and removed with the last, the feed naming its last line; an open feed's own file kept whole with every run dropped; the store's page says who dropped a run and offers an operator alone each closed run's drop (section 7.11, migration `0082`) | `a_drop_is_an_operators_through_the_catchs_writer` in `src/trace_settings_tests.rs`: leave out the refusal of a run not closed, and the writer refuses it after a first record; take the feed's own file whether it is closed or open, and migration `0082`'s check refuses the drop of the open feed's last run |
+| a drop the writer has not taken within the page's wait is answered 202, and the writer takes it after and closes its record (section 7.11) | `a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after` in `src/trace_settings_tests.rs`: wait for the writer with no bound, and the page answers 303 |
+| the writer closes the record of a drop it refuses, and of one still queued when it stops; a drop asked after it stops is refused before it is queued (section 7.11) | `the_writer_closes_a_drops_record_it_refuses_or_does_not_take` in `src/link/catch_tests.rs`: write no outcome for a refusal in `take_drop`, or none in `close_queued_drops`, and that drop's record stays open |
+| a feed's close takes its own file where every run of it is dropped already, and keeps it where a run is kept; a closed feed's own file a removal left is cut at the next start; a feed's own drop is never changed or written on a new row (section 7.11, migration `0082`) | `a_feeds_close_takes_its_own_file_once_every_run_is_dropped` in `src/link/catch_tests.rs`: take no own file at a close, and feed 1's stands; leave out the check that every run is dropped, and feed 2's is taken with its run kept |
+| a dropped run's file a drop left that cannot be removed at the start is logged and left, no loss, and the start goes on (section 7.11) | `at_start_a_dropped_runs_file_that_cannot_be_removed_is_no_loss` in `src/link/catch_tests.rs`: answer the failed removal as the feed's fault, and the start keeps a break |
 | a dropped run's file is gone by its row: at the server's start it is no loss, one a drop left is removed unread, and a line synced past the catalog is still taken; a dropped run's line that comes again is said as dropped; a drop is never undone (section 7.11, migration `0082`) | `at_start_a_dropped_runs_file_is_gone_by_its_row` in `src/link/catch_tests.rs`: read a dropped run's file as one no row names, and line 10 is not taken; keep a dropped run among the files the catalog names, and its file gone is a loss; read a dropped run's line as any other, and it is said as one never held; drop the trigger `trace_run_drop_stands`, and the drop is undone |
 | a feed set back at the start is set back never below the last line a drop took, by the hash its row keeps (section 7.11) | `at_start_a_feed_set_back_takes_the_last_line_a_drop_took_as_held` in `src/link/catch_tests.rs`: take no line a drop took as held, and the feed is set back to line 1 |
 

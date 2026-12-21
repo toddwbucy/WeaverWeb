@@ -1288,8 +1288,9 @@ fn member(outcome: &VerbOutcome, name: &str) -> String {
 
 /// **Install prompt** (`POST`, Spec 7.5): the form parsed (400), the
 /// session, the admission and any grant (`loop_install::admitted`, a
-/// refusal record naming [`SEED_ACTION`] for no grant), then the saved
-/// version the form names resolved, no record where none is saved (422)
+/// refusal record naming [`SEED_ACTION`] for no grant), then the grant of
+/// `seed` (403, one refusal record naming it, before any saved version is
+/// read), then the saved version the form names resolved, no record where none is saved (422)
 /// or a newer one was saved since the page was read (409), then the
 /// person's `install_prompt` with that version's text. Its text enters no
 /// record, log line or error.
@@ -1333,6 +1334,23 @@ async fn install_asked(
         Ok(a) => a,
         Err(answer) => return answer,
     };
+    // **The grant of `seed` before any store fact** (#489): a person
+    // holding some role on the agent but not the line learns nothing of
+    // what the store holds; 403, one refusal record naming it.
+    match super::loop_install::carried(
+        &store,
+        &asker,
+        &id,
+        "seed",
+        SEED_ACTION,
+        why::SEED_NOT_GRANTED,
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
+        Err(answer) => return answer,
+    }
     // **The latest saved version, resolved before any record** (Spec 6.3):
     // Install prompt sends what was saved, and only the version the page
     // showed.

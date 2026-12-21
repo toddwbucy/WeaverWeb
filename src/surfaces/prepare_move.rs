@@ -557,8 +557,9 @@ pub fn parse_move(
 
 /// **Lay schema** (`POST`, Spec 6.4, 7.9): the form parsed (400); the
 /// session, the admission and any grant on the agent (none answered as an
-/// unknown agent, one refusal record naming [`LAY_ACTION`]); then the lay
-/// the store holds now, refused before any record where it cannot be made
+/// unknown agent, one refusal record naming [`LAY_ACTION`]); then the grant
+/// of `lay-schema` (403, one refusal record naming it, before the store's
+/// lay is read); then the lay the store holds now, refused before any record where it cannot be made
 /// (422, its sentence: none staged, another laid, a query unproved), or
 /// where it is not the version and file the page showed (409); then the
 /// person's `lay_schema` through the held ask, whose grant, ceiling and
@@ -591,6 +592,23 @@ pub async fn lay(
         Ok(a) => a,
         Err(answer) => return answer,
     };
+    // **The grant of `lay-schema` before any store fact** (#489): a person
+    // holding some role on the agent but not the line learns nothing of
+    // what the store holds; 403, one refusal record naming it.
+    match super::loop_install::carried(
+        &store,
+        &asker,
+        &id,
+        "lay-schema",
+        LAY_ACTION,
+        why::LAY_NOT_GRANTED,
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
+        Err(answer) => return answer,
+    }
     let (lay, named) = match lay_prepared(&store, &id).await {
         Ok(Ok(lay)) => lay,
         Ok(Err((why, detail))) => {

@@ -391,7 +391,12 @@ struct InstallPage {
     gate: String,
 }
 
-/// **An install** (Spec 7.4).
+/// **An install** (Spec 7.4): the form parsed (400); the session, the
+/// admission and any grant (none answered as an unknown agent, one refusal
+/// record naming [`INSTALL_ACTION`]); then the grant of `install-loop`
+/// (403, one refusal record naming it, before the saved version is read);
+/// then the version the form names (404 where none is saved), installed
+/// through the held ask.
 #[cfg(feature = "enrollment")]
 pub async fn install(
     store: Store,
@@ -415,6 +420,23 @@ pub async fn install(
         Ok(a) => a,
         Err(answer) => return answer,
     };
+    // **The grant of `install-loop` before any store fact** (#489): a person
+    // holding some role on the agent but not the line learns nothing of
+    // what the store holds; 403, one refusal record naming it.
+    match carried(
+        &store,
+        &a.asker,
+        &a.id,
+        "install-loop",
+        INSTALL_ACTION,
+        INSTALL_NOT_GRANTED,
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
+        Err(answer) => return answer,
+    }
     let version: LoopVersion = match store.loop_version(&a.id, &loop_id).await {
         Ok(Some(version)) => version,
         Ok(None) => return (StatusCode::NOT_FOUND, NO_SUCH_VERSION).into_response(),

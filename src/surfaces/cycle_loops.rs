@@ -529,6 +529,33 @@ async fn ask(
         Which::Install(loop_name, cap, loop_id) => {
             #[cfg(feature = "enrollment")]
             {
+                // **The grant of `install-loop` before the version** (#489):
+                // a person whose roles do not carry the line learns nothing
+                // of which versions are saved; 403, one refusal record.
+                match super::loop_install::carried(
+                    &store,
+                    &asker,
+                    &id,
+                    "install-loop",
+                    INSTALL_ACTION,
+                    super::loop_install::INSTALL_NOT_GRANTED,
+                )
+                .await
+                {
+                    Ok(None) => {}
+                    Ok(Some(why)) => {
+                        return refused_form(
+                            &store,
+                            seams,
+                            &headers,
+                            agent,
+                            StatusCode::FORBIDDEN,
+                            why.to_owned(),
+                        )
+                        .await;
+                    }
+                    Err(answer) => return answer,
+                }
                 // **The version the button named**, never the head at post
                 // time: a version saved since the page was drawn is not laid.
                 let version = match store.loop_version(&id, &loop_id).await {

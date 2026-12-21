@@ -1776,3 +1776,57 @@ async fn a_read_never_started_keeps_its_reason() {
         Read::Got(())
     ));
 }
+
+/// **The grant of `seed` is judged before the saved version** (Spec 6.3;
+/// #489): an observer, whose roles on the agent do not carry the line,
+/// posting Install prompt with nothing saved and with a stale version is
+/// refused 403 with one refusal record each, the answer saying the grant's
+/// lack and nothing of what is saved; nothing is asked.
+///
+/// Perturbation (measured 2026-12-20): judge the grant on `show`, a line
+/// the observer holds, and the post with nothing saved is answered 422.
+#[tokio::test]
+async fn the_grant_of_seed_is_judged_before_the_saved_version() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let path = format!("/agents/{}/prepare/prompt", o.karl);
+    let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
+    let granted = host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let refusals = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit WHERE target_id = $1 AND action = $2 \
+             AND refusal = 'the roles held on the agent do not carry the verb'",
+        )
+        .bind(&o.karl)
+        .bind(crate::surfaces::prompt_box::SEED_ACTION)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+    };
+    for saved in [false, true] {
+        if saved {
+            crate::store::system_prompt_tests::save(&s, &o.bea, &karl, 0, "p").await;
+            crate::store::system_prompt_tests::save(&s, &o.bea, &karl, 1, "q").await;
+        }
+        let before = refusals().await;
+        let (status, _, said) = send_as(
+            &o.rig.app,
+            "POST",
+            &path,
+            Some("version=1".into()),
+            &cay_session,
+        )
+        .await;
+        assert_eq!(
+            (status, said.as_str()),
+            (StatusCode::FORBIDDEN, why::SEED_NOT_GRANTED),
+            "saved {saved}"
+        );
+        assert_eq!(refusals().await, before + 1, "saved {saved}");
+    }
+    nothing_asked(&mut o.admin_con).await;
+}

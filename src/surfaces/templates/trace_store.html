@@ -4,7 +4,10 @@
 {#- **The trace store's page** (Spec 7.11): the agent's latest 20 feeds,
     or those before a place, with a link to older ones, each with its
     latest 100 runs and 100 breaks and a count of the rest, read from the
-    catch's catalog when the page is opened. No inline script. -#}
+    catch's catalog when the page is opened. A closed run kept is offered
+    its drop where the reader holds operator on the agent, a plain form
+    whose answer is this page again; a dropped run says who dropped it and
+    when. No inline script. -#}
 <p class="page-stage"><span class="stage"><b>3</b> Run</span></p>
 <h1>The trace store of {{ label }}</h1>
 <p class="lede"><span class="mono">{{ agent_id }}</span></p>
@@ -35,10 +38,14 @@
   {%- endif %}
   <div class="body flush">
   <table>
-    <thead><tr><th>Run</th><th>Identity</th><th>Started</th><th>Size in force</th><th>When full</th><th>Lines</th><th>End</th><th>Bytes stored</th></tr></thead>
+    <thead><tr><th>Run</th><th>Identity</th><th>Started</th><th>Size in force</th><th>When full</th><th>Lines</th><th>End</th><th>Bytes stored</th><th>Trace</th></tr></thead>
     <tbody>
     {%- for run in feed.runs %}
-    <tr><td>{{ run.run_n }}</td><td class="mono">{{ run.run_id }}</td><td>{{ run.started }}</td><td>{{ run.size }}</td><td>{{ run.on_full }}</td><td>{{ run.lines }}</td><td>{{ run.end }}</td><td>{{ run.bytes }}</td></tr>
+    <tr><td>{{ run.run_n }}</td><td class="mono">{{ run.run_id }}</td><td>{{ run.started }}</td><td>{{ run.size }}</td><td>{{ run.on_full }}</td><td>{{ run.lines }}</td><td>{{ run.end }}</td><td>{{ run.bytes }}</td><td>
+      {%- if !run.dropped.is_empty() %}{{ run.dropped }}
+      {%- else if run.droppable && operator %}<form method="post" action="/agents/{{ agent_id }}/trace/drop"><input type="hidden" name="feed" value="{{ run.feed_id }}"><input type="hidden" name="run" value="{{ run.run_n }}"><button type="submit" class="verb">Drop</button></form>
+      {%- else %}kept{% endif -%}
+    </td></tr>
     {%- endfor %}
     </tbody>
   </table>
@@ -59,7 +66,7 @@
   </table>
   </div>
   {%- endif %}
-  <footer>Runs are kept until a person drops them; catalog rows and breaks are never removed.</footer>
+  <footer>Runs are kept until a person drops them. A drop removes the run's file and keeps its row; the feed's own lines go with the last of its runs. Catalog rows and breaks are never removed.</footer>
 </section>
 {%- endfor %}
 {%- if let Some(older) = older %}

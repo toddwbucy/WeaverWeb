@@ -8,6 +8,7 @@
 //! the listener (D1).
 //!
 //! conforms: web-the-trace-settings-are-an-operators-in-the-admin-writes-order
+//! conforms: web-a-drop-is-an-operators-through-the-catchs-writer
 
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use crate::link::admin_service::{BUFFER_FLOOR, OnFull, TraceFull};
 use crate::link::listener::{Listener, TraceFullLanded, VerbError};
 use crate::link::register::Agent;
 use crate::store::audit::{PersonMethod, Principal, Target};
-use crate::store::catch::{BreakRow, FeedRow, RunRow};
+use crate::store::catch::{BreakRow, Dropped, FeedRow, RunRow};
 use crate::store::identity::is_agent_id;
 use crate::store::trace_setting::{self, Changed, Outcome, TraceSetting};
 use crate::store::{AgentId, Store};
@@ -623,6 +624,12 @@ pub(super) struct RunLine {
     lines: String,
     end: String,
     bytes: u64,
+    /// **Who dropped the run's trace and when**, said; empty while it is
+    /// kept.
+    dropped: String,
+    /// Whether the run is closed and kept, so an operator may drop it.
+    droppable: bool,
+    feed_id: String,
 }
 
 /// A break as the store's page lists it.
@@ -648,7 +655,17 @@ pub(super) struct FeedView {
 }
 
 fn run_line(run: RunRow) -> RunLine {
+    let droppable = run.is_closed() && run.dropped.is_none();
     RunLine {
+        droppable,
+        feed_id: run.feed_id.clone(),
+        dropped: run.dropped.as_ref().map_or_else(String::new, |d| {
+            format!(
+                "dropped by {} at {}",
+                d.name.as_deref().unwrap_or(d.by.as_str()),
+                when(d.at)
+            )
+        }),
         run_n: run.run_n,
         run_id: run.run_id.unwrap_or_default(),
         started: run.started.unwrap_or_default(),
@@ -689,6 +706,9 @@ struct StorePage {
     older: Option<String>,
     /// Whether this page starts past the latest feeds.
     paged: bool,
+    /// Whether the reader holds `operator` on the agent, and so is offered
+    /// each closed run's drop.
+    operator: bool,
 }
 
 /// The store page's query: `before`, a feed's place, for older feeds.
@@ -723,7 +743,7 @@ pub(super) async fn store_page(
             }
         },
     };
-    let (session, id, _roles) = match readable(&store, &seams.policy, &headers, &agent).await {
+    let (session, id, roles) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
         Err(answer) => return answer,
     };
@@ -779,6 +799,7 @@ pub(super) async fn store_page(
         feeds,
         older,
         paged: before.is_some(),
+        operator: roles.iter().any(|r| r == "operator"),
     })
     .render()
     {
@@ -787,11 +808,218 @@ pub(super) async fn store_page(
     }
 }
 
-/// **What the page says of a load the service refused** (Spec 7.11,
-/// contract sections 8.2 and 8.5.5), with what the operator does: one
-/// sentence for `descriptors_unusable`, and the service's word named only
-/// where one of the answer's members is one of its three. `None` for any
-/// other answer.
+/// The audit's action for a person's drop of a run's trace.
+pub(super) const DROP_ACTION: &str = "trace_drop";
+
+/// **How long the page waits for the catch's writer to take a drop**: a
+/// writer the trace store refuses, or one behind a long batch, takes it
+/// later, and the act's record is closed by the writer.
+pub(crate) const DROP_WAIT: Duration = Duration::from_secs(10);
+
+/// A drop the stopping server's writer did not take, said.
+const NOT_TAKEN: &str = "the server is stopping, and the trace store's writer did not take the drop; ask it again once the server is back";
+
+/// The page's wait for the writer: [`DROP_WAIT`], or a test's own.
+fn drop_wait() -> Duration {
+    #[cfg(test)]
+    if let Some(wait) = DROP_WAIT_FOR_TEST.with(|w| w.get()) {
+        return wait;
+    }
+    DROP_WAIT
+}
+
+#[cfg(test)]
+thread_local! {
+    /// **A test's own wait for the writer**, on the test's thread, where its
+    /// request runs.
+    pub(crate) static DROP_WAIT_FOR_TEST: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The drop's form: the run's feed and its `run` line.
+#[derive(serde::Deserialize)]
+pub(super) struct DropForm {
+    feed: Option<String>,
+    run: Option<String>,
+}
+
+/// **A person's drop of a run's trace** (Spec 7.11), in the admin writes'
+/// order: the form parsed (400); the session; the grant, none answered as
+/// an unknown agent (404) and one without `operator` 403, each one refusal
+/// record; the agent and the run resolved (unknown: 404, no record); a run
+/// not closed, or dropped already, 409 before any record; no trace store
+/// 503; then the first record and the drop through the catch's writer for
+/// the agent, which closes the record. A done drop answers 303 to the trace
+/// store's page; one the writer has not taken within [`DROP_WAIT`] answers
+/// 202, and the writer takes it later.
+pub(super) async fn drop_run(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    form: DropForm,
+) -> Response {
+    if !is_agent_id(&agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let feed_id = form.feed.unwrap_or_default();
+    if !crate::link::catch::is_feed_id(&feed_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the feed asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let Some(run_n) = form
+        .run
+        .as_deref()
+        .and_then(|r| r.parse::<u64>().ok())
+        .filter(|r| (1..=crate::link::catch::MAX_N).contains(r))
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the run is named by its run line, a whole number from 1",
+        )
+            .into_response();
+    };
+    let id: AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let principal = Principal::Person {
+        person_id: &session.person_id,
+        method: PersonMethod::Session,
+    };
+    let roles = match store.roles_on(&session.person_id, &id).await {
+        Ok(roles) => roles,
+        Err(e) => return fault(e),
+    };
+    let refusal = if roles.is_empty() {
+        Some((StatusCode::NOT_FOUND, "no grant on the agent"))
+    } else if !roles.iter().any(|r| r == "operator") {
+        Some((
+            StatusCode::FORBIDDEN,
+            "only a person holding operator on the agent drops a run's trace",
+        ))
+    } else {
+        None
+    };
+    if let Some((status, why)) = refusal {
+        return match store
+            .audit_refusal(principal, Target::Agent(id.as_str()), DROP_ACTION, why)
+            .await
+        {
+            Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
+            Ok(_) => (status, why).into_response(),
+            Err(e) => fault(e.context("the refusal could not be recorded")),
+        };
+    }
+    match store.agent(&id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(),
+        Err(e) => return fault(e),
+    }
+    let run = match store.run_on(&id, &feed_id, run_n).await {
+        Ok(Some(run)) => run,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                "the agent's trace store holds no such run",
+            )
+                .into_response();
+        }
+        Err(e) => return fault(e),
+    };
+    if run.dropped.is_some() {
+        return (StatusCode::CONFLICT, "the run's trace is dropped already").into_response();
+    }
+    if !run.is_closed() {
+        return (
+            StatusCode::CONFLICT,
+            "the run is not closed: its file is being written, and it can be dropped once its end is caught or its feed closes at a new instance",
+        )
+            .into_response();
+    }
+    let Some(catch) = seams.asker.catch() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no trace store is set on this server, so no run's trace can be dropped",
+        )
+            .into_response();
+    };
+    let first = match store
+        .audit_first(principal, Target::Agent(id.as_str()), DROP_ACTION)
+        .await
+    {
+        Ok(first) => first,
+        Err(e) => return fault(e.context("the first record could not be written")),
+    };
+    let taken = match catch
+        .drop_run(
+            &id,
+            &feed_id,
+            run_n,
+            session.session_id,
+            &session.person_id,
+            &first,
+        )
+        .await
+    {
+        Ok(taken) => taken,
+        Err(e) => {
+            let _ = store.audit_outcome(&first, false).await;
+            if e.is::<crate::link::catch::Stopping>() {
+                return (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response();
+            }
+            return fault(e);
+        }
+    };
+    let back = format!("/agents/{}/trace/store", id.as_str());
+    let wait = drop_wait();
+    match tokio::time::timeout(wait, taken).await {
+        Ok(Ok(Ok(done))) => match (done.dropped, done.left) {
+            (Dropped::Done { .. }, None) => (
+                StatusCode::SEE_OTHER,
+                [(axum::http::header::LOCATION, back)],
+            )
+                .into_response(),
+            (Dropped::Done { .. }, Some(_)) => (
+                StatusCode::OK,
+                "Dropped: the run's row is marked, and a file of it could not be removed; the server's log says why, and its next start removes or cuts the file.",
+            )
+                .into_response(),
+            (Dropped::AuthorityGone, _) => (
+                StatusCode::FORBIDDEN,
+                "your session or your operator grant ended before the drop",
+            )
+                .into_response(),
+            (Dropped::NotClosed, _) => (StatusCode::CONFLICT, "the run is not closed").into_response(),
+            (Dropped::Already, _) => {
+                (StatusCode::CONFLICT, "the run's trace is dropped already").into_response()
+            }
+        },
+        Ok(Ok(Err(e))) => fault(e),
+        // The writer, stopping, closed the record and dropped the answer.
+        Ok(Err(_)) => (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response(),
+        Err(_) => (
+            StatusCode::ACCEPTED,
+            format!(
+                "Asked: the drop waits behind the trace store's writes and is done when its writer reaches it, past the page's wait of {} s.",
+                wait.as_secs()
+            ),
+        )
+            .into_response(),
+    }
+}
+
 /// **Whether the catch caught the last run's `end`**, read from the
 /// catalog: a run of the latest feed neither ended nor closed.
 async fn last_run_open(store: &Store, id: &AgentId) -> anyhow::Result<bool> {
@@ -820,6 +1048,11 @@ pub(crate) fn busy_said(open: anyhow::Result<bool>) -> String {
     }
 }
 
+/// **What the page says of a load the service refused** (Spec 7.11,
+/// contract sections 8.2 and 8.5.5), with what the operator does: one
+/// sentence for `descriptors_unusable`, and the service's word named only
+/// where one of the answer's members is one of its three. `None` for any
+/// other answer.
 pub(super) async fn load_refusal_said(
     store: &Store,
     id: &AgentId,

@@ -1291,3 +1291,56 @@ async fn a_refusal_outside_the_contracts_shape_is_answered_unknown() {
         "a refusal of the shape is carried"
     );
 }
+
+/// **One agent's waiting send never holds another agent's ask** (Spec
+/// 7.11): the order of the server's asks is one agent's, so while karl's
+/// `trace_full` waits at its send, its connection's channel full, lena's is
+/// asked, answered and landed; karl's then goes once its send completes.
+///
+/// Perturbation: one lock for every agent, as in the first round. Lena's
+/// ask then waits behind karl's send, no frame reaches lena's connection,
+/// and the test fails waiting for it.
+#[tokio::test]
+async fn one_agents_waiting_send_never_holds_another_agents_ask() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    let lena = lab.register("lena").await;
+    let mut karl_fake = connected(&lab, &karl, true).await;
+    let mut lena_fake = connected(&lab, &lena, true).await;
+    let held = lab.listener.trace_full_stall(&karl.id);
+    let karls = ask_in_task(&lab, &karl);
+    // Karl's ask is on its row, so it holds its order and waits at the send.
+    let until = tokio::time::Instant::now() + SOON;
+    while last_asked(&lab, &karl).await.is_none() {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "karl's ask never reached its send"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let lenas = ask_in_task(&lab, &lena);
+    let (id, _, _) = asked(&mut lena_fake).await;
+    answered(&mut lena_fake, id, answer(OnFull::MarkGap, CEILING)).await;
+    assert!(matches!(
+        tokio::time::timeout(SOON, lenas)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        TraceFullLanded::Answered(_)
+    ));
+    assert!(!karls.is_finished(), "karl's send still waits");
+    held.notify_one();
+    let (id, _, _) = asked(&mut karl_fake).await;
+    answered(&mut karl_fake, id, answer(OnFull::Hold, CEILING)).await;
+    assert!(matches!(
+        tokio::time::timeout(SOON, karls)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        TraceFullLanded::Answered(_)
+    ));
+}

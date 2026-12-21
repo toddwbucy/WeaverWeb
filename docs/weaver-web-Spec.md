@@ -12983,11 +12983,12 @@ the agent, audited as the other operator writes are:
   no `on_full` set is asked again at once as a read**, so the row takes the new ceiling and
   the next opening asks it, never the same refusal at each opening. The
   ask at an opening runs in a task of its own, never in the connection's read, which lands
-  its answer. **The server's asks go one at a time from the row to the channel**: each is
-  written on the agent's row, by its first record, before its frame is sent, and the next
-  is not written until that frame is in the channel, so the frames go in the order the row
-  names them and no landing of an ask, a fault at once among them, meets a row that does
-  not name it. The server waits 15 seconds for an answer, admin-con's bound and a margin
+  its answer. **The server's asks of one agent go one at a time from the row to the
+  channel**: each is written on the agent's row, by its first record, before its frame is
+  sent, and the next of that agent is not written until that frame is in the channel, so
+  the frames go in the order the row names them and no landing of an ask, a fault at once
+  among them, meets a row that does not name it. The order is one agent's, so a send that
+  waits on one agent's connection never holds another agent's ask. The server waits 15 seconds for an answer, admin-con's bound and a margin
   for the link; past them the ask is written not confirmed, and an answer that comes later
   still lands.
 - **admin-con runs `trace_full` outside the verb slot.** The contract answers it at once and
@@ -16506,6 +16507,7 @@ a local address, through the same seam that sets the API's base.
 | an ask never answered is written not confirmed; admin-con's fault raises `unknown`, and the connection ending with an ask in flight raises nothing of `trace_full` (section 7.11) | `an_ask_never_answered_is_written_not_confirmed` in `src/link/trace_setting_tests.rs`: leave the server's `trace_full` among the asks in flight at a teardown, and an `unknown` of it is raised again at the cut |
 | the fake service answers every recorded `trace_full` as WeaverAgent's service did, and the ask and its answers are the recorded lines (section 7.11) | `the_fake_answers_trace_full_as_the_recorded_service` and `the_ask_is_written_and_the_answer_read_as_recorded` in `src/link/trace_setting_tests.rs`: apply `on_full` before the size is judged, and T05's read after a refused size answers `mark_gap` |
 | an outcome lands only where its ask is still the row's last, the values whatever ask they answer, and each ask is on the row before its frame (section 7.11, migration `0081`) | `an_older_answer_never_writes_over_a_later_asks_outcome` in `src/link/trace_setting_tests.rs`: write an answer's outcome whatever ask it answers, and an older answer lands over a later ask's fault; write the ask after its frame, held 200 ms, and the row at the frame's receipt names no ask |
+| the server's asks are ordered per agent, and one agent's waiting send never holds another agent's ask (section 7.11) | `one_agents_waiting_send_never_holds_another_agents_ask` in `src/link/trace_setting_tests.rs`: one lock for every agent, and the second agent's ask waits behind the first's send |
 | past the server's own wait an ask is written not confirmed, a late answer to it still lands, and an older ask's not confirmed never writes over a later ask's answer (section 7.11) | `past_the_servers_wait_an_ask_is_not_confirmed_and_a_late_answer_lands` in `src/link/trace_setting_tests.rs`: drop the last-ask guard from `trace_unconfirmed`, and the older ask's not confirmed writes over the later answer; land a late answer's outcome only where none of its ask stands, and the late answer never lands |
 | a cleared size refused against a lower ceiling is asked again as a read (section 7.11) | `a_cleared_size_refused_against_a_lower_ceiling_is_read_again` in `src/link/trace_setting_tests.rs`: drop the read asked again, and none comes after the refusal |
 | admin-con answers a refusal outside the contract's shape `unknown` and never carries it (section 7.11) | `a_refusal_outside_the_contracts_shape_is_answered_unknown` in `src/link/trace_setting_tests.rs`: carry every refusal as the service gave it, and the first case comes back a refusal |

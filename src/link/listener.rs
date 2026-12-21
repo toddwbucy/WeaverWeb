@@ -2355,10 +2355,18 @@ struct Inner {
     /// **The trace's catch** (Spec 7.11), where the server keeps a trace
     /// store.
     catch: std::sync::RwLock<Option<crate::link::catch::Catch>>,
-    /// **The server's `trace_full` asks, one at a time from the row's write
-    /// to the frame in the channel** (Spec 7.11), so the frames go in the
-    /// order the row names them and the service applies them in it.
-    trace_full_order: tokio::sync::Mutex<()>,
+    /// **The server's `trace_full` asks of one agent, one at a time from
+    /// the row's write to the frame in the channel** (Spec 7.11), so the
+    /// frames go in the order the row names them and the service applies
+    /// them in it. **One lock per agent**, since the order is of one
+    /// agent's row: a send to one agent's admin-con that waits, its channel
+    /// full, never holds another agent's ask. An entry is removed once no
+    /// ask holds or waits on it.
+    trace_full_order: Mutex<HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>,
+    /// A `trace_full`'s send to the named agent, held until notified, in a
+    /// test of one agent's waiting send.
+    #[cfg(test)]
+    trace_full_stall: Mutex<Option<(AgentId, Arc<tokio::sync::Notify>)>>,
     /// The server's wait for a `trace_full`'s answer: [`TRACE_FULL_WAIT`],
     /// shorter in a test, in milliseconds.
     trace_full_wait_ms: AtomicU64,
@@ -2735,7 +2743,9 @@ impl Listener {
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
                 models: std::sync::RwLock::new(None),
                 catch: std::sync::RwLock::new(None),
-                trace_full_order: tokio::sync::Mutex::new(()),
+                trace_full_order: Mutex::new(HashMap::new()),
+                #[cfg(test)]
+                trace_full_stall: Mutex::new(None),
                 trace_full_wait_ms: AtomicU64::new(TRACE_FULL_WAIT.as_millis() as u64),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
@@ -3006,6 +3016,15 @@ impl Listener {
         .await?;
         *self.inner.catch.write().unwrap() = Some(catch);
         Ok(())
+    }
+
+    /// **A `trace_full`'s send to `agent` held** until the returned
+    /// notify, in a test of one agent's waiting send.
+    #[cfg(test)]
+    pub(crate) fn trace_full_stall(&self, agent: &AgentId) -> Arc<tokio::sync::Notify> {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        *self.inner.trace_full_stall.lock().unwrap() = Some((agent.clone(), notify.clone()));
+        notify
     }
 
     /// **The server's wait for a `trace_full`'s answer, shortened** in a
@@ -4658,6 +4677,19 @@ impl Inner {
         // sends nothing of its own, would otherwise live on while every
         // ask failed. The ask fails and the connection is closed as silent.
         // A send that does not complete leaves nothing in the channel.
+        #[cfg(test)]
+        if trace_asked {
+            let stall = self
+                .trace_full_stall
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(a, _)| a == agent)
+                .map(|(_, n)| n.clone());
+            if let Some(stall) = stall {
+                stall.notified().await;
+            }
+        }
         match tokio::time::timeout(self.silence, tx.send(make(id))).await {
             Ok(Ok(())) => unsent.disarm(),
             Ok(Err(_)) => return Err(AskError::NotConnected),
@@ -4689,7 +4721,14 @@ impl Inner {
         on_full: Option<OnFull>,
         buffer: Option<u64>,
     ) -> Result<TraceFullLanded, AskError> {
-        let order = self.trace_full_order.lock().await;
+        let order = self
+            .trace_full_order
+            .lock()
+            .unwrap()
+            .entry(agent.clone())
+            .or_default()
+            .clone();
+        let held = order.lock().await;
         let enqueued = self
             .enqueue(
                 agent,
@@ -4710,7 +4749,15 @@ impl Inner {
                 true,
             )
             .await;
-        drop(order);
+        drop(held);
+        {
+            // Cloned only under the map's lock, so two counts are the map's
+            // and this ask's alone: nothing else holds or waits on it.
+            let mut map = self.trace_full_order.lock().unwrap();
+            if Arc::strong_count(&order) == 2 {
+                map.remove(agent);
+            }
+        }
         let enqueued = enqueued?;
         let first = enqueued.first.clone().unwrap_or_default();
         let wait = Duration::from_millis(self.trace_full_wait_ms.load(Ordering::Relaxed));

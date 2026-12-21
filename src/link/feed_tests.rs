@@ -582,14 +582,22 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
     })
     .await;
     // **The line joined is the catch's** (Spec 7.11): stored, and said so,
-    // the `trace_full` the opening is asked passed over.
+    // the `trace_full` the opening is asked taken wherever it comes, since
+    // it is asked in a task of its own.
+    let mut asked = false;
     let stored = loop {
         match fake.recv().await {
-            Some(ToClient::TraceFull { .. }) => {}
+            Some(ToClient::TraceFull { .. }) => asked = true,
             other => break other,
         }
     };
     assert!(matches!(stored, Some(ToClient::FeedStored { n: 1, .. })));
+    if !asked {
+        assert!(
+            matches!(fake.recv().await, Some(ToClient::TraceFull { .. })),
+            "the opening is asked trace_full"
+        );
+    }
     // A part of another line inside one breaks the shape.
     let mut broken = super::feed_door::parts(I01, 2, 1, &vec![b'a'; FEED_PART_BYTES + 1]);
     broken.insert(1, super::feed_door::parts(I01, 3, 1, b"x").remove(0));

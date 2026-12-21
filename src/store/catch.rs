@@ -4,6 +4,8 @@
 //! does. A commit names the lines written and synced, so a line the catalog
 //! names is one the server may acknowledge.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
@@ -92,6 +94,31 @@ fn feed_of(row: &sqlx::postgres::PgRow) -> FeedRow {
     }
 }
 
+/// **The trace store's page's bounds** (Spec 7.11): the feeds a page
+/// shows, the latest first, with a link to older ones; and the latest runs
+/// and breaks of each feed it shows, with a count of the rest.
+pub const FEEDS_SHOWN: i64 = 20;
+pub const RUNS_SHOWN: i64 = 100;
+pub const BREAKS_SHOWN: i64 = 100;
+
+fn break_of(r: &sqlx::postgres::PgRow) -> BreakRow {
+    BreakRow {
+        n: r.get::<i64, _>("n") as u64,
+        kind: match r.get::<String, _>("kind").as_str() {
+            "skipped" => "skipped",
+            "gone" => "gone",
+            "chain" => "chain",
+            "twice" => "twice",
+            "gap" => "gap",
+            "lost" => "lost",
+            _ => "malformed",
+        },
+        said: r.get("said"),
+        bytes: r.get::<Option<i64>, _>("bytes").map(|v| v as u64),
+        sha256: r.get("sha256"),
+    }
+}
+
 fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
     RunRow {
         feed_id: row.get("feed_id"),
@@ -171,16 +198,85 @@ impl Store {
         Ok(row.as_ref().map(feed_of))
     }
 
-    /// **The agent's feeds, the latest first** (Spec 7.11), for the trace
-    /// store's page.
-    pub async fn feeds_of(&self, agent: &AgentId) -> anyhow::Result<Vec<FeedRow>> {
+    /// **The agent's feeds, the latest first, at most [`FEEDS_SHOWN`]**
+    /// (Spec 7.11), for the trace store's page: those before `before` by
+    /// place where it is named, and whether older ones stand past them.
+    pub async fn feeds_shown(
+        &self,
+        agent: &AgentId,
+        before: Option<i32>,
+    ) -> anyhow::Result<(Vec<FeedRow>, bool)> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {FEED_COLUMNS} FROM trace_feed WHERE agent_id = $1 ORDER BY place DESC"
+            "SELECT {FEED_COLUMNS} FROM trace_feed WHERE agent_id = $1 \
+             AND ($2::integer IS NULL OR place < $2) ORDER BY place DESC LIMIT $3"
         )))
         .bind(agent.as_str())
+        .bind(before)
+        .bind(FEEDS_SHOWN + 1)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.iter().map(feed_of).collect())
+        let older = rows.len() as i64 > FEEDS_SHOWN;
+        Ok((
+            rows.iter()
+                .take(FEEDS_SHOWN as usize)
+                .map(feed_of)
+                .collect(),
+            older,
+        ))
+    }
+
+    /// **The feeds' runs, the latest [`RUNS_SHOWN`] of each in order, and
+    /// each feed's count of runs** (Spec 7.11), in one read.
+    pub async fn runs_shown(
+        &self,
+        feeds: &[String],
+    ) -> anyhow::Result<HashMap<String, (Vec<RunRow>, u64)>> {
+        let rows = sqlx::query(
+            "SELECT * FROM (SELECT r.*, \
+             row_number() OVER (PARTITION BY feed_id ORDER BY run_n DESC) AS shown, \
+             count(*) OVER (PARTITION BY feed_id) AS every \
+             FROM trace_run r WHERE feed_id = ANY($1::text[])) runs \
+             WHERE shown <= $2 ORDER BY feed_id, run_n",
+        )
+        .bind(feeds)
+        .bind(RUNS_SHOWN)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out: HashMap<String, (Vec<RunRow>, u64)> = HashMap::new();
+        for row in &rows {
+            let run = run_of(row);
+            let every = row.get::<i64, _>("every") as u64;
+            let entry = out.entry(run.feed_id.clone()).or_default();
+            entry.1 = every;
+            entry.0.push(run);
+        }
+        Ok(out)
+    }
+
+    /// **The feeds' breaks, the latest [`BREAKS_SHOWN`] of each in the order
+    /// kept, and each feed's count of breaks** (Spec 7.11), in one read.
+    pub async fn breaks_shown(
+        &self,
+        feeds: &[String],
+    ) -> anyhow::Result<HashMap<String, (Vec<BreakRow>, u64)>> {
+        let rows = sqlx::query(
+            "SELECT feed_id, n, kind, said, bytes, sha256, every FROM (SELECT b.*, \
+             row_number() OVER (PARTITION BY feed_id ORDER BY break_id DESC) AS shown, \
+             count(*) OVER (PARTITION BY feed_id) AS every \
+             FROM trace_break b WHERE feed_id = ANY($1::text[])) breaks \
+             WHERE shown <= $2 ORDER BY feed_id, break_id",
+        )
+        .bind(feeds)
+        .bind(BREAKS_SHOWN)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out: HashMap<String, (Vec<BreakRow>, u64)> = HashMap::new();
+        for row in &rows {
+            let entry = out.entry(row.get("feed_id")).or_default();
+            entry.1 = row.get::<i64, _>("every") as u64;
+            entry.0.push(break_of(row));
+        }
+        Ok(out)
     }
 
     /// Every feed, for the start's cut back.
@@ -211,24 +307,7 @@ impl Store {
         .bind(feed_id)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .iter()
-            .map(|r| BreakRow {
-                n: r.get::<i64, _>("n") as u64,
-                kind: match r.get::<String, _>("kind").as_str() {
-                    "skipped" => "skipped",
-                    "gone" => "gone",
-                    "chain" => "chain",
-                    "twice" => "twice",
-                    "gap" => "gap",
-                    "lost" => "lost",
-                    _ => "malformed",
-                },
-                said: r.get("said"),
-                bytes: r.get::<Option<i64>, _>("bytes").map(|v| v as u64),
-                sha256: r.get("sha256"),
-            })
-            .collect())
+        Ok(rows.iter().map(break_of).collect())
     }
 
     /// The first `load` answered on the agent after `after`, by its audit.

@@ -3,7 +3,7 @@
     service last answered with the operator's values where they differ or
     wait, and the two forms, an operator holder's. The runs and breaks are
     the trace store's page, opened from here. No inline script. -#}
-  <section class="pane">
+  <section class="pane" id="trace-pane">
     <header><h2>Trace store</h2><span class="backing built">built</span><span class="source">the catch and its catalog, never asked of the agent</span></header>
     <div class="body">
     {%- if trace.not_caught.is_empty() %}
@@ -33,7 +33,7 @@
     <p><span class="status hold warning">hold</span> {{ risk }}</p>
     {%- endif %}
     {%- if trace.operator %}
-    <form method="post" action="/agents/{{ trace.agent_id }}/trace/on-full" class="row" hx-post="/agents/{{ trace.agent_id }}/trace/on-full" hx-target="#trace-setting-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <form method="post" action="/agents/{{ trace.agent_id }}/trace/on-full" class="row" hx-post="/agents/{{ trace.agent_id }}/trace/on-full" hx-target="#trace-pane" hx-swap="outerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
       <input type="hidden" name="version" value="{{ trace.version }}">
       <label for="trace-on-full">When the buffer fills</label>
       <select id="trace-on-full" name="on_full" required>
@@ -42,13 +42,20 @@
       </select>
       <button type="submit" class="verb">Set</button>
     </form>
-    <form method="post" action="/agents/{{ trace.agent_id }}/trace/buffer" class="row" hx-post="/agents/{{ trace.agent_id }}/trace/buffer" hx-target="#trace-setting-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+    <form method="post" action="/agents/{{ trace.agent_id }}/trace/buffer" class="row" hx-post="/agents/{{ trace.agent_id }}/trace/buffer" hx-target="#trace-pane" hx-swap="outerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
       <input type="hidden" name="version" value="{{ trace.version }}">
       <label for="trace-buffer">Buffer, in bytes{% if !trace.bounds.is_empty() %}, {{ trace.bounds }}{% endif %}; empty takes the ceiling</label>
       <input type="text" id="trace-buffer" name="buffer" inputmode="numeric" value="{{ trace.buffer }}">
       <button type="submit" class="verb">Set</button>
     </form>
-    <div class="answer" id="trace-setting-answer" aria-live="polite"></div>
+    <div class="answer" id="trace-setting-answer" aria-live="polite">
+    {%- if let Some(answer) = trace.answer %}
+    <p>{% if let Some(mark) = answer.mark %}<span class="status hold">{{ mark }}</span> {% endif %}{{ answer.said }}</p>
+    {%- if !answer.first.is_empty() %}
+    <p class="note read">Recorded as <span class="mono">{{ answer.first }}</span>.</p>
+    {%- endif %}
+    {%- endif %}
+    </div>
     {%- endif %}
     </div>
     <footer>What stands is the agent's service's last answer, dated; a size takes effect from the next run's intake. Setting either is an operator's, audited, and the server asks the service at once.</footer>

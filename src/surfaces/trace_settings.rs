@@ -131,6 +131,16 @@ pub(super) struct TracePane {
     pub(super) buffer: String,
     /// The bounds the size form states: none before a ceiling is answered.
     pub(super) bounds: String,
+    /// **The answer to the person's change**, drawn in the pane that
+    /// asked it through htmx; none on the agent's page.
+    pub(super) answer: Option<PaneAnswer>,
+}
+
+/// The words of a change's answer, above the pane's forms.
+pub(super) struct PaneAnswer {
+    pub(super) mark: Option<&'static str>,
+    pub(super) said: String,
+    pub(super) first: String,
 }
 
 fn size_said(bytes: u64) -> String {
@@ -246,6 +256,7 @@ impl TracePane {
             bounds: answered
                 .map(|(a, _)| format!("from {BUFFER_FLOOR} to the ceiling, {}", a.ceiling))
                 .unwrap_or_default(),
+            answer: None,
         })
     }
 }
@@ -277,8 +288,9 @@ pub(super) enum Which {
     Buffer,
 }
 
-/// **The answer to a person's change**, in the pane that asked through
-/// htmx, or as a page of its own.
+/// **A change refused before its agent is resolved**, in the pane's
+/// answer slot through htmx, at its status, marked not asked and naming no
+/// agent, the pane left as it stood.
 #[derive(Template)]
 #[template(path = "trace_setting_answer.html")]
 struct AnswerFragment {
@@ -287,23 +299,18 @@ struct AnswerFragment {
     first: String,
 }
 
+/// **The pane, drawn again with a change's answer above its forms**, for
+/// htmx: the forms then carry the version the change wrote and the values
+/// that stand.
 #[derive(Template)]
-#[template(path = "trace_setting_page.html")]
-struct AnswerPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: super::Chrome,
-    label: String,
-    agent_id: String,
-    mark: Option<&'static str>,
-    said: String,
-    first: String,
+#[template(path = "agent_trace.html")]
+struct PaneFragment {
+    trace: TracePane,
 }
 
-/// **A change refused before anything was asked**, at its status: in the
-/// pane through htmx, marked not asked and naming no agent; as its words
-/// otherwise.
+/// **A change refused before its agent is resolved**, at its status: in
+/// the pane's answer slot through htmx (`hx-retarget`), marked not asked
+/// and naming no agent; as its words otherwise.
 fn refused(htmx: bool, status: StatusCode, words: impl Into<String>) -> Response {
     let words = words.into();
     if !htmx {
@@ -316,8 +323,62 @@ fn refused(htmx: bool, status: StatusCode, words: impl Into<String>) -> Response
     })
     .render()
     {
-        Ok(html) => (status, Html(html)).into_response(),
+        Ok(html) => (
+            status,
+            [
+                ("hx-retarget", "#trace-setting-answer"),
+                ("hx-reswap", "innerHTML"),
+            ],
+            Html(html),
+        )
+            .into_response(),
         Err(e) => fault(e),
+    }
+}
+
+/// **A change answered once its agent is resolved** (Spec 7.11): through
+/// htmx, the pane drawn again at 200 with the words above its forms, as the
+/// prompt box answers, so a refusal is shown and the next change carries
+/// the version this one left; as its words at `status` otherwise, a done
+/// change 303 to the agent's page.
+async fn answered(
+    store: &Store,
+    listener: &Listener,
+    row: &Agent,
+    htmx: bool,
+    status: StatusCode,
+    answer: PaneAnswer,
+) -> Response {
+    if !htmx {
+        if status == StatusCode::OK {
+            return (
+                StatusCode::SEE_OTHER,
+                [(
+                    axum::http::header::LOCATION,
+                    format!("/agents/{}", row.agent_id.as_str()),
+                )],
+            )
+                .into_response();
+        }
+        return (status, answer.said).into_response();
+    }
+    let mut trace = match TracePane::of(store, listener, row, true).await {
+        Ok(trace) => trace,
+        Err(e) => return fault(e),
+    };
+    trace.answer = Some(answer);
+    match (PaneFragment { trace }).render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// A refusal's words in the pane, marked not asked.
+fn not_asked(words: impl Into<String>) -> PaneAnswer {
+    PaneAnswer {
+        mark: Some("not asked"),
+        said: words.into(),
+        first: String::new(),
     }
 }
 
@@ -472,7 +533,17 @@ pub(super) async fn change(
     };
     let (on_full, buffer) = match judged(which, &form, setting.as_ref()) {
         Ok(values) => values,
-        Err(why) => return refused(htmx, StatusCode::UNPROCESSABLE_ENTITY, why),
+        Err(why) => {
+            return answered(
+                &store,
+                &seams.asker,
+                &row,
+                htmx,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                not_asked(why),
+            )
+            .await;
+        }
     };
     let first = match store
         .audit_first(principal, Target::Agent(id.as_str()), ACTION)
@@ -497,19 +568,27 @@ pub(super) async fn change(
         Ok(Changed::Done) => {}
         Ok(Changed::AuthorityGone) => {
             let _ = store.audit_outcome(&first, false).await;
-            return refused(
+            return answered(
+                &store,
+                &seams.asker,
+                &row,
                 htmx,
                 StatusCode::FORBIDDEN,
-                "your session or your operator grant ended before the change",
-            );
+                not_asked("your session or your operator grant ended before the change"),
+            )
+            .await;
         }
         Ok(Changed::Stale) => {
             let _ = store.audit_outcome(&first, false).await;
-            return refused(
+            return answered(
+                &store,
+                &seams.asker,
+                &row,
                 htmx,
                 StatusCode::CONFLICT,
-                "the settings changed since you read them; read them again",
-            );
+                not_asked("the settings changed since you read them; read them again"),
+            )
+            .await;
         }
         Err(e) => {
             if !unknown {
@@ -519,41 +598,19 @@ pub(super) async fn change(
         }
     }
     let said = landed_within(&seams.asker, &id, seams.asker.silence()).await;
-    if htmx {
-        return match (AnswerFragment {
+    answered(
+        &store,
+        &seams.asker,
+        &row,
+        htmx,
+        StatusCode::OK,
+        PaneAnswer {
             mark: None,
             said,
             first,
-        })
-        .render()
-        {
-            Ok(html) => Html(html).into_response(),
-            Err(e) => fault(e),
-        };
-    }
-    let (admin, chrome) = match (
-        store.is_admin(&session.person_id).await,
-        super::Chrome::for_agent(&store, &session.person_id, id.as_str()).await,
-    ) {
-        (Ok(admin), Ok(chrome)) => (admin, chrome),
-        (Err(e), _) | (_, Err(e)) => return fault(e),
-    };
-    match (AnswerPage {
-        here: "agents",
-        who: session.name,
-        admin,
-        chrome,
-        label: format!("{}/{}", row.r#box, row.name),
-        agent_id: id.as_str().to_owned(),
-        mark: None,
-        said,
-        first,
-    })
-    .render()
-    {
-        Ok(html) => Html(html).into_response(),
-        Err(e) => fault(e),
-    }
+        },
+    )
+    .await
 }
 
 /// A run as the store's page lists it.
@@ -583,7 +640,11 @@ pub(super) struct FeedView {
     closed: bool,
     joined: String,
     runs: Vec<RunLine>,
+    /// The feed's runs not shown, the earliest, past [`crate::store::catch::RUNS_SHOWN`].
+    runs_before: u64,
     breaks: Vec<BreakLine>,
+    /// The feed's breaks not shown, the earliest, past [`crate::store::catch::BREAKS_SHOWN`].
+    breaks_before: u64,
 }
 
 fn run_line(run: RunRow) -> RunLine {
@@ -624,17 +685,44 @@ struct StorePage {
     agent_id: String,
     label: String,
     feeds: Vec<FeedView>,
+    /// The page of older feeds, where any stands past these.
+    older: Option<String>,
+    /// Whether this page starts past the latest feeds.
+    paged: bool,
 }
 
-/// **The trace store's page** (Spec 7.11): every feed of the agent, the
-/// latest first, with its runs and breaks, for every grant holder; no grant
-/// answers as an unknown agent, and the identity's shape is checked first.
+/// The store page's query: `before`, a feed's place, for older feeds.
+#[derive(serde::Deserialize)]
+pub(super) struct StoreQuery {
+    before: Option<String>,
+}
+
+/// **The trace store's page** (Spec 7.11): the agent's latest
+/// [`crate::store::catch::FEEDS_SHOWN`] feeds, or those before a place, with a link to older
+/// ones, each with its latest [`crate::store::catch::RUNS_SHOWN`] runs and [`crate::store::catch::BREAKS_SHOWN`]
+/// breaks and a count of the rest, in one read per level, for every grant
+/// holder; no grant answers as an unknown agent, and the identity's shape
+/// and the query's are checked first.
 pub(super) async fn store_page(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
     agent: String,
+    query: StoreQuery,
 ) -> Response {
+    let before = match query.before.as_deref() {
+        None => None,
+        Some(place) => match place.parse::<i32>() {
+            Ok(place) if place >= 1 => Some(place),
+            _ => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "before names a feed's place, a whole number from 1",
+                )
+                    .into_response();
+            }
+        },
+    };
     let (session, id, _roles) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
         Err(answer) => return answer,
@@ -644,26 +732,33 @@ pub(super) async fn store_page(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     };
-    let mut feeds = Vec::new();
-    let rows = match store.feeds_of(&id).await {
-        Ok(rows) => rows,
+    let (rows, older) = match store.feeds_shown(&id, before).await {
+        Ok(read) => read,
         Err(e) => return fault(e),
     };
-    for feed in rows {
-        let (runs, breaks) = match (
-            store.runs_of_feed(&feed.feed_id).await,
-            store.breaks_of_feed(&feed.feed_id).await,
-        ) {
+    let ids: Vec<String> = rows.iter().map(|f| f.feed_id.clone()).collect();
+    let (mut runs, mut breaks) =
+        match (store.runs_shown(&ids).await, store.breaks_shown(&ids).await) {
             (Ok(runs), Ok(breaks)) => (runs, breaks),
             (Err(e), _) | (_, Err(e)) => return fault(e),
         };
+    let older = older
+        .then(|| rows.last().map(|f| f.place))
+        .flatten()
+        .map(|place| format!("/agents/{}/trace/store?before={place}", id.as_str()));
+    let mut feeds = Vec::new();
+    for feed in rows {
+        let (runs, every_run) = runs.remove(&feed.feed_id).unwrap_or_default();
+        let (breaks, every_break) = breaks.remove(&feed.feed_id).unwrap_or_default();
         feeds.push(FeedView {
             said: feed_said(&feed),
             place: feed.place,
             began: when(feed.began_at),
             closed: feed.closed,
             joined: feed.joined.clone().unwrap_or_default(),
+            runs_before: every_run.saturating_sub(runs.len() as u64),
             runs: runs.into_iter().map(run_line).collect(),
+            breaks_before: every_break.saturating_sub(breaks.len() as u64),
             breaks: breaks.into_iter().map(break_line).collect(),
         });
     }
@@ -682,6 +777,8 @@ pub(super) async fn store_page(
         agent_id: id.as_str().to_owned(),
         label: format!("{}/{}", row.r#box, row.name),
         feeds,
+        older,
+        paged: before.is_some(),
     })
     .render()
     {
@@ -695,6 +792,34 @@ pub(super) async fn store_page(
 /// sentence for `descriptors_unusable`, and the service's word named only
 /// where one of the answer's members is one of its three. `None` for any
 /// other answer.
+/// **Whether the catch caught the last run's `end`**, read from the
+/// catalog: a run of the latest feed neither ended nor closed.
+async fn last_run_open(store: &Store, id: &AgentId) -> anyhow::Result<bool> {
+    Ok(match store.latest_feed(id).await? {
+        Some(feed) => store
+            .runs_of_feed(&feed.feed_id)
+            .await?
+            .iter()
+            .any(|r| r.end_reason.is_none() && !r.closed),
+        None => false,
+    })
+}
+
+/// **A load refused naming `busy`, said by the catalog** (Spec 7.11): a
+/// run whose `end` the catch did not take is the lines an unload under
+/// `hold` left; none is another reason; a catalog that cannot be read is
+/// Weaver Web's own fault, never said as either.
+pub(crate) fn busy_said(open: anyhow::Result<bool>) -> String {
+    match open {
+        Ok(true) => "The agent's service refused the load, naming busy: it still holds the run's last lines, which an unload under hold left while Weaver Web was away. A load proceeds once Weaver Web has taken them.".to_owned(),
+        Ok(false) => "The agent's service refused the load, naming busy: it is busy for another reason. Ask the load again.".to_owned(),
+        Err(e) => {
+            tracing::error!("the trace store's catalog could not be read for a load's refusal: {e:#}");
+            "The agent's service refused the load, naming busy. Weaver Web could not read its trace store to say whether the service still holds the last run's lines; its own log says why. Ask the load again.".to_owned()
+        }
+    }
+}
+
 pub(super) async fn load_refusal_said(
     store: &Store,
     id: &AgentId,
@@ -714,22 +839,7 @@ pub(super) async fn load_refusal_said(
         .filter_map(|(_, v)| v.as_str())
         .find(|v| matches!(*v, "busy" | "stopping" | "buffer_full"));
     Some(match word {
-        Some("busy") => {
-            // **Whether the catch caught the last run's `end`**, read from
-            // the catalog: a run of the latest feed neither ended nor closed.
-            let open = match store.latest_feed(id).await {
-                Ok(Some(feed)) => match store.runs_of_feed(&feed.feed_id).await {
-                    Ok(runs) => runs.iter().any(|r| r.end_reason.is_none() && !r.closed),
-                    Err(_) => false,
-                },
-                _ => false,
-            };
-            if open {
-                "The agent's service refused the load, naming busy: it still holds the run's last lines, which an unload under hold left while Weaver Web was away. A load proceeds once Weaver Web has taken them.".to_owned()
-            } else {
-                "The agent's service refused the load, naming busy: it is busy for another reason. Ask the load again.".to_owned()
-            }
-        }
+        Some("busy") => busy_said(last_run_open(store, id).await),
         Some("stopping") => "The agent's service refused the load, naming stopping: it is stopping. Ask the load again after it starts.".to_owned(),
         Some(_) => "The agent's service refused the load, naming buffer_full: the agent's buffer has no room for the service's own lines until lines are taken.".to_owned(),
         None => "The agent's service did not open the run's record. Ask the load again once the trace's state on the agent's page shows lines taken and the service standing.".to_owned(),

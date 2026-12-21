@@ -355,10 +355,14 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .route(
             "/agents/{agent}/trace/store",
             get(
-                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Query(query): Query<super::trace_settings::StoreQuery>| {
                     let seams = store_seams.clone();
                     async move {
-                        super::trace_settings::store_page(store, &seams, headers, agent).await
+                        super::trace_settings::store_page(store, &seams, headers, agent, query)
+                            .await
                     }
                 },
             ),
@@ -707,6 +711,13 @@ struct RunView {
     /// **The unload's risk under `hold` while the lines are not taken**
     /// (Spec 7.11, contract section 8.5.5), said beside the verbs.
     unload_risk: Option<&'static str>,
+}
+
+impl RunView {
+    /// Whether `verb` is among the verbs offered.
+    fn offers(&self, verb: &str) -> bool {
+        self.verbs.iter().any(|v| v.verb == verb && v.why.is_none())
+    }
 }
 
 /// Why a verb the person's grants carry is not offered where the
@@ -1146,7 +1157,7 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         Err(e) => return fault(e),
     };
     let mut run = RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id));
-    run.unload_risk = match unload_risk(&store, &seams.asker, &row).await {
+    run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,
         Err(e) => return fault(e),
     };
@@ -1154,12 +1165,17 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
 }
 
 /// **The unload's risk, said beside the verbs** (Spec 7.11), where
-/// `unload` is among them, `hold` is in force and the lines are not taken.
+/// `unload` is among them offered, `hold` is in force and the lines are not
+/// taken; where it is not offered, nothing is read.
 async fn unload_risk(
     store: &Store,
     listener: &Listener,
     row: &Agent,
+    run: &RunView,
 ) -> anyhow::Result<Option<&'static str>> {
+    if !run.offers("unload") {
+        return Ok(None);
+    }
     Ok(super::trace_settings::unload_at_risk(store, listener, row)
         .await?
         .then_some(super::trace_settings::UNLOAD_RISK))
@@ -1334,7 +1350,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         &granted,
         seams.asker.asks_show_at_close(&row.agent_id),
     );
-    run.unload_risk = match unload_risk(&store, &seams.asker, &row).await {
+    run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,
         Err(e) => return fault(e),
     };
@@ -2032,6 +2048,7 @@ async fn held_answer(
         took: shown.took,
         missed: shown.missed,
         stderr: shown.stderr,
+        // A held turn's answer: never a load's, so never a load's refusal.
         feed_said: None,
     };
     if htmx {

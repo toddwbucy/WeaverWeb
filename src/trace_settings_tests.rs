@@ -106,7 +106,8 @@ async fn records(o: &Operated) -> Vec<(Option<String>, Option<String>)> {
 ///
 /// Perturbation: draw the store's values as what stands. The page then
 /// says the operator's `mark_gap` and 48 MiB as the answer, and the test
-/// fails on the service's `hold`.
+/// fails on the service's `hold`. And draw the risk beside the verbs
+/// whatever they offer: the observer's page then says it twice.
 #[tokio::test]
 async fn the_page_says_the_trace_state_and_the_services_answer() {
     let Some(o) = operated(&["show", "unload"]).await else {
@@ -187,6 +188,11 @@ async fn the_page_says_the_trace_state_and_the_services_answer() {
         "{observed}"
     );
     assert!(!observed.contains("/trace/on-full") && !observed.contains("/trace/buffer"));
+    assert_eq!(
+        observed.matches(risk).count(),
+        1,
+        "beside the setting alone, since no unload is offered an observer: {observed}"
+    );
 
     // **Under mark_gap in force no risk is said.**
     answered(&o, OnFull::MarkGap, 64 * MIB, 64 * MIB).await;
@@ -320,16 +326,15 @@ async fn a_change_is_refused_in_the_admin_writes_order() {
     );
 
     // Through: the row moves, and with no admin-con stating the feed the
-    // setting waits.
-    let (status, body) = post(
-        &o,
+    // setting waits, said in the pane drawn again.
+    let (status, _, body) = htmx(
+        &o.rig.app,
+        &format!("/agents/{}/trace/on-full", o.karl),
+        &form(&[("version", "0"), ("on_full", "mark_gap")]),
         &o.bea_session,
-        "on-full",
-        &[("version", "0"), ("on_full", "mark_gap")],
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    crate::surfaces::assert_framed(&body);
     assert!(
         body.contains("waits for the next opening of the trace connection"),
         "{body}"
@@ -341,14 +346,20 @@ async fn a_change_is_refused_in_the_admin_writes_order() {
         (Some(OnFull::MarkGap), None, 1)
     );
     assert_eq!(row.set_by.as_deref(), Some(o.bea.as_str()));
-    let (status, _) = post(
-        &o,
+    // A post made without htmx: 303 to the agent's page.
+    let (status, headers, _) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/trace/buffer", o.karl),
+        Some(form(&[("version", "1"), ("buffer", "50331648")])),
         &o.bea_session,
-        "buffer",
-        &[("version", "1"), ("buffer", "50331648")],
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        headers.get(axum::http::header::LOCATION).unwrap(),
+        &format!("/agents/{}", o.karl)
+    );
     let row = s.trace_setting(&id).await.unwrap().unwrap();
     assert_eq!(
         (row.on_full, row.buffer, row.version),
@@ -387,7 +398,7 @@ async fn a_change_is_refused_in_the_admin_writes_order() {
         &[("version", "2"), ("buffer", "")],
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::SEE_OTHER);
     let row = s.trace_setting(&id).await.unwrap().unwrap();
     assert_eq!((row.buffer, row.version), (None, 3));
 }
@@ -742,4 +753,199 @@ async fn htmx(
         .await
         .unwrap();
     (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// The version a pane's forms carry, read from its markup.
+fn versions(pane: &str) -> Vec<String> {
+    pane.match_indices(r#"name="version" value=""#)
+        .map(|(at, m)| {
+            pane[at + m.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect()
+        })
+        .collect()
+}
+
+/// **A change through htmx is answered with the pane drawn again** (Spec
+/// 7.11): its forms carry the version the change left, so a second change,
+/// of either setting, goes through; a refusal once the agent is resolved
+/// is the pane at 200 with its words, which the page's htmx swaps, a 422
+/// among them; a refusal before it goes to the answer slot alone at its
+/// status, the pane left standing.
+///
+/// Perturbation: answer htmx with the answer's words alone, as before. The
+/// answer then carries no form and no version, and the test fails on it.
+#[tokio::test]
+async fn a_change_through_htmx_leaves_the_forms_at_the_version_it_wrote() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    answered(&o, OnFull::Hold, 64 * MIB, 64 * MIB).await;
+    let uri = |setting: &str| format!("/agents/{}/trace/{setting}", o.karl);
+    let (status, _, pane) = htmx(
+        &o.rig.app,
+        &uri("on-full"),
+        &form(&[("version", "0"), ("on_full", "mark_gap")]),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pane}");
+    assert!(pane.contains(r#"id="trace-pane""#), "{pane}");
+    assert_eq!(versions(&pane), ["1", "1"], "both forms: {pane}");
+    let (status, _, pane) = htmx(
+        &o.rig.app,
+        &uri("buffer"),
+        &form(&[("version", &versions(&pane)[1]), ("buffer", "50331648")]),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pane}");
+    assert!(!pane.contains("changed since you read them"), "{pane}");
+    assert_eq!(versions(&pane), ["2", "2"]);
+    assert!(
+        pane.contains("the operator&#39;s: 50331648 bytes (48 MiB)"),
+        "the values that stand: {pane}"
+    );
+    let id: AgentId = o.karl.parse().unwrap();
+    let row = o.rig.store().trace_setting(&id).await.unwrap().unwrap();
+    assert_eq!(
+        (row.on_full, row.buffer, row.version),
+        (Some(OnFull::MarkGap), Some(48 * MIB), 2)
+    );
+    // A value out of its bounds: the pane, at 200, with its words.
+    let (status, headers, pane) = htmx(
+        &o.rig.app,
+        &uri("buffer"),
+        &form(&[("version", "2"), ("buffer", "1")]),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pane}");
+    assert!(headers.get("hx-retarget").is_none());
+    assert!(
+        pane.contains(r#"id="trace-pane""#) && pane.contains("not asked"),
+        "{pane}"
+    );
+    assert_eq!(versions(&pane), ["2", "2"]);
+    // Before the agent is resolved: the answer slot alone, at its status.
+    let s = o.rig.store();
+    let (cal, cal_session) = signed_in(&o.rig.app, s, &mut authenticator(), "cal").await;
+    assert!(
+        host::grant_add(s, &cal, "observer", Some(&o.karl), None)
+            .await
+            .ok
+    );
+    let (status, headers, body) = htmx(
+        &o.rig.app,
+        &uri("on-full"),
+        &form(&[("version", "2"), ("on_full", "hold")]),
+        &cal_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(headers.get("hx-retarget").unwrap(), "#trace-setting-answer");
+    assert!(!body.contains("trace-pane"), "{body}");
+}
+
+/// **The trace store's page is bounded** (Spec 7.11): the latest 20 feeds,
+/// a link to older ones; each feed's latest 100 runs and 100 breaks with a
+/// count of the rest; the older page links back to the latest; a `before`
+/// that names no place is refused 400.
+///
+/// Perturbation: read every feed, with no bound. The page then draws all
+/// 22, and the count of feeds fails.
+#[tokio::test]
+async fn the_store_page_is_bounded() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let pool = &o.rig.store().pool;
+    sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, joined) \
+         SELECT 'tf-' || lpad(to_hex(p), 16, '0'), $1, lpad(to_hex(p), 16, '0'), p, \
+         CASE WHEN p = 1 THEN NULL ELSE 'joined' END FROM generate_series(1, 22) p",
+    )
+    .bind(&o.karl)
+    .execute(pool)
+    .await
+    .unwrap();
+    let latest = "tf-0000000000000016";
+    sqlx::query(
+        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+         SELECT $1, r, repeat('b', 64), r FROM generate_series(1, 102) r",
+    )
+    .bind(latest)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO trace_break (feed_id, n, kind, said) \
+         SELECT $1, b, 'gap', 'break number ' || b || '.' FROM generate_series(1, 103) b",
+    )
+    .bind(latest)
+    .execute(pool)
+    .await
+    .unwrap();
+    let uri = format!("/agents/{}/trace/store", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    crate::surfaces::assert_framed(&page);
+    assert_eq!(page.matches("<h2>Feed ").count(), 20, "{page}");
+    assert!(page.contains("<h2>Feed 22</h2>") && page.contains("<h2>Feed 3</h2>"));
+    assert!(!page.contains("<h2>Feed 2</h2>"));
+    assert!(page.contains(&format!("{uri}?before=3")), "{page}");
+    assert!(
+        page.contains("2 earlier runs of this feed are not shown"),
+        "{page}"
+    );
+    assert!(page.contains("<td>3 to 3</td>") && !page.contains("<td>2 to 2</td>"));
+    assert!(
+        page.contains("3 earlier breaks of this feed are not shown"),
+        "{page}"
+    );
+    assert!(page.contains("break number 4.") && !page.contains("break number 3."));
+    assert!(page.contains("break number 103."));
+    let (status, _, older) = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("{uri}?before=3"),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{older}");
+    assert_eq!(older.matches("<h2>Feed ").count(), 2, "{older}");
+    assert!(older.contains("<h2>Feed 2</h2>") && older.contains("<h2>Feed 1</h2>"));
+    assert!(older.contains("The latest feeds") && !older.contains(">Older feeds</a>"));
+    for before in ["0", "x", "-1"] {
+        let (status, _, _) = send_as(
+            &o.rig.app,
+            "GET",
+            &format!("{uri}?before={before}"),
+            None,
+            &o.bea_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{before}");
+    }
+}
+
+/// **A catalog that cannot be read is said as Weaver Web's fault** (Spec
+/// 7.11): a load refused naming `busy` is said by whether the last run's
+/// `end` was caught, and never as "another reason" where the catalog was
+/// not read.
+///
+/// Perturbation: read a failed catalog as no run open. The sentence then
+/// says another reason, and the test fails on it.
+#[test]
+fn a_catalog_not_read_is_said_as_weaver_webs_fault() {
+    let said = crate::surfaces::trace_settings::busy_said(Err(anyhow::anyhow!("no store")));
+    assert!(
+        said.contains("Weaver Web could not read its trace store"),
+        "{said}"
+    );
+    assert!(!said.contains("another reason"), "{said}");
+    assert!(crate::surfaces::trace_settings::busy_said(Ok(false)).contains("another reason"));
+    assert!(crate::surfaces::trace_settings::busy_said(Ok(true)).contains("last lines"));
 }

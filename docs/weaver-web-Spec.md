@@ -12922,7 +12922,8 @@ three words**, `busy`, `stopping` or `buffer_full`, and then says:
   `end`: the agent's service still holds the run's last lines, which an unload under `hold`
   left while Weaver Web was away, and a load proceeds once Weaver Web has taken them;
 - naming `busy` once the catch has caught the run's `end`: the agent's service is busy for
-  another reason, and the load is asked again;
+  another reason, and the load is asked again; where the catalog cannot be read to say
+  which, the page says that Weaver Web could not read its trace store, never either reason;
 - naming `stopping`: the agent's service is stopping, and the load is asked again after it
   starts;
 - naming `buffer_full`: the agent's buffer has no room for the service's own lines until
@@ -12944,7 +12945,12 @@ operator's values where they differ or wait) with the two settings' forms beside
 `operator` holder; the runs, the breaks and the drops are a page of their own,
 `/agents/{ag}/trace/store`, opened from that line and read only when it is opened, so the
 agent's page reads no run's row and no break's. That page answers as the agent's page does:
-no grant is the unknown agent's 404, the identity's shape is checked first (400).
+no grant is the unknown agent's 404, the identity's shape is checked first (400). **It is
+bounded**: the agent's latest 20 feeds, and a link to the 20 before the last shown
+(`?before=` its place, any other value 400), which links back to the latest; each feed with
+its latest 100 runs and its latest 100 breaks, and a count of those not shown, read in one
+query per level whatever the number of feeds. The catalog's rows are never removed, so its
+page never reads all of them.
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
 is our administrative console so this is where that decision is made by the operator NOT in
@@ -12958,8 +12964,8 @@ the agent, audited as the other operator writes are:
   8.5.5): past the leave's deadline the records still queued are forfeited, `unload` among
   them, and the `unload` is refused `DescriptorsUnusable`, so the leave's save point is
   not published and the next load resets to the latest one published before. The page
-  says so beside the setting and beside `unload` while the agent's lines are not being
-  taken, and that setting `mark_gap` first lets the drain finish, at the cost of a marked
+  says so beside the setting, and beside `unload` where it is offered among the person's
+  verbs, while the agent's lines are not being taken, and that setting `mark_gap` first lets the drain finish, at the cost of a marked
   gap. It is kept per
   agent in the store, and the server asks `trace_full` with it (below). The service's answer
   names the setting in force, and the page shows that answer, not the store's value, as what
@@ -13048,7 +13054,14 @@ the agent, audited as the other operator writes are:
   answered, and refused while no ceiling has been answered), refused 422 before any record;
   the version the page read, a stale one 409; then the audited write and the server's ask in
   a task the request cannot cut. The page answers with the service's answer where it comes
-  within the page's wait, and says the change was asked where it does not.
+  within the page's wait, and says the change was asked where it does not. **Through htmx,
+  every answer once the agent is resolved is the pane drawn again at 200**, as the prompt
+  box answers, with the answer's words above the forms: a done change, the bounds' 422, a
+  stale 409 and an authority ended are each shown, since the page's htmx swaps no 422, and
+  the forms then carry the version the change left and the values that stand. A refusal
+  before the agent is resolved (400, 403, 404) goes to the pane's answer slot alone at its
+  status, the pane left standing. A post made without htmx answers a done change 303 to the
+  agent's page, and a refusal at its status in its words.
 - **Keeping or dropping a run's trace**: every run is kept until a person drops it. A drop
   removes the run's file and keeps its catalog row, marked dropped with who and when, its
   first `prev` and its end hash kept, so the chain around it can still be checked. A run
@@ -16539,11 +16552,14 @@ a local address, through the same seam that sets the API's base.
 | past the server's own wait an ask is written not confirmed, a late answer to it still lands, and an older ask's not confirmed never writes over a later ask's answer (section 7.11) | `past_the_servers_wait_an_ask_is_not_confirmed_and_a_late_answer_lands` in `src/link/trace_setting_tests.rs`: drop the last-ask guard from `trace_unconfirmed`, and the older ask's not confirmed writes over the later answer; land a late answer's outcome only where none of its ask stands, and the late answer never lands |
 | a cleared size refused against a lower ceiling is asked again as a read (section 7.11) | `a_cleared_size_refused_against_a_lower_ceiling_is_read_again` in `src/link/trace_setting_tests.rs`: drop the read asked again, and none comes after the refusal |
 | admin-con answers a refusal outside the contract's shape `unknown` and never carries it (section 7.11) | `a_refusal_outside_the_contracts_shape_is_answered_unknown` in `src/link/trace_setting_tests.rs`: carry every refusal as the service gave it, and the first case comes back a refusal |
-| the agent's page says whether the trace is caught and why not, the settings as the service last answered them, dated, with the operator's values where they differ or wait, and the unload's risk under `hold` beside the setting and beside the verbs while nothing is taken; the forms are an `operator` holder's (section 7.11) | `the_page_says_the_trace_state_and_the_services_answer` in `src/trace_settings_tests.rs`: draw the store's values as what stands, and the page says the operator's `mark_gap` where the service answered `hold` |
+| the agent's page says whether the trace is caught and why not, the settings as the service last answered them, dated, with the operator's values where they differ or wait, and the unload's risk under `hold` beside the setting, and beside the verbs where `unload` is offered, while nothing is taken; the forms are an `operator` holder's (section 7.11) | `the_page_says_the_trace_state_and_the_services_answer` in `src/trace_settings_tests.rs`: draw the store's values as what stands, and the page says the operator's `mark_gap` where the service answered `hold`; draw the risk beside the verbs whatever they offer, and the observer's page says it twice |
 | a person's change of a trace setting is refused in the admin writes' order: the form (400), the grant (404 as an unknown agent, 403), each one refusal record, the value's bounds (422) before any record, a stale version (409) after its first record (section 7.11) | `a_change_is_refused_in_the_admin_writes_order` in `src/trace_settings_tests.rs`: judge the size after the first record is written, and a refused size leaves a record |
 | a change is answered with the service's answer within the page's wait, the server asking `trace_full` with the store's values (section 7.11) | `a_change_is_answered_with_the_services_answer` in `src/trace_settings_tests.rs`: answer the page before the ask, and no `trace_full` is asked of the connection |
-| the trace store's page lists every feed of the agent, the latest first, with its runs and breaks, and the agent's page reads none of them (section 7.11) | `the_store_page_lists_the_feeds_runs_and_breaks` in `src/trace_settings_tests.rs`: list the runs on the agent's page, and it carries a run's identity |
+| a change through htmx is answered with the pane drawn again at 200, its forms at the version the change left, a 422 among the answers so drawn; a refusal before the agent is resolved goes to the answer slot at its status; a post without htmx is answered 303 (section 7.11) | `a_change_through_htmx_leaves_the_forms_at_the_version_it_wrote` in `src/trace_settings_tests.rs`: answer htmx with the answer's words alone, and the answer carries no form and no version |
+| the trace store's page lists the agent's feeds, the latest first, with its runs and breaks, and the agent's page reads none of them (section 7.11) | `the_store_page_lists_the_feeds_runs_and_breaks` in `src/trace_settings_tests.rs`: list the runs on the agent's page, and it carries a run's identity |
+| the trace store's page is bounded: the latest 20 feeds with a link to older ones, each feed's latest 100 runs and 100 breaks with a count of the rest, a `before` that names no place 400 (section 7.11) | `the_store_page_is_bounded` in `src/trace_settings_tests.rs`: read every feed, with no bound, and the page draws all 22 |
 | a load refused `descriptors_unusable` is one sentence, the service's word named only where a member carries `busy`, `stopping` or `buffer_full`, `busy` by whether the run's `end` was caught (section 7.11) | `a_load_refused_is_said_in_weaver_webs_words` in `src/trace_settings_tests.rs`: read the word from the answer's `kind` alone, and a member naming `busy` is said as the one sentence |
+| a load refused naming `busy` where the catalog cannot be read is said as Weaver Web's fault, never as another reason (section 7.11) | `a_catalog_not_read_is_said_as_weaver_webs_fault` in `src/trace_settings_tests.rs`: read a failed catalog as no run open, and the sentence says another reason |
 | a gap is said by the setting its drop happened under, `mark_gap` wherever it stood since the last kept worker line (section 7.11) | `a_gap_is_said_by_the_setting_its_drop_happened_under` in `src/link/catch_tests.rs`: say a gap by the setting in force when it comes, and the gap after the `on_full` naming `hold` is said as `hold`'s |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

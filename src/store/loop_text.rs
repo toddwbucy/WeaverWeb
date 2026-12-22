@@ -43,6 +43,18 @@ pub struct LoopVersion {
     pub saved_at: DateTime<Utc>,
 }
 
+/// A stored version listed, without its text.
+#[derive(Debug, Clone)]
+pub struct LoopListed {
+    pub loop_id: String,
+    pub version: i32,
+    pub bytes: i32,
+    pub sha256: String,
+    /// The name of the person who saved it.
+    pub saved_by: String,
+    pub saved_at: DateTime<Utc>,
+}
+
 /// The text's SHA-256, lowercase hex: the digest the row holds and the
 /// schema checks.
 pub fn digest(text: &str) -> String {
@@ -155,6 +167,36 @@ impl Store {
             saved_by: r.get("saved_by"),
             saved_at: r.get("saved_at"),
         }))
+    }
+
+    /// **The agent's newest versions, newest first, at most `most`**, each
+    /// without its text (Spec 6.5, act c): what the cycle page's loop editor
+    /// lists, with who saved each and when.
+    pub async fn loop_versions(
+        &self,
+        agent: &AgentId,
+        most: i64,
+    ) -> anyhow::Result<Vec<LoopListed>> {
+        let rows = sqlx::query(
+            "SELECT l.loop_id, l.version, l.bytes, l.sha256, p.name AS saved_by, l.saved_at \
+             FROM agent_loop l JOIN person p ON p.person_id = l.saved_by \
+             WHERE l.agent_id = $1 ORDER BY l.version DESC LIMIT $2",
+        )
+        .bind(agent.as_str())
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| LoopListed {
+                loop_id: r.get("loop_id"),
+                version: r.get("version"),
+                bytes: r.get("bytes"),
+                sha256: r.get("sha256"),
+                saved_by: r.get("saved_by"),
+                saved_at: r.get("saved_at"),
+            })
+            .collect())
     }
 
     /// **One saved version of the agent's**, by its `lp-` identity, or none

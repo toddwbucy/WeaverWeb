@@ -52,6 +52,42 @@
   {%- if let Some(pre) = opened.pre %}
   <pre class="raw">{{ pre }}</pre>
   {%- endif %}
+  {%- if let Some(e) = loop_editor %}
+  {#- **The loop's text, edited in place** (Spec 6.5, act c): a text box
+      over the saved head with Save, the newest versions listed, Save drawn
+      disabled with its reason where operator is not held, never hidden;
+      at 409 the head now standing beside the person's text. The
+      textarea's text starts on the line after its tag, since a browser
+      drops one newline right after it. Drawing it asked nothing. -#}
+  <p class="note read">{{ e.head }}</p>
+  {%- if let Some(s) = e.standing %}
+  <p class="note read" role="alert">{{ e.moved }}</p>
+  <p class="note read">The head now standing: {{ s.said }}</p>
+  <pre class="raw">{{ s.text }}</pre>
+  {%- endif %}
+  {%- if e.operator %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loop">
+  <input type="hidden" name="version" value="{{ e.version }}">
+  <textarea name="text" aria-label="the loop's text" rows="24" spellcheck="false" autocomplete="off">
+{{ e.text }}</textarea>
+  <button type="submit">Save a version</button>
+  </form>
+  {%- else %}
+  <textarea aria-label="the loop's text" rows="24" spellcheck="false" autocomplete="off" readonly>
+{{ e.text }}</textarea>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loop"><button type="submit" disabled aria-describedby="loop-save-why">Save a version</button></form>
+  <p class="note read" id="loop-save-why">{{ e.why }}</p>
+  {%- endif %}
+  <p class="note">{{ e.save_said }} <a href="/agents/{{ agent_id }}/cycle?open=loops">The laid loops</a></p>
+  <p class="note">{{ e.grammar }}</p>
+  {%- if !e.versions.is_empty() %}
+  <ul>
+    {%- for v in e.versions %}
+    <li>{{ v }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- endif %}
   {%- if let Some(f) = loop_forms %}
   {#- **The loops' forms** (Spec 6.5, act d), each by its grant; each
       posts one ask, and drawing them asked nothing. -#}

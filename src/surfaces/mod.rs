@@ -23,6 +23,7 @@ pub mod columns;
 pub mod contracts;
 pub mod cycle;
 pub mod cycle_channels;
+pub mod cycle_loop;
 pub mod cycle_loops;
 pub mod cycle_tables;
 pub mod declare_pane;

@@ -68,6 +68,7 @@ pub mod sign_in;
 pub mod step_contracts;
 pub mod tables_refused;
 pub mod theme;
+pub mod trace_settings;
 pub mod wide;
 
 use axum::Router;

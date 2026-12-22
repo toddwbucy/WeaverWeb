@@ -95,7 +95,7 @@
 //! `ModelUnread`, which the server reads (admin-con parses no refusal class
 //! of admin's).
 
-use crate::link::admin_con::{INSTALL_STATE, Invoker};
+use crate::link::admin_con::{INSTALL_STATE, Invoker, TraceFullBack};
 use crate::link::admin_service::{
     self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, DEFAULT_LOOP, FIRST_VERSION, Final,
     GATE_ANSWER_BOUND, GATE_VERSION, HOLD_VERSION, HeldAnswer, LOOP_BOUND, LOOP_VERSION, LineError,
@@ -103,7 +103,7 @@ use crate::link::admin_service::{
     PROMPT_VERSION, PromptAnswer, Purpose, Refused, RunAnswer, SEED_VERSION, VERSION, word,
 };
 use crate::link::entries::Entries;
-use crate::link::frames::{Principal, VerbFault, VerbOutcome};
+use crate::link::frames::{Principal, TraceFullRefused, VerbFault, VerbOutcome};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -1606,6 +1606,94 @@ impl ServiceInvoker {
 }
 
 impl ServiceInvoker {
+    /// **The full-buffer setting and the buffer's size** (Spec 7.11; the
+    /// contract's section 8.5.4): one control connection, opened for this
+    /// ask alone, at version 11, one `trace_full` line and its answer. It
+    /// takes no invocation slot and runs no root line, so it goes while a
+    /// verb holds the slot. A service that opens below 11 is not asked; a
+    /// line written and not answered is `unknown`, since the service may
+    /// have applied it. admin-con bounds the whole.
+    pub async fn trace_full(
+        &self,
+        on_full: Option<admin_service::OnFull>,
+        buffer: Option<u64>,
+    ) -> Result<TraceFullBack, VerbFault> {
+        let fault = |kind: &str, message: String| VerbFault {
+            kind: kind.to_owned(),
+            message,
+        };
+        let mut conn = match self.control().await {
+            Ok(Opened::Open(conn)) => conn,
+            Ok(Opened::Refused(refusal)) => {
+                return Err(fault(
+                    VerbFault::NOT_STARTED,
+                    format!(
+                        "the service refused trace_full's connection, {}: {}",
+                        refusal.word, refusal.detail
+                    ),
+                ));
+            }
+            Err(e) => {
+                return Err(fault(
+                    VerbFault::NOT_STARTED,
+                    format!("trace_full's connection did not open: {e}"),
+                ));
+            }
+        };
+        if conn.version < admin_service::FEED_VERSION {
+            return Err(fault(
+                VerbFault::NOT_STARTED,
+                format!(
+                    "the service opened at version {}, below {}; trace_full was not asked",
+                    conn.version,
+                    admin_service::FEED_VERSION
+                ),
+            ));
+        }
+        if let Err(e) = conn.ask(&Ask::TraceFull { on_full, buffer }).await {
+            return Err(fault(
+                VerbFault::UNKNOWN,
+                format!(
+                    "trace_full could not be written whole, so whether it was applied is unknown: {e}"
+                ),
+            ));
+        }
+        let unknown = |why: String| {
+            Err(fault(
+                VerbFault::UNKNOWN,
+                format!("{why}, so whether trace_full was applied is unknown"),
+            ))
+        };
+        match conn.next_control().await {
+            Ok(Some(ControlLine::TraceFull(answer))) if answer.holds() => {
+                Ok(TraceFullBack::Answer(answer))
+            }
+            // **A refusal outside the contract's shape is not carried**: the
+            // server's door would refuse the whole connection for it, every
+            // verb in flight with it, and each reconnection again. It is
+            // the service's defect, answered `unknown` as a bad answer is.
+            Ok(Some(ControlLine::Refused(refusal))) => {
+                let refused = TraceFullRefused {
+                    word: refusal.word,
+                    ceiling: refusal.ceiling,
+                };
+                if refused.holds() {
+                    Ok(TraceFullBack::Refused(refused))
+                } else {
+                    unknown(
+                        "the service refused trace_full outside the contract's shape (a word not of [a-z_], 1 to 64 bytes, or a ceiling on a word other than buffer_refused)"
+                            .to_owned(),
+                    )
+                }
+            }
+            Ok(Some(other)) => unknown(format!("the service answered trace_full with {other:?}")),
+            Ok(None) => unknown("the service closed trace_full's connection unanswered".to_owned()),
+            Err(e) => unknown(format!(
+                "the service's answer to trace_full did not read: {e}"
+            )),
+        }
+    }
+
     /// **The agent's system prompt in** (Spec 7.4; the contract's section
     /// 8.12): `bytes`, whose digest the server named as `sha256`, to the
     /// service's `install_prompt`. Checked first, before a byte is written:
@@ -2255,6 +2343,14 @@ impl Invoker for ServiceInvoker {
     fn speaks_feed(&self) -> bool {
         self.version()
             .is_some_and(|v| v >= admin_service::FEED_VERSION)
+    }
+
+    async fn trace_full(
+        &self,
+        on_full: Option<admin_service::OnFull>,
+        buffer: Option<u64>,
+    ) -> Result<TraceFullBack, VerbFault> {
+        ServiceInvoker::trace_full(self, on_full, buffer).await
     }
 
     async fn install_named_loop(

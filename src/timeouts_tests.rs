@@ -85,6 +85,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/hugging_face/pull.rs", "work", Reads),       // the idle puller's wait for its wake
     ("src/hugging_face/pull.rs", "download", Reads),   // a read of a file's body
     ("src/hugging_face/pull.rs", "fetch", Reads),      // a fetch's answer, its body not read
+    ("src/link/admin_con.rs", "trace_full_worker", Socket), // trace_full's connection and answer, a fault past it
     ("src/link/admin_con.rs", "dial_relay", Socket), // the confirming opening, short of the caller's deadline
     ("src/link/admin_con.rs", "measure", Socket),
     ("src/link/admin_con.rs", "measure", Socket),
@@ -121,15 +122,16 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "start_doors", Reads),     // the lock's ping
     ("src/link/listener.rs", "answer_hold", Join),      // a held turn's answer asked again, 202
     ("src/link/listener.rs", "record_ask", WriteOutside), // the first record's hand-over
-    ("src/link/listener.rs", "ask", Channel),
-    ("src/link/listener.rs", "ask_held", Reads), // the held asks' semaphore
-    ("src/link/listener.rs", "ask_held", Reads), // `shared_hold`, rolled back when dropped
-    ("src/link/listener.rs", "ask_held", Reads), // a read in the hold
-    ("src/link/listener.rs", "ask_held", Reads), // a read in the hold
-    ("src/link/listener.rs", "ask_held", Reads), // the model's check, a read in the hold
-    ("src/link/listener.rs", "ask_held", WriteOutside), // the first record's hand-over
+    ("src/link/listener.rs", "enqueue", Channel),
+    ("src/link/listener.rs", "trace_full_once", Channel), // the answer's receiver, the ask written not confirmed past it
+    ("src/link/listener.rs", "ask_held", Reads),          // the held asks' semaphore
+    ("src/link/listener.rs", "ask_held", Reads),          // `shared_hold`, rolled back when dropped
+    ("src/link/listener.rs", "ask_held", Reads),          // a read in the hold
+    ("src/link/listener.rs", "ask_held", Reads),          // a read in the hold
+    ("src/link/listener.rs", "ask_held", Reads),          // the model's check, a read in the hold
+    ("src/link/listener.rs", "ask_held", WriteOutside),   // the first record's hand-over
     ("src/link/listener.rs", "ask_held", CommitsNothing), // the hold's commit
-    ("src/link/listener.rs", "reserve", Reads),  // a channel permit
+    ("src/link/listener.rs", "reserve", Reads),           // a channel permit
     ("src/link/listener.rs", "credential_stands", Reads), // the sweep's read of the register
     ("src/link/listener.rs", "prove_lock", Channel),
     ("src/link/listener.rs", "quiesce", Join), // the connections, aborted after the grace
@@ -192,6 +194,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/loop_page.rs", "reload", Join),    // the reload, 202 pending
     ("src/surfaces/reading.rs", "verb_shown", Join),  // a verb's answer, 202
     ("src/surfaces/reading.rs", "turn_shown", Join),  // a turn's answer, 202
+    ("src/surfaces/trace_settings.rs", "landed_within", Join), // the trace setting's answer
+    ("src/surfaces/trace_settings.rs", "drop_run", Join), // the catch's writer, which takes the drop past the page's wait
 ];
 
 /// The calls as the list holds them and as the scan finds them agree, file

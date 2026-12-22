@@ -77,6 +77,7 @@ pub(crate) mod state_tests;
 pub mod system_prompt;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod system_prompt_tests;
+pub mod trace_setting;
 pub mod transfer;
 pub mod tuple;
 

@@ -25,6 +25,9 @@
   <header><h2>Answer</h2><span class="backing built">built</span><span class="source">{% if answer.verb == "turn" %}gate-con{% else %}admin-con, <code>{{ answer.verb }}</code>{% endif %}</span></header>
   <div class="body">
   <p>{% if let Some(mark) = answer.mark %}<span class="status hold">{{ mark }}</span> {% endif %}{{ answer.kind }}{% match answer.exit %}{% when Some with (code) %} <span class="status {% if *code == 0 %}ok{% else %}fail{% endif %}">exit {{ code }}</span>{% when None %}{% endmatch %}{% if let Some(took) = answer.took %} <span class="note">{{ took }}</span>{% endif %}</p>
+  {%- if let Some(said) = answer.feed_said %}
+  <p>{{ said }}</p>
+  {%- endif %}
   {%- if !answer.first.is_empty() %}
   <p class="note read">Recorded as <span class="mono">{{ answer.first }}</span>.</p>
   {%- endif %}

@@ -1878,12 +1878,18 @@ async fn sync_folder(dir: &Path) -> std::io::Result<()> {
 /// at the start** (Spec 7.11), before any file is read: each feed the
 /// catalog names whose folder stands at `<store>/<feed>` and not at
 /// `<store>/<agent>/<feed>` is renamed there, its agent's folder made
-/// first, and each folder whose entries changed is synced, the agents'
-/// before the store's. A rename is atomic, so a start cut short leaves each
-/// feed's folder at one place or the other, and the next start moves the
-/// rest. **A feed whose folder stands at both places refuses the start**,
-/// both named: neither is overwritten, merged or removed. A folder the
-/// catalog names no feed for is left where it stands, as it always was.
+/// first. A rename is atomic, so a start cut short leaves each feed's
+/// folder at one place or the other, and the next start moves the rest.
+/// **A feed whose folder stands at both places refuses the start**, both
+/// named: neither is overwritten, merged or removed. A folder the catalog
+/// names no feed for is left where it stands, as it always was.
+///
+/// **Every start syncs what a move may have changed, before it goes on or
+/// refuses**: each agent's folder that holds a feed the catalog names, then
+/// the store's. So a rename made before a refusal, or by a start cut short
+/// between its rename and its sync, is made durable by this start whether
+/// or not it moves anything itself, and a feed never returns to its old
+/// place after a power loss.
 async fn move_into_agents(
     dir: &Path,
     feeds: &[crate::store::catch::FeedRow],
@@ -1893,36 +1899,36 @@ async fn move_into_agents(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(anyhow::anyhow!("{}: {e}", path.display())),
     };
-    let mut moved_into: Vec<PathBuf> = Vec::new();
+    let mut holding: Vec<PathBuf> = Vec::new();
+    let mut moved = 0usize;
+    let mut refused = None;
     for feed in feeds {
         let before = folder_before(dir, &feed.feed_id);
-        if !stands(&before)? {
-            continue;
-        }
         let now = folder(dir, &feed.agent_id, &feed.feed_id);
-        if stands(&now)? {
-            anyhow::bail!(
-                "the trace store holds feed {} at both {} and {}: move one aside, then start again",
-                feed.feed_id,
-                before.display(),
-                now.display()
-            );
-        }
         let agent_folder = dir.join(&feed.agent_id);
-        tokio::fs::create_dir_all(&agent_folder)
-            .await
-            .map_err(|e| anyhow::anyhow!("{}: {e}", agent_folder.display()))?;
-        tokio::fs::rename(&before, &now).await.map_err(|e| {
-            anyhow::anyhow!("moving {} to {}: {e}", before.display(), now.display())
-        })?;
-        if !moved_into.contains(&agent_folder) {
-            moved_into.push(agent_folder);
+        if stands(&before)? {
+            if stands(&now)? {
+                refused = Some(anyhow::anyhow!(
+                    "the trace store holds feed {} at both {} and {}: move one aside, then start again",
+                    feed.feed_id,
+                    before.display(),
+                    now.display()
+                ));
+                break;
+            }
+            tokio::fs::create_dir_all(&agent_folder)
+                .await
+                .map_err(|e| anyhow::anyhow!("{}: {e}", agent_folder.display()))?;
+            tokio::fs::rename(&before, &now).await.map_err(|e| {
+                anyhow::anyhow!("moving {} to {}: {e}", before.display(), now.display())
+            })?;
+            moved += 1;
+        }
+        if stands(&now)? && !holding.contains(&agent_folder) {
+            holding.push(agent_folder);
         }
     }
-    if moved_into.is_empty() {
-        return Ok(());
-    }
-    for agent_folder in &moved_into {
+    for agent_folder in &holding {
         sync_folder(agent_folder)
             .await
             .map_err(|e| anyhow::anyhow!("{}: {e}", agent_folder.display()))?;
@@ -1930,12 +1936,16 @@ async fn move_into_agents(
     sync_folder(dir)
         .await
         .map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?;
-    tracing::info!(
-        "the trace store's feeds moved into their agents' folders, {} agent{}",
-        moved_into.len(),
-        if moved_into.len() == 1 { "" } else { "s" }
-    );
-    Ok(())
+    if moved > 0 {
+        tracing::info!(
+            "the trace store's feeds moved into their agents' folders: {moved} feed{}",
+            if moved == 1 { "" } else { "s" }
+        );
+    }
+    match refused {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
 }
 
 /// **One agent's writer** (Spec 7.11): appends the lines to their files in

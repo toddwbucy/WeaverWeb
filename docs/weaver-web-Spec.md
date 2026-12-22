@@ -12852,10 +12852,13 @@ many agents' traces (the operator's words of 2026-12-22), so a person reading th
 an agent's trace whole by its identity. **A store laid out before the agents' folders is
 moved into them once, at the start**, before any file is read: each feed the catalog names
 whose folder stands at `<feed>/` and not in its agent's is renamed there, its agent's folder
-made first, and each folder whose entries changed is synced. A rename is atomic, so a start
-cut short leaves each feed's folder at one place or the other, and the next start moves the
-rest. A feed whose folder stands at both places refuses the start, both named, neither
-overwritten, merged or removed. The catalog names no path, so nothing in it changes. Each
+made first. A rename is atomic, so a start cut short leaves each feed's folder at one place or
+the other, and the next start moves the rest. A feed whose folder stands at both places
+refuses the start, both named, neither overwritten, merged or removed. **Every start syncs
+what a move may have changed before it goes on or refuses**: each agent's folder holding a
+feed the catalog names, then the store's, so a rename made before a refusal, or by a start
+cut short before its sync, is made durable by the next start whether it moves anything or
+not. The catalog names no path, so nothing in it changes. Each
 line is written as received with a newline: the bytes are the record. A file is only appended to,
 synced as the acknowledgment above says, and closed at its run's `end` or when its feed
 closes at a new instance. **The

@@ -12845,8 +12845,18 @@ agent's alerts say the trace is not caught. **One file per run**,
 from its `run` line through its `end` line, and one per feed for the lines outside every run
 (the `feed` line, a `gap` or `on_full` between runs). A run's file is named by its feed's
 identity and the number of its `run` line, never by the `load` event's `run`, which follows
-and may be lost or malformed; a feed's own file by the feed's identity alone. Each line is
-written as received with a newline: the bytes are the record. A file is only appended to,
+and may be lost or malformed; a feed's own file by the feed's identity alone. **A feed's
+files stand in a folder of the feed's, inside a folder of its agent's**,
+`<agent>/<feed>/run-<n>.ndjson` and `<agent>/<feed>/feed.ndjson`, since one store holds
+many agents' traces (the operator's words of 2026-12-22), so a person reading the store finds
+an agent's trace whole by its identity. **A store laid out before the agents' folders is
+moved into them once, at the start**, before any file is read: each feed the catalog names
+whose folder stands at `<feed>/` and not in its agent's is renamed there, its agent's folder
+made first, and each folder whose entries changed is synced. A rename is atomic, so a start
+cut short leaves each feed's folder at one place or the other, and the next start moves the
+rest. A feed whose folder stands at both places refuses the start, both named, neither
+overwritten, merged or removed. The catalog names no path, so nothing in it changes. Each
+line is written as received with a newline: the bytes are the record. A file is only appended to,
 synced as the acknowledgment above says, and closed at its run's `end` or when its feed
 closes at a new instance. **The
 catalog** records, for each feed, the agent, the instance, when it began, its last line
@@ -16585,6 +16595,7 @@ a local address, through the same seam that sets the API's base.
 | a feed committed and then cut back, its catalog ahead of every file, is set back to what the files hold with no break, and the lines carried again are kept once (section 7.11) | `at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again` in `src/link/catch_tests.rs`: never set a feed back, and the start keeps two `lost` breaks (measured 2026-12-20) |
 | a feed is set back only where every line missing is past the last line its files hold; a line missing below it is lost, for each short file (section 7.11) | `at_start_a_line_missing_below_the_highest_held_is_lost_and_nothing_set_back` in `src/link/catch_tests.rs`: set a feed back whatever is missing, and the start keeps no break (measured 2026-12-20) |
 | a fault in one feed's files at the start is that agent's `lost` break and alert, and the start goes on for every other agent (section 7.11) | `at_start_a_damaged_file_is_its_agents_loss_and_the_start_goes_on` in `src/link/catch_tests.rs`: let a fault in a feed's files stop the start, and the catch does not open (measured 2026-12-20) |
+| a feed's files stand in its agent's folder, and a store laid out by feed is moved into the agents' folders once at the start, a feed already moved left and read whole with no loss said; a feed whose folder stands at both places refuses the start, both named, neither touched (section 7.11) | `at_start_a_store_laid_out_by_feed_is_moved_into_the_agents_folders` in `src/link/catch_tests.rs`: drop the move from the start, and karl's feed still stands at its old place; `at_start_a_feed_at_both_places_refuses_the_start_naming_both`: drop the check of the new place, and the start's refusal is the rename's, naming neither as the feed's two places (each measured 2026-12-22) |
 | the writer takes the catalog's length for a file as committed, never the file's own length past it, so a feed whose files faulted at the start is cut back before a write (section 7.11) | `a_feed_that_faulted_at_start_is_cut_back_to_its_rows_before_a_write` in `src/link/catch_tests.rs`: take a file's own length as committed at its first open, and line 4 is in the run's file twice (measured 2026-12-20) |
 | a file whose length cannot be read at the start is said so, never as holding no bytes (section 7.11) | `at_start_a_file_that_cannot_be_read_is_said_so` in `src/link/catch_tests.rs`: read a file that cannot be read as holding 0 bytes, and its break says it holds 0 bytes (measured 2026-12-20) |
 | a run past the line a feed was set back to, closed by a new instance, is said as a run whose lines were not caught (section 7.11) | `a_run_past_a_feed_set_back_closed_by_a_new_instance_says_its_lines_not_caught` in `src/link/catch_tests.rs`: read every run a new feed closes as caught, and the join says run 5's `end` was not caught (measured 2026-12-20) |

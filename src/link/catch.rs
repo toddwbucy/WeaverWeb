@@ -311,15 +311,21 @@ impl Item {
     }
 }
 
-/// A feed's folder under the trace store.
-fn folder(dir: &Path, feed_id: &str) -> PathBuf {
+/// **A feed's folder under the trace store, in its agent's** (Spec 7.11):
+/// `<store>/<agent>/<feed>/`, since one store holds many agents' traces.
+fn folder(dir: &Path, agent_id: &str, feed_id: &str) -> PathBuf {
+    dir.join(agent_id).join(feed_id)
+}
+
+/// The folder a store laid out before the agent's folder held a feed's.
+fn folder_before(dir: &Path, feed_id: &str) -> PathBuf {
     dir.join(feed_id)
 }
 
-fn path_of(dir: &Path, feed_id: &str, file: File) -> PathBuf {
+fn path_of(dir: &Path, agent_id: &str, feed_id: &str, file: File) -> PathBuf {
     match file {
-        File::Feed => folder(dir, feed_id).join("feed.ndjson"),
-        File::Run(n) => folder(dir, feed_id).join(format!("run-{n}.ndjson")),
+        File::Feed => folder(dir, agent_id, feed_id).join("feed.ndjson"),
+        File::Run(n) => folder(dir, agent_id, feed_id).join(format!("run-{n}.ndjson")),
     }
 }
 
@@ -401,6 +407,7 @@ impl Catch {
         ask_settles: Duration,
     ) -> anyhow::Result<Self> {
         let feeds = store.every_feed().await?;
+        move_into_agents(&cfg.dir, &feeds).await?;
         let mut latest: HashMap<String, i32> = HashMap::new();
         for feed in &feeds {
             let place = latest.entry(feed.agent_id.clone()).or_insert(feed.place);
@@ -412,7 +419,7 @@ impl Catch {
         // loss, a break and an alert, never skipped.
         let mut lost: Vec<(String, String, BreakRow)> = Vec::new();
         for feed in feeds {
-            let dir = folder(&cfg.dir, &feed.feed_id);
+            let dir = folder(&cfg.dir, &feed.agent_id, &feed.feed_id);
             let runs = store.runs_of_feed(&feed.feed_id).await?;
             // A dropped run's file is gone by its row, never a loss.
             let stored_anything =
@@ -852,7 +859,7 @@ impl Catch {
                     .unwrap_or(File::Feed);
                 match file {
                     File::Run(r) if f.dropped.contains(&r) => Again::Dropped,
-                    _ => Again::Filed(path_of(&self.inner.cfg.dir, &f.feed_id, file)),
+                    _ => Again::Filed(path_of(&self.inner.cfg.dir, id.as_str(), &f.feed_id, file)),
                 }
             }
         };
@@ -1386,34 +1393,34 @@ async fn recover_feed(
     is_latest: bool,
     lost: &mut Vec<(String, String, BreakRow)>,
 ) -> anyhow::Result<Option<(crate::store::catch::FeedRow, Vec<Numbered>)>> {
-    let dir = folder(&cfg.dir, &feed.feed_id);
+    let dir = folder(&cfg.dir, &feed.agent_id, &feed.feed_id);
     // **A dropped run's file is gone by its row** (Spec 7.11): it is not
     // kept, read or said lost, and one a drop left is removed below,
     // unread, as no row names it.
     let dropped: HashSet<PathBuf> = runs
         .iter()
         .filter(|r| r.dropped.is_some())
-        .map(|r| path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)))
+        .map(|r| path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Run(r.run_n)))
         .collect();
     let mut keep: HashMap<PathBuf, u64> = runs
         .iter()
         .filter(|r| r.dropped.is_none())
         .map(|r| {
             (
-                path_of(&cfg.dir, &feed.feed_id, File::Run(r.run_n)),
+                path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Run(r.run_n)),
                 r.file_bytes,
             )
         })
         .collect();
     keep.insert(
-        path_of(&cfg.dir, &feed.feed_id, File::Feed),
+        path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Feed),
         feed.feed_bytes,
     );
     // The first line a file names: its run's `run` line, or 1.
-    let feed_id = feed.feed_id.clone();
+    let (agent_id, feed_id) = (feed.agent_id.clone(), feed.feed_id.clone());
     let first_of = |path: &Path| -> u64 {
         runs.iter()
-            .find(|r| path_of(&cfg.dir, &feed_id, File::Run(r.run_n)) == path)
+            .find(|r| path_of(&cfg.dir, &agent_id, &feed_id, File::Run(r.run_n)) == path)
             .map_or(1, |r| r.run_n)
     };
     // A file's length, 0 where it is gone, none where it cannot be read.
@@ -1476,14 +1483,19 @@ async fn recover_feed(
         // and is a loss, said for each short file.
         let tail_of = |path: &Path| tails.get(path).and_then(|t| t.as_ref()).map(|(n, ..)| *n);
         let only_past = runs.iter().filter(|r| r.dropped.is_none()).all(|run| {
-            let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
+            let path = path_of(
+                &cfg.dir,
+                &feed.agent_id,
+                &feed.feed_id,
+                File::Run(run.run_n),
+            );
             held_of(&path).is_some_and(|held| held >= run.file_bytes)
                 || run.run_n > to
                 || (run.last_n > to && tail_of(&path) == Some(to))
         }) && {
             // The feed's own file holds the lines outside every run: the
             // last of them at or below R is held.
-            let path = path_of(&cfg.dir, &feed.feed_id, File::Feed);
+            let path = path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Feed);
             held_of(&path).is_some_and(|held| held >= feed.feed_bytes)
                 || last_outside_runs(&runs, to)
                     .is_none_or(|m| tail_of(&path).is_some_and(|l| l >= m))
@@ -1496,10 +1508,20 @@ async fn recover_feed(
                     .and_then(|t| t.as_ref())
                     .map_or(0, |(_, _, cut)| *cut)
             };
-            let feed_bytes = length(&path_of(&cfg.dir, &feed.feed_id, File::Feed));
+            let feed_bytes = length(&path_of(
+                &cfg.dir,
+                &feed.agent_id,
+                &feed.feed_id,
+                File::Feed,
+            ));
             let mut rows = Vec::new();
             for run in runs.iter().filter(|r| r.dropped.is_none()) {
-                let path = path_of(&cfg.dir, &feed.feed_id, File::Run(run.run_n));
+                let path = path_of(
+                    &cfg.dir,
+                    &feed.agent_id,
+                    &feed.feed_id,
+                    File::Run(run.run_n),
+                );
                 let mut row = run.clone();
                 row.file_bytes = length(&path);
                 match tails.get(&path).and_then(|t| t.as_ref()) {
@@ -1852,6 +1874,70 @@ async fn sync_folder(dir: &Path) -> std::io::Result<()> {
     tokio::fs::File::open(dir).await?.sync_all().await
 }
 
+/// **A store laid out before the agents' folders is moved into them once,
+/// at the start** (Spec 7.11), before any file is read: each feed the
+/// catalog names whose folder stands at `<store>/<feed>` and not at
+/// `<store>/<agent>/<feed>` is renamed there, its agent's folder made
+/// first, and each folder whose entries changed is synced, the agents'
+/// before the store's. A rename is atomic, so a start cut short leaves each
+/// feed's folder at one place or the other, and the next start moves the
+/// rest. **A feed whose folder stands at both places refuses the start**,
+/// both named: neither is overwritten, merged or removed. A folder the
+/// catalog names no feed for is left where it stands, as it always was.
+async fn move_into_agents(
+    dir: &Path,
+    feeds: &[crate::store::catch::FeedRow],
+) -> anyhow::Result<()> {
+    let stands = |path: &Path| match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(anyhow::anyhow!("{}: {e}", path.display())),
+    };
+    let mut moved_into: Vec<PathBuf> = Vec::new();
+    for feed in feeds {
+        let before = folder_before(dir, &feed.feed_id);
+        if !stands(&before)? {
+            continue;
+        }
+        let now = folder(dir, &feed.agent_id, &feed.feed_id);
+        if stands(&now)? {
+            anyhow::bail!(
+                "the trace store holds feed {} at both {} and {}: move one aside, then start again",
+                feed.feed_id,
+                before.display(),
+                now.display()
+            );
+        }
+        let agent_folder = dir.join(&feed.agent_id);
+        tokio::fs::create_dir_all(&agent_folder)
+            .await
+            .map_err(|e| anyhow::anyhow!("{}: {e}", agent_folder.display()))?;
+        tokio::fs::rename(&before, &now).await.map_err(|e| {
+            anyhow::anyhow!("moving {} to {}: {e}", before.display(), now.display())
+        })?;
+        if !moved_into.contains(&agent_folder) {
+            moved_into.push(agent_folder);
+        }
+    }
+    if moved_into.is_empty() {
+        return Ok(());
+    }
+    for agent_folder in &moved_into {
+        sync_folder(agent_folder)
+            .await
+            .map_err(|e| anyhow::anyhow!("{}: {e}", agent_folder.display()))?;
+    }
+    sync_folder(dir)
+        .await
+        .map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?;
+    tracing::info!(
+        "the trace store's feeds moved into their agents' folders, {} agent{}",
+        moved_into.len(),
+        if moved_into.len() == 1 { "" } else { "s" }
+    );
+    Ok(())
+}
+
 /// **One agent's writer** (Spec 7.11): appends the lines to their files in
 /// order, syncs, commits the catalog, then acknowledges, and where the
 /// trace store refuses, tries again every five seconds with nothing more
@@ -2032,7 +2118,7 @@ async fn take_drop(
     let done = match dropped {
         Ok(Dropped::Done { own }) => {
             let dir = &catch.inner.cfg.dir;
-            let mut gone = vec![path_of(dir, &feed_id, File::Run(run_n))];
+            let mut gone = vec![path_of(dir, agent.id.as_str(), &feed_id, File::Run(run_n))];
             {
                 let mut state = agent.state.lock().expect("state");
                 if let Some(f) = state.feed.as_mut().filter(|f| f.feed_id == feed_id) {
@@ -2040,7 +2126,7 @@ async fn take_drop(
                 }
             }
             if own.is_some() {
-                gone.push(path_of(dir, &feed_id, File::Feed));
+                gone.push(path_of(dir, agent.id.as_str(), &feed_id, File::Feed));
             }
             let mut left = Vec::new();
             for path in &gone {
@@ -2052,7 +2138,7 @@ async fn take_drop(
                     Err(e) => left.push(format!("{}: {e}", path.display())),
                 }
             }
-            match sync_folder(&folder(dir, &feed_id)).await {
+            match sync_folder(&folder(dir, agent.id.as_str(), &feed_id)).await {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => left.push(format!("syncing the feed's folder: {e}")),
@@ -2110,11 +2196,11 @@ async fn write(
         // dropped already. A file left is cut to its row's 0 at the next
         // start.
         if let Some(closed_feed) = own {
-            let path = path_of(dir, &closed_feed, File::Feed);
+            let path = path_of(dir, agent.id.as_str(), &closed_feed, File::Feed);
             durable.remove(&path);
             let gone = match tokio::fs::remove_file(&path).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => sync_folder(&folder(dir, &closed_feed)).await,
+                _ => sync_folder(&folder(dir, agent.id.as_str(), &closed_feed)).await,
             };
             match gone {
                 Ok(()) => tracing::info!(
@@ -2180,17 +2266,22 @@ async fn write(
                     run,
                     ..
                 } => {
-                    let path = path_of(dir, &feed_id, *file);
+                    let path = path_of(dir, agent.id.as_str(), &feed_id, *file);
                     if *n > 0 {
                         if !files.contains_key(&path) {
                             if let Some(parent) = path.parent()
                                 && !tokio::fs::try_exists(parent).await?
                             {
-                                // **A new folder is synced into the store's**,
-                                // so a line acknowledged in it survives a crash;
-                                // owed until a sync succeeds, since the next try
+                                // **A new folder is synced into the one
+                                // holding it**, the feed's into its agent's and
+                                // a new agent's into the store's, so a line
+                                // acknowledged in it survives a crash; owed
+                                // until a sync succeeds, since the next try
                                 // finds the folder made.
                                 unsynced.insert(dir.to_path_buf());
+                                if let Some(agent_folder) = parent.parent() {
+                                    unsynced.insert(agent_folder.to_path_buf());
+                                }
                                 tokio::fs::create_dir_all(parent).await?;
                             }
                             if !tokio::fs::try_exists(&path).await?
@@ -2284,14 +2375,14 @@ async fn write(
             files.get(path).expect("written above").sync_data().await?;
         }
         for mut run in runs {
-            let path = path_of(dir, &feed_id, File::Run(run.run_n));
+            let path = path_of(dir, agent.id.as_str(), &feed_id, File::Run(run.run_n));
             run.file_bytes = match tokio::fs::metadata(&path).await {
                 Ok(m) => m.len(),
                 Err(_) => 0,
             };
             commit.runs.push(run);
         }
-        let feed_path = path_of(dir, &feed_id, File::Feed);
+        let feed_path = path_of(dir, agent.id.as_str(), &feed_id, File::Feed);
         if touched.contains_key(&feed_path) {
             commit.feed_bytes = Some(tokio::fs::metadata(&feed_path).await?.len());
         }
@@ -2315,7 +2406,7 @@ async fn write(
                 } = item
                     && body == "end"
                 {
-                    files.remove(&path_of(dir, &feed_id, File::Run(*r)));
+                    files.remove(&path_of(dir, agent.id.as_str(), &feed_id, File::Run(*r)));
                 }
             }
             Ok(match last_n {

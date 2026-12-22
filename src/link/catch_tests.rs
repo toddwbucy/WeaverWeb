@@ -172,8 +172,13 @@ impl Rig {
             .expect("a feed row")
     }
 
+    /// A file of one of karl's feeds, in karl's folder of the store.
     fn file(&self, feed_id: &str, name: &str) -> PathBuf {
-        self.dir.path().join(feed_id).join(name)
+        self.dir
+            .path()
+            .join(self.karl.id.as_str())
+            .join(feed_id)
+            .join(name)
     }
 
     async fn breaks(&self, feed_id: &str) -> Vec<BreakRow> {
@@ -631,7 +636,7 @@ async fn a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns() {
     assert_eq!(rig.lab.listener.catch().unwrap().total_held(), 0);
 }
 
-/// The feed's own folder under the store, made before any line is
+/// The feed's own folder in its agent's under the store, made before any line is
 /// written, shut so its writes fail until it is opened.
 async fn shut_feed(
     lab: &Lab,
@@ -649,7 +654,8 @@ async fn shut_feed(
         assert!(tokio::time::Instant::now() < until, "no feed row");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    let folder = dir.join(&row.feed_id);
+    let folder = dir.join(&row.agent_id).join(&row.feed_id);
+    std::fs::create_dir_all(dir.join(&row.agent_id)).unwrap();
     std::fs::create_dir(&folder).unwrap();
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
     folder
@@ -1220,7 +1226,7 @@ async fn admin_con_reports_taken_for_what_the_catch_stored() {
     );
     // Every line held once, as the service sent it with its newline.
     let mut held: Vec<Vec<u8>> = Vec::new();
-    for entry in std::fs::read_dir(store.path().join(&row.feed_id)).unwrap() {
+    for entry in std::fs::read_dir(store.path().join(&row.agent_id).join(&row.feed_id)).unwrap() {
         let bytes = std::fs::read(entry.unwrap().path()).unwrap();
         assert!(bytes.ends_with(b"\n"));
         held.extend(bytes.split_inclusive(|b| *b == b'\n').map(<[u8]>::to_vec));
@@ -1576,7 +1582,13 @@ async fn at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said() 
         .unwrap()
         .set_len(short)
         .unwrap();
-    std::fs::remove_dir_all(rig.dir.path().join(&lena_row.feed_id)).unwrap();
+    std::fs::remove_dir_all(
+        rig.dir
+            .path()
+            .join(&lena_row.agent_id)
+            .join(&lena_row.feed_id),
+    )
+    .unwrap();
     let start = |windows: crate::traceview::TraceViews| {
         let store = rig.lab.store.clone();
         let dir = rig.dir.path().to_owned();
@@ -2033,7 +2045,11 @@ async fn at_start_a_damaged_file_is_its_agents_loss_and_the_start_goes_on() {
     )
     .unwrap();
     append(
-        &rig.dir.path().join(&lena_row.feed_id).join("feed.ndjson"),
+        &rig.dir
+            .path()
+            .join(&lena_row.agent_id)
+            .join(&lena_row.feed_id)
+            .join("feed.ndjson"),
         &with_newlines(&theirs[1..2]),
     );
     let _catch = start_on(&rig, crate::traceview::TraceViews::new())
@@ -2219,7 +2235,11 @@ async fn at_start_a_file_that_cannot_be_read_is_said_so() {
     rig.instance(I02).await;
     rig.send(I02, 1, &line(1, ZEROS, &feed(I02))).await;
     rig.stored(I02, 1).await;
-    let shut = rig.dir.path().join(&earlier.feed_id);
+    let shut = rig
+        .dir
+        .path()
+        .join(&earlier.agent_id)
+        .join(&earlier.feed_id);
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
     let started = start_on(&rig, crate::traceview::TraceViews::new()).await;
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -2678,7 +2698,7 @@ async fn at_start_a_dropped_runs_file_that_cannot_be_removed_is_no_loss() {
     let row = rig.feed().await;
     mark_dropped(&rig, &row.feed_id, 2).await;
     let two = rig.file(&row.feed_id, "run-2.ndjson");
-    let _held = ReadOnly::of(&rig.dir.path().join(&row.feed_id));
+    let _held = ReadOnly::of(&rig.dir.path().join(&row.agent_id).join(&row.feed_id));
     let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
         .await
         .unwrap();
@@ -2780,5 +2800,125 @@ async fn the_writer_closes_a_drops_record_it_refuses_or_does_not_take() {
             .as_ref()
             .is_err_and(|e| e.is::<super::catch::Stopping>()),
         "{refused:?}"
+    );
+}
+
+/// **A store laid out by feed is moved into the agents' folders at the
+/// start** (Spec 7.11): karl's feed stands at `<store>/<feed>` as a store
+/// written before the agents' folders, and lena's already in hers, as a
+/// start cut between two renames leaves it. The start moves karl's, leaves
+/// lena's, and reads both whole, with no loss said.
+///
+/// Perturbation: in `Catch::open_inner`, drop the call to
+/// `move_into_agents`. Karl's folder then stays at the feed's place, and
+/// the test fails on "karl's feed still stands at its old place".
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_store_laid_out_by_feed_is_moved_into_the_agents_folders() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), END.into()]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 4).await;
+    let karl = rig.feed().await;
+    let lena = rig.lab.register("lena").await;
+    let (mut other, _) = feed_connection(&rig.lab, &lena).await;
+    other
+        .send(FromClient::FeedInstance {
+            instance: I02.into(),
+        })
+        .await;
+    let first = line(1, ZEROS, &feed(I02));
+    for frame in super::feed_door::parts(I02, 1, 1, &first) {
+        other.send(frame).await;
+    }
+    loop {
+        match other.recv().await {
+            Some(ToClient::FeedStored { n: 1, .. }) => break,
+            Some(_) => {}
+            None => panic!("lena's line 1 was never stored"),
+        }
+    }
+    let lena_row = rig.lab.store.latest_feed(&lena.id).await.unwrap().unwrap();
+    let store = rig.dir.path();
+    let karls = store.join(&karl.agent_id).join(&karl.feed_id);
+    let lenas = store.join(&lena_row.agent_id).join(&lena_row.feed_id);
+    let before = store.join(&karl.feed_id);
+    std::fs::rename(&karls, &before).unwrap();
+    std::fs::remove_dir(store.join(&karl.agent_id)).unwrap();
+    let run = std::fs::read(before.join("run-2.ndjson")).unwrap();
+    let lenas_own = std::fs::read(lenas.join("feed.ndjson")).unwrap();
+
+    let (_catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert!(
+        !before.exists(),
+        "karl's feed still stands at its old place"
+    );
+    assert_eq!(std::fs::read(karls.join("run-2.ndjson")).unwrap(), run);
+    assert_eq!(std::fs::read(lenas.join("feed.ndjson")).unwrap(), lenas_own);
+    for row in [&karl, &lena_row] {
+        let kinds: Vec<&str> = rig
+            .breaks(&row.feed_id)
+            .await
+            .iter()
+            .map(|b| b.kind)
+            .collect();
+        assert!(!kinds.contains(&"lost"), "{}: {kinds:?}", row.feed_id);
+    }
+    // A second start finds nothing to move and moves nothing.
+    let (_again, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(karls.join("run-2.ndjson")).unwrap(), run);
+}
+
+/// **A feed whose folder stands at both places refuses the start, both
+/// named** (Spec 7.11): neither is overwritten, merged or removed.
+///
+/// Perturbation: in `move_into_agents`, drop the check of the new place.
+/// The rename onto the folder standing there then refuses in its own
+/// words, which name neither place as the feed's two, and the test fails
+/// on the sentence.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_feed_at_both_places_refuses_the_start_naming_both() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1)]);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 3).await;
+    let karl = rig.feed().await;
+    let store = rig.dir.path();
+    let now = store.join(&karl.agent_id).join(&karl.feed_id);
+    let before = store.join(&karl.feed_id);
+    std::fs::create_dir(&before).unwrap();
+    std::fs::write(before.join("run-2.ndjson"), b"another copy\n").unwrap();
+    let run = std::fs::read(now.join("run-2.ndjson")).unwrap();
+
+    let why = match start_on(&rig, crate::traceview::TraceViews::new()).await {
+        Ok(_) => panic!("the start went on with the feed at both places"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert_eq!(
+        why,
+        format!(
+            "the trace store holds feed {} at both {} and {}: move one aside, then start again",
+            karl.feed_id,
+            before.display(),
+            now.display()
+        )
+    );
+    assert_eq!(std::fs::read(now.join("run-2.ndjson")).unwrap(), run);
+    assert_eq!(
+        std::fs::read(before.join("run-2.ndjson")).unwrap(),
+        b"another copy\n"
     );
 }

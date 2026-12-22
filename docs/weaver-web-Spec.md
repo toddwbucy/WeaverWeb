@@ -3648,8 +3648,8 @@ no Hugging Face tool is needed on the machine:
 **Claude Code leaves the agent page** (section 6.3, the operator's pick of 2026-12-15, act 6):
 its column there becomes the agent's chat, its settings stand under IAM, Claude Code, and what
 it proposes arrives on the agent page as a proposed row a person confirms or declines. Claude
-Code as a paired session, reaching Weaver Web only through a published contract, waits until
-that contract exists. What follows describes Claude Code as it stands until act 6 lands.
+Code as an outside session reaches Weaver Web only through the hooks of section 2.17. What
+follows describes Claude Code as it stands until act 6 lands.
 
 **Claude Code drafts a wire and its test beside the console, and a second service runs
 that test**, on the operator's answers of 2026-11-30 to the Executor's plan of
@@ -4311,6 +4311,134 @@ credential in a malformed post is never read back. The value enters no page.
 standing person (section 2.8) and so the admin. The runbook says to turn the switch on
 only where the operator holds the port, until sign-in is on. Sign-in is the fix, and it is
 not this act's.
+
+### 2.17 The hooks: Weaver Web from an outside coding session
+
+**An outside coding session reaches Weaver Web only through this contract** (the operator's
+rulings of 2026-12-12 and of 2026-12-22, that the loop is written and installed from the
+agent page by hand and through Claude Code). The session is the operator's own Claude Code,
+run under the operator's own account in the agent's folder of the drafts folder (section
+8.4). It is not the column's run of section 2.16, and Weaver Web does not run it. Weaver Web
+gives the session a door, a command-line tool, `weaver-hooks`, and a kit of three hooks.
+**Everything the session may ask, a person can do by hand on the agent page**: the hooks
+add no act of their own, and no page needs them. What follows binds the door, the tool and
+the kit, and nothing in a page reaches a session.
+
+**The door.**
+
+- **One AF_UNIX stream socket**, named in the server's config as `hooks_socket`, and no
+  network port. The socket's group lets a connection through, and the uid check below is
+  the authority. The install lays the group, the path and the mode, and none of them enters
+  this repository.
+- **The peer's uid is read at every accept** (`SO_PEERCRED`). A connection is admitted only
+  where the config's `hooks_people` names that uid, mapping it to one person by their
+  `pe-` identity, the operator's account first. Any other peer is answered `not_admitted`
+  and closed, and so is a uid whose person is disabled or unknown.
+- **One request line a connection, and one answer line.** A request is one line of JSON
+  whose `ask` member names it, at most 2 MiB, read within 10 s and whole only at its
+  newline, as section 2.16's asks are. An answer is one line, at most 1 MiB, whose one
+  member names its kind. At most 8 connections are served at once, and a ninth is answered
+  `busy` and closed. Each bound is a constant with its entry in `src/timeouts_tests.rs`.
+- **A refusal carries a word and a message**, and a message never repeats what the ask
+  carried.
+
+**Pairing by the working folder.** Every ask names the session's `cwd` and `session`, Claude
+Code's session identifier. The tool resolves `cwd` without following a link and takes the
+nearest `ag-<16 hex>` folder directly under the drafts folder, whose path the server's
+config names as a string it never opens. The server then checks three things: that the
+agent stands in the register and is not retired, that the mapped person holds a live grant
+on it, and that the agent's path is `hooks` (below). A folder of no agent, or an agent that
+fails any check, is answered `not_paired` with one line, "this folder is not an agent's
+folder in Weaver Web", and nothing more. A session works on one agent, its folder's, and no
+ask names another.
+
+**One path holds an agent: `column` or `hooks`** (the Planner's answer of 2026-12-12). The
+path is switched by a person holding `operator` on the agent, on the admin's Claude Code page
+beside the credential, never on the agent page. It is kept as append-only versions, each
+naming its writer and time, and is `column` until switched.
+
+- Under `hooks`, the column's `send` for that agent is refused with its sentence, and the
+  column says that hooks hold the agent.
+- Under `column`, the door's acting asks for that agent are refused `not_this_path`, and
+  `brief` and `changes` answer with one line saying that the column holds it.
+- **A switch to `column` first asks `weaver-claude`** whether a planted file (section 2.16:
+  `.claude/`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md`) stands in the agent's folder,
+  since an outside session may have left one. Where one does, the switch is refused with
+  the file named.
+- A person's own edits are admitted under either path.
+
+**The hooks.** Each hook runs `weaver-hooks` with a 5 s bound. **Where the door cannot be
+reached, or does not answer within the bound, the tool prints nothing and exits 0.** It never
+writes a `decision`, never exits 2 and never asks Claude Code to stop or go on, so a server
+that is down leaves the session as if no hook were there.
+
+| Hook | Ask | What the session is given |
+|---|---|---|
+| SessionStart | `brief` | at most 8,000 characters: the agent by its name, the path held, how to work here (the loop's file, `weaver-hooks save_loop` and `install_loop`, Save and Install also a person's), and the line naming `reference/facts.md` |
+| UserPromptSubmit | `changes` | nothing where nothing moved since this session's last ask; else at most 4,000 characters naming what moved: a loop version saved, a loop installed or removed, the latest load's loops, the schema laid, an Install state or Install tables answered. `reference/facts.md` is laid again first |
+| Stop | `turn_ended` | nothing, ever, since a Stop hook's output would make Claude Code go on. The server records the turn's provenance (below) |
+
+**What a session may ask**, from its shell as `weaver-hooks <ask>`, each one JSON line as
+above. **Every ask is audited as the mapped person**, its first record before it acts and its
+outcome after (section 2.13), by the person's method `hooks`, with the session's identifier on
+the record. An ask to the agent is that person's held ask (section 7.12), under their grants
+and the connection's ceiling, as the page's form for it is.
+
+| Ask | What it does | Needs | Bound |
+|---|---|---|---|
+| `facts` | lays `reference/facts.md` read only in the agent's folder: the schema laid, its named queries and the tables each reads, the declared entries, the prompt's latest version by number and digest, the loops of the latest load the window holds and the saved loop versions; and `state/` by `weaver-claude`'s `lay_state` | any live grant | the note 32 KiB |
+| `turn <run> <turn>` | lays one turn of a stored run, its events as the trace store holds them (section 7.11), read only as `reference/turn-<feed>-<n>-<turn>.ndjson` | any live grant | 4 MiB |
+| `save_loop <path> <expected>` | reads one regular file of the agent's folder through `weaver-claude`'s `read` (a relative path, no link on the way, never under `reference/` or `state/`), judges it as the loop editor's Save does (section 6.5, act c), and saves it as the agent's next loop version where the head is still the one `expected` names, or `absent` for none; otherwise refused `changed`, naming the head now standing | the write the loop editor's Save takes | 256 KiB, the loop's bound |
+| `loops`, `read_loop <name>` | the list and the read by name (section 6.5, act d) | `read-loop` | act (d)'s |
+| `install_loop <name> <cap> <version>` | the install by name of the saved version named, at that cap (section 6.5, act d), through admin-con to `install-loop`; the answer is admin's object | `install-loop`, and the ceiling | act (d)'s |
+| `remove_loop <name>` | the removal by name (section 6.5, act d) | `remove-loop`, and the ceiling | act (d)'s |
+
+**What a session may never do.** None of the following is an ask of the door, and each is
+answered `ask_unknown`:
+
+- write the schema, a rule, a query, a table, a row, the prompt or an entry; lay a schema;
+  install state or tables; set a conversation; restore a save point;
+- ask a lifecycle verb (`load`, `unload`, `stop`, `save-point`, `force-unload`);
+- place a turn, or release or refuse a held one;
+- change a grant, a role, a person, a credential, the agent's path or any setting;
+- name an agent other than its folder's, or a principal of its own choosing: the uid alone
+  names the person;
+- reach admin-con, gate-con, `weaver-claude`, `weaver-wire-test` or any network port, which
+  the server alone dials;
+- block or delay a session past its hook's bound;
+- be the record of what it changed. The server's own listing is that record (below).
+
+**Provenance is the server's own listing** (the Planner's answer of 2026-12-12: "the
+session's word is never the record"). At `brief` and at each `turn_ended`, the server lists
+the agent's folder through `weaver-claude` (a `list` ask: each regular file's path, size and
+SHA-256, a link named and never followed, within the listing's bounds of section 2.16). It
+records the difference from the last listing as one append-only row per turn: the files
+added, changed and removed, with their digests. A file whose digest matches a save the
+server itself made is said to be that save's. A loop version saved by `save_loop` names its
+session and turn. The loop editor names who last wrote the agent's loop file where the server
+knows (a person's save, a column run, a hooks turn) and says "changed outside Weaver Web"
+where it does not.
+
+**What does not hold for a hooks session, and the admin's page says so.** The column's walls
+(section 2.16's safe mode, its tool limits, no shell and no web) are `weaver-claude`'s, and a
+hooks session runs under the operator's own Claude Code and account, outside them. Weaver
+Web keeps every save's and every install's checks and records what changed. It does not
+run, limit or watch the session.
+
+**The kit** is `weaver-hooks` and a settings fragment for the operator's Claude Code: the three
+hooks above, each the tool with its bound and no path in it. The install lays the tool and the
+door. The operator's account joins the drafts group, and the drafts folder takes a default
+ACL so that each account can edit what the other wrote (section 8.4).
+
+**The assertions** are named here, and each is enforced with its `conforms:` header and its
+section 9 row by the code act that builds it:
+`web-the-hooks-door-admits-the-configured-uids-alone`;
+`web-a-hook-never-blocks-or-delays-a-session`;
+`web-a-hooks-session-is-paired-by-its-agents-folder`;
+`web-one-path-holds-an-agent-column-or-hooks`;
+`web-a-hooks-session-asks-only-the-listed-asks`;
+`web-a-hooks-ask-is-audited-as-its-person`;
+`web-a-hooks-turns-provenance-is-the-servers-own-listing`.
 
 ## 3. The write path
 
@@ -6933,8 +7061,8 @@ hold, and the server logs why.
 **Claude Code leaves the agent page** (the operator's pick of 2026-12-15): its column becomes
 the agent's chat, and Claude Code's settings stand under IAM, Claude Code (section 2.16). What
 it proposes arrives on the agent page as a proposed row, marked as proposed, with Confirm and
-Decline beside it, as a person's own row would be confirmed. Claude Code as a paired session,
-reaching Weaver Web only through a published contract, waits until that contract exists.
+Decline beside it, as a person's own row would be confirmed. Claude Code as an outside session
+reaches Weaver Web only through the hooks of section 2.17.
 
 **The loop the agent runs is one the operator creates in Weaver Web**, on the operator's
 words of 2026-11-25: "January runs a loop the operator created in Weaver Web. Any
@@ -15767,6 +15895,15 @@ each test (below), so a test reads no draft but the copy laid in its own folder.
 drafts folder already holds drafts when the group is laid, the install gives each file and
 folder in it the group and the group's read, and each folder the setgid bit, since a mode
 and a group are given only to what is made after them.
+
+**The operator's account joins the drafts group for the hooks** (section 2.17; the
+Planner's answer of 2026-12-12). So that `weaver-claude` and an outside session each edit
+what the other wrote, the install lays a default ACL on the drafts folder giving the group
+read and write, so every file and folder made in it takes them whatever its writer's umask.
+The operator's shell sets its own umask, which no unit reaches. Files already standing
+there get the group's write once, at that install. The runner's unit keeps the folder read
+only whatever the bits. The door's socket and its group are the install's too, named in the
+server's config (`hooks_socket`, `hooks_people`) and kept out of this repository.
 
 **Egress is by address** (the operator, 2026-11-30: "the addresses first, with the proxy
 possible later"). `IPAddressAllow=` takes the API's published address ranges as an

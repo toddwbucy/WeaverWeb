@@ -688,12 +688,14 @@ impl FakeService {
     }
 
     /// **The service restarts**: every connection standing closes, a new
-    /// `instance`, no run kept, and a run it started goes on with its end
-    /// recorded nowhere and sent to no one.
+    /// `instance`, no run kept, every agent's trace settings back to `hold`
+    /// and the ceiling (fixture N03), and a run it started goes on with its
+    /// end recorded nowhere and sent to no one.
     pub(crate) fn restart(&self) {
         self.with(|s| {
             s.instance = draw();
             s.held.clear();
+            s.trace_settings.clear();
             s.ended = None;
         });
         self.epoch.send_modify(|e| *e += 1);

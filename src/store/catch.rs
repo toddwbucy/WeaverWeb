@@ -71,6 +71,17 @@ impl RunRow {
     pub fn is_closed(&self) -> bool {
         self.end_reason.is_some() || self.closed
     }
+
+    /// **Whether the run can be dropped** (Spec 7.11): its `end` caught,
+    /// or its feed closed. A run closed by the next `run` line with no
+    /// `end` keeps no last line's hash, so while its feed is open the
+    /// start would have no floor for the lines it held, and could set the
+    /// feed back below them and ask them again; a closed feed is never set
+    /// back. Rows dropped under the earlier rule are read as they stand:
+    /// none was written outside a test database.
+    pub fn droppable(&self, feed_closed: bool) -> bool {
+        self.dropped.is_none() && (self.end_reason.is_some() || feed_closed)
+    }
 }
 
 /// **A drop's answer from its transaction** (Spec 7.11).
@@ -363,16 +374,17 @@ impl Store {
         Ok(rows.iter().map(run_of).collect())
     }
 
-    /// **One run of the agent's**, by its feed and its `run` line; none
-    /// where the agent holds no such run.
+    /// **One run of the agent's**, by its feed and its `run` line, with
+    /// whether its feed is closed; none where the agent holds no such run.
     pub async fn run_on(
         &self,
         agent: &AgentId,
         feed_id: &str,
         run_n: u64,
-    ) -> anyhow::Result<Option<RunRow>> {
+    ) -> anyhow::Result<Option<(RunRow, bool)>> {
         let row = sqlx::query(
-            "SELECT r.* FROM trace_run r JOIN trace_feed f USING (feed_id) \
+            "SELECT r.*, f.closed_at IS NOT NULL AS feed_closed FROM trace_run r \
+             JOIN trace_feed f USING (feed_id) \
              WHERE f.agent_id = $1 AND r.feed_id = $2 AND r.run_n = $3",
         )
         .bind(agent.as_str())
@@ -380,7 +392,9 @@ impl Store {
         .bind(i64::try_from(run_n)?)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.as_ref().map(run_of))
+        Ok(row
+            .as_ref()
+            .map(|row| (run_of(row), row.get::<bool, _>("feed_closed"))))
     }
 
     /// **A person's drop of a run's trace, in the catalog** (Spec 7.11),
@@ -388,7 +402,8 @@ impl Store {
     /// the catch's writer for the agent, so no file being written is
     /// removed: under the identity exclusion held shared, the session and
     /// the `operator` grant checked again; the run's row read locked and
-    /// refused where it is not closed or is dropped already; the row marked
+    /// refused where it is dropped already, or where its `end` was not
+    /// caught and its feed is open ([`RunRow::droppable`]); the row marked
     /// with who, when and the record; where the feed is closed and no run
     /// of it is then left undropped, the feed's own file taken with it
     /// ([`Store::take_own_file`]); and the outcome committed with it. An
@@ -447,7 +462,7 @@ impl Store {
             tx.rollback().await?;
             return Ok(Dropped::Already);
         }
-        if !run.is_closed() {
+        if !run.droppable(feed.closed) {
             tx.rollback().await?;
             return Ok(Dropped::NotClosed);
         }

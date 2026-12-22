@@ -56,7 +56,9 @@ fn judged(line: &[u8]) -> serde_json::Value {
 ///
 /// Perturbation: in the fake's `trace_full`, apply `on_full` before the
 /// size is judged. T05's reads after a refused size then answer
-/// `mark_gap`, and the test fails at its first read.
+/// `mark_gap`, and the test fails at its first read. And in the fake's
+/// `restart`, keep the trace settings: N03's read after the restart then
+/// answers the last instance's, and the test fails there.
 #[tokio::test]
 async fn the_fake_answers_trace_full_as_the_recorded_service() {
     let rows = [
@@ -80,10 +82,12 @@ async fn the_fake_answers_trace_full_as_the_recorded_service() {
             let open: serde_json::Value = serde_json::from_slice(&received[0]).unwrap();
             let version = opening["weaver_admin"]["version"].as_u64().unwrap();
             let now = open["open"]["instance"].as_str().unwrap().to_owned();
+            // A new instance is the service's restart, the recorded
+            // instance standing in for the one it draws.
+            if instance.as_deref().is_some_and(|i| i != now) {
+                fake.restart();
+            }
             fake.with(|s| {
-                if instance.as_deref().is_some_and(|i| i != now) {
-                    s.trace_settings.clear();
-                }
                 s.instance = now.clone();
                 s.speaks = version;
                 s.agent = None;
@@ -1343,4 +1347,129 @@ async fn one_agents_waiting_send_never_holds_another_agents_ask() {
             .unwrap(),
         TraceFullLanded::Answered(_)
     ));
+}
+
+/// karl connected stating `feed`, his first opening asked and answered
+/// `hold` and the ceiling; the row as it then stands.
+async fn first_answered(lab: &Lab, karl: &Registered) -> (Fake, TraceSetting) {
+    let mut fake = connected(lab, karl, true).await;
+    fake.send(FromClient::FeedInstance {
+        instance: I01.into(),
+    })
+    .await;
+    let (id, _, _) = asked(&mut fake).await;
+    answered(&mut fake, id, answer(OnFull::Hold, CEILING)).await;
+    let row = row_until(lab, karl, "the first answer", |r| r.answered.is_some()).await;
+    (fake, row)
+}
+
+/// **An ask reads the setting under the order its send takes** (Spec
+/// 7.11): an ask waiting behind another for the agent's order sends what
+/// the store holds when it takes the order, never a value read before it
+/// that a person's change has replaced meanwhile.
+///
+/// Perturbation: in `trace_full_once`, read the store's values before the
+/// order is taken. The ask then sends the read it made before the change,
+/// and the test fails on the values asked.
+#[tokio::test]
+async fn an_ask_reads_the_setting_under_the_order_its_send_takes() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    let (mut fake, row) = first_answered(&lab, &karl).await;
+    let held = lab.listener.hold_trace_full_order(&karl.id).await;
+    let (listener, id_of) = (lab.listener.clone(), karl.id.clone());
+    let asking = tokio::spawn(async move { listener.ask_trace_full(&id_of).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let bea = super::tests::operator(&lab.store, &karl.id).await;
+    let first = lab
+        .store
+        .audit_first(
+            AuditPrincipal::Person {
+                person_id: &bea.person_id,
+                method: PersonMethod::Session,
+            },
+            Target::Agent(karl.id.as_str()),
+            "trace_setting",
+        )
+        .await
+        .unwrap();
+    let changed = trace_setting::change(
+        &lab.store,
+        bea.session_id,
+        &bea.person_id,
+        &karl.id,
+        Some(OnFull::MarkGap),
+        Some(FLOOR),
+        row.version,
+        &first,
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed, Changed::Done);
+    drop(held);
+    let (id, on_full, buffer) = asked(&mut fake).await;
+    assert_eq!(
+        (on_full, buffer),
+        (Some(OnFull::MarkGap), Some(FLOOR)),
+        "the change's values, read once the order was taken"
+    );
+    answered(&mut fake, id, answer(OnFull::MarkGap, FLOOR)).await;
+    assert_eq!(
+        asking.await.unwrap().unwrap(),
+        TraceFullLanded::Answered(answer(OnFull::MarkGap, FLOOR))
+    );
+}
+
+/// **An answer that cannot be kept is not confirmed** (Spec 7.11): the
+/// row keeps the last answer, so the ask is written not confirmed, its
+/// outcome failed, its asker told it is not confirmed and the fault's alert
+/// raised, never an answer the agent's page does not show.
+///
+/// Perturbation: at the door, answer the asker with the service's answer
+/// whether it landed or not. The ask is then answered, and the test fails
+/// on what it came to.
+#[tokio::test]
+async fn an_answer_that_cannot_be_kept_is_not_confirmed() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    let (mut fake, _) = first_answered(&lab, &karl).await;
+    let (listener, id_of) = (lab.listener.clone(), karl.id.clone());
+    let asking = tokio::spawn(async move { listener.ask_trace_full(&id_of).await });
+    let (id, _, _) = asked(&mut fake).await;
+    crate::store::trace_setting::FAIL_TRACE_ANSWERED.with(|f| f.set(true));
+    answered(&mut fake, id, answer(OnFull::Hold, CEILING)).await;
+    let landed = asking.await.unwrap().unwrap();
+    assert!(
+        matches!(&landed, TraceFullLanded::Unconfirmed(why) if why.contains("could not be kept")),
+        "{landed:?}"
+    );
+    row_until(&lab, &karl, "the ask not confirmed", |r| {
+        matches!(r.outcome, Some(Outcome::Unconfirmed { .. }))
+    })
+    .await;
+    let by = tokio::time::Instant::now() + SOON;
+    loop {
+        let found = records(&lab, &karl).await;
+        if found
+            == vec![
+                ("server".to_owned(), Some("ok".to_owned())),
+                ("server".to_owned(), Some("failed".to_owned())),
+            ]
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < by, "{found:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    while alerts_of(&lab, &karl).await != vec![("unknown".to_owned(), 1)] {
+        assert!(
+            tokio::time::Instant::now() < by,
+            "the fault raised no alert"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

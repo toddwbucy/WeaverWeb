@@ -202,6 +202,10 @@ impl Store {
         record: &str,
         answer: &TraceFull,
     ) -> anyhow::Result<()> {
+        #[cfg(test)]
+        if FAIL_TRACE_ANSWERED.with(|f| f.replace(false)) {
+            anyhow::bail!("a test fault refused the answer's landing");
+        }
         sqlx::query(
             "UPDATE trace_setting SET answered_on_full = $2, answered_buffer = $3, \
              answered_ceiling = $4, answered_at = clock_timestamp(), \
@@ -348,4 +352,12 @@ pub async fn change(
     }
     super::commit::commit_with_outcome(tx, "trace setting change", store, first).await?;
     Ok(Changed::Done)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// **A test's fault at the next answer's landing**, taken once, on the
+    /// test's thread, where the listener's connection runs.
+    pub(crate) static FAIL_TRACE_ANSWERED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }

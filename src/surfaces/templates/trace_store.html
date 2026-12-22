@@ -43,7 +43,7 @@
     {%- for run in feed.runs %}
     <tr><td>{{ run.run_n }}</td><td class="mono">{{ run.run_id }}</td><td>{{ run.started }}</td><td>{{ run.size }}</td><td>{{ run.on_full }}</td><td>{{ run.lines }}</td><td>{{ run.end }}</td><td>{{ run.bytes }}</td><td>
       {%- if !run.dropped.is_empty() %}{{ run.dropped }}
-      {%- else if run.droppable && operator %}<form method="post" action="/agents/{{ agent_id }}/trace/drop"><input type="hidden" name="feed" value="{{ run.feed_id }}"><input type="hidden" name="run" value="{{ run.run_n }}"><button type="submit" class="verb">Drop</button></form>
+      {%- else if run.droppable && operator %}<form method="post" action="/agents/{{ agent_id }}/trace/drop"><input type="hidden" name="feed" value="{{ run.feed_id }}"><input type="hidden" name="run" value="{{ run.run_n }}">{% if !before.is_empty() %}<input type="hidden" name="before" value="{{ before }}">{% endif %}<button type="submit" class="verb">Drop</button></form>
       {%- else %}kept{% endif -%}
     </td></tr>
     {%- endfor %}

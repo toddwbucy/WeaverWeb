@@ -957,11 +957,24 @@ async fn drop_post(
     feed: &str,
     run: &str,
 ) -> (StatusCode, axum::http::HeaderMap, String) {
+    drop_post_from(o, session, feed, run, None).await
+}
+
+/// A drop asked from the store page's `before`, where one is given.
+async fn drop_post_from(
+    o: &Operated,
+    session: &str,
+    feed: &str,
+    run: &str,
+    before: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let mut fields = vec![("feed", feed), ("run", run)];
+    fields.extend(before.map(|b| ("before", b)));
     send_as(
         &o.rig.app,
         "POST",
         &format!("/agents/{}/trace/drop", o.karl),
-        Some(form(&[("feed", feed), ("run", run)])),
+        Some(form(&fields)),
         session,
     )
     .await
@@ -981,7 +994,8 @@ async fn drop_records(o: &Operated) -> Vec<(Option<String>, Option<String>)> {
 
 /// Two feeds of karl's in the catalog, each with its files: `B1` closed,
 /// its run 2 ended and its run 4 closed by the close with no `end`; `B2`,
-/// the latest, open, its run 2 ended and its run 5 open.
+/// the latest, open, its run 2 ended, its run 4 closed by run 5's `run`
+/// line with no `end`, and its run 5 open.
 const B1: &str = "tf-00000000000000b1";
 const B2: &str = "tf-00000000000000b2";
 
@@ -1004,7 +1018,8 @@ async fn two_feeds(o: &Operated, dir: &std::path::Path) {
          file_bytes) VALUES \
          ($1, 2, repeat('b', 64), 3, 'unloaded', repeat('c', 64), false, 7), \
          ($1, 4, repeat('d', 64), 6, NULL, NULL, true, 9), \
-         ($2, 2, repeat('b', 64), 4, 'unloaded', repeat('c', 64), false, 6), \
+         ($2, 2, repeat('b', 64), 3, 'unloaded', repeat('c', 64), false, 6), \
+         ($2, 4, repeat('c', 64), 4, NULL, NULL, true, 5), \
          ($2, 5, repeat('d', 64), 9, NULL, NULL, false, 8)",
     )
     .bind(B1)
@@ -1015,15 +1030,21 @@ async fn two_feeds(o: &Operated, dir: &std::path::Path) {
     for (feed, files) in [
         (
             B1,
-            [("feed.ndjson", 5), ("run-2.ndjson", 7), ("run-4.ndjson", 9)],
+            [("feed.ndjson", 5), ("run-2.ndjson", 7), ("run-4.ndjson", 9)].as_slice(),
         ),
         (
             B2,
-            [("feed.ndjson", 3), ("run-2.ndjson", 6), ("run-5.ndjson", 8)],
+            [
+                ("feed.ndjson", 3),
+                ("run-2.ndjson", 6),
+                ("run-4.ndjson", 5),
+                ("run-5.ndjson", 8),
+            ]
+            .as_slice(),
         ),
     ] {
         std::fs::create_dir(dir.join(feed)).unwrap();
-        for (name, len) in files {
+        for &(name, len) in files {
             std::fs::write(dir.join(feed).join(name), vec![b'x'; len]).unwrap();
         }
     }
@@ -1060,10 +1081,12 @@ async fn feed_row(o: &Operated, feed: &str) -> crate::store::catch::FeedRow {
 
 /// **A drop is an `operator` holder's, in the admin writes' order, and goes
 /// through the catch's writer** (Spec 7.11): the form's shape 400 and an
-/// unknown run 404, with no record; no trace store 503 and a run not closed
-/// 409, before any record; an observer 403 and no grant 404, each one
+/// unknown run 404, and a `before` not a feed's place 400, with no record;
+/// no trace store 503, a run not closed 409, and a run whose `end` was not
+/// caught on an open feed 409, before any record; an observer 403 and no grant 404, each one
 /// refusal record. Then the drop: the run's file removed and its row marked
-/// with who, when and the drop's first record. A closed feed's own file is
+/// with who, when and the drop's first record, and the answer back to the
+/// page the drop was asked from, its `before` kept. A closed feed's own file is
 /// kept while a run of it is kept, and goes with the last of them, the
 /// feed naming its last line; an open feed's own file stays whole when
 /// every run of it is dropped. A run dropped already is 409, with no
@@ -1073,6 +1096,10 @@ async fn feed_row(o: &Operated, feed: &str) -> crate::store::catch::FeedRow {
 /// Perturbation: in `trace_settings::drop_run`, leave out the refusal of a
 /// run not closed. The catch's writer then refuses it in its own
 /// transaction, after a first record, and the test fails on the records.
+/// In `RunRow::droppable`, leave out the feed's close: `B2`'s run 4, with
+/// no `end`, is then dropped, and the test fails on its 409. In the drop's
+/// handler, answer with the latest page whatever the form's `before`: the
+/// test fails on the answer's place.
 /// And in `Store::drop_run`, take the feed's own file whether the feed is
 /// closed or open: migration `0082`'s check that only a closed feed loses
 /// its own file then refuses the drop of `B2`'s last run, and the test
@@ -1095,6 +1122,10 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
         let (status, _, body) = drop_post(&o, &o.bea_session, feed, run).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{feed} {run}: {body}");
     }
+    for before in ["0", "x"] {
+        let (status, _, body) = drop_post_from(&o, &o.bea_session, B1, "2", Some(before)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{before}: {body}");
+    }
     // No trace store on this server.
     let (status, _, body) = drop_post(&o, &o.bea_session, B1, "2").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -1105,6 +1136,10 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
     let (status, _, body) = drop_post(&o, &o.bea_session, B2, "5").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("not closed"), "{body}");
+    // A run closed by the next run with no `end`, on the open feed.
+    let (status, _, body) = drop_post(&o, &o.bea_session, B2, "4").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("end was not caught"), "{body}");
     assert!(drop_records(&o).await.is_empty(), "nothing recorded yet");
 
     // An observer, and a person holding no grant: one refusal each.
@@ -1132,12 +1167,22 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
 
     // B1's run 2: its file removed, its row marked, the closed feed's own
     // file kept while run 4 is kept.
-    let (status, headers, body) = drop_post(&o, &o.bea_session, B1, "2").await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let store_page = format!("/agents/{}/trace/store", o.karl);
+    let (_, _, older) = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("{store_page}?before=2"),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert!(older.contains("name=\"before\" value=\"2\""), "{older}");
+    let (status, headers, body) = drop_post_from(&o, &o.bea_session, B1, "2", Some("2")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
         headers.get(axum::http::header::LOCATION).unwrap(),
-        &store_page
+        &format!("{store_page}?before=2"),
+        "back to the page the drop was asked from"
     );
     assert!(
         !file(B1, "run-2.ndjson").exists(),
@@ -1180,6 +1225,7 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
     let drop_form = format!("action=\"/agents/{}/trace/drop\"", o.karl);
     let (status, _, page) = send_as(&o.rig.app, "GET", &store_page, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains("name=\"before\""), "{page}");
     assert_eq!(page.matches("dropped by bea at ").count(), 2, "{page}");
     assert_eq!(page.matches(&drop_form).count(), 1, "{page}");
     assert!(

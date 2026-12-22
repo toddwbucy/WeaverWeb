@@ -13012,7 +13012,9 @@ the agent, audited as the other operator writes are:
   sent, and the next of that agent is not written until that frame is in the channel, so
   the frames go in the order the row names them and no landing of an ask, a fault at once
   among them, meets a row that does not name it. The order is one agent's, so a send that
-  waits on one agent's connection never holds another agent's ask. The server waits 15 seconds for an answer, admin-con's bound and a margin
+  waits on one agent's connection never holds another agent's ask. **Each ask reads the
+  store's values once it holds that order**, the retries above as well, so an ask that
+  waited behind a person's change sends the change's values, never ones read before it. The server waits 15 seconds for an answer, admin-con's bound and a margin
   for the link; past them the ask is written not confirmed, and an answer that comes later
   still lands.
 - **admin-con runs `trace_full` outside the verb slot.** The contract answers it at once and
@@ -13041,7 +13043,11 @@ the agent, audited as the other operator writes are:
   asks go in order and admin-con carries the service's answers in the order received, so
   the values come in the order the service applied them; only admin-con's own faults
   (`busy`, `not_started`), which carry no values, come out of that order. A late answer to
-  the last ask lands its outcome over that ask's not confirmed. **An answer is checked at the door**: exactly one of the
+  the last ask lands its outcome over that ask's not confirmed. **An answer that cannot be
+  kept is not confirmed**: where its landing fails, the row keeps the last answer, so the
+  ask is written not confirmed where that can be written, its outcome failed, its asker
+  answered not confirmed and the fault's `unknown` alert raised; the next opening or change
+  asks again. **An answer is checked at the door**: exactly one of the
   three, of the contract's shape, answering an ask of `trace_full`; anything else is
   refused as malformed. **A refusal raises a `refused` alert and admin-con's fault an
   `unknown` one** (section 2.14), each naming `trace_full`. The connection ending with an
@@ -13067,41 +13073,45 @@ the agent, audited as the other operator writes are:
   drop's first record (migration `0082`), its first `prev` and its end hash kept, so the
   chain around it can still be checked. A run whose file is being written is not dropped;
   a run whose `end` was never caught is closed when its feed closes at a new instance, and
-  can be dropped from then. **A closed feed's own file** (its lines outside every run) is
-  dropped with the last of its runs, in the same act, or by the feed's close where every
-  run of it is dropped already: the feed's row then names its last line, that line's hash
-  and its body, and its own file's length is 0. **An open feed keeps its own file whole**
-  until it closes, every run of it dropped or not, so its own lines are never split across
-  two files, which would make the chain harder to check downstream (the Planner's ruling
-  of 2026-12-21). The latest feed is never closed, since its close opens the next in the
-  same transaction, so the catch never drops a file of a feed it carries but a closed
-  run's. Catalog rows and break rows are never removed, and a drop is never undone: a
-  dropped run's row and the lines it names, and a feed's own drop, are never changed, and
-  no row is written dropped (migration `0082`'s trigger). **A drop is an `operator`
-  holder's**, in the admin writes' order: the form parsed (400); the session; the grant as
-  for a change of the settings; the agent and the run resolved (unknown: 404, no record);
-  a run not closed, or one dropped already, refused 409 before any record; a server with
-  no trace store 503; then the audited write through the catch's writer for the agent, so
-  no file being written is removed: the run's row marked, and the feed's with its last
-  run, with the drop's outcome in one transaction; then the files removed and their folder
-  synced. The writer closes the act's record whatever the page does: a drop refused in its
-  transaction is written failed, and one still queued when the server stops is written
-  failed and answered 503, as is one asked after the writer has stopped. The store's page
-  offers an `operator` holder the drop of each closed run kept, a plain form: a done drop
-  answers 303 to that page, one the writer has not taken within 10 seconds 202, the writer
-  taking it later, and a file the drop could not remove is said, the server's next start
-  removing it or cutting it. The same holds where a drop's commit answer was lost and its
-  outcome stays unknown: the row is read at the next start and acted on as it stands. **A
-  dropped run's file is gone by its row**: the start's recovery reads no dropped run's
-  file and says no loss for it, and removes one a drop left, unread, one that cannot be
-  removed logged and left, never a loss, and the folder synced after any removal; a closed
-  feed's own file a drop or a close left is named at length 0 and cut; it sets a feed back
-  never below the last line a drop took, which no file holds and no `from` asks for,
-  taking that line as held by the hash its row keeps; a dropped run's line that comes
-  again is said as dropped, never compared or said as one the catch never held; and the
-  store's page says who dropped the run and when. **This manual drop is the first form of
-  the operator's keep-or-drop setting**: a retention rule, when one is ruled, takes its
-  place beside it, under the same audit.
+  can be dropped from then, a run closed by the next `run` line with no `end` as well: its
+  last line's hash is kept nowhere but its file, so while its feed is open the start would
+  have no floor for its lines, and could set the feed back below them and ask them again.
+  A closed feed is never set back. **A closed feed's own file** (its lines outside every
+  run) is dropped with the last of its runs, in the same act, or by the feed's close where
+  every run of it is dropped already: the feed's row then names its last line, that line's
+  hash and its body, and its own file's length is 0. **An open feed keeps its own file
+  whole** until it closes, every run of it dropped or not, so its own lines are never
+  split across two files, which would make the chain harder to check downstream (the
+  Planner's ruling of 2026-12-21). The latest feed is never closed, since its close opens
+  the next in the same transaction, so the catch never drops a file of a feed it carries
+  but a closed run's. Catalog rows and break rows are never removed, and a drop is never
+  undone: a dropped run's row and the lines it names, and a feed's own drop, are never
+  changed, and no row is written dropped (migration `0082`'s trigger). **A drop is an
+  `operator` holder's**, in the admin writes' order: the form parsed (400); the session;
+  the grant as for a change of the settings; the agent and the run resolved (unknown: 404,
+  no record); a run not closed, or one dropped already, refused 409 before any record; a
+  server with no trace store 503; then the audited write through the catch's writer for
+  the agent, so no file being written is removed: the run's row marked, and the feed's
+  with its last run, with the drop's outcome in one transaction; then the files removed
+  and their folder synced. The writer closes the act's record whatever the page does: a
+  drop refused in its transaction is written failed, and one still queued when the server
+  stops is written failed and answered 503, as is one asked after the writer has stopped.
+  The store's page offers an `operator` holder the drop of each run kept that can be
+  dropped, a plain form: a done drop answers 303 to that page, an older feeds' page it was
+  asked from kept by the form's `before`, one the writer has not taken within 10 seconds
+  202, the writer taking it later, and a file the drop could not remove is said, the
+  server's next start removing it or cutting it. The same holds where a drop's commit
+  answer was lost and its outcome stays unknown: the row is read at the next start and
+  acted on as it stands. **A dropped run's file is gone by its row**: the start's recovery
+  reads no dropped run's file and says no loss for it, and removes one a drop left,
+  unread, one that cannot be removed logged and left, never a loss, and the folder synced
+  after any removal; a closed feed's own file a drop or a close left is named at length 0
+  and cut; it sets a feed back never below the last line a drop took, which no file holds
+  and no `from` asks for, taking that line as held by the hash its row keeps; a dropped
+  run's line that comes again is said as dropped, never compared or said as one the catch
+  never held; and the store's page says who dropped the run and when. **This manual drop
+  is the first form of the operator's keep-or-drop setting**: a retention rule, when one
+  is ruled, takes its place beside it, under the same audit.
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -16589,7 +16599,9 @@ a local address, through the same seam that sets the API's base.
 | past four waiting a `trace_full` is answered `busy` and never asked, and the four are asked in the order received; no answer within 10 seconds of its receipt is `unknown`; a hello stating no `feed` asks none (section 7.11) | `past_four_waiting_a_trace_full_is_answered_a_fault_and_never_asked`, `no_answer_within_the_bound_is_answered_unknown` and `below_version_11_a_trace_full_is_answered_and_never_asked` in `src/link/trace_setting_tests.rs`: let the queue hold five, and the fault never comes; drop the worker's bound, and no fault comes |
 | a size the service refuses against its ceiling is asked again with its setting alone, and the refusal is an alert (section 7.11) | `a_size_refused_against_the_ceiling_is_asked_again_with_its_setting_alone` in `src/link/trace_setting_tests.rs`: answer the first landing, and the second ask never comes |
 | an ask never answered is written not confirmed; admin-con's fault raises `unknown`, and the connection ending with an ask in flight raises nothing of `trace_full` (section 7.11) | `an_ask_never_answered_is_written_not_confirmed` in `src/link/trace_setting_tests.rs`: leave the server's `trace_full` among the asks in flight at a teardown, and an `unknown` of it is raised again at the cut |
-| the fake service answers every recorded `trace_full` as WeaverAgent's service did, and the ask and its answers are the recorded lines (section 7.11) | `the_fake_answers_trace_full_as_the_recorded_service` and `the_ask_is_written_and_the_answer_read_as_recorded` in `src/link/trace_setting_tests.rs`: apply `on_full` before the size is judged, and T05's read after a refused size answers `mark_gap` |
+| an ask reads the store's values once it holds the agent's order, so an ask that waited behind a person's change sends the change's values (section 7.11) | `an_ask_reads_the_setting_under_the_order_its_send_takes` in `src/link/trace_setting_tests.rs`: read the values before the order is taken, and the ask sends the read made before the change |
+| an answer that cannot be kept is written not confirmed, its outcome failed, its asker answered not confirmed and the fault's alert raised (section 7.11) | `an_answer_that_cannot_be_kept_is_not_confirmed` in `src/link/trace_setting_tests.rs`: answer the asker with the service's answer whether it landed or not, and the ask is answered |
+| the fake service answers every recorded `trace_full` as WeaverAgent's service did, and the ask and its answers are the recorded lines (section 7.11) | `the_fake_answers_trace_full_as_the_recorded_service` and `the_ask_is_written_and_the_answer_read_as_recorded` in `src/link/trace_setting_tests.rs`: apply `on_full` before the size is judged, and T05's read after a refused size answers `mark_gap`; keep the settings across the fake's `restart`, and N03's read after the restart answers the last instance's |
 | an outcome lands only where its ask is still the row's last, the values whatever ask they answer, and each ask is on the row before its frame (section 7.11, migration `0081`) | `an_older_answer_never_writes_over_a_later_asks_outcome` in `src/link/trace_setting_tests.rs`: write an answer's outcome whatever ask it answers, and an older answer lands over a later ask's fault; write the ask after its frame, held 200 ms, and the row at the frame's receipt names no ask |
 | the server's asks are ordered per agent, and one agent's waiting send never holds another agent's ask (section 7.11) | `one_agents_waiting_send_never_holds_another_agents_ask` in `src/link/trace_setting_tests.rs`: one lock for every agent, and the second agent's ask waits behind the first's send |
 | past the server's own wait an ask is written not confirmed, a late answer to it still lands, and an older ask's not confirmed never writes over a later ask's answer (section 7.11) | `past_the_servers_wait_an_ask_is_not_confirmed_and_a_late_answer_lands` in `src/link/trace_setting_tests.rs`: drop the last-ask guard from `trace_unconfirmed`, and the older ask's not confirmed writes over the later answer; land a late answer's outcome only where none of its ask stands, and the late answer never lands |
@@ -16604,7 +16616,7 @@ a local address, through the same seam that sets the API's base.
 | a load refused `descriptors_unusable` is one sentence, the service's word named only where a member carries `busy`, `stopping` or `buffer_full`, `busy` by whether the run's `end` was caught (section 7.11) | `a_load_refused_is_said_in_weaver_webs_words` in `src/trace_settings_tests.rs`: read the word from the answer's `kind` alone, and a member naming `busy` is said as the one sentence |
 | a load refused naming `busy` where the catalog cannot be read is said as Weaver Web's fault, never as another reason (section 7.11) | `a_catalog_not_read_is_said_as_weaver_webs_fault` in `src/trace_settings_tests.rs`: read a failed catalog as no run open, and the sentence says another reason |
 | a gap is said by the setting its drop happened under, `mark_gap` wherever it stood since the last kept worker line (section 7.11) | `a_gap_is_said_by_the_setting_its_drop_happened_under` in `src/link/catch_tests.rs`: say a gap by the setting in force when it comes, and the gap after the `on_full` naming `hold` is said as `hold`'s |
-| a drop is an `operator` holder's, in the admin writes' order: the form's shape 400 and an unknown run 404 with no record, no trace store 503 and a run not closed or dropped already 409 before any record, an observer 403 and no grant 404 each one refusal record; then through the catch's writer the run's file removed and its row marked with who, when and the first record; a closed feed's own file kept while a run of it is kept and removed with the last, the feed naming its last line; an open feed's own file kept whole with every run dropped; the store's page says who dropped a run and offers an operator alone each closed run's drop (section 7.11, migration `0082`) | `a_drop_is_an_operators_through_the_catchs_writer` in `src/trace_settings_tests.rs`: leave out the refusal of a run not closed, and the writer refuses it after a first record; take the feed's own file whether it is closed or open, and migration `0082`'s check refuses the drop of the open feed's last run |
+| a drop is an `operator` holder's, in the admin writes' order: the form's shape and a `before` not a feed's place 400 and an unknown run 404 with no record, no trace store 503 and a run not closed, dropped already, or with no `end` on an open feed 409 before any record, an observer 403 and no grant 404 each one refusal record; then through the catch's writer the run's file removed and its row marked with who, when and the first record, the answer back to the page it was asked from; a closed feed's own file kept while a run of it is kept and removed with the last, the feed naming its last line; an open feed's own file kept whole with every run dropped; the store's page says who dropped a run and offers an operator alone each closed run's drop (section 7.11, migration `0082`) | `a_drop_is_an_operators_through_the_catchs_writer` in `src/trace_settings_tests.rs`: leave out the refusal of a run not closed, and the writer refuses it after a first record; take the feed's own file whether it is closed or open, and migration `0082`'s check refuses the drop of the open feed's last run; leave the feed's close out of `RunRow::droppable`, and the open feed's run with no `end` is dropped; answer the latest page whatever the form's `before`, and the answer's place is wrong |
 | a drop the writer has not taken within the page's wait is answered 202, and the writer takes it after and closes its record (section 7.11) | `a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after` in `src/trace_settings_tests.rs`: wait for the writer with no bound, and the page answers 303 |
 | the writer closes the record of a drop it refuses, and of one still queued when it stops; a drop asked after it stops is refused before it is queued (section 7.11) | `the_writer_closes_a_drops_record_it_refuses_or_does_not_take` in `src/link/catch_tests.rs`: write no outcome for a refusal in `take_drop`, or none in `close_queued_drops`, and that drop's record stays open |
 | a feed's close takes its own file where every run of it is dropped already, and keeps it where a run is kept; a closed feed's own file a removal left is cut at the next start; a feed's own drop is never changed or written on a new row (section 7.11, migration `0082`) | `a_feeds_close_takes_its_own_file_once_every_run_is_dropped` in `src/link/catch_tests.rs`: take no own file at a close, and feed 1's stands; leave out the check that every run is dropped, and feed 2's is taken with its run kept |

@@ -654,8 +654,8 @@ pub(super) struct FeedView {
     breaks_before: u64,
 }
 
-fn run_line(run: RunRow) -> RunLine {
-    let droppable = run.is_closed() && run.dropped.is_none();
+fn run_line(run: RunRow, feed_closed: bool) -> RunLine {
+    let droppable = run.droppable(feed_closed);
     RunLine {
         droppable,
         feed_id: run.feed_id.clone(),
@@ -706,6 +706,9 @@ struct StorePage {
     older: Option<String>,
     /// Whether this page starts past the latest feeds.
     paged: bool,
+    /// The page's `before`, empty for the latest feeds, which a drop's form
+    /// carries back.
+    before: String,
     /// Whether the reader holds `operator` on the agent, and so is offered
     /// each closed run's drop.
     operator: bool,
@@ -730,18 +733,8 @@ pub(super) async fn store_page(
     agent: String,
     query: StoreQuery,
 ) -> Response {
-    let before = match query.before.as_deref() {
-        None => None,
-        Some(place) => match place.parse::<i32>() {
-            Ok(place) if place >= 1 => Some(place),
-            _ => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    "before names a feed's place, a whole number from 1",
-                )
-                    .into_response();
-            }
-        },
+    let Some(before) = place_of(query.before.as_deref()) else {
+        return place_refused();
     };
     let (session, id, roles) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
@@ -777,7 +770,10 @@ pub(super) async fn store_page(
             closed: feed.closed,
             joined: feed.joined.clone().unwrap_or_default(),
             runs_before: every_run.saturating_sub(runs.len() as u64),
-            runs: runs.into_iter().map(run_line).collect(),
+            runs: runs
+                .into_iter()
+                .map(|run| run_line(run, feed.closed))
+                .collect(),
             breaks_before: every_break.saturating_sub(breaks.len() as u64),
             breaks: breaks.into_iter().map(break_line).collect(),
         });
@@ -799,6 +795,7 @@ pub(super) async fn store_page(
         feeds,
         older,
         paged: before.is_some(),
+        before: before.map(|place| place.to_string()).unwrap_or_default(),
         operator: roles.iter().any(|r| r == "operator"),
     })
     .render()
@@ -806,6 +803,29 @@ pub(super) async fn store_page(
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
     }
+}
+
+/// **The store page's `before`**, a feed's place, a whole number from 1:
+/// none for the latest feeds, and any other value refused, with
+/// [`place_refused`]'s 400. The drop's form carries it back, so a drop
+/// answers with the page it was asked from.
+fn place_of(raw: Option<&str>) -> Option<Option<i32>> {
+    match raw {
+        None => Some(None),
+        Some(place) => match place.parse::<i32>() {
+            Ok(place) if place >= 1 => Some(Some(place)),
+            _ => None,
+        },
+    }
+}
+
+/// A `before` that names no feed's place, refused.
+fn place_refused() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        "before names a feed's place, a whole number from 1",
+    )
+        .into_response()
 }
 
 /// The audit's action for a person's drop of a run's trace.
@@ -841,13 +861,16 @@ thread_local! {
 pub(super) struct DropForm {
     feed: Option<String>,
     run: Option<String>,
+    /// The store page's `before` the drop was asked from, if any.
+    before: Option<String>,
 }
 
 /// **A person's drop of a run's trace** (Spec 7.11), in the admin writes'
 /// order: the form parsed (400); the session; the grant, none answered as
 /// an unknown agent (404) and one without `operator` 403, each one refusal
 /// record; the agent and the run resolved (unknown: 404, no record); a run
-/// not closed, or dropped already, 409 before any record; no trace store
+/// not closed, dropped already, or with no `end` on an open feed, 409
+/// before any record; no trace store
 /// 503; then the first record and the drop through the catch's writer for
 /// the agent, which closes the record. A done drop answers 303 to the trace
 /// store's page; one the writer has not taken within [`DROP_WAIT`] answers
@@ -885,6 +908,9 @@ pub(super) async fn drop_run(
             "the run is named by its run line, a whole number from 1",
         )
             .into_response();
+    };
+    let Some(before) = place_of(form.before.as_deref().filter(|b| !b.is_empty())) else {
+        return place_refused();
     };
     let id: AgentId = match agent.parse() {
         Ok(id) => id,
@@ -927,8 +953,8 @@ pub(super) async fn drop_run(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     }
-    let run = match store.run_on(&id, &feed_id, run_n).await {
-        Ok(Some(run)) => run,
+    let (run, feed_closed) = match store.run_on(&id, &feed_id, run_n).await {
+        Ok(Some(found)) => found,
         Ok(None) => {
             return (
                 StatusCode::NOT_FOUND,
@@ -945,6 +971,13 @@ pub(super) async fn drop_run(
         return (
             StatusCode::CONFLICT,
             "the run is not closed: its file is being written, and it can be dropped once its end is caught or its feed closes at a new instance",
+        )
+            .into_response();
+    }
+    if !run.droppable(feed_closed) {
+        return (
+            StatusCode::CONFLICT,
+            "the run's end was not caught, so the last line it holds is kept nowhere but its file: it can be dropped once its feed closes at a new instance",
         )
             .into_response();
     }
@@ -982,7 +1015,10 @@ pub(super) async fn drop_run(
             return fault(e);
         }
     };
-    let back = format!("/agents/{}/trace/store", id.as_str());
+    let back = match before {
+        Some(place) => format!("/agents/{}/trace/store?before={place}", id.as_str()),
+        None => format!("/agents/{}/trace/store", id.as_str()),
+    };
     let wait = drop_wait();
     match tokio::time::timeout(wait, taken).await {
         Ok(Ok(Ok(done))) => match (done.dropped, done.left) {

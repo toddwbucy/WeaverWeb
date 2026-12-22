@@ -2014,6 +2014,17 @@ pub const TRACE_FULL: &str = "trace_full";
 pub const TRACE_FULL_WAIT: Duration =
     Duration::from_secs(crate::link::admin_con::TRACE_FULL_BOUND.as_secs() + 5);
 
+/// **What one `trace_full` asks** (Spec 7.11), read under the agent's
+/// order lock: the store's values; the store's `on_full` alone, after a
+/// size refused against the ceiling; or a read, after a cleared size stood
+/// in by the ceiling was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TraceFullAsks {
+    Stored,
+    OnFullAlone,
+    Read,
+}
+
 /// **What a `trace_full` came to** (Spec 7.11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TraceFullLanded {
@@ -2929,6 +2940,24 @@ impl Listener {
     /// The backend holding the listener's advisory lock.
     pub fn lock_pid(&self) -> i32 {
         self.inner.lock_pid
+    }
+
+    /// **The agent's `trace_full` order held by a test**, so an ask waits
+    /// for it as it waits for another ask.
+    #[cfg(test)]
+    pub(crate) async fn hold_trace_full_order(
+        &self,
+        agent: &AgentId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let order = self
+            .inner
+            .trace_full_order
+            .lock()
+            .unwrap()
+            .entry(agent.clone())
+            .or_default()
+            .clone();
+        order.lock_owned().await
     }
 
     /// **The server's `trace_full` of the agent** (Spec 7.11), as at each
@@ -4719,18 +4748,50 @@ impl Inner {
         })
     }
 
-    /// **The server's `trace_full`** (Spec 7.11): the store's values, or
-    /// `on_full` and `buffer` where given, asked of the agent's admin-con
-    /// where its hello stated `feed`, audited as the server's own, the ask
-    /// written on the agent's row. The answer lands at the door; this
-    /// waits for it within [`TRACE_FULL_WAIT`] and writes the ask not
-    /// confirmed where none came.
+    /// **What a `trace_full` asks**, read from the store under the agent's
+    /// order lock, so an ask never sends a setting a later change replaced.
+    async fn trace_full_values(
+        &self,
+        agent: &AgentId,
+        asks: TraceFullAsks,
+    ) -> Option<(Option<OnFull>, Option<u64>, bool)> {
+        if asks == TraceFullAsks::Read {
+            return Some((None, None, false));
+        }
+        match self.store.trace_setting(agent).await {
+            Ok(row) => {
+                let (on_full, buffer, stood_in) = row
+                    .map(|row| {
+                        let (on_full, buffer) = row.ask();
+                        (on_full, buffer, row.buffer.is_none() && buffer.is_some())
+                    })
+                    .unwrap_or((None, None, false));
+                Some(match asks {
+                    TraceFullAsks::OnFullAlone => (on_full, None, false),
+                    _ => (on_full, buffer, stood_in),
+                })
+            }
+            Err(e) => {
+                tracing::error!(
+                    "{agent}: the trace's settings did not read, trace_full not asked: {e:#}"
+                );
+                None
+            }
+        }
+    }
+
+    /// **The server's `trace_full`** (Spec 7.11): what `asks` names, read
+    /// from the store under the agent's order lock and asked of the
+    /// agent's admin-con where its hello stated `feed`, audited as the
+    /// server's own, the ask written on the agent's row. The answer lands
+    /// at the door; this waits for it within [`TRACE_FULL_WAIT`] and writes
+    /// the ask not confirmed where none came. Answers the landing with the
+    /// values asked and whether a cleared size was stood in by the ceiling.
     async fn trace_full_once(
         &self,
         agent: &AgentId,
-        on_full: Option<OnFull>,
-        buffer: Option<u64>,
-    ) -> Result<TraceFullLanded, AskError> {
+        asks: TraceFullAsks,
+    ) -> Result<(TraceFullLanded, Option<OnFull>, Option<u64>, bool), AskError> {
         let order = self
             .trace_full_order
             .lock()
@@ -4739,26 +4800,31 @@ impl Inner {
             .or_default()
             .clone();
         let held = order.lock().await;
-        let enqueued = self
-            .enqueue(
-                agent,
-                TRACE_FULL,
-                audit::Principal::Server,
-                |conn| {
-                    if conn.feeds {
-                        Ok(())
-                    } else {
-                        Err(AskError::NotConnected)
-                    }
-                },
-                |id| ToClient::TraceFull {
-                    id,
-                    on_full,
-                    buffer,
-                },
-                true,
-            )
-            .await;
+        let sent = self.trace_full_values(agent, asks).await;
+        let enqueued = match sent {
+            None => Err(AskError::Audit),
+            Some((on_full, buffer, _)) => {
+                self.enqueue(
+                    agent,
+                    TRACE_FULL,
+                    audit::Principal::Server,
+                    |conn| {
+                        if conn.feeds {
+                            Ok(())
+                        } else {
+                            Err(AskError::NotConnected)
+                        }
+                    },
+                    |id| ToClient::TraceFull {
+                        id,
+                        on_full,
+                        buffer,
+                    },
+                    true,
+                )
+                .await
+            }
+        };
         drop(held);
         {
             // Cloned only under the map's lock, so two counts are the map's
@@ -4769,6 +4835,7 @@ impl Inner {
             }
         }
         let enqueued = enqueued?;
+        let (on_full, buffer, stood_in) = sent.expect("an ask is enqueued only with its values");
         let first = enqueued.first.clone().unwrap_or_default();
         let wait = Duration::from_millis(self.trace_full_wait_ms.load(Ordering::Relaxed));
         let answer = tokio::time::timeout(wait, enqueued.reply).await;
@@ -4780,7 +4847,7 @@ impl Inner {
             }
             Ok(TraceFullLanded::Unconfirmed(why))
         };
-        match answer {
+        let landed = match answer {
             Ok(Ok(FromClient::TraceFull {
                 answer: Some(answer),
                 ..
@@ -4796,39 +4863,30 @@ impl Inner {
             Ok(Ok(other)) => unconfirmed(format!("answered with {}", frame_name(&other))).await,
             Ok(Err(_)) => unconfirmed("the connection ended with it in flight".to_owned()).await,
             Err(_) => unconfirmed(format!("no answer within {} ms", wait.as_millis())).await,
-        }
+        };
+        landed.map(|landed| (landed, on_full, buffer, stood_in))
     }
 
     /// **The server's `trace_full`, with its one retry** (Spec 7.11): the
     /// store's values asked, and where the service refuses the size as
     /// `buffer_refused` while an `on_full` is set, that setting asked again
     /// alone, so it stands while the size waits for the operator against
-    /// the ceiling the refusal named. Answers the last ask's landing.
+    /// the ceiling the refusal named. Each ask reads the store again under
+    /// the agent's order lock. Answers the last ask's landing.
     async fn ask_trace_full(&self, agent: &AgentId) -> Result<TraceFullLanded, AskError> {
-        let (on_full, buffer, stood_in) = match self.store.trace_setting(agent).await {
-            Ok(row) => row
-                .map(|row| {
-                    let (on_full, buffer) = row.ask();
-                    (on_full, buffer, row.buffer.is_none() && buffer.is_some())
-                })
-                .unwrap_or((None, None, false)),
-            Err(e) => {
-                tracing::error!(
-                    "{agent}: the trace's settings did not read, trace_full not asked: {e:#}"
-                );
-                return Err(AskError::Audit);
-            }
-        };
-        let landed = self.trace_full_once(agent, on_full, buffer).await?;
+        let (landed, on_full, buffer, stood_in) =
+            self.trace_full_once(agent, TraceFullAsks::Stored).await?;
         match (&landed, on_full) {
-            (TraceFullLanded::Refused(refused), Some(on_full))
+            (TraceFullLanded::Refused(refused), Some(_))
                 if refused.word == admin_service::word::BUFFER_REFUSED && buffer.is_some() =>
             {
                 tracing::warn!(
                     "{agent}: the size was refused against the ceiling {:?}; asking on_full alone",
                     refused.ceiling
                 );
-                self.trace_full_once(agent, Some(on_full), None).await
+                self.trace_full_once(agent, TraceFullAsks::OnFullAlone)
+                    .await
+                    .map(|(landed, ..)| landed)
             }
             // **A cleared size stood in by the ceiling last answered**,
             // refused against a lower one (a new instance's): asked again
@@ -4841,7 +4899,9 @@ impl Inner {
                     "{agent}: the cleared size, asked as the ceiling last answered, was refused against {:?}; reading what stands",
                     refused.ceiling
                 );
-                self.trace_full_once(agent, None, None).await
+                self.trace_full_once(agent, TraceFullAsks::Read)
+                    .await
+                    .map(|(landed, ..)| landed)
             }
             _ => Ok(landed),
         }
@@ -9573,20 +9633,59 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             _ => inner.store.trace_faulted(id_of, &first).await,
                         }
                     };
-                    match crate::deadline::before(
+                    let landed = match crate::deadline::before(
                         landing,
                         tokio::time::Instant::now() + inner.silence,
                     )
                     .await
                     {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => tracing::error!(
-                            "{id_of}: trace_full {first}'s answer did not land: {e:#}"
-                        ),
-                        Err(_) => tracing::error!(
-                            "{id_of}: trace_full {first}'s answer did not land within the bound"
-                        ),
-                    }
+                        Ok(Ok(())) => None,
+                        Ok(Err(e)) => Some(format!("{e:#}")),
+                        Err(_) => Some("not within the bound".to_owned()),
+                    };
+                    // **An answer that did not land is not confirmed**
+                    // (Spec 7.11): the row keeps the last answer, so the ask
+                    // is written not confirmed where that can be written, its
+                    // outcome failed, its asker told and the fault's alert
+                    // raised, never an answer the page does not show. The next
+                    // opening or change asks again.
+                    let (answer, error) = match (answer, landed) {
+                        (Some(_), Some(why)) => {
+                            tracing::error!(
+                                "{id_of}: trace_full {first}'s answer did not land ({why}): not confirmed"
+                            );
+                            match crate::deadline::before(
+                                inner.store.trace_unconfirmed(id_of, &first),
+                                tokio::time::Instant::now() + inner.silence,
+                            )
+                            .await
+                            {
+                                Ok(Ok(_)) => {}
+                                Ok(Err(e)) => tracing::error!(
+                                    "{id_of}: trace_full {first} not confirmed, and that was not written: {e:#}"
+                                ),
+                                Err(_) => tracing::error!(
+                                    "{id_of}: trace_full {first} not confirmed, and that was not written within the bound"
+                                ),
+                            }
+                            (
+                                None,
+                                Some(VerbFault {
+                                    kind: VerbFault::UNKNOWN.into(),
+                                    message: format!(
+                                        "the service answered, and its answer could not be kept: {why}"
+                                    ),
+                                }),
+                            )
+                        }
+                        (answer, Some(why)) => {
+                            tracing::error!(
+                                "{id_of}: trace_full {first}'s answer did not land: {why}"
+                            );
+                            (answer, error)
+                        }
+                        (answer, None) => (answer, error),
+                    };
                     if let Some(first) = &asked.first {
                         inner
                             .record_outcome(id_of, first, answer.is_some(), None, None)

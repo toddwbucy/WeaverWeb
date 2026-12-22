@@ -10230,8 +10230,10 @@ follows the design system (`docs/design/system/README.md`).
 - A turn is drawn live, event by event, from the trace Weaver Web holds, and each event
   says what became of it.
 - The left column opens what is clicked: the loop, a query, a rule, a table, an event,
-  the agent's loops, its channels, the tables' install or the tables laid (act d).
-  The right column is the agent's chat, as section 6.3 has it.
+  the agent's loops, its channels, the tables' install or the tables laid (act d), and
+  the loop's text, the schema, a table's rows, the prompt, the declared entries and
+  Install state, each edited in place (act c). The right column is the agent's chat, as
+  section 6.3 has it.
 - A filter rule is part of the schema, so saving a changed rule makes a new agent (the
   operator's ruling of 2026-12-11, as the mock-up cites it). The rule editor says so
   before its Save.
@@ -10395,8 +10397,10 @@ loop's reads alone.
   person's grants.
 - **The tables** (act d, below): the tables' install by the person's grants, and the
   latest install of the tables the window holds.
+- **The loop's text, the schema, a table's rows, the prompt, the declared entries and
+  Install state** (act c, below): each edited in place by the person's grants.
 
-**Act (d): the agent's loops, named** (s115, the operator's approval of 2026-12-18; the
+**Act (d): the agent's loops, named** (the operator's approval of 2026-12-18; the
 operator contract's version 10, section 8.9). The Loop lane links "The laid loops", which
 opens the left column on the loops the latest `load` event the window holds names, each
 with its file, digest and `max_decodes`, or says the window holds no load. **Opening it
@@ -10537,16 +10541,90 @@ refusal's status:
 `state.clear` with the tables it names, which only such a run authors, then each turnless
 `state.write` of its run after it, its key and its value, or that the window holds no clear.
 
-**Editing comes after, in its own act.** A rule, a query or a table changed and saved is a
-new schema version, so a new agent (the operator's ruling of 2026-12-11). The editor says
-so in a sentence above its Save, before anything is saved, and the save takes section
-6.4's order.
+**Act (c): editing in place** (the operator's rulings of 2026-12-11, 2026-12-17 and
+2026-12-18, and the operator's word of 2026-12-22 that an agent is prepared and its loop
+written and installed on this page). What the Prepare state page (section 6.4) and the
+board's wire file (section 6.3) do for a person moves here, into the left column, so that
+section 6.3's three views can go (act e).
 
-**Planned by the data cycle** (s127, the operator's ruling of 2026-12-17). Act (a) is this
+- **A person does every edit by hand.** Each edit is a plain form in the left column that
+  posts with no script, and no AI is on any path of this act. A save is one audited write
+  in the admin writes' order (section 2.13), and an ask to the agent is the person's held
+  ask (section 7.12). Claude Code reaches these acts only through a published contract
+  (section 2.16), never through a form here.
+- **The lanes carry links alone.** A lane names what can be opened, and the forms stand in
+  the column it opens. Opening the column asks nothing and writes nothing.
+- **A form is drawn where the person's grants carry its write or its line.** Where it does
+  not apply, it is drawn disabled with its reason, never hidden, as the design system's
+  controls are. The reasons are "not in your roles", "admin-con not connected", "the agent
+  is loaded; unload it first" (for a line answered only while the agent is down) and "this
+  agent's schema is laid".
+- **Every form says which of two acts it is.** A save writes Weaver Web's store and reaches
+  no agent. An install asks the agent, and each install line is answered only while the
+  agent is down (the operator contract's section 4.1). Each answer is drawn below the column,
+  admin's object verbatim in `pre.raw` with a sentence beside it, a refusal naming its
+  field as the page that holds the write today names it.
+
+The column opens six things for editing:
+
+1. **The loop's text** (opened by the loop). A text box over the saved head of the agent's
+   loop (migration `0042`) with Save, which writes the next version over the head the page
+   read. A save over a moved head is refused 409 with the head now standing beside the
+   person's text, so nothing typed is lost. The newest versions are listed with who saved
+   each and when. The text enters no record (section 6.3's wire file). The install of act
+   (d) lays the version it names.
+2. **The schema.** The State lane links "The schema", which opens the column on the agent's
+   staged template and its versions, as section 6.4's library has them:
+   - Load this version, a `GET` that changes nothing, so a previous schema is opened and
+     the next version saved from it;
+   - forms on an opened table (its columns, types and key, by the Structure form's rules),
+     an opened query (its SQL, proved before it is saved), an opened named append (its
+     table and bindings) and the election (its kinds and paths), with the whole file as
+     one text box for what the forms do not reach (the File pane's rules, a refusal naming
+     its line);
+   - New template from the version loaded, and Stage this version for the agent;
+   - Lay the schema (section 7.9), on the version staged.
+
+   Each save makes the template's next version over the newest the page read, and never
+   changes a version. **Above every Save that changes a rule, a query or a table** stands
+   the sentence "Saving makes the next version of this schema. A changed schema is a new
+   agent: this agent keeps the schema laid on it." Once a version is laid, the lay and a
+   staging of another are refused as section 6.4 says. A save still saves, for a new agent.
+3. **A table's rows.** On an opened table of the staged version, the table's live rows, a
+   row's form and its versions, Add, Remove, Approve, Clear and a CSV import, by section
+   6.4's rules for each. Install tables (act d) and Install state carry them to the agent.
+4. **The prompt.** The Loop lane links "The prompt", which opens the column on the system
+   prompt's box: Save a version, Read back (`prompt`), Install the prompt alone
+   (`install_prompt`) and Restore a save point by name (`save_points`, `restore_named`),
+   by sections 6.3 and 7.5's rules.
+5. **The declared entries.** The State lane's entries card links "The declared entries"
+   beside what the loop wrote: Declare, Revise, Retire and Save a value, by section 6.4's
+   rules. **The two are kept apart**:
+   - a declared entry is a value Weaver Web keeps and Install state sends;
+   - a written entry is what the trace's `state.write` records say the loop wrote.
+6. **Install state.** The State lane links "Install state" beside "Install the tables",
+   which opens the column on section 7.9's Install state: the prompt, every declared entry
+   and each table of the version laid with its live rows, in one ask, under its switch, by
+   its rules.
+
+**A new agent is a fresh appliance** (the operator's words of 2026-12-22). The operator
+makes a VM in the hypervisor, does the steps every VM appliance takes, and starts the
+appliance's setup. Then come New agent, the pairing and Confirm (section 8.2). After
+Confirm, the appliance's setup reads the laying and makes the agent, and a saved schema
+version is laid as that agent's first. The operator never makes an agent by hand. The
+page's "Not in this version" note says what WeaverAgent has yet to build: "After Confirm,
+the appliance's setup makes the agent from the laying; until WeaverAgent's setup does it,
+that step is done on the appliance by hand."
+
+**Once act (c) lands**, Confirm's Next and a passed check of the model open this page, and
+the Prepare state page stands until act (e) removes it.
+
+**Planned by the data cycle** (the operator's ruling of 2026-12-17). Act (a) is this
 section. Act (b) is the view-only page: the address, the four lanes and the band, a live
 turn through the cycle's trace reader, the marks that exist today (read by the loop,
 written by the loop with the State lane's entries card, trace only) and what each kind
-reads. Act (c) is editing in place. Act (d) builds the faces s115 holds (a conversation per routes position,
+reads. Act (c) is editing in place. Act (d) builds the faces the operator approved on
+2026-12-18 (a conversation per routes position,
 Install tables, named loops) on this page, after WeaverAgent's act S15-B reaches its main.
 Act (e) retires section 6.3's three views, once (b) to (d) cover what they do, and the
 board with them. Act (f) builds the caught mark, the State lane's counts from the trace and
@@ -10559,6 +10637,12 @@ the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, 
 `web-a-loop-write-is-drawn-landing-as-an-entry`, b;
 `web-an-event-no-record-marks-is-trace-only`, b;
 `web-a-rule-saved-says-first-it-makes-a-new-agent`, c;
+`web-the-cycle-edits-in-its-left-column-and-its-lanes-carry-links-alone`, c;
+`web-the-loops-text-is-saved-in-place-over-the-head-read`, c;
+`web-the-schema-is-edited-in-place-as-its-next-version`, c;
+`web-the-rows-are-edited-in-place-under-the-staged-version`, c;
+`web-the-prompt-and-the-declared-entries-are-edited-in-place`, c;
+`web-install-state-is-asked-from-the-cycle`, c;
 `web-the-loop-lane-lays-reads-and-removes-loops-by-name`, d;
 `web-a-channels-conversation-is-shown-from-the-trace-and-set-by-person`, d;
 `web-the-tables-are-installed-restoring-then-clearing`, d.

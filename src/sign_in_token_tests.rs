@@ -86,6 +86,9 @@ pub(crate) fn cfg(sign_in: &[SignInMethod]) -> ServerConfig {
         install_state: false,
         claude_socket: None,
         wire_test_socket: None,
+        hooks_socket: None,
+        hooks_drafts: None,
+        hooks_people: Vec::new(),
         sign_in: sign_in.to_vec(),
     }
 }

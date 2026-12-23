@@ -68,8 +68,11 @@ impl Fake {
                     tokio::spawn(async move {
                         let (read, mut write) = stream.into_split();
                         let mut line = String::new();
-                        if BufReader::new(read).read_line(&mut line).await.is_err() {
-                            return;
+                        // A dial that sends nothing, as the server's probe of
+                        // a service's account, is answered with nothing.
+                        match BufReader::new(read).read_line(&mut line).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(_) => {}
                         }
                         let line = line.trim_end().to_owned();
                         let mut answered = answer(&line).into_bytes();

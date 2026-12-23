@@ -26,7 +26,9 @@ use super::asks::{Answer, Context, Credential, Primitive, Provenance, Refusal, R
 use super::config::{ClaudeConfig, Mode};
 use super::credential::{self, Checked, Kind, Outcome, Secret, Status, Store, Stored};
 use super::drafts;
+use super::hooks_folder;
 use crate::link::dir_at::Dir;
+use sha2::Digest;
 
 /// The largest message a `send` carries.
 pub const MESSAGE_BOUND: usize = 64 << 10;
@@ -977,7 +979,126 @@ impl Runner {
         let (_, dir) = self.folder_dir(Some(agent), true)?;
         let dir = dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))?;
         let (written, removed) = drafts::lay_state(&dir, live, heads)?;
+        if let Some(uid) = self.cfg.hooks_uid {
+            hooks_folder::settle(&dir, uid)?;
+        }
         Ok(Answer::Laid { written, removed })
+    }
+
+    /// **The agent's folder for a hooks ask** (Spec 2.17): checked as
+    /// every agent's folder is, `make` where it may be made.
+    pub(crate) fn hooks_dir(&self, agent: &str, make: bool) -> Result<Dir, Refusal> {
+        let (_, dir) = self.folder_dir(Some(agent), make)?;
+        dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))
+    }
+
+    /// **`lay_reference`** (Spec 2.17): one file laid read only under the
+    /// agent's folder's `reference/`, its name of
+    /// [`hooks_folder::reference_name`]'s shape and its text within
+    /// [`hooks_folder::REFERENCE_BOUND`], and `reference/` and `state/`
+    /// read only again to the operator's account where the folder is open
+    /// to it. Held by the laying, as `lay_state` is; refused `busy` while a
+    /// run is in flight, since a run reads the folder.
+    pub fn lay_reference_file(
+        &self,
+        agent: &str,
+        name: &str,
+        text: &str,
+    ) -> Result<Answer, Refusal> {
+        if !hooks_folder::reference_name(name) {
+            return Err(Refusal::new(
+                "malformed",
+                "a reference file's name is lower-case letters, digits, `.`, `_` and `-`, at most 128",
+            ));
+        }
+        if text.len() > hooks_folder::REFERENCE_BOUND {
+            return Err(Refusal::new(
+                "too_large",
+                format!(
+                    "a reference file is at most {} bytes",
+                    hooks_folder::REFERENCE_BOUND
+                ),
+            ));
+        }
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        if self.inner().current.is_some() {
+            return Err(Refusal::new(
+                "busy",
+                "a run is in flight, and reads the agent's folder",
+            ));
+        }
+        let dir = self.hooks_dir(agent, false)?;
+        let written = hooks_folder::lay_reference(&dir, name, text.as_bytes())?;
+        if let Some(uid) = self.cfg.hooks_uid {
+            hooks_folder::settle(&dir, uid)?;
+        }
+        Ok(Answer::Referenced {
+            path: format!("{}/{name}", super::fixtures::REFERENCE_DIR),
+            size: text.len() as u64,
+            sha256: drafts::hex(&sha2::Sha256::digest(text.as_bytes())),
+            written,
+        })
+    }
+
+    /// **`hooks_open`** (Spec 2.17, 8.4): the agent's folder made where
+    /// missing and opened to the operator's account. Refused
+    /// `not_configured` where the config names no `hooks_uid`, `busy` while
+    /// a run is in flight, so no run meets a session, and `planted` where a
+    /// planted file stands, since this service's account could have left
+    /// one for the operator's Claude Code to load.
+    pub fn hooks_open(&self, agent: &str) -> Result<Answer, Refusal> {
+        let uid = self.hooks_uid()?;
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        if self.inner().current.is_some() {
+            return Err(Refusal::new(
+                "busy",
+                "a run is in flight, and the folder is not opened under it",
+            ));
+        }
+        let dir = self.hooks_dir(agent, true)?;
+        unplanted(&self.cfg.drafts, Some(&dir))?;
+        let set = hooks_folder::open_to(&dir, uid)?;
+        Ok(Answer::HooksFolder {
+            uid,
+            open: true,
+            set,
+        })
+    }
+
+    /// **`hooks_close`** (Spec 2.17, 8.4): the agent's folder closed to the
+    /// operator's account. Refused `planted` where a planted file stands,
+    /// which an outside session may have left, so the column never runs
+    /// where it would read one; a folder never made is closed already.
+    pub fn hooks_close(&self, agent: &str) -> Result<Answer, Refusal> {
+        let uid = self.hooks_uid()?;
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = match self.hooks_dir(agent, false) {
+            Ok(dir) => dir,
+            Err(refusal) if refusal.word == "not_found" => {
+                return Ok(Answer::HooksFolder {
+                    uid,
+                    open: false,
+                    set: 0,
+                });
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        unplanted(&self.cfg.drafts, Some(&dir))?;
+        let set = hooks_folder::close_to(&dir, uid)?;
+        Ok(Answer::HooksFolder {
+            uid,
+            open: false,
+            set,
+        })
+    }
+
+    fn hooks_uid(&self) -> Result<u32, Refusal> {
+        self.cfg.hooks_uid.ok_or_else(|| {
+            Refusal::new(
+                "not_configured",
+                "this service's config names no operator's account to open an agent's folder to",
+            )
+        })
     }
 
     /// **`write`** (Spec 2.16, 6.3; the operator's ruling 3 of

@@ -1684,7 +1684,8 @@ pub(crate) async fn page(
         tie,
         conversation,
         TurnPage::Loop,
-    );
+    )
+    .held_by_hooks(super::claude_conversation::hooks_hold(&store, &agent).await);
     let page = GridPage {
         here: "agents",
         who: session.name,

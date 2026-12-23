@@ -1165,7 +1165,8 @@ async fn answered(
                 tie_of(agent, tie_entry.as_deref(), &e.rows),
                 conversation,
                 TurnPage::Prepare,
-            ),
+            )
+            .held_by_hooks(super::claude_conversation::hooks_hold(store, agent).await),
             s,
             e,
         }

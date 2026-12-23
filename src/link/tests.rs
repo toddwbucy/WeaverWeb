@@ -2191,6 +2191,9 @@ pub(super) fn lab_config(lab: &Lab) -> crate::config::ServerConfig {
         install_state: false,
         claude_socket: None,
         wire_test_socket: None,
+        hooks_socket: None,
+        hooks_drafts: None,
+        hooks_people: Vec::new(),
         sign_in: vec![crate::config::SignInMethod::Passkey],
     }
 }
@@ -3256,6 +3259,9 @@ fn a_staging_entry_swapped_before_the_publish_is_refused() {
         install_state: false,
         claude_socket: None,
         wire_test_socket: None,
+        hooks_socket: None,
+        hooks_drafts: None,
+        hooks_people: Vec::new(),
         sign_in: vec![crate::config::SignInMethod::Passkey],
     };
     let out = tmp.path().join("out");

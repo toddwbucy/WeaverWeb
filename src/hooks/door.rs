@@ -1,0 +1,634 @@
+//! conforms: web-the-hooks-door-admits-the-configured-uids-alone
+//! conforms: web-a-hooks-session-is-paired-by-its-agents-folder
+//! conforms: web-one-path-holds-an-agent-column-or-hooks
+//! conforms: web-a-hooks-session-asks-only-the-listed-asks
+//! conforms: web-a-hooks-ask-is-audited-as-its-person
+//! conforms: web-a-hooks-turns-provenance-is-the-servers-own-listing
+//!
+//! **The hooks' door** (Spec 2.17): one AF_UNIX stream socket. A connection
+//! is admitted where the peer's uid, read by `SO_PEERCRED` at the accept,
+//! is one `hooks_people` names and not one either drafts service answered
+//! the server's dial from, its person known and enabled, and a slot free
+//! (at most [`CONNECTIONS`], [`PER_UID`] of one uid); then one request line
+//! is read within its bounds and one answer line written.
+//!
+//! **Every ask takes one order.** Its word, then its shape; then the
+//! pairing, the folder's agent standing and the person holding a live grant
+//! on it, each failure the one `not_paired` line and no record; then the
+//! path, an acting ask under the column one refusal record; then the first
+//! record, as the person by the method `hooks` with the session's claim,
+//! the act, and its outcome.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{Semaphore, watch};
+
+use super::{
+    ANSWER_BOUND, ASK_BOUND, ASKS, Answer, CONNECTIONS, HooksPerson, NOT_PAIRED, PER_UID,
+    REQUEST_BOUND, Request, TURN_ENDED_EVERY, TYPED_ASK_BOUND, agent_of, is_session, notes,
+};
+use crate::claude::asks::{Answer as ServiceAnswer, Ask, ConsoleAsk, Listed};
+use crate::claude::client::{Client, ServiceUids};
+use crate::store::Store;
+use crate::store::audit::{Principal, Target};
+use crate::store::hooks::Path;
+use crate::store::key::AgentId;
+use crate::traceview::TraceViews;
+
+/// Where the door reads the uids the drafts services answered from.
+type Services = Box<dyn Fn() -> ServiceUids + Send + Sync>;
+
+/// **The door**: what its asks read and write, whom it admits, and its
+/// slots.
+pub struct Door {
+    store: Store,
+    client: Client,
+    windows: TraceViews,
+    people: BTreeMap<u32, String>,
+    drafts: PathBuf,
+    services: Services,
+    slots: Arc<Semaphore>,
+    per_uid: Mutex<HashMap<u32, usize>>,
+    turns: Mutex<HashMap<(u32, String), Instant>>,
+}
+
+impl Door {
+    /// The door over the store, `weaver-claude`'s client and the trace's
+    /// windows, admitting `people`, pairing under `drafts`; the services'
+    /// uids those this process's dials read.
+    pub fn new(
+        store: Store,
+        client: Client,
+        windows: TraceViews,
+        people: &[HooksPerson],
+        drafts: PathBuf,
+    ) -> Arc<Door> {
+        Door::with_services(
+            store,
+            client,
+            windows,
+            people,
+            drafts,
+            Box::new(crate::claude::client::service_uids),
+        )
+    }
+
+    /// As [`Door::new`], the services' uids read from `services`: the seam
+    /// a test drives, since its fake services run as its own uid.
+    pub(crate) fn with_services(
+        store: Store,
+        client: Client,
+        windows: TraceViews,
+        people: &[HooksPerson],
+        drafts: PathBuf,
+        services: Services,
+    ) -> Arc<Door> {
+        Arc::new(Door {
+            store,
+            client,
+            windows,
+            people: people.iter().map(|p| (p.uid, p.person.clone())).collect(),
+            drafts,
+            services,
+            slots: Arc::new(Semaphore::new(CONNECTIONS)),
+            per_uid: Mutex::new(HashMap::new()),
+            turns: Mutex::new(HashMap::new()),
+        })
+    }
+}
+
+/// **The door's socket bound at `path`**, as the services' are: a socket
+/// left by an earlier start removed, anything else refused, the socket
+/// 0660 so the door's group may connect, the peer's uid deciding.
+pub fn bind(path: &std::path::Path) -> anyhow::Result<UnixListener> {
+    crate::claude::service::bind(path)
+}
+
+/// **Connections served until `stop`.**
+pub async fn serve(listener: UnixListener, door: Arc<Door>, mut stop: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    let door = Arc::clone(&door);
+                    tokio::spawn(async move { connection(stream, door).await });
+                }
+                Err(e) => {
+                    tracing::warn!("the hooks' door's accept failed: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            },
+            _ = stop.changed() => break,
+        }
+    }
+}
+
+/// A uid's slot, given back when the connection ends.
+struct UidSlot<'a> {
+    door: &'a Door,
+    uid: u32,
+}
+
+impl Drop for UidSlot<'_> {
+    fn drop(&mut self) {
+        let mut held = self.door.per_uid.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = held.get_mut(&self.uid) {
+            *n -= 1;
+            if *n == 0 {
+                held.remove(&self.uid);
+            }
+        }
+    }
+}
+
+/// One connection: admitted, one request read, one answer written.
+async fn connection(mut stream: UnixStream, door: Arc<Door>) {
+    let uid = match stream.peer_cred() {
+        Ok(cred) => cred.uid(),
+        Err(e) => {
+            tracing::warn!("a hooks connection's peer could not be read, so it is closed: {e}");
+            return;
+        }
+    };
+    let person = match admitted(&door, uid).await {
+        Ok(person) => person,
+        Err(answer) => {
+            write(&mut stream, &answer).await;
+            return;
+        }
+    };
+    let Ok(_slot) = Arc::clone(&door.slots).try_acquire_owned() else {
+        write(&mut stream, &busy()).await;
+        return;
+    };
+    let Some(_uid_slot) = uid_slot(&door, uid) else {
+        write(&mut stream, &busy()).await;
+        return;
+    };
+    let answer = match read_request(&mut stream).await {
+        Ok(request) => {
+            tracing::info!(ask = request.word(), uid, "a hooks ask");
+            answer(&door, uid, &person, request).await
+        }
+        Err(answer) => answer,
+    };
+    write(&mut stream, &answer).await;
+}
+
+fn busy() -> Answer {
+    Answer::refused(
+        "busy",
+        "the door holds as many connections as it serves, from this account or all",
+    )
+}
+
+fn not_admitted() -> Answer {
+    Answer::refused(
+        "not_admitted",
+        "this door admits the accounts its config names",
+    )
+}
+
+/// **The peer admitted, or the answer that it is not** (Spec 2.17): a uid
+/// either drafts service answered the server's dial from is refused
+/// whatever the config says, and so is every uid until both services have
+/// answered one, so no service's account is ever taken for a person; then
+/// the uid must map to a person, known and enabled.
+async fn admitted(door: &Door, uid: u32) -> Result<String, Answer> {
+    let services = (door.services)();
+    if !services.known() || services.every.contains(&uid) {
+        tracing::warn!(
+            uid,
+            "a hooks connection was refused: a service's uid, or none known yet"
+        );
+        return Err(not_admitted());
+    }
+    let Some(person) = door.people.get(&uid) else {
+        tracing::warn!(
+            uid,
+            "a hooks connection from a uid the config names not was refused"
+        );
+        return Err(not_admitted());
+    };
+    match door.store.person_enabled(person).await {
+        Ok(true) => Ok(person.clone()),
+        Ok(false) => {
+            tracing::warn!(
+                uid,
+                "a hooks connection whose person is disabled or unknown was refused"
+            );
+            Err(not_admitted())
+        }
+        Err(e) => {
+            tracing::error!("a hooks connection's person could not be read: {e:#}");
+            Err(unavailable())
+        }
+    }
+}
+
+fn uid_slot(door: &Door, uid: u32) -> Option<UidSlot<'_>> {
+    let mut held = door.per_uid.lock().unwrap_or_else(|e| e.into_inner());
+    let n = held.entry(uid).or_insert(0);
+    if *n >= PER_UID {
+        return None;
+    }
+    *n += 1;
+    Some(UidSlot { door, uid })
+}
+
+fn unavailable() -> Answer {
+    Answer::refused(
+        "unavailable",
+        "Weaver Web could not answer this ask now; the server's log says why",
+    )
+}
+
+/// **One request line**, within [`REQUEST_BOUND`] and the read's bound:
+/// its word first, so a word the door does not serve is `ask_unknown`
+/// whatever else the line holds, then its shape.
+async fn read_request(stream: &mut UnixStream) -> Result<Request, Answer> {
+    let value = crate::claude::service::read_ask::<serde_json::Value>(stream, REQUEST_BOUND)
+        .await
+        .map_err(|r| Answer::refused(r.word, r.message))?;
+    let word = value.get("ask").and_then(serde_json::Value::as_str);
+    match word {
+        Some(word) if ASKS.contains(&word) => {}
+        _ => {
+            return Err(Answer::refused(
+                "ask_unknown",
+                "the door serves brief, changes, turn_ended and facts, and no other ask",
+            ));
+        }
+    }
+    serde_json::from_value::<Request>(value)
+        .map_err(|_| Answer::refused("malformed", "the ask is not of its shape"))
+}
+
+/// **One answer line**, within [`ANSWER_BOUND`]: an answer past it is
+/// answered as a refusal, never cut.
+async fn write(stream: &mut UnixStream, answer: &Answer) {
+    let fits = serde_json::to_vec(answer).is_ok_and(|line| line.len() < ANSWER_BOUND);
+    if fits {
+        crate::claude::service::write_answer(stream, answer).await;
+    } else {
+        let past = Answer::refused("too_large", "the answer passed the door's bound");
+        crate::claude::service::write_answer(stream, &past).await;
+    }
+}
+
+/// **One ask answered**, in the door's order (the module's header).
+async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request) -> Answer {
+    if !is_session(request.session()) {
+        return Answer::refused(
+            "malformed",
+            "a session is Claude Code's identifier: letters, digits and -, at most 128",
+        );
+    }
+    let not_paired = || Answer::refused("not_paired", NOT_PAIRED);
+    let Some(agent) = agent_of(&door.drafts, request.cwd()) else {
+        return not_paired();
+    };
+    let paired = async {
+        Ok::<_, anyhow::Error>(
+            door.store.agent_stands(&agent).await?
+                && !door.store.roles_on(person, &agent).await?.is_empty(),
+        )
+    };
+    match paired.await {
+        Ok(true) => {}
+        Ok(false) => return not_paired(),
+        Err(e) => {
+            tracing::error!("a hooks ask's pairing could not be read: {e:#}");
+            return unavailable();
+        }
+    }
+    let path = match door.store.agent_path(&agent).await {
+        Ok(held) => held.path,
+        Err(e) => {
+            tracing::error!("a hooks ask's path could not be read: {e:#}");
+            return unavailable();
+        }
+    };
+    let principal = Principal::Hooks {
+        person_id: person,
+        session: request.session(),
+    };
+    let target = Target::Agent(agent.as_str());
+    let action = format!("hooks {}", request.word());
+    if path == Path::Column && request.acts() {
+        let refusal = "not_this_path";
+        if let Err(e) = door
+            .store
+            .audit_refusal(principal, target, &action, refusal)
+            .await
+        {
+            tracing::error!("a hooks ask's refusal record was not written: {e:#}");
+            return unavailable();
+        }
+        return Answer::refused(refusal, notes::COLUMN_HOLDS);
+    }
+    if matches!(request, Request::TurnEnded { .. }) && too_soon(door, uid, &agent) {
+        return Answer::refused(
+            "too_soon",
+            "a turn's end comes at most once in two seconds for one agent",
+        );
+    }
+    let first = match door.store.audit_first(principal, target, &action).await {
+        Ok(first) => first,
+        Err(e) => {
+            tracing::error!("a hooks ask's first record was not written: {e:#}");
+            return unavailable();
+        }
+    };
+    let bound = match request {
+        Request::Facts { .. } => TYPED_ASK_BOUND,
+        _ => ASK_BOUND,
+    };
+    let acted = Asked {
+        door: door.clone(),
+        agent,
+        person: person.to_owned(),
+        uid,
+        session: request.session().to_owned(),
+        first,
+        path,
+    };
+    // **The act and its outcome record run in a task of their own**, so a
+    // bound that passes cuts no write that may have committed: the act's
+    // row, its laying and its outcome stand as they ended, and the session
+    // is told only that its answer did not come in time.
+    let (handed, hand_over) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let answer = acted.act(&request).await;
+        let ok = !matches!(answer, Answer::Refused { .. });
+        if let Err(e) = acted.door.store.audit_outcome(&acted.first, ok).await {
+            tracing::error!(
+                "the outcome record of {} was not written: {e:#}",
+                acted.first
+            );
+        }
+        let _ = handed.send(answer);
+    });
+    match tokio::time::timeout(bound, hand_over).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(_)) => unavailable(),
+        Err(_) => Answer::refused(
+            "unavailable",
+            format!(
+                "the ask was not answered within {bound:?}; it runs on and its outcome is recorded"
+            ),
+        ),
+    }
+}
+
+/// **Whether a `turn_ended` comes too soon** after the last of the same uid
+/// for the same agent; one that does not is the last from now.
+fn too_soon(door: &Door, uid: u32, agent: &AgentId) -> bool {
+    let mut turns = door.turns.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    // The map is kept to the turns of the last bound, so it holds at most
+    // one entry per uid and agent asked in it.
+    turns.retain(|_, at| now.duration_since(*at) < TURN_ENDED_EVERY);
+    let key = (uid, agent.as_str().to_owned());
+    if turns.contains_key(&key) {
+        return true;
+    }
+    turns.insert(key, now);
+    false
+}
+
+/// An ask past its first record: what its act reads.
+struct Asked {
+    door: Arc<Door>,
+    agent: AgentId,
+    person: String,
+    uid: u32,
+    session: String,
+    first: String,
+    path: Path,
+}
+
+impl Asked {
+    async fn act(&self, request: &Request) -> Answer {
+        match request {
+            Request::Brief { .. } => self.brief().await,
+            Request::Changes { .. } => self.changes().await,
+            Request::TurnEnded { .. } => self.turn_ended().await,
+            Request::Facts { .. } => self.facts().await,
+        }
+    }
+
+    /// **The agent's folder listed** through `weaver-claude`, or why not.
+    async fn listing(&self) -> Result<Listed, String> {
+        let ask = ConsoleAsk::Claude(Ask::List {
+            agent: self.agent.as_str().to_owned(),
+        });
+        match self.door.client.ask(&ask).await {
+            Ok(ServiceAnswer::Listed(listed)) => Ok(listed),
+            Ok(ServiceAnswer::Refused { word, message }) => Err(format!("{word}: {message}")),
+            Ok(_) => Err("the service answered with another kind of answer".to_owned()),
+            Err(unanswered) => Err(unanswered.to_string()),
+        }
+    }
+
+    /// **The listing recorded** as a hooks turn's row where it moved
+    /// anything since the agent's last: whether a row was written.
+    async fn recorded(&self, listed: &Listed, asked: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .door
+            .store
+            .hooks_turn_record(
+                &self.agent,
+                &self.person,
+                &self.session,
+                asked,
+                &self.first,
+                &listed.files,
+                listed.cut,
+            )
+            .await?
+            .is_some())
+    }
+
+    async fn name(&self) -> String {
+        match self.door.store.agent(&self.agent).await {
+            Ok(Some(row)) => row.name,
+            _ => self.agent.as_str().to_owned(),
+        }
+    }
+
+    /// **`brief`** (Spec 2.17): under the column, its one line; under
+    /// hooks, the agent's folder checked first by the server's own listing,
+    /// which is recorded, then what the session is given.
+    async fn brief(&self) -> Answer {
+        let name = self.name().await;
+        if self.path == Path::Column {
+            return Answer::Brief {
+                text: notes::column_line(&name),
+            };
+        }
+        let listed = self.listing().await;
+        if let Ok(listed) = &listed
+            && let Err(e) = self.recorded(listed, "brief").await
+        {
+            tracing::error!("a hooks brief's listing was not recorded: {e:#}");
+        }
+        let service = (self.door.services)().claude;
+        Answer::Brief {
+            text: notes::brief(&notes::Folder {
+                name: &name,
+                agent: self.agent.as_str(),
+                operator: self.uid,
+                service,
+                listed: listed.as_ref().map_err(String::as_str),
+            }),
+        }
+    }
+
+    /// **`changes`** (Spec 2.17): under the column, its one line; under
+    /// hooks, nothing where nothing moved since this session's last ask,
+    /// else `reference/facts.md` laid again and what moved named.
+    async fn changes(&self) -> Answer {
+        if self.path == Path::Column {
+            return Answer::Changes {
+                text: notes::column_line(&self.name().await),
+            };
+        }
+        let since = match self
+            .door
+            .store
+            .hooks_last_asked(&self.session, &self.agent, &self.first)
+            .await
+        {
+            Ok(Some(since)) => since,
+            Ok(None) => {
+                return Answer::Changes {
+                    text: String::new(),
+                };
+            }
+            Err(e) => {
+                tracing::error!("a hooks session's last ask could not be read: {e:#}");
+                return unavailable();
+            }
+        };
+        let acts = match self
+            .door
+            .store
+            .hooks_moved_since(&self.agent, since, notes::ACTS_MOST)
+            .await
+        {
+            Ok(acts) => acts,
+            Err(e) => {
+                tracing::error!("what moved for a hooks session could not be read: {e:#}");
+                return unavailable();
+            }
+        };
+        // **A file that shuts out the service is said at each prompt** until
+        // it is fixed, read from the last listing, so no listing runs here.
+        let shut_out = match self.door.store.hooks_last_listing(&self.agent).await {
+            Ok(listing) => listing
+                .unwrap_or_default()
+                .iter()
+                .any(|f| f.kind == crate::claude::asks::ListedKind::Unreadable),
+            Err(e) => {
+                tracing::warn!("a hooks agent's last listing was not read: {e:#}");
+                false
+            }
+        };
+        if acts.is_empty() {
+            return Answer::Changes {
+                text: if shut_out {
+                    notes::SHUT_OUT.to_owned()
+                } else {
+                    String::new()
+                },
+            };
+        }
+        let laid = match self.facts().await {
+            Answer::Facts { .. } => None,
+            Answer::Refused { message, .. } => Some(message),
+            _ => Some("the facts were not laid".to_owned()),
+        };
+        let load =
+            crate::cycle::Reader::new(self.door.windows.clone()).latest_load(self.agent.as_str());
+        Answer::Changes {
+            text: notes::changes(&acts, load.as_ref(), laid.as_deref(), shut_out),
+        }
+    }
+
+    /// **`turn_ended`** (Spec 2.17): the agent's folder listed and the
+    /// difference from its last listing recorded as the turn's row.
+    async fn turn_ended(&self) -> Answer {
+        let listed = match self.listing().await {
+            Ok(listed) => listed,
+            Err(why) => {
+                tracing::warn!("a hooks turn's folder was not listed: {why}");
+                return Answer::refused("unavailable", format!("the folder was not listed: {why}"));
+            }
+        };
+        match self.recorded(&listed, "turn_ended").await {
+            Ok(recorded) => Answer::TurnEnded { recorded },
+            Err(e) => {
+                tracing::error!("a hooks turn's row was not written: {e:#}");
+                unavailable()
+            }
+        }
+    }
+
+    /// **`facts`** (Spec 2.17): `reference/facts.md` laid read only through
+    /// `weaver-claude`'s `lay_reference`, then `state/` by `lay_state`.
+    async fn facts(&self) -> Answer {
+        let note = match notes::facts(
+            &self.door.store,
+            &self.door.windows,
+            &self.agent,
+            &self.name().await,
+        )
+        .await
+        {
+            Ok(note) => note,
+            Err(e) => {
+                tracing::error!("a hooks facts note could not be read: {e:#}");
+                return unavailable();
+            }
+        };
+        let ask = ConsoleAsk::Claude(Ask::LayReference {
+            agent: self.agent.as_str().to_owned(),
+            name: notes::FACTS_FILE.to_owned(),
+            text: note,
+        });
+        let (path, size, sha256) = match self.door.client.ask(&ask).await {
+            Ok(ServiceAnswer::Referenced {
+                path, size, sha256, ..
+            }) => (path, size, sha256),
+            Ok(ServiceAnswer::Refused { word, message }) => {
+                return Answer::refused(&word, message);
+            }
+            Ok(_) => {
+                return Answer::refused(
+                    "unavailable",
+                    "the service answered with another kind of answer",
+                );
+            }
+            Err(unanswered) => return Answer::refused("unavailable", unanswered.to_string()),
+        };
+        if let Err(why) = crate::surfaces::claude_code::lay_state(
+            &self.door.store,
+            &self.door.client,
+            self.agent.as_str(),
+        )
+        .await
+        {
+            tracing::warn!("a hooks facts ask's state was not laid: {why}");
+            return Answer::refused(
+                "unavailable",
+                "reference/facts.md was laid and the agent's prepared state was not laid in state/",
+            );
+        }
+        Answer::Facts { path, size, sha256 }
+    }
+}

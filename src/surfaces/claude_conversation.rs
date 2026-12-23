@@ -1094,6 +1094,39 @@ impl ClaudePanel {
     }
 }
 
+impl ClaudePanel {
+    /// **The panel where the hooks hold the agent** (Spec 2.17): it says so
+    /// and holds no form, since the column sends nothing for the agent; the
+    /// conversation's log stands.
+    pub(crate) fn held_by_hooks(mut self, hooks: bool) -> ClaudePanel {
+        if hooks {
+            self.said = Some(HOOKS_HOLD_PANEL);
+            self.tie = None;
+            self.writes = false;
+        }
+        self
+    }
+}
+
+/// **What the column says where the hooks hold the agent** (Spec 2.17).
+pub const HOOKS_HOLD_PANEL: &str = "The hooks hold this agent: an outside session, the operator's own Claude Code, works in its folder, so this column sends nothing for it. An operator switches it back on the admin's Claude Code page.";
+
+/// **Whether the hooks hold the agent**, for a page drawing the panel: a
+/// path that cannot be read is logged and read as the column's, since the
+/// send's own check refuses a send under the hooks whatever the page drew.
+pub(crate) async fn hooks_hold(store: &Store, agent: &str) -> bool {
+    let Ok(id) = agent.parse::<AgentId>() else {
+        return false;
+    };
+    match store.agent_path(&id).await {
+        Ok(held) => held.path == crate::store::hooks::Path::Hooks,
+        Err(e) => {
+            tracing::error!("the path holding {agent} could not be read for its panel: {e:#}");
+            false
+        }
+    }
+}
+
 /// **The conversation a panel draws**, from the store alone: a page's load
 /// asks weaver-claude nothing. `None` where the person holds no grant on
 /// the agent, which a page answers as for an unknown agent.

@@ -1,0 +1,320 @@
+//! conforms: web-one-path-holds-an-agent-column-or-hooks
+//!
+//! **One path holds an agent: `column` or `hooks`** (Spec 2.17; the
+//! Planner's answer of 2026-12-12), switched on the admin's Claude Code
+//! page beside the credential, never on the agent page. The page answers a
+//! person holding a live admin grant alone, and the switch also takes
+//! `operator` on the agent.
+//!
+//! **The switch takes the admin writes' order** (Spec 2.13): the form
+//! parsed (an agent's `ag-` identity, a path of the two, a version never
+//! under 0), then the admin gate with its one refusal record, then the
+//! agent resolved by the register (unknown or retired: 404, no record),
+//! then step four: the first record, the reads a switch must pass (the
+//! `operator` grant, the version the page read, the path asked not the one
+//! holding), then `weaver-claude`'s `hooks_open` or `hooks_close`, then the
+//! row, which re-checks all of it inside its transaction. **A switch to
+//! `hooks` is refused `busy` while a column run is in flight, and `planted`
+//! where a planted file stands**, each with the service's sentence; a
+//! switch to `column` is refused `planted` too, since an outside session
+//! may have left one. Where the row is refused after the service opened or
+//! closed the folder, the service is asked the other way, so the folder
+//! follows the path that holds.
+
+use axum::Router;
+use axum::extract::rejection::FormRejection;
+use axum::extract::{Form, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use serde::Deserialize;
+
+use super::admin::{fault, first_of, landed, step_four, writer};
+use super::claude_code::Seams;
+use crate::claude::asks::{Answer, Ask, ConsoleAsk};
+use crate::claude::client::Client;
+use crate::store::Store;
+use crate::store::admin::Refusal;
+use crate::store::audit::Target;
+use crate::store::hooks::{PATH_ACTION, Path, PathRefusal};
+use crate::store::key::AgentId;
+
+/// **The switch's path.**
+pub const SWITCH: &str = "/admin/claude-code/path/switch";
+
+/// Where a switch lands: the admin's Claude Code page, at the paths.
+const PAGE: &str = "/admin/claude-code#paths";
+
+/// What a switch without `operator` on the agent is told.
+pub const NOT_OPERATOR: &str = "Switching an agent's path takes the operator role on that agent as well as the admin grant. Nothing was switched.";
+/// What a switch is told where `weaver-claude`'s `hooks_uid` is a
+/// service's account.
+pub const SERVICE_ACCOUNT: &str = "weaver-claude's config names one of the services' accounts as the operator's, so the agent's folder was not opened to it. Nothing was switched.";
+/// What a switch is told before both services' accounts are known.
+pub const SERVICES_UNKNOWN: &str = "Weaver Web has not yet read both services' accounts, so it cannot check the account the folder would open to. Nothing was switched.";
+/// What a switch to the path that holds is told.
+pub const UNCHANGED: &str = "That path holds the agent already. Nothing was switched.";
+
+pub(super) fn routes(seams: Seams) -> Router<Store> {
+    Router::new().route(
+        SWITCH,
+        post(
+            move |State(store): State<Store>,
+                  headers: HeaderMap,
+                  form: Result<Form<SwitchForm>, FormRejection>| {
+                let seams = seams.clone();
+                async move {
+                    no_store(match form {
+                        Ok(Form(form)) => switch(store, &seams, headers, form).await,
+                        Err(rejection) => rejection.into_response(),
+                    })
+                }
+            },
+        ),
+    )
+}
+
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+#[derive(Deserialize)]
+pub struct SwitchForm {
+    agent: String,
+    path: String,
+    /// The version the page read, 0 where no switch was written.
+    read: i64,
+}
+
+async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchForm) -> Response {
+    let Ok(agent) = form.agent.parse::<AgentId>() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "an agent is ag- and sixteen lowercase hex",
+        )
+            .into_response();
+    };
+    let Some(path) = Path::of(&form.path) else {
+        return (StatusCode::BAD_REQUEST, "a path is column or hooks").into_response();
+    };
+    if form.read < 0 {
+        return (StatusCode::BAD_REQUEST, "a version is never under 0").into_response();
+    }
+    let session = match writer(
+        &store,
+        &seams.policy,
+        &headers,
+        Target::Agent(agent.as_str()),
+        PATH_ACTION,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    match store.agent_stands(&agent).await {
+        Ok(true) => {}
+        Ok(false) => return super::admin::refused(&Refusal::NoSuchAgent),
+        Err(e) => return fault(e),
+    }
+    let client = seams.client.clone();
+    step_four(&seams.policy, async move {
+        let first =
+            match first_of(&store, &session, Target::Agent(agent.as_str()), PATH_ACTION).await {
+                Ok(first) => first,
+                Err(answer) => return answer,
+            };
+        let failed = |store: Store, first: String| async move {
+            if let Err(e) = store.audit_outcome(&first, false).await {
+                tracing::error!("the outcome record of {first} was not written: {e:#}");
+            }
+        };
+        // **The reads a switch must pass, before the service is asked**, so
+        // a switch the row would refuse never opens or closes the folder.
+        match pre_checked(&store, &session.person_id, &agent, path, form.read).await {
+            Ok(None) => {}
+            Ok(Some(answer)) => {
+                failed(store, first).await;
+                return answer;
+            }
+            Err(e) => {
+                failed(store, first).await;
+                return fault(e);
+            }
+        }
+        if path == Path::Hooks {
+            client.probe().await;
+            if !crate::claude::client::service_uids().known() {
+                failed(store, first).await;
+                return (StatusCode::SERVICE_UNAVAILABLE, SERVICES_UNKNOWN).into_response();
+            }
+        }
+        if let Err(answer) = asked(&client, &agent, path).await {
+            if path == Path::Hooks {
+                // A folder opened and then refused is closed again; a
+                // close that is refused leaves the path `column` all the
+                // same, and the next switch's open sets it again.
+                let _ = asked(&client, &agent, Path::Column).await;
+            }
+            failed(store, first).await;
+            return answer;
+        }
+        let written = store
+            .agent_path_write(
+                &session.person_id,
+                session.session_id,
+                &first,
+                &agent,
+                path,
+                form.read,
+            )
+            .await;
+        match written {
+            Ok(Ok(version)) => landed(Ok(Ok::<i64, Refusal>(version)), PAGE),
+            Ok(Err(refusal)) => {
+                // **The folder follows the path that holds**: the row was
+                // refused, so the service is asked the other way.
+                let back = match path {
+                    Path::Hooks => Path::Column,
+                    Path::Column => Path::Hooks,
+                };
+                if let Err(answer) = asked(&client, &agent, back).await {
+                    tracing::error!(
+                        "an agent's folder was not put back after a refused switch: {}",
+                        answer.status()
+                    );
+                }
+                failed(store, first).await;
+                path_refused(&refusal)
+            }
+            Err(e) => {
+                if !e.is::<crate::store::commit::OutcomeUnknown>() {
+                    failed(store, first).await;
+                }
+                fault(e)
+            }
+        }
+    })
+    .await
+}
+
+/// **What a switch must pass before the service is asked**: the operator
+/// grant, the version the page read, and a path not the one holding. The
+/// row checks each again inside its transaction.
+async fn pre_checked(
+    store: &Store,
+    admin: &str,
+    agent: &AgentId,
+    path: Path,
+    read: i64,
+) -> anyhow::Result<Option<Response>> {
+    let roles = store.roles_on(admin, agent).await?;
+    if !roles.iter().any(|r| r == "operator") {
+        return Ok(Some(path_refused(&PathRefusal::NotOperator)));
+    }
+    let held = store.agent_path(agent).await?;
+    if held.version != read {
+        return Ok(Some(path_refused(&PathRefusal::Admin(Refusal::Stale))));
+    }
+    if held.path == path {
+        return Ok(Some(path_refused(&PathRefusal::Unchanged)));
+    }
+    Ok(None)
+}
+
+fn path_refused(refusal: &PathRefusal) -> Response {
+    match refusal {
+        PathRefusal::Admin(refusal) => super::admin::refused(refusal),
+        PathRefusal::NotOperator => (StatusCode::FORBIDDEN, NOT_OPERATOR).into_response(),
+        PathRefusal::Unchanged => (StatusCode::CONFLICT, UNCHANGED).into_response(),
+    }
+}
+
+/// **`weaver-claude` asked to open or close the agent's folder**, or the
+/// answer that it would not: `busy`, `planted` and `not_configured` with
+/// the service's own sentence (409), anything else 503.
+async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), Response> {
+    let agent = agent.as_str().to_owned();
+    let ask = match path {
+        Path::Hooks => Ask::HooksOpen { agent },
+        Path::Column => Ask::HooksClose { agent },
+    };
+    match client.ask(&ConsoleAsk::Claude(ask)).await {
+        Ok(Answer::HooksFolder { uid, .. }) => {
+            // **The operator's account is never a service's** (the
+            // Planner's answer of 2026-12-23): `weaver-claude` refuses uid 0,
+            // its own and the server's at its start, and the runner's it
+            // cannot read, so the server checks the account the folder was
+            // opened to against both services' uids, read at its own dial.
+            let services = crate::claude::client::service_uids();
+            if services.every.contains(&uid) {
+                return Err((StatusCode::CONFLICT, SERVICE_ACCOUNT).into_response());
+            }
+            Ok(())
+        }
+        Ok(Answer::Refused { word, message })
+            if matches!(word.as_str(), "busy" | "planted" | "not_configured") =>
+        {
+            Err((
+                StatusCode::CONFLICT,
+                format!(
+                    "weaver-claude refused the switch ({word}): {message}. Nothing was switched."
+                ),
+            )
+                .into_response())
+        }
+        Ok(Answer::Refused { word, .. }) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("weaver-claude refused the switch ({word}). Nothing was switched."),
+        )
+            .into_response()),
+        Ok(_) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "weaver-claude answered the switch with another kind of answer. Nothing was switched.",
+        )
+            .into_response()),
+        Err(unanswered) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "weaver-claude did not answer the switch ({unanswered}). Nothing was switched."
+            ),
+        )
+            .into_response()),
+    }
+}
+
+/// **One agent's row on the admin's Claude Code page**: its name, the path
+/// holding it and the version read, and the switch to the other.
+pub struct PathRow {
+    pub agent: String,
+    pub name: String,
+    pub path: &'static str,
+    pub other: &'static str,
+    pub version: i64,
+}
+
+/// **Every standing agent's row**, by box and name.
+pub(super) async fn rows(store: &Store) -> anyhow::Result<Vec<PathRow>> {
+    let mut out = Vec::new();
+    for agent in store.agents().await? {
+        if !store.agent_stands(&agent.agent_id).await? {
+            continue;
+        }
+        let held = store.agent_path(&agent.agent_id).await?;
+        out.push(PathRow {
+            agent: agent.agent_id.as_str().to_owned(),
+            name: agent.name,
+            path: held.path.word(),
+            other: match held.path {
+                Path::Column => Path::Hooks.word(),
+                Path::Hooks => Path::Column.word(),
+            },
+            version: held.version,
+        });
+    }
+    Ok(out)
+}

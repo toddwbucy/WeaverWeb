@@ -97,6 +97,34 @@ pub enum Ask {
         #[serde(default)]
         heads: Vec<StateFile>,
     },
+    /// **The agent's folder listed for the hooks' provenance** (Spec 2.17):
+    /// each regular file's path, owner, size and SHA-256, a link named and
+    /// never followed, a file it cannot read named `unreadable`, within
+    /// [`super::hooks_folder::LIST_FILES`] files and
+    /// [`super::hooks_folder::LIST_HASHED`] bytes hashed. The server's own
+    /// ask.
+    List { agent: String },
+    /// **One file laid read only under the agent's folder's `reference/`**
+    /// (Spec 2.17), by the staging copy and rename `lay_state` uses: `name`
+    /// a plain file name of [`super::hooks_folder::reference_name`]'s
+    /// shape, `text` at most [`super::hooks_folder::REFERENCE_BOUND`]
+    /// bytes. The server's own ask.
+    LayReference {
+        agent: String,
+        name: String,
+        text: String,
+    },
+    /// **The agent's folder opened to the operator's account** (Spec 2.17,
+    /// 8.4), made where missing: refused `busy` while a run is in flight,
+    /// `planted` where a planted file stands, and `not_configured` where
+    /// the service's config names no `hooks_uid`. The server's own ask, at
+    /// a switch to `hooks`.
+    HooksOpen { agent: String },
+    /// **The agent's folder closed to the operator's account** (Spec 2.17,
+    /// 8.4): refused `planted` where a planted file stands, which an
+    /// outside session may have left. The server's own ask, at a switch to
+    /// `column`.
+    HooksClose { agent: String },
     /// The credential replaced, of the kind named.
     CredentialSet { kind: Kind, value: Secret },
     /// The credential checked.
@@ -119,6 +147,10 @@ impl Ask {
             Ask::Memory { .. } => "memory",
             Ask::Stop { .. } => "stop",
             Ask::LayState { .. } => "lay_state",
+            Ask::List { .. } => "list",
+            Ask::LayReference { .. } => "lay_reference",
+            Ask::HooksOpen { .. } => "hooks_open",
+            Ask::HooksClose { .. } => "hooks_close",
             Ask::CredentialSet { .. } => "credential_set",
             Ask::CredentialCheck => "credential_check",
             Ask::CredentialClear => "credential_clear",
@@ -300,6 +332,26 @@ pub enum Answer {
         written: u64,
         removed: u64,
     },
+    /// **The agent's folder listed** (`list`).
+    Listed(Listed),
+    /// **A reference file laid** (`lay_reference`): its path in the
+    /// agent's folder, its size, its SHA-256, and whether it was written,
+    /// an identical copy standing being kept.
+    Referenced {
+        path: String,
+        size: u64,
+        sha256: String,
+        written: bool,
+    },
+    /// **The agent's folder opened or closed to the operator's account**
+    /// (`hooks_open`, `hooks_close`): whether it is now open, and the
+    /// files and folders whose access lists were set.
+    HooksFolder {
+        /// The operator's account the folder was opened or closed to.
+        uid: u32,
+        open: bool,
+        set: u64,
+    },
     Credential(Credential),
     /// A draft's test, run: its end, its exit, its time, and the tail of
     /// its output, standard output and error together, with the count of
@@ -447,4 +499,42 @@ impl From<Refusal> for Answer {
 /// An ask's `since` of zero is written as an ask before it was named.
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+/// **An agent's folder, listed** (Spec 2.17): its files in path order, and
+/// whether the listing passed one of its bounds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub files: Vec<ListedFile>,
+    pub cut: bool,
+}
+
+/// **One entry of a listing**: its path relative to the agent's folder,
+/// its owner's uid, its size, what it is, and its SHA-256 where it is a
+/// regular file read whole within the bound.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedFile {
+    pub path: String,
+    /// The owner's uid, none where its status could not be read.
+    pub owner: Option<u32>,
+    pub size: u64,
+    pub kind: ListedKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+/// **What a listed entry is.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListedKind {
+    /// A regular file, hashed.
+    File,
+    /// A link, named and never followed.
+    Link,
+    /// A file or folder the service could not open or read.
+    Unreadable,
+    /// A regular file past the listing's hashed bound, or past the file
+    /// bound of the hash, named with no digest.
+    Unhashed,
 }

@@ -81,6 +81,26 @@ impl Service {
             Ask::Memory { agent } => self.runner.memory(agent.as_deref()).await,
             Ask::Stop { run } => self.runner.stop(&run).await,
             Ask::LayState { agent, live, heads } => self.runner.lay_state(&agent, &live, &heads),
+            Ask::List { agent } => match self.runner.hooks_dir(&agent, false) {
+                // **A listing hashes up to its bound**, so it is read on a
+                // thread of its own and never holds the service's.
+                Ok(dir) => tokio::task::spawn_blocking(move || {
+                    crate::claude::hooks_folder::list(&dir).map(Answer::Listed)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(Refusal::new(
+                        "unreadable",
+                        "the agent's folder's listing ended before its answer",
+                    ))
+                }),
+                Err(refusal) => Err(refusal),
+            },
+            Ask::LayReference { agent, name, text } => {
+                self.runner.lay_reference_file(&agent, &name, &text)
+            }
+            Ask::HooksOpen { agent } => self.runner.hooks_open(&agent),
+            Ask::HooksClose { agent } => self.runner.hooks_close(&agent),
             Ask::CredentialSet { kind, value } => self.runner.set(kind, value).await,
             Ask::CredentialCheck => self.runner.check().await,
             Ask::CredentialClear => self.runner.clear().await,
@@ -161,12 +181,12 @@ pub(crate) async fn admit(
             "a connection from a uid that is not the server's was refused"
         );
         let refused = Refusal::new("not_admitted", "this service answers the server alone");
-        write_answer(stream, &refused.into()).await;
+        write_answer(stream, &Answer::from(refused)).await;
         return None;
     }
     let Ok(slot) = Arc::clone(slots).try_acquire_owned() else {
         let busy = Refusal::new("busy", "the service holds as many connections as it serves");
-        write_answer(stream, &busy.into()).await;
+        write_answer(stream, &Answer::from(busy)).await;
         return None;
     };
     Some(slot)
@@ -225,7 +245,7 @@ pub(crate) async fn read_ask<T: serde::de::DeserializeOwned>(
 }
 
 /// One answer line written within its bound; a peer gone is let go.
-pub(crate) async fn write_answer(stream: &mut UnixStream, answer: &Answer) {
+pub(crate) async fn write_answer(stream: &mut UnixStream, answer: &impl serde::Serialize) {
     let Ok(mut line) = serde_json::to_vec(answer) else {
         return;
     };

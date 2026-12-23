@@ -682,6 +682,9 @@ fn cfg() -> crate::config::ServerConfig {
         install_state: false,
         claude_socket: None,
         wire_test_socket: None,
+        hooks_socket: None,
+        hooks_drafts: None,
+        hooks_people: Vec::new(),
         sign_in: vec![crate::config::SignInMethod::Passkey],
     }
 }

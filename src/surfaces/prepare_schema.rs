@@ -1341,7 +1341,8 @@ async fn answered(
                 None,
                 conversation,
                 TurnPage::Prepare,
-            ),
+            )
+            .held_by_hooks(super::claude_conversation::hooks_hold(store, agent).await),
             may_write,
             observer_said: OBSERVER_SAID,
             library,

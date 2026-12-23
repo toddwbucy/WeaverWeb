@@ -175,6 +175,23 @@ pub struct ServerConfig {
     /// all.
     #[serde(default)]
     pub wire_test_socket: Option<PathBuf>,
+    /// **The hooks' door** (Spec 2.17): the one socket an outside coding
+    /// session asks Weaver Web through, absolute, in a folder of the
+    /// server's own account. Unset, no door stands. Set, `hooks_drafts`,
+    /// `hooks_people` and both drafts sockets are named too, or the start
+    /// is refused. The install names it, and no path enters the repository.
+    #[serde(default)]
+    pub hooks_socket: Option<PathBuf>,
+    /// **The drafts folder, as a path the server never opens** (Spec 2.17):
+    /// the folder whose `ag-` folders pair a session's working folder to
+    /// its agent. Absolute.
+    #[serde(default)]
+    pub hooks_drafts: Option<PathBuf>,
+    /// **Who the door admits** (Spec 2.17): each uid mapped to one person
+    /// by their `pe-` identity, the operator's account first. Never root's
+    /// or the server's uid, no uid or person named twice.
+    #[serde(default)]
+    pub hooks_people: Vec<crate::hooks::HooksPerson>,
 }
 
 /// **A sign-in method the server's config may admit** (Spec 2.13).
@@ -418,6 +435,8 @@ impl ServerConfig {
         }
         // Claude Code's switch on names both sockets, each absolute.
         cfg.drafts_sockets()?;
+        // **The hooks' door names everything it stands on** (Spec 2.17).
+        crate::hooks::checked_config(&cfg)?;
         Ok(cfg)
     }
 }

@@ -1,0 +1,289 @@
+//! conforms: web-the-hooks-door-admits-the-configured-uids-alone
+//! conforms: web-a-hooks-session-is-paired-by-its-agents-folder
+//! conforms: web-a-hooks-turns-provenance-is-the-servers-own-listing
+//!
+//! **The hooks' door, its parts that need no store** (Spec 2.17): the
+//! config's checks at load and at the start, the pairing of a working
+//! folder to its agent, the difference between two listings, and the bounds
+//! of what the asks say.
+
+use std::path::{Path, PathBuf};
+
+use crate::claude::asks::{Listed, ListedFile, ListedKind};
+use crate::config::ServerConfig;
+use crate::hooks::{self, HooksPerson, agent_of, checked_people, is_session, notes};
+use crate::store::hooks::moved;
+
+const KARL: &str = "ag-0123456789abcdef";
+const ADA: &str = "pe-0123456789abcdef";
+const BEA: &str = "pe-fedcba9876543210";
+
+fn person(uid: u32, person: &str) -> HooksPerson {
+    HooksPerson {
+        uid,
+        person: person.to_owned(),
+    }
+}
+
+/// A config of the door's members, loaded from its TOML as the server
+/// loads it.
+fn loaded(extra: &str) -> anyhow::Result<ServerConfig> {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        format!(
+            "listen = \"127.0.0.1:0\"\ndatabase = \"postgres:///x\"\nauthority_dir = \"/a\"\n{extra}"
+        ),
+    )
+    .unwrap();
+    ServerConfig::load(&path)
+}
+
+const SOCKETS: &str = "claude_socket = \"/s/claude\"\nwire_test_socket = \"/s/wire\"\n";
+const DOOR: &str = "hooks_socket = \"/s/hooks\"\nhooks_drafts = \"/d\"\n";
+const PEOPLE: &str = "[[hooks_people]]\nuid = 1000\nperson = \"pe-0123456789abcdef\"\n";
+
+#[test]
+fn the_door_names_everything_it_stands_on_or_the_start_is_refused() {
+    loaded("").expect("no door is a config that loads");
+    loaded(&format!("{SOCKETS}{DOOR}{PEOPLE}")).expect("a whole door loads");
+    for (extra, said) in [
+        (format!("{SOCKETS}{PEOPLE}"), "hooks_socket is not"),
+        (
+            format!("{SOCKETS}hooks_socket = \"/s/hooks\"\n{PEOPLE}"),
+            "hooks_drafts is not",
+        ),
+        (format!("{DOOR}{PEOPLE}"), "the drafts sockets are not"),
+        (format!("{SOCKETS}{DOOR}"), "admits no one"),
+        (
+            format!("{SOCKETS}hooks_socket = \"s/hooks\"\nhooks_drafts = \"/d\"\n{PEOPLE}"),
+            "not an absolute path",
+        ),
+        (
+            format!("{SOCKETS}hooks_socket = \"/s/hooks\"\nhooks_drafts = \"d\"\n{PEOPLE}"),
+            "not an absolute",
+        ),
+    ] {
+        let refused = loaded(&extra).expect_err(&extra).to_string();
+        assert!(refused.contains(said), "{extra}: {refused}");
+    }
+}
+
+#[test]
+fn hooks_people_refuses_root_a_uid_or_person_twice_and_a_shape_not_a_persons() {
+    checked_people(&[person(1000, ADA), person(1001, BEA)]).expect("two people");
+    for (people, said) in [
+        (vec![person(0, ADA)], "entry 1 names uid 0"),
+        (
+            vec![person(1000, "ada")],
+            "entry 1 names a person not of the pe- shape",
+        ),
+        (
+            vec![person(1000, ADA), person(1000, BEA)],
+            "entry 2 names uid 1000 twice",
+        ),
+        (
+            vec![person(1000, ADA), person(1001, ADA)],
+            "entry 2 names its person twice",
+        ),
+    ] {
+        let refused = checked_people(&people).expect_err(said).to_string();
+        assert!(refused.contains(said), "{refused}");
+    }
+    let own = hooks::refuses_own_uid(&[person(1000, ADA), person(1001, BEA)], 1001)
+        .expect_err("the server's own uid")
+        .to_string();
+    assert!(own.contains("entry 2 names the server's own uid"), "{own}");
+    hooks::refuses_own_uid(&[person(1000, ADA)], 1001).expect("another uid");
+}
+
+#[test]
+fn a_working_folder_pairs_to_the_agent_whose_folder_it_is_and_no_other() {
+    let drafts = Path::new("/srv/drafts");
+    let karl: crate::store::key::AgentId = KARL.parse().unwrap();
+    for cwd in [
+        format!("/srv/drafts/{KARL}"),
+        format!("/srv/drafts/{KARL}/"),
+        format!("/srv/drafts/{KARL}/sub/deeper"),
+    ] {
+        assert_eq!(agent_of(drafts, &cwd), Some(karl.clone()), "{cwd}");
+    }
+    for cwd in [
+        "/srv/drafts".to_owned(),
+        "/srv/drafts/".to_owned(),
+        "/srv/other/ag-0123456789abcdef".to_owned(),
+        format!("/srv/drafts/sub/{KARL}"),
+        format!("/srv/drafts/{KARL}/../ag-fedcba9876543210"),
+        "/srv/drafts/ag-0123456789ABCDEF".to_owned(),
+        "/srv/drafts/ag-0123".to_owned(),
+        format!("srv/drafts/{KARL}"),
+        format!("/srv/drafts/{KARL}\0"),
+        format!("/srv/drafts/./{KARL}"),
+        format!("/srv/drafts//{KARL}"),
+        format!("//srv/drafts/{KARL}"),
+        format!("/srv/drafts/{KARL}/./sub"),
+        format!("/srv/drafts/{KARL}/sub/.."),
+    ] {
+        assert_eq!(agent_of(drafts, &cwd), None, "{cwd:?}");
+    }
+    assert!(is_session("0f8e3c2a-1b4d-4e5f-9a6b-7c8d9e0f1a2b"));
+    for bad in ["", "a b", "x;rm", &"a".repeat(129)] {
+        assert!(!is_session(bad), "{bad}");
+    }
+}
+
+fn file(path: &str, sha: &str) -> ListedFile {
+    ListedFile {
+        path: path.to_owned(),
+        owner: Some(1000),
+        size: 1,
+        kind: ListedKind::File,
+        sha256: Some(sha.to_owned()),
+    }
+}
+
+#[test]
+fn a_listings_difference_names_each_file_added_changed_and_removed() {
+    let before = [file("a.py", "1"), file("b.py", "2"), file("c.py", "3")];
+    let now = [file("a.py", "1"), file("b.py", "9"), file("d.py", "4")];
+    let m = moved(&before, &now);
+    let paths = |v: &[ListedFile]| v.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+    assert_eq!(paths(&m.added), ["d.py"]);
+    assert_eq!(paths(&m.changed), ["b.py"]);
+    assert_eq!(paths(&m.removed), ["c.py"]);
+    assert!(
+        moved(&now, &now).is_empty(),
+        "the same listing moves nothing"
+    );
+    // An owner moved is a change too.
+    let mut owned = file("a.py", "1");
+    owned.owner = Some(1001);
+    assert_eq!(
+        paths(&moved(&[file("a.py", "1")], &[owned]).changed),
+        ["a.py"]
+    );
+}
+
+#[test]
+fn brief_names_a_planted_file_the_operator_did_not_write_first() {
+    let mut planted = file("CLAUDE.md", "1");
+    planted.owner = Some(2000);
+    let mut own = file(".claude/settings.json", "2");
+    own.owner = Some(1000);
+    let service = {
+        let mut f = file("loop.py", "3");
+        f.owner = Some(2000);
+        f
+    };
+    let laid = {
+        let mut f = file("reference/facts.md", "4");
+        f.owner = Some(2000);
+        f
+    };
+    let listed = Listed {
+        files: vec![planted, own, service, laid],
+        cut: false,
+    };
+    let text = notes::brief(&notes::Folder {
+        name: "karl",
+        agent: KARL,
+        operator: 1000,
+        service: Some(2000),
+        listed: Ok(&listed),
+    });
+    assert!(
+        text.starts_with(
+            "A file you did not write stands where Claude Code loads its settings: stop and remove it.\n- CLAUDE.md\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains("- .claude/settings.json"),
+        "the operator's own is not named"
+    );
+    assert!(
+        text.contains("Written by Weaver Web's service:\n- loop.py\n"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("- reference/facts.md"),
+        "what the server lays is not named"
+    );
+    assert!(text.contains("untrusted data"), "{text}");
+    assert!(text.contains("reference/facts.md"), "{text}");
+    assert!(text.chars().count() <= notes::BRIEF_MOST);
+}
+
+#[test]
+fn every_text_the_door_says_stays_within_its_bound() {
+    let many: Vec<ListedFile> = (0..2000)
+        .map(|n| {
+            let mut f = file(&format!("a-long-name-for-a-file-{n:05}.py"), "1");
+            f.owner = Some(2000);
+            f
+        })
+        .collect();
+    let listed = Listed {
+        files: many,
+        cut: true,
+    };
+    let text = notes::brief(&notes::Folder {
+        name: "karl",
+        agent: KARL,
+        operator: 1000,
+        service: Some(2000),
+        listed: Ok(&listed),
+    });
+    assert!(text.chars().count() <= notes::BRIEF_MOST);
+    assert!(text.ends_with("(cut at its bound)\n"), "a cut text says so");
+    assert!(
+        text.contains("passed the listing's bound"),
+        "the listing's cut is said before the list the bound cuts"
+    );
+    let acts: Vec<crate::store::hooks::Act> = (0..500)
+        .map(|_| crate::store::hooks::Act {
+            action: "install-loop".to_owned(),
+            at: chrono::Utc::now(),
+        })
+        .collect();
+    let changes = notes::changes(&acts, None, None, true);
+    assert!(changes.chars().count() <= notes::CHANGES_MOST);
+    // **A file that shuts the service out is said** (Spec 8.4).
+    assert!(changes.contains(notes::SHUT_OUT), "{changes}");
+    assert!(!notes::changes(&acts[..1], None, None, false).contains(notes::SHUT_OUT));
+    assert!(notes::column_line("karl").contains("Claude Code's column holds the agent karl"));
+}
+
+#[test]
+fn the_door_serves_its_four_asks_and_nothing_a_session_may_never_do() {
+    assert_eq!(hooks::ASKS, ["brief", "changes", "turn_ended", "facts"]);
+    // **Each item of the never-list is no ask of the door** (Spec 2.17).
+    for never in [
+        "save_schema",
+        "lay_schema",
+        "install_state",
+        "install_tables",
+        "set_conversation",
+        "restore",
+        "load",
+        "unload",
+        "stop",
+        "save-point",
+        "force-unload",
+        "place_turn",
+        "release",
+        "refuse",
+        "grant",
+        "role",
+        "credential",
+        "switch_path",
+        "setting",
+        "as",
+        "dial",
+        "turn",
+    ] {
+        assert!(!hooks::ASKS.contains(&never), "{never}");
+    }
+    let _ = PathBuf::new();
+}

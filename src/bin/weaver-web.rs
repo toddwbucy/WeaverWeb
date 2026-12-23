@@ -653,6 +653,15 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             instrument
         }
     };
+    // **The hooks' door** (Spec 2.17): where the config names its socket, one
+    // AF_UNIX socket in a folder of the server's own account alone, its
+    // listener a task of its own that ends with the server. The services'
+    // uids are read by a dial first, and again until both have answered,
+    // since the door admits no one until it knows whom it refuses.
+    let _hooks_stop = match cfg.hooks_socket.as_deref() {
+        Some(socket) => Some(open_the_hooks_door(&cfg, socket, &store, &link).await?),
+        None => None,
+    };
     // **A person's own passkeys** (design section 7), where passkeys are on.
     let instrument = match passkeys {
         Some(passkeys) => instrument.merge(weaver_web::surfaces::script_policy(
@@ -701,6 +710,64 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     }
     drop(link);
     Ok(())
+}
+
+/// **The hooks' door opened** (Spec 2.17): the server's own uid refused in
+/// `hooks_people`, the socket's folder one only the server's account
+/// writes, the services' uids read, and the listener spawned. Answers the
+/// sender whose drop stops it.
+async fn open_the_hooks_door(
+    cfg: &weaver_web::config::ServerConfig,
+    socket: &std::path::Path,
+    store: &store::Store,
+    link: &Listener,
+) -> anyhow::Result<tokio::sync::watch::Sender<bool>> {
+    use std::os::unix::fs::MetadataExt;
+    use weaver_web::hooks::door;
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    weaver_web::hooks::refuses_own_uid(&cfg.hooks_people, own)?;
+    let folder = socket
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("hooks_socket names no folder"))?;
+    let meta = std::fs::symlink_metadata(folder)?;
+    if !meta.is_dir() || meta.uid() != own || meta.mode() & 0o022 != 0 {
+        anyhow::bail!(
+            "hooks_socket's folder is not a folder of the server's own account that no other account can write"
+        );
+    }
+    let Some((claude, wire_test)) = cfg.drafts_sockets()? else {
+        anyhow::bail!("hooks_socket is named and the drafts sockets are not");
+    };
+    let Some(drafts) = cfg.hooks_drafts.clone() else {
+        anyhow::bail!("hooks_socket is named and hooks_drafts is not");
+    };
+    let client = weaver_web::claude::client::Client::new(claude, wire_test);
+    client.probe().await;
+    let door = door::Door::new(
+        store.clone(),
+        client.clone(),
+        link.windows().clone(),
+        &cfg.hooks_people,
+        drafts,
+    );
+    let listener = door::bind(socket)?;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(door::serve(listener, door, stopped));
+    tokio::spawn(async move {
+        while !weaver_web::claude::client::service_uids().known() {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            client.probe().await;
+        }
+    });
+    if weaver_web::claude::client::service_uids().known() {
+        tracing::info!("the hooks' door is open");
+    } else {
+        tracing::warn!(
+            "the hooks' door stands and admits no one until both drafts services answer a dial"
+        );
+    }
+    Ok(stop)
 }
 
 /// SIGTERM or ctrl-c stops accepting requests and lets in-flight ones

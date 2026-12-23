@@ -114,6 +114,20 @@ impl Client {
         &self.wire_test
     }
 
+    /// **Each service's uid read by a connection alone** (Spec 2.17): each
+    /// socket dialed within [`CONNECT_BOUND`] and closed with nothing sent,
+    /// so the hooks' door knows both services' uids before it admits
+    /// anyone. A socket that does not take the connection is left unread.
+    pub async fn probe(&self) {
+        for (claude, socket) in [(true, &self.claude), (false, &self.wire_test)] {
+            if let Ok(Ok(stream)) =
+                tokio::time::timeout(CONNECT_BOUND, UnixStream::connect(socket)).await
+            {
+                record_peer(claude, &stream);
+            }
+        }
+    }
+
     /// **The ask answered** by the service that serves it, within the
     /// ask's wait.
     pub async fn ask(&self, ask: &ConsoleAsk) -> Result<Answer, Unanswered> {
@@ -135,6 +149,7 @@ impl Client {
                     )));
                 }
             };
+        record_peer(socket == &self.claude, &stream);
         match tokio::time::timeout(WRITE_BOUND, stream.write_all(&line)).await {
             Ok(Ok(())) => {}
             _ => return Err(Unanswered::Unsent),
@@ -157,4 +172,51 @@ impl Client {
         serde_json::from_slice(&answer)
             .map_err(|e| Unanswered::Unreadable(format!("line {} column {}", e.line(), e.column())))
     }
+}
+
+/// **The uids the two services answered from** at the server's own dials
+/// (Spec 2.17), read by `SO_PEERCRED` at each connect: every uid either
+/// socket answered from, and the latest of each. The hooks' door refuses
+/// every one of them, whatever its config says, so neither service's
+/// account is ever a person.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceUids {
+    pub claude: Option<u32>,
+    pub wire_test: Option<u32>,
+    pub every: std::collections::BTreeSet<u32>,
+}
+
+impl ServiceUids {
+    /// Whether both services have answered a dial, so the door knows whom
+    /// it refuses.
+    pub fn known(&self) -> bool {
+        self.claude.is_some() && self.wire_test.is_some()
+    }
+}
+
+static SERVICE_UIDS: std::sync::Mutex<ServiceUids> = std::sync::Mutex::new(ServiceUids {
+    claude: None,
+    wire_test: None,
+    every: std::collections::BTreeSet::new(),
+});
+
+/// The uids the services answered from, as this process has read them.
+pub fn service_uids() -> ServiceUids {
+    SERVICE_UIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+fn record_peer(claude: bool, stream: &UnixStream) {
+    let Ok(cred) = stream.peer_cred() else {
+        return;
+    };
+    let mut uids = SERVICE_UIDS.lock().unwrap_or_else(|e| e.into_inner());
+    if claude {
+        uids.claude = Some(cred.uid());
+    } else {
+        uids.wire_test = Some(cred.uid());
+    }
+    uids.every.insert(cred.uid());
 }

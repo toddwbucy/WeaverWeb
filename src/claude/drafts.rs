@@ -262,7 +262,7 @@ pub(crate) fn lay_reference(drafts: &Path, held: Option<&Dir>) -> Result<(), Ref
 /// over it, so two layings at once never write through each other's and a
 /// failure removes only its own. The mode is set on the descriptor, which
 /// no umask narrows. Answers whether it wrote.
-fn lay_read_only(at: &Dir, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
+pub(crate) fn lay_read_only(at: &Dir, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
     use std::os::unix::fs::PermissionsExt;
     let read_only = || std::fs::Permissions::from_mode(0o444);
     if let Ok(file) = at.open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
@@ -597,7 +597,7 @@ pub(crate) fn planted_in(at: &Dir, names: &[&str]) -> Result<Option<String>, Ref
 
 /// A folder held by its own descriptor, opened from its parent's with
 /// `O_NOFOLLOW`, so the walk never resolves a path again or follows a link.
-struct Held(OwnedFd);
+pub(crate) struct Held(pub(crate) OwnedFd);
 
 impl Held {
     /// The drafts folder itself, which may not be a link.
@@ -612,7 +612,7 @@ impl Held {
 
     /// The folder a held directory is, opened for reading from its own
     /// descriptor (`.`), never by its path.
-    fn of(dir: &Dir) -> Option<Held> {
+    pub(crate) fn of(dir: &Dir) -> Option<Held> {
         // SAFETY: `openat` reads the NUL-terminated name and returns a new
         // descriptor or -1; a non-negative one is owned here alone.
         let fd = unsafe {
@@ -629,7 +629,7 @@ impl Held {
 
     /// `name` opened from this folder: `flags` with `O_NOFOLLOW` and
     /// `O_CLOEXEC`.
-    fn open(&self, name: &CStr, flags: libc::c_int) -> Option<OwnedFd> {
+    pub(crate) fn open(&self, name: &CStr, flags: libc::c_int) -> Option<OwnedFd> {
         // SAFETY: `openat` reads the NUL-terminated name and returns a new
         // descriptor or -1; a non-negative one is owned here alone.
         let fd = unsafe {
@@ -645,7 +645,7 @@ impl Held {
     }
 
     /// `name`'s own status, never a link's target.
-    fn stat(&self, name: &CStr) -> Option<libc::stat> {
+    pub(crate) fn stat(&self, name: &CStr) -> Option<libc::stat> {
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: `fstatat` writes one `stat` into the buffer it is given
         // and reads the NUL-terminated name.
@@ -672,7 +672,7 @@ impl Held {
     /// an opening or a read that fails is the error, so a caller that acts
     /// on the whole listing (removing what it does not name) never takes a
     /// failure for an empty folder (CodeRabbit on #416).
-    fn try_names(&self) -> std::io::Result<Vec<CString>> {
+    pub(crate) fn try_names(&self) -> std::io::Result<Vec<CString>> {
         // SAFETY: `fcntl` duplicates the descriptor or returns -1.
         let dup = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if dup < 0 {
@@ -827,7 +827,7 @@ pub(crate) fn written_at(root: &Path, held: Option<&Dir>, before: &Listing) -> V
 }
 
 /// An opened file's SHA-256, where it is a regular file within the bound.
-fn hashed(mut file: std::fs::File) -> Option<String> {
+pub(crate) fn hashed(mut file: std::fs::File) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }

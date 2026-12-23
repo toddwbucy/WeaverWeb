@@ -58,7 +58,10 @@
       disabled with its reason where operator is not held, never hidden;
       at 409 the head now standing beside the person's text. The
       textarea's text starts on the line after its tag, since a browser
-      drops one newline right after it. Drawing it asked nothing. -#}
+      drops one newline right after it. Drawing it asked nothing. At 409
+      the box is marked `data-unsaved`, and the Trace lane names the page's
+      own address in `data-page`, so a turn drawn in place keeps the box
+      (cycle.js) and reads the page from the address, never the post's. -#}
   <p class="note read">{{ e.head }}</p>
   {%- if let Some(s) = e.standing %}
   <p class="note read" role="alert">{{ e.moved }}</p>
@@ -68,7 +71,7 @@
   {%- if e.operator %}
   <form method="post" action="/agents/{{ agent_id }}/cycle/loop">
   <input type="hidden" name="version" value="{{ e.version }}">
-  <textarea name="text" aria-label="the loop's text" rows="24" spellcheck="false" autocomplete="off">
+  <textarea name="text" aria-label="the loop's text" rows="24" spellcheck="false" autocomplete="off"{% if e.standing.is_some() %} data-unsaved{% endif %}>
 {{ e.text }}</textarea>
   <button type="submit">Save a version</button>
   </form>
@@ -174,7 +177,7 @@
     {%- if turn.is_none() %}
     <p class="note read">The window holds no turn of this agent.</p>
     {%- endif %}
-    <ol class="cycle-trace" id="cycle-trace" data-stream="{{ stream }}">
+    <ol class="cycle-trace" id="cycle-trace" data-stream="{{ stream }}"{% if let Some(e) = loop_editor %}{% if e.standing.is_some() %} data-page="/agents/{{ agent_id }}/cycle?open=loop"{% endif %}{% endif %}>
     {%- for c in cards %}
 {% include "cycle_card.html" %}
     {%- endfor %}

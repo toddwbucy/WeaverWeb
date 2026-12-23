@@ -81,13 +81,19 @@ const TWO: &str = "# a second\ndef on_turn(board, text):\n    return 'two <&>'\n
 /// version, its records naming its digest and never its text; **a save over
 /// a moved head is refused 409 and draws the page again** with the head
 /// now standing beside the person's text, the box holding their text over
-/// the new head, so a second Save from that page lands.
+/// the new head, so a second Save from that page lands. **A turn drawn in
+/// place keeps that text**: the page at 409 marks its box `data-unsaved`
+/// and names its own address for the redraw, which `cycle.js` reads, keeping
+/// a box so marked, typed in or focused.
 ///
 /// Perturbations: in `cycle_loop::editor`, draw the head's text in the box
 /// whatever `mine` holds, and the page at 409 holds the head where the
 /// person's text was; in `cycle_loop::save`, land a done save on the
 /// board's address, and the save's `Location` is not the column's (each
-/// measured 2026-12-22).
+/// measured 2026-12-22); in the template, drop the 409 box's mark, and the
+/// page at 409 does not keep it; in `cycle.js`, drop the keep from
+/// `drawNext`, and the script does not keep the column (each measured
+/// 2026-12-23).
 ///
 /// conforms: web-the-loops-text-is-saved-in-place-over-the-head-read
 #[tokio::test]
@@ -109,6 +115,8 @@ async fn the_loops_text_is_saved_in_place_over_the_head_read() {
     assert_eq!(box_text(&page), "");
     assert!(decoded(&page).contains(SAVE_SAID));
     assert!(page.contains(&format!("href=\"/agents/{}/cycle?open=loops\"", o.karl)));
+    assert!(!page.contains("data-unsaved"), "{page}");
+    assert!(!page.contains("data-page="), "{page}");
 
     let (status, headers, _) = save(&o, &o.bea_session, ONE.as_bytes(), "0").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -134,6 +142,25 @@ async fn the_loops_text_is_saved_in_place_over_the_head_read() {
     let pre = &standing[standing.find("<pre class=\"raw\">").unwrap() + 17..];
     assert_eq!(decoded(&pre[..pre.find("</pre>").unwrap()]), ONE);
     assert!(page.contains("name=\"version\" value=\"1\""));
+    // A turn drawn in place keeps the person's text: the box is marked,
+    // and the page names its own address, since this one is the post's.
+    assert!(
+        page.contains(" data-unsaved>"),
+        "the box at 409 is kept: {page}"
+    );
+    assert!(
+        page.contains(&format!("data-page=\"/agents/{}/cycle?open=loop\"", o.karl)),
+        "{page}"
+    );
+    let script = include_str!("../assets/surfaces/cycle.js");
+    for kept in [
+        "if (selector === \"aside.cycle-open\" && drawn && kept(drawn)) continue;",
+        "box.hasAttribute(\"data-unsaved\")",
+        "box.value !== box.defaultValue",
+        "first.dataset.page",
+    ] {
+        assert!(script.contains(kept), "cycle.js keeps the box: {kept}");
+    }
     let head = s.loop_head(&karl).await.unwrap().unwrap();
     assert_eq!((head.version, head.text.as_str()), (1, ONE));
 

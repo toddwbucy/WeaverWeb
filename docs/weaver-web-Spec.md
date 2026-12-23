@@ -10776,9 +10776,11 @@ The column opens six things for editing:
 1. **The loop's text** (opened by the loop). A text box over the saved head of the agent's
    loop (migration `0042`) with Save, which writes the next version over the head the page
    read. A save over a moved head is refused 409 with the head now standing beside the
-   person's text, so nothing typed is lost. The newest versions are listed with who saved
-   each and when. The text enters no record (section 6.3's wire file). The install of act
-   (d) lays the version it names.
+   person's text, so nothing typed is lost. A turn drawn in place, on a page following the
+   latest turn, keeps the box where it holds text not saved or the focus, with the version
+   it was read over, so a turn discards nothing either. The newest versions are listed with
+   who saved each and when. The text enters no record (section 6.3's wire file). The
+   install of act (d) lays the version it names.
 2. **The schema.** The State lane links "The schema", which opens the column on the agent's
    staged template and its versions, as section 6.4's library has them:
    - Load this version, a `GET` that changes nothing, so a previous schema is opened and

@@ -701,6 +701,23 @@ impl Runner {
             // `lay_state` holds it across its own check and its writing, so
             // the two exclude each other and a run reads a whole laying.
             let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+            // **No run starts in a folder the hooks hold** (Spec 2.17; the
+            // Planner's round 1 on #507): this service owns whether the
+            // agent's folder is open to the operator's account, and reads it
+            // under the laying, which `hooks_open` holds across its own
+            // check of a run in flight, so the two exclude each other.
+            if let (Some(uid), Some(dir)) = (self.cfg.hooks_uid, dir.as_ref()) {
+                let open = hooks_folder::opened_to(dir, uid);
+                if !matches!(open, Ok(false)) {
+                    let _ = std::fs::remove_file(&file);
+                    return Err(open.err().unwrap_or_else(|| {
+                        Refusal::new(
+                            "hooks_hold",
+                            "the agent's folder is open to the operator's account, so the hooks hold it and no run starts there",
+                        )
+                    }));
+                }
+            }
             let mut inner = self.inner();
             if inner.current.is_some() {
                 drop(inner);
@@ -1389,7 +1406,7 @@ fn unplanted(drafts: &Path, held: Option<&Dir>) -> Result<(), Refusal> {
     let planted = match drafts::planted(drafts, PLANTED)? {
         Some(name) => Some(name),
         None => match held {
-            Some(dir) => drafts::planted_in(dir, PLANTED)?,
+            Some(dir) => drafts::planted_within(dir, PLANTED)?,
             None => None,
         },
     };

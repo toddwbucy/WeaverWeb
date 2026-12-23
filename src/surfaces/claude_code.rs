@@ -573,6 +573,26 @@ pub(crate) async fn asked_then_from(
             Some(r) => Some(r.lock().await),
             None => None,
         };
+        // **The path is read again under the reservation** (Spec 2.17; the
+        // Planner's round 1 on #507): the path's switch holds the same
+        // reservation over its whole act, so no switch to the hooks lands
+        // between this read and the run's start, and once the run is
+        // answered `hooks_open` is refused `busy` until it ends.
+        if held.is_some()
+            && let Some((id, _)) = &turn
+        {
+            match store.agent_path(id).await {
+                Ok(path) if path.path == crate::store::hooks::Path::Hooks => {
+                    failed(&store, &first).await;
+                    return bad(StatusCode::CONFLICT, HOOKS_HOLD);
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    failed(&store, &first).await;
+                    return fault(e);
+                }
+            }
+        }
         if turn.is_some()
             && let ConsoleAsk::Claude(Ask::Send {
                 agent: Some(agent), ..
@@ -991,8 +1011,9 @@ pub fn test_context(test: &crate::store::claude_conversation::TestRow) -> Contex
 /// turn is not sent. No value enters the sentence or a log line.
 /// **The agent's reservation from a turn's laying to its send's answer**,
 /// one per agent the server has sent a turn to, kept for the process's
-/// life: the register bounds them.
-fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+/// life: the register bounds them. The path's switch holds it over its
+/// whole act (Spec 2.17), so a switch and a send never interleave.
+pub(crate) fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     static HELD: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     > = std::sync::LazyLock::new(Default::default);

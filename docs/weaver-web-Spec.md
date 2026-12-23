@@ -3754,8 +3754,13 @@ folder, never the working folder's; it takes no MCP configuration but one named 
 command, and none is; its writes are allowed under the working folder alone and denied to
 `.claude/`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md` and `reference/` there; and
 `weaver-claude` refuses a `send`, as `planted`, while any of the first four stands at the
-drafts folder's root or the agent's folder's, the agent's read through the directory its
-check held. **Development mode keeps every one of those but safe mode**: the user's
+drafts folder's root or anywhere in the agent's folder, at any depth (the Planner's round 1
+on #507: Claude Code loads a memory file from any folder it reads in), the agent's walked
+through the directory its check held without following a link, and a folder past 4,096
+entries or 16 folders deep refused `unreadable`, since it was not read whole. It refuses
+it `hooks_hold` where the agent's folder is open to its config's `hooks_uid` (section
+2.17), read under the laying, which `hooks_open` holds across its own check of a run in
+flight. **Development mode keeps every one of those but safe mode**: the user's
 settings alone, no MCP configuration, the same denials, WebFetch and every MCP tool among
 them, and the same refusal of a planted file. Without safe mode Claude Code loads its own
 memory (section 8.4), kept in its config folder in the service's state folder and never in
@@ -4359,23 +4364,31 @@ only through the one agent's folder a switch to `hooks` opened to it (section 8.
   `SO_PEERCRED`, is refused `not_admitted` whatever the config says, so neither service's
   account is ever a person. **Until both services have answered a dial, the door admits no
   one**, since it does not yet know whom it refuses; the server dials them at its start and
-  again every 5 s until both have. **Two risks no check sees**, which the install's runbook names:
-  a uid reused (an account removed and its uid given to another) makes the new account the
-  old person, so an entry is removed with its account; and a container whose user maps to a
-  listed uid, with the socket mounted into it, is that person, so the socket is never
-  mounted into a container.
+  again every 5 s until both have. **Three risks no check sees**, which the install's runbook
+  names: a uid reused (an account removed and its uid given to another) makes the new
+  account the old person, so an entry is removed with its account; a container whose user
+  maps to a listed uid, with the socket mounted into it, is that person, so the socket is
+  never mounted into a container; and an access list is read at an open, so a descriptor
+  or a working folder the operator's account holds across a switch back to `column` keeps
+  working in the agent's folder until it is closed, so the operator ends their session
+  before the switch.
 - **One request line a connection, and one answer line.** A request is one line of JSON
   whose `ask` member names it, at most 16 KiB, since no ask carries a file (`save_loop`
   names a path the server reads), read within 10 s and whole only at its newline, as
   section 2.16's asks are. An answer is one line, at most 1 MiB, whose one member names its
   kind. At most 8 connections are served at once and at most 2 of them from one uid; a
   connection past either is answered `busy` and closed, so one looping process cannot take
-  the door from another person. A `turn_ended` from one uid within 2 s of its last for the
-  same agent is answered `too_soon`, with no listing. Each bound is a constant with its
-  entry in `src/timeouts_tests.rs`. **An ask's act runs in a task of its own** with its
-  outcome record, and the connection waits for its answer 4 s, `facts` 30 s: past that the
-  session is answered `unavailable` and the act runs on and records its outcome, so a bound
-  cuts no write that may have committed.
+  the door from another person. The door's cap is taken at the accept, a connection past it
+  answered by a write that never waits and given no task, and the uid's before the store is
+  read, so the store is read only for a connection holding both (the Planner's round 1 on
+  #507). A `brief`, or a `turn_ended`, from one uid within 2 s of its last of the same ask
+  for the same agent is answered `too_soon`, with no listing, since each lists the agent's
+  folder. Each bound is a constant with its entry in `src/timeouts_tests.rs`. **An ask's
+  act runs in a task of its own** with its outcome record, and the connection waits for its
+  answer 4 s, `facts` 30 s: past that the session is answered `unavailable` and the act
+  runs on and records its outcome, so a bound cuts no write that may have committed. **Both
+  slots are held until the act ends**, after its connection has closed where it runs on,
+  so the door's work is bounded with its connections.
 - **A refusal carries a word and a message**, and a message never repeats what the ask
   carried.
 
@@ -4414,7 +4427,7 @@ its writer and time, and is `column` until switched.
   agent's folder where missing and opens it to the operator's account (section 8.4). It is
   refused `busy` while a column run is in flight, and the switch with it, so no run meets a
   session; since `weaver-claude` runs one run at a time, any run in flight refuses it. It is
-  refused `planted`, the file named, where a planted file (section 2.16: `.claude/`,
+  refused `planted`, the file named, where a planted file at any depth (section 2.16: `.claude/`,
   `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md`) stands in the agent's folder, since
   `weaver-claude`'s account could have left one for the operator's Claude Code to load and
   run as the operator.
@@ -4424,9 +4437,12 @@ its writer and time, and is `column` until switched.
   operator's account (section 8.4), and the path is `column`.
 - **The service is asked before the version is written**, and the version's write checks
   the admin grant, `operator` on the agent, the version the page read and a path not the
-  one holding, each again inside its transaction. Where the write is refused after the
-  service opened or closed the folder, the service is asked the other way, so the folder
-  follows the path that holds. The switch takes the admin writes' order (section 2.13), its
+  one holding, each again inside its transaction. **The whole switch holds the agent's
+  reservation**, the one a column send holds from its path's second read, under it, to its
+  run's answer, so two switches never interleave and no switch lands inside a send (the
+  Planner's round 1 on #507). Where the service acted and the write or a later check was
+  refused, the folder is set from the path the store holds, `hooks_open` under `hooks` and
+  `hooks_close` under `column`, never the opposite of what was asked. The switch takes the admin writes' order (section 2.13), its
   action `agent path` (migration `0083`, table `agent_path`).
 - Under `column`, each acting ask refused `not_this_path` is one refusal record.
 - A person's own edits are admitted under either path.
@@ -16118,7 +16134,10 @@ giving the account and the drafts group read and write, so `weaver-claude` and t
 each edit what the other wrote whatever the writer's umask; no other agent's folder takes
 either. `reference/` and `state/` are made without the default list and with a named entry
 giving the account read and search alone, so the operator's account reads what the server
-lays there and cannot replace it, and a file there laid at 0444 is read only to it in fact.
+lays there and cannot write into either folder, and a file there laid at 0444 is read only to
+it in fact. **It can still rename or remove either folder whole**, since it holds write on the
+agent's folder (the Planner's round 1 on #507); what it puts in their place fools only its own
+session: the server reads neither folder back, and each laying writes its files again.
 **`hooks_close`**, at a switch back to `column`, removes the account's entries from the
 agent's folder and from each file and folder in it that `weaver-claude` owns; a file the
 operator's account owns keeps its entries, which reach nothing once the folder's is gone.
@@ -17011,9 +17030,9 @@ a local address, through the same seam that sets the API's base.
 | a dropped run's file a drop left that cannot be removed at the start is logged and left, no loss, and the start goes on (section 7.11) | `at_start_a_dropped_runs_file_that_cannot_be_removed_is_no_loss` in `src/link/catch_tests.rs`: answer the failed removal as the feed's fault, and the start keeps a break |
 | a dropped run's file is gone by its row: at the server's start it is no loss, one a drop left is removed unread, and a line synced past the catalog is still taken; a dropped run's line that comes again is said as dropped; a drop is never undone (section 7.11, migration `0082`) | `at_start_a_dropped_runs_file_is_gone_by_its_row` in `src/link/catch_tests.rs`: read a dropped run's file as one no row names, and line 10 is not taken; keep a dropped run among the files the catalog names, and its file gone is a loss; read a dropped run's line as any other, and it is said as one never held; drop the trigger `trace_run_drop_stands`, and the drop is undone |
 | a feed set back at the start is set back never below the last line a drop took, by the hash its row keeps (section 7.11) | `at_start_a_feed_set_back_takes_the_last_line_a_drop_took_as_held` in `src/link/catch_tests.rs`: take no line a drop took as held, and the feed is set back to line 1 |
-| the hooks' door admits the configured uids alone: a uid `hooks_people` maps to an enabled person, never a uid a service answered from, and no one until both services have answered; `hooks_people` refuses at the start uid 0, the server's own uid, a uid or person twice and a shape not a person's; the door's config names everything it stands on (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `the_door_admits_the_configured_uid_alone_and_never_a_services`: refuse no service's uid, and a uid a service answered from is given a brief; and `src/hooks_tests.rs`, `hooks_people_refuses_root_a_uid_or_person_twice_and_a_shape_not_a_persons` and `the_door_names_everything_it_stands_on_or_the_start_is_refused`; `one_uid_holds_at_most_two_connections`; `src/claude_tests.rs`, `a_configs_hooks_uid_is_never_root_the_servers_or_its_own`; review, over `src/surfaces/agent_path.rs`: a switch to `hooks` reads both services' uids first and refuses an account that is one (measured 2026-12-23) |
+| the hooks' door admits the configured uids alone: a uid `hooks_people` maps to an enabled person, never a uid a service answered from, and no one until both services have answered; `hooks_people` refuses at the start uid 0, the server's own uid, a uid or person twice and a shape not a person's; the door's config names everything it stands on (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `the_door_admits_the_configured_uid_alone_and_never_a_services`: refuse no service's uid, and a uid a service answered from is given a brief; and `src/hooks_tests.rs`, `hooks_people_refuses_root_a_uid_or_person_twice_and_a_shape_not_a_persons` and `the_door_names_everything_it_stands_on_or_the_start_is_refused`; `one_uid_holds_at_most_two_connections`; `a_brief_too_soon_lists_nothing`: bound `turn_ended` alone, and a second brief lists the folder; review, over `src/hooks/door.rs`: the door's cap taken at the accept with no task spawned past it, the uid's slot before the store is read, both held by the act's task until it ends; `src/claude_tests.rs`, `a_configs_hooks_uid_is_never_root_the_servers_or_its_own`; review, over `src/surfaces/agent_path.rs`: a switch to `hooks` reads both services' uids first and refuses an account that is one (measured 2026-12-23) |
 | a hooks session is paired by its agent's folder: a `cwd` in its normal form whose first component under the drafts folder is of the `ag-` shape, so a link never pairs, of an agent that stands and on which the person holds a live grant, else `not_paired` with its one line and no record (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `a_session_is_paired_by_its_agents_folder_and_its_persons_grant`: pair without the grant, and a person holding none is given a brief; `a_link_never_pairs_a_session_to_the_folder_it_points_at`; and in `src/hooks_tests.rs`, `a_working_folder_pairs_to_the_agent_whose_folder_it_is_and_no_other`: refuse `..` alone, and `/srv/drafts/./ag-...` pairs (measured 2026-12-23) |
-| one path holds an agent: the switch is on the admin's Claude Code page and takes `operator` on the agent, the service asked before the version is written; under `hooks` the column's send is refused and its panel says so; under `column` an acting ask is `not_this_path`, one refusal record, and `brief` and `changes` give one line; a switch to `hooks` is refused `planted` with the file named, and opens the agent's folder to the operator's account, a switch back closing it (sections 2.17 and 8.4) | perturbations in `src/hooks_door_tests.rs`: `a_switch_without_operator_on_the_agent_is_refused`: check no `operator` before the service, and the service opens the folder; `under_the_hooks_the_columns_send_is_refused`: refuse no send under the hooks, and the column's box holds no refusal; and `under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_none_runs`, `a_switch_to_hooks_opens_the_folder_and_takes_operator_on_the_agent`, `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; the access lists in `src/hooks_folder_tests.rs` (measured 2026-12-23) |
+| one path holds an agent: the switch is on the admin's Claude Code page and takes `operator` on the agent, the service asked before the version is written; under `hooks` the column's send is refused and its panel says so; under `column` an acting ask is `not_this_path`, one refusal record, and `brief` and `changes` give one line; a switch to `hooks` is refused `planted` with the file named, and opens the agent's folder to the operator's account, a switch back closing it (sections 2.17 and 8.4) | perturbations in `src/hooks_door_tests.rs`: `a_switch_without_operator_on_the_agent_is_refused`: check no `operator` before the service, and the service opens the folder; `under_the_hooks_the_columns_send_is_refused`: refuse no send under the hooks, and the column's box holds no refusal; and `under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_none_runs`; `a_switch_waits_for_a_send_and_a_send_reads_the_path_again_under_its_reservation`: take no reservation in the switch, and it goes on beside a send; read the path once, and a send whose read was passed by a switch reaches the service; `weaver_claude_starts_no_run_in_a_folder_open_to_the_hooks`: read no access list at the run's start, and the send is answered with a run; `a_planted_file_at_any_depth_refuses_either_switch`: check the folder's top alone, and `sub/deeper/CLAUDE.md` is opened to the account; `two_tabs_switching_at_once_leave_the_folder_as_the_path_holds`; `a_switch_to_hooks_opens_the_folder_and_takes_operator_on_the_agent`, `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; the access lists in `src/hooks_folder_tests.rs` (measured 2026-12-23) |
 | a hooks session asks only the listed asks: `brief`, `changes`, `turn_ended` and `facts`; every other word, the never-list among them, is `ask_unknown` whatever the line holds, and a line out of its ask's shape or past 16 KiB is refused before any record (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `a_session_asks_only_the_listed_asks`: read the shape before the word, and `save_schema` is answered `malformed`; and `src/hooks_tests.rs`, `the_door_serves_its_four_asks_and_nothing_a_session_may_never_do` (measured 2026-12-23) |
 | a hooks ask is audited as its person, by the method `hooks`, its session the first record's unverified claim and no other method's: its first record before it acts and its outcome after, in a task the ask's bound does not cut (section 2.17) | `src/hooks_door_tests.rs`, `a_session_is_claimed_on_a_hooks_ask_alone`, `facts_lays_the_note_read_only_and_changes_names_what_moved` and `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; migration `0083`'s checks; review, over `src/hooks/door.rs`'s `answer`: the act and its outcome run in a spawned task, and the bound waits for its hand-over (`src/timeouts_tests.rs`) |
 | a hooks turn's provenance is the server's own listing: at `brief` and `turn_ended` the agent's folder is listed through `weaver-claude`, bounded and cut, and the difference from the last listing is one append-only row naming each file added, changed and removed with its digest, a listing that moved nothing writing none; a `turn_ended` within 2 s is `too_soon` (section 2.17) | `src/hooks_door_tests.rs`, `a_hooks_turns_provenance_is_the_servers_own_listing`; `src/hooks_tests.rs`, `a_listings_difference_names_each_file_added_changed_and_removed`; `src/hooks_folder_tests.rs`, `a_listing_past_its_file_bound_is_cut_and_says_so`; migration `0083`'s trigger refuses an update or delete (measured 2026-12-23) |

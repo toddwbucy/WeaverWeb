@@ -54,6 +54,7 @@ struct Rig {
     app: axum::Router,
     drafts: PathBuf,
     door_socket: PathBuf,
+    claude_socket: PathBuf,
     _dirs: Vec<tempfile::TempDir>,
     _stops: Vec<watch::Sender<bool>>,
     _wire_test: Fake,
@@ -109,7 +110,7 @@ impl Rig {
             stopped,
         ));
         let wire_test = Fake::start(tested_answers).await;
-        let client = Client::new(claude_socket, wire_test.socket.clone());
+        let client = Client::new(claude_socket.clone(), wire_test.socket.clone());
         let app = o.rig.with_claude_code(client.clone());
         let person = match person {
             Who::Bea => o.bea.clone(),
@@ -133,6 +134,7 @@ impl Rig {
             app,
             drafts,
             door_socket,
+            claude_socket,
             _dirs: vec![dir, sockets, doors],
             _stops: vec![claude_stop, door_stop],
             _wire_test: wire_test,
@@ -517,7 +519,7 @@ async fn a_hooks_turns_provenance_is_the_servers_own_listing() {
         Answer::TurnEnded { recorded: false }
     );
     assert_eq!(refused(&rig.ask("turn_ended").await).0, "too_soon");
-    tokio::time::sleep(crate::hooks::TURN_ENDED_EVERY).await;
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
     std::fs::write(rig.folder().join("loop.py"), b"print(2)\n").unwrap();
     std::fs::write(rig.folder().join("helper.py"), b"x = 1\n").unwrap();
     assert_eq!(
@@ -751,4 +753,170 @@ async fn a_session_is_claimed_on_a_hooks_ask_alone() {
     .execute(pool)
     .await;
     assert!(author.is_err(), "a hooks ask claimed an author");
+}
+
+/// Whether karl's folder is open to the operator's account.
+fn opened(rig: &Rig) -> bool {
+    access_list(&rig.folder())
+        .into_iter()
+        .any(|(t, id, _)| t == tag::USER && id == operator())
+}
+
+#[tokio::test]
+async fn two_tabs_switching_at_once_leave_the_folder_as_the_path_holds() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    // **Both to the hooks from the version each read**: one lands, the
+    // other is refused stale, and the folder is open as the path holds.
+    let (a, b) = tokio::join!(rig.switch("hooks", 0), rig.switch("hooks", 0));
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::SEE_OTHER, StatusCode::CONFLICT],
+        "{a:?} {b:?}"
+    );
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Hooks, 1));
+    assert!(opened(&rig), "the hooks hold karl, and the folder is open");
+    // **Both back to the column**: one lands, and the folder is closed.
+    let (a, b) = tokio::join!(rig.switch("column", 1), rig.switch("column", 1));
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::SEE_OTHER, StatusCode::CONFLICT],
+        "{a:?} {b:?}"
+    );
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Column, 2));
+    assert!(
+        !opened(&rig),
+        "the column holds karl, and the folder is closed"
+    );
+}
+
+#[tokio::test]
+async fn a_switch_waits_for_a_send_and_a_send_reads_the_path_again_under_its_reservation() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let reservation = crate::surfaces::claude_code::reserved(&rig.o.karl);
+    // **A switch waits while a send holds the agent's reservation.**
+    let guard = reservation.lock().await;
+    let switch = rig.switch("hooks", 0);
+    tokio::pin!(switch);
+    let short = std::time::Duration::from_millis(400);
+    assert!(
+        tokio::time::timeout(short, &mut switch).await.is_err(),
+        "the switch went on beside a send"
+    );
+    assert!(
+        !rig.folder().exists() || !opened(&rig),
+        "nothing was opened"
+    );
+    drop(guard);
+    let (status, body) = switch.await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // **A send that read the column waits at the reservation**, and a
+    // switch that lands meanwhile is read again there: the send is refused
+    // and no run starts.
+    let guard = reservation.lock().await;
+    let send = crate::claude_column_tests::post_turn(
+        &rig.app,
+        &rig.o.karl,
+        &[("message", "hello")],
+        &rig.o.ada_session,
+    );
+    tokio::pin!(send);
+    assert!(
+        tokio::time::timeout(short, &mut send).await.is_err(),
+        "the send did not wait at the reservation"
+    );
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            crate::store::hooks::PATH_ACTION,
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_path (agent_id, version, path, person_id, first_record) \
+         VALUES ($1, 3, 'hooks', $2, $3)",
+    )
+    .bind(&rig.o.karl)
+    .bind(&rig.o.ada)
+    .bind(&first)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    drop(guard);
+    let (status, body) = send.await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let said = crate::surfaces::claude_code::HOOKS_HOLD.replace('\'', "&#39;");
+    assert!(
+        body.contains("not sent</span> 409") && body.contains(&said),
+        "{body}"
+    );
+    assert!(!rig.folder().join("state").exists(), "no state was laid");
+}
+
+#[tokio::test]
+async fn weaver_claude_starts_no_run_in_a_folder_open_to_the_hooks() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let mut stream = UnixStream::connect(&rig.claude_socket).await.unwrap();
+    let ask = serde_json::json!({"ask": "send", "message": "hello", "agent": rig.o.karl});
+    stream
+        .write_all(format!("{ask}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).await.unwrap();
+    assert!(answer.contains("\"hooks_hold\""), "{answer}");
+}
+
+#[tokio::test]
+async fn a_planted_file_at_any_depth_refuses_either_switch() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    std::fs::create_dir_all(rig.folder().join("sub/deeper")).unwrap();
+    std::fs::write(rig.folder().join("sub/deeper/CLAUDE.md"), b"x").unwrap();
+    let (status, body) = rig.switch("hooks", 0).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("planted") && body.contains("sub/deeper/CLAUDE.md"),
+        "{body}"
+    );
+    assert!(!opened(&rig), "nothing was opened");
+    std::fs::remove_file(rig.folder().join("sub/deeper/CLAUDE.md")).unwrap();
+    rig.hooks().await;
+    std::fs::create_dir(rig.folder().join("sub/.claude")).unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("sub/.claude"), "{body}");
+    let held = rig.o.rig.store().agent_path(&rig.karl()).await.unwrap();
+    assert_eq!(held.path, HeldPath::Hooks, "the hooks still hold karl");
+    assert!(opened(&rig), "the folder is as the path holds");
+}
+
+#[tokio::test]
+async fn a_brief_too_soon_lists_nothing() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    assert_eq!(refused(&rig.ask("brief").await).0, "too_soon");
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
 }

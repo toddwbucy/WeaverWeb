@@ -467,6 +467,9 @@ fn each_owned(
                     let Some(sub) = held.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) else {
                         continue;
                     };
+                    if !still(&sub, &stat) {
+                        continue;
+                    }
                     each(Met {
                         fd: &sub,
                         rel: &rel,
@@ -478,6 +481,9 @@ fn each_owned(
                     let Some(fd) = held.open(&name, libc::O_RDONLY | libc::O_NONBLOCK) else {
                         continue;
                     };
+                    if !still(&fd, &stat) {
+                        continue;
+                    }
                     each(Met {
                         fd: &fd,
                         rel: &rel,
@@ -489,6 +495,34 @@ fn each_owned(
         }
     }
     Ok(())
+}
+
+/// **Whether what was opened is what was statted** (the Planner's round 1
+/// on #507): the same device, inode, kind and owner, read from the opened
+/// descriptor, so an entry replaced between the walk's stat by name and
+/// its open by name is passed over and never given an entry.
+fn still(fd: &OwnedFd, named: &libc::stat) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut opened = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `fstat` writes one `stat` into the buffer for an open
+    // descriptor this walk holds.
+    if unsafe { libc::fstat(fd.as_raw_fd(), opened.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: `fstat` returned 0, so it filled the buffer.
+    let opened = unsafe { opened.assume_init() };
+    opened.st_dev == named.st_dev
+        && opened.st_ino == named.st_ino
+        && opened.st_uid == named.st_uid
+        && opened.st_mode & libc::S_IFMT == named.st_mode & libc::S_IFMT
+}
+
+/// **Whether the agent's folder is open to `uid`** (Spec 2.17): its access
+/// list names the account, as `hooks_open` leaves it and `hooks_close`
+/// takes it. A folder that cannot be read answers that it could not.
+pub(crate) fn opened_to(dir: &Dir, uid: u32) -> Result<bool, Refusal> {
+    let top = Held::of(dir).ok_or_else(|| folder_unreadable(&"it could not be opened"))?;
+    names_user(&top.0, uid).map_err(|e| folder_unreadable(&e))
 }
 
 /// Whether `rel` is under one of the two folders the server lays,

@@ -28,8 +28,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Semaphore, watch};
 
 use super::{
-    ANSWER_BOUND, ASK_BOUND, ASKS, Answer, CONNECTIONS, HooksPerson, NOT_PAIRED, PER_UID,
-    REQUEST_BOUND, Request, TURN_ENDED_EVERY, TYPED_ASK_BOUND, agent_of, is_session, notes,
+    ANSWER_BOUND, ASK_BOUND, ASKS, Answer, CONNECTIONS, HooksPerson, LISTED_EVERY, NOT_PAIRED,
+    PER_UID, REQUEST_BOUND, Request, TYPED_ASK_BOUND, agent_of, is_session, notes,
 };
 use crate::claude::asks::{Answer as ServiceAnswer, Ask, ConsoleAsk, Listed};
 use crate::claude::client::{Client, ServiceUids};
@@ -114,8 +114,16 @@ pub async fn serve(listener: UnixListener, door: Arc<Door>, mut stop: watch::Rec
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
+                    // **The connections are capped at the accept** (the
+                    // Planner's round 1 on #507): past [`CONNECTIONS`] a
+                    // connection is answered `busy` by a write that never
+                    // waits and closed, and no task is spawned for it.
+                    let Ok(slot) = Arc::clone(&door.slots).try_acquire_owned() else {
+                        refuse_at_once(&stream, &busy());
+                        continue;
+                    };
                     let door = Arc::clone(&door);
-                    tokio::spawn(async move { connection(stream, door).await });
+                    tokio::spawn(async move { connection(stream, door, slot).await });
                 }
                 Err(e) => {
                     tracing::warn!("the hooks' door's accept failed: {e}");
@@ -127,13 +135,30 @@ pub async fn serve(listener: UnixListener, door: Arc<Door>, mut stop: watch::Rec
     }
 }
 
-/// A uid's slot, given back when the connection ends.
-struct UidSlot<'a> {
-    door: &'a Door,
+/// **A refusal written without waiting**, at the accept: one line into the
+/// socket's buffer, which a new connection's has room for, or nothing.
+fn refuse_at_once(stream: &UnixStream, answer: &Answer) {
+    if let Ok(mut line) = serde_json::to_vec(answer) {
+        line.push(b'\n');
+        let _ = stream.try_write(&line);
+    }
+}
+
+/// **What a connection holds while its ask acts**: its place among the
+/// door's connections and among its uid's, both given back only when the
+/// act ends, which may be after the connection has closed (Spec 2.17).
+pub(crate) struct Held {
+    _slot: tokio::sync::OwnedSemaphorePermit,
+    _uid: UidSlot,
+}
+
+/// A uid's slot, given back when what holds it ends.
+struct UidSlot {
+    door: Arc<Door>,
     uid: u32,
 }
 
-impl Drop for UidSlot<'_> {
+impl Drop for UidSlot {
     fn drop(&mut self) {
         let mut held = self.door.per_uid.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(n) = held.get_mut(&self.uid) {
@@ -145,8 +170,15 @@ impl Drop for UidSlot<'_> {
     }
 }
 
-/// One connection: admitted, one request read, one answer written.
-async fn connection(mut stream: UnixStream, door: Arc<Door>) {
+/// **One connection**: the peer named by the config and no service's, its
+/// uid's slot, then its person read from the store, so the store is read
+/// only for a connection that holds both slots (the Planner's round 1 on
+/// #507); then one request read and one answer written.
+async fn connection(
+    mut stream: UnixStream,
+    door: Arc<Door>,
+    slot: tokio::sync::OwnedSemaphorePermit,
+) {
     let uid = match stream.peer_cred() {
         Ok(cred) => cred.uid(),
         Err(e) => {
@@ -154,25 +186,29 @@ async fn connection(mut stream: UnixStream, door: Arc<Door>) {
             return;
         }
     };
-    let person = match admitted(&door, uid).await {
-        Ok(person) => person,
+    let person = match named(&door, uid) {
+        Ok(person) => person.to_owned(),
         Err(answer) => {
             write(&mut stream, &answer).await;
             return;
         }
     };
-    let Ok(_slot) = Arc::clone(&door.slots).try_acquire_owned() else {
+    let Some(uid_slot) = uid_slot(&door, uid) else {
         write(&mut stream, &busy()).await;
         return;
     };
-    let Some(_uid_slot) = uid_slot(&door, uid) else {
-        write(&mut stream, &busy()).await;
-        return;
+    let held = Held {
+        _slot: slot,
+        _uid: uid_slot,
     };
+    if let Err(answer) = enabled(&door, uid, &person).await {
+        write(&mut stream, &answer).await;
+        return;
+    }
     let answer = match read_request(&mut stream).await {
         Ok(request) => {
             tracing::info!(ask = request.word(), uid, "a hooks ask");
-            answer(&door, uid, &person, request).await
+            answer(&door, uid, &person, request, held).await
         }
         Err(answer) => answer,
     };
@@ -193,12 +229,12 @@ fn not_admitted() -> Answer {
     )
 }
 
-/// **The peer admitted, or the answer that it is not** (Spec 2.17): a uid
+/// **The peer named, or the answer that it is not** (Spec 2.17): a uid
 /// either drafts service answered the server's dial from is refused
 /// whatever the config says, and so is every uid until both services have
 /// answered one, so no service's account is ever taken for a person; then
-/// the uid must map to a person, known and enabled.
-async fn admitted(door: &Door, uid: u32) -> Result<String, Answer> {
+/// the uid must map to a person. Nothing here reads the store.
+fn named(door: &Door, uid: u32) -> Result<&str, Answer> {
     let services = (door.services)();
     if !services.known() || services.every.contains(&uid) {
         tracing::warn!(
@@ -214,8 +250,13 @@ async fn admitted(door: &Door, uid: u32) -> Result<String, Answer> {
         );
         return Err(not_admitted());
     };
+    Ok(person)
+}
+
+/// **The named person known and enabled**, read from the store.
+async fn enabled(door: &Door, uid: u32, person: &str) -> Result<(), Answer> {
     match door.store.person_enabled(person).await {
-        Ok(true) => Ok(person.clone()),
+        Ok(true) => Ok(()),
         Ok(false) => {
             tracing::warn!(
                 uid,
@@ -230,14 +271,17 @@ async fn admitted(door: &Door, uid: u32) -> Result<String, Answer> {
     }
 }
 
-fn uid_slot(door: &Door, uid: u32) -> Option<UidSlot<'_>> {
+fn uid_slot(door: &Arc<Door>, uid: u32) -> Option<UidSlot> {
     let mut held = door.per_uid.lock().unwrap_or_else(|e| e.into_inner());
     let n = held.entry(uid).or_insert(0);
     if *n >= PER_UID {
         return None;
     }
     *n += 1;
-    Some(UidSlot { door, uid })
+    Some(UidSlot {
+        door: Arc::clone(door),
+        uid,
+    })
 }
 
 fn unavailable() -> Answer {
@@ -281,7 +325,7 @@ async fn write(stream: &mut UnixStream, answer: &Answer) {
 }
 
 /// **One ask answered**, in the door's order (the module's header).
-async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request) -> Answer {
+async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held: Held) -> Answer {
     if !is_session(request.session()) {
         return Answer::refused(
             "malformed",
@@ -331,10 +375,10 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request) -> A
         }
         return Answer::refused(refusal, notes::COLUMN_HOLDS);
     }
-    if matches!(request, Request::TurnEnded { .. }) && too_soon(door, uid, &agent) {
+    if request.lists() && too_soon(door, uid, &agent, request.word()) {
         return Answer::refused(
             "too_soon",
-            "a turn's end comes at most once in two seconds for one agent",
+            "a brief or a turn's end comes at most once in two seconds for one agent",
         );
     }
     let first = match door.store.audit_first(principal, target, &action).await {
@@ -363,6 +407,11 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request) -> A
     // is told only that its answer did not come in time.
     let (handed, hand_over) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
+        // **The slots are held until the act ends** (the Planner's round 1
+        // on #507), so an act running on past its bound still counts against
+        // the door's connections and its uid's, and work is bounded with
+        // them.
+        let _held = held;
         let answer = acted.act(&request).await;
         let ok = !matches!(answer, Answer::Refused { .. });
         if let Err(e) = acted.door.store.audit_outcome(&acted.first, ok).await {
@@ -385,15 +434,17 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request) -> A
     }
 }
 
-/// **Whether a `turn_ended` comes too soon** after the last of the same uid
-/// for the same agent; one that does not is the last from now.
-fn too_soon(door: &Door, uid: u32, agent: &AgentId) -> bool {
+/// **Whether a `brief` or a `turn_ended` comes too soon** after the last of
+/// the same ask from the same uid for the same agent, since each lists the
+/// agent's folder (the Planner's round 1 on #507); one that does not is the
+/// last from now.
+fn too_soon(door: &Door, uid: u32, agent: &AgentId, ask: &str) -> bool {
     let mut turns = door.turns.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
-    // The map is kept to the turns of the last bound, so it holds at most
-    // one entry per uid and agent asked in it.
-    turns.retain(|_, at| now.duration_since(*at) < TURN_ENDED_EVERY);
-    let key = (uid, agent.as_str().to_owned());
+    // The map is kept to the asks of the last bound, so it holds at most
+    // one entry per uid, agent and ask asked in it.
+    turns.retain(|_, at| now.duration_since(*at) < LISTED_EVERY);
+    let key = (uid, format!("{} {ask}", agent.as_str()));
     if turns.contains_key(&key) {
         return true;
     }

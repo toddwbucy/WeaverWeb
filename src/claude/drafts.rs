@@ -595,6 +595,64 @@ pub(crate) fn planted_in(at: &Dir, names: &[&str]) -> Result<Option<String>, Ref
     Ok(None)
 }
 
+/// **The most entries and the deepest folder [`planted_within`] reads**:
+/// the listing's bounds (Spec 2.17), past which it refuses rather than
+/// answer a folder it did not read whole.
+pub(crate) const PLANTED_ENTRIES: usize = 4096;
+pub(crate) const PLANTED_DEPTH: usize = 16;
+
+/// **A planted name anywhere in an agent's folder** (Spec 2.16, 2.17; the
+/// Planner's round 1 on #507): every entry at every depth, read from
+/// descriptors and never following a link, its path relative to `at`
+/// answered where its name is one of `names`, whatever kind of entry it
+/// is, since Claude Code loads a memory file from any folder it reads in.
+/// A folder past [`PLANTED_ENTRIES`] entries or [`PLANTED_DEPTH`] deep is
+/// refused `unreadable`, so a check never passes a folder it did not read.
+pub(crate) fn planted_within(at: &Dir, names: &[&str]) -> Result<Option<String>, Refusal> {
+    let unreadable = |why: String| Refusal::new("unreadable", why);
+    let top =
+        Held::of(at).ok_or_else(|| unreadable("the agent's folder could not be opened".into()))?;
+    let mut seen = 0usize;
+    let mut stack = vec![(top, String::new(), 0usize)];
+    while let Some((held, prefix, depth)) = stack.pop() {
+        let listed = held
+            .try_names()
+            .map_err(|e| unreadable(format!("the agent's folder could not be read: {e}")))?;
+        for name in listed {
+            seen += 1;
+            if seen > PLANTED_ENTRIES {
+                return Err(unreadable(format!(
+                    "the agent's folder holds more than {PLANTED_ENTRIES} entries, so it was not checked whole for a planted file"
+                )));
+            }
+            let text = name.to_string_lossy();
+            let rel = if prefix.is_empty() {
+                text.to_string()
+            } else {
+                format!("{prefix}/{text}")
+            };
+            if names.contains(&text.as_ref()) {
+                return Ok(Some(rel));
+            }
+            let Some(stat) = held.stat(&name) else {
+                continue;
+            };
+            if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
+                if depth + 1 >= PLANTED_DEPTH {
+                    return Err(unreadable(format!(
+                        "the agent's folder is more than {PLANTED_DEPTH} folders deep, so it was not checked whole for a planted file"
+                    )));
+                }
+                let sub = held
+                    .open(&name, libc::O_RDONLY | libc::O_DIRECTORY)
+                    .ok_or_else(|| unreadable(format!("{rel} could not be opened")))?;
+                stack.push((Held(sub), rel, depth + 1));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// A folder held by its own descriptor, opened from its parent's with
 /// `O_NOFOLLOW`, so the walk never resolves a path again or follows a link.
 pub(crate) struct Held(pub(crate) OwnedFd);

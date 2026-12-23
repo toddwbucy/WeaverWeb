@@ -18,8 +18,10 @@
 //! where a planted file stands**, each with the service's sentence; a
 //! switch to `column` is refused `planted` too, since an outside session
 //! may have left one. Where the row is refused after the service opened or
-//! closed the folder, the service is asked the other way, so the folder
-//! follows the path that holds.
+//! closed the folder, the folder is set from the path the store holds, so
+//! it follows the path that holds. **The whole switch holds the agent's
+//! reservation**, the one a send holds from its path's read to its run's
+//! answer, so two switches never interleave and none lands inside a send.
 
 use axum::Router;
 use axum::extract::rejection::FormRejection;
@@ -133,6 +135,13 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
                 tracing::error!("the outcome record of {first} was not written: {e:#}");
             }
         };
+        // **One switch at a time for an agent, and never beside a send**
+        // (the Planner's round 1 on #507): the agent's reservation, which a
+        // send holds from its path's second read to its run's answer, is
+        // held over the whole switch, so two switches never interleave and
+        // no run starts between a send's read and a switch to the hooks.
+        let reservation = super::claude_code::reserved(agent.as_str());
+        let _held = reservation.lock().await;
         // **The reads a switch must pass, before the service is asked**, so
         // a switch the row would refuse never opens or closes the folder.
         match pre_checked(&store, &session.person_id, &agent, path, form.read).await {
@@ -154,12 +163,7 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
             }
         }
         if let Err(answer) = asked(&client, &agent, path).await {
-            if path == Path::Hooks {
-                // A folder opened and then refused is closed again; a
-                // close that is refused leaves the path `column` all the
-                // same, and the next switch's open sets it again.
-                let _ = asked(&client, &agent, Path::Column).await;
-            }
+            reconcile(&store, &client, &agent).await;
             failed(store, first).await;
             return answer;
         }
@@ -176,22 +180,12 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
         match written {
             Ok(Ok(version)) => landed(Ok(Ok::<i64, Refusal>(version)), PAGE),
             Ok(Err(refusal)) => {
-                // **The folder follows the path that holds**: the row was
-                // refused, so the service is asked the other way.
-                let back = match path {
-                    Path::Hooks => Path::Column,
-                    Path::Column => Path::Hooks,
-                };
-                if let Err(answer) = asked(&client, &agent, back).await {
-                    tracing::error!(
-                        "an agent's folder was not put back after a refused switch: {}",
-                        answer.status()
-                    );
-                }
+                reconcile(&store, &client, &agent).await;
                 failed(store, first).await;
                 path_refused(&refusal)
             }
             Err(e) => {
+                reconcile(&store, &client, &agent).await;
                 if !e.is::<crate::store::commit::OutcomeUnknown>() {
                     failed(store, first).await;
                 }
@@ -200,6 +194,34 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
         }
     })
     .await
+}
+
+/// **The folder set from the path the store holds** (the Planner's round 1
+/// on #507), after a switch the service acted on and the row or a later
+/// check refused: `hooks_open` where the hooks hold the agent, otherwise
+/// `hooks_close`, never the opposite of what was asked, which a version
+/// written in between would make wrong. A path that cannot be read, or a
+/// service that refuses, is logged at error and the folder left as it is;
+/// the next switch sets it again.
+async fn reconcile(store: &Store, client: &Client, agent: &AgentId) {
+    let held = match store.agent_path(agent).await {
+        Ok(held) => held.path,
+        Err(e) => {
+            tracing::error!(
+                "the path of {} was not read to set its folder after a refused switch: {e:#}",
+                agent.as_str()
+            );
+            return;
+        }
+    };
+    if let Err(answer) = asked(client, agent, held).await {
+        tracing::error!(
+            "the folder of {} was not set to its path {} after a refused switch: {}",
+            agent.as_str(),
+            held.word(),
+            answer.status()
+        );
+    }
 }
 
 /// **What a switch must pass before the service is asked**: the operator

@@ -123,9 +123,10 @@ pub const CONNECTIONS: usize = 8;
 /// **The connections served at once from one uid** (Spec 2.17), so one
 /// looping process cannot take the door from another person.
 pub const PER_UID: usize = 2;
-/// **The least time between two `turn_ended` asks** of one uid for one
-/// agent (Spec 2.17): a sooner one is answered `too_soon`, with no listing.
-pub const TURN_ENDED_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// **The least time between two `brief` asks, or two `turn_ended` asks**,
+/// of one uid for one agent (Spec 2.17), since each lists the agent's
+/// folder: a sooner one is answered `too_soon`, with no listing.
+pub const LISTED_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// **The bound on one ask's work at the door**, under the tool's own bound
 /// of 4 s and the hook's of 5 s, so an answer a hook would not wait for is
 /// not worked for. The asks a person types take their own.
@@ -188,6 +189,12 @@ impl Request {
     /// with one line instead.
     pub fn acts(&self) -> bool {
         matches!(self, Request::TurnEnded { .. } | Request::Facts { .. })
+    }
+
+    /// Whether the ask lists the agent's folder, and so is bounded by
+    /// [`LISTED_EVERY`].
+    pub fn lists(&self) -> bool {
+        matches!(self, Request::Brief { .. } | Request::TurnEnded { .. })
     }
 }
 

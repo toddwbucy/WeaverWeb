@@ -1043,9 +1043,10 @@ async fn two_feeds(o: &Operated, dir: &std::path::Path) {
             .as_slice(),
         ),
     ] {
-        std::fs::create_dir(dir.join(feed)).unwrap();
+        let folder = dir.join(o.karl.as_str()).join(feed);
+        std::fs::create_dir_all(&folder).unwrap();
         for &(name, len) in files {
-            std::fs::write(dir.join(feed).join(name), vec![b'x'; len]).unwrap();
+            std::fs::write(folder.join(name), vec![b'x'; len]).unwrap();
         }
     }
 }
@@ -1115,7 +1116,7 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
     let pool = &s.pool;
     let dir = crate::test_dir::tempdir().unwrap();
     two_feeds(&o, dir.path()).await;
-    let file = |feed: &str, name: &str| dir.path().join(feed).join(name);
+    let file = |feed: &str, name: &str| dir.path().join(o.karl.as_str()).join(feed).join(name);
 
     // The form's shape, before anything is read.
     for (feed, run) in [("tf-x", "2"), (B2, "0"), (B2, "two"), (B2, "")] {
@@ -1312,5 +1313,11 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
     .await
     .unwrap();
     assert!(dropped);
-    assert!(!dir.path().join(B1).join("run-2.ndjson").exists());
+    assert!(
+        !dir.path()
+            .join(o.karl.as_str())
+            .join(B1)
+            .join("run-2.ndjson")
+            .exists()
+    );
 }

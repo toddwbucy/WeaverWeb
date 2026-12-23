@@ -80,7 +80,7 @@ pub const BAND_UNLIT: &str = "The band from State back to the loop lights when t
 /// **What this version does not offer** (Spec 6.5).
 pub const NOT_IN_THIS_VERSION: [&str; 2] = [
     "No event is marked caught yet: the caught mark, the State lane's counts from the trace and the Filter lane's rules arrive with WeaverAgent's filter.",
-    "Nothing is edited here yet: a rule, a query or a table changed and saved is a new schema version, so a new agent, and editing comes in its own act.",
+    "Only the loop's text is edited here yet: the schema, a table's rows, the prompt and the declared entries are edited on the Prepare state page until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
 ];
 
 /// The behaviour tables, whose rows name an append as their action.
@@ -93,6 +93,17 @@ const TURNS_MOST: usize = 12;
 pub struct CycleQuery {
     turn: Option<String>,
     open: Option<String>,
+}
+
+impl CycleQuery {
+    /// The page with its left column opened on `open`, following the
+    /// latest turn.
+    pub fn opening(open: &str) -> Self {
+        Self {
+            turn: None,
+            open: Some(open.to_owned()),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -108,7 +119,9 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let loops_seams = seams.clone();
     let channels_seams = seams.clone();
     let tables_seams = seams.clone();
+    let loop_seams = seams.clone();
     Router::new()
+        .merge(super::cycle_loop::routes(loop_seams))
         .merge(super::cycle_tables::routes(tables_seams))
         .merge(super::cycle_loops::routes(loops_seams))
         .merge(super::cycle_channels::routes(channels_seams))
@@ -400,6 +413,8 @@ struct CyclePage {
     opened: Opened,
     /// The loops' forms, where `loops` is opened (act d).
     loop_forms: Option<super::cycle_loops::LoopForms>,
+    /// The loop's text, edited in place, where the loop is opened (act c).
+    loop_editor: Option<super::cycle_loop::LoopEditor>,
     channels: Option<super::cycle_channels::ChannelsColumn>,
     tables: Option<super::cycle_tables::TablesForm>,
     not_in_version: [&'static str; 2],
@@ -548,6 +563,20 @@ async fn page(
     headers: HeaderMap,
     agent: String,
     query: CycleQuery,
+) -> Response {
+    page_with(store, seams, headers, agent, query, None).await
+}
+
+/// **The page, its loop editor holding `mine`** where a save met a moved
+/// head (Spec 6.5, act c): the box holds the person's text over the head
+/// now standing, drawn beside it.
+pub(crate) async fn page_with(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: CycleQuery,
+    mine: Option<String>,
 ) -> Response {
     let (session, id, roles) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
@@ -792,6 +821,14 @@ async fn page(
     } else {
         (None, opened)
     };
+    let loop_editor = if open == "loop" {
+        match super::cycle_loop::editor(&store, &id, &roles, mine).await {
+            Ok(editor) => Some(editor),
+            Err(e) => return fault(e),
+        }
+    } else {
+        None
+    };
     let channels = if open == "channels" {
         match super::cycle_channels::column(&store, &reader, &id, &granted).await {
             Ok(column) => Some(column),
@@ -893,6 +930,7 @@ async fn page(
         band_unlit: BAND_UNLIT,
         opened,
         loop_forms,
+        loop_editor,
         channels,
         tables,
         not_in_version: NOT_IN_THIS_VERSION,

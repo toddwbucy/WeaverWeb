@@ -443,37 +443,42 @@ pub fn judged_as(raw: Vec<u8>, most: usize, kind: &str) -> Result<String, String
     Ok(text)
 }
 
-/// **A save**, in the admin writes' one order (Spec 2.13, 6.3).
-async fn save(
-    store: Store,
+/// **A save, ready for its task**: every step before the first record
+/// passed (Spec 2.13, 6.3), for the board's wire file and the cycle page's
+/// loop editor alike (Spec 6.5, act c).
+pub(crate) struct Ready {
+    pub(crate) id: AgentId,
+    pub(crate) session: super::gate::Session,
+    pub(crate) loop_id: String,
+    pub(crate) text: String,
+    pub(crate) read: i32,
+}
+
+/// **A save's steps before its first record**, in the admin writes' one
+/// order (Spec 2.13): the identity's shape, then the form, parsed with no
+/// record, then the session, then the grant, each refusal one record, then
+/// the agent resolved. Each answer it refuses with is the request's.
+pub(crate) async fn ready(
+    store: &Store,
     seams: &Seams,
-    headers: HeaderMap,
-    agent: String,
-    body: Bytes,
-) -> Response {
-    if !is_agent_id(&agent) {
-        return (
+    headers: &HeaderMap,
+    agent: &str,
+    body: &[u8],
+) -> Result<Ready, Response> {
+    if !is_agent_id(agent) {
+        return Err((
             StatusCode::BAD_REQUEST,
             "the agent asked for is not of its identity's shape",
         )
-            .into_response();
+            .into_response());
     }
-    let (text, read) = match parse_save(&body) {
+    let (text, read) = match parse_save(body) {
         Ok(parsed) => parsed,
-        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        Err(why) => return Err((StatusCode::BAD_REQUEST, why).into_response()),
     };
-    let id: AgentId = match agent.parse() {
-        Ok(id) => id,
-        Err(e) => return fault(anyhow::Error::msg(e)),
-    };
-    let session = match session_of(&store, &seams.policy, &headers).await {
-        Ok(session) => session,
-        Err(answer) => return answer,
-    };
-    let loop_id = match store.mint_key("lp").await {
-        Ok(loop_id) => loop_id,
-        Err(e) => return fault(e),
-    };
+    let id: AgentId = agent.parse().map_err(|e| fault(anyhow::Error::msg(e)))?;
+    let session = session_of(store, &seams.policy, headers).await?;
+    let loop_id = store.mint_key("lp").await.map_err(fault)?;
     let said = action(&digest(&text), text.len());
     let principal = Principal::Person {
         person_id: &session.person_id,
@@ -482,10 +487,10 @@ async fn save(
     // **The grant, before the agent is resolved**: no grant answers as an
     // unknown agent, a grant without `operator` is 403, each one refusal
     // record, so the page is no oracle.
-    let roles = match store.roles_on(&session.person_id, &id).await {
-        Ok(roles) => roles,
-        Err(e) => return fault(e),
-    };
+    let roles = store
+        .roles_on(&session.person_id, &id)
+        .await
+        .map_err(fault)?;
     let refused = if roles.is_empty() {
         Some((StatusCode::NOT_FOUND, "no grant on the agent"))
     } else if !roles.iter().any(|r| r == "operator") {
@@ -497,44 +502,77 @@ async fn save(
         None
     };
     if let Some((status, why)) = refused {
-        return match store
-            .audit_refusal(principal, Target::Loop(&loop_id), &said, why)
-            .await
-        {
-            Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
-            Ok(_) => (status, why).into_response(),
-            Err(e) => fault(e.context("the refusal could not be recorded")),
-        };
+        return Err(
+            match store
+                .audit_refusal(principal, Target::Loop(&loop_id), &said, why)
+                .await
+            {
+                Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
+                Ok(_) => (status, why).into_response(),
+                Err(e) => fault(e.context("the refusal could not be recorded")),
+            },
+        );
     }
     match store.agent(&id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return not_found(),
-        Err(e) => return fault(e),
+        Ok(None) => return Err(not_found()),
+        Err(e) => return Err(fault(e)),
     }
+    Ok(Ready {
+        id,
+        session,
+        loop_id,
+        text,
+        read,
+    })
+}
+
+/// **A save's first record and its write**, the task's two steps: the
+/// first record written, then the version saved over the head read.
+pub(crate) async fn first_and_save(
+    store: &Store,
+    ready: &Ready,
+) -> Result<(String, anyhow::Result<Saved>), Response> {
+    let first = store
+        .loop_save_first(&ready.session.person_id, &ready.loop_id, &ready.text)
+        .await
+        .map_err(|e| fault(e.context("the first record could not be written")))?;
+    let landed = store
+        .save_loop(
+            ready.session.session_id,
+            &ready.session.person_id,
+            &ready.id,
+            ready.read,
+            &ready.loop_id,
+            &ready.text,
+            &first,
+        )
+        .await;
+    Ok((first, landed))
+}
+
+/// **A save**, in the admin writes' one order (Spec 2.13, 6.3).
+async fn save(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    let ready = match ready(&store, seams, &headers, &agent, &body).await {
+        Ok(ready) => ready,
+        Err(answer) => return answer,
+    };
     // **From its first record to its outcome in a task the request cannot
     // cut, bounded until its COMMIT is sent** (Spec 2.13), as an admin's
     // write and a draft's save run: a closed tab leaves no first record
     // without its outcome, and a save still short of its COMMIT at the
     // silence bound is never made, the request answered so.
     super::admin::step_four(&seams.policy, async move {
-        let first = match store
-            .loop_save_first(&session.person_id, &loop_id, &text)
-            .await
-        {
-            Ok(first) => first,
-            Err(e) => return fault(e.context("the first record could not be written")),
+        let (first, landed) = match first_and_save(&store, &ready).await {
+            Ok(done) => done,
+            Err(answer) => return answer,
         };
-        let landed = store
-            .save_loop(
-                session.session_id,
-                &session.person_id,
-                &id,
-                read,
-                &loop_id,
-                &text,
-                &first,
-            )
-            .await;
         landed_answer(&store, &agent, &first, landed).await
     })
     .await

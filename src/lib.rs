@@ -45,6 +45,8 @@ pub mod cycle;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_channels_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+mod cycle_loop_tests;
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 mod cycle_loops_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_routes_tests;

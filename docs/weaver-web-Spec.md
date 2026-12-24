@@ -11075,6 +11075,50 @@ The column opens six things for editing:
    and each table of the version laid with its live rows, in one ask, under its switch, by
    its rules.
 
+**What of act (c) stands** (2026-12-24). Item 1 stands. Of item 2, the schema's column
+stands at `open=schema`, on the version `version` names, else the one staged, else Template
+1's newest, as section 6.4's page loads it; a version not of its identity's shape is 400 and
+an unknown one 404. It holds:
+
+- the library with Load this version; the loaded version's tables and named queries as links,
+  and its named appends and its election said; and the three sources, each named: the version
+  loaded, the one staged, and the one this server's record of the lays says is laid;
+- **the table's form** (`open=schema-table:<n>`, or `schema-table:new`), the Structure form's
+  fields and rules;
+- **the query's form** (`open=schema-query:<name>`), which saves the query's SQL alone. The
+  query is proved before it is saved (`schema_file::prove`): one that does not prove is
+  refused 422 with the proof's reason, nothing written. **The proof judges the one query the
+  form saves**, so a stored version holding another query that does not prove loads, and its
+  other queries are saved; section 6.4's File pane and Structure form refuse no unproved
+  query, as before;
+- **the whole file** (`open=schema-file`), the File pane's rules, which reaches what the forms
+  do not: a query's name and parameters, a new query, a named append and the election;
+- **Stage this version**, disabled with its reason for the version staged already, and with
+  "this agent's schema is laid" for another version once one is laid;
+- **Lay the schema**, on the version staged, saying what it sends. It is disabled with "this
+  agent's schema is laid" once this server's record holds a lay answered, whichever version
+  is loaded; with "not in your roles" where the grants lack `lay-schema`; with "admin-con not
+  connected" and "the agent is loaded; unload it first"; and with section 7.9's reason for
+  any other failing condition. Its route is section 6.4's lay, so a lay of another version
+  than the one laid is refused before anything is sent.
+
+**Every write shares section 6.4's steps** (`surfaces::schema_edit`,
+`prepare_move::lay_asked`), so a version saved or staged from either page is judged by one
+rule: a save and a staging take the grant line `seed`, a lay `lay-schema`, each in the order
+of section 2.13. A save that landed answers 303 to the column on the new version. A refusal
+at 409 or 422 draws the page again at that status, the form as typed over the number it
+read, so a second press meets the same check; its answer stands at the column's foot, under
+the forms, as "Refused here". A lay's answer stands there too: admin's object in `pre.raw`
+with its sentence, under a heading that says the schema laid only at exit 0. **A turn drawn
+in place keeps the column** where a schema form holds what was typed, a refused save's
+fields or the focus, as item 1's box is kept, and a page drawn at a post's address names the
+column's own address for that redraw.
+
+**Not built yet**: of item 2, the named append's form, the election's form and New template
+(the whole file reaches an append and the election, and the column says so; New template
+stands on the Schema tab); items 3 to 6, which the Prepare state page holds until their pull
+requests land. Nothing of sections 6.3 and 6.4 is removed.
+
 **A new agent is a fresh appliance** (the operator's words of 2026-12-22). The operator
 makes a VM in the hypervisor, does the steps every VM appliance takes, and starts the
 appliance's setup. Then come New agent, the pairing and Confirm (section 8.2). After
@@ -11082,7 +11126,8 @@ Confirm, the appliance's setup reads the laying and makes the agent, and a saved
 version is laid as that agent's first. The operator never makes an agent by hand. The
 page's "Not in this version" note says what WeaverAgent has yet to build: "After Confirm,
 the appliance's setup makes the agent from the laying; until WeaverAgent's setup does it,
-that step is done on the appliance by hand."
+that step is done on the appliance by hand." The page carries that sentence since the schema
+is edited on it (2026-12-24).
 
 **Once act (c) lands**, Confirm's Next and a passed check of the model open this page, and
 the Prepare state page stands until act (e) removes it.
@@ -11183,6 +11228,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-loops-text-is-saved-in-place-over-the-head-read
+```
+
+```graph
+node: web-the-schema-is-edited-in-place-as-its-next-version
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-schema-is-edited-in-place-as-its-next-version
+```
+
+```graph
+node: web-a-rule-saved-says-first-it-makes-a-new-agent
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-rule-saved-says-first-it-makes-a-new-agent
 ```
 
 ```graph
@@ -17413,7 +17478,7 @@ ran.
 | the agent's state entries and each table of the staged schema holding live rows open in a wide, centred view of their own at the agent page's address (`?wide=entries`, `?wide=rows&of=<table>`), a table's columns in the schema's order, its first 500 rows by key with how many more said, each value cut at 160 characters and said cut, every value escaped, never cached; the tables column links each view where nothing is selected and only where it has rows, and the database view links them beside its entries and each table's rows; a grant holder reads them, an observer included, a person with no grant meets 404, and a view of no table holding rows, or of a name not an identifier, is 404 (section 6.3, act 3a) | perturbations in `src/agent_columns_tests.rs`, `a_table_opens_wide`, each measured 2026-12-15: open any table named in `wide::rows`, and the view of a table with no rows answers 200; link the entries whether any is declared in `ring::page`, and the column links them before the first; and unit tests in `src/surfaces/wide.rs` (the query names the view, a member named twice read at its first; a cell cut at its bound) |
 | the selection fills the columns with the rows Weaver Web keeps: with nothing selected the tables column lists the system prompt, the entries with their count and each staged table with its live rows' count, each a link; the Prompts tile and the Prompt step load the system prompt's box from its own address; `entries=open` lists each entry's key, shape and head, `entry=` opens that entry's box alone in the Details column, its forms answering there, and `entry=new` the declare form; `rows=` lists a staged table's first rows by key, every cell escaped, and `row=` opens the row's form and versions in the Details column, posting `back=loop`, `row=new` a new row's; a table holding rows that no staged schema declares lists them unlinked; the Details column is its rail while nothing is open in it; an entry's write targeted at the Details column answers that entry's box alone, the list and the column's title again out of band and the page's address moved to what the box holds (a retirement's to `entry=new`), and at the database view's box the whole box and no address; a row's landed save or approval with `back=loop` answers 303 to the agent page at the row, a removal to the table's rows, a refusal the agent page again at its status with the fields as typed and the version read kept, under the version posted where another is staged since, and any other `back` 400; an observer reads with no form; a name the agent does not hold, and a new row or entry for a person who may not write, 404; a person with no grant 404; a kept layout of three columns read with the Details column after the tables column (section 6.3, act 3b) | perturbations in `src/ring_fill_tests.rs`, each measured 2026-12-16: `the_selection_fills_the_columns_with_its_rows`: read no `entry` member in `ring_fill::fill_of`, and the entry's selection draws neither its list nor its box; `a_write_in_the_details_column_answers_there`: answer every htmx write with the whole box (`prepare::answered`'s Details branch never taken), and the answer's forms target the database view's box, and send a landed row to the Schema tab whatever the form names, and the 303 names the Schema tab, and (measured on the Planner's review of #455) draw a refusal's redraw under the version staged now, and the form's hidden version is the later one, and answer no address, and the answer carries no `HX-Replace-Url`; `the_selection_fills_the_columns_with_its_rows` (measured on the same review): link every row whatever is staged, and the table no staged schema declares lists no unlinked key, and draw a cell unescaped, and the body holds the raw tag; `a_layout_kept_before_the_details_column_is_read_with_it`: read a stored order as a write's, and the kept row of three draws the default; and unit tests in `src/surfaces/ring_fill.rs` (the query's fill, a step or a ring table winning; a listed cell one line, cut at its characters) and `src/surfaces/prepare_rows.rs` (`back=loop` read, any other refused) |
 | below the full width the drawing keeps the middle: one side column stands beside the ring, the one the server names (the Details column while it holds an entry or a row, else the side column opened last and not folded, else the one giving way last, none where every one is folded), and the columns' module names it so after a fold or an opening; the tables column and the chat are each a popover with its door and its Close, the Details column neither; the Details column holding an entry or a row takes the middle under 64rem; on a phone the ring unrolls into the twelve steps in order, each a link, the step selected marked and its tables alone listed under it, and the database after them; the stylesheet draws the bands under the popover's support and each side column in full without it, the rails, the standing column, the drawer at its kept side's edge as a panel of its own, every side column outside its drawer as a panel and not the browser's popover box, each door and each folded column's opening on its rail one vertical line the rail's width, a column kept folded drawn in full with its opening in its tools row in place of its fold, and, on a coarse pointer, the 44px controls and the wider gap; the drawer's Close takes the focus as it opens; a column kept folded carries its opening in its markup, and an opening below the full width makes it stand; on a phone a table selected stands under each step it lights, marked; the module reads the row from the stylesheet's mark, carries the kept width below the full width and closes a drawer when the row is drawn (section 6.3, act 3c) | perturbations, each measured 2026-12-16: in `src/smaller_screens_tests.rs`, `below_the_full_width_one_column_stands_and_the_others_open_as_drawers`: let the Details column stand whatever the selection, and the default page names it, and draw the tables column with no `popover`, and its door opens nothing; `a_phone_unrolls_the_ring_into_its_steps`: list every step's tables, and a step not selected opens its tables; `the_stylesheet_draws_the_bands_below_the_full_width`: draw the drawer in the page and not fixed at its edge, and the drawer's rule is missing; and on the Planner's review of #456 (measured the same day): leave the popover's box on the panel, and the bands test misses the rule; draw the tables column with no opening in its tools row, and `below_the_full_width_...` misses it; and on the Planner's browser check of #456 (measured the same day): draw the door at the button's own height, or offer Fold beside Open on a folded column, and the bands test misses the rule; and on CodeRabbit's review of #453 (measured the same day): draw the drawer below the full width alone, or hold the ring at its floor without script, and the bands test misses the rule; draw the Close with no `autofocus`, and the same test fails; list no table under a step a table lights, and `a_phone_unrolls_the_ring_into_its_steps` fails; and unit tests in `src/surfaces/agent_columns.rs` (`one_column_stands_beside_the_ring_below_the_full_width`). The bands are container queries no test lays out, and the module's lines are pinned by their text (`the_columns_module_keeps_the_standing_column`), since the toolchain holds no browser |
-| the data cycle draws four lanes, Loop, Trace, Filter and State, in that order, and a band from State back to the loop along their foot, which only reads: no form stands on the lanes, nor on the opened column but the loops', the channels' and the tables' of act d, the chat's posting only the agent's turn; the Filter lane says "The filter's rules will show here." and the page its "Not in this version" note; an agent without a grant answers its page and its stream as an unknown one (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: draw the State lane before the Filter lane, and the order fails; put a form posting to the agent's loop before the band, and the lanes' check fails |
+| the data cycle draws four lanes, Loop, Trace, Filter and State, in that order, and a band from State back to the loop along their foot, which only reads: no form stands on the lanes, nor on the opened column but the loops', the channels' and the tables' of act d and the loop's text's and the schema's of act c, the chat's posting only the agent's turn; the Filter lane says "The filter's rules will show here." and the page its "Not in this version" note; an agent without a grant answers its page and its stream as an unknown one (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: draw the State lane before the Filter lane, and the order fails; put a form posting to the agent's loop before the band, and the lanes' check fails |
 | a turn of the data cycle is read through one reader, `cycle::Reader`, over the listener's window: the page draws the turn's events and every discontinuity from its first event to the window's cursor, a turn whose start has left the window under its sentence and one the window holds nothing of under its own, and the stream sends each card of the turn that lands after, by its id, nothing of another turn, and the next turn's start as a `turn` event where the page follows the latest, one begun before the stream opened included; a resumed stream sends the entries card again, and a view past the window's ring marks the loss with no count (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: send every event whatever its turn, and another turn's card reaches the stream; send no `turn` event, and the followed stream never names the next turn; and, each measured 2026-12-18: drop the stream's first check of the latest turn, and a followed stream opened after the next turn began never names it (`a_followed_stream_names_a_turn_begun_before_it_opened`); send the entries card on a resumed stream only where a write lands after it, and the resumed stream never sends it (`a_resumed_stream_sends_the_entries_card_again`); mark a lag past the window's ring with the broadcast's count, and the mark names a number (`a_view_past_the_windows_ring_marks_the_loss_with_no_count`); perturbation in `src/cycle/tests.rs`: keep only the marks up to the turn's last event, and the newest break is not drawn |
 | an event is marked read by the loop where it is a `loop.ask` whose `ask` is `query`, the mark naming the query, the tables its proof reads (`schema_file::prove`'s authorizer), the rows counted and `more`, or the value held as a digest (section 6.5, act b) | perturbation in `src/cycle/tests.rs`: mark an ask read where it is `decode`, and the query's card is trace only |
 | a loop's write is drawn landing: a `state.write` is marked written by the loop, naming its key, and the State lane's entries card draws each entry the turn's writes made, key and value, the later write of a key standing over the earlier and saying so, on the page and again in the stream as each write lands, and whole after a view falls behind, read again from the window (section 6.5, act b; the operator's pick of 2026-12-17) | perturbation in `src/cycle/tests.rs`: keep the earlier write of a key standing, and the entry holds the first value; perturbation in `src/cycle_routes_tests.rs`: send no entries card when a write lands, and the stream never redraws the entries; answer a lag with its mark alone, and the entries card never shows the key's later value |

@@ -1,7 +1,7 @@
 {% extends "setup_frame.html" %}
 {% block panes %}
-{#- **The setup's Agent step** (Spec 6.2, 6.3): the one agent page, its loop
-    around its database, in the place of the Prepare state and Loop steps,
+{#- **The setup's Agent step** (Spec 6.2, 6.3, 6.5): the one agent page, its
+    data cycle, in the place of the Prepare state and Loop steps,
     which answer 303 here. What lays the agent, and, where Confirm stands,
     the box is paired and the person reading holds a role on the agent, a
     link to the agent page; otherwise the pane is Blocked and says what it
@@ -9,15 +9,15 @@
     console does not declare yet, which a load does not need (the Planner's
     brief of 2026-11-28, part 5). -#}
 <section class="pane">
-  <header><h2>Agent</h2><span class="backing built">built</span>{% if loop_href.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">the setup, and your roles on its agent</span></header>
+  <header><h2>Agent</h2><span class="backing built">built</span>{% if cycle_href.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">the setup, and your roles on its agent</span></header>
   <div class="body">
     <p class="lede">The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands{% if frame.state == "confirmed" %}, and Confirm stands{% endif %}.</p>
-    <p>The agent page draws the agent's loop around its database: its system prompt, the entries its loop reads, its schema and Seed, and the wire file it runs.</p>
-    {%- if let Some(href) = loop_href %}
+    <p>The agent page draws the agent's data cycle: its loop, its trace, its filter and its state, and a turn as it runs. Its database, where its state is prepared, and its board are a link away on that page's rail.</p>
+    {%- if let Some(href) = cycle_href %}
     <p class="loop">The agent is on <a href="{{ href }}">its agent page</a>.</p>
     {%- endif %}
   </div>
-  {%- if loop_href.is_none() %}
+  {%- if cycle_href.is_none() %}
   <footer>Waits on Confirm standing, the box paired, and a role on the agent.</footer>
   {%- endif %}
 </section>

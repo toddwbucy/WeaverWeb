@@ -161,7 +161,7 @@ async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
         .find("Turn held, waiting for an answer")
         .expect("the panel");
     let chat_at = said
-        .find(crate::surfaces::ring::CHAT_SAID)
+        .find(crate::surfaces::cycle::CHAT_SAID)
         .expect("the chat's own words, above its composer");
     assert!(panel_at < chat_at, "the panel stands above the composer");
     assert!(!column.contains("<b>logs"), "the English is escaped");

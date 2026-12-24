@@ -34,8 +34,8 @@ use crate::store::loop_object::check_name;
 use crate::store::loop_place::{FIXTURES, PLACE_MOST, Placed};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
+use crate::surfaces::cycle_loop::percent_decoded;
 use crate::surfaces::gate::Session;
-use crate::surfaces::loop_page::percent_decoded;
 use crate::surfaces::reading::{Seams, not_found, session_of};
 
 /// The path a move is sent to.
@@ -255,7 +255,7 @@ pub async fn place(
                 StatusCode::SEE_OTHER,
                 [(
                     header::LOCATION,
-                    format!("{}#board", super::ring::board_href(&agent)),
+                    format!("{}#board", super::loop_grid::board_href(&agent)),
                 )],
             )
                 .into_response(),

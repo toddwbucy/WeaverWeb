@@ -179,17 +179,17 @@ impl Page {
     }
 
     /// **The page's address for this setup.** The last step is the agent's
-    /// own page (Spec 6.3): the Agent tab opens the agent page, at the
-    /// agent's loop address, where Confirm stands and the box is paired
-    /// and the person reading may open it (`loop_open`), and the setup's
+    /// own page (Spec 6.3, 6.5): the Agent tab opens the agent page, at the
+    /// data cycle's address, where Confirm stands and the box is paired
+    /// and the person reading may open it (`agent_open`), and the setup's
     /// stub otherwise.
-    fn href(self, setup: &Setup, loop_open: bool) -> String {
+    fn href(self, setup: &Setup, agent_open: bool) -> String {
         let agents = match self {
-            Page::Agent => loop_href(setup),
+            Page::Agent => cycle_href(setup),
             _ => None,
         };
         match agents {
-            Some(href) if loop_open => href,
+            Some(href) if agent_open => href,
             _ => format!("/setup/{}/{}", setup.setup_id, self.slug()),
         }
     }
@@ -205,10 +205,15 @@ fn agent_href(setup: &Setup, tail: &str) -> Option<String> {
         .map(|(agent, _)| format!("/agents/{agent}/{tail}"))
 }
 
-/// **The agent page**, at the agent's loop address (Spec 6.3), where
+/// **The tail of the address the Agent tab opens**: the data cycle (Spec
+/// 6.5, act (e), R0; the operator's ruling of 2026-12-18), where the loop's
+/// address stood.
+const AGENT_TAIL: &str = "cycle";
+
+/// **The agent page**, at the data cycle's address (Spec 6.5), where
 /// Confirm stands and the setup's box is paired.
-fn loop_href(setup: &Setup) -> Option<String> {
-    agent_href(setup, "loop")
+fn cycle_href(setup: &Setup) -> Option<String> {
+    agent_href(setup, AGENT_TAIL)
 }
 
 /// **The agent page with its database open** (Spec 6.3, 6.4), where
@@ -241,12 +246,14 @@ pub(crate) fn agent_rail(setup: &Setup) -> Vec<RailStep> {
         .collect()
 }
 
-/// **Whether the person reading may open the agent's loop page**: Confirm
+/// **Whether the person reading may open the agent's pages**: Confirm
 /// stands, the setup's box is paired, and the person holds a role on the
-/// register row the pairing wrote, since the Loop page answers any other
-/// person as it answers an unknown agent (404). Confirm grants the
-/// confirming admin `operator`; another admin may hold no role.
-async fn loop_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<bool> {
+/// register row the pairing wrote, since the data cycle and the database,
+/// as every page of the agent's, answer any other person as they answer an
+/// unknown agent (404). It gates the Agent step's link to the data cycle
+/// and Confirm's way on to the database. Confirm grants the confirming
+/// admin `operator`; another admin may hold no role.
+async fn agent_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<bool> {
     let Some((agent, _)) = setup.paired.as_ref().filter(|_| setup.state == "confirmed") else {
         return Ok(false);
     };
@@ -257,14 +264,14 @@ async fn loop_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result
 }
 
 /// **The agent page with its database open, for the person reading**,
-/// where they may open it ([`loop_open`]), else `None`: where a passed
+/// where they may open it ([`agent_open`]), else `None`: where a passed
 /// check leads (Spec 6.2, 6.3), the next page on the path after Confirm.
 async fn database_href_for(
     store: &Store,
     person: &str,
     setup: &Setup,
 ) -> anyhow::Result<Option<String>> {
-    Ok(if loop_open(store, person, setup).await? {
+    Ok(if agent_open(store, person, setup).await? {
         database_href(setup)
     } else {
         None
@@ -389,10 +396,10 @@ struct Next {
 
 /// The frame of `here`. **Confirm's way forward is Confirm itself**, so
 /// the confirm page offers the next page only once the setup is confirmed
-/// (Spec 6.2). `loop_open` says whether the person reading may open the
-/// agent page ([`loop_open`]), so the Agent step leads there or to the
+/// (Spec 6.2). `agent_open` says whether the person reading may open the
+/// agent page ([`agent_open`]), so the Agent step leads there or to the
 /// setup's Agent step.
-fn frame(setup: &Setup, here: Page, loop_open: bool) -> Frame {
+fn frame(setup: &Setup, here: Page, agent_open: bool) -> Frame {
     let at = Page::ALL.iter().position(|p| *p == here).unwrap_or(0);
     // **Confirm's way forward is the agent's database** (Spec 6.2, 6.3), as
     // its passed check's is: the state is prepared before the loop is run,
@@ -403,10 +410,10 @@ fn frame(setup: &Setup, here: Page, loop_open: bool) -> Frame {
         .filter(|_| here != Page::Confirm || setup.state == "confirmed")
         .map(|p| Next {
             href: match p {
-                Page::Agent if loop_open => {
-                    database_href(setup).unwrap_or_else(|| p.href(setup, loop_open))
+                Page::Agent if agent_open => {
+                    database_href(setup).unwrap_or_else(|| p.href(setup, agent_open))
                 }
-                _ => p.href(setup, loop_open),
+                _ => p.href(setup, agent_open),
             },
             title: p.title(),
         });
@@ -420,13 +427,13 @@ fn frame(setup: &Setup, here: Page, loop_open: bool) -> Frame {
             .iter()
             .map(|p| Step {
                 title: p.title(),
-                href: p.href(setup, loop_open),
+                href: p.href(setup, agent_open),
                 here: *p == here,
             })
             .collect(),
         previous: Some(match at.checked_sub(1).and_then(|p| Page::ALL.get(p)) {
             Some(p) => Next {
-                href: p.href(setup, loop_open),
+                href: p.href(setup, agent_open),
                 title: p.title(),
             },
             None => Next {
@@ -1064,7 +1071,7 @@ struct AgentPage {
     frame: Frame,
     /// **The agent page**, where Confirm stands, the setup's box is paired
     /// and the person holds a role on the agent.
-    loop_href: Option<String>,
+    cycle_href: Option<String>,
 }
 
 /// **One page of a setup**, drawn from the store and the config alone.
@@ -1083,11 +1090,11 @@ async fn page(
         Ok(chrome) => chrome,
         Err(e) => return fault(e),
     };
-    let loop_open = match loop_open(&store, &session.person_id, &setup).await {
+    let agent_open = match agent_open(&store, &session.person_id, &setup).await {
         Ok(open) => open,
         Err(e) => return fault(e),
     };
-    let frame = frame(&setup, at, loop_open);
+    let frame = frame(&setup, at, agent_open);
     let who = session.name.clone();
     let rendered = match at {
         Page::Agent => AgentPage {
@@ -1096,7 +1103,7 @@ async fn page(
             admin: true,
             chrome,
             frame,
-            loop_href: loop_open.then(|| loop_href(&setup)).flatten(),
+            cycle_href: agent_open.then(|| cycle_href(&setup)).flatten(),
         }
         .render(),
         // Each is its child module's, never routed here.

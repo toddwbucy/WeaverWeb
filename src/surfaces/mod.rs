@@ -15,6 +15,7 @@ pub mod agent_path;
 pub mod agents;
 pub mod alerts;
 pub mod app_prompt;
+pub mod ask;
 pub mod build_status;
 pub mod claude_code;
 pub mod claude_code_pages;
@@ -68,6 +69,7 @@ pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;
 pub mod step_contracts;
+pub mod tables;
 pub mod tables_refused;
 pub mod theme;
 pub mod trace_settings;

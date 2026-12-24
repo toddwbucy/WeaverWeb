@@ -67,10 +67,13 @@ fn admin(outcome: &crate::link::frames::VerbOutcome, gate: Option<String>) -> An
 }
 
 impl Asked {
-    /// **A held ask's refusal**, and where the verb was sent and never
-    /// answered, its fate unknown, so the door's record takes no outcome.
+    /// **A held ask's refusal**, and where admin's outcome is unknown, its
+    /// fate unknown, so the door's record takes no outcome: the verb sent
+    /// and never answered, or answered `unknown`, `fault` or `not_landed`,
+    /// by the console's own classifier (CodeRabbit's review of #509). A
+    /// refusal before the ask ran, `not_started` among them, is `failed`.
     fn verb_refused(&self, e: &VerbError) -> Answer {
-        if matches!(e, VerbError::Unanswered) {
+        if crate::surfaces::loop_install::unconfirmed(e) {
             self.fate_unknown();
         }
         refused_word(e)

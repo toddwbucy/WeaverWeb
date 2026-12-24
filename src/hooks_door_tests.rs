@@ -2328,3 +2328,51 @@ async fn a_hooks_save_whose_commit_goes_unknown_takes_no_outcome() {
     assert_eq!(saves().await, [Some("ok".to_owned())]);
     assert_eq!(door_outcomes(&store, "hooks save_loop").await, [None]);
 }
+
+/// **A fault that leaves admin's outcome unknown takes no outcome on the
+/// door's record** (CodeRabbit's review of #509; Spec 2.13, 2.17): admin-con
+/// answers a removal with each of `unknown`, `fault` and `not_landed`, by
+/// which the removal may have run, and the door's record of each says
+/// nothing; `not_started`, a refusal before the verb ran, is `failed`.
+///
+/// Perturbation: match `VerbError::Unanswered` alone in `verb_refused`, and
+/// the three faults record `failed`.
+#[tokio::test]
+async fn a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome() {
+    use crate::link::frames::{FromClient, ToClient, VerbFault};
+    let Some(mut rig) = Rig::with_loops(Who::Bea).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let kinds = [
+        VerbFault::UNKNOWN,
+        VerbFault::FAULT,
+        VerbFault::NOT_LANDED,
+        VerbFault::NOT_STARTED,
+    ];
+    for kind in kinds {
+        let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+        let id = match next_frame(&mut rig.o.admin_con).await {
+            ToClient::RemoveLoop { id, .. } => id,
+            other => panic!("expected the removal, got {other:?}"),
+        };
+        rig.o
+            .admin_con
+            .send(FromClient::Verb {
+                id,
+                outcome: None,
+                error: Some(VerbFault {
+                    kind: kind.into(),
+                    message: "by this test".into(),
+                }),
+            })
+            .await;
+        let answer = asked.await.unwrap();
+        assert_eq!(refused(&answer).0, "fault", "{kind}: {answer:?}");
+    }
+    assert_eq!(
+        door_outcomes(&store, "hooks remove_loop").await,
+        [None, None, None, Some("failed".to_owned())]
+    );
+}

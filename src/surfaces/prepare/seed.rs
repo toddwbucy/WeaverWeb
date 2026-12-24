@@ -64,7 +64,7 @@ pub mod why {
     pub const LAID_SWITCHED_OFF: &str = "A schema is laid, and Install state is switched off.";
     /// A keyed entry is named as a table of the schema laid, or a part of
     /// one (Spec 7.9).
-    pub use crate::surfaces::prepare_move::why::ENTRY_NAMES_TABLE;
+    pub use crate::surfaces::tables::why::ENTRY_NAMES_TABLE;
 }
 
 /// **Whether the agent's connection carries Seed, or why not** (Spec 7.5):

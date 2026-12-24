@@ -21,7 +21,7 @@ use crate::surfaces::cycle_tables::{
     ANSWERED, EMPTIED, FORM_REFUSED, INSTALLED, NO_TABLES_GRANT, NOT_ASKED, NOT_CONFIRMED,
     NOT_DOWN, NOT_KNOWN, NOT_THE_FORM, TABLES_PENDING, UNANSWERED, WHAT_IT_DOES,
 };
-use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
+use crate::surfaces::tables::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, operated_saying};
 

@@ -9,7 +9,7 @@
 //! or not read) and the install the store holds can be made, and disabled
 //! with its reason otherwise. Drawing it asks nothing. The install is the
 //! nine tables the version laid declares, with the rows Install state
-//! sends (`prepare_move::gathered`, judged by `TablesInstall::new`), and
+//! sends (`tables::gathered`, judged by `TablesInstall::new`), and
 //! the form carries the version laid and the install's digest, as Install
 //! state's does.
 //!
@@ -43,8 +43,8 @@ use crate::store::audit::SavePointOf;
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
 use crate::surfaces::ask::{Admitted, admitted, carried};
-use crate::surfaces::prepare_move::{INSTALL_STALE, gathered, parse_move, unfit_why, why};
 use crate::surfaces::reading::{Seams, fault, session_of};
+use crate::surfaces::tables::{INSTALL_STALE, gathered, parse_move, unfit_why, why};
 
 /// The install's refusal records' action.
 pub const INSTALL_ACTION: &str = "tables install";
@@ -415,13 +415,13 @@ async fn install(
             {
                 Ok(Some(_)) => {}
                 Ok(None) => {
-                    let _ = task_unkept.set(super::prepare_move::INSTALL_UNKEPT);
+                    let _ = task_unkept.set(super::tables::INSTALL_UNKEPT);
                 }
                 Err(e) => {
                     tracing::error!(
                         "{task_id}: whether the save point stands beside the tables' install's record {first} could not be read: {e:#}"
                     );
-                    let _ = task_unkept.set(super::prepare_move::INSTALL_UNCHECKED);
+                    let _ = task_unkept.set(super::tables::INSTALL_UNCHECKED);
                 }
             }
         }

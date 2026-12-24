@@ -111,6 +111,7 @@ impl Service {
                 self.runner.hooks_open(&agent, &services, ordinal)
             }
             Ask::HooksClose { agent } => self.runner.hooks_close(&agent, ordinal),
+            Ask::HooksForceClose { agent } => self.runner.hooks_force_close(&agent, ordinal),
             Ask::CredentialSet { kind, value } => self.runner.set(kind, value).await,
             Ask::CredentialCheck => self.runner.check().await,
             Ask::CredentialClear => self.runner.clear().await,

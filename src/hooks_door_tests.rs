@@ -2557,3 +2557,291 @@ async fn a_read_of_the_doors_own_past_its_deadline_asks_admin_con_nothing() {
         [Some("failed".to_owned())]
     );
 }
+
+impl Rig {
+    /// The agent's hooks folder force-closed on the admin's Claude Code
+    /// page, as the person `session` names.
+    async fn force_close_as(&self, session: &str, read: i64) -> (StatusCode, String) {
+        let read = read.to_string();
+        post_form(
+            &self.app,
+            crate::surfaces::agent_path::FORCE_CLOSE,
+            &[("agent", &self.o.karl), ("read", &read)],
+            session,
+            false,
+        )
+        .await
+    }
+
+    /// A link the session left in the folder, under a folder of its own:
+    /// what the switch back to the column refuses `not_a_file`.
+    fn leave_a_link(&self) -> PathBuf {
+        let link = self.folder().join("loops").join("out");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("/", &link).unwrap();
+        link
+    }
+}
+
+/// **The force-close's audit records**, in order: the principal's person,
+/// and whether each is a refusal (its word), a first or an outcome.
+async fn force_records(rig: &Rig) -> Vec<(Option<String>, String)> {
+    sqlx::query_as(
+        "SELECT person_id, CASE WHEN refusal IS NOT NULL THEN 'refusal ' || refusal \
+         WHEN answers IS NOT NULL THEN outcome ELSE 'first' END FROM audit \
+         WHERE action = 'agent force close' AND target_id = $1 ORDER BY at, audit_id",
+    )
+    .bind(&rig.o.karl)
+    .fetch_all(&rig.o.rig.store().pool)
+    .await
+    .unwrap()
+}
+
+/// **A force-close is an admin's alone** (Spec 2.17; the operator's pick of
+/// 2026-12-24): bea holds `operator` on karl and no admin grant, and is
+/// refused with the force-close's own text and one refusal record, before
+/// anything is asked of the service. Perturbation: take the session gate
+/// alone for the admin gate in `force_close`, and the refusal's text and
+/// record are not the force-close's.
+#[tokio::test]
+async fn a_force_close_by_a_non_admin_is_refused_with_its_own_text() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.leave_a_link();
+    let (status, body) = rig.force_close_as(&rig.o.bea_session, 1).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body, crate::surfaces::agent_path::FORCE_NOT_ADMIN);
+    let store = rig.o.rig.store();
+    assert_eq!(
+        force_records(&rig).await,
+        [(Some(rig.o.bea.clone()), "refusal not an admin".to_owned())]
+    );
+    assert!(opened(&rig), "the folder stays open to the hooks");
+    assert_eq!(store.agent_path(&rig.karl()).await.unwrap().closed, None);
+}
+
+/// **Anywhere the switch would pass, the force-close is refused** (Spec
+/// 2.17): a folder the switch's check takes is answered that the switch is
+/// the way, and an agent the column holds has no hooks folder to close.
+/// Each takes its first record and `failed`, and nothing is closed.
+/// Perturbation: let `hooks_force_close` close a folder its check passes,
+/// and the force-close lands.
+#[tokio::test]
+async fn a_force_close_where_the_switch_would_pass_is_refused() {
+    use crate::surfaces::agent_path::{FORCE_CLOSABLE, FORCE_NOT_HOOKS};
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 0).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::CONFLICT, FORCE_NOT_HOOKS)
+    );
+    rig.hooks().await;
+    std::fs::write(rig.folder().join("draft.py"), "x = 1\n").unwrap();
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 1).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::CONFLICT, FORCE_CLOSABLE)
+    );
+    assert!(opened(&rig), "the folder stays open to the hooks");
+    let store = rig.o.rig.store();
+    assert_eq!(store.agent_path(&rig.karl()).await.unwrap().closed, None);
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [
+            (ada.clone(), "first".to_owned()),
+            (ada.clone(), "failed".to_owned()),
+            (ada.clone(), "first".to_owned()),
+            (ada, "failed".to_owned()),
+        ]
+    );
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(
+        status,
+        StatusCode::SEE_OTHER,
+        "the switch is the way: {body}"
+    );
+}
+
+/// **A force-close takes the reservation a switch holds** (Spec 2.17): while
+/// another act holds karl's, the force-close waits, counted as a waiting
+/// switch so a hooks act lets it go, and closes nothing until it holds it.
+/// Perturbation: take no reservation in `force_closed`, and the folder is
+/// closed while another act holds it.
+#[tokio::test]
+async fn a_force_close_takes_the_reservation_a_switch_holds() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.leave_a_link();
+    let karl = rig.karl();
+    let held = crate::surfaces::claude_code::reserved(karl.as_str())
+        .lock_owned()
+        .await;
+    let closing = rig.force_close_as(&rig.o.ada_session, 1);
+    tokio::pin!(closing);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(800), &mut closing)
+            .await
+            .is_err(),
+        "the force-close waited for the reservation"
+    );
+    assert!(crate::surfaces::claude_code::a_switch_waits(karl.as_str()));
+    assert!(
+        opened(&rig),
+        "nothing is closed while another act holds karl"
+    );
+    drop(held);
+    let (status, body) = closing.await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(!opened(&rig));
+    assert!(!crate::surfaces::claude_code::a_switch_waits(karl.as_str()));
+}
+
+/// **A force-close marks the agent and closes its folder at the top alone**
+/// (Spec 2.17; the operator's pick of 2026-12-24). The switch back to the
+/// column is refused `not_a_file`; ada's force-close closes the folder's
+/// own access list to the operator's account and touches nothing inside,
+/// the link standing; the path stays `hooks`, marked with the reason, the
+/// admin and the record; the door refuses every acting ask `closed` with one
+/// refusal record and lists nothing at `brief`; the pages say so with the
+/// remedy; a refused switch leaves the folder closed; and a switch that
+/// passes, once the link is gone, ends the mark. Perturbations: take the
+/// mark out of the door's first read, and an acting ask is a first record
+/// and `failed` rather than one refusal; take it out of both the door's
+/// reads, and `facts` lays its note; ask `reconcile` to set the folder from
+/// the path under the mark, and a refused switch opens it again.
+#[tokio::test]
+async fn a_force_close_marks_the_agent_and_closes_the_folder_at_its_top() {
+    use crate::surfaces::agent_path::FORCE_ALREADY;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let link = rig.leave_a_link();
+    let (status, body) = rig.switch("column", 1).await;
+    assert!(
+        status == StatusCode::CONFLICT && body.contains("not_a_file"),
+        "{body}"
+    );
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // **The top alone**: the folder's own list no longer names the account,
+    // its default list is gone, and what is inside is as the session left it.
+    assert!(
+        !opened(&rig),
+        "the folder is closed to the operator's account"
+    );
+    assert!(crate::claude::hooks_folder::default_list(&rig.folder()).is_empty());
+    assert!(
+        access_list(&rig.folder().join("loops"))
+            .into_iter()
+            .any(|(t, id, _)| t == tag::USER && id == operator()),
+        "nothing inside the folder was touched"
+    );
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    // **The mark and its record.**
+    let store = rig.o.rig.store();
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Hooks, 1));
+    let closed = held.closed.expect("the agent is marked");
+    assert_eq!(
+        (closed.reason.as_str(), closed.by.as_str()),
+        ("not_a_file", rig.o.ada.as_str())
+    );
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [(ada.clone(), "first".to_owned()), (ada, "ok".to_owned())]
+    );
+    let named: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agent_path_closed c JOIN audit a \
+         ON a.audit_id = c.first_record WHERE a.action = 'agent force close' \
+         AND a.target_id = c.agent_id AND c.reason = 'not_a_file')",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert!(named, "the mark's row names the force-close's first record");
+    // **The door acts on nothing of it.**
+    match rig.ask("brief").await {
+        Answer::Brief { text } => assert_eq!(text, notes::closed_line("karl")),
+        other => panic!("{other:?}"),
+    }
+    let (word, message) = {
+        let answer = rig.ask("facts").await;
+        let (w, m) = refused(&answer);
+        (w.to_owned(), m.to_owned())
+    };
+    assert_eq!(
+        (word.as_str(), message.as_str()),
+        ("closed", notes::FORCE_CLOSED)
+    );
+    assert!(!rig.folder().join("reference/facts.md").exists());
+    let refusals: Vec<(String, String)> = hooks_records(store)
+        .await
+        .into_iter()
+        .filter(|r| r.2 == "hooks facts")
+        .map(|r| (r.2, r.3))
+        .collect();
+    assert_eq!(refusals, [("hooks facts".to_owned(), "refusal".to_owned())]);
+    // **The pages say so, with the remedy.**
+    let (_, _, admin_page) = crate::admin_tests::send_as(
+        &rig.app,
+        "GET",
+        "/admin/claude-code",
+        None,
+        &rig.o.ada_session,
+    )
+    .await;
+    assert!(
+        admin_page.contains("force-closed (not_a_file): needs the operator"),
+        "{admin_page}"
+    );
+    assert!(
+        !admin_page.contains("Force-close the folder"),
+        "{admin_page}"
+    );
+    let (_, _, agent_page) = crate::admin_tests::send_as(
+        &rig.app,
+        "GET",
+        &format!("/agents/{}", rig.o.karl),
+        None,
+        &rig.o.bea_session,
+    )
+    .await;
+    assert!(agent_page.contains(r#"id="force-closed""#), "{agent_page}");
+    assert!(
+        agent_page.contains("The agent needs the operator"),
+        "{agent_page}"
+    );
+    assert_eq!(
+        crate::surfaces::claude_conversation::hooks_hold(store, &rig.o.karl).await,
+        Some(crate::surfaces::agent_path::CLOSED_SAID)
+    );
+    // **A second force-close and a refused switch leave it closed.**
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 1).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::CONFLICT, FORCE_ALREADY)
+    );
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!opened(&rig), "a refused switch leaves the folder closed");
+    // **A switch that passes ends the mark**, once the link is gone.
+    std::fs::remove_file(&link).unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.closed), (HeldPath::Column, None));
+    assert!(
+        !access_list(&rig.folder().join("loops"))
+            .into_iter()
+            .any(|(t, id, _)| t == tag::USER && id == operator())
+    );
+}

@@ -376,8 +376,8 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             return unavailable();
         }
     }
-    let path = match door.store.agent_path(&agent).await {
-        Ok(held) => held.path,
+    let (path, closed) = match door.store.agent_path(&agent).await {
+        Ok(held) => (held.path, held.closed.is_some()),
         Err(e) => {
             tracing::error!("a hooks ask's path could not be read: {e:#}");
             return unavailable();
@@ -393,10 +393,13 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
     // once in two seconds** from one uid for one agent and ask (the
     // Planner's review of #507), answered `too_soon` with no record, so a
     // looping process grows neither the turns nor the audit.
-    let refused_here = path == Path::Column && request.acts();
+    // **A force-closed folder is acted on by no ask** (Spec 2.17): its
+    // acting asks are refused `closed` as the column's are `not_this_path`.
+    let refused_here = (path == Path::Column || closed) && request.acts();
+    let refusal = if closed { "closed" } else { "not_this_path" };
     let bounded = request.lists() || matches!(request, Request::Changes { .. }) || refused_here;
     let key = if refused_here {
-        format!("not_this_path {}", request.word())
+        format!("{refusal} {}", request.word())
     } else {
         request.word().to_owned()
     };
@@ -407,7 +410,6 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         );
     }
     if refused_here {
-        let refusal = "not_this_path";
         if let Err(e) = door
             .store
             .audit_refusal(principal, target, &action, refusal)
@@ -416,7 +418,14 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             tracing::error!("a hooks ask's refusal record was not written: {e:#}");
             return unavailable();
         }
-        return Answer::refused(refusal, notes::COLUMN_HOLDS);
+        return Answer::refused(
+            refusal,
+            if closed {
+                notes::FORCE_CLOSED
+            } else {
+                notes::COLUMN_HOLDS
+            },
+        );
     }
     let first = match door.store.audit_first(principal, target, &action).await {
         Ok(first) => first,
@@ -445,6 +454,7 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         session: request.session().to_owned(),
         first,
         path,
+        closed,
         unknown: std::sync::atomic::AtomicBool::new(false),
         failed: std::sync::atomic::AtomicBool::new(false),
         held_at: std::sync::OnceLock::new(),
@@ -536,6 +546,9 @@ pub(super) struct Asked {
     pub(super) session: String,
     pub(super) first: String,
     pub(super) path: Path,
+    /// **Whether an admin force-closed the folder** (Spec 2.17): `brief`
+    /// and `changes` give one line and list nothing.
+    pub(super) closed: bool,
     /// **Whether the act's fate is unknown** (the Planner's review of
     /// #509): a write whose commit was sent and never answered, or a verb
     /// sent and never answered, may stand, so the door's record of the ask
@@ -588,6 +601,7 @@ impl Asked {
             read.await
         };
         match read {
+            Ok(held) if held.closed.is_some() => Answer::refused("closed", notes::FORCE_CLOSED),
             Ok(held) if held.path == Path::Hooks => self.act(request).await,
             Ok(_) => Answer::refused("not_this_path", notes::COLUMN_HOLDS),
             Err(e) => {
@@ -688,6 +702,11 @@ impl Asked {
     /// which is recorded, then what the session is given.
     async fn brief(&self) -> Answer {
         let name = self.name().await;
+        if self.closed {
+            return Answer::Brief {
+                text: notes::closed_line(&name),
+            };
+        }
         if self.path == Path::Column {
             return Answer::Brief {
                 text: notes::column_line(&name),
@@ -720,6 +739,11 @@ impl Asked {
     /// hooks, nothing where nothing moved since this session's last ask,
     /// else `reference/facts.md` laid again and what moved named.
     async fn changes(&self) -> Answer {
+        if self.closed {
+            return Answer::Changes {
+                text: notes::closed_line(&self.name().await),
+            };
+        }
         if self.path == Path::Column {
             return Answer::Changes {
                 text: notes::column_line(&self.name().await),

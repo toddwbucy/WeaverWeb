@@ -52,7 +52,11 @@
     <tr>
       <td>{{ row.name }}</td>
       <td><code>{{ row.agent }}</code></td>
-      <td><span class="status {% if row.path == "hooks" %}warn{% else %}ok{% endif %}">{{ row.path }}</span></td>
+      <td><span class="status {% if row.path == "hooks" %}warn{% else %}ok{% endif %}">{{ row.path }}</span>
+        {%- if let Some(reason) = row.closed %}
+        <span class="status fail">force-closed ({{ reason }}): needs the operator</span>
+        <span class="note read">{{ closed_said }}</span>
+        {%- endif %}</td>
       <td>
         <form method="post" action="/admin/claude-code/path/switch">
           <input type="hidden" name="agent" value="{{ row.agent }}">
@@ -60,6 +64,13 @@
           <input type="hidden" name="read" value="{{ row.version }}">
           <button type="submit" class="verb">Switch to {{ row.other }}</button>
         </form>
+        {%- if row.force %}
+        <form method="post" action="/admin/claude-code/path/force-close">
+          <input type="hidden" name="agent" value="{{ row.agent }}">
+          <input type="hidden" name="read" value="{{ row.version }}">
+          <button type="submit" class="verb">Force-close the folder</button>
+        </form>
+        {%- endif %}
       </td>
     </tr>
     {%- endfor %}
@@ -67,7 +78,7 @@
   </table>
   {%- endif %}
   </div>
-  <footer>Each switch is kept with who made it and when, and never changed or removed. A switch to hooks opens the agent's folder to the operator's account, and is refused while a column run is in flight or where a file Claude Code would load stands there; a switch to column closes it again.</footer>
+  <footer>Each switch is kept with who made it and when, and never changed or removed. A switch to hooks opens the agent's folder to the operator's account, and is refused while a column run is in flight or where a file Claude Code would load stands there; a switch to column closes it again. Where that switch is refused because the folder holds a link or is past the check's bounds, an admin may force-close the folder: it is closed to the operator's account at its top alone, the column does not take it, and the agent waits for the operator. A force-close anywhere else is refused.</footer>
 </section>
 <section class="pane" id="shared-memory">
   <header><h2>Claude Code's shared memory</h2><span class="backing built">built</span><span class="source">weaver-claude's own folder</span></header>

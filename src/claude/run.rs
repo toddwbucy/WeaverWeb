@@ -1159,6 +1159,39 @@ impl Runner {
         })
     }
 
+    /// **`hooks_force_close`** (Spec 2.17; the operator's pick of
+    /// 2026-12-24): the agent's folder closed to the operator's account at
+    /// its top alone, where `hooks_close` cannot take it. **Its check is the
+    /// close's own** (`unplanted`, files only): a bounded walk of names and
+    /// kinds that reads no file and follows no link. Where it passes the
+    /// switch is the way, refused `closable`; where it refuses other than
+    /// `unreadable` or `not_a_file`, that refusal stands. Otherwise the
+    /// folder's own access list loses the account's entry and its default
+    /// list goes, and nothing in the folder is touched: the account reaches
+    /// the folder through that entry alone (Spec 8.4), so what is inside
+    /// reaches nothing. Held by the laying and the order of opens and
+    /// closes, as `hooks_close` is.
+    pub fn hooks_force_close(&self, agent: &str, ordinal: u64) -> Result<Answer, Refusal> {
+        let uid = self.hooks_uid()?;
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        self.in_turn(agent, ordinal)?;
+        let dir = self.hooks_dir(agent, false)?;
+        let reason = match unplanted(&self.cfg.drafts, Some(&dir), true) {
+            Ok(()) => {
+                return Err(Refusal::new(
+                    "closable",
+                    "the agent's folder passes the close's check, so the switch to the column takes it",
+                ));
+            }
+            Err(refusal) if matches!(refusal.word, "unreadable" | "not_a_file") => {
+                refusal.word.to_owned()
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        hooks_folder::close_top(&dir, uid)?;
+        Ok(Answer::HooksForceClosed { uid, reason })
+    }
+
     fn hooks_uid(&self) -> Result<u32, Refusal> {
         self.cfg.hooks_uid.ok_or_else(|| {
             Refusal::new(

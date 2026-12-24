@@ -22,6 +22,18 @@
 //! it follows the path that holds. **The whole switch holds the agent's
 //! reservation**, the one a send holds from its path's read to its run's
 //! answer, so two switches never interleave and none lands inside a send.
+//!
+//! **An admin's force-close** (Spec 2.17; the operator's pick of
+//! 2026-12-24) stands beside the switch, for a folder the switch back to the
+//! column refuses as past the check's bounds (`unreadable`) or holding a link
+//! (`not_a_file`). It takes the same order, its gate the admin grant alone
+//! with a refusal text of its own, and the same reservation, counted as a
+//! waiting switch. `weaver-claude`'s `hooks_force_close` closes the folder to
+//! the operator's account at its top alone, refusing where the switch's own
+//! check passes; the path stays `hooks`, marked (migration `0085`), so the
+//! column never runs in the folder and the door acts on nothing of it. The
+//! server opens no path in the folder. The mark ends at the next switch to
+//! `column` that passes.
 
 use axum::Router;
 use axum::extract::rejection::FormRejection;
@@ -38,7 +50,7 @@ use crate::claude::client::Client;
 use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::audit::Target;
-use crate::store::hooks::{PATH_ACTION, Path, PathRefusal};
+use crate::store::hooks::{FORCE_CLOSE_ACTION, ForceRefusal, PATH_ACTION, Path, PathRefusal};
 use crate::store::key::AgentId;
 
 /// **The switch's path.**
@@ -58,26 +70,62 @@ pub const SERVICES_UNKNOWN: &str = "Weaver Web has not yet read both services' a
 /// reservation is told** (the Planner's review of #509): the true cause,
 /// another act holding the agent, and never the store's.
 pub const RESERVATION_HELD: &str = "Another act on this agent held it past the switch's bound: a hooks act, a column run, or another switch. Nothing was switched; try again once it ends.";
+/// What a force-close cut waiting for the reservation is told.
+pub const FORCE_RESERVATION_HELD: &str = "Another act on this agent held it past the force-close's bound: a hooks act, a column run, or a switch. Nothing was closed; try again once it ends.";
 /// What a switch to the path that holds is told.
 pub const UNCHANGED: &str = "That path holds the agent already. Nothing was switched.";
 
+/// **The force-close's path** (Spec 2.17).
+pub const FORCE_CLOSE: &str = "/admin/claude-code/path/force-close";
+/// **What a person holding no admin grant is told at a force-close**, a
+/// text of its own (the operator's pick of 2026-12-24).
+pub const FORCE_NOT_ADMIN: &str = "A force-close of an agent's hooks folder is an admin's alone, and you hold no admin grant. Nothing was closed.";
+/// What a force-close is told where the column holds the agent.
+pub const FORCE_NOT_HOOKS: &str =
+    "The column holds this agent, so it has no hooks folder to force-close. Nothing was closed.";
+/// What a force-close is told where the version that holds is closed.
+pub const FORCE_ALREADY: &str = "This agent's hooks folder is force-closed already, and waits for the operator. Nothing was closed.";
+/// **What a force-close is told where the switch's check passes**: the
+/// switch is the way.
+pub const FORCE_CLOSABLE: &str = "The agent's folder passes the switch's check, so a force-close is refused: switch the agent back to the column instead. Nothing was closed.";
+/// **What a force-closed agent's pages say, with the remedy** (Spec 2.17).
+pub const CLOSED_SAID: &str = "An admin force-closed this agent's hooks folder, since the switch back to the column refused it: the folder held a link, or more than 4,096 entries or 16 folders deep, or an entry that could not be read. The operator's account no longer reaches the folder, the column has not taken it, and the hooks act on nothing of it. The agent needs the operator: with root's authority on Weaver Web's host, the operator removes what the session left in the agent's folder, and then an admin switches the agent to the column on the admin's Claude Code page.";
+
 pub(super) fn routes(seams: Seams) -> Router<Store> {
-    Router::new().route(
-        SWITCH,
-        post(
-            move |State(store): State<Store>,
-                  headers: HeaderMap,
-                  form: Result<Form<SwitchForm>, FormRejection>| {
-                let seams = seams.clone();
-                async move {
-                    no_store(match form {
-                        Ok(Form(form)) => switch(store, &seams, headers, form).await,
-                        Err(rejection) => rejection.into_response(),
-                    })
-                }
-            },
-        ),
-    )
+    let forced = seams.clone();
+    Router::new()
+        .route(
+            SWITCH,
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      form: Result<Form<SwitchForm>, FormRejection>| {
+                    let seams = seams.clone();
+                    async move {
+                        no_store(match form {
+                            Ok(Form(form)) => switch(store, &seams, headers, form).await,
+                            Err(rejection) => rejection.into_response(),
+                        })
+                    }
+                },
+            ),
+        )
+        .route(
+            FORCE_CLOSE,
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      form: Result<Form<ForceForm>, FormRejection>| {
+                    let seams = forced.clone();
+                    async move {
+                        no_store(match form {
+                            Ok(Form(form)) => force_close(store, &seams, headers, form).await,
+                            Err(rejection) => rejection.into_response(),
+                        })
+                    }
+                },
+            ),
+        )
 }
 
 fn no_store(mut response: Response) -> Response {
@@ -128,6 +176,74 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
         Err(e) => return fault(e),
     }
     let client = seams.client.clone();
+    let (store_in, agent_in) = (store.clone(), agent.clone());
+    held_step(store, seams, agent, RESERVATION_HELD, move |kept| {
+        switched(store_in, client, session, agent_in, path, form.read, kept)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct ForceForm {
+    agent: String,
+    /// The version the page read.
+    read: i64,
+}
+
+/// **An admin's force-close** (the module's header), in the admin writes'
+/// order: the form parsed, the admin gate with its own text and one refusal
+/// record, the agent resolved, then step four under the reservation.
+async fn force_close(store: Store, seams: &Seams, headers: HeaderMap, form: ForceForm) -> Response {
+    let Ok(agent) = form.agent.parse::<AgentId>() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "an agent is ag- and sixteen lowercase hex",
+        )
+            .into_response();
+    };
+    if form.read < 0 {
+        return (StatusCode::BAD_REQUEST, "a version is never under 0").into_response();
+    }
+    let session = match super::admin::writer_saying(
+        &store,
+        &seams.policy,
+        &headers,
+        Target::Agent(agent.as_str()),
+        FORCE_CLOSE_ACTION,
+        FORCE_NOT_ADMIN,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    match store.agent_stands(&agent).await {
+        Ok(true) => {}
+        Ok(false) => return super::admin::refused(&Refusal::NoSuchAgent),
+        Err(e) => return fault(e),
+    }
+    let client = seams.client.clone();
+    let (store_in, agent_in) = (store.clone(), agent.clone());
+    held_step(store, seams, agent, FORCE_RESERVATION_HELD, move |kept| {
+        force_closed(store_in, client, session, agent_in, form.read, kept)
+    })
+    .await
+}
+
+/// **A switch's or a force-close's step four, run so a cut ends as the
+/// path holds**.
+async fn held_step<S, F>(
+    store: Store,
+    seams: &Seams,
+    agent: AgentId,
+    held: &'static str,
+    step: S,
+) -> Response
+where
+    S: FnOnce(std::sync::Arc<std::sync::Mutex<Switching>>) -> F,
+    F: std::future::Future<Output = Response> + Send + 'static,
+{
+    let client = seams.client.clone();
     // **A switch the deadline cut still ends as the path holds** (CodeRabbit
     // on #507): the reservation's guard and whether the service acted are
     // kept outside the bounded step, so where the write's bound drops the
@@ -138,13 +254,10 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
     let switching = std::sync::Arc::new(std::sync::Mutex::new(Switching::default()));
     let kept = switching.clone();
     let policy = seams.policy.clone();
-    let (after_store, after_client, after_agent) = (store.clone(), client.clone(), agent.clone());
+    let (after_store, after_client, after_agent) = (store, client, agent);
+    let step = step(kept);
     let task = tokio::spawn(async move {
-        let answer = step_four(
-            &policy,
-            switched(store, client, session, agent, path, form.read, kept),
-        )
-        .await;
+        let answer = step_four(&policy, step).await;
         let (guard, acted, waiting, first) = {
             let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -160,7 +273,7 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
         // it waited for.
         let answer = if waiting {
             tracing::error!(
-                "the path switch of {} was cut at its bound waiting for the agent's reservation",
+                "the path switch or force-close of {} was cut at its bound waiting for the agent's reservation",
                 after_agent.as_str()
             );
             if let Some(first) = first
@@ -168,13 +281,13 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
             {
                 tracing::error!("the outcome record of {first} was not written: {e:#}");
             }
-            (StatusCode::SERVICE_UNAVAILABLE, RESERVATION_HELD).into_response()
+            (StatusCode::SERVICE_UNAVAILABLE, held).into_response()
         } else {
             answer
         };
         if acted {
             tracing::error!(
-                "the path switch of {} was cut at its bound after the service acted; its folder is set from the stored path",
+                "the path switch or force-close of {} was cut at its bound after the service acted; its folder is set from the stored path",
                 after_agent.as_str()
             );
             reconcile(&after_store, &after_client, &after_agent).await;
@@ -230,23 +343,7 @@ async fn switched(
         // send holds from its path's second read to its run's answer, is
         // held over the whole switch, so two switches never interleave and
         // no run starts between a send's read and a switch to the hooks.
-        let reservation = super::claude_code::reserved(agent.as_str());
-        {
-            let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
-            s.waiting = true;
-            s.first = Some(first.clone());
-        }
-        // **Counted as waiting until it holds the lock**, so a hooks act
-        // that gets it meanwhile lets it go (`hooks::door`'s `held_act`).
-        let waits = super::claude_code::SwitchWaits::begin(agent.as_str());
-        let held = reservation.lock_owned().await;
-        drop(waits);
-        {
-            let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
-            s.guard = Some(held);
-            s.waiting = false;
-            s.first = None;
-        }
+        reserve(&switching, &agent, &first).await;
         // **The reads a switch must pass, before the service is asked**, so
         // a switch the row would refuse never opens or closes the folder.
         match pre_checked(&store, &session.person_id, &agent, path, read).await {
@@ -309,15 +406,203 @@ async fn switched(
     }
 }
 
+/// **The agent's reservation taken**, kept in `switching` so a cut step
+/// still holds it, and counted as a waiting switch until it is held, so a
+/// hooks act that gets it meanwhile lets it go (`hooks::door`'s
+/// `held_act`).
+async fn reserve(
+    switching: &std::sync::Arc<std::sync::Mutex<Switching>>,
+    agent: &AgentId,
+    first: &str,
+) {
+    let reservation = super::claude_code::reserved(agent.as_str());
+    {
+        let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
+        s.waiting = true;
+        s.first = Some(first.to_owned());
+    }
+    let waits = super::claude_code::SwitchWaits::begin(agent.as_str());
+    let held = reservation.lock_owned().await;
+    drop(waits);
+    let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
+    s.guard = Some(held);
+    s.waiting = false;
+    s.first = None;
+}
+
+/// **The force-close's step four**, bounded by the write's deadline: the
+/// first record, the reservation, the checks (the hooks hold the version
+/// the page read, not closed already), `weaver-claude`'s
+/// `hooks_force_close`, then the mark's row and its `ok` outcome, which
+/// check it all again.
+async fn force_closed(
+    store: Store,
+    client: Client,
+    session: super::gate::Session,
+    agent: AgentId,
+    read: i64,
+    switching: std::sync::Arc<std::sync::Mutex<Switching>>,
+) -> Response {
+    let acted = |now: bool| {
+        switching.lock().unwrap_or_else(|e| e.into_inner()).acted = now;
+    };
+    let first = match first_of(
+        &store,
+        &session,
+        Target::Agent(agent.as_str()),
+        FORCE_CLOSE_ACTION,
+    )
+    .await
+    {
+        Ok(first) => first,
+        Err(answer) => return answer,
+    };
+    let failed = |store: Store, first: String| async move {
+        if let Err(e) = store.audit_outcome(&first, false).await {
+            tracing::error!("the outcome record of {first} was not written: {e:#}");
+        }
+    };
+    // **The switch's own reservation**, so a force-close never interleaves
+    // with a switch, a column send or a hooks act.
+    reserve(&switching, &agent, &first).await;
+    let refusal = match store.agent_path(&agent).await {
+        Ok(held) if held.version != read => Some(ForceRefusal::Admin(Refusal::Stale)),
+        Ok(held) if held.path != Path::Hooks => Some(ForceRefusal::NotHooks),
+        Ok(held) if held.closed.is_some() => Some(ForceRefusal::Already),
+        Ok(_) => None,
+        Err(e) => {
+            failed(store, first).await;
+            return fault(e);
+        }
+    };
+    if let Some(refusal) = refusal {
+        failed(store, first).await;
+        return force_refused(&refusal);
+    }
+    acted(true);
+    let reason = match force_asked(&client, &agent).await {
+        Ok(reason) => reason,
+        Err(answer) => {
+            reconcile(&store, &client, &agent).await;
+            acted(false);
+            failed(store, first).await;
+            return answer;
+        }
+    };
+    let written = store
+        .agent_path_force_close(
+            &session.person_id,
+            session.session_id,
+            &first,
+            &agent,
+            read,
+            &reason,
+        )
+        .await;
+    match written {
+        Ok(Ok(())) => {
+            acted(false);
+            (
+                StatusCode::SEE_OTHER,
+                [(axum::http::header::LOCATION, PAGE)],
+            )
+                .into_response()
+        }
+        Ok(Err(refusal)) => {
+            reconcile(&store, &client, &agent).await;
+            acted(false);
+            failed(store, first).await;
+            force_refused(&refusal)
+        }
+        Err(e) => {
+            reconcile(&store, &client, &agent).await;
+            acted(false);
+            if !e.is::<crate::store::commit::OutcomeUnknown>() {
+                failed(store, first).await;
+            }
+            fault(e)
+        }
+    }
+}
+
+fn force_refused(refusal: &ForceRefusal) -> Response {
+    match refusal {
+        ForceRefusal::Admin(refusal) => super::admin::refused(refusal),
+        ForceRefusal::NotHooks => (StatusCode::CONFLICT, FORCE_NOT_HOOKS).into_response(),
+        ForceRefusal::Already => (StatusCode::CONFLICT, FORCE_ALREADY).into_response(),
+    }
+}
+
+/// **`weaver-claude` asked to force-close the agent's folder**: the word
+/// the switch's check refused with, `unreadable` or `not_a_file`, or the
+/// answer that it would not, `closable` the switch being the way.
+async fn force_asked(client: &Client, agent: &AgentId) -> Result<String, Response> {
+    let ask = Ask::HooksForceClose {
+        agent: agent.as_str().to_owned(),
+    };
+    match client.ask(&ConsoleAsk::Claude(ask)).await {
+        Ok(Answer::HooksForceClosed { reason, .. })
+            if matches!(reason.as_str(), "unreadable" | "not_a_file") =>
+        {
+            Ok(reason)
+        }
+        Ok(Answer::Refused { word, .. }) if word == "closable" => {
+            Err((StatusCode::CONFLICT, FORCE_CLOSABLE).into_response())
+        }
+        Ok(Answer::Refused { word, message })
+            if matches!(
+                word.as_str(),
+                "planted" | "not_configured" | "not_found" | "a_link" | "superseded"
+            ) =>
+        {
+            Err((
+                StatusCode::CONFLICT,
+                format!(
+                    "weaver-claude refused the force-close ({word}): {message}. A force-close is only for a folder past the switch's bounds or holding a link. Nothing was closed."
+                ),
+            )
+                .into_response())
+        }
+        Ok(Answer::Refused { word, .. }) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("weaver-claude refused the force-close ({word}). Nothing was closed."),
+        )
+            .into_response()),
+        Ok(_) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "weaver-claude answered the force-close with another kind of answer. Nothing was closed.",
+        )
+            .into_response()),
+        Err(unanswered) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "weaver-claude did not answer the force-close ({unanswered}). Nothing was closed."
+            ),
+        )
+            .into_response()),
+    }
+}
+
 /// **The folder set from the path the store holds** (the Planner's round 1
 /// on #507), after a switch the service acted on and the row or a later
 /// check refused: `hooks_open` where the hooks hold the agent, otherwise
 /// `hooks_close`, never the opposite of what was asked, which a version
-/// written in between would make wrong. A path that cannot be read, or a
+/// written in between would make wrong; a force-closed version asks
+/// nothing, its folder staying closed. A path that cannot be read, or a
 /// service that refuses, is logged at error and the folder left as it is;
 /// the next switch sets it again.
 async fn reconcile(store: &Store, client: &Client, agent: &AgentId) {
     let held = match store.agent_path(agent).await {
+        // **A force-closed folder stays closed** (Spec 2.17): its version
+        // holds the folder shut at its top, and what a refused switch
+        // asked of the service only closed more, so nothing is asked.
+        Ok(held) if held.closed.is_some() => {
+            tracing::warn!(
+                "the folder of {} stays force-closed after a refused switch",
+                agent.as_str()
+            );
+            return;
+        }
         Ok(held) => held.path,
         Err(e) => {
             tracing::error!(
@@ -413,7 +698,7 @@ async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), Respo
             Err((
                 StatusCode::CONFLICT,
                 format!(
-                    "weaver-claude refused the switch ({word}): {message}. Nothing was switched. Remove what the session left in the agent's folder with the operator's account, then switch again."
+                    "weaver-claude refused the switch ({word}): {message}. Nothing was switched. Remove what the session left in the agent's folder with the operator's account, then switch again; meanwhile an admin may force-close the folder."
                 ),
             )
                 .into_response())
@@ -457,6 +742,11 @@ pub struct PathRow {
     pub path: &'static str,
     pub other: &'static str,
     pub version: i64,
+    /// **The force-close's word on the version that holds**, none where
+    /// none was made (Spec 2.17).
+    pub closed: Option<String>,
+    /// Whether the force-close is offered: under `hooks`, not closed.
+    pub force: bool,
 }
 
 /// **Every standing agent's row**, by box and name.
@@ -476,6 +766,8 @@ pub(super) async fn rows(store: &Store) -> anyhow::Result<Vec<PathRow>> {
                 Path::Hooks => Path::Column.word(),
             },
             version: held.version,
+            force: held.path == Path::Hooks && held.closed.is_none(),
+            closed: held.closed.map(|c| c.reason),
         });
     }
     Ok(out)

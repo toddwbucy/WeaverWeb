@@ -693,6 +693,9 @@ struct AgentPage {
     wait: u64,
     /// The Declare pane: the declaration saved under the agent's name.
     declaration: DeclarePane,
+    /// **An admin's force-close of the agent's hooks folder**, said with its
+    /// remedy (Spec 2.17), none where none holds.
+    closed: Option<&'static str>,
 }
 
 /// **Run's two panes, the load state and the verbs** (Spec 2.13): the agent
@@ -1403,6 +1406,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         left: left(),
         wait: seams.asker.silence().as_secs(),
         declaration,
+        closed: match store.agent_path(&row.agent_id).await {
+            Ok(held) => held.closed.map(|_| super::agent_path::CLOSED_SAID),
+            Err(e) => return fault(e),
+        },
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

@@ -124,7 +124,67 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
         Err(e) => return fault(e),
     }
     let client = seams.client.clone();
-    step_four(&seams.policy, async move {
+    // **A switch the deadline cut still ends as the path holds** (CodeRabbit
+    // on #507): the reservation's guard and whether the service acted are
+    // kept outside the bounded step, so where the write's bound drops the
+    // step after the folder was opened or closed and before its COMMIT, the
+    // folder is set from the stored path here, under the same reservation,
+    // which is let go only after. The whole runs in a task of its own, so a
+    // dropped request cuts neither.
+    let switching = std::sync::Arc::new(std::sync::Mutex::new(Switching::default()));
+    let kept = switching.clone();
+    let policy = seams.policy.clone();
+    let (after_store, after_client, after_agent) = (store.clone(), client.clone(), agent.clone());
+    let task = tokio::spawn(async move {
+        let answer = step_four(
+            &policy,
+            switched(store, client, session, agent, path, form.read, kept),
+        )
+        .await;
+        let (guard, acted) = {
+            let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
+            (s.guard.take(), std::mem::take(&mut s.acted))
+        };
+        if acted {
+            tracing::error!(
+                "the path switch of {} was cut at its bound after the service acted; its folder is set from the stored path",
+                after_agent.as_str()
+            );
+            reconcile(&after_store, &after_client, &after_agent).await;
+        }
+        drop(guard);
+        answer
+    });
+    match task.await {
+        Ok(answer) => answer,
+        Err(e) => fault(anyhow::Error::new(e)),
+    }
+}
+
+/// **What a switch holds past its bounded step**: the agent's reservation,
+/// taken inside the step, and whether the service acted on the folder with
+/// no outcome of the write handled yet.
+#[derive(Default)]
+struct Switching {
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    acted: bool,
+}
+
+/// **The switch's step four**, bounded by the write's deadline: the first
+/// record, the reservation, the checks, the service's act and the write.
+async fn switched(
+    store: Store,
+    client: Client,
+    session: super::gate::Session,
+    agent: AgentId,
+    path: Path,
+    read: i64,
+    switching: std::sync::Arc<std::sync::Mutex<Switching>>,
+) -> Response {
+    let acted = |now: bool| {
+        switching.lock().unwrap_or_else(|e| e.into_inner()).acted = now;
+    };
+    {
         let first =
             match first_of(&store, &session, Target::Agent(agent.as_str()), PATH_ACTION).await {
                 Ok(first) => first,
@@ -141,10 +201,11 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
         // held over the whole switch, so two switches never interleave and
         // no run starts between a send's read and a switch to the hooks.
         let reservation = super::claude_code::reserved(agent.as_str());
-        let _held = reservation.lock().await;
+        let held = reservation.lock_owned().await;
+        switching.lock().unwrap_or_else(|e| e.into_inner()).guard = Some(held);
         // **The reads a switch must pass, before the service is asked**, so
         // a switch the row would refuse never opens or closes the folder.
-        match pre_checked(&store, &session.person_id, &agent, path, form.read).await {
+        match pre_checked(&store, &session.person_id, &agent, path, read).await {
             Ok(None) => {}
             Ok(Some(answer)) => {
                 failed(store, first).await;
@@ -162,8 +223,12 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
                 return (StatusCode::SERVICE_UNAVAILABLE, SERVICES_UNKNOWN).into_response();
             }
         }
+        // From here the service may have acted, until the write's outcome
+        // is handled: a step cut in between is reconciled by its caller.
+        acted(true);
         if let Err(answer) = asked(&client, &agent, path).await {
             reconcile(&store, &client, &agent).await;
+            acted(false);
             failed(store, first).await;
             return answer;
         }
@@ -174,26 +239,30 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
                 &first,
                 &agent,
                 path,
-                form.read,
+                read,
             )
             .await;
         match written {
-            Ok(Ok(version)) => landed(Ok(Ok::<i64, Refusal>(version)), PAGE),
+            Ok(Ok(version)) => {
+                acted(false);
+                landed(Ok(Ok::<i64, Refusal>(version)), PAGE)
+            }
             Ok(Err(refusal)) => {
                 reconcile(&store, &client, &agent).await;
+                acted(false);
                 failed(store, first).await;
                 path_refused(&refusal)
             }
             Err(e) => {
                 reconcile(&store, &client, &agent).await;
+                acted(false);
                 if !e.is::<crate::store::commit::OutcomeUnknown>() {
                     failed(store, first).await;
                 }
                 fault(e)
             }
         }
-    })
-    .await
+    }
 }
 
 /// **The folder set from the path the store holds** (the Planner's round 1

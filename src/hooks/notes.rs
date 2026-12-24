@@ -97,7 +97,7 @@ pub fn brief(folder: &Folder<'_>) -> String {
         folder.name, folder.agent
     );
     out.push_str(
-        "How to work here: the agent's loop is a file of this folder. `weaver-hooks save_loop <path> <expected>` saves it as the agent's next loop version where the head is still the one you name, and `weaver-hooks install_loop <name> <cap> <version>` installs a saved version. A person does both by hand on the agent page too, with the same checks.\n",
+        "How to work here: the agent's loop is a file of this folder. A person saves it as the agent's next loop version with Save in the agent page's loop editor, where the head is still the one they read, and installs a saved version with Install there.\n",
     );
     out.push_str(
         "`weaver-hooks facts` lays reference/facts.md: the schema laid, its queries, the declared entries, the prompt, the loops of the latest load and the saved loop versions.\n",
@@ -277,16 +277,20 @@ pub async fn facts(
                                 out.push_str("None.\n");
                             }
                             for query in &file.queries {
-                                let read: Vec<&str> = reads
-                                    .iter()
-                                    .find(|v| v.name == query.name)
-                                    .map(|v| v.reads.iter().map(String::as_str).collect())
-                                    .unwrap_or_default();
+                                // **A query with no verdict reads what is
+                                // not known** (CodeRabbit on #507): `none`
+                                // is said only where a verdict proved it.
+                                let read = said_reads(
+                                    reads
+                                        .iter()
+                                        .find(|v| v.name == query.name)
+                                        .map(|v| v.reads.iter().map(String::as_str).collect()),
+                                );
                                 let _ = writeln!(
                                     out,
                                     "- {}: reads {}{}",
                                     query.name,
-                                    listed_or_none(&read),
+                                    read,
                                     query
                                         .about
                                         .as_deref()
@@ -356,6 +360,16 @@ pub async fn facts(
         );
     }
     Ok(bounded_bytes(out, FACTS_MOST))
+}
+
+/// **What a query reads where no verdict was given**: the build carries no
+/// prover, or the prover did not answer for it.
+pub const READS_UNKNOWN: &str = "tables not proved (no verdict was given)";
+
+/// A query's tables as the note says them: [`READS_UNKNOWN`] where no
+/// verdict stands, `none` where one proved it reads none.
+pub(crate) fn said_reads(verdict: Option<Vec<&str>>) -> String {
+    verdict.map_or_else(|| READS_UNKNOWN.to_owned(), |read| listed_or_none(&read))
 }
 
 fn listed_or_none(names: &[&str]) -> String {

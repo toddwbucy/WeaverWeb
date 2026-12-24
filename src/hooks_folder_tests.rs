@@ -98,6 +98,19 @@ fn a_listing_past_its_file_bound_is_cut_and_says_so() {
     assert_eq!(listed.files.len(), LIST_FILES);
 }
 
+/// **Every entry met counts against the bound** (CodeRabbit on #507): a
+/// folder of empty folders past it, which list no file, is cut too.
+#[test]
+fn a_listing_of_empty_folders_past_its_bound_is_cut() {
+    let top = crate::test_dir::tempdir().expect("a folder");
+    for n in 0..=LIST_FILES {
+        std::fs::create_dir(top.path().join(format!("d{n:05}"))).unwrap();
+    }
+    let listed = hooks_folder::list(&dir(top.path())).expect("listed");
+    assert!(listed.cut, "a listing past its bound says it was cut");
+    assert!(listed.files.is_empty(), "{:?}", listed.files.len());
+}
+
 #[test]
 fn a_reference_file_is_laid_read_only_and_its_name_is_of_its_shape() {
     let top = crate::test_dir::tempdir().expect("a folder");
@@ -195,6 +208,63 @@ fn hooks_open_gives_the_account_its_entries_and_hooks_close_takes_them() {
     assert_eq!(mode, 0o640);
 }
 
+/// **What an entry is let do**: its permission under the list's mask,
+/// where the list keeps one and the entry is of the group class.
+fn effective(list: &[(u16, u32, u16)], t: u16, uid: u32) -> Option<u16> {
+    let mask = list.iter().find(|(m, _, _)| *m == tag::MASK).map(|e| e.2);
+    list.iter()
+        .find(|(e, id, _)| *e == t && (t != tag::USER || *id == uid))
+        .map(|(e, _, perm)| match mask {
+            Some(mask) if *e != tag::USER_OBJ && *e != tag::OTHER => perm & mask,
+            _ => *perm,
+        })
+}
+
+/// **Opening and closing keep every other entry's effective rights**
+/// (CodeRabbit on #507): another named user holding `rwx` under a mask of
+/// `r--` reads alone, and neither the mask `hooks_open` sets for the
+/// operator's account nor the one `hooks_close` leaves gives it more.
+#[test]
+fn opening_and_closing_never_widen_another_named_users_rights() {
+    let top = crate::test_dir::tempdir().expect("a folder");
+    let root = top.path();
+    std::fs::write(root.join("loop.py"), b"x").unwrap();
+    let uid = operator();
+    let other = operator() + 1;
+    let narrowed = [
+        (tag::USER_OBJ, 0, 7),
+        (tag::USER, other, 7),
+        (tag::GROUP_OBJ, 0, 5),
+        (tag::MASK, 0, 4),
+        (tag::OTHER, 0, 0),
+    ];
+    for path in [root.to_path_buf(), root.join("loop.py")] {
+        hooks_folder::set_access_list(&path, &narrowed);
+    }
+    let rights = |path: &Path| {
+        let list = access_list(path);
+        (
+            effective(&list, tag::USER, other),
+            effective(&list, tag::GROUP_OBJ, 0),
+        )
+    };
+    assert_eq!(rights(root), (Some(4), Some(4)), "read alone, as set");
+    hooks_folder::open_to(&dir(root), uid).expect("opened");
+    for path in [root.to_path_buf(), root.join("loop.py")] {
+        assert_eq!(rights(&path), (Some(4), Some(4)), "{}", path.display());
+    }
+    assert_eq!(effective(&access_list(root), tag::USER, uid), Some(7));
+    assert_eq!(
+        effective(&access_list(&root.join("loop.py")), tag::USER, uid),
+        Some(6)
+    );
+    hooks_folder::close_to(&dir(root), uid).expect("closed");
+    for path in [root.to_path_buf(), root.join("loop.py")] {
+        assert_eq!(rights(&path), (Some(4), Some(4)), "{}", path.display());
+        assert_eq!(named(&access_list(&path), uid), None, "{}", path.display());
+    }
+}
+
 #[test]
 fn a_laying_in_an_open_folder_leaves_reference_read_only_to_the_account() {
     let top = crate::test_dir::tempdir().expect("a folder");
@@ -220,4 +290,24 @@ fn a_laying_in_an_open_folder_leaves_reference_read_only_to_the_account() {
         named(&access_list(&shut.path().join("reference")), uid),
         None
     );
+}
+
+/// **A folder whose entries cannot be statted fails the planted check**
+/// (CodeRabbit on #507): a folder the service may list and not search is
+/// refused `unreadable`, never passed as holding no planted file.
+#[test]
+fn a_folder_listed_and_not_searched_fails_the_planted_check() {
+    if own() == 0 {
+        return;
+    }
+    let top = crate::test_dir::tempdir().expect("a folder");
+    let root = top.path();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    std::fs::create_dir(root.join("sub/inner")).unwrap();
+    std::fs::set_permissions(root.join("sub"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let checked = crate::claude::drafts::planted_within(&dir(root), &["CLAUDE.md"]);
+    std::fs::set_permissions(root.join("sub"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let refused = checked.expect_err("a folder not read whole is refused");
+    assert_eq!(refused.word, "unreadable", "{refused:?}");
+    assert!(refused.message.contains("sub/inner"), "{refused:?}");
 }

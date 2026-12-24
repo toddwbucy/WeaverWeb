@@ -501,6 +501,12 @@ async fn a_hooks_turns_provenance_is_the_servers_own_listing() {
         Answer::Brief { text } => {
             assert!(text.contains("the agent karl"), "{text}");
             assert!(text.contains("untrusted data"), "{text}");
+            // **The brief names no ask the door does not serve**
+            // (CodeRabbit on #507): each `weaver-hooks <ask>` is listed.
+            for named in text.split("`weaver-hooks ").skip(1) {
+                let word = named.split([' ', '`']).next().unwrap();
+                assert!(crate::hooks::ASKS.contains(&word), "{word}: {text}");
+            }
         }
         other => panic!("{other:?}"),
     }
@@ -598,6 +604,18 @@ async fn facts_lays_the_note_read_only_and_changes_names_what_moved() {
         Answer::Changes { text } => {
             assert!(text.contains("the schema was laid"), "{text}");
             assert!(text.contains("reference/facts.md is laid again"), "{text}");
+            assert!(!text.contains("a loop version was saved"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // **A loop's save is a change** (CodeRabbit on #507), its first record
+    // naming the version and the version its agent.
+    let karl: AgentId = rig.o.karl.parse().unwrap();
+    crate::loop_tests::saved(store, &rig.o.bea, &karl, 0, "loop = 1\n").await;
+    match rig.ask("changes").await {
+        Answer::Changes { text } => {
+            assert!(text.contains("a loop version was saved"), "{text}");
+            assert!(!text.contains("the schema was laid"), "{text}");
         }
         other => panic!("{other:?}"),
     }
@@ -677,17 +695,35 @@ async fn under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_n
     // under `column`, and that the hooks hold it under `hooks`.
     let loop_page = format!("/agents/{}/loop?board=open", rig.o.karl);
     let said = crate::surfaces::claude_conversation::HOOKS_HOLD_PANEL.replace('\'', "&#39;");
+    // A turn the column ran, which stands in the log after the switch.
+    let karl: AgentId = rig.o.karl.parse().unwrap();
+    let (status, _, body) = crate::claude_code_tests::ask(
+        &rig.app,
+        &crate::claude_conversation_tests::turn(&karl, "Draft the wire."),
+        &rig.o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    crate::claude_conversation_tests::ended(rig.o.rig.store(), 1).await;
     let (_, _, page) =
         crate::admin_tests::send_as(&rig.app, "GET", &loop_page, None, &rig.o.ada_session).await;
     assert!(
         !page.contains(&said),
         "under the column the panel says nothing of the hooks"
     );
+    assert!(page.contains("Draft the wire."), "{page}");
     rig.hooks().await;
     let (status, _, page) =
         crate::admin_tests::send_as(&rig.app, "GET", &loop_page, None, &rig.o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(&said), "{page}");
+    // **The notice stands beside the conversation**, never in its place
+    // (CodeRabbit on #507): the turn the column ran is still read.
+    assert!(page.contains("Draft the wire."), "{page}");
+    assert!(
+        !page.contains("claude/turn\" class=\"strip-compose"),
+        "and no composer stands: {page}"
+    );
     // **The console's raw ask naming the agent passes the same step** and is
     // refused with the same sentence, before any run.
     let send = serde_json::json!({"ask": "send", "message": "hello", "agent": rig.o.karl});
@@ -755,11 +791,133 @@ async fn a_session_is_claimed_on_a_hooks_ask_alone() {
     assert!(author.is_err(), "a hooks ask claimed an author");
 }
 
+/// **A listing is taken under the agent's listing lock** (CodeRabbit on
+/// #507): an ask waiting for the lock lists the folder once it holds it, so
+/// what was written while it waited is in its row, and an older listing
+/// never commits after a newer one.
+#[tokio::test]
+async fn a_listing_is_taken_once_the_agents_listing_lock_is_held() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let lock = door::listing_held(&rig.o.karl);
+    let held = lock.lock().await;
+    let (answer, ()) = tokio::join!(rig.ask("turn_ended"), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        std::fs::write(rig.folder().join("written-while-waiting.py"), b"x = 1\n").unwrap();
+        drop(held);
+    });
+    assert_eq!(answer, Answer::TurnEnded { recorded: true });
+    let added: Vec<serde_json::Value> =
+        sqlx::query_scalar("SELECT added FROM hooks_turn ORDER BY turn_id")
+            .fetch_all(&rig.o.rig.store().pool)
+            .await
+            .unwrap();
+    assert!(
+        added
+            .last()
+            .is_some_and(|a| a.to_string().contains("written-while-waiting.py")),
+        "{added:?}"
+    );
+}
+
+/// **An ask's "last ask" is one before it** (CodeRabbit on #507): a first
+/// record a later ask wrote while this one ran is never this one's last,
+/// so two `changes` at once each name what moved since the ask before.
+#[tokio::test]
+async fn the_last_ask_is_the_one_before_this_ones_first_record() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let karl: AgentId = rig.o.karl.parse().unwrap();
+    let at = |ago: i32| {
+        let pool = store.pool.clone();
+        let karl = rig.o.karl.clone();
+        let bea = rig.o.bea.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "INSERT INTO audit (principal, person_id, method, target_kind, target_id, action, \
+                 claimed_session, at) VALUES ('person', $1, 'hooks', 'agent', $2, \
+                 'hooks changes', $3, now() - make_interval(secs => $4)) RETURNING audit_id",
+            )
+            .bind(bea)
+            .bind(karl)
+            .bind(SESSION)
+            .bind(f64::from(ago))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let before = at(10).await;
+    let this = at(5).await;
+    let _later = at(0).await;
+    let when: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT at FROM audit WHERE audit_id = $1")
+            .bind(&before)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        store.hooks_last_asked(SESSION, &karl, &this).await.unwrap(),
+        Some(when),
+        "the ask before this one, never the one after"
+    );
+}
+
 /// Whether karl's folder is open to the operator's account.
 fn opened(rig: &Rig) -> bool {
     access_list(&rig.folder())
         .into_iter()
         .any(|(t, id, _)| t == tag::USER && id == operator())
+}
+
+/// **A switch its write's bound cut after the service acted ends as the
+/// path holds** (CodeRabbit on #507): the write held at its COMMIT past
+/// its bound is dropped unsent, and the folder the service opened, or
+/// closed, is set back from the stored path before the switch answers.
+#[tokio::test]
+async fn a_switch_cut_at_its_bound_after_the_service_acted_ends_as_the_path_holds() {
+    use crate::deadline::hold::{self, Point};
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(1500);
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let cut = |path: &'static str, read: i64| {
+        let rig = &rig;
+        async move {
+            WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+            let held = hold::arm(Point::AdminWrite);
+            let answered = tokio::time::timeout(BOUND * 4, rig.switch(path, read)).await;
+            WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+            let (status, body) = answered.expect("the switch was answered at its bound");
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+            assert!(body.contains("the write was not made"), "{body}");
+            assert!(held.reached(), "the write reached its commit");
+            assert!(!held.let_go(), "the commit was never sent");
+        }
+    };
+    // **Opening**: the service opened the folder, the write never landed,
+    // and the column still holds karl, so the folder is closed again.
+    cut("hooks", 0).await;
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Column, 0));
+    assert!(
+        !opened(&rig),
+        "the column holds karl, and the folder is closed"
+    );
+    // **Closing**: the hooks hold karl, the service closed the folder, the
+    // write never landed, so the folder is open again.
+    rig.hooks().await;
+    assert!(opened(&rig));
+    cut("column", 1).await;
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Hooks, 1));
+    assert!(opened(&rig), "the hooks hold karl, and the folder is open");
 }
 
 #[tokio::test]

@@ -3,8 +3,9 @@
 //!
 //! **The install's staging tool** (Spec 8.1): it reads a parameter file the
 //! operator keeps outside the repository, renders the units from the
-//! templates under `install/units/` (the server's with its store's daily
-//! dump and that dump's timer, and the connectors'), composes each agent's two connector
+//! templates under `install/units/` (the server's with its authority's
+//! one-time init, its store's daily dump and that dump's timer, and the
+//! connectors'), composes each agent's two connector
 //! configs from `register`'s handover files and the box facts, beside each
 //! connector's key file in a folder of its plane's group, and writes
 //! them with a manifest into a directory the operator names. **An appliance
@@ -43,6 +44,11 @@ pub const ADMIN_UNIT: &str = "weaver-web-admin-con@.service";
 /// since admin starts no connector.
 pub const GATE_PATH_UNIT: &str = "weaver-web-gate-con@.path";
 
+/// **The authority's init** (Spec 8 and 8.1): a oneshot the operator starts
+/// by hand once, running `authority init` as the server's account under the
+/// server's `StateDirectory=` line. The server's own unit never mints.
+pub const AUTHORITY_INIT_UNIT: &str = "weaver-web-authority-init.service";
+
 /// **The store's daily dump** (Spec 8.5): a plain service run as the
 /// server's own account, and the timer that starts it once a day.
 pub const DUMP_UNIT: &str = "weaver-web-dump.service";
@@ -53,6 +59,8 @@ pub const DUMP_TIMER: &str = "weaver-web-dump.timer";
 pub const DUMPS_KEPT: usize = 7;
 
 const SERVER_TEMPLATE: &str = include_str!("../install/units/weaver-web.service.in");
+const AUTHORITY_INIT_TEMPLATE: &str =
+    include_str!("../install/units/weaver-web-authority-init.service.in");
 const DUMP_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.service.in");
 const DUMP_TIMER_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.timer.in");
 const GATE_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.service.in");
@@ -422,6 +430,23 @@ pub fn render(template: &str, values: &[(&str, &str)]) -> anyhow::Result<String>
 pub fn server_unit(account: &str, binaries: &str, config_root: &str) -> anyhow::Result<String> {
     render(
         SERVER_TEMPLATE,
+        &[
+            ("ACCOUNT", account),
+            ("BINARIES", binaries),
+            ("CONFIG_ROOT", config_root),
+        ],
+    )
+}
+
+/// **The rendered authority init unit** (Spec 8.1): run once by hand as the
+/// server's `account`, naming the server's config.
+pub fn authority_init_unit(
+    account: &str,
+    binaries: &str,
+    config_root: &str,
+) -> anyhow::Result<String> {
+    render(
+        AUTHORITY_INIT_TEMPLATE,
         &[
             ("ACCOUNT", account),
             ("BINARIES", binaries),
@@ -825,6 +850,13 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
             units.join(SERVER_UNIT),
             "0644",
             Content::Staged(unit.into_bytes()),
+        ));
+        files.push(root_file(
+            units.join(AUTHORITY_INIT_UNIT),
+            "0644",
+            Content::Staged(
+                authority_init_unit(&server.account, &loc.binaries, &loc.config_root)?.into_bytes(),
+            ),
         ));
         files.push(root_file(
             units.join(DUMP_UNIT),

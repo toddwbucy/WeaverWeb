@@ -125,15 +125,37 @@ Your backup then takes the database by its own means, at the same point in time 
 
 ### The first start
 
-The server refuses to start where no authority stands, and the directories are made only
-when the server's unit starts. So the first start runs in this order:
+The server refuses to start where no authority stands, and it never makes one at its
+start. The install lays `weaver-web-authority-init.service`, a unit you start once by hand
+that makes the authority as the server's account, with the directories laid as the
+server's unit lays them. So the first start runs in this order:
 
 1. Mount the drive at `/var/lib/weaver`, where one is used.
-2. Start `weaver-web.service` once. The service manager makes the directories, and the
-   server refuses to start, naming the authority's path. Stop the unit.
-3. Run `weaver-web --config <config root>/config.toml authority init` as the server's
-   account.
+2. Lay the database and its role: the server's database, a Postgres role named as the
+   server's account, and its local peer line (see "What the dump needs of Postgres"
+   above). The authority's init writes its audit record in the store, so the store comes
+   first.
+3. Start the authority's init once, and read its answer:
+
+   ```sh
+   systemctl start weaver-web-authority-init.service
+   journalctl -u weaver-web-authority-init.service
+   ```
+
+   The answer is one JSON object with `"ok": true`. Do not enable this unit. A second
+   start fails and changes nothing, since an authority already stands.
 4. Enable and start `weaver-web.service` and `weaver-web-dump.timer`.
+
+Where the server's certificate needs further names or addresses (`authority init
+--san`), run the init with them instead of starting the unit, with the same properties:
+
+```sh
+systemd-run --wait --pipe -p User=<server account> -p UMask=0077 \
+  -p StateDirectory=weaver/trace -p StateDirectory=weaver/state \
+  -p StateDirectory=weaver/state/authority -p StateDirectory=weaver/state/database \
+  -p StateDirectory=weaver/models \
+  <binaries>/weaver-web --config <config root>/config.toml authority init --san <name>
+```
 
 ### Restoring
 

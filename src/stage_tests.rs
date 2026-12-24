@@ -239,7 +239,7 @@ fn has_line(text: &str, line: &str) -> bool {
 fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
     let rig = Rig::new();
     let staged = rig.stage(&rig.params()).expect("stages");
-    assert_eq!(staged.lines, 29, "10 directories and 19 files");
+    assert_eq!(staged.lines, 30, "10 directories and 20 files");
     let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
     let agents = rig.s("agents");
 
@@ -496,6 +496,7 @@ fn the_units_pass_the_service_managers_verifier() {
     let mut files = Vec::new();
     for (staged, as_named) in [
         ("weaver-web.service", "weaver-web.service"),
+        (stage::AUTHORITY_INIT_UNIT, stage::AUTHORITY_INIT_UNIT),
         (stage::DUMP_UNIT, stage::DUMP_UNIT),
         (stage::DUMP_TIMER, stage::DUMP_TIMER),
         (
@@ -1015,7 +1016,7 @@ fn the_manifest_names_every_directory_and_file_parents_first() {
         }
     }
     assert_eq!(dirs.len(), 10);
-    assert_eq!(files, 19);
+    assert_eq!(files, 20);
     for d in [
         format!("{cfg}/connectors"),
         format!("{cfg}/connectors/a1"),
@@ -1349,6 +1350,68 @@ fn the_server_unit_lays_the_data_directories_and_the_dump_is_staged() {
         "WantedBy=timers.target",
     ] {
         assert!(has_line(&timer, line), "{line} missing from:\n{timer}");
+    }
+}
+
+/// **The authority is made once, by hand, by a unit of its own, and the
+/// server's unit never mints** (Spec 8 and 8.1): the staged init unit is a
+/// oneshot run as the server's account at its umask, after
+/// `postgresql.service`, running `authority init` against the server's
+/// config, under the same `StateDirectory=` line as the server's unit, so
+/// the directories stand and are the account's before the mint; it has no
+/// `[Install]` section, so nothing starts it at boot. The server's unit
+/// carries no `ExecStartPre=` and names no `authority` verb.
+///
+/// Perturbation: drop `weaver/models` from the init unit's
+/// `StateDirectory=`, and it differs from the server's; give the init unit
+/// `WantedBy=multi-user.target`, and it is started at boot; add an
+/// `ExecStartPre=` running `authority init` to the server's unit, and the
+/// server mints at its start.
+#[test]
+fn the_authority_is_made_once_by_hand_and_the_server_never_mints() {
+    let rig = Rig::new();
+    rig.stage(&rig.params()).expect("stages");
+    let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
+    let server = rig.read_staged(&format!("{units}/{}", stage::SERVER_UNIT));
+    let init = rig.read_staged(&format!("{units}/{}", stage::AUTHORITY_INIT_UNIT));
+    for line in [
+        "[Service]",
+        "Type=oneshot",
+        "User=web-acct",
+        "UMask=0077",
+        "After=postgresql.service",
+        &format!("ExecStart={bin}/weaver-web --config {cfg}/config.toml authority init"),
+    ] {
+        assert!(has_line(&init, line), "{line} missing from:\n{init}");
+    }
+    let laid = read_at(&server, "StateDirectory=", "StateDirectory=").expect("the server's");
+    assert_eq!(
+        read_at(&init, "StateDirectory=", "StateDirectory="),
+        Some(laid),
+        "the init lays what the server's unit lays:\n{init}"
+    );
+    let code = |unit: &str| -> Vec<String> {
+        unit.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    };
+    let init_code = code(&init);
+    assert!(
+        !init_code
+            .iter()
+            .any(|l| l == "[Install]" || l.starts_with("WantedBy=")),
+        "started by hand, never at boot:\n{init}"
+    );
+    assert!(
+        init_code.iter().all(|l| !l.contains('@')),
+        "a placeholder left in:\n{init}"
+    );
+    for line in code(&server) {
+        assert!(
+            !line.starts_with("ExecStartPre=") && !line.contains(" authority "),
+            "the server's unit never mints: {line}"
+        );
     }
 }
 

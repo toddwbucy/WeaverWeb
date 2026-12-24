@@ -20,6 +20,15 @@
 //! committed or aborted, when the outcome's absence is definitive. Its wait
 //! is bounded; past the bound the act's fate is unknown, answered as the
 //! server's failure with no outcome written, so a later read can settle it.
+//!
+//! **A read-back that fails leaves the act's fate unknown too** (CodeRabbit's
+//! review of #519). Where the fresh connection, the lock or the read itself
+//! fails, nothing was read, so the commit may have landed; an ordinary
+//! error there would have its caller say that nothing was written, and
+//! write `failed`, for an act whose `ok` outcome may stand. The one-outcome
+//! index would refuse that `failed` once the commit landed, but the answer
+//! would stay false. Only an outcome read as absent, once the original
+//! transaction has ended, is the commit's own error.
 
 use std::time::Duration;
 
@@ -42,9 +51,10 @@ pub const OUTCOME_LOCK_CLASS: i32 = i32::from_be_bytes(*b"wout");
 /// browser's patience, and past it the act's fate is answered as unknown.
 pub const READ_BACK_BOUND: Duration = Duration::from_secs(30);
 
-/// **A commit's answer was lost and the read-back could not settle it**
-/// within its bound: the original transaction had not ended. No outcome is
-/// written, so a later read of the audit can still settle the act.
+/// **A commit's answer was lost and the read-back could not settle it**:
+/// the original transaction had not ended within the read-back's bound, or
+/// the read-back itself failed. No outcome is written, so a later read of
+/// the audit can still settle the act.
 #[derive(Debug)]
 pub struct OutcomeUnknown;
 
@@ -68,8 +78,10 @@ pub(crate) fn outcome_unknown<T>(result: &anyhow::Result<T>) -> bool {
 /// **The act's `ok` outcome written in its transaction, then the commit**;
 /// where the commit's answer is lost, whether that outcome stands decides,
 /// read once the original transaction has ended: present answers success,
-/// absent the commit's own error, and a wait past its bound an unknown
-/// outcome. `kind` names the act to the log and to the test hooks.
+/// absent the commit's own error, and a wait past its bound, or a read-back
+/// that itself fails, an unknown outcome ([`OutcomeUnknown`]), since
+/// neither read whether the commit landed. `kind` names the act to the log
+/// and to the test hooks.
 pub(crate) async fn commit_with_outcome(
     mut tx: Transaction<'_, Postgres>,
     kind: &'static str,
@@ -113,7 +125,15 @@ pub(crate) async fn commit_with_outcome(
     };
     #[cfg(test)]
     hold_before_the_read_back(kind).await;
-    match outcome_after_its_transaction(store, first).await {
+    #[cfg(test)]
+    let read_back = if fail_the_read_back(kind) {
+        Err(anyhow::anyhow!("a test fault failed the read-back"))
+    } else {
+        outcome_after_its_transaction(store, first).await
+    };
+    #[cfg(not(test))]
+    let read_back = outcome_after_its_transaction(store, first).await;
+    match read_back {
         Ok(Some(true)) => {
             tracing::warn!(
                 "the commit's answer of {kind} was lost ({lost:#}); its outcome stands, so it landed"
@@ -127,9 +147,17 @@ pub(crate) async fn commit_with_outcome(
             );
             Err(anyhow::Error::new(OutcomeUnknown).context(format!("{kind}: {lost:#}")))
         }
-        Err(read) => Err(lost.context(format!(
-            "and whether {kind} landed could not be read back: {read:#}"
-        ))),
+        // **Nothing was read, so nothing is known** (CodeRabbit's review
+        // of #519): the commit may have landed, and its caller must neither
+        // say that it did not nor write `failed` for it.
+        Err(read) => {
+            tracing::error!(
+                "the commit's answer of {kind} was lost ({lost:#}) and whether it landed could not be read back ({read:#}); its outcome is unknown"
+            );
+            Err(anyhow::Error::new(OutcomeUnknown).context(format!(
+                "{kind}: {lost:#}; and whether it landed could not be read back: {read:#}"
+            )))
+        }
     }
 }
 
@@ -180,6 +208,22 @@ thread_local! {
     /// a wait, the COMMIT already sent and left to complete on its own.
     pub(crate) static GIVE_UP_ON_COMMIT: std::cell::Cell<Option<(&'static str, Duration)>> =
         const { std::cell::Cell::new(None) };
+    /// A test's failing of the read-back of the next lost commit answer of
+    /// a kind, as a store that cannot be reached for it would.
+    pub(crate) static FAIL_THE_READ_BACK: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn fail_the_read_back(kind: &'static str) -> bool {
+    FAIL_THE_READ_BACK.with(|f| {
+        if f.get() == Some(kind) {
+            f.set(None);
+            true
+        } else {
+            false
+        }
+    })
 }
 
 #[cfg(test)]
@@ -238,4 +282,83 @@ pub(crate) fn lose_the_commits_answer(kind: &'static str) {
 #[cfg(test)]
 pub(crate) fn the_answer_was_lost() -> bool {
     crate::link::register::FAIL_AFTER_COMMIT.with(|f| f.get().is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::audit::{Principal, Target};
+    use crate::store::read::tests::store;
+
+    const KIND: &str = "commit test";
+
+    async fn first(s: &Store) -> String {
+        let host = Principal::Host {
+            author: Some("lab"),
+        };
+        s.audit_first(host, Target::Authority, KIND)
+            .await
+            .expect("the first record lands")
+    }
+
+    async fn outcomes(s: &Store, first: &str) -> Vec<String> {
+        sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+            .bind(first)
+            .fetch_all(&s.pool)
+            .await
+            .unwrap()
+    }
+
+    /// **A read-back that fails leaves the outcome unknown, and one that
+    /// reads no outcome leaves the commit's own error** (Spec 2.13;
+    /// CodeRabbit's review of #519). First the commit lands, its answer is
+    /// lost and the read-back fails: the act answers [`OutcomeUnknown`],
+    /// saying that it could not be read back, while its `ok` outcome
+    /// stands. Then a commit the store refuses, a deferred constraint of
+    /// the test's own failing at the COMMIT, is read back as absent: the
+    /// error is the commit's own and no unknown, and its `failed` outcome
+    /// is written after. Perturbation: answer the lost commit's error with
+    /// the read-back's as its context where the read-back fails, as before,
+    /// and the first act is no unknown outcome, so its caller would say
+    /// that nothing was written for an act that landed.
+    #[tokio::test]
+    async fn a_read_back_that_fails_leaves_the_outcome_unknown() {
+        let Some(s) = store().await else { return };
+        let landed = first(&s).await;
+        lose_the_commits_answer(KIND);
+        FAIL_THE_READ_BACK.with(|f| f.set(Some(KIND)));
+        let tx = s.pool.begin().await.unwrap();
+        let committed = commit_with_outcome(tx, KIND, &s, &landed).await;
+        assert!(the_answer_was_lost());
+        assert!(
+            FAIL_THE_READ_BACK.with(|f| f.get().is_none()),
+            "the read-back was failed"
+        );
+        assert!(
+            outcome_unknown(&committed),
+            "a read-back that failed read nothing, so the outcome is unknown: {committed:?}"
+        );
+        let said = format!("{:#}", committed.unwrap_err());
+        assert!(said.contains("could not be read back"), "{said}");
+        assert_eq!(outcomes(&s, &landed).await, ["ok"], "the commit landed");
+
+        let refused = first(&s).await;
+        let mut tx = s.pool.begin().await.unwrap();
+        for sql in [
+            "CREATE TEMP TABLE wwt_commit_refused \
+             (n int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP",
+            "INSERT INTO wwt_commit_refused VALUES (1), (1)",
+        ] {
+            sqlx::query(sql).execute(&mut *tx).await.unwrap();
+        }
+        let committed = commit_with_outcome(tx, KIND, &s, &refused).await;
+        assert!(committed.is_err(), "the store refused the commit");
+        assert!(
+            !outcome_unknown(&committed),
+            "an outcome read as absent is the commit's own error: {committed:?}"
+        );
+        assert!(outcomes(&s, &refused).await.is_empty());
+        s.audit_outcome(&refused, false).await.unwrap();
+        assert_eq!(outcomes(&s, &refused).await, ["failed"]);
+    }
 }

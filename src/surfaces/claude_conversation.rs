@@ -1099,12 +1099,12 @@ impl ClaudePanel {
 }
 
 impl ClaudePanel {
-    /// **The panel where the hooks hold the agent** (Spec 2.17): it says so
-    /// and holds no form, since the column sends nothing for the agent; the
-    /// conversation's log stands.
-    pub(crate) fn held_by_hooks(mut self, hooks: bool) -> ClaudePanel {
-        if hooks {
-            self.held = Some(HOOKS_HOLD_PANEL);
+    /// **The panel where the hooks hold the agent** (Spec 2.17): it says so,
+    /// in [`hooks_hold`]'s words, and holds no form, since the column sends
+    /// nothing for the agent; the conversation's log stands.
+    pub(crate) fn held_by_hooks(mut self, said: Option<&'static str>) -> ClaudePanel {
+        if let Some(said) = said {
+            self.held = Some(said);
             self.tie = None;
             self.writes = false;
         }
@@ -1115,18 +1115,21 @@ impl ClaudePanel {
 /// **What the column says where the hooks hold the agent** (Spec 2.17).
 pub const HOOKS_HOLD_PANEL: &str = "The hooks hold this agent: an outside session, the operator's own Claude Code, works in its folder, so this column sends nothing for it. An operator switches it back on the admin's Claude Code page.";
 
-/// **Whether the hooks hold the agent**, for a page drawing the panel: a
-/// path that cannot be read is logged and read as the column's, since the
-/// send's own check refuses a send under the hooks whatever the page drew.
-pub(crate) async fn hooks_hold(store: &Store, agent: &str) -> bool {
+/// **What the panel says where the hooks hold the agent**, none where the
+/// column does: an admin's force-close is said with its remedy (Spec 2.17).
+/// A path that cannot be read is logged and read as the column's, since
+/// the send's own check refuses a send under the hooks whatever the page
+/// drew.
+pub(crate) async fn hooks_hold(store: &Store, agent: &str) -> Option<&'static str> {
     let Ok(id) = agent.parse::<AgentId>() else {
-        return false;
+        return None;
     };
     match store.agent_path(&id).await {
-        Ok(held) => held.path == crate::store::hooks::Path::Hooks,
+        Ok(held) if held.closed.is_some() => Some(super::agent_path::CLOSED_SAID),
+        Ok(held) => (held.path == crate::store::hooks::Path::Hooks).then_some(HOOKS_HOLD_PANEL),
         Err(e) => {
             tracing::error!("the path holding {agent} could not be read for its panel: {e:#}");
-            false
+            None
         }
     }
 }

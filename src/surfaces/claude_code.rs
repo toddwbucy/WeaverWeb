@@ -206,7 +206,8 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             Ask::List { .. }
             | Ask::LayReference { .. }
             | Ask::HooksOpen { .. }
-            | Ask::HooksClose { .. },
+            | Ask::HooksClose { .. }
+            | Ask::HooksForceClose { .. },
         ) => {
             return Err((
                 StatusCode::BAD_REQUEST,

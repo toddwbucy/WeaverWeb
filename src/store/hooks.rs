@@ -23,6 +23,10 @@ use crate::store::key::AgentId;
 
 /// The action every switch of the path is audited under.
 pub const PATH_ACTION: &str = "agent path";
+/// **The action an admin's force-close is audited under** (Spec 2.17; the
+/// operator's pick of 2026-12-24), its reason on its row (migration
+/// `0085`).
+pub const FORCE_CLOSE_ACTION: &str = "agent force close";
 
 /// **Which path holds an agent** (Spec 2.17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +65,31 @@ pub struct PathHeld {
     pub path: Path,
     /// Who switched it and when, none where no switch was written.
     pub set: Option<(String, DateTime<Utc>)>,
+    /// **The force-close on this version**, none where none was made: the
+    /// folder closed at its top, the column not taking it, and the agent
+    /// needing the operator (migration `0085`).
+    pub closed: Option<Closed>,
+}
+
+/// **An admin's force-close of the version that holds** (Spec 2.17): the
+/// word the switch's check refused with, the admin and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closed {
+    pub reason: String,
+    pub by: String,
+    pub at: DateTime<Utc>,
+}
+
+/// **Why a force-close was not written.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForceRefusal {
+    /// The admin's session or grant is gone, the agent's row, or the
+    /// version the page read.
+    Admin(Refusal),
+    /// The column holds the agent, so the switch is the way.
+    NotHooks,
+    /// The version that holds is force-closed already.
+    Already,
 }
 
 /// **Why a switch was not written.**
@@ -138,8 +167,11 @@ impl Store {
     /// where none stands.
     pub async fn agent_path(&self, agent: &AgentId) -> anyhow::Result<PathHeld> {
         let row = sqlx::query(
-            "SELECT version, path, person_id, set_at FROM agent_path WHERE agent_id = $1 \
-             ORDER BY version DESC LIMIT 1",
+            "SELECT p.version, p.path, p.person_id, p.set_at, c.reason, \
+             c.person_id AS closed_by, c.closed_at FROM agent_path p \
+             LEFT JOIN agent_path_closed c \
+             ON c.agent_id = p.agent_id AND c.path_version = p.version \
+             WHERE p.agent_id = $1 ORDER BY p.version DESC LIMIT 1",
         )
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
@@ -149,12 +181,18 @@ impl Store {
                 version: 0,
                 path: Path::Column,
                 set: None,
+                closed: None,
             },
             Some(row) => PathHeld {
                 version: row.get("version"),
                 path: Path::of(row.get::<String, _>("path").as_str())
                     .ok_or_else(|| anyhow::anyhow!("a path the store holds is not known"))?,
                 set: Some((row.get("person_id"), row.get("set_at"))),
+                closed: row.get::<Option<String>, _>("reason").map(|reason| Closed {
+                    reason,
+                    by: row.get("closed_by"),
+                    at: row.get("closed_at"),
+                }),
             },
         })
     }
@@ -230,6 +268,71 @@ impl Store {
         .await?;
         commit_with_outcome(tx, PATH_ACTION, self, first).await?;
         Ok(Ok(version))
+    }
+
+    /// **An admin's force-close of the agent's hooks folder** (Spec 2.17),
+    /// after its first record and the service's close: refused where the
+    /// admin's authority or the agent's row is gone, stale where a switch
+    /// was written since `read`, where the column holds the agent, and where
+    /// the version that holds is force-closed already. Its row and its `ok`
+    /// outcome commit together.
+    pub async fn agent_path_force_close(
+        &self,
+        admin: &str,
+        session_id: i64,
+        first: &str,
+        agent: &AgentId,
+        read: i64,
+        reason: &str,
+    ) -> anyhow::Result<Result<(), ForceRefusal>> {
+        let mut tx = self.identity_transaction().await?;
+        if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
+            return Ok(Err(ForceRefusal::Admin(refusal)));
+        }
+        let stands: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM agent WHERE agent_id = $1 \
+             AND (gate_state = 'live' OR admin_state = 'live'))",
+        )
+        .bind(agent.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
+        if !stands {
+            return Ok(Err(ForceRefusal::Admin(Refusal::NoSuchAgent)));
+        }
+        let head = sqlx::query(
+            "SELECT p.version, p.path, c.reason FROM agent_path p LEFT JOIN agent_path_closed c \
+             ON c.agent_id = p.agent_id AND c.path_version = p.version \
+             WHERE p.agent_id = $1 ORDER BY p.version DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (version, path, closed): (i64, String, Option<String>) = match head {
+            Some(row) => (row.get("version"), row.get("path"), row.get("reason")),
+            None => (0, Path::Column.word().to_owned(), None),
+        };
+        if version != read {
+            return Ok(Err(ForceRefusal::Admin(Refusal::Stale)));
+        }
+        if path != Path::Hooks.word() {
+            return Ok(Err(ForceRefusal::NotHooks));
+        }
+        if closed.is_some() {
+            return Ok(Err(ForceRefusal::Already));
+        }
+        sqlx::query(
+            "INSERT INTO agent_path_closed (agent_id, path_version, reason, person_id, \
+             first_record) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(agent.as_str())
+        .bind(version)
+        .bind(reason)
+        .bind(admin)
+        .bind(first)
+        .execute(&mut *tx)
+        .await?;
+        commit_with_outcome(tx, FORCE_CLOSE_ACTION, self, first).await?;
+        Ok(Ok(()))
     }
 
     /// **Whether an agent stands** for the door's pairing: in the register

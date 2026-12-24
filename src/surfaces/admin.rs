@@ -189,6 +189,19 @@ pub(crate) async fn writer(
     target: Target<'_>,
     action: &str,
 ) -> Result<Session, Response> {
+    writer_saying(store, policy, headers, target, action, NOT_AN_ADMIN).await
+}
+
+/// **[`writer`], its refusal of a person holding no admin grant in a text
+/// of the write's own** (the force-close's, Spec 2.17), the record the same.
+pub(crate) async fn writer_saying(
+    store: &Store,
+    policy: &Policy,
+    headers: &HeaderMap,
+    target: Target<'_>,
+    action: &str,
+    not_an_admin: &'static str,
+) -> Result<Session, Response> {
     match admin_session(store, policy, headers).await? {
         Ok(session) => Ok(session),
         Err(session) => {
@@ -200,7 +213,7 @@ pub(crate) async fn writer(
                 .audit_refusal(principal, target, action, "not an admin")
                 .await
             {
-                Ok(_) => Err((StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response()),
+                Ok(_) => Err((StatusCode::FORBIDDEN, not_an_admin).into_response()),
                 Err(e) => {
                     tracing::error!("a refusal of {action} was not recorded: {e:#}");
                     Err(fault(e))

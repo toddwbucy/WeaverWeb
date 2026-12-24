@@ -41,6 +41,9 @@
     verb the poll offers later has one. -#}
 <h1>{{ label }}</h1>
 <p class="lede"><span class="mono">{{ agent_id }}</span>; your roles: {{ roles }}</p>
+{%- if let Some(closed) = closed %}
+<p class="note read" id="force-closed"><span class="status fail">needs the operator</span> {{ closed }}</p>
+{%- endif %}
 <div class="grid two">
 <div class="stack">
   {%- if let Some(prompt) = prompt %}

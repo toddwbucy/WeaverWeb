@@ -697,6 +697,22 @@ pub(crate) fn close_to(dir: &Dir, uid: u32) -> Result<u64, Refusal> {
     Ok(set)
 }
 
+/// **The agent's folder closed to `uid` at its top alone** (Spec 2.17,
+/// `hooks_force_close`): the account's entry taken from the folder's own
+/// access list and its default list removed, on the folder's descriptor,
+/// with no walk. What is inside keeps its lists, which reach nothing once
+/// the folder's entry is gone.
+pub(crate) fn close_top(dir: &Dir, uid: u32) -> Result<(), Refusal> {
+    let top = Held::of(dir).ok_or_else(|| folder_unreadable(&"it could not be opened"))?;
+    write_acl(
+        &top.0,
+        ACCESS,
+        &without_user(access_of(&top.0).map_err(|e| folder_unreadable(&e))?, uid),
+    )
+    .and_then(|()| remove_acl(&top.0, DEFAULT))
+    .map_err(|e| folder_unreadable(&e))
+}
+
 /// **`reference/` and `state/` read only to `uid` again**, where the agent's
 /// folder is open to it: after a laying, since a folder made in an open
 /// folder takes its default list, and a file laid there is new.

@@ -131,6 +131,14 @@ pub enum Ask {
     /// outside session may have left. The server's own ask, at a switch to
     /// `column`.
     HooksClose { agent: String },
+    /// **The agent's folder closed to the operator's account at its top
+    /// alone** (Spec 2.17, the force-close; the operator's pick of
+    /// 2026-12-24): admitted only where `hooks_close`'s own check refuses
+    /// the agent's own folder `unreadable` or `not_a_file`, refused
+    /// `closable` where it passes, `drafts_unreadable` where the drafts
+    /// folder's root cannot be read, and with the check's word where it
+    /// refuses otherwise. The server's own ask, at an admin's force-close.
+    HooksForceClose { agent: String },
     /// The credential replaced, of the kind named.
     CredentialSet { kind: Kind, value: Secret },
     /// The credential checked.
@@ -157,6 +165,7 @@ impl Ask {
             Ask::LayReference { .. } => "lay_reference",
             Ask::HooksOpen { .. } => "hooks_open",
             Ask::HooksClose { .. } => "hooks_close",
+            Ask::HooksForceClose { .. } => "hooks_force_close",
             Ask::CredentialSet { .. } => "credential_set",
             Ask::CredentialCheck => "credential_check",
             Ask::CredentialClear => "credential_clear",
@@ -357,6 +366,13 @@ pub enum Answer {
         uid: u32,
         open: bool,
         set: u64,
+    },
+    /// **The agent's folder closed at its top alone** (`hooks_force_close`):
+    /// the account it was closed to, and the word `hooks_close`'s check
+    /// refused with, `unreadable` or `not_a_file`.
+    HooksForceClosed {
+        uid: u32,
+        reason: String,
     },
     Credential(Credential),
     /// A draft's test, run: its end, its exit, its time, and the tail of

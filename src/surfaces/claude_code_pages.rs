@@ -645,11 +645,13 @@ impl Shown {
             },
             // **The hooks' asks are the server's own** (Spec 2.17), and no
             // form asks them.
-            Answer::Listed(_) | Answer::HooksFolder { .. } => Shown::Refused {
-                word: "other".to_owned(),
-                message: "the service answered one of the hooks' asks, which no form asks"
-                    .to_owned(),
-            },
+            Answer::Listed(_) | Answer::HooksFolder { .. } | Answer::HooksForceClosed { .. } => {
+                Shown::Refused {
+                    word: "other".to_owned(),
+                    message: "the service answered one of the hooks' asks, which no form asks"
+                        .to_owned(),
+                }
+            }
             // **A person's write is the draft page's own ask**
             // (`loop_hand`), never a panel form's.
             Answer::Written { .. } => Shown::Refused {
@@ -744,6 +746,8 @@ struct PanelPage {
     paths: Vec<super::agent_path::PathRow>,
     /// What does not hold for a hooks session (Spec 2.17).
     hooks_said: &'static str,
+    /// What a force-closed agent's row says, with the remedy (Spec 2.17).
+    closed_said: &'static str,
 }
 
 #[derive(Template)]
@@ -788,6 +792,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> 
                 Err(e) => return fault(e),
             },
             hooks_said: HOOKS_SAID,
+            closed_said: super::agent_path::CLOSED_SAID,
         }
         .render(),
         Which::Credential => CredentialPage {

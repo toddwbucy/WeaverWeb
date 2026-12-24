@@ -1520,8 +1520,18 @@ async fn the_loops_asks_go_through_admin_con_as_the_persons_own() {
         Answer::Admin {
             exit_code: Some(0),
             object: Some(object),
-            gate: Some(_),
-        } => assert_eq!(object, installed),
+            gate: Some(gate),
+        } => {
+            assert_eq!(object, installed);
+            // **A session's install enrolls no gate**, before the row is
+            // read or anything is asked of gate-con (Spec 2.17).
+            assert_eq!(
+                gate,
+                crate::surfaces::loop_install::gate_said(
+                    &crate::link::gate_enrollment::Gate::NotFromHooks
+                )
+            );
+        }
         other => panic!("not installed: {other:?}"),
     }
     // **Each verb's own first record is the hooks'**, with the claim.

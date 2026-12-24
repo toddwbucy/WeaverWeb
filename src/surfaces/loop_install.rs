@@ -228,6 +228,7 @@ pub fn gate_said(gate: &Gate) -> String {
                 CredentialState::None => "none",
             }
         ),
+        Gate::NotFromHooks => "gate-con: not enrolled from the hooks, since a session mints no credential; a person's install on the agent page enrolls it.".to_owned(),
         Gate::NotCarried => "gate-con: not enrolled here, since admin's service speaks an earlier version of the operator contract; a later install enrolls it.".to_owned(),
         Gate::Enrolled {
             fingerprint,

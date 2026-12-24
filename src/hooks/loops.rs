@@ -293,8 +293,9 @@ impl Asked {
     }
 
     /// **`install_loop`** (Spec 2.17, 6.5 act d): the saved version named,
-    /// installed by `name` at `cap` through the console's install, gate-con
-    /// enrolled after it as an install by hand enrolls it. `install-loop`
+    /// installed by `name` at `cap` through the console's install, which
+    /// enrolls no gate-con for a hooks asker (`Gate::NotFromHooks`), since a
+    /// session mints no credential. `install-loop`
     /// is judged before the version is read, so a person whose roles do not
     /// carry it learns nothing of which versions are saved (#489).
     #[cfg(feature = "enrollment")]

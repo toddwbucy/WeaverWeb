@@ -102,6 +102,10 @@ pub enum Gate {
     },
     /// Stopped at `step`, and why.
     Stopped { step: Step, why: String },
+    /// **The install was a hooks session's** (Spec 2.17): a session mints
+    /// no credential, so nothing of gate-con was asked, and a person's own
+    /// install on the agent page enrolls it.
+    NotFromHooks,
 }
 
 impl Console<'_> {
@@ -153,6 +157,12 @@ impl Console<'_> {
 
     /// **The enrollment after an install that answered `loop_installed`.**
     async fn enroll(&self, admission: Option<Admission>, asker: &Asker, agent: &AgentId) -> Gate {
+        // **Never from the hooks**, before the row is read or anything is
+        // asked: the enrollment signs a credential, which no session's ask
+        // does (Spec 2.17's never-list).
+        if asker.hooks.is_some() {
+            return Gate::NotFromHooks;
+        }
         let stop = |step, why: String| Gate::Stopped { step, why };
         let row = match self.store.agent(agent).await {
             Ok(Some(row)) => row,

@@ -7061,9 +7061,12 @@ the ring and the tables column (below), and the board stands until section 6.5's
 `/agents/{agent}/loop?board=open`, and wherever the query carries a member of the board's own
 (`object`, `part`, `wire`, `strip`), so a link to it from before 2b still opens it; its forms
 post where they did. The rail carries the agent page's views beside the setup's tabs, the
-loop, the database and the board, the one shown marked. The text from "**The loop the agent
-runs**" below describes the board; where it or section 9 names the Loop page or its address
-for the board, the board is at `?board=open` since 2b. **Act 2c landed on 2026-12-15**: the
+loop, the database and the board, the one shown marked; since 2026-12-24 (section 6.5,
+act (e), R0) it carries the data cycle, the database and the board, the Agent tab opens
+the data cycle, and the ring is linked from the agent's own page alone. The text from
+"**The loop the agent runs**" below describes the board; where it or section 9 names the
+Loop page or its address for the board, the board is at `?board=open` since 2b. **Act 2c
+landed on 2026-12-15**: the
 agent's chat stands as the ring's far column (below), and the Person step reads it. **Act 3a
 landed on 2026-12-15**: the columns are moved and kept per person, and a table opens wide
 (below). **Act 3b landed on 2026-12-16**: the selection fills the columns with the rows Weaver
@@ -7948,10 +7951,12 @@ frame, the trace and the harness's lines, act J2).
 `src/surfaces/loop_board.rs`; act J2, the read-only board). `GET /agents/{agent}/loop` is
 the page in its grid, in `main.workspace.full`, read by every grant holder as every
 reading page is. **The Agent tab** (act 2a): the setup's last step is named Agent, and where
-Confirm stands and the box is paired it opens this page; before that it opens the setup's
-Agent step. On this page an admin reading an agent whose setup is paired sees the setup's steps
-in the rail, the Agent tab marked; anyone else sees the stage's mark alone; and every reader
-sees the agent page's two views beside them, the loop and the database. **The head**
+Confirm stands and the box is paired it opens the agent page, at this address until
+2026-12-24 and at the data cycle's since (section 6.5, act (e), R0); before that it opens
+the setup's Agent step. On this page an admin reading an agent whose setup is paired sees
+the setup's steps in the rail, the Agent tab marked; anyone else sees the stage's mark
+alone; and every reader sees the agent page's two views beside them, the loop and the
+database. **The head**
 names the agent, its maintenance mark (in maintenance where the register row says
 `unloaded`, live where it names another state, and that the state was never read where it
 names none), the tuple's chips, and Run end to end drawn disabled with its reason. **The
@@ -8943,8 +8948,9 @@ acts add their panes to it and state them here.
 
 **Where it sits.** `GET /agents/{agent}/loop/panes` since act J2, one plain link from
 the Loop page's grid (above), which holds `GET /agents/{agent}/loop`; one page per
-agent, in stage 1 Declare. The setup's Agent step links to the grid where the setup is
-confirmed and paired, and the agent page links to it under its Declare pane (section
+agent, in stage 1 Declare. The setup's Agent step linked to the grid where the setup is
+confirmed and paired until 2026-12-24, and links the data cycle since (section 6.5, act
+(e), R0); the agent's own page links to the grid under its Declare pane (section
 2.13). Its text panes carry `1 Declare`; its reload pane carries `3 Run`, since reload
 is Run's verbs. The eight stages stay. **Every grant holder reads it**, and an agent
 the person holds no grant on answers exactly as an unknown one (404), the identity
@@ -10703,11 +10709,16 @@ follows the design system (`docs/design/system/README.md`).
   before its Save.
 
 **The page's address** is `GET /agents/{agent}/cycle`, a view of the Agent tab beside the
-loop, the database and the board in its rail, under the agent page's grant rule (section
+database and the board in its rail, under the agent page's grant rule (section
 6.3: an agent without a grant answers 404, as an unknown one). `turn=<turn>` selects a turn
 of the window; without it the page opens on the latest turn and follows the next as it
-starts. When the page covers the three views, the Agent tab opens on it. The address and
-the window below stand on the operator's word of 2026-12-17.
+starts. **The Agent tab opens on it** since act (e)'s first stage (R0, 2026-12-24, below):
+the setup's rail's Agent step and the setup's Agent pane link this address where they
+linked the loop's, and the rail lists the data cycle, the database and the board, the
+ring's link gone from it. The ring stands at the loop's address until R1, linked from the
+agent's own page. Confirm's Next and a passed check of the model keep opening the database
+until act (c) lands whole (below). The address and the window below stand on the
+operator's word of 2026-12-17.
 
 **The lanes.**
 
@@ -11095,7 +11106,19 @@ reads. Act (c) is editing in place. Act (d) builds the faces the operator approv
 2026-12-18 (a conversation per routes position,
 Install tables, named loops) on this page, after WeaverAgent's act S15-B reaches its main.
 Act (e) retires section 6.3's three views, once (b) to (d) cover what they do, and the
-board with them. Act (f) builds the caught mark, the State lane's counts from the trace and
+board with them, in four stages (the operator's ruling of 2026-12-18). **R0 landed on
+2026-12-24** and removes nothing: the code this page, the hooks (section 2.17) and the
+other kept pages read moves out of the modules the later stages delete (the steps an ask
+shares and what came of it to `surfaces::ask`, a loop's install's words to
+`surfaces::cycle_loops`, what an install of the tables gathers and says to
+`surfaces::tables`, the chat's facts and the maintenance mark to `surfaces::cycle`, the
+wire file's save to `surfaces::cycle_loop`, and the board's address out of the ring's
+file), the Agent tab opens on this page, and the rail no longer links the ring. No address
+answers 303 here yet: the loop's address draws the ring until R1 removes it, and the
+Prepare state address answers the database until R3. A Claude Code turn's "On the Loop
+page" link keeps opening the board, which draws the diagram the turn proposed, until R2.
+R1 removes the ring, R2 the board, R3 the database, each once what it holds has its home.
+Act (f) builds the caught mark, the State lane's counts from the trace and
 the Filter lane's rules, once WeaverAgent's filter is merged. Their
 assertions, each enforced with its `conforms:` header and its section 9 row measured by
 the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, b;
@@ -17274,7 +17297,7 @@ ran.
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |
-| the console installs a saved version alone, judged on `install-loop` before the version is read, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (sections 6.3, 7.4) | perturbations in `src/loop_install_tests.rs`, each measured 2026-12-01 unless dated: `the_grant_of_install_loop_is_judged_before_the_version`, the grant judged on `show`, and the version never saved is answered 404 (measured 2026-12-20, #489); `each_pane_says_the_first_reason_it_is_not_offered`, the ceiling read before the capability, and a connection that stated no `loop` reads the ceiling's reason; `the_loop_page_offers_install_and_read_back_or_says_why_not`, Install drawn offered whatever its reason, and the observer's page carries it enabled; `an_install_lays_the_saved_version_named_and_draws_admins_answer`, the head installed whatever the form names, and the frame carries the second version's digest; `an_install_names_a_saved_version_of_the_agents_alone`, the version resolved without its agent, and another agent's is framed, and migration `0045`'s trigger dropped, and the store's row naming no saved version lands; `read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran`, the head marked against itself, and a head that differs reads "the same as laid". In `src/surfaces/loop_install.rs`: the form's identity unchecked, and `the_install_form_names_one_saved_version_once` fails; a refusal said by its kind alone, and `a_refusal_is_said_in_its_own_words` fails; an unconfirmed install mapped as a refusal, and `an_install_lays_the_saved_version_named_and_draws_admins_answer` answers 500; `fault` left out of the unconfirmed kinds, and the same test reads an install that ran as not installed; a refused read's laid state drawn as none, and `read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran` reads no loop laid; a stop at the enrollment's write said as one before it, and `gate_cons_words_promise_only_what_is_known` fails (each measured 2026-12-01) |
+| the console installs a saved version alone, judged on `install-loop` before the version is read, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (sections 6.3, 7.4) | perturbations in `src/loop_install_tests.rs`, each measured 2026-12-01 unless dated: `the_grant_of_install_loop_is_judged_before_the_version`, the grant judged on `show`, and the version never saved is answered 404 (measured 2026-12-20, #489); `each_pane_says_the_first_reason_it_is_not_offered`, the ceiling read before the capability, and a connection that stated no `loop` reads the ceiling's reason; `the_loop_page_offers_install_and_read_back_or_says_why_not`, Install drawn offered whatever its reason, and the observer's page carries it enabled; `an_install_lays_the_saved_version_named_and_draws_admins_answer`, the head installed whatever the form names, and the frame carries the second version's digest; `an_install_names_a_saved_version_of_the_agents_alone`, the version resolved without its agent, and another agent's is framed, and migration `0045`'s trigger dropped, and the store's row naming no saved version lands; `read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran`, the head marked against itself, and a head that differs reads "the same as laid". In `src/surfaces/loop_install.rs`: the form's identity unchecked, and `the_install_form_names_one_saved_version_once` fails; a refusal said by its kind alone, and `a_refusal_is_said_in_its_own_words` fails (in `src/surfaces/ask.rs` since 2026-12-24, where `in_its_words` stands); an unconfirmed install mapped as a refusal, and `an_install_lays_the_saved_version_named_and_draws_admins_answer` answers 500; `fault` left out of the unconfirmed kinds, and the same test reads an install that ran as not installed; a refused read's laid state drawn as none, and `read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran` reads no loop laid; a stop at the enrollment's write said as one before it, and `gate_cons_words_promise_only_what_is_known` fails (in `src/surfaces/cycle_loops.rs` since 2026-12-24, where `gate_said` stands; each measured 2026-12-01) |
 | gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves`: ask the enrollment after any install, and the refused install is followed by a request; carry the admin plane's certificate in the answer, and the answer is found carrying it; enroll a gate reading `live` as one reading `none`, and the later install asks again; `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's re-read of the gate, and the second write fails as a moved row; drop the grant's check, and the observer's write moves the gate; in `src/link/admin_con_tests.rs`, against the real listener, admin-con and the fake service running this repository's `request` and `adopt`, `gate_con_is_enrolled_at_the_loops_install_through_admin_con`: state no `gate` in admin-con's hello, and the install enrolls nothing; `a_version_2_service_states_no_gate_and_an_install_enrolls_nothing`: let the service invoker speak the enrollment at version 2, and the listener reads the connection as taking it (each measured 2026-12-01); `the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line`: drop the check of both lines in the ceiling, and a ceiling lacking `gate-adopt` is sent the request (measured 2026-12-01); `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's check of the admin credential, and a write over a credential since replaced moves the gate (measured 2026-12-01); `a_request_answered_over_a_replaced_admin_credential_writes_nothing`: compare the row's admin fingerprint read before the request instead of the answering connection's, and a request answered over the replaced box's connection moves the gate (measured 2026-12-01) |
 | `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |

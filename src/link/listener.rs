@@ -5047,9 +5047,7 @@ impl Inner {
         let beside = act.beside();
         let needs = act.needs();
         let by_passed = |what: &str| {
-            tracing::error!(
-                "{agent}: a person's {verb} was not asked: {what} by its asker's deadline"
-            );
+            tracing::error!("{agent}: a person's {verb} was not asked: {what}");
             VerbError::Stalled
         };
         let reserved = match by {
@@ -5060,12 +5058,18 @@ impl Inner {
             // own.
             Some(by) => match tokio::time::timeout_at(by, self.reserve(agent, plane)).await {
                 Ok(reserved) => reserved,
-                Err(_) => return Err(by_passed("no slot on the connection was had")),
+                Err(_) => {
+                    return Err(by_passed(
+                        "no slot on the connection was had by its asker's deadline",
+                    ));
+                }
             },
         };
         let start = tokio::time::Instant::now();
         if by.is_some_and(|by| start >= by) {
-            return Err(by_passed("no slot on the connection was had"));
+            return Err(by_passed(
+                "a slot on the connection was had only past its asker's deadline",
+            ));
         }
         // **One deadline from the place to the commit** (6b1's rule: nothing
         // waits unboundedly on the store), an instant read at each await.
@@ -5430,7 +5434,9 @@ impl Inner {
         // before it was ready at its first poll: the caller has answered
         // that nothing was asked, and `Unsent` answers the first `failed`.
         if by.is_some_and(|by| tokio::time::Instant::now() >= by) {
-            return Err(by_passed("the enqueue was not reached"));
+            return Err(by_passed(
+                "the enqueue was not reached by its asker's deadline",
+            ));
         }
         // **The enqueue, through the slot reserved before the hold**: no
         // wait, so nothing of the peer runs under the hold.

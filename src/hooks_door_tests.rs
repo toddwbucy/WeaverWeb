@@ -2386,7 +2386,9 @@ async fn a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome() {
 ///
 /// Perturbation: drop the caller's deadline in `Listener::ask_under_by`
 /// (ask by the silence bound alone), and the door answers at the silence
-/// bound.
+/// bound. The timing assertion carries it: the "no frame once released"
+/// assertion cannot fail under it, since the stall sits inside the
+/// listener's own bound, which has dropped the paused ask by the release.
 #[tokio::test]
 async fn an_ask_that_stalls_before_its_enqueue_ends_at_the_doors_deadline() {
     use crate::link::listener::AskPoint;
@@ -2426,6 +2428,132 @@ async fn an_ask_that_stalls_before_its_enqueue_ends_at_the_doors_deadline() {
     );
     assert_eq!(
         door_outcomes(&store, "hooks remove_loop").await,
+        [Some("failed".to_owned())]
+    );
+}
+
+/// **An ask held past the door's deadline after its first record is never
+/// enqueued** (the Planner's review of #509; Spec 2.17): the ask is stopped
+/// under the listener's hold, its first record and the record beside it
+/// written and the frame not yet sent, where no bound of the hold's runs,
+/// until past half the silence bound from the reservation's taking, then
+/// let go. No frame reaches admin-con, the session is answered that
+/// admin-con was not asked, the door's record is `failed`, and so is the
+/// verb's own first record.
+///
+/// Perturbation: drop the check of the caller's deadline just before the
+/// enqueue in `ask_held`, and the frame reaches admin-con.
+#[tokio::test]
+async fn an_ask_held_past_the_doors_deadline_after_its_first_record_is_never_enqueued() {
+    use crate::link::listener::AskPoint;
+    use std::time::Duration;
+    const SILENCE: Duration = Duration::from_secs(4);
+    let Some(mut rig) = Rig::with_loops_within(Who::Bea, SILENCE).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let (reached, release) = rig.o.rig.listener.pause_ask_at(AskPoint::UnderHold);
+    let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    reached.notified().await;
+    // The reservation was taken before the ask reached its hold, so its
+    // deadline has passed once half the bound has from here.
+    tokio::time::sleep(SILENCE / 2 + Duration::from_millis(300)).await;
+    release.notify_one();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), next_frame(&mut rig.o.admin_con))
+            .await
+            .is_err(),
+        "a frame reached admin-con"
+    );
+    let answer = asked.await.unwrap();
+    let (word, message) = refused(&answer);
+    assert_eq!(word, "unavailable", "{answer:?}");
+    assert!(
+        message.starts_with("admin-con was not asked within"),
+        "{message}"
+    );
+    assert_eq!(
+        door_outcomes(&store, "hooks remove_loop").await,
+        [Some("failed".to_owned())]
+    );
+    let verb = || async {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT o.outcome FROM audit f LEFT JOIN audit o ON o.answers = f.audit_id \
+             WHERE f.action LIKE '%remove-loop%' AND f.method = 'hooks' \
+             AND f.answers IS NULL AND f.refusal IS NULL",
+        )
+        .fetch_all(&store.pool)
+        .await
+        .unwrap()
+    };
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    while verb().await != [Some("failed".to_owned())] {
+        assert!(tokio::time::Instant::now() < until, "{:?}", verb().await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// **The door's own reads before its ask end at its deadline** (the
+/// Planner's review of #509; Spec 2.17): an install's read of the saved
+/// version waits on a lock another transaction holds on the agent's loop
+/// versions past half the silence bound. The door answers within about
+/// half the bound that admin-con was not asked, the reservation is free,
+/// no frame reaches admin-con once the lock is let go, and the door's
+/// record is `failed`.
+///
+/// Perturbation: read the version without `Asked::prepared` in
+/// `install_loop`, and the door does not answer within three quarters of
+/// the silence bound.
+#[cfg(feature = "enrollment")]
+#[tokio::test]
+async fn a_read_of_the_doors_own_past_its_deadline_asks_admin_con_nothing() {
+    use std::time::Duration;
+    const SILENCE: Duration = Duration::from_secs(4);
+    let Some(mut rig) = Rig::with_loops_within(Who::Bea, SILENCE).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    crate::loop_tests::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
+    let version = store.loop_head(&karl).await.unwrap().unwrap().loop_id;
+    let mut lock = store.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE agent_loop IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let asked_at = tokio::time::Instant::now();
+    let mut asked = rig.spawn_ask(
+        "install_loop",
+        serde_json::json!({ "name": "triage", "cap": 3, "version": version }),
+    );
+    let answered = tokio::time::timeout(SILENCE * 3 / 4, &mut asked).await;
+    let waited = asked_at.elapsed();
+    let free = crate::surfaces::claude_code::reserved(karl.as_str())
+        .try_lock()
+        .is_ok();
+    lock.rollback().await.unwrap();
+    let answer = match answered {
+        Ok(answer) => answer.unwrap(),
+        Err(_) => panic!("the door did not answer within {:?}", SILENCE * 3 / 4),
+    };
+    let (word, message) = refused(&answer);
+    assert_eq!(word, "unavailable", "{answer:?}");
+    assert!(
+        message.starts_with("admin-con was not asked within"),
+        "{message}"
+    );
+    assert!(waited < SILENCE * 3 / 4, "the door waited {waited:?}");
+    assert!(free, "the reservation is still held");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), next_frame(&mut rig.o.admin_con))
+            .await
+            .is_err(),
+        "a frame reached admin-con"
+    );
+    assert_eq!(
+        door_outcomes(&store, "hooks install_loop").await,
         [Some("failed".to_owned())]
     );
 }

@@ -4735,7 +4735,8 @@ passage makes a choice that waits for a ruling, it says "this document's electio
   `live`, which is the enrollment write; and only then `gate_adopt`. An install that did not
   answer `LoopInstalled`, a gate reading `live` or `revoked`, and an admin-con that stated no
   `gate` each ask nothing of gate-con. **A gate is enrolled once**, by whichever install lands
-  first, a person's on the page or a session's.
+  first, a person's on the page or a session's, and two installs never enroll one agent at the
+  same time (below).
 - **The principal is a person, and no browser session.** The enrollment write's principal is the
   person the door maps the peer's uid to (`hooks_people`), by the method `hooks`, with the
   session's identifier beside them as an unverified claim, as for every hooks ask (above). No
@@ -4779,6 +4780,49 @@ passage makes a choice that waits for a ruling, it says "this document's electio
     gate `none`; its admin plane `live`; and its admin credential the one whose connection
     answered the request. So a disable or a revocation committed after the install was asked
     refuses the write.
+- **One enrollment of an agent at a time** (the Planner's review of #520). Every enrollment of
+  one agent, a person's from the agent page and a session's through the door alike, is
+  serialized from before its row is read to its end: the answer to `gate_adopt`, the listener's
+  bound for it where no answer comes, or the stop that ends it sooner. **The reason is the box's
+  one request.** The box keeps one request, a request asked again replaces its key, and an
+  adopt against an earlier request is refused `key_mismatch` (section 8.2). Two enrollments
+  that interleave can so leave a gate with no way back. The first asks its request. The
+  second's request replaces the first's key. The first's write moves the gate to `live` with a
+  certificate of the replaced key. The second's write is refused `gate_not_none`. The first's
+  adopt is refused `key_mismatch`. The gate then reads `live` with no config laid, the state
+  section 8.2 holds open. No check of the write's sees it, since each write is right by the
+  row it reads, and the authority lock holds only from the signature to the write's commit.
+  - **The mechanism is a lock of the agent's own, the enrollment lock** (this document's
+    election of 2026-12-24), kept in the server's memory as the reservation and the listing
+    lock are. The console's enrollment, the one path both installs go through, takes it before
+    it reads the row and holds it to the enrollment's end. It is not the reservation: a
+    person's install on the page takes no reservation, a column send holds the reservation for
+    a whole run, and a hooks act lets its reservation go before its adopt ends (below). The server
+    is the one process that enrolls a gate by its request, since no register verb moves a gate
+    from `none` (section 2.12). So a lock in its memory covers every enrollment, and a restart
+    ends each enrollment in flight together with its lock.
+  - **An enrollment that finds the lock held waits for it** as it waits for the authority
+    lock: for the enrollment's `LOCK_WAIT`, 30 s, and a hooks install's never past its act's
+    deadline (below), its reservation held meanwhile. Once it holds the lock it reads the row.
+    So where the first enrolled, the second reads `live`, asks nothing and answers
+    `already_enrolled`, and where the first stopped with the gate `none`, the second enrolls.
+    One that does not get the lock within its wait reads no row and asks nothing of gate-con.
+    It answers `not_enrolled` with `enrolling`, and a person's install says the same on its
+    page: another install was enrolling the agent's gate-con, and a later install enrolls it
+    where that one did not.
+  - **An abandoned request is safe under the lock.** A `gate_request` the deadline cut, sent
+    and not answered, leaves the box a key and its request. Nothing is signed for it, then or
+    later, since the enrollment that asked it ends before its lock is let go, and an ended
+    enrollment signs nothing. The next enrollment asks a request of its own, which replaces
+    that key, and the console signs that request alone (section 8.2). admin-con runs one verb
+    at a time, in arrival order (section 7.2), so a request the door stopped waiting for runs
+    before the later one and never after it, and the key the box holds at the adopt is the one
+    the certificate names.
+  - **The page's half is owed too.** As built, a person's install takes no such lock, so two
+    installs asked from the page at the same time can leave the state above today. That is a
+    fault of the code as built and not of the hooks' act, and its fix is owed on its own
+    account (section 9), before that act or with it. Until the lock is built, this item states
+    a rule no code holds.
 - **The reservation and the one deadline.** `install_loop` is an acting ask, and the enrollment
   is the same act's last steps, run in the act's own task under the agent's reservation, the
   path judged `hooks` and unmarked under it. It sits inside the act's one deadline, half the
@@ -4842,6 +4886,7 @@ gate-con's, since nothing of gate-con was asked.
 | `not_adopted` | the write committed, and `gate_adopt` was refused or not answered; `gate_why` says which | `live`, with no config laid as far as the console knows; the register's verbs alone move it (section 8.2) |
 
 **`gate_why` is one word of a closed list**, beside `not_enrolled` and `not_adopted` alone:
+`enrolling`, the agent's enrollment lock held by another install past this one's wait;
 `outside_ceiling`, the ceiling lacking either line; `not_granted`, the person disabled or their
 grants no longer carrying `install-loop`; `busy`, no place among the person's asks or the
 connection's slots; `not_connected`, admin-con not connected; `deadline`, the act's deadline
@@ -15775,6 +15820,17 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   uid to, by the method `hooks`. The write then checks again that the person is enabled
   where it checks a session here, the door's answer carries nothing of the credential, and
   every other step of this section stands as it is. Section 2.17 states it whole.
+- **One enrollment of an agent at a time, owed** (the Planner's review of #520). As built, no
+  lock holds an agent's enrollment from its `gate_request` to its `gate_adopt`: the authority
+  lock holds only from the signature to the write's commit, and the row is read before the
+  request is asked. Two installs asked at the same time can so interleave, the second's
+  request replacing the first's key, and leave a gate `live` whose adopt is refused
+  `key_mismatch`, the state held open above. **The rule** is that every enrollment of one
+  agent is serialized from before its row's read to its adopt's end, a person's install and a
+  hooks install alike, by the agent's enrollment lock, which the server keeps in its memory.
+  Section 2.17 states it whole: the lock, what a second enrollment does while it is held, and
+  why a request left on the box is safe under it. It is owed for the page's install as a fault
+  of the code as built, and for the hooks' install with that act's code (section 9).
 
 ```graph
 node: web-gate-con-is-enrolled-at-the-loops-install
@@ -17716,6 +17772,7 @@ ran.
 | the enrollment write after a hooks install checks again, in its own transaction, that the person is enabled and that their grants on the agent carry `install-loop`, with the row's gate `none`, its admin plane `live` and its admin credential the one that answered the request; each held ask checks the grants and the ceiling under its hold; and no admin grant, `operator`, browser session or second factor is asked; planned, not yet built (sections 2.13 and 2.17) | perturbation, **owed**: drop the enabled check from the write, and a person disabled after the install was asked moves the gate; drop the grant's check, and a person whose `install-loop` was revoked moves it. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
 | the enrollment after a hooks install runs under the agent's reservation and the act's one deadline up to its write's COMMIT: no request is enqueued, no lock waited for and no COMMIT sent past it, and a step it ends has written nothing; once the COMMIT is sent the adopt is asked whatever the deadline says, and the reservation is held no longer than the deadline or the COMMIT's end; planned, not yet built (section 2.17) | perturbation, **owed**: give the enrollment a deadline of its own from the install's answer, and a waiting switch waits past half the silence bound; read the deadline between the write and the adopt, and a gate is left `live` with no adopt asked. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
 | no credential crosses the hooks' door or enters the agent's folder: an install's answer carries admin's object, `gate_word`, `gate_why` of its closed list and one line of a closed list, and never a request, a certificate, a fingerprint, a config or its digest, an address or an error's text; no laying, `brief` or `changes` carries one; planned, not yet built (section 2.17) | perturbation, **owed**: answer with the page's own line, and the answer names the certificate's fingerprint; put the store's error text in the line, and the answer carries it. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
+| every enrollment of one agent is serialized from before its row's read to its adopt's end, a person's install on the agent page and a hooks install alike, under the agent's enrollment lock, kept in the server's memory: a second enrollment waits `LOCK_WAIT`, a hooks install's never past its act's deadline, and then reads the row, and one that does not get the lock reads no row, asks nothing and says `enrolling`; a request left on the box is replaced only by an enrollment that began after the one that asked it ended; owed for the page's install as built, and for the hooks' install, planned and not yet built (sections 2.17 and 8.2) | perturbation, **owed**: take no lock, and of two installs of one agent asked at the same time each asks a request, and a gate is written `live` whose adopt is refused `key_mismatch`; read the row before the lock is held, and the second install asks a request for a gate the first enrolled; let a hooks install wait for the lock past its act's deadline, and a waiting switch waits past half the silence bound. **No instrument stands**: as built a person's install takes no such lock, a fault of the code as built, and no code of the hooks' act stands (section 2.17) |
 | the hooks' door admits the one write and nothing more: `gate_request` and `gate_adopt` are `ask_unknown`, no ask enrolls apart from an install that landed in the same act, and a gate not `none` is never enrolled again, rotated or revoked through the door; planned, not yet built (section 2.17) | perturbation, **owed**: serve `gate_request` as an ask of the door, and a session is answered a request with no install behind it. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
@@ -17724,8 +17781,10 @@ act that lands it states what removal makes it fail and confirms it does.
 **A row marked owed has no instrument and is not counted as enforced.**
 Two stand so marked as of 2026-10-16, and one more as of 2026-11-29, the stalled
 write of a pull's transfer, which the act moving the model onto the appliance's models
-disk leaves owed. Six more stand so marked as of 2026-12-24, the claims of a hooks
-install's enrollment of gate-con (section 2.17), owed until that act's code lands.
+disk leaves owed. Seven more stand so marked as of 2026-12-24. Six are the claims of a
+hooks install's enrollment of gate-con (section 2.17), owed until that act's code lands.
+The seventh is the enrollment lock (sections 2.17 and 8.2), owed for the page's install
+as built as well.
 The pull request of the
 in-transition
 `show` of 2026-10-16 stood up an `in_transition` claiming no state and ended
@@ -18406,11 +18465,14 @@ a `web-` assertion beside `weaver-admin`'s.
 - **A hooks install's enrollment of gate-con, opened 2026-12-24** (section 2.17). The
   operator picked on 2026-12-24 that a loop installed through the hooks' door enrolls
   gate-con, as its own act, and section 2.17 states that act, planned and not yet built.
-  Four elections of this document's stand there until they are ruled on. The write asks
+  Five elections of this document's stand there until they are ruled on. The write asks
   no more than the page's install does: `install-loop`, the ceiling's two lines and
   `gate`, with no admin grant, no open browser session and no second factor. The act's
   deadline is read no more once the write's COMMIT is sent, so the adopt is asked past it
   and outside the agent's reservation. The door's answer names no fingerprint and no
   digest, where the page's line names both. The door's record of the ask is `ok` wherever
-  the loop was laid, whatever came of gate-con. Settled by a ruling on each, then by the
-  act's code.
+  the loop was laid, whatever came of gate-con. Every enrollment of one agent is
+  serialized by a lock of the agent's own in the server's memory, and not by the agent's
+  reservation, a second enrollment waiting `LOCK_WAIT` for it and saying `enrolling` past
+  that; the rule binds the page's install too, where it is a fix owed to the code as
+  built. Settled by a ruling on each, then by the act's code.

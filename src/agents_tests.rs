@@ -249,6 +249,25 @@ impl Rig {
         self.with_claude(client, true)
     }
 
+    /// **The reading surfaces' seams on this rig's listener**, as the
+    /// server hands them to the hooks' door (Spec 2.17).
+    pub(crate) fn reading_seams(&self) -> crate::surfaces::reading::Seams {
+        crate::surfaces::reading::Seams {
+            policy: gate::Policy {
+                origin: Some(ORIGIN.to_owned()),
+                idle: Duration::from_secs(3600),
+                absolute: Duration::from_secs(12 * 3600),
+                write_bound: Duration::from_secs(60),
+                standing: None,
+            },
+            windows: self.listener.windows().clone(),
+            recheck: TEST_RECHECK,
+            asker: self.listener.clone(),
+            authority: self.authority.clone(),
+            cfg: Arc::new(server_config(self.dir.path(), self.listener.address())),
+        }
+    }
+
     /// **The drafts' paths alone, Claude Code's column off** (the
     /// operator's ruling 2 of 2026-12-12): both sockets named, the switch
     /// off, mounted as the server mounts them.

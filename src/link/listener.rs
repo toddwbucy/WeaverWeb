@@ -1834,6 +1834,38 @@ fn hold_said(asked: &Result<VerbOutcome, VerbError>) -> String {
 pub struct Asker {
     pub session_id: i64,
     pub person_id: String,
+    /// **A hooks session's ask** (Spec 2.17): its claimed session, where
+    /// the person asks through the hooks' door and holds no browser
+    /// session. Its principal is the hooks', and the person's enabled flag
+    /// stands in for the session's check under the ask's hold; every other
+    /// step is the person's own. `session_id` is not read where it is set.
+    pub hooks: Option<String>,
+}
+
+impl Asker {
+    /// The asker of a hooks session's ask, by its person and claimed
+    /// session.
+    pub fn hooks(person_id: &str, session: &str) -> Asker {
+        Asker {
+            session_id: 0,
+            person_id: person_id.to_owned(),
+            hooks: Some(session.to_owned()),
+        }
+    }
+
+    /// The ask's principal in the audit.
+    pub fn principal(&self) -> audit::Principal<'_> {
+        match &self.hooks {
+            None => audit::Principal::Person {
+                person_id: &self.person_id,
+                method: PersonMethod::Session,
+            },
+            Some(session) => audit::Principal::Hooks {
+                person_id: &self.person_id,
+                session,
+            },
+        }
+    }
 }
 
 /// **A person's verb in the channel**, its first record durable before it:
@@ -4999,14 +5031,13 @@ impl Inner {
             Ok(hold) => hold.map_err(|e| server("the hold", e))?,
             Err(_) => return Err(stalled("the hold")),
         };
-        let principal = audit::Principal::Person {
-            person_id: &asker.person_id,
-            method: PersonMethod::Session,
-        };
-        let stands = match tokio::time::timeout_at(
-            deadline,
-            session_stands(&mut hold, asker.session_id, &asker.person_id),
-        )
+        let principal = asker.principal();
+        let stands = match tokio::time::timeout_at(deadline, async {
+            match &asker.hooks {
+                None => session_stands(&mut hold, asker.session_id, &asker.person_id).await,
+                Some(_) => crate::store::hooks::enabled_in(&mut hold, &asker.person_id).await,
+            }
+        })
         .await
         {
             Ok(stands) => stands.map_err(|e| server("the session", e))?,

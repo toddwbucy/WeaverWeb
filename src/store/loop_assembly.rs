@@ -222,7 +222,7 @@ impl Store {
         first: &str,
     ) -> anyhow::Result<Saved> {
         self.save_version(
-            session_id,
+            super::loop_text::Saver::Session(session_id),
             person,
             agent,
             read,

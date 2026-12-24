@@ -315,6 +315,7 @@ pub(super) async fn admitted(
         asker: Asker {
             session_id: session.session_id,
             person_id: session.person_id,
+            hooks: None,
         },
         name: session.name,
         admission,
@@ -338,13 +339,9 @@ pub(super) async fn carried(
     if granted.contains(verb) {
         return Ok(None);
     }
-    let principal = Principal::Person {
-        person_id: &asker.person_id,
-        method: PersonMethod::Session,
-    };
     match store
         .audit_refusal(
-            principal,
+            asker.principal(),
             Target::Agent(id.as_str()),
             action,
             "the roles held on the agent do not carry the verb",

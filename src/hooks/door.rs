@@ -37,7 +37,7 @@ use crate::store::Store;
 use crate::store::audit::{Principal, Target};
 use crate::store::hooks::Path;
 use crate::store::key::AgentId;
-use crate::traceview::TraceViews;
+use crate::surfaces::reading::Seams;
 
 /// Where the door reads the uids the drafts services answered from.
 type Services = Box<dyn Fn() -> ServiceUids + Send + Sync>;
@@ -45,9 +45,12 @@ type Services = Box<dyn Fn() -> ServiceUids + Send + Sync>;
 /// **The door**: what its asks read and write, whom it admits, and its
 /// slots.
 pub struct Door {
-    store: Store,
-    client: Client,
-    windows: TraceViews,
+    pub(super) store: Store,
+    pub(super) client: Client,
+    /// The listener, its windows, the authority and the config, as the
+    /// agent page's surfaces hold them: what the asks through admin-con
+    /// and an install's gate-con step read.
+    pub(super) seams: Seams,
     people: BTreeMap<u32, String>,
     drafts: PathBuf,
     services: Services,
@@ -57,20 +60,20 @@ pub struct Door {
 }
 
 impl Door {
-    /// The door over the store, `weaver-claude`'s client and the trace's
-    /// windows, admitting `people`, pairing under `drafts`; the services'
-    /// uids those this process's dials read.
+    /// The door over the store, `weaver-claude`'s client and the agent
+    /// page's seams, admitting `people`, pairing under `drafts`; the
+    /// services' uids those this process's dials read.
     pub fn new(
         store: Store,
         client: Client,
-        windows: TraceViews,
+        seams: Seams,
         people: &[HooksPerson],
         drafts: PathBuf,
     ) -> Arc<Door> {
         Door::with_services(
             store,
             client,
-            windows,
+            seams,
             people,
             drafts,
             Box::new(crate::claude::client::service_uids),
@@ -82,7 +85,7 @@ impl Door {
     pub(crate) fn with_services(
         store: Store,
         client: Client,
-        windows: TraceViews,
+        seams: Seams,
         people: &[HooksPerson],
         drafts: PathBuf,
         services: Services,
@@ -90,7 +93,7 @@ impl Door {
         Arc::new(Door {
             store,
             client,
-            windows,
+            seams,
             people: people.iter().map(|p| (p.uid, p.person.clone())).collect(),
             drafts,
             services,
@@ -284,7 +287,7 @@ fn uid_slot(door: &Arc<Door>, uid: u32) -> Option<UidSlot> {
     })
 }
 
-fn unavailable() -> Answer {
+pub(super) fn unavailable() -> Answer {
     Answer::refused(
         "unavailable",
         "Weaver Web could not answer this ask now; the server's log says why",
@@ -331,6 +334,9 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             "malformed",
             "a session is Claude Code's identifier: letters, digits and -, at most 128",
         );
+    }
+    if let Err(answer) = request.judged() {
+        return answer;
     }
     let not_paired = || Answer::refused("not_paired", NOT_PAIRED);
     let Some(agent) = agent_of(&door.drafts, request.cwd()) else {
@@ -388,9 +394,16 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             return unavailable();
         }
     };
-    let bound = match request {
-        Request::Facts { .. } => TYPED_ASK_BOUND,
-        _ => ASK_BOUND,
+    // **An ask through admin-con waits as long as the listener waits for
+    // admin's answer**, act (d)'s bound; one a person types from the
+    // shell its own; a hook's the hook's.
+    let bound = if request.through_admin() {
+        door.seams.asker.silence()
+    } else {
+        match request {
+            Request::Facts { .. } | Request::SaveLoop { .. } => TYPED_ASK_BOUND,
+            _ => ASK_BOUND,
+        }
     };
     let acted = Asked {
         door: door.clone(),
@@ -453,14 +466,14 @@ fn too_soon(door: &Door, uid: u32, agent: &AgentId, ask: &str) -> bool {
 }
 
 /// An ask past its first record: what its act reads.
-struct Asked {
-    door: Arc<Door>,
-    agent: AgentId,
-    person: String,
-    uid: u32,
-    session: String,
-    first: String,
-    path: Path,
+pub(super) struct Asked {
+    pub(super) door: Arc<Door>,
+    pub(super) agent: AgentId,
+    pub(super) person: String,
+    pub(super) uid: u32,
+    pub(super) session: String,
+    pub(super) first: String,
+    pub(super) path: Path,
 }
 
 impl Asked {
@@ -469,6 +482,13 @@ impl Asked {
             Request::Brief { .. } => self.brief().await,
             Request::Changes { .. } => self.changes().await,
             Request::TurnEnded { .. } => self.turn_ended().await,
+            Request::SaveLoop { path, expected, .. } => self.save_loop(path, expected).await,
+            Request::Loops { .. } => self.loops().await,
+            Request::ReadLoop { name, .. } => self.read_loop(name).await,
+            Request::InstallLoop {
+                name, cap, version, ..
+            } => self.install_loop(name, *cap, version).await,
+            Request::RemoveLoop { name, .. } => self.remove_loop(name).await,
             Request::Facts { .. } => self.facts().await,
         }
     }
@@ -604,8 +624,8 @@ impl Asked {
             Answer::Refused { message, .. } => Some(message),
             _ => Some("the facts were not laid".to_owned()),
         };
-        let load =
-            crate::cycle::Reader::new(self.door.windows.clone()).latest_load(self.agent.as_str());
+        let load = crate::cycle::Reader::new(self.door.seams.windows.clone())
+            .latest_load(self.agent.as_str());
         Answer::Changes {
             text: notes::changes(&acts, load.as_ref(), laid.as_deref(), shut_out),
         }
@@ -635,7 +655,7 @@ impl Asked {
     async fn facts(&self) -> Answer {
         let note = match notes::facts(
             &self.door.store,
-            &self.door.windows,
+            &self.door.seams.windows,
             &self.agent,
             &self.name().await,
         )

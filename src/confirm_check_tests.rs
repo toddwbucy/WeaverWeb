@@ -934,6 +934,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         Asker {
             session_id,
             person_id: ada_id.clone(),
+            hooks: None,
         },
     )
     .await
@@ -973,7 +974,8 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
             agent.clone(),
             Asker {
                 session_id,
-                person_id: ada_id.clone()
+                person_id: ada_id.clone(),
+                hooks: None,
             }
         )
         .await,
@@ -1020,6 +1022,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         let asker = Asker {
             session_id,
             person_id: ada_id.clone(),
+            hooks: None,
         };
         tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
     };
@@ -1065,6 +1068,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         let asker = Asker {
             session_id,
             person_id: ada_id.clone(),
+            hooks: None,
         };
         tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
     };
@@ -1102,6 +1106,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         let asker = Asker {
             session_id,
             person_id: ada_id.clone(),
+            hooks: None,
         };
         tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
     };
@@ -1142,6 +1147,7 @@ async fn a_check_goes_only_to_a_connection_that_stated_check() {
     let asker = Asker {
         session_id,
         person_id: bea_id,
+        hooks: None,
     };
     let karl: AgentId = o.karl.parse().unwrap();
     match o

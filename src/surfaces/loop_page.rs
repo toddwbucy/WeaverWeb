@@ -1184,6 +1184,7 @@ async fn reload(store: Store, seams: &Seams, headers: HeaderMap, agent: String) 
     let asker = Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),
+        hooks: None,
     };
     let (listener, task_agent) = (seams.asker.clone(), id.clone());
     let sequence =

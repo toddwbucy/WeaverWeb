@@ -45,6 +45,10 @@ fn operator() -> u32 {
 
 const SESSION: &str = "0f8e3c2a-1b4d-4e5f-9a6b-7c8d9e0f1a2b";
 
+/// The ceiling of a service speaking act (d)'s loops, as far as these
+/// asks go.
+const LOOP_CEILING: [&str; 4] = ["show", "install-loop", "read-loop", "remove-loop"];
+
 /// **The rig**: ada holding admin and operator on karl, bea operator on
 /// karl; `weaver-claude` serving a drafts folder of the test's, its
 /// `hooks_uid` the operator's; the admin's Claude Code page over it; and
@@ -62,7 +66,24 @@ struct Rig {
 
 impl Rig {
     async fn new(person: Who, services: ServiceUids) -> Option<Rig> {
-        let o = operated(&["show"]).await?;
+        Rig::on(operated(&["show"]).await?, person, services).await
+    }
+
+    /// The rig over an admin-con whose service speaks act (d)'s loops,
+    /// its ceiling carrying their lines.
+    async fn with_loops(person: Who) -> Option<Rig> {
+        let o = crate::verbs_tests::operated_saying(
+            &LOOP_CEILING,
+            &[
+                crate::link::frames::capability::LOOP,
+                crate::link::frames::capability::NAMED,
+            ],
+        )
+        .await?;
+        Rig::on(o, person, known()).await
+    }
+
+    async fn on(o: Operated, person: Who, services: ServiceUids) -> Option<Rig> {
         let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
         assert!(granted.ok, "{}", granted.value);
         let dir = crate::test_dir::tempdir().unwrap();
@@ -121,7 +142,7 @@ impl Rig {
         let the_door = Door::with_services(
             o.rig.store().clone(),
             client,
-            o.rig.listener.windows().clone(),
+            o.rig.reading_seams(),
             &[HooksPerson { uid: own(), person }],
             drafts.clone(),
             Box::new(move || services.clone()),
@@ -165,6 +186,31 @@ impl Rig {
 
     async fn ask(&self, ask: &str) -> Answer {
         self.ask_from(ask, &self.cwd()).await
+    }
+
+    /// One ask with its own members beside the cwd and the session.
+    async fn ask_with(&self, ask: &str, members: serde_json::Value) -> Answer {
+        self.spawn_ask(ask, members).await.unwrap()
+    }
+
+    /// [`Rig::ask_with`] as a task of its own, so the test can answer
+    /// admin-con's frame meanwhile.
+    fn spawn_ask(&self, ask: &str, members: serde_json::Value) -> tokio::task::JoinHandle<Answer> {
+        let mut line = serde_json::json!({ "ask": ask, "cwd": self.cwd(), "session": SESSION });
+        for (k, v) in members.as_object().unwrap() {
+            line[k] = v.clone();
+        }
+        let socket = self.door_socket.clone();
+        tokio::spawn(async move {
+            let mut stream = UnixStream::connect(&socket).await.unwrap();
+            stream
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut raw = String::new();
+            BufReader::new(stream).read_line(&mut raw).await.unwrap();
+            serde_json::from_str(&raw).unwrap_or_else(|e| panic!("not an answer: {e}: {raw}"))
+        })
     }
 
     async fn ask_from(&self, ask: &str, cwd: &str) -> Answer {
@@ -919,4 +965,468 @@ async fn a_brief_too_soon_lists_nothing() {
     assert_eq!(refused(&rig.ask("brief").await).0, "too_soon");
     tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
     assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+}
+
+/// A wire file for these tests, no agent's loop.
+const WIRE: &str = "def on_turn(board, text):\n    return text\n";
+
+/// The next frame admin-con receives, past any acknowledgement.
+async fn next_frame(c: &mut crate::agents_tests::Connector) -> crate::link::frames::ToClient {
+    loop {
+        match c.recv().await {
+            Some(crate::link::frames::ToClient::Ack { .. }) => {}
+            Some(frame) => return frame,
+            None => panic!("no frame reached admin-con"),
+        }
+    }
+}
+
+fn admin_answer(
+    verb: &str,
+    exit: i32,
+    answer: serde_json::Value,
+) -> crate::link::frames::VerbOutcome {
+    crate::link::frames::VerbOutcome {
+        verb: verb.into(),
+        agent: "karl".into(),
+        exit_code: Some(exit),
+        answer: Some(answer),
+        raw_stdout: None,
+        stderr: None,
+        took: None,
+    }
+}
+
+#[tokio::test]
+async fn a_save_loop_saves_the_file_where_the_head_is_the_one_named() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store();
+    let karl = rig.karl();
+    std::fs::write(rig.folder().join("loop.py"), WIRE).unwrap();
+    let first = rig
+        .ask_with(
+            "save_loop",
+            serde_json::json!({ "path": "loop.py", "expected": "absent" }),
+        )
+        .await;
+    let Answer::Saved {
+        loop_id,
+        version,
+        sha256,
+        bytes,
+    } = first
+    else {
+        panic!("not saved: {first:?}");
+    };
+    assert_eq!(
+        (version, sha256.as_str(), bytes),
+        (
+            1,
+            crate::store::loop_text::digest(WIRE).as_str(),
+            WIRE.len() as u64
+        )
+    );
+    let head = store.loop_head(&karl).await.unwrap().unwrap();
+    assert_eq!(
+        (head.loop_id.as_str(), head.text.as_str()),
+        (loop_id.as_str(), WIRE)
+    );
+    let saves = store
+        .hooks_loop_saves(&karl, std::slice::from_ref(&loop_id))
+        .await
+        .unwrap();
+    let save = &saves[&loop_id];
+    assert_eq!(
+        (save.session.as_str(), save.turn, save.path.as_str()),
+        (SESSION, 1, "loop.py")
+    );
+    // **A save over a moved head is refused `changed`**, naming the head
+    // now standing, and saves nothing.
+    let stale = rig
+        .ask_with(
+            "save_loop",
+            serde_json::json!({ "path": "loop.py", "expected": "absent" }),
+        )
+        .await;
+    let (word, message) = refused(&stale);
+    assert_eq!(word, "changed");
+    assert!(
+        message.contains(&loop_id) && message.contains("version 1"),
+        "{message}"
+    );
+    // **The next save names the head, and falls in the session's next
+    // turn** once a turn's end is claimed.
+    let next = format!("{WIRE}# again\n");
+    std::fs::write(rig.folder().join("loop.py"), &next).unwrap();
+    assert!(matches!(
+        rig.ask("turn_ended").await,
+        Answer::TurnEnded { .. }
+    ));
+    let second = rig
+        .ask_with(
+            "save_loop",
+            serde_json::json!({ "path": "loop.py", "expected": loop_id }),
+        )
+        .await;
+    let Answer::Saved {
+        loop_id: second,
+        version: 2,
+        ..
+    } = second
+    else {
+        panic!("not saved as version 2: {second:?}");
+    };
+    let saves = store
+        .hooks_loop_saves(&karl, std::slice::from_ref(&second))
+        .await
+        .unwrap();
+    assert_eq!(saves[&second].turn, 2);
+    // **The save's own records are the hooks'**, its first with the
+    // session's claim and its outcome `ok`, beside the door's record of
+    // the ask.
+    let records = hooks_records(store).await;
+    let saved_records: Vec<_> = records
+        .iter()
+        .filter(|(_, _, action, _)| action.starts_with("loop save"))
+        .collect();
+    assert_eq!(saved_records.len(), 4, "{records:?}");
+    for (method, claim, _, _) in &saved_records {
+        assert_eq!((method.as_str(), claim.as_str()), ("hooks", SESSION));
+    }
+    assert!(
+        records
+            .iter()
+            .any(|(_, _, action, kind)| action == "hooks save_loop" && kind == "first"),
+        "{records:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_save_loop_takes_the_saves_checks_and_its_path_is_judged_first() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let karl = rig.karl();
+    std::fs::create_dir_all(rig.folder()).unwrap();
+    std::fs::write(rig.folder().join("loop.py"), WIRE).unwrap();
+    let save = |path: &str, expected: &str| {
+        rig.ask_with(
+            "save_loop",
+            serde_json::json!({ "path": path, "expected": expected }),
+        )
+    };
+    // **Under the column a save is refused `not_this_path`**, one record.
+    assert_eq!(refused(&save("loop.py", "absent").await).0, "not_this_path");
+    rig.hooks().await;
+    let before = hooks_records(store).await.len();
+    // **The path and `expected` are judged before anything is read or
+    // recorded.**
+    for (path, expected) in [
+        ("reference/facts.md", "absent"),
+        ("state/x", "absent"),
+        ("../loop.py", "absent"),
+        ("/loop.py", "absent"),
+        ("loop.py", "lp-zz"),
+    ] {
+        assert_eq!(
+            refused(&save(path, expected).await).0,
+            "malformed",
+            "{path}"
+        );
+    }
+    assert_eq!(
+        hooks_records(store).await.len(),
+        before,
+        "nothing is recorded"
+    );
+    // **The text is judged as Save judges it**, and a missing file is
+    // `weaver-claude`'s refusal; neither saves.
+    std::fs::write(rig.folder().join("nul.py"), b"a\0b").unwrap();
+    assert_eq!(
+        refused(&save("nul.py", "absent").await).0,
+        "not_a_wire_file"
+    );
+    assert_eq!(refused(&save("none.py", "absent").await).0, "not_found");
+    assert!(store.loop_head(&karl).await.unwrap().is_none());
+    // **A person without `operator` saves nothing.**
+    let observer = host::grant_add(store, &rig.o.bea, "observer", Some(&rig.o.karl), None).await;
+    assert!(observer.ok, "{}", observer.value);
+    let removed = host::grant_remove(store, &rig.o.bea, "operator", Some(&rig.o.karl), None).await;
+    assert!(removed.ok, "{}", removed.value);
+    assert_eq!(refused(&save("loop.py", "absent").await).0, "not_granted");
+    assert!(store.loop_head(&karl).await.unwrap().is_none());
+    // **The store's own check**: a person disabled since the door read them
+    // is refused inside the save's transaction.
+    let restored = host::grant_add(store, &rig.o.bea, "operator", Some(&rig.o.karl), None).await;
+    assert!(restored.ok, "{}", restored.value);
+    sqlx::query("UPDATE person SET enabled = false WHERE person_id = $1")
+        .bind(&rig.o.bea)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let loop_id = store.mint_key("lp").await.unwrap();
+    let first = store
+        .loop_save_first_by_hooks(&rig.o.bea, SESSION, &loop_id, WIRE)
+        .await
+        .unwrap();
+    let landed = store
+        .save_loop_by_hooks(
+            &crate::store::loop_text::HooksSave {
+                session: SESSION,
+                turn: 1,
+                path: "loop.py",
+            },
+            &rig.o.bea,
+            &karl,
+            0,
+            &loop_id,
+            WIRE,
+            &first,
+        )
+        .await
+        .unwrap();
+    assert_eq!(landed, crate::store::loop_text::Saved::AuthorityGone);
+}
+
+#[tokio::test]
+async fn the_loops_asks_go_through_admin_con_as_the_persons_own() {
+    use crate::link::admin_service::{ListedLoop, sha256_hex};
+    use crate::link::frames::{FromClient, LaidLoop, Principal, ToClient, WireBytes};
+    let Some(mut rig) = Rig::with_loops(Who::Bea).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    // **The list**, by `read-loop`, its frame naming the person.
+    let asked = rig.spawn_ask("loops", serde_json::json!({}));
+    let id = match next_frame(&mut rig.o.admin_con).await {
+        ToClient::ListLoops { id, principal } => {
+            assert_eq!(
+                principal,
+                Principal::Person {
+                    person_id: rig.o.bea.clone()
+                }
+            );
+            id
+        }
+        other => panic!("expected the list, got {other:?}"),
+    };
+    let listed = ListedLoop {
+        name: "default".into(),
+        sha256: sha256_hex(b"a"),
+        bytes: 1,
+        laid: "2026-12-18T05:00:00Z".into(),
+        max_decodes: 8,
+    };
+    rig.o
+        .admin_con
+        .send(FromClient::Loop {
+            id,
+            laid: None,
+            none: false,
+            loops: Some(vec![listed.clone()]),
+            outcome: None,
+            error: None,
+        })
+        .await;
+    assert_eq!(
+        asked.await.unwrap(),
+        Answer::Loops {
+            loops: vec![listed]
+        }
+    );
+    // **A read by name**, its text.
+    let asked = rig.spawn_ask("read_loop", serde_json::json!({ "name": "triage" }));
+    let id = match next_frame(&mut rig.o.admin_con).await {
+        ToClient::ReadLoop { id, name, .. } => {
+            assert_eq!(name.as_deref(), Some("triage"));
+            id
+        }
+        other => panic!("expected the read, got {other:?}"),
+    };
+    rig.o
+        .admin_con
+        .send(FromClient::Loop {
+            id,
+            laid: Some(LaidLoop {
+                sha256: sha256_hex(WIRE.as_bytes()),
+                laid: "2026-12-18T05:00:00Z".into(),
+                bytes: WireBytes::of(WIRE.as_bytes()),
+                name: Some("triage".into()),
+                max_decodes: Some(3),
+            }),
+            none: false,
+            loops: None,
+            outcome: None,
+            error: None,
+        })
+        .await;
+    match asked.await.unwrap() {
+        Answer::Loop {
+            name,
+            text,
+            max_decodes,
+            ..
+        } => {
+            assert_eq!(
+                (name.as_str(), text.as_str(), max_decodes),
+                ("triage", WIRE, Some(3))
+            );
+        }
+        other => panic!("not the loop: {other:?}"),
+    }
+    // **A removal**: the answer is admin's object.
+    let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    let id = match next_frame(&mut rig.o.admin_con).await {
+        ToClient::RemoveLoop { id, name, .. } => {
+            assert_eq!(name, "triage");
+            id
+        }
+        other => panic!("expected the removal, got {other:?}"),
+    };
+    let object = serde_json::json!({"kind": "loop_removed", "name": "triage"});
+    rig.o
+        .admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(admin_answer("remove-loop", 0, object.clone())),
+            error: None,
+        })
+        .await;
+    assert_eq!(
+        asked.await.unwrap(),
+        Answer::Admin {
+            exit_code: Some(0),
+            object: Some(object),
+            gate: None,
+        }
+    );
+    // **A named install** of a saved version, at its cap.
+    let karl = rig.karl();
+    crate::loop_tests::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
+    let version = store.loop_head(&karl).await.unwrap().unwrap().loop_id;
+    // A version never saved is `not_found`, with nothing asked.
+    let never = rig
+        .ask_with(
+            "install_loop",
+            serde_json::json!({ "name": "triage", "cap": 3, "version": "lp-0000000000000000" }),
+        )
+        .await;
+    assert_eq!(refused(&never).0, "not_found");
+    let asked = rig.spawn_ask(
+        "install_loop",
+        serde_json::json!({ "name": "triage", "cap": 3, "version": version }),
+    );
+    let id = match next_frame(&mut rig.o.admin_con).await {
+        ToClient::InstallLoop {
+            id,
+            name,
+            max_decodes,
+            bytes,
+            ..
+        } => {
+            assert_eq!((name.as_deref(), max_decodes), (Some("triage"), Some(3)));
+            assert_eq!(bytes.decode().unwrap(), WIRE.as_bytes());
+            id
+        }
+        other => panic!("expected the install, got {other:?}"),
+    };
+    let installed = serde_json::json!({"kind": "loop_installed",
+        "sha256": sha256_hex(WIRE.as_bytes()), "bytes": WIRE.len(), "name": "triage",
+        "max_decodes": 3});
+    rig.o
+        .admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(admin_answer("install-loop", 0, installed.clone())),
+            error: None,
+        })
+        .await;
+    match asked.await.unwrap() {
+        Answer::Admin {
+            exit_code: Some(0),
+            object: Some(object),
+            gate: Some(_),
+        } => assert_eq!(object, installed),
+        other => panic!("not installed: {other:?}"),
+    }
+    // **Each verb's own first record is the hooks'**, with the claim.
+    let records = hooks_records(&store).await;
+    for verb in ["read-loop", "remove-loop", "install-loop"] {
+        assert!(
+            records
+                .iter()
+                .any(|(method, claim, action, kind)| method == "hooks"
+                    && claim == SESSION
+                    && action.contains(verb)
+                    && kind == "first"),
+            "{verb}: {records:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_loop_editor_names_a_hooks_save_and_who_last_wrote_its_file() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    std::fs::write(rig.folder().join("loop.py"), WIRE).unwrap();
+    let saved = rig
+        .ask_with(
+            "save_loop",
+            serde_json::json!({ "path": "loop.py", "expected": "absent" }),
+        )
+        .await;
+    assert!(matches!(saved, Answer::Saved { .. }), "{saved:?}");
+    let page = |rig: &Rig| {
+        let (app, karl, session) = (
+            rig.o.rig.app.clone(),
+            rig.o.karl.clone(),
+            rig.o.ada_session.clone(),
+        );
+        async move {
+            let (status, _, page) = crate::admin_tests::send_as(
+                &app,
+                "GET",
+                &format!("/agents/{karl}/cycle?open=loop"),
+                None,
+                &session,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            crate::loop_tests::decoded(&page)
+        }
+    };
+    // **Before the turn's end no record names the file's bytes.**
+    let drawn = page(&rig).await;
+    assert!(
+        drawn.contains(&format!(
+            "through the hooks (session {SESSION}, turn 1, as the session claims them), read from loop.py"
+        )),
+        "{drawn}"
+    );
+    assert!(
+        drawn.contains(&format!(
+            "The file loop.py the head was read from: {}.",
+            crate::surfaces::cycle_loop::WRITER_UNKNOWN
+        )),
+        "{drawn}"
+    );
+    // **At the turn's end the server's own listing names them.**
+    assert!(matches!(
+        rig.ask("turn_ended").await,
+        Answer::TurnEnded { recorded: true }
+    ));
+    let drawn = page(&rig).await;
+    assert!(
+        drawn.contains(&format!(
+            "written in a hooks turn of bea's session {SESSION}"
+        )),
+        "{drawn}"
+    );
 }

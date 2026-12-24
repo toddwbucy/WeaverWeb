@@ -381,3 +381,98 @@ impl Store {
             .collect())
     }
 }
+
+/// **A loop version saved through the hooks' door**, as its row records
+/// it (migration `0084`): the session and the turn as the session claims
+/// them, and the file of the agent's folder its text was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HooksLoopSave {
+    pub session: String,
+    pub turn: i32,
+    pub path: String,
+}
+
+/// **The last hooks turn whose listing named a file's bytes**: the turn's
+/// row, the person's name, the claimed session and when it was listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HooksWrote {
+    pub turn_id: i64,
+    pub name: String,
+    pub session: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+impl Store {
+    /// **The hooks' saves among an agent's versions**, by `lp-` identity.
+    pub async fn hooks_loop_saves(
+        &self,
+        agent: &AgentId,
+        loop_ids: &[String],
+    ) -> anyhow::Result<std::collections::HashMap<String, HooksLoopSave>> {
+        let rows = sqlx::query(
+            "SELECT loop_id, claimed_session, turn, path FROM hooks_loop_save \
+             WHERE agent_id = $1 AND loop_id = ANY($2)",
+        )
+        .bind(agent.as_str())
+        .bind(loop_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                (
+                    r.get("loop_id"),
+                    HooksLoopSave {
+                        session: r.get("claimed_session"),
+                        turn: r.get("turn"),
+                        path: r.get("path"),
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// **The latest hooks turn whose listing named these bytes at `path`**,
+    /// added or changed, by the server's own listing (Spec 2.17): what the
+    /// loop editor credits with a file's bytes, none where no turn did.
+    pub async fn hooks_wrote(
+        &self,
+        agent: &AgentId,
+        path: &str,
+        sha256: &str,
+    ) -> anyhow::Result<Option<HooksWrote>> {
+        let named = serde_json::json!([{ "path": path, "sha256": sha256 }]);
+        let row = sqlx::query(
+            "SELECT t.turn_id, p.name, t.claimed_session, t.listed_at FROM hooks_turn t \
+             JOIN person p ON p.person_id = t.person_id \
+             WHERE t.agent_id = $1 AND (t.added @> $2 OR t.changed @> $2) \
+             ORDER BY t.turn_id DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(named)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| HooksWrote {
+            turn_id: r.get("turn_id"),
+            name: r.get("name"),
+            session: r.get("claimed_session"),
+            at: r.get("listed_at"),
+        }))
+    }
+}
+
+/// **A hooks person known and enabled**, read inside the caller's
+/// transaction (Spec 2.17): what stands in for a session's check where a
+/// person asks through the hooks' door, so a disable committed after the
+/// door's own read refuses the write rather than landing beneath it.
+pub async fn enabled_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    person_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM person WHERE person_id = $1 AND enabled)")
+            .bind(person_id)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
+}

@@ -21,6 +21,7 @@
 //! listener and the asks, [`notes`] what the asks say.
 
 pub mod door;
+mod loops;
 pub mod notes;
 
 use std::collections::BTreeSet;
@@ -136,10 +137,44 @@ pub const ASK_BOUND: std::time::Duration = std::time::Duration::from_secs(4);
 /// service's own wait.
 pub const TYPED_ASK_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// **`expected` where no version is saved** (Spec 2.17).
+pub const ABSENT: &str = "absent";
+/// **A loop's path, said**, where a `save_loop` names another.
+pub const LOOP_PATH_RULE: &str = "the path is a file's of the agent's folder, relative, with no empty, . or .. part, outside reference/ and state/";
+/// **A loop's name, said**, where an ask names another.
+pub const LOOP_NAME_RULE: &str =
+    "a loop's name is 1 to 64 of a to z, 0 to 9 and -, other than wires";
+
+/// **A path `save_loop` may read** (Spec 2.17): relative to the agent's
+/// folder, at most 4,096 bytes, with no empty, `.` or `..` component and
+/// no NUL, its first component neither `reference` nor `state`, the two
+/// folders the server lays. `weaver-claude`'s `read` follows no link on
+/// the way.
+pub fn is_loop_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 4096
+        && !path.contains('\0')
+        && !path.starts_with('/')
+        && path
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != "..")
+        && !matches!(path.split('/').next(), Some("reference" | "state"))
+}
+
 /// **The asks the door serves** (Spec 2.17), by the word a request names.
 /// Every other word, each item of what a session may never do among them,
 /// is answered `ask_unknown`.
-pub const ASKS: &[&str] = &["brief", "changes", "turn_ended", "facts"];
+pub const ASKS: &[&str] = &[
+    "brief",
+    "changes",
+    "turn_ended",
+    "facts",
+    "save_loop",
+    "loops",
+    "read_loop",
+    "install_loop",
+    "remove_loop",
+];
 
 /// **A request**, by its `ask` member, each naming the session's working
 /// folder and its session.
@@ -154,6 +189,38 @@ pub enum Request {
     TurnEnded { cwd: String, session: String },
     /// `reference/facts.md` and `state/` laid in the agent's folder.
     Facts { cwd: String, session: String },
+    /// One file of the agent's folder saved as the agent's next loop
+    /// version, where the head is still the one `expected` names (its
+    /// `lp-` identity, or `absent` for none).
+    SaveLoop {
+        cwd: String,
+        session: String,
+        path: String,
+        expected: String,
+    },
+    /// The laid loops, through admin-con.
+    Loops { cwd: String, session: String },
+    /// One laid loop by its name, through admin-con.
+    ReadLoop {
+        cwd: String,
+        session: String,
+        name: String,
+    },
+    /// The saved version `version` installed by `name` at `cap`, through
+    /// admin-con.
+    InstallLoop {
+        cwd: String,
+        session: String,
+        name: String,
+        cap: u64,
+        version: String,
+    },
+    /// One laid loop removed by its name, through admin-con.
+    RemoveLoop {
+        cwd: String,
+        session: String,
+        name: String,
+    },
 }
 
 impl Request {
@@ -163,6 +230,11 @@ impl Request {
             Request::Changes { .. } => "changes",
             Request::TurnEnded { .. } => "turn_ended",
             Request::Facts { .. } => "facts",
+            Request::SaveLoop { .. } => "save_loop",
+            Request::Loops { .. } => "loops",
+            Request::ReadLoop { .. } => "read_loop",
+            Request::InstallLoop { .. } => "install_loop",
+            Request::RemoveLoop { .. } => "remove_loop",
         }
     }
 
@@ -171,7 +243,12 @@ impl Request {
             Request::Brief { cwd, .. }
             | Request::Changes { cwd, .. }
             | Request::TurnEnded { cwd, .. }
-            | Request::Facts { cwd, .. } => cwd,
+            | Request::Facts { cwd, .. }
+            | Request::SaveLoop { cwd, .. }
+            | Request::Loops { cwd, .. }
+            | Request::ReadLoop { cwd, .. }
+            | Request::InstallLoop { cwd, .. }
+            | Request::RemoveLoop { cwd, .. } => cwd,
         }
     }
 
@@ -180,15 +257,76 @@ impl Request {
             Request::Brief { session, .. }
             | Request::Changes { session, .. }
             | Request::TurnEnded { session, .. }
-            | Request::Facts { session, .. } => session,
+            | Request::Facts { session, .. }
+            | Request::SaveLoop { session, .. }
+            | Request::Loops { session, .. }
+            | Request::ReadLoop { session, .. }
+            | Request::InstallLoop { session, .. }
+            | Request::RemoveLoop { session, .. } => session,
         }
     }
 
     /// **Whether the ask acts on the agent**, and so is refused
     /// `not_this_path` under the column; `brief` and `changes` answer there
-    /// with one line instead.
+    /// with one line instead. `loops` and `read_loop` read alone, and are
+    /// refused there all the same, since a session works the agent only
+    /// while the hooks hold it.
     pub fn acts(&self) -> bool {
-        matches!(self, Request::TurnEnded { .. } | Request::Facts { .. })
+        !matches!(self, Request::Brief { .. } | Request::Changes { .. })
+    }
+
+    /// **Whether the ask is answered through admin-con**, and so waited
+    /// for as long as the listener waits for admin's answer.
+    pub fn through_admin(&self) -> bool {
+        matches!(
+            self,
+            Request::Loops { .. }
+                | Request::ReadLoop { .. }
+                | Request::InstallLoop { .. }
+                | Request::RemoveLoop { .. }
+        )
+    }
+
+    /// **The ask's own members judged**, before anything is read or
+    /// recorded (Spec 2.17): a loop's path relative to the agent's folder
+    /// and outside `reference/` and `state/`, `expected` an `lp-` identity
+    /// or `absent`, a loop's name by the contract's grammar, a cap from 1
+    /// to 63 and a version an `lp-` identity. Each refusal is `malformed`
+    /// with its sentence.
+    pub fn judged(&self) -> Result<(), Answer> {
+        let malformed = |why: &str| Answer::refused("malformed", why);
+        let named = |name: &str| {
+            crate::link::listener::LoopName::new(name)
+                .map(|_| ())
+                .map_err(|_| malformed(LOOP_NAME_RULE))
+        };
+        match self {
+            Request::SaveLoop { path, expected, .. } => {
+                if !is_loop_path(path) {
+                    return Err(malformed(LOOP_PATH_RULE));
+                }
+                if expected != ABSENT && !crate::surfaces::loop_install::is_loop_id(expected) {
+                    return Err(malformed(
+                        "expected is the head's lp- identity, or absent where none is saved",
+                    ));
+                }
+                Ok(())
+            }
+            Request::ReadLoop { name, .. } | Request::RemoveLoop { name, .. } => named(name),
+            Request::InstallLoop {
+                name, cap, version, ..
+            } => {
+                named(name)?;
+                if !crate::link::admin_service::MAX_DECODES.contains(cap) {
+                    return Err(malformed("the cap is a whole number from 1 to 63"));
+                }
+                if !crate::surfaces::loop_install::is_loop_id(version) {
+                    return Err(malformed("the version is a saved version's lp- identity"));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Whether the ask lists the agent's folder, and so is bounded by
@@ -216,6 +354,35 @@ pub enum Answer {
         path: String,
         size: u64,
         sha256: String,
+    },
+    /// `save_loop`'s: the version saved, its number, digest and size.
+    Saved {
+        loop_id: String,
+        version: i32,
+        sha256: String,
+        bytes: u64,
+    },
+    /// `loops`': the laid loops as admin lists them.
+    Loops {
+        loops: Vec<crate::link::admin_service::ListedLoop>,
+    },
+    /// `read_loop`'s: the laid loop's text, its digest, when it was laid and
+    /// its cap where admin named them.
+    Loop {
+        name: String,
+        sha256: String,
+        laid: String,
+        max_decodes: Option<u64>,
+        text: String,
+    },
+    /// **admin's object**, for `install_loop` and `remove_loop`, and for a
+    /// list or a read admin refused: its exit and its answer as admin
+    /// wrote it; an install's says what came of gate-con.
+    Admin {
+        exit_code: Option<i32>,
+        object: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate: Option<String>,
     },
     /// A refusal: a word and a message, which never repeats what the ask
     /// carried.

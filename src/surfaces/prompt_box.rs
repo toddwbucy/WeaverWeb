@@ -1039,6 +1039,7 @@ async fn box_read(
     let asker = Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),
+        hooks: None,
     };
     let admission = if offers.read.is_none() || offers.list.is_none() {
         seams.asker.admit_ask(&session.person_id)
@@ -1532,6 +1533,7 @@ async fn save_asked(
         asker: Asker {
             session_id: session.session_id,
             person_id: session.person_id.clone(),
+            hooks: None,
         },
         name: session.name.clone(),
         agent,

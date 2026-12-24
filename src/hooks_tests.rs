@@ -256,8 +256,21 @@ fn every_text_the_door_says_stays_within_its_bound() {
 }
 
 #[test]
-fn the_door_serves_its_four_asks_and_nothing_a_session_may_never_do() {
-    assert_eq!(hooks::ASKS, ["brief", "changes", "turn_ended", "facts"]);
+fn the_door_serves_its_nine_asks_and_nothing_a_session_may_never_do() {
+    assert_eq!(
+        hooks::ASKS,
+        [
+            "brief",
+            "changes",
+            "turn_ended",
+            "facts",
+            "save_loop",
+            "loops",
+            "read_loop",
+            "install_loop",
+            "remove_loop",
+        ]
+    );
     // **Each item of the never-list is no ask of the door** (Spec 2.17).
     for never in [
         "save_schema",
@@ -286,4 +299,33 @@ fn the_door_serves_its_four_asks_and_nothing_a_session_may_never_do() {
         assert!(!hooks::ASKS.contains(&never), "{never}");
     }
     let _ = PathBuf::new();
+}
+
+#[test]
+fn a_loops_path_is_relative_and_outside_the_two_laid_folders() {
+    for ok in [
+        "loop.py",
+        "src/loop.py",
+        "a/b/c.py",
+        "reference.py",
+        "states/x",
+    ] {
+        assert!(hooks::is_loop_path(ok), "{ok}");
+    }
+    for refused in [
+        "",
+        "/abs/loop.py",
+        "../loop.py",
+        "a/../loop.py",
+        "./loop.py",
+        "a//b",
+        "a/",
+        "reference/facts.md",
+        "state/x",
+        "reference",
+        "a\0b",
+    ] {
+        assert!(!hooks::is_loop_path(refused), "{refused:?}");
+    }
+    assert!(!hooks::is_loop_path(&"a".repeat(4097)));
 }

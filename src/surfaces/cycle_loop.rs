@@ -53,6 +53,10 @@ pub const MOVED: &str = "A newer version was saved since you read the loop. It s
 /// **No version saved yet.**
 pub const NONE_SAVED: &str = "No version of the loop is saved for this agent yet.";
 
+/// **Who last wrote the head's file, where the server does not know it**
+/// (Spec 2.17).
+pub const WRITER_UNKNOWN: &str = "writer unknown";
+
 /// **The grammar**, said under the box.
 pub const GRAMMAR: &str = "The grammar is the agent's side's: one UTF-8 Python file of at most 262,144 bytes defining on_turn(board, text). Weaver Web keeps the text and judges its bytes alone.";
 
@@ -75,6 +79,10 @@ pub struct LoopEditor {
     pub head: String,
     /// The newest versions, each said with who saved it and when.
     pub versions: Vec<String>,
+    /// **Who last wrote the file a hooks save read the head from** (Spec
+    /// 2.17), where the head was saved through the hooks; none for a head
+    /// saved here.
+    pub writer: Option<String>,
     /// Drawn at 409: the head now standing.
     pub standing: Option<Standing>,
     pub moved: &'static str,
@@ -96,6 +104,73 @@ fn said(
     )
 }
 
+/// A version saved through the hooks' door, its line: the session and
+/// the turn said as the session's claims, and the file it was read from.
+fn said_by_hooks(
+    version: i32,
+    bytes: i32,
+    sha256: &str,
+    by: &str,
+    at: chrono::DateTime<chrono::Utc>,
+    save: &crate::store::hooks::HooksLoopSave,
+) -> String {
+    format!(
+        "Version {version}, saved {} by {by} through the hooks (session {}, turn {}, as the session claims them), read from {}: {bytes} bytes, sha256 {sha256}",
+        at.format("%Y-%m-%d %H:%M:%S UTC"),
+        save.session,
+        save.turn,
+        save.path
+    )
+}
+
+/// **Who last wrote the bytes at a hooks save's path**, by the server's
+/// own records alone (Spec 2.17): the latest of a person's save on the
+/// draft page, a column turn's files and a hooks turn's listing, each
+/// matched by the path and the digest; [`WRITER_UNKNOWN`] where none names
+/// them.
+async fn file_writer(
+    store: &Store,
+    id: &AgentId,
+    path: &str,
+    sha256: &str,
+) -> anyhow::Result<String> {
+    use crate::store::draft_write::LastWriter;
+    let when = |at: chrono::DateTime<chrono::Utc>| at.format("%Y-%m-%d %H:%M:%S UTC").to_string();
+    let known = match store.draft_last_writer(id, path, sha256).await? {
+        LastWriter::Person { name, at } => Some((
+            at,
+            format!("saved on the draft page by {name}, {}", when(at)),
+        )),
+        LastWriter::Turn { sequence, at } => Some((
+            at,
+            format!("written by Claude Code's turn {sequence}, {}", when(at)),
+        )),
+        LastWriter::Running { .. } | LastWriter::Outside => None,
+    };
+    let hooks = store.hooks_wrote(id, path, sha256).await?.map(|h| {
+        (
+            h.at,
+            format!(
+                "written in a hooks turn of {}'s session {} (the session's claim), listed {}",
+                h.name,
+                h.session,
+                when(h.at)
+            ),
+        )
+    });
+    Ok(match (known, hooks) {
+        (Some(a), Some(b)) => {
+            if b.0 >= a.0 {
+                b.1
+            } else {
+                a.1
+            }
+        }
+        (Some(a), None) | (None, Some(a)) => a.1,
+        (None, None) => WRITER_UNKNOWN.to_owned(),
+    })
+}
+
 /// **The editor, read for the column** (drawing it asks nothing). `mine`
 /// is the person's text where their save met a moved head: the box then
 /// holds it over the head now standing, which is drawn beside it.
@@ -106,17 +181,59 @@ pub async fn editor(
     mine: Option<String>,
 ) -> anyhow::Result<LoopEditor> {
     let head = store.loop_head(id).await?;
-    let versions = store
-        .loop_versions(id, VERSIONS_LISTED)
-        .await?
+    let listed = store.loop_versions(id, VERSIONS_LISTED).await?;
+    let mut ids: Vec<String> = listed.iter().map(|v| v.loop_id.clone()).collect();
+    if let Some(h) = &head {
+        ids.push(h.loop_id.clone());
+    }
+    let by_hooks = store.hooks_loop_saves(id, &ids).await?;
+    let line = |loop_id: &str,
+                version: i32,
+                bytes: i32,
+                sha256: &str,
+                by: &str,
+                at: chrono::DateTime<chrono::Utc>| match by_hooks.get(loop_id) {
+        Some(save) => said_by_hooks(version, bytes, sha256, by, at, save),
+        None => said(version, bytes, sha256, by, at),
+    };
+    let versions = listed
         .iter()
-        .map(|v| said(v.version, v.bytes, &v.sha256, &v.saved_by, v.saved_at))
+        .map(|v| {
+            line(
+                &v.loop_id,
+                v.version,
+                v.bytes,
+                &v.sha256,
+                &v.saved_by,
+                v.saved_at,
+            )
+        })
         .collect();
     let operator = roles.iter().any(|r| r == "operator");
     let head_said = head
         .as_ref()
-        .map(|h| said(h.version, h.bytes, &h.sha256, &h.saved_by, h.saved_at))
+        .map(|h| {
+            line(
+                &h.loop_id,
+                h.version,
+                h.bytes,
+                &h.sha256,
+                &h.saved_by,
+                h.saved_at,
+            )
+        })
         .unwrap_or_else(|| NONE_SAVED.to_owned());
+    let writer = match head
+        .as_ref()
+        .and_then(|h| by_hooks.get(&h.loop_id).map(|s| (h, s)))
+    {
+        Some((h, save)) => Some(format!(
+            "The file {} the head was read from: {}.",
+            save.path,
+            file_writer(store, id, &save.path, &h.sha256).await?
+        )),
+        None => None,
+    };
     let version = head.as_ref().map_or(0, |h| h.version);
     let (text, standing) = match (mine, head) {
         (Some(mine), Some(h)) => (
@@ -137,6 +254,7 @@ pub async fn editor(
         why: NOT_IN_ROLES,
         head: head_said,
         versions,
+        writer,
         standing,
         moved: MOVED,
         save_said: SAVE_SAID,

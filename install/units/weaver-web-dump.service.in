@@ -18,7 +18,8 @@
 # not a check: nothing in Weaver Web reads whether it ran, and the operator
 # may disable the timer and take the database another way. It orders after
 # postgresql.service, so the run the timer catches up at boot waits for a
-# local store; where no such unit stands the ordering is empty.
+# local store; where no such unit stands the ordering is empty. Its folder
+# is kept at 0700, as the server's unit keeps it (StateDirectoryMode=).
 [Unit]
 Description=WeaverWeb store's daily dump
 After=postgresql.service
@@ -28,4 +29,5 @@ Type=oneshot
 User=@ACCOUNT@
 UMask=0077
 StateDirectory=weaver/state/database
+StateDirectoryMode=0700
 ExecStart=/bin/sh -c 'cd /var/lib/weaver/state/database && rm -f weaver-web-*.dump.partial && name=weaver-web-$$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump && pg_dump -Fc --file="$$name.partial" @DATABASE@ && mv "$$name.partial" "$$name" && sync . && find . -maxdepth 1 -type f -name "weaver-web-*.dump" -print0 | LC_ALL=C sort -rz | tail -z -n +8 | xargs -0r rm -f --'

@@ -1415,6 +1415,50 @@ fn the_authority_is_made_once_by_hand_and_the_server_never_mints() {
     }
 }
 
+/// **Every unit that lays the data's directories keeps them at 0700**
+/// (Spec 8.1 and 8.5): each staged unit carrying a `StateDirectory=` line
+/// carries `StateDirectoryMode=0700` once, since without it the service
+/// manager sets each directory it names to 0755 at every start, over the
+/// authority's 0700, and every local account could list the agents under
+/// the trace store. The server's, the authority init's and the dump's units
+/// are the ones that lay them, and every staged unit file is read, so a
+/// later one is held too.
+///
+/// Perturbation: drop `StateDirectoryMode=0700` from the server's unit, or
+/// from the dump's, and that unit is named.
+#[test]
+fn every_unit_that_lays_the_data_directories_keeps_them_at_0700() {
+    let rig = Rig::new();
+    rig.stage(&rig.params()).expect("stages");
+    let mut laying = Vec::new();
+    for entry in std::fs::read_dir(rig.staged(&rig.s("units"))).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let unit = std::fs::read_to_string(&path).unwrap();
+        if !unit.lines().any(|l| l.starts_with("StateDirectory=")) {
+            continue;
+        }
+        let modes: Vec<&str> = unit
+            .lines()
+            .filter(|l| l.starts_with("StateDirectoryMode="))
+            .collect();
+        assert_eq!(modes, ["StateDirectoryMode=0700"], "{name}:\n{unit}");
+        laying.push(name);
+    }
+    laying.sort();
+    assert_eq!(
+        laying,
+        [
+            stage::AUTHORITY_INIT_UNIT,
+            stage::DUMP_UNIT,
+            stage::SERVER_UNIT
+        ]
+    );
+}
+
 /// **The dump unit's command as the shell receives it**: the `ExecStart=`
 /// line's quoted script, with the service manager's `%%` and `$$` read as
 /// `%` and `$`.

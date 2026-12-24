@@ -5,9 +5,9 @@
 # The operator starts it by hand, once, after the database and the
 # server's role stand and before the server's first start: it runs
 # `authority init` as the server's own account, under the same
-# StateDirectory= line as the server's unit, so the directories stand and
-# are the account's before the authority is minted into
-# /var/lib/weaver/state/authority. Nothing starts it at boot and the
+# StateDirectory= and StateDirectoryMode=0700 lines as the server's unit,
+# so the directories stand, the account's alone, before the authority is
+# minted into /var/lib/weaver/state/authority. Nothing starts it at boot and the
 # server's unit never mints: the server refuses to start where no authority
 # stands, and `authority init` refuses where one does, so a second start of
 # this unit fails and changes nothing. `authority init` writes its audit
@@ -23,3 +23,4 @@ User=@ACCOUNT@
 UMask=0077
 ExecStart=@BINARIES@/weaver-web --config @CONFIG_ROOT@/config.toml authority init
 StateDirectory=weaver/trace weaver/state weaver/state/authority weaver/state/database weaver/models
+StateDirectoryMode=0700

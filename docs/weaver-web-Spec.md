@@ -14404,7 +14404,16 @@ service manager's timeout. **It lays the directories the data stands in**
 weaver/state/authority weaver/state/database weaver/models`, so the service
 manager makes each under `/var/lib` at every start, owned by the server's
 account, on a drive mounted at `/var/lib/weaver` or on the root disk alike,
-before the server reads its config. **`weaver-web-dump.service` dumps the
+before the server reads its config. **Each is kept at `0700`**
+(`StateDirectoryMode=0700`): without it the service manager sets each
+directory a unit names to `0755` at every start, over `authority init`'s
+`0700` on the authority's folder, and every local account could list the
+agents' folders under `trace/` (measured 2026-12-24 under a user service
+manager: a directory made `0700` read `0755` after a start without the
+setting and `0700` after a start with it). The dump's unit and the
+authority init's carry the same line. The mode is this document's election
+of 2026-12-24, recorded as such and not as the operator's ruling, which is
+asked. **`weaver-web-dump.service` dumps the
 store**, started once a day by `weaver-web-dump.timer` (`OnCalendar=daily`,
 `Persistent=true`, so a day missed while the machine was off is dumped at
 its next start): `pg_dump -Fc` as the server's own account into
@@ -14436,7 +14445,8 @@ authority once** (section 8): a oneshot the operator starts by hand, never
 enabled and with no `[Install]` section, running `weaver-web --config
 <config root>/config.toml authority init` as the server's account at its
 umask, after `postgresql.service`, since the verb writes its audit record
-in the store first. It carries the server's own `StateDirectory=` line, so
+in the store first. It carries the server's own `StateDirectory=` and
+`StateDirectoryMode=0700` lines, so
 the directories stand and are the account's before the mint, and a first
 start in the order below is never a refused start or a restart loop. A second
 start fails and changes nothing, since `authority init` refuses where an
@@ -17092,6 +17102,7 @@ ran.
 | the model cache is `/var/lib/weaver/models` where the config names none, and the path a config names where it names one (sections 2.15 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_MODEL_CACHE` elsewhere, and the comparison fails naming `model_cache` (measured 2026-12-24) |
 | the start refuses a trace store or a model cache, named or its default, that is not an absolute path to a directory the server can create a file in, naming the setting and the path, and both where both fail, so a machine that never laid them is never served quietly (section 8.5) | `the_start_refuses_a_store_it_cannot_write_naming_it` in `src/config.rs`, on `ServerConfig::storage`, the check `serve` runs: drop the trace store's check from `storage`, and a trace store never laid is taken; drop the cache's, and a cache never laid is; where both fail both are named, and answering the cache's refusal alone leaves the trace store unnamed (each measured 2026-12-24). Where the machine has no `/var/lib/weaver`, a config naming none is refused naming the default's path, read by metadata alone |
 | the server's unit lays the data's directories under the config's defaults, and the stage renders the store's dump, run as the server's account into the state's `database/` folder, keeping the newest seven, and its daily timer (sections 8.1 and 8.5) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop `weaver/models` from the server's `StateDirectory=`, or point the dump's `cd` elsewhere, and the comparison with the config's defaults fails; and `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, the staged command run with a stand-in pg_dump in a temporary folder: keep eight (`tail -z -n +9`), and eight dumps remain; drop the removal of a partial file, and a cut run's stays (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads both new units |
+| every unit that lays the data's directories keeps them at `0700`, so a start never sets the authority's folder or the trace store's to `0755` (sections 8.1 and 8.5) | `every_unit_that_lays_the_data_directories_keeps_them_at_0700` in `src/stage_tests.rs`, reading every staged unit file and finding the server's, the authority init's and the dump's among those that lay them: drop `StateDirectoryMode=0700` from the server's unit, or from the dump's, and that unit is named (each measured 2026-12-24) |
 | the authority's init is a unit of its own, started once by hand, never at boot, under the server's own `StateDirectory=` line, and the server's unit never mints (sections 8 and 8.1) | `the_authority_is_made_once_by_hand_and_the_server_never_mints` in `src/stage_tests.rs`: drop `weaver/models` from the init unit's `StateDirectory=`, and it differs from the server's; give the init unit `WantedBy=multi-user.target`, and it is started at boot; add an `ExecStartPre=` running `authority init` to the server's unit, and the server mints at its start (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads the init unit |
 | the dump orders after `postgresql.service`; its prune counts only regular files named as a dump, reading each name whole; and a dump that fails leaves its partial file, makes no dump and removes none (section 8.1) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop the dump's `After=postgresql.service`, and its line is missing; `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, a directory named as a dump and a dump whose name holds a blank among the older ones: drop `-type f`, and the directory is counted among the seven, so six dumps remain; split the names on blanks (no `-print0`, `-z` or `-0`), and the blank's dump stays, so eight remain; `a_dump_that_fails_leaves_no_dump_and_removes_none`, a stand-in pg_dump that writes a partial file and exits 1: rename whatever pg_dump answered (`; mv` for `&& mv`), and the partial file becomes a dump and the prune removes three older ones (each measured 2026-12-24) |
 | the trace store page carries one fixed line under its lede, that it is the agent's only copy of its trace and to back up the trace store's folder, the same on every opening (sections 7.11 and 8.5) | `the_store_page_says_where_the_only_copy_stands_on_every_opening` in `src/trace_settings_tests.rs`, opened with no feed, with one and for older feeds: drop the line from `trace_store.html`, and the page fails on it at its first opening; draw it inside the feeds' loop, and the page holding no feed fails (each measured 2026-12-24) |

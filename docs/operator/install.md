@@ -51,8 +51,9 @@ Either layout serves. No second drive is required.
 2. **The root disk, sized for it.** Nothing is mounted. Back up `/var/lib/weaver` with
    the rest of the machine, at one point in time.
 
-The server's unit lays every directory at each start, owned by the server's account
-(`StateDirectory=`), on the drive or on the root disk alike. Nothing needs to be made by
+The server's unit lays every directory at each start, owned by the server's account at
+mode `0700` (`StateDirectory=` and `StateDirectoryMode=0700`), on the drive or on the root
+disk alike, so no other local account reads or lists them. Nothing needs to be made by
 hand.
 
 ### Sizes to plan for
@@ -150,7 +151,7 @@ Where the server's certificate needs further names or addresses (`authority init
 --san`), run the init with them instead of starting the unit, with the same properties:
 
 ```sh
-systemd-run --wait --pipe -p User=<server account> -p UMask=0077 \
+systemd-run --wait --pipe -p User=<server account> -p UMask=0077 -p StateDirectoryMode=0700 \
   -p StateDirectory=weaver/trace -p StateDirectory=weaver/state \
   -p StateDirectory=weaver/state/authority -p StateDirectory=weaver/state/database \
   -p StateDirectory=weaver/models \

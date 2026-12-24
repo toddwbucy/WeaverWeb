@@ -1338,9 +1338,9 @@ fn backup_mentions(text: &str) -> usize {
 /// first pane, with no condition, whether the store holds no feed, holds
 /// one, or the page is of older feeds.
 ///
-/// Perturbation: drop the line from `trace_store.html`, and every opening
-/// fails on it; put it inside the feeds' loop, and the page holding no
-/// feed fails.
+/// Perturbation: drop the line from `trace_store.html`, and the page fails
+/// on it at its first opening; put it inside the feeds' loop, and the page
+/// holding no feed fails.
 #[tokio::test]
 async fn the_store_page_says_where_the_only_copy_stands_on_every_opening() {
     let Some(o) = operated(&["show"]).await else {

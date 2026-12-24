@@ -1370,7 +1370,7 @@ fn dump_script(unit: &str) -> String {
 /// no partial file, and the operator's file untouched. No test reaches a
 /// database: the stand-in is checked to stand before the run.
 ///
-/// Perturbation: keep the newest eight (`tail -n +9`), and nine dumps
+/// Perturbation: keep the newest eight (`tail -n +9`), and eight dumps
 /// remain; drop the `rm` of a partial file, and the cut run's stays.
 #[test]
 fn the_dump_keeps_the_newest_seven_and_leaves_no_partial() {

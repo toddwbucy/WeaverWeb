@@ -102,12 +102,13 @@ pub const FORCE_MARK_UNKNOWN: &str = "The agent's hooks folder is closed to the 
 /// **The words `weaver-claude` refuses a force-close with before its
 /// close**, so nothing was closed: every other refusal is read as one the
 /// close itself may have given.
-const BEFORE_THE_CLOSE: [&str; 5] = [
+const BEFORE_THE_CLOSE: [&str; 6] = [
     "planted",
     "not_configured",
     "not_found",
     "a_link",
     "superseded",
+    "drafts_unreadable",
 ];
 /// **What a force-closed agent's pages say, with the remedy** (Spec 2.17;
 /// the Planner's review of #519). The session is ended first, since one

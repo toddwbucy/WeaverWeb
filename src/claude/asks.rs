@@ -134,9 +134,10 @@ pub enum Ask {
     /// **The agent's folder closed to the operator's account at its top
     /// alone** (Spec 2.17, the force-close; the operator's pick of
     /// 2026-12-24): admitted only where `hooks_close`'s own check refuses
-    /// `unreadable` or `not_a_file`, refused `closable` where it passes, and
-    /// with the check's word where it refuses otherwise. The server's own
-    /// ask, at an admin's force-close.
+    /// the agent's own folder `unreadable` or `not_a_file`, refused
+    /// `closable` where it passes, `drafts_unreadable` where the drafts
+    /// folder's root cannot be read, and with the check's word where it
+    /// refuses otherwise. The server's own ask, at an admin's force-close.
     HooksForceClose { agent: String },
     /// The credential replaced, of the kind named.
     CredentialSet { kind: Kind, value: Secret },

@@ -1165,7 +1165,9 @@ impl Runner {
     /// close's own** (`unplanted`, files only): a bounded walk of names and
     /// kinds that reads no file and follows no link. Where it passes the
     /// switch is the way, refused `closable`; where it refuses other than
-    /// `unreadable` or `not_a_file`, that refusal stands. Otherwise the
+    /// `unreadable` or `not_a_file`, that refusal stands, and a drafts
+    /// folder's root that cannot be read is no reason of the agent's
+    /// folder, refused `drafts_unreadable` (`force_reason`). Otherwise the
     /// folder's own access list loses the account's entry and its default
     /// list goes, and nothing in the folder is touched: the account reaches
     /// the folder through that entry alone (Spec 8.4), so what is inside
@@ -1176,18 +1178,7 @@ impl Runner {
         let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
         self.in_turn(agent, ordinal)?;
         let dir = self.hooks_dir(agent, false)?;
-        let reason = match unplanted(&self.cfg.drafts, Some(&dir), true) {
-            Ok(()) => {
-                return Err(Refusal::new(
-                    "closable",
-                    "the agent's folder passes the close's check, so the switch to the column takes it",
-                ));
-            }
-            Err(refusal) if matches!(refusal.word, "unreadable" | "not_a_file") => {
-                refusal.word.to_owned()
-            }
-            Err(refusal) => return Err(refusal),
-        };
+        let reason = force_reason(&self.cfg.drafts, &dir)?;
         hooks_folder::close_top(&dir, uid)?;
         Ok(Answer::HooksForceClosed { uid, reason })
     }
@@ -1494,13 +1485,47 @@ fn unplanted(drafts: &Path, held: Option<&Dir>, files_only: bool) -> Result<(), 
         },
     };
     match planted {
-        Some(name) => Err(Refusal::new(
-            "planted",
-            format!(
-                "{name} stands in the drafts folder, and Claude Code is never run where it could read one"
-            ),
-        )),
+        Some(name) => Err(planted_refusal(&name)),
         None => Ok(()),
+    }
+}
+
+fn planted_refusal(name: &str) -> Refusal {
+    Refusal::new(
+        "planted",
+        format!(
+            "{name} stands in the drafts folder, and Claude Code is never run where it could read one"
+        ),
+    )
+}
+
+/// **The word a force-close is admitted under**: what the close's check
+/// (`unplanted`, files only) refuses the agent's own folder with,
+/// `unreadable` or `not_a_file`. Refused `closable` where the check passes,
+/// and with the check's own refusal otherwise. **The drafts folder's root
+/// is read apart from the agent's folder** (the Planner's review of #519):
+/// `unplanted` gives a root it cannot read the word it gives an agent's
+/// folder past its bounds, and the operator's pick of 2026-12-24 admits a
+/// force-close only where the agent's own folder fails the check. A root
+/// that cannot be read is the host's fault and nothing a session left, and
+/// the mark's reason and the remedy the pages give would name the wrong
+/// folder, so it is refused `drafts_unreadable` and nothing is closed.
+fn force_reason(drafts: &Path, dir: &Dir) -> Result<String, Refusal> {
+    match drafts::planted(drafts, PLANTED) {
+        Ok(None) => {}
+        Ok(Some(name)) => return Err(planted_refusal(&name)),
+        Err(refusal) => return Err(Refusal::new("drafts_unreadable", refusal.message)),
+    }
+    match drafts::planted_within(dir, PLANTED, true) {
+        Ok(None) => Err(Refusal::new(
+            "closable",
+            "the agent's folder passes the close's check, so the switch to the column takes it",
+        )),
+        Ok(Some(name)) => Err(planted_refusal(&name)),
+        Err(refusal) if matches!(refusal.word, "unreadable" | "not_a_file") => {
+            Ok(refusal.word.to_owned())
+        }
+        Err(refusal) => Err(refusal),
     }
 }
 
@@ -1864,6 +1889,39 @@ mod tests {
             String::from_utf8_lossy(&out.stdout).trim(),
             checked.to_str().unwrap()
         );
+    }
+
+    /// **A force-close is admitted by the agent's own folder alone** (the
+    /// Planner's review of #519; Spec 2.17): a link in the agent's folder
+    /// admits it `not_a_file`; with the same folder held and a drafts
+    /// folder's root that cannot be opened, it is refused
+    /// `drafts_unreadable`, never admitted `unreadable` as though the
+    /// agent's folder had failed the check. A folder the check passes is
+    /// refused `closable`, and a planted file `planted`. Perturbation: give
+    /// the root's refusal its own word back in `force_reason`, as
+    /// `unplanted` does, and the root's failure admits the force-close.
+    #[test]
+    fn a_force_close_is_admitted_by_the_agents_own_folder_alone() {
+        let base = crate::test_dir::tempdir().unwrap();
+        let (path, dir) = drafts::agent_dir(base.path(), "ag-0123456789abcdef", true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            force_reason(base.path(), &dir).unwrap_err().word,
+            "closable"
+        );
+        std::os::unix::fs::symlink("/", path.join("out")).unwrap();
+        assert_eq!(force_reason(base.path(), &dir).unwrap(), "not_a_file");
+        let refused = force_reason(&base.path().join("gone"), &dir).unwrap_err();
+        assert_eq!(refused.word, "drafts_unreadable", "{}", refused.message);
+        assert!(
+            refused.message.contains("the drafts folder"),
+            "{}",
+            refused.message
+        );
+        std::fs::remove_file(path.join("out")).unwrap();
+        std::fs::write(path.join("CLAUDE.md"), "planted\n").unwrap();
+        assert_eq!(force_reason(base.path(), &dir).unwrap_err().word, "planted");
     }
 
     /// **The check and the listing read the folder held**: a folder moved

@@ -113,6 +113,7 @@ pub fn mark_mounted() {
 pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
         .merge(super::app_prompt::routes(seams.clone()))
+        .merge(super::agent_path::routes(seams.clone()))
         .merge(super::claude_conversation::routes(seams.clone()))
         .merge(drafts_routes(seams.clone()))
         .route(
@@ -134,6 +135,9 @@ fn no_store(mut response: Response) -> Response {
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
+
+/// **What a send is told where the hooks hold the agent** (Spec 2.17).
+pub const HOOKS_HOLD: &str = "The hooks hold this agent, so Claude Code's column sends nothing for it: an outside session works in its folder. An operator switches it back to the column on the admin's Claude Code page. Nothing was sent.";
 
 fn bad(status: StatusCode, why: &'static str) -> Response {
     (status, why).into_response()
@@ -193,6 +197,20 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "lay_state is the server's own ask, sent before a turn",
+            ));
+        }
+        // **The hooks' asks of the service are the server's own** (Spec
+        // 2.17): the door's listing and laying, and the path's switch, so a
+        // post naming one is refused before any record.
+        ConsoleAsk::Claude(
+            Ask::List { .. }
+            | Ask::LayReference { .. }
+            | Ask::HooksOpen { .. }
+            | Ask::HooksClose { .. },
+        ) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "the hooks' asks are the server's own, sent by the door and the path's switch",
             ));
         }
         // **A read and a test name the agent whose folder they act in**
@@ -555,6 +573,26 @@ pub(crate) async fn asked_then_from(
             Some(r) => Some(r.lock().await),
             None => None,
         };
+        // **The path is read again under the reservation** (Spec 2.17; the
+        // Planner's round 1 on #507): the path's switch holds the same
+        // reservation over its whole act, so no switch to the hooks lands
+        // between this read and the run's start, and once the run is
+        // answered `hooks_open` is refused `busy` until it ends.
+        if held.is_some()
+            && let Some((id, _)) = &turn
+        {
+            match store.agent_path(id).await {
+                Ok(path) if path.path == crate::store::hooks::Path::Hooks => {
+                    failed(&store, &first).await;
+                    return bad(StatusCode::CONFLICT, HOOKS_HOLD);
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    failed(&store, &first).await;
+                    return fault(e);
+                }
+            }
+        }
         if turn.is_some()
             && let ConsoleAsk::Claude(Ask::Send {
                 agent: Some(agent), ..
@@ -770,6 +808,16 @@ async fn turn_of(
         Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
         Err(e) => return Err(fault(e)),
     };
+    // **Under the hooks, the column sends nothing for the agent** (Spec
+    // 2.17): one path holds an agent, and an outside session holds this
+    // one, so no run meets it.
+    match store.agent_path(&id).await {
+        Ok(held) if held.path == crate::store::hooks::Path::Hooks => {
+            return Err(bad(StatusCode::CONFLICT, HOOKS_HOLD));
+        }
+        Ok(_) => {}
+        Err(e) => return Err(fault(e)),
+    }
     // **A send resumes the latest session only in that session's mode**
     // (Spec 2.16): where the session is of another mode, or of none known,
     // a fresh one is drawn here and opened in the commit of the turn that
@@ -963,8 +1011,9 @@ pub fn test_context(test: &crate::store::claude_conversation::TestRow) -> Contex
 /// turn is not sent. No value enters the sentence or a log line.
 /// **The agent's reservation from a turn's laying to its send's answer**,
 /// one per agent the server has sent a turn to, kept for the process's
-/// life: the register bounds them.
-fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+/// life: the register bounds them. The path's switch holds it over its
+/// whole act (Spec 2.17), so a switch and a send never interleave.
+pub(crate) fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     static HELD: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     > = std::sync::LazyLock::new(Default::default);
@@ -975,7 +1024,7 @@ fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
-async fn lay_state(store: &Store, client: &Client, agent: &str) -> Result<(), String> {
+pub(crate) async fn lay_state(store: &Store, client: &Client, agent: &str) -> Result<(), String> {
     use crate::claude::asks::StateFile;
     use crate::claude::laying::{asks, file_text};
     let not_read = |e: anyhow::Error| {

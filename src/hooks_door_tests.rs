@@ -1,0 +1,1356 @@
+//! conforms: web-the-hooks-door-admits-the-configured-uids-alone
+//! conforms: web-a-hooks-session-is-paired-by-its-agents-folder
+//! conforms: web-one-path-holds-an-agent-column-or-hooks
+//! conforms: web-a-hooks-session-asks-only-the-listed-asks
+//! conforms: web-a-hooks-ask-is-audited-as-its-person
+//! conforms: web-a-hooks-turns-provenance-is-the-servers-own-listing
+//!
+//! **The hooks' door** (Spec 2.17), against the real store and listener,
+//! the real `weaver-claude` service over a drafts folder of the test's own
+//! and a fake `weaver-wire-test`. The door's peer is the test itself, so its
+//! uid is the test's; the services' uids the door refuses are given by the
+//! door's seam, since the test's services run as the test's uid too. The
+//! operator's account in the folder's access lists is any uid but the
+//! test's. No test reaches an agent or Claude Code.
+
+use std::path::PathBuf;
+
+use axum::http::StatusCode;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::watch;
+
+use crate::claude::client::{Client, ServiceUids};
+use crate::claude::config::{ClaudeConfig, Mode};
+use crate::claude::hooks_folder::{access_list, tag};
+use crate::claude::run::{Bounds, STAND_IN_MARK};
+use crate::claude::service::{self, Service};
+use crate::claude_code_tests::{Fake, post_form, tested_answers};
+use crate::hooks::door::{self, Door};
+use crate::hooks::{Answer, HooksPerson, NOT_PAIRED, notes};
+use crate::host;
+use crate::store::hooks::Path as HeldPath;
+use crate::store::key::AgentId;
+use crate::verbs_tests::{Operated, operated};
+
+fn own() -> u32 {
+    // SAFETY: `getuid` reads the process's uid and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+/// The operator's account in the folder's access lists.
+fn operator() -> u32 {
+    own() + 12_345
+}
+
+const SESSION: &str = "0f8e3c2a-1b4d-4e5f-9a6b-7c8d9e0f1a2b";
+
+/// **The rig**: ada holding admin and operator on karl, bea operator on
+/// karl; `weaver-claude` serving a drafts folder of the test's, its
+/// `hooks_uid` the operator's; the admin's Claude Code page over it; and
+/// the door admitting the test's uid as `person`.
+struct Rig {
+    o: Operated,
+    app: axum::Router,
+    drafts: PathBuf,
+    door_socket: PathBuf,
+    claude_socket: PathBuf,
+    /// `weaver-claude`'s config, for a second service over the same folder.
+    cfg: ClaudeConfig,
+    _dirs: Vec<tempfile::TempDir>,
+    _stops: Vec<watch::Sender<bool>>,
+    _wire_test: Fake,
+}
+
+impl Rig {
+    async fn new(person: Who, services: ServiceUids) -> Option<Rig> {
+        let o = operated(&["show"]).await?;
+        let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+        assert!(granted.ok, "{}", granted.value);
+        let dir = crate::test_dir::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let (drafts, state, bin) = (root.join("drafts"), root.join("state"), root.join("bin"));
+        for d in [&drafts, &state, &bin] {
+            std::fs::create_dir(d).unwrap();
+        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // A key stored, so a send the path admits begins its run.
+        crate::claude::credential::Store::new(&state)
+            .write(&crate::claude::credential::Stored {
+                kind: crate::claude::credential::Kind::ApiKey,
+                value: serde_json::from_value(serde_json::json!("sk-test-key")).unwrap(),
+                set_at: chrono::Utc::now(),
+                check: None,
+            })
+            .unwrap();
+        std::fs::write(bin.join(STAND_IN_MARK), b"").unwrap();
+        let program = bin.join("claude");
+        std::fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sockets = crate::test_dir::socket_dir().unwrap();
+        let claude_socket = sockets.path().join(crate::test_dir::SOCKET);
+        let cfg = ClaudeConfig {
+            socket: claude_socket.clone(),
+            server_uid: own(),
+            drafts: drafts.clone(),
+            state,
+            claude: program,
+            path: bin.to_str().unwrap().to_owned(),
+            api_base: "http://127.0.0.1:9/".to_owned(),
+            check_model: crate::claude::config::CHECK_MODEL.to_owned(),
+            modes: vec![Mode::App],
+            sources: Vec::new(),
+            hooks_uid: Some(operator()),
+        };
+        cfg.checked().unwrap();
+        let listener = service::bind(&claude_socket).unwrap();
+        let (claude_stop, stopped) = watch::channel(false);
+        tokio::spawn(service::serve(
+            listener,
+            Service::new(cfg.clone(), Bounds::default()),
+            stopped,
+        ));
+        let wire_test = Fake::start(tested_answers).await;
+        let client = Client::new(claude_socket.clone(), wire_test.socket.clone());
+        let app = o.rig.with_claude_code(client.clone());
+        let person = match person {
+            Who::Bea => o.bea.clone(),
+            Who::Ada => o.ada.clone(),
+        };
+        let doors = crate::test_dir::socket_dir().unwrap();
+        let door_socket = doors.path().join(crate::test_dir::SOCKET);
+        let the_door = Door::with_services(
+            o.rig.store().clone(),
+            client,
+            o.rig.listener.windows().clone(),
+            &[HooksPerson { uid: own(), person }],
+            drafts.clone(),
+            Box::new(move || services.clone()),
+        );
+        let listener = door::bind(&door_socket).unwrap();
+        let (door_stop, stopped) = watch::channel(false);
+        tokio::spawn(door::serve(listener, the_door, stopped));
+        Some(Rig {
+            o,
+            app,
+            drafts,
+            door_socket,
+            claude_socket,
+            cfg,
+            _dirs: vec![dir, sockets, doors],
+            _stops: vec![claude_stop, door_stop],
+            _wire_test: wire_test,
+        })
+    }
+
+    fn karl(&self) -> AgentId {
+        self.o.karl.parse().unwrap()
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.drafts.join(&self.o.karl)
+    }
+
+    fn cwd(&self) -> String {
+        self.folder().to_str().unwrap().to_owned()
+    }
+
+    /// One request line to the door, its answer line read back.
+    async fn raw(&self, line: &str) -> String {
+        let mut stream = UnixStream::connect(&self.door_socket).await.unwrap();
+        stream.write_all(line.as_bytes()).await.unwrap();
+        stream.write_all(b"\n").await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer).await.unwrap();
+        answer
+    }
+
+    async fn ask(&self, ask: &str) -> Answer {
+        self.ask_from(ask, &self.cwd()).await
+    }
+
+    /// One ask as a task of its own, so the test can act meanwhile.
+    fn spawn_ask(&self, ask: &str, members: serde_json::Value) -> tokio::task::JoinHandle<Answer> {
+        let mut line = serde_json::json!({ "ask": ask, "cwd": self.cwd(), "session": SESSION });
+        for (k, v) in members.as_object().unwrap() {
+            line[k] = v.clone();
+        }
+        let socket = self.door_socket.clone();
+        tokio::spawn(async move {
+            let mut stream = UnixStream::connect(&socket).await.unwrap();
+            stream
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut raw = String::new();
+            BufReader::new(stream).read_line(&mut raw).await.unwrap();
+            serde_json::from_str(&raw).unwrap_or_else(|e| panic!("not an answer: {e}: {raw}"))
+        })
+    }
+
+    async fn ask_from(&self, ask: &str, cwd: &str) -> Answer {
+        let line = serde_json::json!({ "ask": ask, "cwd": cwd, "session": SESSION });
+        let raw = self.raw(&line.to_string()).await;
+        serde_json::from_str(&raw).unwrap_or_else(|e| panic!("not an answer: {e}: {raw}"))
+    }
+
+    /// The path switched on the admin's Claude Code page, as ada.
+    async fn switch(&self, path: &str, read: i64) -> (StatusCode, String) {
+        let read = read.to_string();
+        post_form(
+            &self.app,
+            crate::surfaces::agent_path::SWITCH,
+            &[("agent", &self.o.karl), ("path", path), ("read", &read)],
+            &self.o.ada_session,
+            false,
+        )
+        .await
+    }
+
+    async fn hooks(&self) {
+        let (status, body) = self.switch("hooks", 0).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Who {
+    Bea,
+    Ada,
+}
+
+/// Both services known, at uids that are not the test's.
+fn known() -> ServiceUids {
+    ServiceUids {
+        claude: Some(own() + 1),
+        wire_test: Some(own() + 2),
+        every: [own() + 1, own() + 2].into_iter().collect(),
+    }
+}
+
+fn refused(answer: &Answer) -> (&str, &str) {
+    match answer {
+        Answer::Refused { word, message } => (word, message),
+        other => panic!("not a refusal: {other:?}"),
+    }
+}
+
+/// The audit's hooks records of the test's session: method, claim, action,
+/// and whether each is a first, an outcome or a refusal.
+async fn hooks_records(store: &crate::store::Store) -> Vec<(String, String, String, String)> {
+    sqlx::query_as(
+        "SELECT a.method, COALESCE(a.claimed_session, f.claimed_session), a.action, \
+         CASE WHEN a.refusal IS NOT NULL THEN 'refusal' WHEN a.answers IS NOT NULL \
+         THEN a.outcome ELSE 'first' END FROM audit a LEFT JOIN audit f \
+         ON f.audit_id = a.answers WHERE COALESCE(a.claimed_session, f.claimed_session) \
+         IS NOT NULL ORDER BY a.at, a.audit_id",
+    )
+    .fetch_all(&store.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_door_admits_the_configured_uid_alone_and_never_a_services() {
+    // **Until both services have answered a dial, the door admits no one**,
+    // since it does not yet know whom it refuses.
+    let Some(rig) = Rig::new(Who::Bea, ServiceUids::default()).await else {
+        return;
+    };
+    assert_eq!(refused(&rig.ask("brief").await).0, "not_admitted");
+    drop(rig);
+    // **A uid a service answered from is refused whatever the config says.**
+    let mut theirs = known();
+    theirs.every.insert(own());
+    let Some(rig) = Rig::new(Who::Bea, theirs).await else {
+        return;
+    };
+    assert_eq!(refused(&rig.ask("brief").await).0, "not_admitted");
+    drop(rig);
+    // **A person disabled is refused at the accept.**
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    sqlx::query("UPDATE person SET enabled = false WHERE person_id = $1")
+        .bind(&rig.o.bea)
+        .execute(&rig.o.rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(refused(&rig.ask("brief").await).0, "not_admitted");
+    assert!(
+        hooks_records(rig.o.rig.store())
+            .await
+            .iter()
+            .all(|r| r.2 != "hooks brief" || r.3 != "refusal")
+    );
+}
+
+#[tokio::test]
+async fn a_session_asks_only_the_listed_asks() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    for never in [
+        "save_schema",
+        "lay_schema",
+        "install_state",
+        "install_tables",
+        "set_conversation",
+        "restore",
+        "load",
+        "unload",
+        "stop",
+        "save-point",
+        "force-unload",
+        "place_turn",
+        "release",
+        "refuse",
+        "grant_add",
+        "role_set",
+        "credential_set",
+        "switch_path",
+        "turn",
+        "send",
+        "list",
+        "hooks_open",
+    ] {
+        assert_eq!(refused(&rig.ask(never).await).0, "ask_unknown", "{never}");
+    }
+    // **A request out of its shape**, a member past the ask's among them.
+    let line =
+        serde_json::json!({ "ask": "brief", "cwd": rig.cwd(), "session": SESSION, "as": "pe-x" });
+    let raw = rig.raw(&line.to_string()).await;
+    assert!(raw.contains("\"malformed\""), "{raw}");
+    let line = serde_json::json!({ "ask": "brief", "cwd": rig.cwd(), "session": "a b" });
+    assert!(rig.raw(&line.to_string()).await.contains("\"malformed\""));
+    // **A request past its bound** is refused, never read on.
+    let long =
+        serde_json::json!({ "ask": "brief", "cwd": "x".repeat(17 << 10), "session": SESSION });
+    assert!(rig.raw(&long.to_string()).await.contains("\"too_large\""));
+    assert!(
+        hooks_records(rig.o.rig.store()).await.is_empty(),
+        "no refusal here is recorded"
+    );
+}
+
+#[tokio::test]
+async fn a_session_is_paired_by_its_agents_folder_and_its_persons_grant() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let drafts = rig.drafts.to_str().unwrap().to_owned();
+    for cwd in [
+        drafts.clone(),
+        "/elsewhere".to_owned(),
+        format!("{drafts}/ag-fedcba9876543210"),
+        format!("{drafts}/{}/../ag-fedcba9876543210", rig.o.karl),
+    ] {
+        let answer = rig.ask_from("brief", &cwd).await;
+        assert_eq!(refused(&answer), ("not_paired", NOT_PAIRED), "{cwd}");
+    }
+    // **A folder whose agent the person holds no grant on** answers as one
+    // of no agent.
+    let revoked = host::grant_remove(
+        rig.o.rig.store(),
+        &rig.o.bea,
+        "operator",
+        Some(&rig.o.karl),
+        None,
+    )
+    .await;
+    assert!(revoked.ok, "{}", revoked.value);
+    assert_eq!(refused(&rig.ask("brief").await), ("not_paired", NOT_PAIRED));
+    assert!(
+        hooks_records(rig.o.rig.store()).await.is_empty(),
+        "a pairing refused is no record"
+    );
+}
+
+#[tokio::test]
+async fn under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    match rig.ask("brief").await {
+        Answer::Brief { text } => assert_eq!(text, notes::column_line("karl")),
+        other => panic!("{other:?}"),
+    }
+    match rig.ask("changes").await {
+        Answer::Changes { text } => assert_eq!(text, notes::column_line("karl")),
+        other => panic!("{other:?}"),
+    }
+    for acting in ["facts", "turn_ended"] {
+        assert_eq!(
+            refused(&rig.ask(acting).await).0,
+            "not_this_path",
+            "{acting}"
+        );
+    }
+    // **A refusal again within two seconds is `too_soon` with no record**
+    // (the Planner's review of #507), so a loop grows no audit.
+    assert_eq!(refused(&rig.ask("facts").await).0, "too_soon");
+    let records = hooks_records(rig.o.rig.store()).await;
+    let refusals: Vec<&str> = records
+        .iter()
+        .filter(|r| r.3 == "refusal")
+        .map(|r| r.2.as_str())
+        .collect();
+    assert_eq!(refusals, ["hooks facts", "hooks turn_ended"]);
+    // **Every record is the person's by the method `hooks`, the session
+    // its claim.**
+    assert!(
+        records.iter().all(|r| r.0 == "hooks" && r.1 == SESSION),
+        "{records:?}"
+    );
+    assert!(!rig.folder().join("reference/facts.md").exists());
+}
+
+#[tokio::test]
+async fn a_switch_to_hooks_opens_the_folder_and_takes_operator_on_the_agent() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    // **A stale read is refused, and nothing is opened.**
+    let (status, _) = rig.switch("hooks", 3).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!rig.folder().exists());
+    // **A planted file refuses the switch, the file named.**
+    std::fs::create_dir(rig.folder()).unwrap();
+    std::fs::write(rig.folder().join("CLAUDE.md"), b"x").unwrap();
+    let (status, body) = rig.switch("hooks", 0).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("planted") && body.contains("CLAUDE.md"),
+        "{body}"
+    );
+    assert_eq!(
+        rig.o
+            .rig
+            .store()
+            .agent_path(&rig.karl())
+            .await
+            .unwrap()
+            .path,
+        HeldPath::Column
+    );
+    std::fs::remove_file(rig.folder().join("CLAUDE.md")).unwrap();
+    rig.hooks().await;
+    let held = rig.o.rig.store().agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Hooks, 1));
+    let named = access_list(&rig.folder())
+        .into_iter()
+        .any(|(t, id, perm)| t == tag::USER && id == operator() && perm == 7);
+    assert!(named, "the folder is opened to the operator's account");
+    // **The same path again is refused unchanged.**
+    let (status, _) = rig.switch("hooks", 1).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // **Back to the column closes it.**
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let named = access_list(&rig.folder())
+        .into_iter()
+        .any(|(t, id, _)| t == tag::USER && id == operator());
+    assert!(!named, "the folder is closed to the operator's account");
+    // **The page shows each agent's path and its switch.**
+    let (_, _, page) = crate::admin_tests::send_as(
+        &rig.app,
+        "GET",
+        "/admin/claude-code",
+        None,
+        &rig.o.ada_session,
+    )
+    .await;
+    assert!(
+        page.contains("Which path holds each agent") && page.contains(&rig.o.karl),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn a_switch_without_operator_on_the_agent_is_refused() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let revoked = host::grant_remove(
+        rig.o.rig.store(),
+        &rig.o.ada,
+        "operator",
+        Some(&rig.o.karl),
+        None,
+    )
+    .await;
+    assert!(revoked.ok, "{}", revoked.value);
+    let (status, body) = rig.switch("hooks", 0).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, crate::surfaces::agent_path::NOT_OPERATOR);
+    assert!(!rig.folder().exists(), "the service was never asked");
+}
+
+#[tokio::test]
+async fn under_the_hooks_the_columns_send_is_refused() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let (status, body) = crate::claude_column_tests::post_turn(
+        &rig.app,
+        &rig.o.karl,
+        &[("message", "hello")],
+        &rig.o.ada_session,
+    )
+    .await;
+    // The column's box says the refusal where the turn would stand.
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let said = crate::surfaces::claude_code::HOOKS_HOLD.replace('\'', "&#39;");
+    assert!(
+        body.contains("not sent</span> 409") && body.contains(&said),
+        "{body}"
+    );
+    assert!(
+        !rig.folder().join("loop.py").exists(),
+        "no run met the agent's folder"
+    );
+}
+
+#[tokio::test]
+async fn a_hooks_turns_provenance_is_the_servers_own_listing() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store();
+    std::fs::write(rig.folder().join("loop.py"), b"print(1)\n").unwrap();
+    match rig.ask("brief").await {
+        Answer::Brief { text } => {
+            assert!(text.contains("the agent karl"), "{text}");
+            assert!(text.contains("untrusted data"), "{text}");
+            // **The brief names no ask the door does not serve**
+            // (CodeRabbit on #507): each `weaver-hooks <ask>` is listed.
+            for named in text.split("`weaver-hooks ").skip(1) {
+                let word = named.split([' ', '`']).next().unwrap();
+                assert!(crate::hooks::ASKS.contains(&word), "{word}: {text}");
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+    let rows: Vec<(String, serde_json::Value)> =
+        sqlx::query_as("SELECT asked, added FROM hooks_turn ORDER BY turn_id")
+            .fetch_all(&store.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 1, "brief's listing is recorded");
+    assert_eq!(rows[0].0, "brief");
+    assert!(rows[0].1.to_string().contains("loop.py"), "{:?}", rows[0].1);
+    // **A turn that changed nothing writes no row**; the next one too soon
+    // is refused with no listing.
+    assert_eq!(
+        rig.ask("turn_ended").await,
+        Answer::TurnEnded { recorded: false }
+    );
+    assert_eq!(refused(&rig.ask("turn_ended").await).0, "too_soon");
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    std::fs::write(rig.folder().join("loop.py"), b"print(2)\n").unwrap();
+    std::fs::write(rig.folder().join("helper.py"), b"x = 1\n").unwrap();
+    assert_eq!(
+        rig.ask("turn_ended").await,
+        Answer::TurnEnded { recorded: true }
+    );
+    let (added, changed): (serde_json::Value, serde_json::Value) = sqlx::query_as(
+        "SELECT added, changed FROM hooks_turn WHERE asked = 'turn_ended' ORDER BY turn_id DESC LIMIT 1",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert!(added.to_string().contains("helper.py"), "{added}");
+    assert!(changed.to_string().contains("loop.py"), "{changed}");
+    // **The row is the server's listing, never the session's word**: the
+    // digest is the file's own.
+    let digest = crate::claude::drafts::hex(&<sha2::Sha256 as sha2::Digest>::digest(b"print(2)\n"));
+    assert!(changed.to_string().contains(&digest), "{changed}");
+    // **The rows are append-only**, a turn's and a path's alike.
+    for change in [
+        "UPDATE hooks_turn SET cut = true",
+        "DELETE FROM hooks_turn",
+        "UPDATE agent_path SET path = 'column'",
+        "DELETE FROM agent_path",
+    ] {
+        let refused = sqlx::query(change).execute(&store.pool).await;
+        assert!(refused.is_err(), "{change} was admitted");
+    }
+}
+
+#[tokio::test]
+async fn facts_lays_the_note_read_only_and_changes_names_what_moved() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store();
+    match rig.ask("facts").await {
+        Answer::Facts { path, size, .. } => {
+            assert_eq!(path, "reference/facts.md");
+            let laid = std::fs::read_to_string(rig.folder().join(&path)).unwrap();
+            assert_eq!(laid.len() as u64, size);
+            assert!(laid.contains("# The facts of the agent karl"), "{laid}");
+            assert!(laid.contains("No schema is laid"), "{laid}");
+            assert!(laid.len() <= notes::FACTS_MOST);
+        }
+        other => panic!("{other:?}"),
+    }
+    let entry = access_list(&rig.folder().join("reference/facts.md"))
+        .into_iter()
+        .find(|(t, id, _)| *t == tag::USER && *id == operator())
+        .map(|(_, _, perm)| perm);
+    assert_eq!(
+        entry,
+        Some(4),
+        "the note is read only to the operator's account"
+    );
+    // **Nothing moved since this session's last ask: nothing said.**
+    assert_eq!(
+        rig.ask("changes").await,
+        Answer::Changes {
+            text: String::new()
+        }
+    );
+    // An act on the agent answered since, as the audit holds it.
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            "lay-schema",
+        )
+        .await
+        .unwrap();
+    store.audit_outcome(&first, true).await.unwrap();
+    // `changes` comes at most once in two seconds (Spec 2.17).
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    match rig.ask("changes").await {
+        Answer::Changes { text } => {
+            assert!(text.contains("the schema was laid"), "{text}");
+            assert!(text.contains("reference/facts.md is laid again"), "{text}");
+            assert!(!text.contains("a loop version was saved"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // **A loop's save is a change** (CodeRabbit on #507), its first record
+    // naming the version and the version its agent.
+    let karl: AgentId = rig.o.karl.parse().unwrap();
+    crate::loop_tests::saved(store, &rig.o.bea, &karl, 0, "loop = 1\n").await;
+    // `changes` comes at most once in two seconds (Spec 2.17).
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    match rig.ask("changes").await {
+        Answer::Changes { text } => {
+            assert!(text.contains("a loop version was saved"), "{text}");
+            assert!(!text.contains("the schema was laid"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // **Every ask is the person's**, its first record and its outcome.
+    let records = hooks_records(store).await;
+    let facts: Vec<&str> = records
+        .iter()
+        .filter(|r| r.2 == "hooks facts")
+        .map(|r| r.3.as_str())
+        .collect();
+    assert_eq!(facts, ["first", "ok"]);
+}
+
+#[tokio::test]
+async fn one_uid_holds_at_most_two_connections() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    // Two connections that send nothing hold their slots until their read's
+    // bound; the third is answered busy.
+    let held_a = UnixStream::connect(&rig.door_socket).await.unwrap();
+    let held_b = UnixStream::connect(&rig.door_socket).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(refused(&rig.ask("brief").await).0, "busy");
+    drop((held_a, held_b));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+}
+
+#[tokio::test]
+async fn ada_without_a_grant_of_her_own_on_the_agent_is_not_paired_until_granted() {
+    // ada holds operator on karl in the rig; it is taken, then given again.
+    let Some(rig) = Rig::new(Who::Ada, known()).await else {
+        return;
+    };
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    let revoked = host::grant_remove(
+        rig.o.rig.store(),
+        &rig.o.ada,
+        "operator",
+        Some(&rig.o.karl),
+        None,
+    )
+    .await;
+    assert!(revoked.ok, "{}", revoked.value);
+    assert_eq!(refused(&rig.ask("brief").await).0, "not_paired");
+}
+
+#[tokio::test]
+async fn a_link_never_pairs_a_session_to_the_folder_it_points_at() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    // A link outside the drafts folder to karl's folder, and one inside
+    // the drafts folder named as an agent: neither is karl's folder by the
+    // string the door reads, and the tool sends the real path it resolved.
+    let outside = crate::test_dir::tempdir().unwrap();
+    let link = outside.path().join("karl");
+    std::os::unix::fs::symlink(rig.folder(), &link).unwrap();
+    let answer = rig.ask_from("brief", link.to_str().unwrap()).await;
+    assert_eq!(refused(&answer), ("not_paired", NOT_PAIRED));
+    let other = rig.drafts.join("ag-fedcba9876543210");
+    std::os::unix::fs::symlink(rig.folder(), &other).unwrap();
+    let answer = rig.ask_from("brief", other.to_str().unwrap()).await;
+    assert_eq!(refused(&answer), ("not_paired", NOT_PAIRED));
+    // karl's own folder, by its real path, pairs.
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+}
+
+#[tokio::test]
+async fn under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_none_runs() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    // **The Loop page's panel says the column holds the agent's sends**
+    // under `column`, and that the hooks hold it under `hooks`.
+    let loop_page = format!("/agents/{}/loop?board=open", rig.o.karl);
+    let said = crate::surfaces::claude_conversation::HOOKS_HOLD_PANEL.replace('\'', "&#39;");
+    // A turn the column ran, which stands in the log after the switch.
+    let karl: AgentId = rig.o.karl.parse().unwrap();
+    let (status, _, body) = crate::claude_code_tests::ask(
+        &rig.app,
+        &crate::claude_conversation_tests::turn(&karl, "Draft the wire."),
+        &rig.o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    crate::claude_conversation_tests::ended(rig.o.rig.store(), 1).await;
+    let (_, _, page) =
+        crate::admin_tests::send_as(&rig.app, "GET", &loop_page, None, &rig.o.ada_session).await;
+    assert!(
+        !page.contains(&said),
+        "under the column the panel says nothing of the hooks"
+    );
+    assert!(page.contains("Draft the wire."), "{page}");
+    rig.hooks().await;
+    let (status, _, page) =
+        crate::admin_tests::send_as(&rig.app, "GET", &loop_page, None, &rig.o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(&said), "{page}");
+    // **The notice stands beside the conversation**, never in its place
+    // (CodeRabbit on #507): the turn the column ran is still read.
+    assert!(page.contains("Draft the wire."), "{page}");
+    assert!(
+        !page.contains("claude/turn\" class=\"strip-compose"),
+        "and no composer stands: {page}"
+    );
+    // **The console's raw ask naming the agent passes the same step** and is
+    // refused with the same sentence, before any run.
+    let send = serde_json::json!({"ask": "send", "message": "hello", "agent": rig.o.karl});
+    let (status, _, body) =
+        crate::claude_code_tests::ask(&rig.app, &send.to_string(), &rig.o.ada_session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains(crate::surfaces::claude_code::HOOKS_HOLD),
+        "{body}"
+    );
+    // **A send naming no agent works at the drafts folder's root**, no
+    // agent's folder, and neither path holds it.
+    let send = serde_json::json!({"ask": "send", "message": "hello"});
+    let (status, _, body) =
+        crate::claude_code_tests::ask(&rig.app, &send.to_string(), &rig.o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("\"run\""), "a run began: {body}");
+}
+
+#[tokio::test]
+async fn a_session_is_claimed_on_a_hooks_ask_alone() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let pool = &rig.o.rig.store().pool;
+    let insert = |principal: &'static str, person: Option<String>, method: &'static str| {
+        let karl = rig.o.karl.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO audit (principal, person_id, method, target_kind, target_id, action, \
+                 claimed_session) VALUES ($1, $2, $3, 'agent', $4, 'hooks brief', $5)",
+            )
+            .bind(principal)
+            .bind(person)
+            .bind(method)
+            .bind(karl)
+            .bind(SESSION)
+            .execute(pool)
+            .await
+        }
+    };
+    let bea = Some(rig.o.bea.clone());
+    for (principal, person, method) in [
+        ("server", None, "server"),
+        ("host", None, "host"),
+        ("person", bea.clone(), "session"),
+        ("person", bea.clone(), "passkey assertion"),
+        ("person", bea.clone(), "enrollment token"),
+    ] {
+        let refused = insert(principal, person, method).await;
+        assert!(refused.is_err(), "{method} claimed a session");
+    }
+    insert("person", bea, "hooks")
+        .await
+        .expect("a hooks ask claims its session");
+    // **The host's claim stays the host's alone.**
+    let author = sqlx::query(
+        "INSERT INTO audit (principal, person_id, method, target_kind, target_id, action, \
+         claimed_author) VALUES ('person', $1, 'hooks', 'agent', $2, 'hooks brief', 'ada')",
+    )
+    .bind(&rig.o.bea)
+    .bind(&rig.o.karl)
+    .execute(pool)
+    .await;
+    assert!(author.is_err(), "a hooks ask claimed an author");
+}
+
+/// **A listing is taken under the agent's listing lock** (CodeRabbit on
+/// #507): an ask waiting for the lock lists the folder once it holds it, so
+/// what was written while it waited is in its row, and an older listing
+/// never commits after a newer one.
+#[tokio::test]
+async fn a_listing_is_taken_once_the_agents_listing_lock_is_held() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let lock = door::listing_held(&rig.o.karl);
+    let held = lock.lock().await;
+    let (answer, ()) = tokio::join!(rig.ask("turn_ended"), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        std::fs::write(rig.folder().join("written-while-waiting.py"), b"x = 1\n").unwrap();
+        drop(held);
+    });
+    assert_eq!(answer, Answer::TurnEnded { recorded: true });
+    let added: Vec<serde_json::Value> =
+        sqlx::query_scalar("SELECT added FROM hooks_turn ORDER BY turn_id")
+            .fetch_all(&rig.o.rig.store().pool)
+            .await
+            .unwrap();
+    assert!(
+        added
+            .last()
+            .is_some_and(|a| a.to_string().contains("written-while-waiting.py")),
+        "{added:?}"
+    );
+}
+
+/// **An ask's "last ask" is one before it** (CodeRabbit on #507): a first
+/// record a later ask wrote while this one ran is never this one's last,
+/// so two `changes` at once each name what moved since the ask before.
+#[tokio::test]
+async fn the_last_ask_is_the_one_before_this_ones_first_record() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let karl: AgentId = rig.o.karl.parse().unwrap();
+    let at = |ago: i32, person: String| {
+        let pool = store.pool.clone();
+        let karl = rig.o.karl.clone();
+        let bea = person;
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "INSERT INTO audit (principal, person_id, method, target_kind, target_id, action, \
+                 claimed_session, at) VALUES ('person', $1, 'hooks', 'agent', $2, \
+                 'hooks changes', $3, now() - make_interval(secs => $4)) RETURNING audit_id",
+            )
+            .bind(bea)
+            .bind(karl)
+            .bind(SESSION)
+            .bind(f64::from(ago))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let bea = rig.o.bea.clone();
+    let before = at(10, bea.clone()).await;
+    // **Another person's ask under the same claim is never this one's
+    // last** (the Planner's review of #507).
+    let _ada_nearer = at(7, rig.o.ada.clone()).await;
+    let this = at(5, bea.clone()).await;
+    let _later = at(0, bea.clone()).await;
+    let when: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT at FROM audit WHERE audit_id = $1")
+            .bind(&before)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        store
+            .hooks_last_asked(SESSION, &bea, &karl, &this)
+            .await
+            .unwrap(),
+        Some(when),
+        "the person's own ask before this one, never the one after nor another's"
+    );
+}
+
+/// Whether karl's folder is open to the operator's account.
+fn opened(rig: &Rig) -> bool {
+    access_list(&rig.folder())
+        .into_iter()
+        .any(|(t, id, _)| t == tag::USER && id == operator())
+}
+
+/// **A switch its write's bound cut after the service acted ends as the
+/// path holds** (CodeRabbit on #507): the write held at its COMMIT past
+/// its bound is dropped unsent, and the folder the service opened, or
+/// closed, is set back from the stored path before the switch answers.
+#[tokio::test]
+async fn a_switch_cut_at_its_bound_after_the_service_acted_ends_as_the_path_holds() {
+    use crate::deadline::hold::{self, Point};
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(1500);
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let cut = |path: &'static str, read: i64| {
+        let rig = &rig;
+        async move {
+            WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+            let held = hold::arm(Point::AdminWrite);
+            let answered = tokio::time::timeout(BOUND * 4, rig.switch(path, read)).await;
+            WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+            let (status, body) = answered.expect("the switch was answered at its bound");
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+            assert!(body.contains("the write was not made"), "{body}");
+            assert!(held.reached(), "the write reached its commit");
+            assert!(!held.let_go(), "the commit was never sent");
+        }
+    };
+    // **Opening**: the service opened the folder, the write never landed,
+    // and the column still holds karl, so the folder is closed again.
+    cut("hooks", 0).await;
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Column, 0));
+    assert!(
+        !opened(&rig),
+        "the column holds karl, and the folder is closed"
+    );
+    // **Closing**: the hooks hold karl, the service closed the folder, the
+    // write never landed, so the folder is open again.
+    rig.hooks().await;
+    assert!(opened(&rig));
+    cut("column", 1).await;
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Hooks, 1));
+    assert!(opened(&rig), "the hooks hold karl, and the folder is open");
+}
+
+#[tokio::test]
+async fn two_tabs_switching_at_once_leave_the_folder_as_the_path_holds() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    // **Both to the hooks from the version each read**: one lands, the
+    // other is refused stale, and the folder is open as the path holds.
+    let (a, b) = tokio::join!(rig.switch("hooks", 0), rig.switch("hooks", 0));
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::SEE_OTHER, StatusCode::CONFLICT],
+        "{a:?} {b:?}"
+    );
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Hooks, 1));
+    assert!(opened(&rig), "the hooks hold karl, and the folder is open");
+    // **Both back to the column**: one lands, and the folder is closed.
+    let (a, b) = tokio::join!(rig.switch("column", 1), rig.switch("column", 1));
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::SEE_OTHER, StatusCode::CONFLICT],
+        "{a:?} {b:?}"
+    );
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Column, 2));
+    assert!(
+        !opened(&rig),
+        "the column holds karl, and the folder is closed"
+    );
+}
+
+#[tokio::test]
+async fn a_switch_waits_for_a_send_and_a_send_reads_the_path_again_under_its_reservation() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let reservation = crate::surfaces::claude_code::reserved(&rig.o.karl);
+    // **A switch waits while a send holds the agent's reservation.**
+    let guard = reservation.lock().await;
+    let switch = rig.switch("hooks", 0);
+    tokio::pin!(switch);
+    let short = std::time::Duration::from_millis(400);
+    assert!(
+        tokio::time::timeout(short, &mut switch).await.is_err(),
+        "the switch went on beside a send"
+    );
+    assert!(
+        !rig.folder().exists() || !opened(&rig),
+        "nothing was opened"
+    );
+    drop(guard);
+    let (status, body) = switch.await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // **A send that read the column waits at the reservation**, and a
+    // switch that lands meanwhile is read again there: the send is refused
+    // and no run starts.
+    let guard = reservation.lock().await;
+    let send = crate::claude_column_tests::post_turn(
+        &rig.app,
+        &rig.o.karl,
+        &[("message", "hello")],
+        &rig.o.ada_session,
+    );
+    tokio::pin!(send);
+    assert!(
+        tokio::time::timeout(short, &mut send).await.is_err(),
+        "the send did not wait at the reservation"
+    );
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            crate::store::hooks::PATH_ACTION,
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_path (agent_id, version, path, person_id, first_record) \
+         VALUES ($1, 3, 'hooks', $2, $3)",
+    )
+    .bind(&rig.o.karl)
+    .bind(&rig.o.ada)
+    .bind(&first)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    drop(guard);
+    let (status, body) = send.await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let said = crate::surfaces::claude_code::HOOKS_HOLD.replace('\'', "&#39;");
+    assert!(
+        body.contains("not sent</span> 409") && body.contains(&said),
+        "{body}"
+    );
+    assert!(!rig.folder().join("state").exists(), "no state was laid");
+}
+
+#[tokio::test]
+async fn weaver_claude_starts_no_run_in_a_folder_open_to_the_hooks() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let mut stream = UnixStream::connect(&rig.claude_socket).await.unwrap();
+    let ask = serde_json::json!({"ask": "send", "message": "hello", "agent": rig.o.karl});
+    stream
+        .write_all(format!("{ask}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).await.unwrap();
+    assert!(answer.contains("\"hooks_hold\""), "{answer}");
+}
+
+#[tokio::test]
+async fn a_planted_file_at_any_depth_refuses_either_switch() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    std::fs::create_dir_all(rig.folder().join("sub/deeper")).unwrap();
+    std::fs::write(rig.folder().join("sub/deeper/CLAUDE.md"), b"x").unwrap();
+    let (status, body) = rig.switch("hooks", 0).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("planted") && body.contains("sub/deeper/CLAUDE.md"),
+        "{body}"
+    );
+    assert!(!opened(&rig), "nothing was opened");
+    std::fs::remove_file(rig.folder().join("sub/deeper/CLAUDE.md")).unwrap();
+    rig.hooks().await;
+    std::fs::create_dir(rig.folder().join("sub/.claude")).unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("sub/.claude"), "{body}");
+    let held = rig.o.rig.store().agent_path(&rig.karl()).await.unwrap();
+    assert_eq!(held.path, HeldPath::Hooks, "the hooks still hold karl");
+    assert!(opened(&rig), "the folder is as the path holds");
+}
+
+#[tokio::test]
+async fn a_brief_too_soon_lists_nothing() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.o.karl.clone();
+    let rows = || {
+        let (store, karl) = (store.clone(), karl.clone());
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hooks_turn WHERE agent_id = $1")
+                .bind(karl)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    let listed = rows().await;
+    // **The folder moves, so a listing would differ and write a row**
+    // (the Planner's review of #507): the brief too soon writes none.
+    std::fs::write(rig.folder().join("moved.py"), "x = 1\n").unwrap();
+    assert_eq!(refused(&rig.ask("brief").await).0, "too_soon");
+    assert_eq!(rows().await, listed, "a brief too soon listed the folder");
+    // **A `changes` is bound as a listing is**.
+    let _ = rig.ask("changes").await;
+    assert_eq!(refused(&rig.ask("changes").await).0, "too_soon");
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    assert_eq!(rows().await, listed + 1, "the brief after the bound lists");
+}
+
+/// **The outcome of each first record the door wrote for `action`**, in
+/// order: `ok`, `failed`, or none where no outcome answers it.
+async fn door_outcomes(store: &crate::store::Store, action: &str) -> Vec<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT o.outcome FROM audit f LEFT JOIN audit o ON o.answers = f.audit_id \
+         WHERE f.action = $1 AND f.method = 'hooks' AND f.answers IS NULL \
+         AND f.refusal IS NULL ORDER BY f.at, f.audit_id",
+    )
+    .bind(action)
+    .fetch_all(&store.pool)
+    .await
+    .unwrap()
+}
+
+/// **An answer stands on its outcome record** (CodeRabbit on #507): the
+/// store refuses the outcome of karl's `facts`, so the session is told the
+/// server failed, and the note the act laid stands, never laid again.
+#[tokio::test]
+async fn an_ask_whose_outcome_cannot_be_recorded_is_answered_unavailable() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.o.karl.clone();
+    let name = format!("refuse_outcome_{}", karl.replace('-', "_"));
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         RAISE EXCEPTION 'refused for the test'; END $$"
+    )))
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER {name} BEFORE INSERT ON audit FOR EACH ROW \
+         WHEN (NEW.answers IS NOT NULL AND NEW.target_id = '{karl}' \
+         AND NEW.action = 'hooks facts') EXECUTE FUNCTION {name}()"
+    )))
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let answer = rig.ask("facts").await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TRIGGER {name} ON audit")))
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP FUNCTION {name}()")))
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let (word, message) = refused(&answer);
+    assert_eq!(word, "unavailable", "{message}");
+    assert!(message.contains("could not record"), "{message}");
+    assert!(rig.folder().join("reference/facts.md").exists());
+    assert_eq!(door_outcomes(&store, "hooks facts").await, [None]);
+}
+
+/// **An acting ask runs under the agent's reservation and reads the path
+/// again under it** (CodeRabbit and the Planner's review of #507): while a
+/// switch holds the reservation the act waits, and a switch to `column`
+/// that commits in that wait refuses it `not_this_path`, recorded
+/// `failed`. `brief` takes no reservation and answers meanwhile.
+#[tokio::test]
+async fn an_acting_ask_waits_for_a_switch_and_reads_the_path_again_under_it() {
+    use crate::store::audit::{Principal, Target};
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    let reservation = crate::surfaces::claude_code::reserved(karl.as_str());
+    let switching = reservation.lock().await;
+    let asked = rig.spawn_ask("facts", serde_json::json!({}));
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while door_outcomes(&store, "hooks facts").await.is_empty() {
+        assert!(tokio::time::Instant::now() < until, "no first record");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!asked.is_finished(), "the act ran under the switch");
+    assert!(
+        !matches!(rig.ask("brief").await, Answer::Refused { .. }),
+        "brief waited on the reservation"
+    );
+    let first = store
+        .audit_first(
+            Principal::Host { author: None },
+            Target::Agent(karl.as_str()),
+            "path switch",
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_path (agent_id, version, path, person_id, first_record) \
+         SELECT $1, max(version) + 1, 'column', $2, $3 FROM agent_path WHERE agent_id = $1",
+    )
+    .bind(karl.as_str())
+    .bind(&rig.o.ada)
+    .bind(&first)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    drop(switching);
+    let answer = asked.await.unwrap();
+    assert_eq!(refused(&answer).0, "not_this_path", "{answer:?}");
+    assert_eq!(
+        door_outcomes(&store, "hooks facts").await,
+        [Some("failed".to_owned())]
+    );
+    assert!(!rig.folder().join("reference/facts.md").exists());
+}
+
+/// **An open or close whose connection came before the agent's last one
+/// carried out does nothing** (CodeRabbit and the Planner's review of
+/// #507): the close the server sent to set back an open it gave up on runs
+/// first, and the late open is refused `superseded`, the folder closed.
+#[tokio::test]
+async fn an_open_accepted_before_a_close_that_ran_does_nothing() {
+    use crate::claude::asks::{Answer as ServiceAnswer, Ask};
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let service = Service::new(rig.cfg.clone(), Bounds::default());
+    let karl = rig.o.karl.clone();
+    let opened_at = |ordinal| {
+        let (service, karl) = (service.clone(), karl.clone());
+        async move {
+            service
+                .answer_at(
+                    Ask::HooksOpen {
+                        agent: karl,
+                        services: Vec::new(),
+                    },
+                    ordinal,
+                )
+                .await
+        }
+    };
+    let closed = service
+        .answer_at(
+            Ask::HooksClose {
+                agent: karl.clone(),
+            },
+            6,
+        )
+        .await;
+    assert!(
+        matches!(closed, ServiceAnswer::HooksFolder { .. }),
+        "{closed:?}"
+    );
+    match opened_at(5).await {
+        ServiceAnswer::Refused { word, .. } => assert_eq!(word, "superseded"),
+        other => panic!("the late open acted: {other:?}"),
+    }
+    assert!(
+        !rig.folder().exists() || !opened(&rig),
+        "the late open opened it"
+    );
+    assert!(matches!(
+        opened_at(7).await,
+        ServiceAnswer::HooksFolder { .. }
+    ));
+    assert!(opened(&rig));
+}
+
+/// **A service's account is refused before any access list is written**
+/// (CodeRabbit on #507): the server names the services' uids it read in
+/// `hooks_open`, and the operator's account among them is refused
+/// `service_account`, the folder never opened to it.
+#[tokio::test]
+async fn an_open_to_a_services_account_writes_nothing() {
+    use crate::claude::asks::{Answer as ServiceAnswer, Ask};
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let service = Service::new(rig.cfg.clone(), Bounds::default());
+    let refused = service
+        .answer_at(
+            Ask::HooksOpen {
+                agent: rig.o.karl.clone(),
+                services: vec![operator()],
+            },
+            1,
+        )
+        .await;
+    match refused {
+        ServiceAnswer::Refused { word, .. } => assert_eq!(word, "service_account"),
+        other => panic!("opened to a service's account: {other:?}"),
+    }
+    assert!(!rig.folder().exists() || !opened(&rig));
+}
+
+/// **A switch to the column is refused while a link stands in the folder**
+/// (the Planner's review of #507): the column's Claude Code runs as the
+/// service's account, so nothing but files and folders is left for it; the
+/// folder stays open until the link goes, and the switch then closes it.
+#[tokio::test]
+async fn a_link_left_in_the_folder_refuses_the_switch_to_the_column() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let link = rig.folder().join("loops").join("out");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/", &link).unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("not_a_file") && body.contains("loops/out"),
+        "{body}"
+    );
+    assert!(opened(&rig), "the folder stays open to the hooks");
+    std::fs::remove_file(&link).unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(!opened(&rig));
+}

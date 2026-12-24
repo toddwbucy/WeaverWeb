@@ -26,7 +26,9 @@ use super::asks::{Answer, Context, Credential, Primitive, Provenance, Refusal, R
 use super::config::{ClaudeConfig, Mode};
 use super::credential::{self, Checked, Kind, Outcome, Secret, Status, Store, Stored};
 use super::drafts;
+use super::hooks_folder;
 use crate::link::dir_at::Dir;
+use sha2::Digest;
 
 /// The largest message a `send` carries.
 pub const MESSAGE_BOUND: usize = 64 << 10;
@@ -485,6 +487,11 @@ pub struct Runner {
     /// Holds a laying of the prepared state, so two never remove each
     /// other's staging files, and a run's start, so none starts mid-laying.
     laying: Mutex<()>,
+    /// **The order connections were accepted in**, one number each.
+    order: std::sync::atomic::AtomicU64,
+    /// **Each agent's folder's last open or close**, by its connection's
+    /// number, read and written under `laying`.
+    switched: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 /// How a run ended.
@@ -523,7 +530,31 @@ impl Runner {
             inner: Mutex::new(Inner::default()),
             credential: tokio::sync::Mutex::new(()),
             laying: Mutex::new(()),
+            order: std::sync::atomic::AtomicU64::new(0),
+            switched: Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// **The next connection's number**, taken as it is accepted.
+    pub fn accepted(&self) -> u64 {
+        self.order.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// **An open or a close in its turn** (CodeRabbit and the Planner's
+    /// review of #507): one whose connection was accepted before the
+    /// agent's last open or close carried out is refused `superseded` and
+    /// does nothing, so an open the server gave up on and set back with a
+    /// close never runs after that close. Called under `laying`.
+    fn in_turn(&self, agent: &str, ordinal: u64) -> Result<(), Refusal> {
+        let mut switched = self.switched.lock().unwrap_or_else(|e| e.into_inner());
+        if switched.get(agent).is_some_and(|last| *last > ordinal) {
+            return Err(Refusal::new(
+                "superseded",
+                "a later open or close of this folder ran first, so this one did nothing",
+            ));
+        }
+        switched.insert(agent.to_owned(), ordinal);
+        Ok(())
     }
 
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -638,7 +669,7 @@ impl Runner {
         }
         let body = self.body(turn.message, turn.context)?;
         let (folder, dir) = self.folder_dir(turn.agent, true)?;
-        unplanted(&self.cfg.drafts, dir.as_ref())?;
+        unplanted(&self.cfg.drafts, dir.as_ref(), false)?;
         drafts::lay_reference(&self.cfg.drafts, dir.as_ref())?;
         let session = match turn.session {
             None => None,
@@ -699,6 +730,23 @@ impl Runner {
             // `lay_state` holds it across its own check and its writing, so
             // the two exclude each other and a run reads a whole laying.
             let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+            // **No run starts in a folder the hooks hold** (Spec 2.17; the
+            // Planner's round 1 on #507): this service owns whether the
+            // agent's folder is open to the operator's account, and reads it
+            // under the laying, which `hooks_open` holds across its own
+            // check of a run in flight, so the two exclude each other.
+            if let (Some(uid), Some(dir)) = (self.cfg.hooks_uid, dir.as_ref()) {
+                let open = hooks_folder::opened_to(dir, uid);
+                if !matches!(open, Ok(false)) {
+                    let _ = std::fs::remove_file(&file);
+                    return Err(open.err().unwrap_or_else(|| {
+                        Refusal::new(
+                            "hooks_hold",
+                            "the agent's folder is open to the operator's account, so the hooks hold it and no run starts there",
+                        )
+                    }));
+                }
+            }
             let mut inner = self.inner();
             if inner.current.is_some() {
                 drop(inner);
@@ -977,7 +1025,147 @@ impl Runner {
         let (_, dir) = self.folder_dir(Some(agent), true)?;
         let dir = dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))?;
         let (written, removed) = drafts::lay_state(&dir, live, heads)?;
+        if let Some(uid) = self.cfg.hooks_uid {
+            hooks_folder::settle(&dir, uid)?;
+        }
         Ok(Answer::Laid { written, removed })
+    }
+
+    /// **The agent's folder for a hooks ask** (Spec 2.17): checked as
+    /// every agent's folder is, `make` where it may be made.
+    pub(crate) fn hooks_dir(&self, agent: &str, make: bool) -> Result<Dir, Refusal> {
+        let (_, dir) = self.folder_dir(Some(agent), make)?;
+        dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))
+    }
+
+    /// **`lay_reference`** (Spec 2.17): one file laid read only under the
+    /// agent's folder's `reference/`, its name of
+    /// [`hooks_folder::reference_name`]'s shape and its text within
+    /// [`hooks_folder::REFERENCE_BOUND`], and `reference/` and `state/`
+    /// read only again to the operator's account where the folder is open
+    /// to it. Held by the laying, as `lay_state` is; refused `busy` while a
+    /// run is in flight, since a run reads the folder.
+    pub fn lay_reference_file(
+        &self,
+        agent: &str,
+        name: &str,
+        text: &str,
+    ) -> Result<Answer, Refusal> {
+        if !hooks_folder::reference_name(name) {
+            return Err(Refusal::new(
+                "malformed",
+                "a reference file's name is lower-case letters, digits, `.`, `_` and `-`, at most 128",
+            ));
+        }
+        if text.len() > hooks_folder::REFERENCE_BOUND {
+            return Err(Refusal::new(
+                "too_large",
+                format!(
+                    "a reference file is at most {} bytes",
+                    hooks_folder::REFERENCE_BOUND
+                ),
+            ));
+        }
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        if self.inner().current.is_some() {
+            return Err(Refusal::new(
+                "busy",
+                "a run is in flight, and reads the agent's folder",
+            ));
+        }
+        let dir = self.hooks_dir(agent, false)?;
+        let written = hooks_folder::lay_reference(&dir, name, text.as_bytes())?;
+        if let Some(uid) = self.cfg.hooks_uid {
+            hooks_folder::settle(&dir, uid)?;
+        }
+        Ok(Answer::Referenced {
+            path: format!("{}/{name}", super::fixtures::REFERENCE_DIR),
+            size: text.len() as u64,
+            sha256: drafts::hex(&sha2::Sha256::digest(text.as_bytes())),
+            written,
+        })
+    }
+
+    /// **`hooks_open`** (Spec 2.17, 8.4): the agent's folder made where
+    /// missing and opened to the operator's account. Refused
+    /// `not_configured` where the config names no `hooks_uid`, `busy` while
+    /// a run is in flight, so no run meets a session, and `planted` where a
+    /// planted file stands, since this service's account could have left
+    /// one for the operator's Claude Code to load.
+    pub fn hooks_open(
+        &self,
+        agent: &str,
+        services: &[u32],
+        ordinal: u64,
+    ) -> Result<Answer, Refusal> {
+        let uid = self.hooks_uid()?;
+        // **Never a service's account** (CodeRabbit on #507), refused
+        // before any access list is written: the services' uids the
+        // server's dials read, `weaver-wire-test`'s among them, which this
+        // service's config cannot name.
+        if services.contains(&uid) {
+            return Err(Refusal::new(
+                "service_account",
+                "the operator's account this service's config names is one of the services' accounts, so the folder was not opened to it",
+            ));
+        }
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        self.in_turn(agent, ordinal)?;
+        if self.inner().current.is_some() {
+            return Err(Refusal::new(
+                "busy",
+                "a run is in flight, and the folder is not opened under it",
+            ));
+        }
+        let dir = self.hooks_dir(agent, true)?;
+        unplanted(&self.cfg.drafts, Some(&dir), false)?;
+        let set = hooks_folder::open_to(&dir, uid)?;
+        Ok(Answer::HooksFolder {
+            uid,
+            open: true,
+            set,
+        })
+    }
+
+    /// **`hooks_close`** (Spec 2.17, 8.4): the agent's folder closed to the
+    /// operator's account. Refused `planted` where a planted file stands,
+    /// which an outside session may have left, so the column never runs
+    /// where it would read one; a folder never made is closed already.
+    pub fn hooks_close(&self, agent: &str, ordinal: u64) -> Result<Answer, Refusal> {
+        let uid = self.hooks_uid()?;
+        let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        self.in_turn(agent, ordinal)?;
+        let dir = match self.hooks_dir(agent, false) {
+            Ok(dir) => dir,
+            Err(refusal) if refusal.word == "not_found" => {
+                return Ok(Answer::HooksFolder {
+                    uid,
+                    open: false,
+                    set: 0,
+                });
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        // **Nothing but files and folders stays for the column** (the
+        // Planner's review of #507): a link the operator's account left
+        // would let the column's Claude Code, running as this service's
+        // account, read or write where it points.
+        unplanted(&self.cfg.drafts, Some(&dir), true)?;
+        let set = hooks_folder::close_to(&dir, uid)?;
+        Ok(Answer::HooksFolder {
+            uid,
+            open: false,
+            set,
+        })
+    }
+
+    fn hooks_uid(&self) -> Result<u32, Refusal> {
+        self.cfg.hooks_uid.ok_or_else(|| {
+            Refusal::new(
+                "not_configured",
+                "this service's config names no operator's account to open an agent's folder to",
+            )
+        })
     }
 
     /// **`write`** (Spec 2.16, 6.3; the operator's ruling 3 of
@@ -1264,11 +1452,11 @@ pub fn answered_files(mut files: Vec<Written>) -> Vec<Written> {
 
 /// **No file Claude Code would read stands** at the drafts folder's root
 /// or in the agent's folder, read through the directory its check held.
-fn unplanted(drafts: &Path, held: Option<&Dir>) -> Result<(), Refusal> {
+fn unplanted(drafts: &Path, held: Option<&Dir>, files_only: bool) -> Result<(), Refusal> {
     let planted = match drafts::planted(drafts, PLANTED)? {
         Some(name) => Some(name),
         None => match held {
-            Some(dir) => drafts::planted_in(dir, PLANTED)?,
+            Some(dir) => drafts::planted_within(dir, PLANTED, files_only)?,
             None => None,
         },
     };
@@ -1656,10 +1844,10 @@ mod tests {
         std::fs::write(path.join("CLAUDE.md"), "planted\n").unwrap();
         std::fs::rename(&path, base.path().join("moved")).unwrap();
         std::fs::create_dir(&path).unwrap();
-        let refused = unplanted(base.path(), Some(&dir)).unwrap_err();
+        let refused = unplanted(base.path(), Some(&dir), false).unwrap_err();
         assert_eq!(refused.word, "planted");
         std::fs::remove_file(base.path().join("moved").join("CLAUDE.md")).unwrap();
-        unplanted(base.path(), Some(&dir)).unwrap();
+        unplanted(base.path(), Some(&dir), false).unwrap();
         let before = drafts::listing_at(&path, Some(&dir));
         std::fs::write(base.path().join("moved").join("wire.py"), "w\n").unwrap();
         let written = drafts::written_at(&path, Some(&dir), &before);

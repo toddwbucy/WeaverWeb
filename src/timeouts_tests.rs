@@ -69,6 +69,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/alerting.rs", "stop", Channel), // the worker's stop note
     ("src/alerting.rs", "stop", Join),    // the worker, at its stop
     ("src/alerting.rs", "drain", Reads),  // `claim_entry`, rolled back when dropped
+    ("src/claude/client.rs", "probe", Socket), // a service's socket connected, nothing sent
     ("src/claude/client.rs", "ask", Socket), // the service's socket connected, nothing sent
     ("src/claude/client.rs", "ask", Socket), // the ask's line, the connection dropped past it
     ("src/claude/client.rs", "ask", Socket), // the answer's line, the connection dropped past it
@@ -78,13 +79,14 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/claude/service.rs", "write_answer", Socket), // an answer's line, the connection ended past it
     ("src/claude/tester.rs", "run", Reads), // the output's read past the test's end, dropped at the bound
     ("src/claude/tester.rs", "python_version", Reads), // the Python's version, the child killed past it
+    ("src/hooks/door.rs", "answer", WriteOutside), // the act's hand-over; the act and its outcome run on
     ("src/hugging_face/base_identity.rs", "work", Reads), // the idle hasher's wait for its word
-    ("src/hugging_face/mod.rs", "api_get", Reads),     // a read of Hugging Face's API
-    ("src/hugging_face/mod.rs", "header", Reads),      // a header's range read
-    ("src/hugging_face/mod.rs", "access", Reads),      // a `HEAD` of one file
-    ("src/hugging_face/pull.rs", "work", Reads),       // the idle puller's wait for its wake
-    ("src/hugging_face/pull.rs", "download", Reads),   // a read of a file's body
-    ("src/hugging_face/pull.rs", "fetch", Reads),      // a fetch's answer, its body not read
+    ("src/hugging_face/mod.rs", "api_get", Reads), // a read of Hugging Face's API
+    ("src/hugging_face/mod.rs", "header", Reads),  // a header's range read
+    ("src/hugging_face/mod.rs", "access", Reads),  // a `HEAD` of one file
+    ("src/hugging_face/pull.rs", "work", Reads),   // the idle puller's wait for its wake
+    ("src/hugging_face/pull.rs", "download", Reads), // a read of a file's body
+    ("src/hugging_face/pull.rs", "fetch", Reads),  // a fetch's answer, its body not read
     ("src/link/admin_con.rs", "trace_full_worker", Socket), // trace_full's connection and answer, a fault past it
     ("src/link/admin_con.rs", "dial_relay", Socket), // the confirming opening, short of the caller's deadline
     ("src/link/admin_con.rs", "measure", Socket),

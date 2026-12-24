@@ -70,6 +70,13 @@ mod grants_again_tests;
 mod grants_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod held_tests;
+pub mod hooks;
+#[cfg(all(test, feature = "passkeys"))]
+mod hooks_door_tests;
+#[cfg(test)]
+mod hooks_folder_tests;
+#[cfg(test)]
+mod hooks_tests;
 pub mod host;
 #[cfg(test)]
 mod host_tests;

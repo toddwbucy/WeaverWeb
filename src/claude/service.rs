@@ -43,8 +43,16 @@ impl Service {
         })
     }
 
-    /// **One ask answered.**
+    /// **One ask answered**, ordered as if its connection were accepted now.
     pub async fn answer(&self, ask: Ask) -> Answer {
+        let ordinal = self.runner.accepted();
+        self.answer_at(ask, ordinal).await
+    }
+
+    /// **One ask answered**, `ordinal` its connection's place in the order
+    /// the service accepted them, by which a folder's open and close are
+    /// ordered (CodeRabbit and the Planner's review of #507).
+    pub async fn answer_at(&self, ask: Ask, ordinal: u64) -> Answer {
         let answered = match ask {
             Ask::Send {
                 message,
@@ -81,6 +89,28 @@ impl Service {
             Ask::Memory { agent } => self.runner.memory(agent.as_deref()).await,
             Ask::Stop { run } => self.runner.stop(&run).await,
             Ask::LayState { agent, live, heads } => self.runner.lay_state(&agent, &live, &heads),
+            Ask::List { agent } => match self.runner.hooks_dir(&agent, false) {
+                // **A listing hashes up to its bound**, so it is read on a
+                // thread of its own and never holds the service's.
+                Ok(dir) => tokio::task::spawn_blocking(move || {
+                    crate::claude::hooks_folder::list(&dir).map(Answer::Listed)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(Refusal::new(
+                        "unreadable",
+                        "the agent's folder's listing ended before its answer",
+                    ))
+                }),
+                Err(refusal) => Err(refusal),
+            },
+            Ask::LayReference { agent, name, text } => {
+                self.runner.lay_reference_file(&agent, &name, &text)
+            }
+            Ask::HooksOpen { agent, services } => {
+                self.runner.hooks_open(&agent, &services, ordinal)
+            }
+            Ask::HooksClose { agent } => self.runner.hooks_close(&agent, ordinal),
             Ask::CredentialSet { kind, value } => self.runner.set(kind, value).await,
             Ask::CredentialCheck => self.runner.check().await,
             Ask::CredentialClear => self.runner.clear().await,
@@ -112,7 +142,8 @@ pub async fn serve(listener: UnixListener, service: Arc<Service>, mut stop: watc
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     let service = Arc::clone(&service);
-                    tokio::spawn(async move { connection(stream, service).await });
+                    let ordinal = service.runner.accepted();
+                    tokio::spawn(async move { connection(stream, service, ordinal).await });
                 }
                 Err(e) => {
                     tracing::warn!("an accept failed: {e}");
@@ -126,14 +157,14 @@ pub async fn serve(listener: UnixListener, service: Arc<Service>, mut stop: watc
 }
 
 /// One connection: admitted, one ask read, one answer written.
-async fn connection(mut stream: UnixStream, service: Arc<Service>) {
+async fn connection(mut stream: UnixStream, service: Arc<Service>, ordinal: u64) {
     let Some(_slot) = admit(&mut stream, service.cfg.server_uid, &service.slots).await else {
         return;
     };
     let answer = match read_ask::<Ask>(&mut stream, REQUEST_BOUND).await {
         Ok(ask) => {
             tracing::info!(ask = ask.word(), "an ask");
-            service.answer(ask).await
+            service.answer_at(ask, ordinal).await
         }
         Err(refusal) => refusal.into(),
     };
@@ -161,12 +192,12 @@ pub(crate) async fn admit(
             "a connection from a uid that is not the server's was refused"
         );
         let refused = Refusal::new("not_admitted", "this service answers the server alone");
-        write_answer(stream, &refused.into()).await;
+        write_answer(stream, &Answer::from(refused)).await;
         return None;
     }
     let Ok(slot) = Arc::clone(slots).try_acquire_owned() else {
         let busy = Refusal::new("busy", "the service holds as many connections as it serves");
-        write_answer(stream, &busy.into()).await;
+        write_answer(stream, &Answer::from(busy)).await;
         return None;
     };
     Some(slot)
@@ -225,7 +256,7 @@ pub(crate) async fn read_ask<T: serde::de::DeserializeOwned>(
 }
 
 /// One answer line written within its bound; a peer gone is let go.
-pub(crate) async fn write_answer(stream: &mut UnixStream, answer: &Answer) {
+pub(crate) async fn write_answer(stream: &mut UnixStream, answer: &impl serde::Serialize) {
     let Ok(mut line) = serde_json::to_vec(answer) else {
         return;
     };

@@ -262,7 +262,7 @@ pub(crate) fn lay_reference(drafts: &Path, held: Option<&Dir>) -> Result<(), Ref
 /// over it, so two layings at once never write through each other's and a
 /// failure removes only its own. The mode is set on the descriptor, which
 /// no umask narrows. Answers whether it wrote.
-fn lay_read_only(at: &Dir, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
+pub(crate) fn lay_read_only(at: &Dir, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
     use std::os::unix::fs::PermissionsExt;
     let read_only = || std::fs::Permissions::from_mode(0o444);
     if let Ok(file) = at.open(name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
@@ -595,9 +595,103 @@ pub(crate) fn planted_in(at: &Dir, names: &[&str]) -> Result<Option<String>, Ref
     Ok(None)
 }
 
+/// **The most entries and the deepest folder [`planted_within`] reads**:
+/// the listing's bounds (Spec 2.17), past which it refuses rather than
+/// answer a folder it did not read whole.
+pub(crate) const PLANTED_ENTRIES: usize = 4096;
+pub(crate) const PLANTED_DEPTH: usize = 16;
+
+/// **A planted name anywhere in an agent's folder** (Spec 2.16, 2.17; the
+/// Planner's round 1 on #507): every entry at every depth, read from
+/// descriptors and never following a link, its path relative to `at`
+/// answered where its name is one of `names`, whatever kind of entry it
+/// is, since Claude Code loads a memory file from any folder it reads in.
+/// A folder past [`PLANTED_ENTRIES`] entries or [`PLANTED_DEPTH`] deep is
+/// refused `unreadable`, so a check never passes a folder it did not read.
+/// With `files_only`, an entry neither a file nor a folder, a link among
+/// them, is refused `not_a_file`.
+pub(crate) fn planted_within(
+    at: &Dir,
+    names: &[&str],
+    files_only: bool,
+) -> Result<Option<String>, Refusal> {
+    let unreadable = |why: String| Refusal::new("unreadable", why);
+    let top =
+        Held::of(at).ok_or_else(|| unreadable("the agent's folder could not be opened".into()))?;
+    let mut seen = 0usize;
+    // **A queued folder is opened at its turn**, from its parent and its
+    // name (CodeRabbit on #507), so the walk holds a descriptor for each
+    // folder on its way down and not one for every folder it queued.
+    let top = std::rc::Rc::new(top);
+    let mut stack: Vec<(std::rc::Rc<Held>, Option<CString>, String, usize)> =
+        vec![(top, None, String::new(), 0usize)];
+    while let Some((parent, name, prefix, depth)) = stack.pop() {
+        let held = match name {
+            None => parent,
+            Some(name) => std::rc::Rc::new(Held(
+                parent
+                    .open(&name, libc::O_RDONLY | libc::O_DIRECTORY)
+                    .ok_or_else(|| unreadable(format!("{prefix} could not be opened")))?,
+            )),
+        };
+        let past = || {
+            unreadable(format!(
+                "the agent's folder holds more than {PLANTED_ENTRIES} entries, so it was not checked whole for a planted file"
+            ))
+        };
+        let (listed, more) = held
+            .try_names_within(PLANTED_ENTRIES - seen)
+            .map_err(|e| unreadable(format!("the agent's folder could not be read: {e}")))?;
+        if more {
+            return Err(past());
+        }
+        for name in listed {
+            seen += 1;
+            if seen > PLANTED_ENTRIES {
+                return Err(past());
+            }
+            let text = name.to_string_lossy();
+            let rel = if prefix.is_empty() {
+                text.to_string()
+            } else {
+                format!("{prefix}/{text}")
+            };
+            if names.contains(&text.as_ref()) {
+                return Ok(Some(rel));
+            }
+            // **An entry that cannot be statted fails the check**
+            // (CodeRabbit on #507), since a folder among them would go
+            // unread; one removed during the walk is passed over.
+            let stat = match held.stat_or(&name) {
+                Ok(stat) => stat,
+                Err(e) if e.raw_os_error() == Some(libc::ENOENT) => continue,
+                Err(e) => return Err(unreadable(format!("{rel} could not be read: {e}"))),
+            };
+            let kind = stat.st_mode & libc::S_IFMT;
+            if files_only && kind != libc::S_IFDIR && kind != libc::S_IFREG {
+                return Err(Refusal::new(
+                    "not_a_file",
+                    format!(
+                        "{rel} is a link or another entry that is neither a file nor a folder, and the column never runs beside one"
+                    ),
+                ));
+            }
+            if kind == libc::S_IFDIR {
+                if depth + 1 >= PLANTED_DEPTH {
+                    return Err(unreadable(format!(
+                        "the agent's folder is more than {PLANTED_DEPTH} folders deep, so it was not checked whole for a planted file"
+                    )));
+                }
+                stack.push((std::rc::Rc::clone(&held), Some(name), rel, depth + 1));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// A folder held by its own descriptor, opened from its parent's with
 /// `O_NOFOLLOW`, so the walk never resolves a path again or follows a link.
-struct Held(OwnedFd);
+pub(crate) struct Held(pub(crate) OwnedFd);
 
 impl Held {
     /// The drafts folder itself, which may not be a link.
@@ -612,7 +706,7 @@ impl Held {
 
     /// The folder a held directory is, opened for reading from its own
     /// descriptor (`.`), never by its path.
-    fn of(dir: &Dir) -> Option<Held> {
+    pub(crate) fn of(dir: &Dir) -> Option<Held> {
         // SAFETY: `openat` reads the NUL-terminated name and returns a new
         // descriptor or -1; a non-negative one is owned here alone.
         let fd = unsafe {
@@ -629,7 +723,7 @@ impl Held {
 
     /// `name` opened from this folder: `flags` with `O_NOFOLLOW` and
     /// `O_CLOEXEC`.
-    fn open(&self, name: &CStr, flags: libc::c_int) -> Option<OwnedFd> {
+    pub(crate) fn open(&self, name: &CStr, flags: libc::c_int) -> Option<OwnedFd> {
         // SAFETY: `openat` reads the NUL-terminated name and returns a new
         // descriptor or -1; a non-negative one is owned here alone.
         let fd = unsafe {
@@ -645,7 +739,13 @@ impl Held {
     }
 
     /// `name`'s own status, never a link's target.
-    fn stat(&self, name: &CStr) -> Option<libc::stat> {
+    pub(crate) fn stat(&self, name: &CStr) -> Option<libc::stat> {
+        self.stat_or(name).ok()
+    }
+
+    /// [`Held::stat`], or why not, so a caller tells an entry removed
+    /// meanwhile (`ENOENT`) from one it may not read.
+    pub(crate) fn stat_or(&self, name: &CStr) -> std::io::Result<libc::stat> {
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: `fstatat` writes one `stat` into the buffer it is given
         // and reads the NUL-terminated name.
@@ -657,8 +757,11 @@ impl Held {
                 libc::AT_SYMLINK_NOFOLLOW,
             )
         };
+        if done != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
         // SAFETY: `fstatat` returned 0, so it filled the buffer.
-        (done == 0).then(|| unsafe { stat.assume_init() })
+        Ok(unsafe { stat.assume_init() })
     }
 
     /// The folder's names, `.` and `..` left out, read from a duplicate of
@@ -672,7 +775,15 @@ impl Held {
     /// an opening or a read that fails is the error, so a caller that acts
     /// on the whole listing (removing what it does not name) never takes a
     /// failure for an empty folder (CodeRabbit on #416).
-    fn try_names(&self) -> std::io::Result<Vec<CString>> {
+    pub(crate) fn try_names(&self) -> std::io::Result<Vec<CString>> {
+        self.try_names_within(usize::MAX).map(|(names, _)| names)
+    }
+
+    /// **At most `most` names, and whether another stands past them**
+    /// (CodeRabbit on #507): the folder read no further than its bound
+    /// allows, so a folder of any size costs a walk its allowance and one
+    /// entry more.
+    pub(crate) fn try_names_within(&self, most: usize) -> std::io::Result<(Vec<CString>, bool)> {
         // SAFETY: `fcntl` duplicates the descriptor or returns -1.
         let dup = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if dup < 0 {
@@ -687,6 +798,7 @@ impl Held {
             return Err(failed);
         }
         let mut names = Vec::new();
+        let mut more = false;
         loop {
             // SAFETY: `errno` is this thread's; cleared so a null from
             // `readdir` tells its end from its failure.
@@ -708,12 +820,16 @@ impl Held {
             // SAFETY: `d_name` is NUL-terminated within its entry.
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
             if name.to_bytes() != b"." && name.to_bytes() != b".." {
+                if names.len() >= most {
+                    more = true;
+                    break;
+                }
                 names.push(name.to_owned());
             }
         }
         // SAFETY: the stream is open and closed once, closing `dup`.
         unsafe { libc::closedir(stream) };
-        Ok(names)
+        Ok((names, more))
     }
 }
 
@@ -827,7 +943,7 @@ pub(crate) fn written_at(root: &Path, held: Option<&Dir>, before: &Listing) -> V
 }
 
 /// An opened file's SHA-256, where it is a regular file within the bound.
-fn hashed(mut file: std::fs::File) -> Option<String> {
+pub(crate) fn hashed(mut file: std::fs::File) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }

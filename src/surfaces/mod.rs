@@ -11,6 +11,7 @@
 pub mod admin;
 pub mod admin_table;
 pub mod agent_columns;
+pub mod agent_path;
 pub mod agents;
 pub mod alerts;
 pub mod app_prompt;

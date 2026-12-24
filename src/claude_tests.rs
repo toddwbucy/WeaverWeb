@@ -164,6 +164,7 @@ impl Rig {
             check_model: crate::claude::config::CHECK_MODEL.to_owned(),
             modes: vec![Mode::App],
             sources: Vec::new(),
+            hooks_uid: None,
         };
         edit(&mut cfg);
         cfg.checked().unwrap();
@@ -1524,6 +1525,7 @@ fn the_api_base_is_https_but_for_loopback_under_test() {
         check_model: crate::claude::config::CHECK_MODEL.to_owned(),
         modes: vec![Mode::App],
         sources: Vec::new(),
+        hooks_uid: None,
     };
     for refused in [
         "http://api.example/",
@@ -2562,4 +2564,39 @@ async fn a_write_lands_only_over_the_bytes_shown() {
         BTreeSet::from(["linked.py".to_owned(), "put_turn.py".to_owned()]),
         "no staging file is left"
     );
+}
+
+/// **`hooks_uid` is the operator's account** (Spec 2.17, 8.4; the
+/// Planner's answer of 2026-12-23): never root's, the server's or this
+/// service's own, refused at the start; unset, the hooks' asks are refused
+/// `not_configured`.
+#[test]
+fn a_configs_hooks_uid_is_never_root_the_servers_or_its_own() {
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    let base = r#"
+socket = "/s"
+server_uid = 1
+drafts = "/d"
+state = "/t"
+claude = "/c"
+path = "/p"
+"#;
+    let parsed = |extra: &str| toml::from_str::<ClaudeConfig>(&format!("{base}{extra}")).unwrap();
+    assert_eq!(parsed("").hooks_uid, None);
+    assert!(
+        parsed(&format!("hooks_uid = {}\n", own + 7))
+            .checked()
+            .is_ok()
+    );
+    for uid in [0, 1, own] {
+        let refused = parsed(&format!("hooks_uid = {uid}\n"))
+            .checked()
+            .expect_err(&uid.to_string())
+            .to_string();
+        assert!(
+            refused.contains("`hooks_uid` is the operator's account"),
+            "{refused}"
+        );
+    }
 }

@@ -58,6 +58,12 @@ pub struct ClaudeConfig {
     /// was taken from, read at each send. App runs are given none.
     #[serde(default)]
     pub sources: Vec<Source>,
+    /// **The operator's account, by its uid** (Spec 2.17, 8.4): the one
+    /// account `hooks_open` opens an agent's folder to. Absent, `hooks_open`
+    /// is refused `not_configured`, and no agent's folder is opened to any
+    /// account. Never root's, the server's or this service's own.
+    #[serde(default)]
+    pub hooks_uid: Option<u32>,
 }
 
 /// **The most source copies a config names.**
@@ -208,6 +214,15 @@ impl ClaudeConfig {
             self.modes.len() <= 2 && !(self.modes.len() == 2 && self.modes[0] == self.modes[1]),
             "`modes` names each mode once"
         );
+        if let Some(uid) = self.hooks_uid {
+            // SAFETY: `geteuid` reads this process's effective uid and
+            // cannot fail.
+            let own = unsafe { libc::geteuid() };
+            anyhow::ensure!(
+                uid != 0 && uid != self.server_uid && uid != own,
+                "`hooks_uid` is the operator's account: never root's, the server's or this service's"
+            );
+        }
         anyhow::ensure!(
             self.sources.len() <= SOURCES_BOUND,
             "`sources` names at most {SOURCES_BOUND} copies"

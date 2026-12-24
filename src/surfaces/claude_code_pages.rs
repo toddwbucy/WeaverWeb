@@ -63,6 +63,10 @@ pub const SWITCH_ON: &str = "Claude Code is on: this server's config sets claude
 /// agent's Loop page, for a person holding the admin grant.
 pub const ASKS_WHERE: &str = "Claude Code is asked from the conversation in the Claude column of each agent's Loop page: each message is a turn of the agent's conversation, and a turn's Stop and its files' Read are offered on its box.";
 
+/// **What does not hold for a hooks session, and the admin's page says so**
+/// (Spec 2.17).
+pub const HOOKS_SAID: &str = "What does not hold for a hooks session: the column's walls, its safe mode, its tool limits, no shell and no web, are weaver-claude's, and a hooks session runs under the operator's own Claude Code and account, outside them. Weaver Web keeps every save's and every install's checks and records what changed. It does not run, limit or watch the session.";
+
 /// The panel's path, and the credential page's.
 pub const PANEL: &str = "/admin/claude-code";
 pub const CREDENTIAL: &str = "/admin/claude-code/credential";
@@ -635,9 +639,16 @@ impl Shown {
             }),
             Answer::Refused { word, message } => Shown::Refused { word, message },
             // **A laying is the server's own ask**, never a panel form's.
-            Answer::Laid { .. } => Shown::Refused {
+            Answer::Laid { .. } | Answer::Referenced { .. } => Shown::Refused {
                 word: "other".to_owned(),
                 message: "the service answered a laying, which no form asks".to_owned(),
+            },
+            // **The hooks' asks are the server's own** (Spec 2.17), and no
+            // form asks them.
+            Answer::Listed(_) | Answer::HooksFolder { .. } => Shown::Refused {
+                word: "other".to_owned(),
+                message: "the service answered one of the hooks' asks, which no form asks"
+                    .to_owned(),
             },
             // **A person's write is the draft page's own ask**
             // (`loop_hand`), never a panel form's.
@@ -729,6 +740,10 @@ struct PanelPage {
     mode: super::app_prompt::ModeView,
     /// Each mode's app prompt editor, app first (Spec 2.16).
     apps: Vec<super::app_prompt::View>,
+    /// **Which path holds each agent**, with its switch (Spec 2.17).
+    paths: Vec<super::agent_path::PathRow>,
+    /// What does not hold for a hooks session (Spec 2.17).
+    hooks_said: &'static str,
 }
 
 #[derive(Template)]
@@ -768,6 +783,11 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> 
                 Ok(apps) => apps,
                 Err(e) => return fault(e),
             },
+            paths: match super::agent_path::rows(&store).await {
+                Ok(paths) => paths,
+                Err(e) => return fault(e),
+            },
+            hooks_said: HOOKS_SAID,
         }
         .render(),
         Which::Credential => CredentialPage {

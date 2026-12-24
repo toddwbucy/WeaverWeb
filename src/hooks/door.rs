@@ -189,6 +189,13 @@ async fn connection(
             return;
         }
     };
+    // **The services' uids read again at each admission** of a uid the
+    // config maps (CodeRabbit on #507), so a service moved to another
+    // account since the last dial is refused as a service before it is
+    // taken for a person.
+    if door.people.contains_key(&uid) {
+        door.client.probe().await;
+    }
     let person = match named(&door, uid) {
         Ok(person) => person.to_owned(),
         Err(answer) => {
@@ -382,7 +389,24 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
     };
     let target = Target::Agent(agent.as_str());
     let action = format!("hooks {}", request.word());
-    if path == Path::Column && request.acts() {
+    // **A listing, a `changes` or a refusal under the column comes at most
+    // once in two seconds** from one uid for one agent and ask (the
+    // Planner's review of #507), answered `too_soon` with no record, so a
+    // looping process grows neither the turns nor the audit.
+    let refused_here = path == Path::Column && request.acts();
+    let bounded = request.lists() || matches!(request, Request::Changes { .. }) || refused_here;
+    let key = if refused_here {
+        format!("not_this_path {}", request.word())
+    } else {
+        request.word().to_owned()
+    };
+    if bounded && too_soon(door, uid, &agent, &key) {
+        return Answer::refused(
+            "too_soon",
+            "a brief, a turn's end, a changes or an ask the column refuses comes at most once in two seconds for one agent",
+        );
+    }
+    if refused_here {
         let refusal = "not_this_path";
         if let Err(e) = door
             .store
@@ -393,12 +417,6 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             return unavailable();
         }
         return Answer::refused(refusal, notes::COLUMN_HOLDS);
-    }
-    if request.lists() && too_soon(door, uid, &agent, request.word()) {
-        return Answer::refused(
-            "too_soon",
-            "a brief or a turn's end comes at most once in two seconds for one agent",
-        );
     }
     let first = match door.store.audit_first(principal, target, &action).await {
         Ok(first) => first,
@@ -427,6 +445,7 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         first,
         path,
         unknown: std::sync::atomic::AtomicBool::new(false),
+        failed: std::sync::atomic::AtomicBool::new(false),
     };
     // **The act and its outcome record run in a task of their own**, so a
     // bound that passes cuts no write that may have committed: the act's
@@ -440,21 +459,31 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         // them.
         let _held = held;
         let answer = acted.held_act(&request).await;
-        // **The record says what came of the act** (the Planner's review of
-        // #509): admin's refusal, a nonzero exit, is no `ok`; an act whose
-        // fate is unknown takes no outcome.
-        if !acted.unknown.load(std::sync::atomic::Ordering::SeqCst)
-            && let Err(e) = acted
-                .door
-                .store
-                .audit_outcome(&acted.first, answer.succeeded())
-                .await
-        {
-            tracing::error!(
-                "the outcome record of {} was not written: {e:#}",
-                acted.first
-            );
-        }
+        // **The record says what came of the act** (the Planner's reviews of
+        // #507 and #509): admin's refusal, a nonzero exit, and an act that
+        // failed in part are no `ok`; an act whose fate is unknown takes no
+        // outcome. **An answer stands on its outcome record** (CodeRabbit on
+        // #507): where the record cannot be written and is not read back as
+        // landed, the session is told the server failed, and what the act
+        // did stands as it ended, never done again to mend the audit.
+        let ok = answer.succeeded() && !acted.failed.load(std::sync::atomic::Ordering::SeqCst);
+        let answer = if acted.unknown.load(std::sync::atomic::Ordering::SeqCst) {
+            answer
+        } else {
+            match acted.door.store.audit_outcome(&acted.first, ok).await {
+                Ok(_) => answer,
+                Err(e) => {
+                    tracing::error!(
+                        "the outcome record of {} was not written: {e:#}",
+                        acted.first
+                    );
+                    match acted.door.store.audit_outcome_landed(&acted.first).await {
+                        Ok(true) => answer,
+                        _ => unrecorded(),
+                    }
+                }
+            }
+        };
         let _ = handed.send(answer);
     });
     match tokio::time::timeout(bound, hand_over).await {
@@ -487,6 +516,15 @@ fn too_soon(door: &Door, uid: u32, agent: &AgentId, ask: &str) -> bool {
     false
 }
 
+/// **An act whose outcome could not be recorded**: what it did stands, and
+/// the session is told the server failed.
+fn unrecorded() -> Answer {
+    Answer::refused(
+        "unavailable",
+        "Weaver Web could not record this ask's outcome; what it did stands, and the server's log says why",
+    )
+}
+
 /// An ask past its first record: what its act reads.
 pub(super) struct Asked {
     pub(super) door: Arc<Door>,
@@ -501,16 +539,21 @@ pub(super) struct Asked {
     /// sent and never answered, may stand, so the door's record of the ask
     /// takes no outcome, as Spec 2.13 has it for a cut write.
     pub(super) unknown: std::sync::atomic::AtomicBool,
+    /// **Whether the act failed in part** though it answers: a `brief`
+    /// whose folder could not be listed, a `changes` whose facts were not
+    /// laid again (the Planner's review of #507). Its outcome is `failed`.
+    pub(super) failed: std::sync::atomic::AtomicBool,
 }
 
 impl Asked {
     /// **An acting ask runs under the agent's reservation, its path judged
-    /// again under it** (the Planner's review of #509): the reservation a
-    /// path's switch holds over its whole act, so no switch commits
-    /// between the door's read of `hooks` and the act's landing, and a
-    /// switch to `column` that committed first refuses the act
+    /// again under it** (CodeRabbit and the Planner's reviews of #507 and
+    /// #509): the reservation a switch holds over its whole act and a
+    /// column's send holds from its lay to its run's answer, so no switch
+    /// commits between the door's read of `hooks` and the act's landing, and
+    /// a switch to `column` that committed first refuses the act
     /// `not_this_path`. `brief` and `changes` answer under either path and
-    /// take no reservation.
+    /// take none.
     async fn held_act(&self, request: &Request) -> Answer {
         if !request.acts() {
             return self.act(request).await;
@@ -531,6 +574,11 @@ impl Asked {
     pub(super) fn fate_unknown(&self) {
         self.unknown
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The act failed in part: its outcome is `failed`.
+    fn failed_in_part(&self) {
+        self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     async fn act(&self, request: &Request) -> Answer {
@@ -626,6 +674,9 @@ impl Asked {
             tracing::error!("a hooks brief's listing was not recorded: {e:#}");
             return unavailable();
         }
+        if listed.is_err() {
+            self.failed_in_part();
+        }
         let service = (self.door.services)().claude;
         Answer::Brief {
             text: notes::brief(&notes::Folder {
@@ -650,7 +701,7 @@ impl Asked {
         let since = match self
             .door
             .store
-            .hooks_last_asked(&self.session, &self.agent, &self.first)
+            .hooks_last_asked(&self.session, &self.person, &self.agent, &self.first)
             .await
         {
             Ok(Some(since)) => since,
@@ -702,6 +753,9 @@ impl Asked {
             Answer::Refused { message, .. } => Some(message),
             _ => Some("the facts were not laid".to_owned()),
         };
+        if laid.is_some() {
+            self.failed_in_part();
+        }
         let load = crate::cycle::Reader::new(self.door.seams.windows.clone())
             .latest_load(self.agent.as_str());
         Answer::Changes {

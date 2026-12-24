@@ -608,7 +608,13 @@ pub(crate) const PLANTED_DEPTH: usize = 16;
 /// is, since Claude Code loads a memory file from any folder it reads in.
 /// A folder past [`PLANTED_ENTRIES`] entries or [`PLANTED_DEPTH`] deep is
 /// refused `unreadable`, so a check never passes a folder it did not read.
-pub(crate) fn planted_within(at: &Dir, names: &[&str]) -> Result<Option<String>, Refusal> {
+/// With `files_only`, an entry neither a file nor a folder, a link among
+/// them, is refused `not_a_file`.
+pub(crate) fn planted_within(
+    at: &Dir,
+    names: &[&str],
+    files_only: bool,
+) -> Result<Option<String>, Refusal> {
     let unreadable = |why: String| Refusal::new("unreadable", why);
     let top =
         Held::of(at).ok_or_else(|| unreadable("the agent's folder could not be opened".into()))?;
@@ -661,7 +667,16 @@ pub(crate) fn planted_within(at: &Dir, names: &[&str]) -> Result<Option<String>,
                 Err(e) if e.raw_os_error() == Some(libc::ENOENT) => continue,
                 Err(e) => return Err(unreadable(format!("{rel} could not be read: {e}"))),
             };
-            if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
+            let kind = stat.st_mode & libc::S_IFMT;
+            if files_only && kind != libc::S_IFDIR && kind != libc::S_IFREG {
+                return Err(Refusal::new(
+                    "not_a_file",
+                    format!(
+                        "{rel} is a link or another entry that is neither a file nor a folder, and the column never runs beside one"
+                    ),
+                ));
+            }
+            if kind == libc::S_IFDIR {
                 if depth + 1 >= PLANTED_DEPTH {
                     return Err(unreadable(format!(
                         "the agent's folder is more than {PLANTED_DEPTH} folders deep, so it was not checked whole for a planted file"

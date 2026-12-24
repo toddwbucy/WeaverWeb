@@ -43,8 +43,16 @@ impl Service {
         })
     }
 
-    /// **One ask answered.**
+    /// **One ask answered**, ordered as if its connection were accepted now.
     pub async fn answer(&self, ask: Ask) -> Answer {
+        let ordinal = self.runner.accepted();
+        self.answer_at(ask, ordinal).await
+    }
+
+    /// **One ask answered**, `ordinal` its connection's place in the order
+    /// the service accepted them, by which a folder's open and close are
+    /// ordered (CodeRabbit and the Planner's review of #507).
+    pub async fn answer_at(&self, ask: Ask, ordinal: u64) -> Answer {
         let answered = match ask {
             Ask::Send {
                 message,
@@ -99,8 +107,10 @@ impl Service {
             Ask::LayReference { agent, name, text } => {
                 self.runner.lay_reference_file(&agent, &name, &text)
             }
-            Ask::HooksOpen { agent } => self.runner.hooks_open(&agent),
-            Ask::HooksClose { agent } => self.runner.hooks_close(&agent),
+            Ask::HooksOpen { agent, services } => {
+                self.runner.hooks_open(&agent, &services, ordinal)
+            }
+            Ask::HooksClose { agent } => self.runner.hooks_close(&agent, ordinal),
             Ask::CredentialSet { kind, value } => self.runner.set(kind, value).await,
             Ask::CredentialCheck => self.runner.check().await,
             Ask::CredentialClear => self.runner.clear().await,
@@ -132,7 +142,8 @@ pub async fn serve(listener: UnixListener, service: Arc<Service>, mut stop: watc
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     let service = Arc::clone(&service);
-                    tokio::spawn(async move { connection(stream, service).await });
+                    let ordinal = service.runner.accepted();
+                    tokio::spawn(async move { connection(stream, service, ordinal).await });
                 }
                 Err(e) => {
                     tracing::warn!("an accept failed: {e}");
@@ -146,14 +157,14 @@ pub async fn serve(listener: UnixListener, service: Arc<Service>, mut stop: watc
 }
 
 /// One connection: admitted, one ask read, one answer written.
-async fn connection(mut stream: UnixStream, service: Arc<Service>) {
+async fn connection(mut stream: UnixStream, service: Arc<Service>, ordinal: u64) {
     let Some(_slot) = admit(&mut stream, service.cfg.server_uid, &service.slots).await else {
         return;
     };
     let answer = match read_ask::<Ask>(&mut stream, REQUEST_BOUND).await {
         Ok(ask) => {
             tracing::info!(ask = ask.word(), "an ask");
-            service.answer(ask).await
+            service.answer_at(ask, ordinal).await
         }
         Err(refusal) => refusal.into(),
     };

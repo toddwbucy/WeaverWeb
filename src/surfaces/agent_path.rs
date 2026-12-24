@@ -331,10 +331,20 @@ fn path_refused(refusal: &PathRefusal) -> Response {
 async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), Response> {
     let agent = agent.as_str().to_owned();
     let ask = match path {
-        Path::Hooks => Ask::HooksOpen { agent },
+        Path::Hooks => Ask::HooksOpen {
+            agent,
+            services: crate::claude::client::service_uids()
+                .every
+                .into_iter()
+                .collect(),
+        },
         Path::Column => Ask::HooksClose { agent },
     };
     match client.ask(&ConsoleAsk::Claude(ask)).await {
+        // **A close is never refused for the account it closed** (the
+        // Planner's round 1 on #507): taking an account off the folder
+        // widens nothing, so only an open is checked.
+        Ok(Answer::HooksFolder { .. }) if path == Path::Column => Ok(()),
         Ok(Answer::HooksFolder { uid, .. }) => {
             // **The operator's account is never a service's** (the
             // Planner's answer of 2026-12-23): `weaver-claude` refuses uid 0,
@@ -346,6 +356,23 @@ async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), Respo
                 return Err((StatusCode::CONFLICT, SERVICE_ACCOUNT).into_response());
             }
             Ok(())
+        }
+        Ok(Answer::Refused { word, .. }) if word == "service_account" => {
+            Err((StatusCode::CONFLICT, SERVICE_ACCOUNT).into_response())
+        }
+        // **What the session left is said with its remedy** (the Planner's
+        // review of #507): a folder past the check's bounds, or holding a
+        // link, stays with the hooks until the operator's account clears it.
+        Ok(Answer::Refused { word, message })
+            if matches!(word.as_str(), "unreadable" | "not_a_file") =>
+        {
+            Err((
+                StatusCode::CONFLICT,
+                format!(
+                    "weaver-claude refused the switch ({word}): {message}. Nothing was switched. Remove what the session left in the agent's folder with the operator's account, then switch again."
+                ),
+            )
+                .into_response())
         }
         Ok(Answer::Refused { word, message })
             if matches!(word.as_str(), "busy" | "planted" | "not_configured") =>

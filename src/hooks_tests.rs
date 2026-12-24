@@ -394,3 +394,87 @@ fn every_ask_but_brief_and_changes_is_an_acting_ask() {
         ]
     );
 }
+
+/// **A planted file at any depth is warned of** (CodeRabbit and the
+/// Planner's review of #507): `loops/CLAUDE.md` and
+/// `sub/.claude/settings.json` the service's account wrote after the
+/// folder was opened stand first, and neither is listed as the service's
+/// ordinary output.
+#[test]
+fn brief_names_a_planted_file_at_any_depth() {
+    let deep = |path: &str| {
+        let mut f = file(path, "1");
+        f.owner = Some(2000);
+        f
+    };
+    let listed = Listed {
+        files: vec![deep("loops/CLAUDE.md"), deep("sub/.claude/settings.json")],
+        cut: false,
+    };
+    let text = notes::brief(&notes::Folder {
+        name: "karl",
+        agent: KARL,
+        operator: 1000,
+        service: Some(2000),
+        listed: Ok(&listed),
+    });
+    assert!(
+        text.starts_with(
+            "A file you did not write stands where Claude Code loads its settings: stop and remove it.\n- loops/CLAUDE.md\n- sub/.claude/settings.json\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("Written by Weaver Web's service"), "{text}");
+}
+
+/// **A folder that could not be listed is said first to be unchecked**
+/// (the Planner's review of #507), before anything the bound may cut.
+#[test]
+fn a_brief_whose_folder_was_not_listed_says_first_it_was_not_checked() {
+    let text = notes::brief(&notes::Folder {
+        name: "karl",
+        agent: KARL,
+        operator: 1000,
+        service: Some(2000),
+        listed: Err("the service did not answer"),
+    });
+    assert!(
+        text.starts_with(
+            "Weaver Web could not list this folder (the service did not answer), so it was not checked"
+        ),
+        "{text}"
+    );
+}
+
+/// **The socket's folder and every folder above it are held** (CodeRabbit
+/// on #507): a folder of the server's own under a folder others write, a
+/// link on the way, and a path not in its normal form are refused; a
+/// folder of the test's own under the temporary root stands.
+#[test]
+fn the_sockets_folder_and_every_folder_above_it_are_held() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    let top = crate::test_dir::tempdir().unwrap();
+    let held = top.path().join("held");
+    std::fs::create_dir(&held).unwrap();
+    std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::hooks::socket_folder_held(&held.join("s"), own).expect("a folder of the server's own");
+    // A folder others may write, above one of the server's own.
+    let shared = top.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let inner = shared.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let refused = crate::hooks::socket_folder_held(&inner.join("s"), own).unwrap_err();
+    assert!(refused.to_string().contains("shared"), "{refused}");
+    // A link on the way.
+    std::os::unix::fs::symlink(&held, top.path().join("link")).unwrap();
+    assert!(crate::hooks::socket_folder_held(&top.path().join("link/s"), own).is_err());
+    std::fs::create_dir(held.join("below")).unwrap();
+    assert!(crate::hooks::socket_folder_held(&top.path().join("link/below/s"), own).is_err());
+    // Not in its normal form.
+    let dotted = format!("{}/held/../held/s", top.path().display());
+    assert!(crate::hooks::socket_folder_held(std::path::Path::new(&dotted), own).is_err());
+}

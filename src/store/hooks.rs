@@ -337,17 +337,22 @@ impl Store {
     pub async fn hooks_last_asked(
         &self,
         session: &str,
+        person: &str,
         agent: &AgentId,
         first: &str,
     ) -> anyhow::Result<Option<DateTime<Utc>>> {
+        // **The person's own asks under the claim** (the Planner's review
+        // of #507): a session's identifier is a claim, so one person's ask
+        // naming another's session never moves that session's baseline.
         Ok(sqlx::query_scalar(
             "SELECT max(at) FROM audit WHERE claimed_session = $1 AND target_id = $2 \
              AND method = 'hooks' AND audit_id <> $3 AND answers IS NULL \
-             AND at < (SELECT at FROM audit WHERE audit_id = $3)",
+             AND person_id = $4 AND at < (SELECT at FROM audit WHERE audit_id = $3)",
         )
         .bind(session)
         .bind(agent.as_str())
         .bind(first)
+        .bind(person)
         .fetch_one(&self.pool)
         .await?)
     }

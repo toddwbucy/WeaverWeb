@@ -487,6 +487,11 @@ pub struct Runner {
     /// Holds a laying of the prepared state, so two never remove each
     /// other's staging files, and a run's start, so none starts mid-laying.
     laying: Mutex<()>,
+    /// **The order connections were accepted in**, one number each.
+    order: std::sync::atomic::AtomicU64,
+    /// **Each agent's folder's last open or close**, by its connection's
+    /// number, read and written under `laying`.
+    switched: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 /// How a run ended.
@@ -525,7 +530,31 @@ impl Runner {
             inner: Mutex::new(Inner::default()),
             credential: tokio::sync::Mutex::new(()),
             laying: Mutex::new(()),
+            order: std::sync::atomic::AtomicU64::new(0),
+            switched: Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// **The next connection's number**, taken as it is accepted.
+    pub fn accepted(&self) -> u64 {
+        self.order.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// **An open or a close in its turn** (CodeRabbit and the Planner's
+    /// review of #507): one whose connection was accepted before the
+    /// agent's last open or close carried out is refused `superseded` and
+    /// does nothing, so an open the server gave up on and set back with a
+    /// close never runs after that close. Called under `laying`.
+    fn in_turn(&self, agent: &str, ordinal: u64) -> Result<(), Refusal> {
+        let mut switched = self.switched.lock().unwrap_or_else(|e| e.into_inner());
+        if switched.get(agent).is_some_and(|last| *last > ordinal) {
+            return Err(Refusal::new(
+                "superseded",
+                "a later open or close of this folder ran first, so this one did nothing",
+            ));
+        }
+        switched.insert(agent.to_owned(), ordinal);
+        Ok(())
     }
 
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -640,7 +669,7 @@ impl Runner {
         }
         let body = self.body(turn.message, turn.context)?;
         let (folder, dir) = self.folder_dir(turn.agent, true)?;
-        unplanted(&self.cfg.drafts, dir.as_ref())?;
+        unplanted(&self.cfg.drafts, dir.as_ref(), false)?;
         drafts::lay_reference(&self.cfg.drafts, dir.as_ref())?;
         let session = match turn.session {
             None => None,
@@ -1063,9 +1092,25 @@ impl Runner {
     /// a run is in flight, so no run meets a session, and `planted` where a
     /// planted file stands, since this service's account could have left
     /// one for the operator's Claude Code to load.
-    pub fn hooks_open(&self, agent: &str) -> Result<Answer, Refusal> {
+    pub fn hooks_open(
+        &self,
+        agent: &str,
+        services: &[u32],
+        ordinal: u64,
+    ) -> Result<Answer, Refusal> {
         let uid = self.hooks_uid()?;
+        // **Never a service's account** (CodeRabbit on #507), refused
+        // before any access list is written: the services' uids the
+        // server's dials read, `weaver-wire-test`'s among them, which this
+        // service's config cannot name.
+        if services.contains(&uid) {
+            return Err(Refusal::new(
+                "service_account",
+                "the operator's account this service's config names is one of the services' accounts, so the folder was not opened to it",
+            ));
+        }
         let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        self.in_turn(agent, ordinal)?;
         if self.inner().current.is_some() {
             return Err(Refusal::new(
                 "busy",
@@ -1073,7 +1118,7 @@ impl Runner {
             ));
         }
         let dir = self.hooks_dir(agent, true)?;
-        unplanted(&self.cfg.drafts, Some(&dir))?;
+        unplanted(&self.cfg.drafts, Some(&dir), false)?;
         let set = hooks_folder::open_to(&dir, uid)?;
         Ok(Answer::HooksFolder {
             uid,
@@ -1086,9 +1131,10 @@ impl Runner {
     /// operator's account. Refused `planted` where a planted file stands,
     /// which an outside session may have left, so the column never runs
     /// where it would read one; a folder never made is closed already.
-    pub fn hooks_close(&self, agent: &str) -> Result<Answer, Refusal> {
+    pub fn hooks_close(&self, agent: &str, ordinal: u64) -> Result<Answer, Refusal> {
         let uid = self.hooks_uid()?;
         let _laying = self.laying.lock().unwrap_or_else(|e| e.into_inner());
+        self.in_turn(agent, ordinal)?;
         let dir = match self.hooks_dir(agent, false) {
             Ok(dir) => dir,
             Err(refusal) if refusal.word == "not_found" => {
@@ -1100,7 +1146,11 @@ impl Runner {
             }
             Err(refusal) => return Err(refusal),
         };
-        unplanted(&self.cfg.drafts, Some(&dir))?;
+        // **Nothing but files and folders stays for the column** (the
+        // Planner's review of #507): a link the operator's account left
+        // would let the column's Claude Code, running as this service's
+        // account, read or write where it points.
+        unplanted(&self.cfg.drafts, Some(&dir), true)?;
         let set = hooks_folder::close_to(&dir, uid)?;
         Ok(Answer::HooksFolder {
             uid,
@@ -1402,11 +1452,11 @@ pub fn answered_files(mut files: Vec<Written>) -> Vec<Written> {
 
 /// **No file Claude Code would read stands** at the drafts folder's root
 /// or in the agent's folder, read through the directory its check held.
-fn unplanted(drafts: &Path, held: Option<&Dir>) -> Result<(), Refusal> {
+fn unplanted(drafts: &Path, held: Option<&Dir>, files_only: bool) -> Result<(), Refusal> {
     let planted = match drafts::planted(drafts, PLANTED)? {
         Some(name) => Some(name),
         None => match held {
-            Some(dir) => drafts::planted_within(dir, PLANTED)?,
+            Some(dir) => drafts::planted_within(dir, PLANTED, files_only)?,
             None => None,
         },
     };
@@ -1794,10 +1844,10 @@ mod tests {
         std::fs::write(path.join("CLAUDE.md"), "planted\n").unwrap();
         std::fs::rename(&path, base.path().join("moved")).unwrap();
         std::fs::create_dir(&path).unwrap();
-        let refused = unplanted(base.path(), Some(&dir)).unwrap_err();
+        let refused = unplanted(base.path(), Some(&dir), false).unwrap_err();
         assert_eq!(refused.word, "planted");
         std::fs::remove_file(base.path().join("moved").join("CLAUDE.md")).unwrap();
-        unplanted(base.path(), Some(&dir)).unwrap();
+        unplanted(base.path(), Some(&dir), false).unwrap();
         let before = drafts::listing_at(&path, Some(&dir));
         std::fs::write(base.path().join("moved").join("wire.py"), "w\n").unwrap();
         let written = drafts::written_at(&path, Some(&dir), &before);

@@ -2392,6 +2392,13 @@ it decides are stated here and in section 2.8, and the reasons are there.
   reset committed after the request read its session refuses the write
   rather than landing beneath it: an addition never plants the device a
   reset meant to cut off, nor strands the reset's token.
+  **A write the hooks' door authorizes has no session to check again**
+  (section 2.17): inside its own transaction, under the same exclusion, it
+  checks again that the mapped person is enabled and that their grants still
+  carry the write, and is refused as its authority gone otherwise. A loop's
+  save through the door does so as built. gate-con's enrollment after a
+  hooks install is the second such write, planned and not yet built: until
+  its code lands, the enrollment's write is a session's alone.
   **For an ask the guarantee is about order**: an ask is authorized at its
   enqueue, and a revocation or disable that commits after that is ordered
   after the ask, exactly as it is for an ask already in flight at the agent,
@@ -2782,6 +2789,10 @@ it decides are stated here and in section 2.8, and the reasons are there.
   never; `server` for the server
   acting on its own behalf, access to the host for the host, each method
   belonging to one principal alone), its target and its action, and when.
+  **A person has two more methods**: `sign-in token`, the fourth (above), and
+  `hooks`, the fifth, an ask through the hooks' door, where the peer's uid
+  names the person and the session's identifier is kept beside them as an
+  unverified claim (section 2.17, migration `0083`).
   **The records are rows of a table of their own that store triggers keep
   append-only against this crate's code paths**: no statement this crate
   issues, the server's or a host command's, can update, delete or truncate a
@@ -4680,7 +4691,7 @@ refused there.
 | `turn <feed> <run> <turn>` | lays one turn of a stored run of the paired agent, the feed resolved under that agent's feeds alone and another agent's answered as unknown, its events as the trace store holds them (section 7.11), as `reference/turn-<feed>-<run>-<turn>.ndjson` through `lay_reference`. **It lands with the trace store page's read of one turn, and not before**, so a person reads by hand what a session is given | any live grant on the agent, the trace store page's (section 7.11) | 4 MiB |
 | `save_loop <path> <expected>` | reads one regular file of the agent's folder through `weaver-claude`'s `read` (a relative path, no link on the way, never under `reference/` or `state/`), judges it as the loop editor's Save does (section 6.5, act c), and saves it as the agent's next loop version where the head is still the one `expected` names (its `lp-` identity, as `facts.md` lists the saved versions), or `absent` for none; otherwise refused `changed`, naming the head now standing; the answer names the version, its number, digest and size | the write the loop editor's Save takes, `operator` on the agent | 256 KiB, the loop's bound; the door waits 30 s |
 | `loops`, `read_loop <name>` | the list and the read by name (section 6.5, act d); the answers are the list and the laid loop's text | `read-loop` | act (d)'s, the listener's silence bound |
-| `install_loop <name> <cap> <version>` | the install by name of the saved version named, at that cap (section 6.5, act d), through admin-con to `install-loop`; a hooks install enrolls no gate-con today, since a session mints no credential and the enrollment's signature checks a browser session: its line says so, nothing of gate-con is asked, and a person's install on the agent page enrolls it (section 7.4). Enrolling from the hooks is planned as its own act after H2 (the operator's pick of 2026-12-24); the answer is admin's object and that line | `install-loop`, judged before the version is read, and the ceiling | act (d)'s, the listener's silence bound |
+| `install_loop <name> <cap> <version>` | the install by name of the saved version named, at that cap (section 6.5, act d), through admin-con to `install-loop`; **as built, a hooks install enrolls no gate-con**: nothing of gate-con is asked, its line says so, and a person's install on the agent page enrolls it (section 7.4). That is the rule until the code of "A hooks install enrolls gate-con" (below) lands, which is planned and not yet built; the answer is admin's object and that line | `install-loop`, judged before the version is read, and the ceiling | act (d)'s, the listener's silence bound |
 | `remove_loop <name>` | the removal by name (section 6.5, act d); the answer is admin's object | `remove-loop`, and the ceiling | act (d)'s, the listener's silence bound |
 
 **The loop's asks are a person's own asks** (H2b, 2026-12-24). A request's members are judged
@@ -4705,6 +4716,165 @@ reservation's taking, one deadline over its own reads, the ask's preparation and
 admin's answer (above); past it the session is answered `unavailable`. The listener goes on
 to its full silence bound and records the verb's outcome at admin's answer.
 
+**A hooks install enrolls gate-con: planned, and not yet built** (the operator's pick of
+2026-12-24, "Enroll from the hooks, as its own act later"). This passage is that act's Spec and
+authorizes its code. No code of it stands, and each of its claims is a section 9 row marked
+owed. **Until that code lands, the rule is the one built**: a hooks install asks nothing of
+gate-con, the row's gate stays as it was, the answer's line says that a session's install
+enrolled nothing, and a person's install on the agent page enrolls it (section 7.4). Where this
+passage makes a choice that waits for a ruling, it says "this document's election of
+2026-12-24", and section 10 names each.
+
+- **When it enrolls.** The condition is the page's install's, whole (sections 7.4 and 8.2), and
+  the door adds no case and drops none. The session's `install_loop` answered `LoopInstalled` at
+  exit 0 inside the act's deadline (below), which the listener's door has checked names the
+  digest and the size sent. The row's gate reads `none`. admin-con's hello stated `gate`, and
+  its ceiling carries both `gate-request` and `gate-adopt`, read before anything is asked. Then
+  the console takes section 8.2's steps in section 8.2's order: `gate_request`; the request's
+  own signature verified; the request signed under the authority lock and the row's gate written
+  `live`, which is the enrollment write; and only then `gate_adopt`. An install that did not
+  answer `LoopInstalled`, a gate reading `live` or `revoked`, and an admin-con that stated no
+  `gate` each ask nothing of gate-con. **A gate is enrolled once**, by whichever install lands
+  first, a person's on the page or a session's.
+- **The principal is a person, and no browser session.** The enrollment write's principal is the
+  person the door maps the peer's uid to (`hooks_people`), by the method `hooks`, with the
+  session's identifier beside them as an unverified claim, as for every hooks ask (above). No
+  session row is read, opened or named for it: where the page's write checks again the session
+  that asked, this write checks again the person (below). The uid names the person, and nothing
+  the ask carries does. **It is never the server or the host**: section 2.13's two principals
+  that are not a person stay two, and neither enrolls a gate. `gate_request` and `gate_adopt`
+  are the same person's held asks, each framed with their `pe-` identity as the install is, and
+  the row's author is that person.
+- **Its audit record.** The write's first record names the person by `hooks`, the claimed
+  session, the agent's row as its target and the action `enroll-gate`, the action of the page's
+  write. It is written before the row is touched, and nothing is written where it cannot be. The
+  `ok` outcome commits with the row, in the write's one identity transaction (section 2.13). A
+  write its own checks refuse takes `failed` after, nothing having been written. A commit sent
+  and never answered, and not read back, leaves the first record no outcome. **The record holds
+  nothing of the credential**: no request, no certificate and no fingerprint. Each of the two
+  asks has a verb's records of its own, the first before the frame and the outcome at admin's
+  answer, its action `gate-request` or `gate-adopt`. **The door's record of the ask says what
+  came of the install alone** (this document's election of 2026-12-24): it is `ok` where the
+  loop was laid, whatever came of gate-con. Each step of the enrollment has its own record under
+  the same person and claim, and `failed` on the door's record would say of a laid loop that it
+  was not laid.
+- **The grants and the ceiling** are the page's (section 8.2). No role names `gate-request` or
+  `gate-adopt`, so the person's grants on the agent must carry `install-loop`, admin-con's hello
+  must have stated `gate`, and the live connection's ceiling must carry each line. **Nothing
+  more is asked** (this document's election of 2026-12-24): no admin grant, no `operator`, no
+  open browser session of the person's and no second factor. The mapped person's grants and the
+  connection's ceiling are an install's consent at the door, with no person confirming it at the
+  time (above), and the enrollment is that install's last act. An agent is under `hooks` only by
+  a switch that took the admin grant and `operator` on the agent. The checks stand in three
+  places:
+  - **At the door**, before the version is read: the uid's mapping, the person enabled, a live
+    grant on the agent, the agent not retired, the path `hooks` and unmarked, and `install-loop`
+    in the person's grants. The path is judged again under the reservation.
+  - **At each of the three held asks**, the install and the two enrollment asks, under the ask's
+    hold, the identity exclusion held shared (section 2.13): the person's enabled flag in a
+    session's place, their grants on the agent, the connection and its ceiling. Each refusal is
+    one record.
+  - **In the enrollment write's own transaction**, under the exclusion held shared and the row's
+    lock: the person enabled; their grants on the agent still carrying `install-loop`; the row's
+    gate `none`; its admin plane `live`; and its admin credential the one whose connection
+    answered the request. So a disable or a revocation committed after the install was asked
+    refuses the write.
+- **The reservation and the one deadline.** `install_loop` is an acting ask, and the enrollment
+  is the same act's last steps, run in the act's own task under the agent's reservation, the
+  path judged `hooks` and unmarked under it. It sits inside the act's one deadline, half the
+  silence bound from the reservation's taking (above), and no second deadline starts at the
+  install's answer. The install and the two enrollment asks hold one place of the person's from
+  the first to the last (section 8.2), counted with their browser asks. **Up to the enrollment
+  write's COMMIT, the deadline holds every step.** `gate_request` is never enqueued after it,
+  and its answer is not waited for past it. The authority lock is waited for until the deadline
+  or the enrollment's `LOCK_WAIT`, 30 s, whichever comes first. The write is never polled at or
+  past the deadline while its COMMIT has not gone out, as section 2.13 bounds a committing
+  write. A step the deadline ends there has written nothing: the gate reads `none`, the door
+  lets the reservation go, and a later install that lands enrolls it by a new request, which
+  replaces the box's key (section 8.2). A `gate_request` sent and not answered by then takes its
+  record's outcome at admin's answer, and nothing is signed for it. **Once the COMMIT is sent,
+  the deadline is read no more** (this document's election of 2026-12-24), as section 2.13 has
+  it for a write that may have landed. The write runs to its end, its commit's answer and the
+  read-back of a lost one. Then `gate_adopt` is asked, the one thing the write owes after its
+  commit, under the listener's own bound for a person's ask. Section 8.2 gives the reason: a
+  gate written `live` whose adopt was never asked has no config on the box and no path back from
+  the console, so the deadline never parts the write from its adopt. **The reservation is never
+  held past the deadline, or past the COMMIT's end where that is later.** An adopt asked or
+  waited for after that runs outside it, since it writes nothing in the store or the agent's
+  folder, and its record takes its outcome at admin's answer. So a waiting switch waits half the
+  silence bound and one COMMIT's flight at most, and a switch to `column` may commit beside an
+  adopt in flight, as beside any verb the door stopped waiting for. The connection's wait stays
+  the silence bound, the backstop: past it the session is answered `unavailable`, and the act
+  runs on and records each step's outcome.
+- **What is signed, and where the credential goes.** Gate-con's key is made on the agent's box
+  by the root step `gate-request` runs, and never leaves it (section 8.2). The console receives
+  the certificate request alone, over the admin plane's link, signs it under the authority the
+  server loaded, and keeps the certificate's fingerprint and the authority's on the row, never a
+  key (section 2.12). The certificate leaves once, after the row holds its fingerprint, in the
+  `gate_adopt` frame over the admin plane's link, to the root step that lays gate-con's config.
+  **Nothing of it crosses the hooks' door or enters the agent's folder.** The request line
+  carries the loop's name, its cap, the version, `cwd` and `session` and no other member, so
+  nothing a session sends is signed, named in the certificate or put in a frame of the
+  enrollment. The answer carries admin's object for the install and what came of gate-con in
+  three members: `gate_word`; `gate_why`, where the word takes one; and `gate`, the one line, a
+  sentence from a closed list. **The answer never carries** the request, a certificate, a
+  fingerprint, the laid config or its digest, an address, or the text of an error of the
+  store's, the authority's or admin's, which the server's log holds (this document's election of
+  2026-12-24; the page's own line names the fingerprint and the digest). Of a refusal of admin's
+  it names the `kind` alone. `brief`, `changes` and the server's layings carry none of these,
+  and the enrollment asks `weaver-claude` nothing. A person reads the gate's state and its
+  fingerprint on the Register page, as today. **The door is the session's one way to this
+  write**: the install's preconditions keep the operator's account from the store and from the
+  authority's directory (above), so a session signs nothing itself.
+
+**What the answer says of gate-con, by word.** An install refused before admin answered it, or
+sent and not confirmed, is answered as the door's refusal (above) and carries no member of
+gate-con's, since nothing of gate-con was asked.
+
+| `gate_word` | When | The row's gate after |
+|---|---|---|
+| `enrolled` | `gate_adopt` answered `GateAdopted` | `live`, and gate-con's config is laid on the box |
+| `not_asked` | admin answered the install at an exit not 0 | as it was |
+| `already_enrolled` | the row's gate read `live` or `revoked` | as it was |
+| `not_carried` | admin-con's hello stated no `gate` | `none`; a later install enrolls it where `gate` is stated |
+| `not_enrolled` | the enrollment stopped before its write's COMMIT was sent, and `gate_why` says where | `none`; a later install that lands enrolls it |
+| `not_confirmed` | the row could not be read, or the write's commit went unanswered and was not read back | not known to the door; the Register page says |
+| `not_adopted` | the write committed, and `gate_adopt` was refused or not answered; `gate_why` says which | `live`, with no config laid as far as the console knows; the register's verbs alone move it (section 8.2) |
+
+**`gate_why` is one word of a closed list**, beside `not_enrolled` and `not_adopted` alone:
+`outside_ceiling`, the ceiling lacking either line; `not_granted`, the person disabled or their
+grants no longer carrying `install-loop`; `busy`, no place among the person's asks or the
+connection's slots; `not_connected`, admin-con not connected; `deadline`, the act's deadline
+come before the write's COMMIT was sent; `admin_refused`, admin's answer at an exit not 0, whose
+`kind` the line names; `unanswered`, an ask sent and not answered, or answered `unknown`,
+`fault` or `not_landed`; `request_refused`, the request's own signature not verified;
+`lock_held`, the authority lock held by another write past the wait; `authority_changed`, the
+authority no longer the one the server loaded, which a restart after a rotation mends; the
+write's four refusals, `gate_not_none`, `admin_not_live`, `authority_gone` and `admin_replaced`;
+and `unavailable`, the store's failure.
+
+**What stays forbidden.** The door admits this one write and nothing more:
+
+- `gate_request` and `gate_adopt` are no asks of the door. An install alone carries them, and
+  either word sent as an ask is `ask_unknown`.
+- No ask enrolls apart from an install that landed in the same act. A session cannot name an
+  earlier install, a person's or its own, to enroll after it.
+- A gate reading `live` or `revoked` is never enrolled again, rotated or revoked through the
+  door. The register's verbs stay the admin's pages' and the host's (section 2.13).
+- The admin plane's credential, a pairing, the authority, and a person's passkeys, tokens and
+  sessions are no ask's to touch.
+- No ask reads a credential: none answers a request, a certificate, a fingerprint or a config.
+- Nothing a session sends reaches the certificate, the answer the box adopts or the root step.
+- The enrollment gives the session nothing to hold. It places no turn through the gate it
+  enrolled, and it reaches neither connector (below).
+
+**Stored rows.** This act refuses nothing that was admitted before, so no stored row meets a
+tighter rule. Migration `0083` admits the method `hooks` and its claim on any record, so this
+text asks for no new table or column. Every `enroll-gate` record stored before the code act
+names `session` and reads as it was written. A gate a person's install enrolled and one a
+session's install enrolled are the same write of the same row, told apart by the first record's
+method.
+
 **What a session may never do.** None of the following is an ask of the door, and each is
 answered `ask_unknown`:
 
@@ -4712,7 +4882,13 @@ answered `ask_unknown`:
   install state or tables; set a conversation; restore a save point;
 - ask a lifecycle verb (`load`, `unload`, `stop`, `save-point`, `force-unload`);
 - place a turn, or release or refuse a held one;
-- change a grant, a role, a person, a credential, the agent's path or any setting;
+- change a grant, a role, a person, a credential, the agent's path or any setting. **One
+  write is admitted to this item, planned and not yet built, and nothing more**: an install a
+  session asks enrolls the agent's gate-con where a person's install on the agent page
+  would, the row's gate moving from `none` to `live` once (above). It is the install's last
+  act and no ask of its own, so `gate_request` and `gate_adopt` are answered `ask_unknown`
+  as every word here is. Until that act's code lands, this item stands whole and a hooks
+  install enrolls nothing;
 - name an agent other than its folder's, or a principal of its own choosing: the uid alone
   names the person;
 - reach admin-con, gate-con, `weaver-claude`, `weaver-wire-test` or any network port, which
@@ -4775,6 +4951,11 @@ section 9 row by the code act that builds it. The door's act enforces six;
 `web-a-hooks-session-asks-only-the-listed-asks`;
 `web-a-hooks-ask-is-audited-as-its-person`;
 `web-a-hooks-turns-provenance-is-the-servers-own-listing`.
+**Two more are named for the planned act**, "A hooks install enrolls gate-con" (above), and
+are enforced by no instrument until its code lands, which brings each its `conforms:` header
+and measures its section 9 rows, owed until then:
+`web-a-hooks-install-enrolls-gate-con-as-its-person`;
+`web-no-credential-crosses-the-hooks-door`.
 
 ## 3. The write path
 
@@ -12316,7 +12497,11 @@ ceiling and `loop`, each refusal one record. **Read back** (`POST
 `read-loop`. Each ask runs in a task the request cannot cut; the page answers at the
 refusal's status, or that the ask runs on past the silence bound (202). An install's page
 names the digest laid, "the saved version `<n>`'s digest", or admin's refusal in its words
-(its `kind`, then each member as it came), and what came of gate-con. **An install sent and
+(its `kind`, then each member as it came), and what came of gate-con. **The same install
+asked through the hooks' door** (section 2.17) is the person's own ask by the method `hooks`.
+As built it enrolls nothing, and its answer's line says so. Its enrolling gate-con, with the
+mapped person as the enrollment write's principal, is planned and not yet built.
+**An install sent and
 not confirmed**, its connection ended before the answer, admin-con answering `unknown`
 at its bound or `fault` (the verb ended with no answer to read), or the server answering
 `not_landed`, is said "not confirmed" (502), never "not installed": admin may have laid
@@ -15584,6 +15769,12 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   has no console path back to an enrolled gate-con; the operator rules on it.
 - A gate already `live` or `revoked`, an admin-con that stated no `gate`, and an install
   admin refused each ask nothing of gate-con, and the install's answer says which.
+- **The installing person is a browser session's, as built.** An install asked through the
+  hooks' door enrolls nothing (section 2.17). **Planned, and not yet built** (the operator's
+  pick of 2026-12-24): the installing person may be the one the hooks' door maps a peer's
+  uid to, by the method `hooks`. The write then checks again that the person is enabled
+  where it checks a session here, the door's answer carries nothing of the credential, and
+  every other step of this section stands as it is. Section 2.17 states it whole.
 
 ```graph
 node: web-gate-con-is-enrolled-at-the-loops-install
@@ -17520,6 +17711,12 @@ ran.
 | a hooks session asks only the listed asks: `brief`, `changes`, `turn_ended`, `facts`, `save_loop`, `loops`, `read_loop`, `install_loop` and `remove_loop`; every other word, the never-list among them, is `ask_unknown` whatever the line holds, and a line out of its ask's shape or past 16 KiB is refused before any record (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `a_session_asks_only_the_listed_asks`: read the shape before the word, and `save_schema` is answered `malformed`; name the four asks of H2a in the refusal, and `save-loop` is told `save_loop` is no ask (measured 2026-12-24); and `src/hooks_tests.rs`, `the_door_serves_its_nine_asks_and_nothing_a_session_may_never_do` (measured 2026-12-23); `a_loops_path_is_relative_and_outside_the_two_laid_folders` and, in `src/hooks_door_tests.rs`, `a_save_loop_takes_the_saves_checks_and_its_path_is_judged_first`: take `reference/` as a path a save reads, and it is read; refuse no save under the column, and it saves; a link at the name or on the way that points out of the agent's folder is refused `a_link` by `weaver-claude`'s `read`, whose refusal is section 2.16's; `every_ask_but_brief_and_changes_is_an_acting_ask` in `src/hooks_tests.rs`: count `loops` as reading alone, and it leaves the list; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: save whatever head `expected` names, and a save over a moved head lands; `the_loops_asks_go_through_admin_con_as_the_persons_own` (measured 2026-12-24) |
 | a hooks ask is audited as its person, by the method `hooks`, its session the first record's unverified claim and no other method's: its first record before it acts and its outcome after, `failed` for admin's nonzero exit and none where the act's fate is unknown, a verb never answered or answered `unknown`, `fault` or `not_landed`, in a task the ask's bound does not cut (section 2.17) | `src/hooks_door_tests.rs`, `a_session_is_claimed_on_a_hooks_ask_alone`, `facts_lays_the_note_read_only_and_changes_names_what_moved` and `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; `the_loops_asks_go_through_admin_con_as_the_persons_own`: give the listener's asker the session's principal whatever it is, and a verb's first record is the session's; enroll gate-con from the hooks as from the page, and the install's gate line is not the hooks' own; record `ok` for every answer but a refusal, and a removal admin refused reads `ok`; `a_hooks_ask_whose_verb_goes_unanswered_takes_no_outcome`: write the outcome whatever the act's fate, and a removal admin-con never answered reads `failed`; `a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it`: enroll gate-con from the hooks, and a `gate-request` frame leaves the server; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: the loop save's records the hooks' with the claim (measured 2026-12-24); migration `0083`'s checks; review, over `src/hooks/door.rs`'s `answer`: the act and its outcome run in a spawned task, and the bound waits for its hand-over (`src/timeouts_tests.rs`); `an_ask_whose_outcome_cannot_be_recorded_is_answered_unavailable`: give the answer whatever its record, and `facts` answers `Facts`; `the_last_ask_is_the_one_before_this_ones_first_record`: drop the person from the last ask, and another person's under the same claim is taken; `a_brief_too_soon_lists_nothing`: bound the listings alone, and a second `changes` answers; `a_brief_whose_folder_was_not_listed_says_first_it_was_not_checked` in `src/hooks_tests.rs`: drop the first line, and the brief does not open with it; `a_brief_whose_folder_could_not_be_listed_records_failed` in `src/hooks_door_tests.rs`: record by the answer alone, and the brief reads `ok`; `a_hooks_save_whose_commit_goes_unknown_takes_no_outcome`: mark no unknown fate at the save, and the door's record reads `failed` (measured 2026-12-24); `a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome`: match `Unanswered` alone in `verb_refused`, and the removals answered `unknown`, `fault` and `not_landed` read `failed` (measured 2026-12-24); `an_ask_held_past_the_doors_deadline_after_its_first_record_is_never_enqueued`: an ask stopped past the door's deadline before its enqueue leaves the door's record and the verb's own first record `failed`; drop the check before the enqueue, and a frame reaches admin-con (measured 2026-12-24) |
 | a hooks turn's provenance is the server's own listing: at `brief` and `turn_ended` the agent's folder is listed through `weaver-claude`, bounded and cut, every entry met counted against the bound, a file's size and owner read from the descriptor it was hashed through, and the difference from the last listing is one append-only row naming each file added, changed and removed with its digest, a listing that moved nothing writing none; the listing and its row are taken under the agent's listing lock, so an older listing never commits after a newer one, and a listing not recorded answers `unavailable`; a `turn_ended` within 2 s is `too_soon` (section 2.17) | `src/hooks_door_tests.rs`, `a_hooks_turns_provenance_is_the_servers_own_listing`; perturbation in `src/hooks_door_tests.rs`, `a_listing_is_taken_once_the_agents_listing_lock_is_held`: list before the lock, and the file written while the ask waited is not in its row (measured 2026-12-24); `src/hooks_tests.rs`, `a_listings_difference_names_each_file_added_changed_and_removed`; `src/hooks_folder_tests.rs`, `a_listing_past_its_file_bound_is_cut_and_says_so`; migration `0083`'s trigger refuses an update or delete (measured 2026-12-23); a loop version saved by `save_loop` names its session, turn and path, and the loop editor names who last wrote its file, "writer unknown" until a record names it: `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: count every first record of the session as a turn's end, and its first save falls in turn 2; `the_loop_editor_names_a_hooks_save_and_who_last_wrote_its_file`: read the hooks' listings for no writer, and the turn's end leaves the file's writer unknown; count no other record, and two hooks turns naming the head's content say nothing of the second (measured 2026-12-24); `brief_names_a_planted_file_at_any_depth` in `src/hooks_tests.rs`: judge a path by its first part, and `loops/CLAUDE.md` is not warned of; `a_digest_that_fails_answers_the_bytes_it_read` in `src/hooks_folder_tests.rs`: answer no bytes for a read past the bound, and it reads 0; `a_listing_of_empty_folders_past_its_bound_is_cut`, its folders split in two: count no entry, and the listing is not cut (measured 2026-12-24) |
+| a hooks install enrolls gate-con where a person's install on the agent page would, and nowhere else: after `LoopInstalled` at exit 0, with the row's gate `none`, admin-con stating `gate` and its ceiling carrying both lines; a gate `live` or `revoked`, an admin-con stating no `gate` and an install admin refused each ask nothing; planned, not yet built (sections 2.17, 7.4 and 8.2) | perturbation, **owed**: refuse the enrollment for a hooks asker, and a session's install that landed leaves the gate `none`; enroll a gate reading `live` as one reading `none`, and a second install asks a request. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument. As built the opposite rule holds, shown by `a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it` in `src/hooks_door_tests.rs`, which the code act replaces |
+| the enrollment write after a hooks install is its person's, by the method `hooks` with the session's claim, and never a session's, the server's or the host's: its first record names the agent and `enroll-gate` before the row is touched, its `ok` outcome commits with the row, a refused write takes `failed` and an unanswered commit none; the two asks are the same person's, each with a verb's records; and the door's record of the ask is `ok` where the loop was laid; planned, not yet built (sections 2.13 and 2.17) | perturbation, **owed**: write the enrollment's first record by `session`, and the record names a method no browser session gave it; write the record after the row, and a write the store refuses leaves none. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
+| the enrollment write after a hooks install checks again, in its own transaction, that the person is enabled and that their grants on the agent carry `install-loop`, with the row's gate `none`, its admin plane `live` and its admin credential the one that answered the request; each held ask checks the grants and the ceiling under its hold; and no admin grant, `operator`, browser session or second factor is asked; planned, not yet built (sections 2.13 and 2.17) | perturbation, **owed**: drop the enabled check from the write, and a person disabled after the install was asked moves the gate; drop the grant's check, and a person whose `install-loop` was revoked moves it. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
+| the enrollment after a hooks install runs under the agent's reservation and the act's one deadline up to its write's COMMIT: no request is enqueued, no lock waited for and no COMMIT sent past it, and a step it ends has written nothing; once the COMMIT is sent the adopt is asked whatever the deadline says, and the reservation is held no longer than the deadline or the COMMIT's end; planned, not yet built (section 2.17) | perturbation, **owed**: give the enrollment a deadline of its own from the install's answer, and a waiting switch waits past half the silence bound; read the deadline between the write and the adopt, and a gate is left `live` with no adopt asked. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
+| no credential crosses the hooks' door or enters the agent's folder: an install's answer carries admin's object, `gate_word`, `gate_why` of its closed list and one line of a closed list, and never a request, a certificate, a fingerprint, a config or its digest, an address or an error's text; no laying, `brief` or `changes` carries one; planned, not yet built (section 2.17) | perturbation, **owed**: answer with the page's own line, and the answer names the certificate's fingerprint; put the store's error text in the line, and the answer carries it. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
+| the hooks' door admits the one write and nothing more: `gate_request` and `gate_adopt` are `ask_unknown`, no ask enrolls apart from an install that landed in the same act, and a gate not `none` is never enrolled again, rotated or revoked through the door; planned, not yet built (section 2.17) | perturbation, **owed**: serve `gate_request` as an ask of the door, and a session is answered a request with no install behind it. **No instrument stands**: no code of the act stands (section 2.17), and its code act builds the instrument |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.
@@ -17527,7 +17724,9 @@ act that lands it states what removal makes it fail and confirms it does.
 **A row marked owed has no instrument and is not counted as enforced.**
 Two stand so marked as of 2026-10-16, and one more as of 2026-11-29, the stalled
 write of a pull's transfer, which the act moving the model onto the appliance's models
-disk leaves owed. The pull request of the
+disk leaves owed. Six more stand so marked as of 2026-12-24, the claims of a hooks
+install's enrollment of gate-con (section 2.17), owed until that act's code lands.
+The pull request of the
 in-transition
 `show` of 2026-10-16 stood up an `in_transition` claiming no state and ended
 by the next state, each clause shown to fail with its guard removed. Act 12's pull request of the
@@ -18204,3 +18403,14 @@ a `web-` assertion beside `weaver-admin`'s.
 - **Evaluate, opened 2026-11-26** (section 6.3): the evaluation of the agent's
   behaviour in context, on the operator's words of 2026-11-25, following January by
   one to two weeks. Settled by the operator.
+- **A hooks install's enrollment of gate-con, opened 2026-12-24** (section 2.17). The
+  operator picked on 2026-12-24 that a loop installed through the hooks' door enrolls
+  gate-con, as its own act, and section 2.17 states that act, planned and not yet built.
+  Four elections of this document's stand there until they are ruled on. The write asks
+  no more than the page's install does: `install-loop`, the ceiling's two lines and
+  `gate`, with no admin grant, no open browser session and no second factor. The act's
+  deadline is read no more once the write's COMMIT is sent, so the adopt is asked past it
+  and outside the agent's reservation. The door's answer names no fingerprint and no
+  digest, where the page's line names both. The door's record of the ask is `ok` wherever
+  the loop was laid, whatever came of gate-con. Settled by a ruling on each, then by the
+  act's code.

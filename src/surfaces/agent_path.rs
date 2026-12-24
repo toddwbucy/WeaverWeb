@@ -109,8 +109,13 @@ const BEFORE_THE_CLOSE: [&str; 5] = [
     "a_link",
     "superseded",
 ];
-/// **What a force-closed agent's pages say, with the remedy** (Spec 2.17).
-pub const CLOSED_SAID: &str = "An admin force-closed this agent's hooks folder, since the switch back to the column refused it: the folder held a link, or more than 4,096 entries or 16 folders deep, or an entry that could not be read. The operator's account no longer reaches the folder, the column has not taken it, and the hooks act on nothing of it. The agent needs the operator: with root's authority on Weaver Web's host, the operator removes what the session left in the agent's folder, and then an admin switches the agent to the column on the admin's Claude Code page.";
+/// **What a force-closed agent's pages say, with the remedy** (Spec 2.17;
+/// the Planner's review of #519). The session is ended first, since one
+/// still running keeps the access it already holds inside the folder, the
+/// close being of the folder's own entry alone. The switch it names takes
+/// the admin grant, the page's, and `operator` on the agent
+/// (`pre_checked`).
+pub const CLOSED_SAID: &str = "An admin force-closed this agent's hooks folder, since the switch back to the column refused it: the folder held a link, or more than 4,096 entries or 16 folders deep, or an entry that could not be read. The operator's account no longer enters the folder, the column has not taken it, and the hooks act on nothing of it. A Claude Code session still running there keeps the access it already holds inside the folder. The agent needs the operator: the operator first ends the agent's Claude Code session, then, with root's authority on Weaver Web's host, removes what the session left in the agent's folder, and then a person with the admin grant and the operator grant on the agent switches it to the column on the admin's Claude Code page.";
 
 pub(super) fn routes(seams: Seams) -> Router<Store> {
     let forced = seams.clone();
@@ -776,7 +781,7 @@ async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), Respo
             Err((
                 StatusCode::CONFLICT,
                 format!(
-                    "weaver-claude refused the switch ({word}): {message}. Nothing was switched. Remove what the session left in the agent's folder with the operator's account, then switch again; meanwhile an admin may force-close the folder."
+                    "weaver-claude refused the switch ({word}): {message}. Nothing was switched. Remove what the session left in the agent's folder with the operator's account, then switch again; meanwhile an admin may force-close the folder, the agent's Claude Code session ended first."
                 ),
             )
                 .into_response())

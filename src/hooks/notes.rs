@@ -39,15 +39,17 @@ pub const SWITCH_WAITS: &str = "A switch of the agent's path is waiting and goes
 pub const COLUMN_HOLDS: &str = "Claude Code's column holds this agent in Weaver Web, so the hooks do not act on it; an operator switches it to hooks on the admin's Claude Code page";
 
 /// **The one line a refused ask says where an admin force-closed the
-/// agent's folder** (Spec 2.17).
-pub const FORCE_CLOSED: &str = "An admin force-closed this agent's folder in Weaver Web, since the switch back to the column refused it, so the hooks act on nothing of it; the agent needs the operator, who removes what the session left and then has it switched to the column";
+/// agent's folder** (Spec 2.17), with the remedy in its order (the
+/// Planner's review of #519): the session ended first, and the switch by
+/// a person holding the admin grant and `operator` on the agent.
+pub const FORCE_CLOSED: &str = "An admin force-closed this agent's folder in Weaver Web, since the switch back to the column refused it, so the hooks act on nothing of it; the agent needs the operator, who first ends this Claude Code session, then removes what it left with root's authority, after which a person with the admin grant and the operator grant on the agent switches it to the column";
 
 /// **The one line `brief` and `changes` answer where an admin force-closed
 /// the agent's folder** (Spec 2.17): nothing is listed.
 pub fn closed_line(name: &str) -> String {
     bounded(
         format!(
-            "Weaver Web: an admin force-closed the agent {name}'s folder, since the switch back to the column refused it, so this session's hooks act on nothing of it. The agent needs the operator, who removes what the session left; then an admin switches it to the column."
+            "Weaver Web: an admin force-closed the agent {name}'s folder, since the switch back to the column refused it, so this session's hooks act on nothing of it. The agent needs the operator, who first ends this Claude Code session, then removes what it left with root's authority; after that a person with the admin grant and the operator grant on the agent switches it to the column."
         ),
         BRIEF_MOST,
     )

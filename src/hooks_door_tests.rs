@@ -2820,6 +2820,19 @@ async fn a_force_close_marks_the_agent_and_closes_the_folder_at_its_top() {
         agent_page.contains("The agent needs the operator"),
         "{agent_page}"
     );
+    // **The remedy in its order** (the Planner's review of #519): the
+    // session ended first, and the switch by a person holding both grants.
+    assert!(
+        agent_page.contains("the operator first ends the agent")
+            && agent_page.contains(
+                "a person with the admin grant and the operator grant on the agent switches it to the column"
+            ),
+        "{agent_page}"
+    );
+    assert!(
+        admin_page.contains("End the agent") && admin_page.contains("Claude Code session first"),
+        "{admin_page}"
+    );
     assert_eq!(
         crate::surfaces::claude_conversation::hooks_hold(store, &rig.o.karl).await,
         Some(crate::surfaces::agent_path::CLOSED_SAID)
@@ -3286,4 +3299,30 @@ async fn a_brief_and_a_changes_read_the_mark_again_before_they_list_or_lay() {
         !rig.folder().join("reference/facts.md").exists(),
         "the changes laid its note in the closed folder"
     );
+}
+
+/// **The remedy names the session and both grants at every site** (the
+/// Planner's review of #519; Spec 2.17): the pages' text, the door's
+/// refusal and its one line each say that the Claude Code session is ended
+/// first, since one still running keeps the access it holds inside the
+/// folder, and that the switch back is made by a person with the admin
+/// grant and the operator grant on the agent, which `pre_checked` asks
+/// beside the page's admin gate. None says an admin alone switches it.
+#[test]
+fn the_force_closes_remedy_names_the_session_and_both_grants() {
+    let line = notes::closed_line("karl");
+    for said in [
+        crate::surfaces::agent_path::CLOSED_SAID,
+        notes::FORCE_CLOSED,
+        line.as_str(),
+    ] {
+        assert!(said.contains("first ends th"), "{said}");
+        assert!(said.contains("Claude Code session"), "{said}");
+        assert!(
+            said.contains("a person with the admin grant and the operator grant on the agent"),
+            "{said}"
+        );
+        assert!(!said.contains("an admin switches"), "{said}");
+        assert!(said.contains("root's authority"), "{said}");
+    }
 }

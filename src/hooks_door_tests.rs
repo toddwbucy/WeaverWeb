@@ -3189,6 +3189,243 @@ async fn a_force_close_never_sets_the_folder_back_where_its_bound_cuts_it() {
     );
 }
 
+/// **A force-close whose mark's commit cannot be read back says that the
+/// mark is not known** (CodeRabbit's review of #519; Spec 2.13, 2.17).
+/// First the store refuses the mark's COMMIT, by a deferred trigger of the
+/// test's own, and the read-back of its outcome fails: nothing was read, so
+/// the answer is the unknown mark's and the first record takes no outcome,
+/// `failed` least of all. Then the COMMIT lands, its answer is lost and the
+/// read-back fails again: the answer is the same, and the mark and its `ok`
+/// stand. Neither says that the agent is not marked. Perturbation: answer a
+/// read-back that failed with the commit's own error in
+/// `commit_with_outcome`, as before, and the first force-close says that
+/// the store failed the mark and writes `failed`, and the second would say
+/// that the agent is not marked of an agent that is.
+#[tokio::test]
+async fn a_force_close_whose_marks_read_back_fails_says_the_mark_is_not_known() {
+    use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer, the_answer_was_lost};
+    use crate::store::hooks::FORCE_CLOSE_ACTION;
+    use crate::surfaces::agent_path::FORCE_MARK_UNKNOWN;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    rig.hooks().await;
+    rig.leave_a_link();
+    for sql in [
+        "CREATE FUNCTION wwt_refuse_the_commit() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused at the commit for the test'; END $$",
+        "CREATE CONSTRAINT TRIGGER wwt_refuse_the_commit AFTER INSERT ON agent_path_closed \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wwt_refuse_the_commit()",
+    ] {
+        sqlx::query(sql).execute(&store.pool).await.unwrap();
+    }
+    let ada = Some(rig.o.ada.clone());
+    let read_back_failed = || FAIL_THE_READ_BACK.with(|f| f.get().is_none());
+
+    // **A COMMIT the store refused, never read back.**
+    FAIL_THE_READ_BACK.with(|f| f.set(Some(FORCE_CLOSE_ACTION)));
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 1).await;
+    assert!(read_back_failed(), "the read-back was failed");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body, FORCE_MARK_UNKNOWN);
+    assert!(!opened(&rig), "the service closed the folder");
+    assert!(
+        store
+            .agent_path(&rig.karl())
+            .await
+            .unwrap()
+            .closed
+            .is_none()
+    );
+    assert_eq!(
+        force_records(&rig).await,
+        [(ada.clone(), "first".to_owned())],
+        "an unknown mark's first record takes no outcome"
+    );
+    sqlx::query("DROP TRIGGER wwt_refuse_the_commit ON agent_path_closed")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+    // **A COMMIT that landed, its answer lost, never read back.**
+    lose_the_commits_answer(FORCE_CLOSE_ACTION);
+    FAIL_THE_READ_BACK.with(|f| f.set(Some(FORCE_CLOSE_ACTION)));
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 1).await;
+    assert!(the_answer_was_lost());
+    assert!(read_back_failed(), "the read-back was failed");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body, FORCE_MARK_UNKNOWN);
+    assert!(!opened(&rig));
+    assert_eq!(
+        store
+            .agent_path(&rig.karl())
+            .await
+            .unwrap()
+            .closed
+            .map(|c| c.reason)
+            .as_deref(),
+        Some("not_a_file"),
+        "the mark landed"
+    );
+    assert_eq!(
+        force_records(&rig).await[1..],
+        [(ada.clone(), "first".to_owned()), (ada, "ok".to_owned())]
+    );
+}
+
+/// **A force-close its bound cuts at its `failed` outcome's write still
+/// says what the folder is left as** (CodeRabbit's review of #519; Spec
+/// 2.17). The `failed` outcome's insert is kept waiting, by a trigger of
+/// the test's own on an advisory lock the test holds, until the write's
+/// bound drops the step there, three times over. First `weaver-claude`
+/// refuses `closable` before its close: nothing was closed, so the cut is
+/// told that the write was not made, and the folder stays open. Then the
+/// service closes the folder and its answer is lost, and then it closes
+/// the folder and the store fails the mark: each cut is told that the mark
+/// was not written and that the folder may be closed, and the folder stays
+/// closed, the agent unmarked. Perturbations: clear `closing` before the
+/// `failed` outcome's write where `force_asked` fails, and the second cut
+/// is told the generic text, that the write was not made; clear it before
+/// the write where the store fails the mark, and the third is; keep it set
+/// over the write whatever `force_asked` refused, and the first is told
+/// that the folder may be closed, of a folder nothing closed.
+#[tokio::test]
+async fn a_force_close_cut_at_its_failed_outcome_says_what_the_folder_is_left_as() {
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    use crate::surfaces::agent_path::FORCE_LEFT;
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(1500);
+    const KEY: i64 = 5_190_003;
+    const NOT_MADE: &str = "so the write was not made";
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store().clone();
+    rig.hooks().await;
+    for sql in [
+        format!(
+            "CREATE FUNCTION wwt_wait_at_the_failed() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN PERFORM pg_advisory_xact_lock({KEY}); RETURN NEW; END $$"
+        ),
+        "CREATE TRIGGER wwt_wait_at_the_failed BEFORE INSERT ON audit FOR EACH ROW \
+         WHEN (NEW.action = 'agent force close' AND NEW.outcome = 'failed') \
+         EXECUTE FUNCTION wwt_wait_at_the_failed()"
+            .to_owned(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    let mut holder = store.pool.acquire().await.unwrap();
+    let relay = Relay::before(&rig);
+    let ada = Some(rig.o.ada.clone());
+    let mut answers = Vec::new();
+    for round in 0..3 {
+        // **The lock taken again**: it is granted only once the insert the
+        // last cut left waiting has ended, so each round starts with none.
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(KEY)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        match round {
+            0 => {}
+            1 => {
+                rig.leave_a_link();
+                relay.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            _ => {
+                for sql in [
+                    "CREATE FUNCTION wwt_refuse_the_mark() RETURNS trigger LANGUAGE plpgsql AS \
+                     $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$",
+                    "CREATE TRIGGER wwt_refuse_the_mark BEFORE INSERT ON agent_path_closed \
+                     FOR EACH ROW EXECUTE FUNCTION wwt_refuse_the_mark()",
+                ] {
+                    sqlx::query(sql).execute(&store.pool).await.unwrap();
+                }
+            }
+        }
+        WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+        let closing = rig.force_closing(&relay, 1);
+        // **The step waits at its `failed` outcome's write**, the service
+        // asked and answered, or not, before it.
+        let until = tokio::time::Instant::now() + BOUND * 4;
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+                 WHERE d.datname = current_database() AND l.locktype = 'advisory' \
+                 AND NOT l.granted",
+            )
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+            if waiting == 1 {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < until,
+                "round {round}: the force-close never reached its failed outcome's write"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let answered = tokio::time::timeout(BOUND * 4, closing).await;
+        WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+        answers.push(
+            answered
+                .expect("the force-close was answered at its bound")
+                .unwrap(),
+        );
+        assert_eq!(
+            force_records(&rig).await.last(),
+            Some(&(ada.clone(), "first".to_owned())),
+            "round {round}: the cut write's first record stands with no outcome"
+        );
+        assert_eq!(opened(&rig), round == 0, "round {round}");
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(KEY)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+    }
+    // The last cut's insert has ended before the test's store is dropped.
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    for (round, (status, body)) in answers.iter().enumerate() {
+        assert_eq!(
+            *status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "round {round}: {body}"
+        );
+        if round == 0 {
+            assert!(
+                body.contains(NOT_MADE) && !body.contains("may be closed"),
+                "nothing was closed, so the cut says no more than that the write was not \
+                 made: {body}"
+            );
+        } else {
+            assert!(
+                body.contains("so its mark was not written") && body.ends_with(FORCE_LEFT),
+                "round {round}: the folder may be closed, and the cut says so: {body}"
+            );
+        }
+    }
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!(
+        (held.path, held.version, held.closed),
+        (HeldPath::Hooks, 1, None)
+    );
+    assert_eq!(
+        relay.seen(),
+        ["hooks_force_close"; 3],
+        "weaver-claude was asked the force-close each time and nothing after it"
+    );
+}
+
 /// **`brief` and `changes` read the mark again before they list or lay**
 /// (the Planner's review of #519; Spec 2.17): neither takes the agent's
 /// reservation, so a force-close may commit after an ask's first read of

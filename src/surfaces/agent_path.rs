@@ -538,13 +538,24 @@ async fn force_closed(
     // with no mark asks nothing more. Closing more widens nothing, the
     // answer says what the folder is left as, and a force-close again
     // closes it and marks the agent.
+    //
+    // **`closing` stays set until the outcome's write has ended, wherever
+    // the folder may be closed** (CodeRabbit's review of #519): the step's
+    // bound may cut it during that write, its COMMIT never marked sent, and
+    // the step's caller then reads `closing` to say what the folder is left
+    // as. Where it is known that this force-close closed nothing, it is
+    // cleared before the write, so a cut there is told that the write was
+    // not made and never that the folder may be closed.
     closing(true);
     let reason = match force_asked(&client, &agent).await {
         Ok(reason) => reason,
-        Err(answer) => {
-            closing(false);
+        Err(unmade) => {
+            if !unmade.left {
+                closing(false);
+            }
             failed(store, first).await;
-            return answer;
+            closing(false);
+            return unmade.answer;
         }
     };
     let written = store
@@ -557,14 +568,25 @@ async fn force_closed(
             &reason,
         )
         .await;
-    closing(false);
-    match written {
+    // **Which of these ends the bound can still cut**: a refusal, and an
+    // error from before the COMMIT was sent, each at its `failed` outcome's
+    // write, where `closing` therefore still stands. A mark that landed, a
+    // commit left unknown and one read back as absent come after the COMMIT
+    // was sent, when the step's deadline is read no more
+    // (`deadline::until_commit`).
+    let answer = match written {
         Ok(Ok(())) => (
             StatusCode::SEE_OTHER,
             [(axum::http::header::LOCATION, PAGE)],
         )
             .into_response(),
         Ok(Err(refusal)) => {
+            // A column's version and a version closed already keep their
+            // own texts, their folders closed before this close
+            // (`force_refused_closed`), so a cut is told no more of them.
+            if !matches!(refusal, ForceRefusal::Admin(_)) {
+                closing(false);
+            }
             failed(store, first).await;
             force_refused_closed(&refusal)
         }
@@ -587,7 +609,9 @@ async fn force_closed(
             )
                 .into_response()
         }
-    }
+    };
+    closing(false);
+    answer
 }
 
 fn force_refused(refusal: &ForceRefusal) -> Response {
@@ -614,23 +638,37 @@ fn force_refused_closed(refusal: &ForceRefusal) -> Response {
     }
 }
 
+/// **A force-close `weaver-claude` did not make as asked**: the answer, and
+/// whether the folder may be closed all the same (`left`), which is false
+/// only where it is known that nothing was closed.
+struct Unmade {
+    answer: Response,
+    left: bool,
+}
+
 /// **`weaver-claude` asked to force-close the agent's folder**: the word
 /// the switch's check refused with, `unreadable` or `not_a_file`, or the
 /// answer that it would not, `closable` the switch being the way. **"Nothing
 /// was closed" is said only where that is known** (the Planner's review of
 /// #519): a refusal the service gives before its close, and an ask whose
 /// line never went out. Any other end, an ask sent and not answered among
-/// them, says the folder may be closed.
-async fn force_asked(client: &Client, agent: &AgentId) -> Result<String, Response> {
+/// them, says the folder may be closed, and is `left` (CodeRabbit's review
+/// of #519), so the step keeps saying so until its outcome is written.
+async fn force_asked(client: &Client, agent: &AgentId) -> Result<String, Unmade> {
     let ask = Ask::HooksForceClose {
         agent: agent.as_str().to_owned(),
     };
-    let left = |why: String| {
-        (
+    let nothing = |answer: Response| Unmade {
+        answer,
+        left: false,
+    };
+    let left = |why: String| Unmade {
+        answer: (
             StatusCode::SERVICE_UNAVAILABLE,
             format!("{why} {FORCE_LEFT}"),
         )
-            .into_response()
+            .into_response(),
+        left: true,
     };
     match client.ask(&ConsoleAsk::Claude(ask)).await {
         Ok(Answer::HooksForceClosed { reason, .. })
@@ -638,29 +676,29 @@ async fn force_asked(client: &Client, agent: &AgentId) -> Result<String, Respons
         {
             Ok(reason)
         }
-        Ok(Answer::Refused { word, .. }) if word == "closable" => {
-            Err((StatusCode::CONFLICT, FORCE_CLOSABLE).into_response())
-        }
-        Ok(Answer::Refused { word, message }) if BEFORE_THE_CLOSE.contains(&word.as_str()) => Err((
+        Ok(Answer::Refused { word, .. }) if word == "closable" => Err(nothing(
+            (StatusCode::CONFLICT, FORCE_CLOSABLE).into_response(),
+        )),
+        Ok(Answer::Refused { word, message }) if BEFORE_THE_CLOSE.contains(&word.as_str()) => Err(nothing((
             StatusCode::CONFLICT,
             format!(
                 "weaver-claude refused the force-close ({word}): {message}. A force-close is only for a folder past the switch's bounds or holding a link. Nothing was closed."
             ),
         )
-            .into_response()),
+            .into_response())),
         Ok(Answer::Refused { word, .. }) => Err(left(format!(
             "weaver-claude refused the force-close ({word})."
         ))),
         Ok(_) => Err(left(
             "weaver-claude answered the force-close with another kind of answer.".to_owned(),
         )),
-        Err(unanswered) if !unanswered.sent() => Err((
+        Err(unanswered) if !unanswered.sent() => Err(nothing((
             StatusCode::SERVICE_UNAVAILABLE,
             format!(
                 "weaver-claude was not asked the force-close ({unanswered}). Nothing was closed."
             ),
         )
-            .into_response()),
+            .into_response())),
         Err(unanswered) => Err(left(format!(
             "weaver-claude did not answer the force-close ({unanswered})."
         ))),

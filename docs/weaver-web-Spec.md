@@ -16534,9 +16534,9 @@ refused every pull, now writes its pulls into `/var/lib/weaver/models`, about 31
 one decoder at Q8_0, and one whose config names no `trace_store`, which caught no trace,
 now catches every agent's trace into `/var/lib/weaver/trace`. The guide's upgrade note
 says so, with the remedy in its order: stage the units again first, since the new server's
-unit is the one that lays the directories and the new release under the old unit is refused
-at each restart, then name the paths or mount the drive at `/var/lib/weaver`, and only
-then start the new release.
+unit is the one that lays the directories, and under the old unit the new release, its
+config naming neither path, is refused at each restart; then name the paths or mount the
+drive at `/var/lib/weaver`, and only then start the new release.
 
 **Recommended, never forced.** Weaver Web says to back up its data in two places: the
 operator's install guide (`docs/operator/install.md`), which names `/var/lib/weaver`,

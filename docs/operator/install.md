@@ -359,8 +359,9 @@ Before you start the new release, in this order:
 1. **Stage the units again and place them**, then run `systemctl daemon-reload`. The stage
    now renders the dump's units and the authority's init unit, and the parameter file needs
    `[server] database`. The new server's unit is the one that lays the directories under
-   `/var/lib/weaver`. Under the old unit the new release finds no trace store there and
-   refuses to start, and the unit starts it again every 5 seconds without end.
+   `/var/lib/weaver`. Under the old unit a config that names neither path finds no
+   directory there: the new release refuses to start, and the unit starts it again every 5
+   seconds without end.
 2. **Give the data its room**, one of:
    - **Set the paths.** Name `model_cache` and `trace_store` in the server's config, each a
      directory on storage sized for it that the server's account can write.

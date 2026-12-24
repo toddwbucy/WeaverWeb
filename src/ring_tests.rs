@@ -20,12 +20,9 @@ use crate::host;
 use crate::link::frames::FromClient;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
-use crate::surfaces::loop_grid::{
-    RECORD_NOT_ADMIN, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED,
-};
-use crate::surfaces::ring::{
-    CHAT_HREF, CHAT_SAID, COVERS_NONE, NOT_DEFINED, PROMPTS_SAID, STEPS, TABLES,
-};
+use crate::surfaces::cycle::{CHAT_SAID, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED};
+use crate::surfaces::loop_grid::RECORD_NOT_ADMIN;
+use crate::surfaces::ring::{CHAT_HREF, COVERS_NONE, NOT_DEFINED, PROMPTS_SAID, STEPS, TABLES};
 use crate::verbs_tests::{
     Operated, SAID, assert_fragment, close, dial_gate, operated, place_hx, take_turn, wait_records,
 };

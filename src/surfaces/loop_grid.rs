@@ -121,35 +121,6 @@ pub const PROMPT_IN_THE_BOX: &str =
     "read in the Prepare state page's System prompt box, from the agent";
 /// What Claude Code's tab says where the switch is off.
 pub const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
-/// Why Talk to the agent's tab holds no composer: the agent's gate-con is
-/// not made yet, in the agent page's words.
-pub const TALK_NO_GATE: &str = "No turn: gate-con is created at the loop's install.";
-/// Why: the person's grants on the agent carry no `turn`.
-pub const TALK_NOT_CARRIED: &str =
-    "Talk to the agent is for a person whose roles carry turn on this agent.";
-/// Why: gate-con is not connected.
-pub const TALK_NOT_CONNECTED: &str =
-    "No turn: gate-con is not connected, so the agent takes no turn now.";
-/// **The shared-conversation note** (Spec 2.13), where more than one
-/// enabled person holds `turn` on the agent, in the agent page's words.
-pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";
-
-/// **Why Talk to the agent's tab holds no composer**, or `None` where it
-/// holds one, in the agent page's order (Spec 2.13): an agent whose
-/// gate-con is not made yet, then grants carrying no `turn`, then gate-con
-/// not connected. Presentation alone: the turn's route checks everything
-/// again.
-pub(crate) fn talk_said(admin_alone: bool, carried: bool, connected: bool) -> Option<&'static str> {
-    if admin_alone {
-        Some(TALK_NO_GATE)
-    } else if !carried {
-        Some(TALK_NOT_CARRIED)
-    } else if !connected {
-        Some(TALK_NOT_CONNECTED)
-    } else {
-        None
-    }
-}
 
 /// What the page knows of the agent's turns, for Talk to the agent's tab.
 struct Turns {
@@ -715,17 +686,6 @@ struct WireRow {
     by: String,
 }
 
-/// **The maintenance mark**, from the register row's load state: an agent
-/// unloaded is in maintenance, where a loop may change; a loaded one is
-/// live; and a state never read is said so.
-pub fn mark_said(load_state: Option<&str>) -> (&'static str, String) {
-    match load_state {
-        Some("unloaded") => (" hold", "in maintenance: unloaded".to_owned()),
-        Some(state) => (" ok", format!("live: {state}")),
-        None => ("", "load state not read".to_owned()),
-    }
-}
-
 /// The first twelve of a digest, as a chip says it.
 fn short(sha256: &str) -> &str {
     sha256.get(..12).unwrap_or(sha256)
@@ -820,7 +780,7 @@ impl Strip {
     /// The strip for this page: `turns` what the page knows of the agent's
     /// turns, `query` the page's own.
     fn of(page: &str, query: Option<&str>, turns: &Turns) -> Strip {
-        let talk_said = talk_said(turns.admin_alone, turns.carried, turns.connected);
+        let talk_said = super::cycle::talk_said(turns.admin_alone, turns.carried, turns.connected);
         // The selection kept: a part where the query names one, else an
         // object.
         let kept = match part_of(query) {
@@ -842,7 +802,7 @@ impl Strip {
             talk: tab_of(query) == Some("talk"),
             claude_href,
             talk_href,
-            shared: (talk_said.is_none() && turns.shared).then_some(TALK_SHARED),
+            shared: (talk_said.is_none() && turns.shared).then_some(super::cycle::TALK_SHARED),
             talk_said,
             wait: turns.wait,
         }
@@ -1625,7 +1585,7 @@ pub(crate) async fn page(
             row.name
         ),
     };
-    let (mark_class, mark) = mark_said(row.load_state.as_deref());
+    let (mark_class, mark) = super::cycle::mark_said(row.load_state.as_deref());
     // **The turn's composer** where the person's grants carry `turn` and
     // gate-con is connected, and the shared-conversation note by the
     // grants page's own query, as the agent page reads them (Spec 2.13).
@@ -1787,12 +1747,5 @@ mod tests {
             selected_of(Some("x=1&object=ob-0000000000000001")),
             Some("ob-0000000000000001")
         );
-    }
-
-    #[test]
-    fn the_maintenance_mark_follows_the_load_state() {
-        assert_eq!(mark_said(Some("unloaded")).0, " hold");
-        assert_eq!(mark_said(Some("loaded")).1, "live: loaded");
-        assert_eq!(mark_said(None).1, "load state not read");
     }
 }

@@ -475,19 +475,6 @@ pub enum Selected {
 /// **The agent's chat**, the far column (Spec 6.3, act 2c): the Person
 /// step's link reads it.
 pub const CHAT_HREF: &str = "#chat";
-/// What the chat says of itself: what it holds and where a turn goes.
-pub const CHAT_SAID: &str = "Each turn goes through the gate and lands on the trace. This chat holds only the turns this page placed: a turn's text is never recorded, so a reload starts the chat empty.";
-
-/// **What the chat knows of the agent's turns** (Spec 6.3, act 2c), read
-/// as the board's Talk to the agent tab reads them: why no composer
-/// stands, or the shared-conversation note and the page's wait.
-/// Presentation alone: the turn's route checks everything again.
-pub(crate) struct Chat {
-    pub(crate) said: Option<&'static str>,
-    pub(crate) shared: Option<&'static str>,
-    /// The page's wait for an answer, the silence bound, in seconds.
-    pub(crate) wait: u64,
-}
 
 /// The value of the query's member `name`, if any: its first, whatever it
 /// holds, so a member named twice is read at its first (an invalid first
@@ -1043,7 +1030,7 @@ struct RingPage {
     links_said: &'static str,
     all: bool,
     covers_none: &'static str,
-    chat: Chat,
+    chat: super::cycle::Chat,
     chat_said: &'static str,
     /// **The agent's held turn's panel** (Spec 6.3, s107c), above the
     /// composer, where a hold stands in the server's view.
@@ -1240,8 +1227,8 @@ async fn drawn(
         Selected::Table(t) => Some(format!("table={}", t.id)),
         Selected::Nothing => None,
     };
-    let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
-    let chat_why = super::loop_grid::talk_said(
+    let (mark_class, mark) = super::cycle::mark_said(row.load_state.as_deref());
+    let chat_why = super::cycle::talk_said(
         row.admin_alone(),
         granted.contains("turn"),
         row.gate.connected,
@@ -1252,9 +1239,9 @@ async fn drawn(
     if held.is_some() {
         cols.chat.note = Some("turn held");
     }
-    let chat = Chat {
+    let chat = super::cycle::Chat {
         said: chat_why,
-        shared: (chat_why.is_none() && shared).then_some(super::loop_grid::TALK_SHARED),
+        shared: (chat_why.is_none() && shared).then_some(super::cycle::TALK_SHARED),
         wait: seams.asker.silence().as_secs(),
     };
     let page = RingPage {
@@ -1282,7 +1269,7 @@ async fn drawn(
         all,
         covers_none: COVERS_NONE,
         chat,
-        chat_said: CHAT_SAID,
+        chat_said: super::cycle::CHAT_SAID,
         held,
         cols,
         wide_links,

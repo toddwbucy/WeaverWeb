@@ -27,9 +27,10 @@ use crate::link::frames::FromClient;
 use crate::loop_tests::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::surfaces::claude_conversation::READ_ONLY;
-use crate::surfaces::loop_grid::{
-    STRIP_OFF, TALK_NO_GATE, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED, talk_said,
+use crate::surfaces::cycle::{
+    TALK_NO_GATE, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED, talk_said,
 };
+use crate::surfaces::loop_grid::STRIP_OFF;
 use crate::verbs_tests::{
     Operated, SAID, assert_fragment, close, dial_gate, operated, place_hx, take_turn, wait_records,
 };

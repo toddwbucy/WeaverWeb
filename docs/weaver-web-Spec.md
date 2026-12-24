@@ -14411,9 +14411,11 @@ directory a unit names to `0755` at every start, over `authority init`'s
 agents' folders under `trace/` (measured 2026-12-24 under a user service
 manager: a directory made `0700` read `0755` after a start without the
 setting and `0700` after a start with it). The dump's unit and the
-authority init's carry the same line. The mode is this document's election
-of 2026-12-24, recorded as such and not as the operator's ruling, which is
-asked. **`weaver-web-dump.service` dumps the
+authority init's carry the same line. The mode closes the model cache under
+`models/` to other accounts too; a host agent reading models in place,
+which is not built, would need a group mode on that folder then. The mode
+is this document's election of 2026-12-24, recorded as such and not as the
+operator's ruling, which is asked. **`weaver-web-dump.service` dumps the
 store**, started once a day by `weaver-web-dump.timer` (`OnCalendar=daily`,
 `Persistent=true`, so a day missed while the machine was off is dumped at
 its next start): `pg_dump -Fc` as the server's own account into

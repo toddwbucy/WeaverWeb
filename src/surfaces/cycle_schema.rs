@@ -50,9 +50,10 @@ use crate::store::schema::{
     SchemaVersion, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, VersionSource, WRITE_LINE,
 };
 use crate::store::{AgentId, Store};
+use crate::surfaces::ask::{Came, Heads};
 use crate::surfaces::cycle::CycleQuery;
-use crate::surfaces::prepare_move::{LayRefused, carried, lay_asked, lay_prepared, thousands, why};
-use crate::surfaces::prompt_box::{Came, Heads, version_of};
+use crate::surfaces::prepare_move::{LayRefused, carried, lay_asked, lay_prepared, why};
+use crate::surfaces::prompt_box::version_of;
 use crate::surfaces::reading::{Seams, live_ceiling, not_found};
 use crate::surfaces::schema_edit::{
     GONE, NOT_THE_FORM, Ready, StructureForm, StructureView, TableAt, agent_of, as_shown, fields,
@@ -60,6 +61,7 @@ use crate::surfaces::schema_edit::{
     save_next, save_said, saved_file, schema_name, stage_asked, stage_said, structure_view,
     table_of, with_table,
 };
+use crate::surfaces::tables::thousands;
 
 /// A table's save.
 pub const TABLE_PATH: &str = "/agents/{agent}/cycle/schema/table";

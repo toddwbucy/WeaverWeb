@@ -97,7 +97,7 @@ pub fn brief(folder: &Folder<'_>) -> String {
         folder.name, folder.agent
     );
     out.push_str(
-        "How to work here: the agent's loop is a file of this folder. A person saves it as the agent's next loop version with Save in the agent page's loop editor, where the head is still the one they read, and installs a saved version with Install there.\n",
+        "How to work here: the agent's loop is a file of this folder. `weaver-hooks save_loop <path> <expected>` saves it as the agent's next loop version where the head is still the one you name, and `weaver-hooks install_loop <name> <cap> <version>` installs a saved version. A person does both on the agent page too, with Save and Install, under the same checks.\n",
     );
     out.push_str(
         "`weaver-hooks facts` lays reference/facts.md: the schema laid, its queries, the declared entries, the prompt, the loops of the latest load and the saved loop versions.\n",

@@ -158,7 +158,7 @@ async fn file_writer(
             ),
         )
     });
-    Ok(match (known, hooks) {
+    let latest = match (known, hooks) {
         (Some(a), Some(b)) => {
             if b.0 >= a.0 {
                 b.1
@@ -167,7 +167,23 @@ async fn file_writer(
             }
         }
         (Some(a), None) | (None, Some(a)) => a.1,
-        (None, None) => WRITER_UNKNOWN.to_owned(),
+        (None, None) => return Ok(WRITER_UNKNOWN.to_owned()),
+    };
+    // **The match is by content** (the Planner's rider of 2026-12-24):
+    // where other records name the same path and digest, the latest is
+    // shown and the others are counted, since none of them proves who
+    // wrote the file.
+    let others = store
+        .writers_matched(id, path, sha256)
+        .await?
+        .saturating_sub(1);
+    Ok(match others {
+        0 => latest,
+        n => format!(
+            "{latest}; {n} other record{} name{} this path with the same content, and the latest is shown, since a writer is matched by the file's digest and not proven",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "s" } else { "" },
+        ),
     })
 }
 

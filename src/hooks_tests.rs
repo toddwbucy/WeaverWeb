@@ -351,3 +351,46 @@ fn a_query_with_no_verdict_reads_what_is_not_proved() {
     assert_eq!(said_reads(Some(Vec::new())), "none");
     assert_eq!(said_reads(Some(vec!["note", "turns"])), "note, turns");
 }
+
+/// **The acting asks are every ask but `brief` and `changes`** (Spec 2.17,
+/// the Planner's rider of 2026-12-24): `loops` and `read_loop` among them,
+/// though they read alone, since a session works the agent only while the
+/// hooks hold it.
+#[test]
+fn every_ask_but_brief_and_changes_is_an_acting_ask() {
+    let mut acting = Vec::new();
+    for &word in hooks::ASKS.iter() {
+        let line = serde_json::json!({
+            "ask": word, "cwd": "/d/ag-0123456789abcdef", "session": "s",
+            "path": "loop.py", "expected": "absent", "name": "default",
+            "cap": 1, "version": "lp-0123456789abcdef",
+        });
+        let mut line = line.as_object().unwrap().clone();
+        let fields: &[&str] = match word {
+            "save_loop" => &["path", "expected"],
+            "read_loop" | "remove_loop" => &["name"],
+            "install_loop" => &["name", "cap", "version"],
+            _ => &[],
+        };
+        line.retain(|k, _| {
+            ["ask", "cwd", "session"].contains(&k.as_str()) || fields.contains(&k.as_str())
+        });
+        let request: hooks::Request =
+            serde_json::from_value(serde_json::Value::Object(line)).expect(word);
+        if request.acts() {
+            acting.push(request.word());
+        }
+    }
+    assert_eq!(
+        acting,
+        [
+            "turn_ended",
+            "facts",
+            "save_loop",
+            "loops",
+            "read_loop",
+            "install_loop",
+            "remove_loop"
+        ]
+    );
+}

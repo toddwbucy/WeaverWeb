@@ -469,6 +469,37 @@ impl Store {
     }
 }
 
+impl Store {
+    /// **How many records name `path` with `sha256`** on the agent: draft
+    /// saves, Claude Code's turns and hooks turns alike. A writer is found
+    /// by the file's content, so where more than one names it the editor
+    /// says how many (the Planner's rider of 2026-12-24).
+    pub async fn writers_matched(
+        &self,
+        agent: &AgentId,
+        path: &str,
+        sha256: &str,
+    ) -> anyhow::Result<i64> {
+        let named = serde_json::json!([{ "path": path, "sha256": sha256 }]);
+        Ok(sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM draft_write \
+                     WHERE agent_id = $1 AND path = $2 AND sha256 = $3) \
+                  + (SELECT count(*) FROM claude_turn_end e \
+                     JOIN claude_turn t ON t.turn_id = e.turn_id \
+                     JOIN claude_conversation c ON c.conversation_id = t.conversation_id \
+                     WHERE c.agent_id = $1 AND e.files @> $4) \
+                  + (SELECT count(*) FROM hooks_turn \
+                     WHERE agent_id = $1 AND (added @> $4 OR changed @> $4))",
+        )
+        .bind(agent.as_str())
+        .bind(path)
+        .bind(sha256)
+        .bind(named)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+}
+
 /// **A hooks person known and enabled**, read inside the caller's
 /// transaction (Spec 2.17): what stands in for a session's check where a
 /// person asks through the hooks' door, so a disable committed after the

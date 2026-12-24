@@ -1309,6 +1309,18 @@ async fn a_save_loop_takes_the_saves_checks_and_its_path_is_judged_first() {
         "not_a_wire_file"
     );
     assert_eq!(refused(&save("none.py", "absent").await).0, "not_found");
+    // **A read never ends outside the agent's folder** (the Planner's rider
+    // of 2026-12-24): a link at the name or on the way that points out is
+    // refused `a_link` by `weaver-claude`, and the file it names is never
+    // read, though it is a wire file the save would take.
+    let outside = crate::test_dir::tempdir().unwrap();
+    std::fs::write(outside.path().join("loop.py"), WIRE).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("loop.py"), rig.folder().join("out.py"))
+        .unwrap();
+    std::os::unix::fs::symlink(outside.path(), rig.folder().join("out")).unwrap();
+    for path in ["out.py", "out/loop.py"] {
+        assert_eq!(refused(&save(path, "absent").await).0, "a_link", "{path}");
+    }
     assert!(store.loop_head(&karl).await.unwrap().is_none());
     // **A person without `operator` saves nothing.**
     let observer = host::grant_add(store, &rig.o.bea, "observer", Some(&rig.o.karl), None).await;
@@ -1585,6 +1597,29 @@ async fn the_loop_editor_names_a_hooks_save_and_who_last_wrote_its_file() {
         drawn.contains(&format!(
             "written in a hooks turn of bea's session {SESSION}"
         )),
+        "{drawn}"
+    );
+    assert!(
+        !drawn.contains("other record"),
+        "one record names it: {drawn}"
+    );
+    // **Two records naming the same content: the latest, and a count**
+    // (the Planner's rider of 2026-12-24). The file is changed and written
+    // back, each at a turn's end past the bound, so a second hooks turn
+    // names the head's path and digest.
+    for text in [b"x = 2\n".as_slice(), WIRE.as_bytes()] {
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        std::fs::write(rig.folder().join("loop.py"), text).unwrap();
+        assert_eq!(
+            rig.ask("turn_ended").await,
+            Answer::TurnEnded { recorded: true }
+        );
+    }
+    let drawn = page(&rig).await;
+    assert!(
+        drawn.contains(
+            "; 1 other record names this path with the same content, and the latest is shown"
+        ),
         "{drawn}"
     );
 }

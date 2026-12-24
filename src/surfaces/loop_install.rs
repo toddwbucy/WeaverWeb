@@ -198,6 +198,10 @@ pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have l
 /// gate-con, where the install was not confirmed.
 pub const GATE_NOT_ASKED_UNCONFIRMED: &str =
     "gate-con: nothing asked, since the install was not confirmed.";
+/// **gate-con, where another install held the agent's enrollment lock past
+/// this one's wait** (Spec 7.4, 8.2): a fixed sentence, since this install
+/// read no row and asked nothing, and so has nothing of its own to quote.
+pub const GATE_ANOTHER_ENROLLING: &str = "gate-con: not asked, since another install was enrolling this agent's gate-con and had not ended within this install's wait; this install asked nothing and wrote nothing, and a later install that lands enrolls it where that one left its credential none.";
 
 /// **Whether an ask's error leaves its outcome unknown**: sent and not
 /// answered; answered `unknown` by admin-con at its bound; `fault`, the
@@ -228,6 +232,7 @@ pub fn gate_said(gate: &Gate) -> String {
                 CredentialState::None => "none",
             }
         ),
+        Gate::AnotherEnrolling => GATE_ANOTHER_ENROLLING.to_owned(),
         Gate::NotFromHooks => "gate-con: not enrolled from the hooks, since a session mints no credential; a person's install on the agent page enrolls it.".to_owned(),
         Gate::NotCarried => "gate-con: not enrolled here, since admin's service speaks an earlier version of the operator contract; a later install enrolls it.".to_owned(),
         Gate::Enrolled {

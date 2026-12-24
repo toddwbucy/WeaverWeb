@@ -119,6 +119,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/exchange.rs", "run", Socket),      // the box's word, under the authority lock
     ("src/link/gate_con.rs", "serve", Channel),   // the turns declined at the grace
     ("src/link/gate_con.rs", "serve", Join),      // the turns in flight at the grace
+    ("src/link/gate_enrollment.rs", "within", Reads), // the agent's enrollment lock, a mutex in memory
     ("src/link/listener.rs", "write_transfer", Reads), // a read permit, a semaphore
     ("src/link/listener.rs", "write_transfer", Join), // a cache read, its thread not cancelled
     ("src/link/listener.rs", "write_transfer", Socket), // a chunk written, within the chunk's deadline

@@ -1,4 +1,5 @@
 //! conforms: web-gate-con-is-enrolled-at-the-loops-install
+//! conforms: web-every-enrollment-of-one-agent-is-serialized
 //!
 //! **Gate-con enrolled at the loop's install** (Spec 7.4, 8.2, 2.12; the
 //! loop's carry, child 5), on the operator's ruling of 2026-11-30: "setting
@@ -31,6 +32,19 @@
 //! row's gate `live` with no config on the box as far as the console knows,
 //! and the stop says so: from then on the register's verbs alone move the
 //! gate.
+//!
+//! **One enrollment of an agent at a time** (Spec 8.2; issue #522): the box
+//! keeps one request, a request asked again replaces its key, and an adopt
+//! against an earlier request is refused `key_mismatch`. Two enrollments
+//! that interleave could so write a gate `live` whose adopt is refused,
+//! each write right by the row it read. So an enrollment holds the agent's
+//! [`EnrollmentLock`], kept in the server's memory, from before the row's
+//! read to its end, whatever ends it. One that finds it held waits
+//! [`LOCK_WAIT`] and then reads the row, which reads `live` where the first
+//! enrolled; one that does not get it reads no row, asks nothing and says
+//! so ([`Gate::AnotherEnrolling`]). The lock is memory: a restart ends
+//! every enrollment in flight with its lock, and leaves what a stop at that
+//! step leaves.
 
 use crate::config::ServerConfig;
 use crate::link::authority::Authority;
@@ -40,12 +54,114 @@ use crate::link::listener::{Act, Admission, Asker, GateAnswer, Listener, LoopIns
 use crate::link::register::{CredentialState, Enrolling};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::{AgentId, Store};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-/// **How long the enrollment waits for the authority lock**: another
-/// register write holding it past this leaves the gate `none`, and a later
-/// install enrolls it.
+/// **How long the enrollment waits for each of its two locks.** The
+/// agent's enrollment lock first: another enrollment of the agent holding
+/// it past this is not waited for longer, and this one asks nothing. Then
+/// the authority lock: another register write holding it past this leaves
+/// the gate `none`, and a later install enrolls it.
 pub const LOCK_WAIT: Duration = Duration::from_secs(30);
+
+/// **The enrollment locks the server holds**: one for each agent with an
+/// enrollment in flight or waiting, and none for any other agent, so the
+/// map is bounded by the enrollments admitted at once and keeps nothing of
+/// a retired agent. An entry leaves with its last holder or waiter
+/// ([`EnrollmentLock`]'s drop).
+static ENROLLMENTS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
+/// **An agent's enrollment lock, held** (Spec 8.2): one enrollment of an
+/// agent at a time, from before its row is read to its end. It is the
+/// server's memory alone, never the store's, so a restart holds none. A
+/// dropped enrollment lets it go, and the next in line takes it in the
+/// order it asked.
+pub(crate) struct EnrollmentLock {
+    agent: String,
+    /// The agent's lock, which the map holds too while any enrollment of
+    /// the agent holds or waits for it.
+    lock: Arc<tokio::sync::Mutex<()>>,
+    held: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl EnrollmentLock {
+    /// **The agent's lock, waited for at most `wait`**: `None` where
+    /// another enrollment of the agent held it throughout, in which case
+    /// the caller reads no row and asks nothing. Two agents never wait for
+    /// each other, each lock being its agent's own.
+    pub(crate) async fn within(agent: &AgentId, wait: Duration) -> Option<EnrollmentLock> {
+        // **The agent's own**: the lock is kept under the agent's identity.
+        let name = agent.as_str().to_owned();
+        let lock = ENROLLMENTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(name.clone())
+            .or_default()
+            .clone();
+        // **Counted from here**: this handle keeps the agent's entry while
+        // the wait runs, and its drop takes the entry where no other
+        // enrollment holds or waits, the wait's end included.
+        let mut enrollment = EnrollmentLock {
+            agent: name,
+            lock,
+            held: None,
+        };
+        let held = tokio::time::timeout(wait, enrollment.lock.clone().lock_owned())
+            .await
+            .ok()?;
+        enrollment.held = Some(held);
+        Some(enrollment)
+    }
+
+    /// Whether the server keeps a lock for `agent` now: an enrollment of
+    /// it is in flight or waiting.
+    #[cfg(test)]
+    pub(crate) fn kept(agent: &AgentId) -> bool {
+        ENROLLMENTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(agent.as_str())
+    }
+}
+
+impl Drop for EnrollmentLock {
+    fn drop(&mut self) {
+        // **Let go first**, so the count below reads handles alone: the
+        // map's, this one's, and one or more for each other enrollment of
+        // the agent that holds or waits. An enrollment's first handle is
+        // cloned from the map under the map's lock, which this drop holds,
+        // so a count of two here is final.
+        self.held = None;
+        let mut locks = ENROLLMENTS.lock().unwrap_or_else(|e| e.into_inner());
+        if Arc::strong_count(&self.lock) == 2 {
+            locks.remove(&self.agent);
+        }
+    }
+}
+
+// A test's lever on the wait for the enrollment lock: the next enrollment
+// on the thread that set it waits this long in place of `LOCK_WAIT`, so a
+// test of the wait's end does not take 30 s. It fires once.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static NEXT_LOCK_WAIT: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The wait for the agent's enrollment lock: [`LOCK_WAIT`].
+#[cfg(not(test))]
+fn enrollment_wait() -> Duration {
+    LOCK_WAIT
+}
+
+/// The wait for the agent's enrollment lock: [`LOCK_WAIT`], or a test's
+/// own for the next enrollment on its thread.
+#[cfg(test)]
+fn enrollment_wait() -> Duration {
+    NEXT_LOCK_WAIT.with(|w| w.take()).unwrap_or(LOCK_WAIT)
+}
 
 /// **The console, for an install that may enroll gate-con**: the listener
 /// the asks go through, the store, and the authority and config it signs
@@ -106,6 +222,10 @@ pub enum Gate {
     /// no credential, so nothing of gate-con was asked, and a person's own
     /// install on the agent page enrolls it.
     NotFromHooks,
+    /// **Another enrollment of the agent held its lock past the wait**
+    /// (Spec 8.2): this one read no row and asked nothing of gate-con, and
+    /// what came of the other is its own install's to say.
+    AnotherEnrolling,
 }
 
 impl Console<'_> {
@@ -162,8 +282,16 @@ impl Console<'_> {
             };
         }
         let gate = self.enroll(admission, asker, agent).await;
-        if let Gate::Stopped { step, why } = &gate {
-            tracing::error!("{agent}: gate-con was not enrolled at the install ({step:?}): {why}");
+        match &gate {
+            Gate::Stopped { step, why } => {
+                tracing::error!(
+                    "{agent}: gate-con was not enrolled at the install ({step:?}): {why}"
+                );
+            }
+            Gate::AnotherEnrolling => tracing::warn!(
+                "{agent}: gate-con was not asked at the install: another enrollment of the agent held its lock past the wait"
+            ),
+            _ => {}
         }
         Installed { outcome, gate }
     }
@@ -176,6 +304,16 @@ impl Console<'_> {
         if asker.hooks.is_some() {
             return Gate::NotFromHooks;
         }
+        // **One enrollment of an agent at a time** (Spec 8.2), taken before
+        // the row is read and held to every return below: the box keeps one
+        // request, so a second enrollment asking its own between this one's
+        // request and its adopt would replace the key this one's
+        // certificate is over. One that waited reads the row only now, and
+        // finds `live` where the first enrolled. One that did not get the
+        // lock reads nothing and asks nothing.
+        let Some(_enrolling) = EnrollmentLock::within(agent, enrollment_wait()).await else {
+            return Gate::AnotherEnrolling;
+        };
         let stop = |step, why: String| Gate::Stopped { step, why };
         let row = match self.store.agent(agent).await {
             Ok(Some(row)) => row,

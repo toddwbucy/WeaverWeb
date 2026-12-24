@@ -19,7 +19,7 @@
 //! - `POST /agents/{agent}/cycle/loops/remove`, `name`: the loop removed
 //!   (`remove-loop`).
 //!
-//! The steps are the Loop tab's (`surfaces::loop_install`): the agent's
+//! The steps are every ask's (`surfaces::ask`): the agent's
 //! identity and the form parsed (400, no record: a name out of the
 //! contract's grammar or `wires`, a cap outside 1 to 63), the session, the
 //! admission (shed: 503, no record), the grant (none: 404 as an unknown
@@ -50,13 +50,12 @@ use crate::link::gate_enrollment::{Gate, Installed};
 use crate::link::listener::{Act, LoopBack, LoopName, LoopsBack};
 use crate::store::Store;
 use crate::store::identity::is_agent_id;
-use crate::surfaces::loop_install::{
-    Admitted, NOT_CONFIRMED, NOTHING_SAVED, admitted, in_its_words, is_loop_id, refused_answer,
-    unconfirmed,
+use crate::surfaces::ask::{
+    Admitted, Came, Heads, admitted, in_its_words, refused_answer, unconfirmed,
 };
 #[cfg(feature = "enrollment")]
 use crate::surfaces::loop_install::{GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, gate_said};
-use crate::surfaces::prompt_box::{Came, Heads};
+use crate::surfaces::loop_install::{NOT_CONFIRMED, NOTHING_SAVED, is_loop_id};
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 
 /// The list's refusal records' action.
@@ -532,7 +531,7 @@ async fn ask(
                 // **The grant of `install-loop` before the version** (#489):
                 // a person whose roles do not carry the line learns nothing
                 // of which versions are saved; 403, one refusal record.
-                match super::loop_install::carried(
+                match super::ask::carried(
                     &store,
                     &asker,
                     &id,

@@ -15,6 +15,7 @@ pub mod agent_path;
 pub mod agents;
 pub mod alerts;
 pub mod app_prompt;
+pub mod ask;
 pub mod build_status;
 pub mod claude_code;
 pub mod claude_code_pages;

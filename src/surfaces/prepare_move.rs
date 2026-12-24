@@ -33,8 +33,8 @@ use crate::link::state_install::{InstallUnfit, LayUnfit, SchemaLay, StateInstall
 use crate::state_value::SEED_FRAME_BOUND;
 use crate::store::audit::SavePointOf;
 use crate::store::{AgentId, Store};
-use crate::surfaces::loop_install::{Admitted, admitted};
-use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said, written as said_of};
+use crate::surfaces::ask::{Admitted, admitted, written as said_of};
+use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said};
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 
 /// Lay schema's address.
@@ -595,7 +595,7 @@ pub async fn lay(
     // **The grant of `lay-schema` before any store fact** (#489): a person
     // holding some role on the agent but not the line learns nothing of
     // what the store holds; 403, one refusal record naming it.
-    match super::loop_install::carried(
+    match super::ask::carried(
         &store,
         &asker,
         &id,
@@ -743,7 +743,7 @@ pub async fn install(
         Ok(a) => a,
         Err(answer) => return answer,
     };
-    match super::loop_install::carried(
+    match super::ask::carried(
         &store,
         &asker,
         &id,

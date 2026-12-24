@@ -992,7 +992,7 @@ struct ReloadPage {
 
 /// What admin answered, as a step says it: its answer, or its refusal in
 /// its words, its kind and each member as it came
-/// ([`super::loop_install::in_its_words`]), so a `load` refused
+/// ([`super::ask::in_its_words`]), so a `load` refused
 /// `ConfigInvalid` names what to fix.
 fn answer_said(outcome: &crate::link::frames::VerbOutcome) -> String {
     if outcome.exit_code == Some(0) {
@@ -1000,7 +1000,7 @@ fn answer_said(outcome: &crate::link::frames::VerbOutcome) -> String {
     }
     format!(
         "admin's refusal, in its words: {}",
-        super::loop_install::in_its_words(outcome)
+        super::ask::in_its_words(outcome)
     )
 }
 

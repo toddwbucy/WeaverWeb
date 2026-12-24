@@ -75,7 +75,7 @@ impl Asked {
     /// An ask the listener refused `Stalled` past the door's deadline was
     /// never enqueued, and is said so.
     fn verb_refused(&self, e: &VerbError) -> Answer {
-        if crate::surfaces::loop_install::unconfirmed(e) {
+        if crate::surfaces::ask::unconfirmed(e) {
             self.fate_unknown();
         }
         if matches!(e, VerbError::Stalled) && tokio::time::Instant::now() >= self.until() {

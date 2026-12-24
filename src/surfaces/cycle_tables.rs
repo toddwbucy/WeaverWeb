@@ -42,7 +42,7 @@ use crate::link::state_install::TablesInstall;
 use crate::store::audit::SavePointOf;
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
-use crate::surfaces::loop_install::{Admitted, admitted, carried};
+use crate::surfaces::ask::{Admitted, admitted, carried};
 use crate::surfaces::prepare_move::{INSTALL_STALE, gathered, parse_move, unfit_why, why};
 use crate::surfaces::reading::{Seams, fault, session_of};
 
@@ -77,7 +77,7 @@ pub const UNANSWERED: &str = "The tables' install asked, its answer not read";
 /// ceiling lacking, or an ask already outstanding.
 pub const NOT_ASKED: &str = "The tables' install not asked";
 /// The answer page's headings, by what came of the install.
-const HEADS: super::prompt_box::Heads = super::prompt_box::Heads {
+const HEADS: super::ask::Heads = super::ask::Heads {
     landed: INSTALLED,
     answered: ANSWERED,
     unanswered: UNANSWERED,
@@ -282,7 +282,7 @@ pub(crate) fn refusal_said(
     match kind {
         Some("save_point_not_taken") | Some("malformed") => format!(
             "{NOT_KNOWN} (admin's answer, in its words: {})",
-            super::loop_install::in_its_words(outcome)
+            super::ask::in_its_words(outcome)
         ),
         _ => super::tables_refused::install_refusal_said(outcome, keys),
     }
@@ -428,7 +428,7 @@ async fn install(
         answer
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
-    let (status, came, said) = match super::prompt_box::written(
+    let (status, came, said) = match super::ask::written(
         asked,
         |outcome| {
             let said = format!(
@@ -477,10 +477,10 @@ async fn install(
         chrome,
         agent_id: agent,
         what: HEADS.of(came),
-        landed: came == super::prompt_box::Came::Landed,
+        landed: came == super::ask::Came::Landed,
         // **Refused before any ask** is drawn as the form's refusals are,
         // never under admin's answer.
-        refused: came == super::prompt_box::Came::NotAsked,
+        refused: came == super::ask::Came::NotAsked,
         said,
         note: WHAT_IT_DOES,
         emptied: EMPTIED,

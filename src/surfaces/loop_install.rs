@@ -31,9 +31,7 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
-use crate::link::frames::VerbOutcome;
-use crate::link::listener::{Act, Asker, LoopBack, VerbError};
-use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::link::listener::{Act, LoopBack};
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
 // **Install signs gate-con's request** (Spec 8.2), so it stands where the
@@ -46,9 +44,10 @@ use crate::link::listener::LoopInstall;
 use crate::link::register::CredentialState;
 #[cfg(feature = "enrollment")]
 use crate::store::loop_text::LoopVersion;
-use crate::surfaces::reading::{
-    NO_SUCH_AGENT, Seams, fault, not_found, refusal_status, session_of,
+use crate::surfaces::ask::{
+    Admitted, admitted, carried, in_its_words, refused_answer, unconfirmed,
 };
+use crate::surfaces::reading::{Seams, fault, refusal_status};
 #[cfg(feature = "enrollment")]
 use axum::body::Bytes;
 
@@ -168,52 +167,11 @@ pub fn parse_install(body: &[u8]) -> Result<String, String> {
         .ok_or_else(|| NOT_THE_INSTALL_FORM.to_owned())
 }
 
-/// **The root program's answer in its words** (Spec 7.4): its `kind`,
-/// then each other member as it came, so no refusal is renamed here.
-pub fn in_its_words(outcome: &VerbOutcome) -> String {
-    let Some(answer) = outcome.answer.as_ref().and_then(|a| a.as_object()) else {
-        return format!("an answer naming nothing, exit {:?}", outcome.exit_code);
-    };
-    let kind = answer
-        .get("kind")
-        .and_then(|k| k.as_str())
-        .unwrap_or("unnamed");
-    let members: Vec<String> = answer
-        .iter()
-        .filter(|(name, _)| name.as_str() != "kind")
-        .map(|(name, value)| match value.as_str() {
-            Some(s) => format!("{name} {s}"),
-            None => format!("{name} {value}"),
-        })
-        .collect();
-    if members.is_empty() {
-        kind.to_owned()
-    } else {
-        format!("{kind} ({})", members.join(", "))
-    }
-}
-
 /// **An install sent and not answered**: admin may have laid the file.
 pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the file with no answer of it read here, so Read back shows what is laid";
 /// gate-con, where the install was not confirmed.
 pub const GATE_NOT_ASKED_UNCONFIRMED: &str =
     "gate-con: nothing asked, since the install was not confirmed.";
-
-/// **Whether an ask's error leaves its outcome unknown**: sent and not
-/// answered; answered `unknown` by admin-con at its bound; `fault`, the
-/// verb having ended with no answer to read, so the next `show` holds what
-/// it did; or `not_landed`, admin having answered and the store not
-/// landing it. Every other error, `not_started` among them, is a refusal
-/// before the ask ran.
-pub fn unconfirmed(refused: &VerbError) -> bool {
-    use crate::link::frames::VerbFault;
-    match refused {
-        VerbError::Unanswered => true,
-        VerbError::Fault(fault) => [VerbFault::UNKNOWN, VerbFault::FAULT, VerbFault::NOT_LANDED]
-            .contains(&fault.kind.as_str()),
-        _ => false,
-    }
-}
 
 /// **What came of gate-con, said** (Spec 7.4, 8.2).
 #[cfg(feature = "enrollment")]
@@ -261,108 +219,6 @@ pub fn gate_said(gate: &Gate) -> String {
                 }
             ),
         },
-    }
-}
-
-/// The steps both asks share, up to the ask: the identity, the session,
-/// the admission, and any grant on the agent, with its refusal record.
-pub(super) struct Admitted {
-    pub(super) id: AgentId,
-    pub(super) asker: Asker,
-    pub(super) name: String,
-    pub(super) admission: crate::link::listener::Admission,
-}
-
-pub(super) async fn admitted(
-    store: &Store,
-    seams: &Seams,
-    headers: &HeaderMap,
-    agent: &str,
-    action: &str,
-) -> Result<Admitted, Response> {
-    let id: AgentId = agent
-        .parse()
-        .map_err(|e: String| fault(anyhow::Error::msg(e)))?;
-    let session = session_of(store, &seams.policy, headers).await?;
-    let Some(admission) = seams.asker.admit_ask(&session.person_id) else {
-        return Err((StatusCode::SERVICE_UNAVAILABLE, VerbError::Shed.to_string()).into_response());
-    };
-    let roles = store
-        .roles_on(&session.person_id, &id)
-        .await
-        .map_err(fault)?;
-    if roles.is_empty() {
-        let principal = Principal::Person {
-            person_id: &session.person_id,
-            method: PersonMethod::Session,
-        };
-        return Err(
-            match store
-                .audit_refusal(
-                    principal,
-                    Target::Agent(id.as_str()),
-                    action,
-                    "no grant on the agent",
-                )
-                .await
-            {
-                Ok(_) => not_found(),
-                Err(e) => fault(e.context("the refusal could not be recorded")),
-            },
-        );
-    }
-    Ok(Admitted {
-        id,
-        asker: Asker {
-            session_id: session.session_id,
-            person_id: session.person_id,
-            hooks: None,
-        },
-        name: session.name,
-        admission,
-    })
-}
-
-/// **The verb's grant before the form's facts** (Spec 2.13; CodeRabbit on
-/// #486): a person whose roles on the agent do not carry `verb` is refused
-/// with one record naming `action`, before the store's install is read, so
-/// a stale form or an install that cannot be made now is never said to
-/// them. Answers `why` where it refused, and the ask checks again.
-pub(super) async fn carried(
-    store: &Store,
-    asker: &Asker,
-    id: &AgentId,
-    verb: &str,
-    action: &str,
-    why: &'static str,
-) -> Result<Option<&'static str>, Response> {
-    let granted = store.verbs_on(&asker.person_id, id).await.map_err(fault)?;
-    if granted.contains(verb) {
-        return Ok(None);
-    }
-    match store
-        .audit_refusal(
-            asker.principal(),
-            Target::Agent(id.as_str()),
-            action,
-            "the roles held on the agent do not carry the verb",
-        )
-        .await
-    {
-        Ok(_) => Ok(Some(why)),
-        Err(e) => Err(fault(e.context("the refusal could not be recorded"))),
-    }
-}
-
-/// A refusal before anything was asked, at its own status: no grant as an
-/// unknown agent, and a server's refusal a fault.
-pub(super) fn refused_answer(refused: &VerbError) -> Option<Response> {
-    match refusal_status(refused) {
-        StatusCode::NOT_FOUND => Some((StatusCode::NOT_FOUND, NO_SUCH_AGENT).into_response()),
-        StatusCode::INTERNAL_SERVER_ERROR => Some(fault(anyhow::anyhow!(
-            "a loop's ask was not asked: {refused}"
-        ))),
-        _ => None,
     }
 }
 
@@ -845,30 +701,5 @@ mod tests {
                 String::from_utf8_lossy(body)
             );
         }
-    }
-
-    #[test]
-    fn a_refusal_is_said_in_its_own_words() {
-        let outcome = |answer| VerbOutcome {
-            verb: "install-loop".into(),
-            agent: "karl".into(),
-            exit_code: Some(1),
-            answer: Some(answer),
-            raw_stdout: None,
-            stderr: None,
-            took: None,
-        };
-        assert_eq!(
-            in_its_words(&outcome(
-                serde_json::json!({"kind": "loop_refused", "cause": "digest"})
-            )),
-            "loop_refused (cause digest)"
-        );
-        assert_eq!(
-            in_its_words(&outcome(
-                serde_json::json!({"kind": "invocation_in_flight"})
-            )),
-            "invocation_in_flight"
-        );
     }
 }

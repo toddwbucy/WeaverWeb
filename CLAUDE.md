@@ -81,7 +81,10 @@ deposits first (a trace plus its state store, as a replay), then build live view
   and admin authorize. A product constant that a merged profile or format in the suite
   repository states is not a box path (operator's ruling of 2026-11-17): the appliance
   profile's two fixed mount points, which `weaver-survey/1` names, may stand in the code
-  and its fixtures. A real machine's paths, names and readings stay out.
+  and its fixtures. The operator's ruling of 2026-12-22 makes `/var/lib/weaver/trace`,
+  `/var/lib/weaver/state` and `/var/lib/weaver/models` Weaver Web's product defaults (Spec
+  8.5), which stand in the code, the install's units and the docs alike. A real machine's
+  paths, names and readings stay out.
 - **One privileged invocation in this repository, admin-con's sudo invoker, and nothing
   else** (operator's ruling of 2026-10-03, revising the 2026-10-02 rule of no sudo at all;
   #14, Spec 7.2). The box's strict per-agent sudo rule grants admin-con's own service user
@@ -231,9 +234,10 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   passkey's counter. The surfaces answer `Content-Security-Policy: script-src 'self'`, so no inline script
   and no `hx-on`.
 - **Run the server:** `cargo run -- --config <config.toml>`, where the config sets `listen`,
-  `link_listen`, `database` and `authority_dir`, with `silence_bound_secs` (60), `link_address`
-  and `server_name` (`weaver-web`) optional (see `ServerConfig` in `src/config.rs`). The server
-  refuses to start without an authority at `authority_dir`; `authority init` makes one.
+  `link_listen` and `database`, with `authority_dir` (`/var/lib/weaver/state/authority`),
+  `silence_bound_secs` (60), `link_address` and `server_name` (`weaver-web`) optional (see
+  `ServerConfig` in `src/config.rs`). The server refuses to start without an authority at
+  `authority_dir`; `authority init` makes one.
   Optional `tls_certificate` and `tls_key` (PEM paths) make the browser's listener serve TLS
   only, no plain listener beside it; optional `origin` is the listener's serialized origin
   (`https`, or `http` on `localhost`), and the certificate must be valid for its host;
@@ -244,10 +248,13 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   days). `operations_log` is required, with no default: the file the server appends one JSON
   line per failure to (`src/alerting.rs`; the install sets it under `/var/log`, and no path
   enters the repository); the server refuses to start where it cannot be opened for appending.
-  Optional `trace_store` is the directory the trace's catch writes its lines to (Spec 7.11,
-  `src/link/catch.rs`; refused at start where it is not an absolute directory the server can
-  write; unset, no agent's trace is caught and the alerts say so), with
-  `trace_catch_agent_bytes` (64 MiB) and `trace_catch_total_bytes` (1 GiB) its bounds in memory.
+  `trace_store` (`/var/lib/weaver/trace`) is the directory the trace's catch writes its lines
+  to, a folder per agent (Spec 7.11, `src/link/catch.rs`), and `model_cache`
+  (`/var/lib/weaver/models`) the models pulled from Hugging Face (Spec 2.15); unset means the
+  default, with no off, and the start refuses either where it is not an absolute directory
+  the server can write (`ServerConfig::storage`). Nothing reads, counts or asks about a backup
+  (Spec 8.5). `trace_catch_agent_bytes` (64 MiB) and `trace_catch_total_bytes` (1 GiB) are the
+  catch's bounds in memory.
   The start refusals are
   `src/listen.rs`'s, design section 3. Keep configs, certificates, keys,
   authorities and client configs out of the repository. Logging uses `RUST_LOG`,

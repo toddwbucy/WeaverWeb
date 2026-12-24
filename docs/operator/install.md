@@ -34,8 +34,8 @@ be named, but there is no "off": a server that names no `trace_store` catches ev
 agent's trace into `/var/lib/weaver/trace`. **Where a setting names another path, that path
 is the folder to back up and restore**, in place of the default this guide names: the
 trace store is the folder `trace_store` names, and the authority the folder `authority_dir`
-names. The trace store page names its own folder. The dumps always stand in
-`/var/lib/weaver/state/database/`.
+names. Each agent's trace store page names the three folders as the server reads them. The
+dumps always stand in `/var/lib/weaver/state/database/`.
 
 Not under `/var/lib/weaver`:
 
@@ -92,17 +92,31 @@ backup, as the next section says, and the backup takes the trace store after it.
 
 The install lays `weaver-web-dump.service` and `weaver-web-dump.timer`. Once a day the
 timer runs `pg_dump -Fc` as the server's own account into
-`/var/lib/weaver/state/database/`. Each dump is named `weaver-web-<UTC time>.dump`,
-written under a name of its own and renamed into place once whole, and the newest seven are
-kept. A run that fails leaves a `.partial` file and no dump, removes no older dump, and the
-next run removes the partial file. A day missed while the machine was off is dumped at its
-next start, once the local `postgresql.service` has started.
+`/var/lib/weaver/state/database/`. Each dump is named `weaver-web-<UTC time>.dump`, the
+time written as `20261224T031500Z`, written under a name of its own and renamed into place
+once whole. A run that fails leaves a `.partial` file and no dump, removes no older dump,
+and the next run removes the partial file. A day missed while the machine was off is dumped
+at its next start, once the local `postgresql.service` has started.
+
+**Seven dumps are kept**: the one a run has just written, which that run never removes, and
+the newest six others by name. Only a file named in that form is counted or removed. A dump
+you name yourself, `weaver-web-before-upgrade.dump` for one, is yours: no run counts it and
+no run removes it.
+
+**The unit dumps a Postgres on this machine, over its local socket, and no other.** It
+cannot dump a Postgres on another machine. There, disable the timer (below) and take your
+own `pg_dump -Fc` of the server's database, as the role that owns the store's tables, at
+the same point in time as the trace store.
 
 **What the dump needs of Postgres.** Nothing in the install lays these, so lay them before
 the first dump:
 
-1. **A Postgres role named as the server's account**, with the right to read the server's
-   database. The dump connects as that account and takes no password.
+1. **A Postgres role named as the server's account**, which can read every table and
+   sequence of the server's database: pg_dump takes `SELECT` on each. The role that owns
+   the store's tables has it, and that is this role wherever the server itself reaches
+   Postgres over the local socket, since the server makes every table at its start. Where
+   the server connects as another role, make this role a member of that one. The dump
+   connects as the server's account and takes no password.
 2. **A local peer authentication line** for that role in Postgres's `pg_hba.conf`, a
    `local` line with the `peer` method, so a connection over the local socket by the
    server's account is admitted as the role of the same name. A server that reaches
@@ -123,6 +137,16 @@ systemctl list-timers weaver-web-dump.timer
 A failed run shows `failed` with pg_dump's own error in the journal, and the newest dump
 in `/var/lib/weaver/state/database/` is then older than a day. Nothing in Weaver Web says
 so: the check is yours.
+
+**A run is bounded in time, twice.** pg_dump waits at most a minute for a table's lock.
+Past it the run fails, and the journal holds pg_dump's
+`canceling statement due to statement timeout` and the `LOCK TABLE` it waited on. Something
+held a table, a migration at the server's start or a session of your own, so run the dump
+again once that is done. And the service manager ends any run still going after an hour.
+`systemctl status` then reads `Active: failed (Result: timeout)`, and the journal
+`start operation timed out`. A timed-out run leaves its `.partial` file, as any failed run
+does. A store whose dump truly needs longer takes a larger `TimeoutStartSec=` in a drop-in
+of your own.
 
 The dump is an offer, not a check. Nothing in Weaver Web reads whether it ran. To take the
 database another way, disable the timer:
@@ -181,24 +205,136 @@ The trace store and the dump are taken together, the dump first:
    one backup run.
 
 Lines the server catches between the dump's end and the snapshot are found again at a
-restore's start in each agent's latest feed. For a backup with no such window, stop
-`weaver-web.service` before step 1 and start it after step 2.
+restore's start in each agent's latest feed, and cut from every other. For a backup with no
+such window, stop `weaver-web.service` before step 1 and start it after step 2.
+
+The server's config is not under `/var/lib/weaver`. Keep a copy of it with your backups: a
+restore onto a new machine needs it.
 
 ### Restoring
 
-Restore the trace store and the dump from the same backup, in this order:
+Restore the trace store and the dump from the same backup, in the order below. In the
+commands, `<account>` is the server's account, `<database>` is the database the server's
+config names, and `<role>` is the Postgres role the server connects as. That is the role
+named as the server's account where the server reaches Postgres over the local socket, and
+the role its `database` setting names where it reaches Postgres over TCP with a password.
 
-1. Stop `weaver-web.service` and `weaver-web-dump.timer`.
-2. Restore the trace store (the folder `trace_store` names, by default
-   `/var/lib/weaver/trace/`), the authority (the folder `authority_dir` names, by default
-   `/var/lib/weaver/state/authority/`) and the dumps (`/var/lib/weaver/state/database/`)
-   from that backup.
-3. Restore the store from the newest dump in that backup into an empty database of the
-   server's, with `pg_restore`, as the server's account.
-4. Start `weaver-web.service`, then the timer.
+A restore onto a new machine starts from an install: the server's account, the units, the
+server's config with the files it names (its certificate and key where it serves TLS, its
+operations log), and the drive mounted where one is used. Do not start the authority's
+init there, since the authority comes from the backup. The config's `server_name` must be
+the name the authority was made for, or the server refuses to start.
 
-The model cache needs no restore: a model missing from it is pulled again by its pinned
-commit.
+1. **Stop the server and the dump.**
+
+   ```sh
+   systemctl stop weaver-web.service weaver-web-dump.timer weaver-web-dump.service
+   ```
+
+2. **Restore the folders** from that backup: the trace store (the folder `trace_store`
+   names, by default `/var/lib/weaver/trace/`), the authority (the folder `authority_dir`
+   names, by default `/var/lib/weaver/state/authority/`) and the dumps
+   (`/var/lib/weaver/state/database/`). Move aside what stands in them first, so that each
+   folder holds what the backup held and nothing newer.
+
+3. **Give the restored files to the server's account.** Use a restore that keeps each
+   file's owner, where the account has the number it had when the backup was taken, or
+   change the owner of everything restored:
+
+   ```sh
+   chown -R <account>: /var/lib/weaver/trace /var/lib/weaver/state
+   ```
+
+   Name the folders `trace_store` and `authority_dir` name where they name others. **Do
+   not skip this step.** The service manager changes owners beneath a folder it lays only
+   where that folder itself is not the account's. Where `/var/lib/weaver/trace` already
+   belongs to the account, files restored into it as root stay root's (`systemd.exec(5)`,
+   under `StateDirectory=`), and a folder you named yourself is never touched. What the
+   next start does with a file that is not the account's:
+
+   - **An authority file, or an agent's folder in the trace store that the account cannot
+     enter**: the server refuses to start, naming the path, and its unit starts it again
+     every 5 seconds until the owner is put right.
+   - **A feed's folder or a trace file that the account cannot open**: the server starts,
+     and records what it could not read as lost, with a break on the feed and an alert.
+     The break and the alert stay after the owner is put right, so the remedy is this
+     restore again from step 1.
+
+4. **Make the empty database**, as Postgres's superuser. On a Postgres that never held the
+   store, lay the role and its local peer line first (step 2 of "The first start"): a dump
+   holds no role. Where a database of that name still stands, move it aside first, or drop
+   it with `dropdb <database>`:
+
+   ```sh
+   psql -c 'ALTER DATABASE "<database>" RENAME TO "<database>_before_restore"'
+   ```
+
+   Then make the new one, owned by the role the server connects as:
+
+   ```sh
+   createdb --owner=<role> <database>
+   ```
+
+5. **Restore the store** from the newest dump in that backup, as `<role>`, with
+   `--no-owner`. Where the server reaches Postgres over the local socket, `<role>` is the
+   role named as the server's account, so the restore runs as that account:
+
+   ```sh
+   runuser -u <account> -- pg_restore --no-owner --single-transaction \
+     --dbname=<database> /var/lib/weaver/state/database/weaver-web-<UTC time>.dump
+   ```
+
+   Where the server reaches Postgres over TCP with a password, connect as it does. The
+   command asks for the role's password:
+
+   ```sh
+   runuser -u <account> -- pg_restore --no-owner --single-transaction \
+     --host=<host> --username=<role> --dbname=<database> \
+     /var/lib/weaver/state/database/weaver-web-<UTC time>.dump
+   ```
+
+   A restore that succeeds prints nothing and exits 0. `--single-transaction` makes it
+   whole or nothing: on any error it stops, exits non-zero and leaves the database empty,
+   so mend the cause and run the same command again.
+
+6. **Start the server and read its start**, then start the timer. On a new machine enable
+   both first (`systemctl enable weaver-web.service weaver-web-dump.timer`):
+
+   ```sh
+   systemctl start weaver-web.service
+   systemctl status weaver-web.service
+   journalctl -u weaver-web.service --since "10 minutes ago"
+   systemctl start weaver-web-dump.timer
+   ```
+
+   The journal says, in order, that the authority loaded, that the store connected with
+   its migrations applied, that the trace's catch opened over its store, and where the
+   server listens. A warning that a trace file "holds ... bytes past its catalog row, cut
+   back" is expected: those are the lines caught after the dump, found again in each
+   agent's latest feed and cut from every other. An error that a feed's files "could not
+   be read at the server's start", or that the trace store "holds no folder" for a feed,
+   is step 3 skipped or a trace store older than the dump.
+
+**Why `--no-owner`, in both cases.** A dump names an owner for every table, sequence and
+function, the role that owned it when the dump was taken, and `pg_restore` gives each back
+to that role. Run by a role that is not a superuser, that succeeds only where the role
+restoring is that same role under that same name, or a member of it. `--no-owner` leaves the
+owners out, so everything restored belongs to the role that runs the restore, on this
+machine or another and whatever the role was called before. That role must be the one the
+server connects as. The store uses one role for everything: the server applies its
+migrations at each start as the owner of every table, and no migration grants a right or
+names an owner. The audit is kept append-only by a trigger, which the dump holds and the
+restore puts back with the table. It is not a role's right, so no second role has to be made
+for it.
+
+**`--role` is for a restore run by another role**, a Postgres superuser for one. Without
+it everything restored would belong to that role, and the server could read none of it.
+`pg_restore --no-owner --role=<role>` sets the role first, and gives the same owners as the
+commands above.
+
+**The model cache needs no restore**: a model missing from it is pulled again by its pinned
+commit. Its folder must still stand and be the account's, empty or not. The server's unit
+lays the default one; a folder `model_cache` names is yours to make.
 
 ### Moving a store later
 
@@ -218,13 +354,17 @@ start of the new release:
   lines. It now catches every agent's trace into `/var/lib/weaver/trace`, and the agent
   keeps its lines only until Weaver Web has them.
 
-Before you start the new release, do one of these:
+Before you start the new release, in this order:
 
-1. **Set the paths.** Name `model_cache` and `trace_store` in the server's config, each a
-   directory on storage sized for it that the server's account can write.
-2. **Lay the drive first.** Mount a drive sized for both at `/var/lib/weaver` (see "Two
-   layouts" above), then start the server.
-
-Stage the units again too. The stage now renders the dump's units and the authority's init
-unit, and the parameter file needs `[server] database`. Where an authority already
-stands, do not start the init unit: it refuses and changes nothing.
+1. **Stage the units again and place them**, then run `systemctl daemon-reload`. The stage
+   now renders the dump's units and the authority's init unit, and the parameter file needs
+   `[server] database`. The new server's unit is the one that lays the directories under
+   `/var/lib/weaver`. Under the old unit the new release finds no trace store there and
+   refuses to start, and the unit starts it again every 5 seconds without end.
+2. **Give the data its room**, one of:
+   - **Set the paths.** Name `model_cache` and `trace_store` in the server's config, each a
+     directory on storage sized for it that the server's account can write.
+   - **Lay the drive.** Mount a drive sized for both at `/var/lib/weaver` (see "Two
+     layouts" above).
+3. **Start the server.** Where an authority already stands, do not start the init unit: it
+   refuses and changes nothing.

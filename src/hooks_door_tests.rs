@@ -2376,3 +2376,56 @@ async fn a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome() {
         [None, None, None, Some("failed".to_owned())]
     );
 }
+
+/// **The door's one deadline bounds the listener's ask too** (CodeRabbit's
+/// review of #509; Spec 2.17): the ask stalls in the listener's hold, at the
+/// grants, and the door answers within about half the silence bound from
+/// the reservation's taking that nothing was sent, the reservation is free,
+/// no frame reaches admin-con, even once the stall is let go, and the
+/// door's record is `failed`.
+///
+/// Perturbation: drop the caller's deadline in `Listener::ask_under_by`
+/// (ask by the silence bound alone), and the door answers at the silence
+/// bound.
+#[tokio::test]
+async fn an_ask_that_stalls_before_its_enqueue_ends_at_the_doors_deadline() {
+    use crate::link::listener::AskPoint;
+    use std::time::Duration;
+    const SILENCE: Duration = Duration::from_secs(4);
+    let Some(mut rig) = Rig::with_loops_within(Who::Bea, SILENCE).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    let (reached, release) = rig.o.rig.listener.pause_ask_at(AskPoint::AtGrants);
+    let asked_at = tokio::time::Instant::now();
+    let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    reached.notified().await;
+    let answer = asked.await.unwrap();
+    let waited = asked_at.elapsed();
+    let (word, message) = refused(&answer);
+    assert_eq!(word, "unavailable", "{answer:?}");
+    assert!(
+        message.starts_with("admin-con was not asked within"),
+        "{message}"
+    );
+    assert!(waited < SILENCE * 3 / 4, "the door waited {waited:?}");
+    assert!(
+        crate::surfaces::claude_code::reserved(karl.as_str())
+            .try_lock()
+            .is_ok(),
+        "the reservation is still held"
+    );
+    release.notify_one();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), next_frame(&mut rig.o.admin_con))
+            .await
+            .is_err(),
+        "a frame reached admin-con"
+    );
+    assert_eq!(
+        door_outcomes(&store, "hooks remove_loop").await,
+        [Some("failed".to_owned())]
+    );
+}

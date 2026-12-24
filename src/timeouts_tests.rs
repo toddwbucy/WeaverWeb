@@ -80,6 +80,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/claude/tester.rs", "run", Reads), // the output's read past the test's end, dropped at the bound
     ("src/claude/tester.rs", "python_version", Reads), // the Python's version, the child killed past it
     ("src/hooks/door.rs", "answer", WriteOutside), // the act's hand-over; the act and its outcome run on
+    ("src/hooks/loops.rs", "prepared", Reads),     // the act's own reads before its ask
     ("src/hooks/loops.rs", "admin_waited", Channel), // admin's answer, recorded at its answer whoever waits
     ("src/hugging_face/base_identity.rs", "work", Reads), // the idle hasher's wait for its word
     ("src/hugging_face/mod.rs", "api_get", Reads),   // a read of Hugging Face's API
@@ -127,6 +128,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "record_ask", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "enqueue", Channel),
     ("src/link/listener.rs", "trace_full_once", Channel), // the answer's receiver, the ask written not confirmed past it
+    ("src/link/listener.rs", "ask_held", Reads),          // a slot, by the caller's deadline
     ("src/link/listener.rs", "ask_held", Reads),          // the held asks' semaphore
     ("src/link/listener.rs", "ask_held", Reads),          // `shared_hold`, rolled back when dropped
     ("src/link/listener.rs", "ask_held", Reads),          // a read in the hold

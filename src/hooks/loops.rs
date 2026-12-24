@@ -72,26 +72,66 @@ impl Asked {
     /// and never answered, or answered `unknown`, `fault` or `not_landed`,
     /// by the console's own classifier (CodeRabbit's review of #509). A
     /// refusal before the ask ran, `not_started` among them, is `failed`.
+    /// An ask the listener refused `Stalled` past the door's deadline was
+    /// never enqueued, and is said so.
     fn verb_refused(&self, e: &VerbError) -> Answer {
         if crate::surfaces::loop_install::unconfirmed(e) {
             self.fate_unknown();
         }
+        if matches!(e, VerbError::Stalled) && tokio::time::Instant::now() >= self.until() {
+            return self.not_asked();
+        }
         refused_word(e)
     }
 
-    /// **admin's answer, waited for to [`ADMIN_SHARE`] of the silence bound
-    /// from the reservation's taking** (Spec 2.17). Past it the door stops
-    /// waiting and lets the reservation go: the verb has left the server, so
-    /// a switch after it recalls nothing, its outcome is written at admin's
-    /// answer whoever waits for it (`Enqueued`), and the door's record of the
-    /// ask takes no outcome, its fate unknown here.
+    /// [`ADMIN_SHARE`] of the silence bound.
+    fn share(&self) -> std::time::Duration {
+        self.door.seams.asker.silence() / ADMIN_SHARE
+    }
+
+    /// **The act's one deadline through admin-con** (Spec 2.17; CodeRabbit's
+    /// review of #509): [`ADMIN_SHARE`] of the silence bound from the
+    /// reservation's taking, over the act's own reads, the listener's ask
+    /// to its enqueue (`Listener::ask_under_by`) and the wait for admin's
+    /// answer alike.
+    pub(super) fn until(&self) -> tokio::time::Instant {
+        *self.held_at.get_or_init(tokio::time::Instant::now) + self.share()
+    }
+
+    /// **An act through admin-con stopped before its verb was enqueued**:
+    /// nothing was sent, so the door's record is `failed`.
+    fn not_asked(&self) -> Answer {
+        Answer::refused(
+            "unavailable",
+            format!(
+                "admin-con was not asked within {:?} of the act taking the agent's reservation, so the door stopped; nothing was sent",
+                self.share()
+            ),
+        )
+    }
+
+    /// **A read of the act's own before its ask, bounded by
+    /// [`Asked::until`]**: past it the door stops with nothing asked.
+    pub(super) async fn prepared<T>(
+        &self,
+        read: impl std::future::Future<Output = T>,
+    ) -> Result<T, Answer> {
+        tokio::time::timeout_at(self.until(), read)
+            .await
+            .map_err(|_| self.not_asked())
+    }
+
+    /// **admin's answer, waited for to [`Asked::until`]** (Spec 2.17). Past
+    /// it the door stops waiting and lets the reservation go: the verb has
+    /// left the server, so a switch after it recalls nothing, its outcome is
+    /// written at admin's answer whoever waits for it (`Enqueued`), and the
+    /// door's record of the ask takes no outcome, its fate unknown here.
     async fn admin_waited<T>(
         &self,
         wait: impl std::future::Future<Output = Result<T, VerbError>>,
     ) -> Result<T, Answer> {
-        let share = self.door.seams.asker.silence() / ADMIN_SHARE;
-        let until = *self.held_at.get_or_init(tokio::time::Instant::now) + share;
-        match tokio::time::timeout_at(until, wait).await {
+        let share = self.share();
+        match tokio::time::timeout_at(self.until(), wait).await {
             Ok(Ok(back)) => Ok(back),
             Ok(Err(e)) => Err(self.verb_refused(&e)),
             Err(_) => {
@@ -251,7 +291,13 @@ impl Asked {
             .door
             .seams
             .asker
-            .ask_under(admission, &self.asker(), &self.agent, Act::ListLoops)
+            .ask_under_by(
+                admission,
+                &self.asker(),
+                &self.agent,
+                Act::ListLoops,
+                self.until(),
+            )
             .await;
         let back = match asked {
             Ok(enqueued) => self.admin_waited(enqueued.loops_read()).await,
@@ -277,11 +323,12 @@ impl Asked {
             .door
             .seams
             .asker
-            .ask_under(
+            .ask_under_by(
                 admission,
                 &self.asker(),
                 &self.agent,
                 Act::ReadNamedLoop(loop_name),
+                self.until(),
             )
             .await;
         let back = match asked {
@@ -327,11 +374,12 @@ impl Asked {
             .door
             .seams
             .asker
-            .ask_under(
+            .ask_under_by(
                 admission,
                 &self.asker(),
                 &self.agent,
                 Act::RemoveLoop(loop_name),
+                self.until(),
             )
             .await;
         let back = match asked {
@@ -353,7 +401,14 @@ impl Asked {
     #[cfg(feature = "enrollment")]
     pub(super) async fn install_loop(&self, name: &str, cap: u64, version: &str) -> Answer {
         let store = &self.door.store;
-        match store.verbs_on(&self.person, &self.agent).await {
+        let granted = match self
+            .prepared(store.verbs_on(&self.person, &self.agent))
+            .await
+        {
+            Ok(granted) => granted,
+            Err(answer) => return answer,
+        };
+        match granted {
             Ok(granted) if granted.contains("install-loop") => {}
             Ok(_) => {
                 return Answer::refused(
@@ -366,7 +421,14 @@ impl Asked {
                 return super::door::unavailable();
             }
         }
-        let saved = match store.loop_version(&self.agent, version).await {
+        let saved = match self
+            .prepared(store.loop_version(&self.agent, version))
+            .await
+        {
+            Ok(read) => read,
+            Err(answer) => return answer,
+        };
+        let saved = match saved {
             Ok(Some(saved)) => saved,
             Ok(None) => {
                 return Answer::refused(
@@ -399,7 +461,13 @@ impl Asked {
         let asker = self.asker();
         let (admission, asked) = seams
             .asker
-            .ask_under(admission, &asker, &self.agent, Act::InstallLoop(install))
+            .ask_under_by(
+                admission,
+                &asker,
+                &self.agent,
+                Act::InstallLoop(install),
+                self.until(),
+            )
             .await;
         let outcome = match asked {
             Ok(enqueued) => self.admin_waited(enqueued.answer()).await,

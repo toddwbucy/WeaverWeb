@@ -425,9 +425,10 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             return unavailable();
         }
     };
-    // **An ask through admin-con waits as long as the listener waits for
-    // admin's answer**, act (d)'s bound; one a person types from the
-    // shell its own; a hook's the hook's.
+    // **An ask through admin-con is bounded by the listener's silence
+    // bound**, act (d)'s, as a backstop: its act answers by half of it
+    // from the reservation's taking (`loops`' `Asked::until`). One a person
+    // types from the shell its own; a hook's the hook's.
     let bound = if request.through_admin() {
         door.seams.asker.silence()
     } else {
@@ -544,8 +545,9 @@ pub(super) struct Asked {
     /// whose folder could not be listed, a `changes` whose facts were not
     /// laid again (the Planner's review of #507). Its outcome is `failed`.
     pub(super) failed: std::sync::atomic::AtomicBool,
-    /// **When the act took the agent's reservation**, from which its wait
-    /// for admin is bounded (`loops::admin_waited`).
+    /// **When the act took the agent's reservation**, from which an act
+    /// through admin-con is bounded, its reads, its ask and its wait for
+    /// admin alike (`loops`' `Asked::until`).
     pub(super) held_at: std::sync::OnceLock<tokio::time::Instant>,
 }
 
@@ -574,7 +576,18 @@ impl Asked {
         }
         let _held = held;
         let _ = self.held_at.set(tokio::time::Instant::now());
-        match self.door.store.agent_path(&self.agent).await {
+        // **An act through admin-con reads the path within its one
+        // deadline** (`loops`' `Asked::until`), the read being its first.
+        let read = self.door.store.agent_path(&self.agent);
+        let read = if request.through_admin() {
+            match self.prepared(read).await {
+                Ok(read) => read,
+                Err(answer) => return answer,
+            }
+        } else {
+            read.await
+        };
+        match read {
             Ok(held) if held.path == Path::Hooks => self.act(request).await,
             Ok(_) => Answer::refused("not_this_path", notes::COLUMN_HOLDS),
             Err(e) => {

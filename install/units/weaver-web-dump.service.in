@@ -5,20 +5,27 @@
 # It runs pg_dump in its custom format as the server's own account, which
 # the database admits by peer authentication with no password, and writes
 # the dump into /var/lib/weaver/state/database, beside the authority, so one
-# backup of /var/lib/weaver takes the store's records with the traces. A dump
-# is written under a name of its own and renamed into place once whole, so a
-# run cut short leaves no dump that looks whole, and the next run removes
-# what it left. The newest seven dumps are kept (stage::DUMPS_KEPT) and older
-# ones removed. weaver-web-dump.timer starts it daily. It is an offer and not
-# a check: nothing in Weaver Web reads whether it ran, and the operator may
-# disable the timer and take the database another way. Where the store is
-# local, ordering after it is the box's, as for the server's unit.
+# backup of /var/lib/weaver takes the store's records with the traces. The
+# database needs a role named as the server's account, a local peer line
+# for it, and the database the server's config names (the operator's
+# guide, docs/operator/install.md). A dump is written under a name of its
+# own, renamed into place once pg_dump has written it whole and synced it,
+# and the folder synced after the rename. A run that fails leaves its
+# partial file, never a file that looks like a dump, and removes no older
+# dump; the next run removes the partial. The newest seven dumps are kept
+# (stage::DUMPS_KEPT) and older ones removed, counting only regular files
+# named as a dump. weaver-web-dump.timer starts it daily. It is an offer and
+# not a check: nothing in Weaver Web reads whether it ran, and the operator
+# may disable the timer and take the database another way. It orders after
+# postgresql.service, so the run the timer catches up at boot waits for a
+# local store; where no such unit stands the ordering is empty.
 [Unit]
 Description=WeaverWeb store's daily dump
+After=postgresql.service
 
 [Service]
 Type=oneshot
 User=@ACCOUNT@
 UMask=0077
 StateDirectory=weaver/state/database
-ExecStart=/bin/sh -c 'cd /var/lib/weaver/state/database && rm -f weaver-web-*.dump.partial && name=weaver-web-$$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump && pg_dump -Fc --file="$$name.partial" @DATABASE@ && mv "$$name.partial" "$$name" && ls -1 weaver-web-*.dump | sort -r | tail -n +8 | xargs -r rm -f --'
+ExecStart=/bin/sh -c 'cd /var/lib/weaver/state/database && rm -f weaver-web-*.dump.partial && name=weaver-web-$$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump && pg_dump -Fc --file="$$name.partial" @DATABASE@ && mv "$$name.partial" "$$name" && sync . && find . -maxdepth 1 -type f -name "weaver-web-*.dump" -print0 | LC_ALL=C sort -rz | tail -z -n +8 | xargs -0r rm -f --'

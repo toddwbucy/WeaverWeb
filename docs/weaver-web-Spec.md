@@ -14403,15 +14403,31 @@ account, on a drive mounted at `/var/lib/weaver` or on the root disk alike,
 before the server reads its config. **`weaver-web-dump.service` dumps the
 store**, started once a day by `weaver-web-dump.timer` (`OnCalendar=daily`,
 `Persistent=true`, so a day missed while the machine was off is dumped at
-its next start): `pg_dump -Fc` as the server's own account, which the
-database admits by peer authentication with no password and no privilege,
-into `/var/lib/weaver/state/database/`, a folder it names with its own
-`StateDirectory=`. A dump is written under a name of its own and renamed
-into place once whole, so a run cut short leaves no dump that looks whole,
-and the next run removes what it left; the newest seven are kept
-(`stage::DUMPS_KEPT`) and older ones removed. The two are an offer and not
-a check (section 8.5): nothing reads whether a dump ran, and the operator
-who takes the database another way disables the timer.
+its next start): `pg_dump -Fc` as the server's own account into
+`/var/lib/weaver/state/database/`, a folder it names with its own
+`StateDirectory=`. **It orders `After=postgresql.service`**, so the run the
+timer catches up at boot waits for a local store; where no such unit stands
+the ordering is empty. A oneshot has no restart to recover a run started
+before its store, which is why the dump carries this ordering itself while
+the server's is the box's (below). **What the dump needs of the database,
+which nothing here lays**: a role named as the server's account, a local
+line admitting it by peer authentication, with no password and no
+privilege, and the same database the server's config names. The parameter
+file's `[server] database` is a second copy of that name, and nothing checks
+that the two agree: the stage renders the server's unit, which names the
+config, and never reads or writes the config itself. The operator's guide
+(`docs/operator/install.md`) states the three needs and how to see a failed
+run. A dump is written under a name of its own, which pg_dump syncs,
+renamed into place once whole, and the folder synced after the rename
+(coreutils' `sync .`), so a run cut short leaves no dump that looks whole. A
+run that fails leaves its partial file and removes no older dump; the next
+run removes the partial. The newest seven regular files named as a dump are
+kept (`stage::DUMPS_KEPT`) and older ones removed, the names read whole
+(`find -maxdepth 1 -type f -print0`, `sort -z` and `xargs -0`), so a
+directory named as a dump is never taken for one and a name holding a blank
+is never split. The two are an offer and not a check (section 8.5): nothing
+reads whether a dump ran, and the operator who takes the database another
+way disables the timer.
 `weaver-web-gate-con@.service` and `weaver-web-admin-con@.service`
 run the connectors, the instance being the agent's name, so one file per
 plane serves every agent on a box and each agent's connectors start, stop
@@ -14449,8 +14465,9 @@ half-rendered.
   server's authority and operations log among them.
 - **`Wants=` and `After=network-online.target`**: the server listens on
   configured addresses and reaches its store, and each connector dials the
-  server. Where the store is local, ordering after it is the box's, by a
-  drop-in.
+  server. Where the store is local, ordering the server after it is the
+  box's, by a drop-in; the dump's unit orders after `postgresql.service`
+  itself (above).
 - **`Restart=on-failure` with `RestartSec=5`**, a new behaviour for the
   operator's ruling (section 10): a connector that exits on a fault comes
   back on its own, and its own reconnect policy (above) carries it from
@@ -17046,7 +17063,8 @@ it ran.
 | the authority is `/var/lib/weaver/state/authority` where the config names none, and the path a config names where it names one (sections 8 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_AUTHORITY_DIR` elsewhere, and the comparison fails naming `authority_dir` (measured 2026-12-24) |
 | the model cache is `/var/lib/weaver/models` where the config names none, and the path a config names where it names one (sections 2.15 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_MODEL_CACHE` elsewhere, and the comparison fails naming `model_cache` (measured 2026-12-24) |
 | the start refuses a trace store or a model cache, named or its default, that is not an absolute path to a directory the server can create a file in, naming the setting and the path, so a machine that never laid them is never served quietly (section 8.5) | `the_start_refuses_a_store_it_cannot_write_naming_it` in `src/config.rs`, on `ServerConfig::storage`, the check `serve` runs: drop the trace store's check from `storage`, and a trace store never laid is taken; drop the cache's, and a cache never laid is (each measured 2026-12-24). Where the machine has no `/var/lib/weaver`, a config naming none is refused naming the default's path, read by metadata alone |
-| the server's unit lays the data's directories under the config's defaults, and the stage renders the store's dump, run as the server's account into the state's `database/` folder, keeping the newest seven, and its daily timer (sections 8.1 and 8.5) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop `weaver/models` from the server's `StateDirectory=`, or point the dump's `cd` elsewhere, and the comparison with the config's defaults fails; and `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, the staged command run with a stand-in pg_dump in a temporary folder: keep eight (`tail -n +9`), and eight dumps remain; drop the removal of a partial file, and a cut run's stays (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads both new units |
+| the server's unit lays the data's directories under the config's defaults, and the stage renders the store's dump, run as the server's account into the state's `database/` folder, keeping the newest seven, and its daily timer (sections 8.1 and 8.5) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop `weaver/models` from the server's `StateDirectory=`, or point the dump's `cd` elsewhere, and the comparison with the config's defaults fails; and `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, the staged command run with a stand-in pg_dump in a temporary folder: keep eight (`tail -z -n +9`), and eight dumps remain; drop the removal of a partial file, and a cut run's stays (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads both new units |
+| the dump orders after `postgresql.service`; its prune counts only regular files named as a dump, reading each name whole; and a dump that fails leaves its partial file, makes no dump and removes none (section 8.1) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop the dump's `After=postgresql.service`, and its line is missing; `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, a directory named as a dump and a dump whose name holds a blank among the older ones: drop `-type f`, and the directory is counted among the seven, so six dumps remain; split the names on blanks (no `-print0`, `-z` or `-0`), and the blank's dump stays, so eight remain; `a_dump_that_fails_leaves_no_dump_and_removes_none`, a stand-in pg_dump that writes a partial file and exits 1: rename whatever pg_dump answered (`; mv` for `&& mv`), and the partial file becomes a dump and the prune removes three older ones (each measured 2026-12-24) |
 | the trace store page carries one fixed line under its lede, that it is the agent's only copy of its trace and to back up `/var/lib/weaver`, the same on every opening (sections 7.11 and 8.5) | `the_store_page_says_where_the_only_copy_stands_on_every_opening` in `src/trace_settings_tests.rs`, opened with no feed, with one and for older feeds: drop the line from `trace_store.html`, and the page fails on it at its first opening; draw it inside the feeds' loop, and the page holding no feed fails (each measured 2026-12-24) |
 | a backup is recommended and never forced: no start refusal, alert, banner, log line or repeated notice about a backup, and no read of any backup's state; the store page's fixed line is the one mention (section 8.5) | `a_server_with_no_backup_starts_and_draws_no_backup_notice` in `src/trace_settings_tests.rs`: the start's storage check passes on stores no backup ever touched, the catch opens, and no page, alert, operations log line or log line names a backup beyond the fixed line; draw a backup's note on the agent page, and the agent page fails; make `storage` refuse a store holding no backup, and the start fails. And `no_code_says_a_word_of_a_backup_but_the_store_pages_line` in the same file, a scan of every source line outside tests and comments and every template outside its comments: log a line naming a backup in `serve`, and the scan names its file and line (each measured 2026-12-24) |
 | the server asks `trace_full` at every opening of the trace connection with the store's values, audited as its own, and after a person's change; the answer lands on the agent's row (section 7.11, migration `0081`) | `each_opening_is_asked_trace_full_with_the_stores_values` in `src/link/trace_setting_tests.rs`: ask only at an instance the catch has not met, and the third opening, of the same instance, is not asked |

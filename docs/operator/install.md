@@ -80,11 +80,38 @@ one point in time, and a restore puts both back from that point.
 ### The daily dump
 
 The install lays `weaver-web-dump.service` and `weaver-web-dump.timer`. Once a day the
-timer runs `pg_dump -Fc` as the server's own account, which the database admits by peer
-authentication with no password, into `/var/lib/weaver/state/database/`. Each dump is named
-`weaver-web-<UTC time>.dump`, written under a name of its own and renamed into place once
-whole, and the newest seven are kept. A day missed while the machine was off is dumped at
-its next start.
+timer runs `pg_dump -Fc` as the server's own account into
+`/var/lib/weaver/state/database/`. Each dump is named `weaver-web-<UTC time>.dump`,
+written under a name of its own and renamed into place once whole, and the newest seven are
+kept. A run that fails leaves a `.partial` file and no dump, removes no older dump, and the
+next run removes the partial file. A day missed while the machine was off is dumped at its
+next start, once the local `postgresql.service` has started.
+
+**What the dump needs of Postgres.** Nothing in the install lays these, so lay them before
+the first dump:
+
+1. **A Postgres role named as the server's account**, with the right to read the server's
+   database. The dump connects as that account and takes no password.
+2. **A local peer authentication line** for that role in Postgres's `pg_hba.conf`, a
+   `local` line with the `peer` method, so a connection over the local socket by the
+   server's account is admitted as the role of the same name. A server that reaches
+   Postgres over TCP with a password still needs this line for the dump.
+3. **The same database as the config's `database`.** The parameter file's
+   `[server] database` names the database the dump takes. The staging tool does not read
+   the server's config, so nothing checks that the two agree: name the same database in
+   both, and change both together.
+
+**To see a failed run**, read the dump service's state and its journal:
+
+```sh
+systemctl status weaver-web-dump.service
+journalctl -u weaver-web-dump.service
+systemctl list-timers weaver-web-dump.timer
+```
+
+A failed run shows `failed` with pg_dump's own error in the journal, and the newest dump
+in `/var/lib/weaver/state/database/` is then older than a day. Nothing in Weaver Web says
+so: the check is yours.
 
 The dump is an offer, not a check. Nothing in Weaver Web reads whether it ran. To take the
 database another way, disable the timer:

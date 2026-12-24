@@ -1277,13 +1277,15 @@ fn a_handover_key_that_is_not_its_configs_is_refused_and_writes_nothing() {
 /// the config's default under `/var/lib`; the dump unit runs as the
 /// server's account at its umask, lays its own folder, dumps the
 /// parameter's database in pg_dump's custom format into the config's dump
-/// folder and keeps [`stage::DUMPS_KEPT`]; its timer starts it once a day
-/// and catches up a day missed.
+/// folder and keeps [`stage::DUMPS_KEPT`], ordered after
+/// `postgresql.service` so the run caught up at boot waits for a local
+/// store; its timer starts it once a day and catches up a day missed.
 ///
 /// Perturbation: drop `weaver/models` from the server's `StateDirectory=`,
 /// or point the dump's `cd` elsewhere, and the comparison with the config's
-/// defaults fails; keep eight dumps in the template, and `tail -n +8` is
-/// not found.
+/// defaults fails; keep eight dumps in the template, and `tail -z -n +8` is
+/// not found; drop the dump's `After=postgresql.service`, and its line is
+/// missing.
 #[test]
 fn the_server_unit_lays_the_data_directories_and_the_dump_is_staged() {
     use crate::config::{
@@ -1321,6 +1323,7 @@ fn the_server_unit_lays_the_data_directories_and_the_dump_is_staged() {
         "Type=oneshot",
         "User=web-acct",
         "UMask=0077",
+        "After=postgresql.service",
         &format!("StateDirectory={}", under(DUMP_DIR)),
     ] {
         assert!(has_line(&dump, line), "{line} missing from:\n{dump}");
@@ -1329,7 +1332,7 @@ fn the_server_unit_lays_the_data_directories_and_the_dump_is_staged() {
     for part in [
         format!("cd {DUMP_DIR} && "),
         "pg_dump -Fc --file=\"$name.partial\" weaver_db && ".to_owned(),
-        format!("tail -n +{} ", stage::DUMPS_KEPT + 1),
+        format!("tail -z -n +{} ", stage::DUMPS_KEPT + 1),
     ] {
         assert!(script.contains(&part), "{part} missing from:\n{script}");
     }
@@ -1360,89 +1363,207 @@ fn dump_script(unit: &str) -> String {
         .replace("$$", "$")
 }
 
+/// **A folder to run the staged dump in**, with a stand-in pg_dump of
+/// `body` first on a `PATH` holding only it and the system's tools, the
+/// stand-in checked to stand before any run, so no run reaches a database.
+struct DumpRun {
+    _work: tempfile::TempDir,
+    folder: PathBuf,
+    fake: PathBuf,
+    script: String,
+}
+
+impl DumpRun {
+    fn new(body: &[u8]) -> DumpRun {
+        let rig = Rig::new();
+        rig.stage(&rig.params()).expect("stages");
+        let dump = rig.read_staged(&format!("{}/{}", rig.s("units"), stage::DUMP_UNIT));
+        let work = crate::test_dir::tempdir().unwrap();
+        let folder = work.path().join("database");
+        let fake = work.path().join("bin");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&fake).unwrap();
+        let pg_dump = fake.join("pg_dump");
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o755)
+                .open(&pg_dump)
+                .unwrap();
+            f.write_all(body).unwrap();
+        }
+        assert!(pg_dump.is_file(), "the stand-in stands before the run");
+        let script = dump_script(&dump).replace(
+            &format!("cd {} ", crate::config::DUMP_DIR),
+            &format!("cd {} ", folder.display()),
+        );
+        DumpRun {
+            _work: work,
+            folder,
+            fake,
+            script,
+        }
+    }
+
+    fn run(&self) -> std::process::Output {
+        std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&self.script)
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", self.fake.display()))
+            .output()
+            .unwrap()
+    }
+
+    /// The folder's names, sorted.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The regular files named as a dump, sorted.
+    fn dumps(&self) -> Vec<String> {
+        self.names()
+            .into_iter()
+            .filter(|n| n.ends_with(".dump") && self.folder.join(n).is_file())
+            .collect()
+    }
+
+    /// Nine older dumps, each its own bytes.
+    fn nine_older(&self) {
+        for day in 1..=9 {
+            std::fs::write(
+                self.folder
+                    .join(format!("weaver-web-2026010{day}T000000Z.dump")),
+                format!("old {day}"),
+            )
+            .unwrap();
+        }
+    }
+}
+
+/// A stand-in pg_dump that writes its arguments into its `--file` and
+/// exits 0, as a whole dump.
+const WHOLE: &[u8] = b"#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf '%s\\n' \"$*\" > \"$f\"\n";
+
 /// **A dump is renamed into place whole, the newest seven are kept, and a
 /// run cut short leaves nothing at the next** (Spec 8.1): the staged
 /// command run in a temporary folder holding nine older dumps, a partial
-/// one a cut run left and a file of the operator's, with a stand-in
-/// pg_dump first on a `PATH` holding only it and the system's tools. After
-/// it the folder holds the new dump, written by the stand-in with the
-/// custom format and the parameter's database, the six newest older dumps,
-/// no partial file, and the operator's file untouched. No test reaches a
-/// database: the stand-in is checked to stand before the run.
+/// one a cut run left, a file of the operator's, a directory named as a
+/// dump with a file in it, and a dump whose name holds a space, with a
+/// stand-in pg_dump. After it the folder holds the new dump, written by the
+/// stand-in with the custom format and the parameter's database, the six
+/// newest older dumps, no partial file, the operator's file and the
+/// directory untouched, and the oldest dump, the one with the space, gone.
+/// No test reaches a database.
 ///
-/// Perturbation: keep the newest eight (`tail -n +9`), and eight dumps
-/// remain; drop the `rm` of a partial file, and the cut run's stays.
+/// Perturbation: keep the newest eight (`tail -z -n +9`), and eight dumps
+/// remain; drop the `rm` of a partial file, and the cut run's stays; drop
+/// `-type f` from the prune's `find`, and the directory is counted among
+/// the seven, so six dumps remain; split the names on blanks (no
+/// `-print0`, `-z` or `-0`), and the dump with the space stays, so eight
+/// remain.
 #[test]
 fn the_dump_keeps_the_newest_seven_and_leaves_no_partial() {
-    let rig = Rig::new();
-    rig.stage(&rig.params()).expect("stages");
-    let dump = rig.read_staged(&format!("{}/{}", rig.s("units"), stage::DUMP_UNIT));
-    let work = crate::test_dir::tempdir().unwrap();
-    let folder = work.path().join("database");
-    let fake = work.path().join("bin");
-    std::fs::create_dir(&folder).unwrap();
-    std::fs::create_dir(&fake).unwrap();
-    let pg_dump = fake.join("pg_dump");
-    {
-        use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o755)
-            .open(&pg_dump)
-            .unwrap();
-        f.write_all(
-            b"#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf '%s\\n' \"$*\" > \"$f\"\n",
-        )
-        .unwrap();
-    }
-    assert!(pg_dump.is_file(), "the stand-in stands before the run");
-    for day in 1..=9 {
-        std::fs::write(
-            folder.join(format!("weaver-web-2026010{day}T000000Z.dump")),
-            b"old",
-        )
-        .unwrap();
-    }
+    let at = DumpRun::new(WHOLE);
+    at.nine_older();
     std::fs::write(
-        folder.join("weaver-web-20260110T000000Z.dump.partial"),
+        at.folder.join("weaver-web-20260110T000000Z.dump.partial"),
         b"cut",
     )
     .unwrap();
-    std::fs::write(folder.join("notes.txt"), b"the operator's").unwrap();
-    let script = dump_script(&dump).replace(
-        &format!("cd {} ", crate::config::DUMP_DIR),
-        &format!("cd {} ", folder.display()),
-    );
-    let out = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg(&script)
-        .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", fake.display()))
-        .output()
-        .unwrap();
+    std::fs::write(at.folder.join("notes.txt"), b"the operator's").unwrap();
+    let named_as_a_dump = at.folder.join("weaver-web-20261231T000000Z.dump");
+    std::fs::create_dir(&named_as_a_dump).unwrap();
+    std::fs::write(named_as_a_dump.join("inside.txt"), b"kept").unwrap();
+    std::fs::write(at.folder.join("weaver-web-00 old.dump"), b"oldest").unwrap();
+    let out = at.run();
     assert!(
         out.status.success(),
         "{:?}: {}",
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut names: Vec<String> = std::fs::read_dir(&folder)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    let dumps: Vec<&String> = names.iter().filter(|n| n.ends_with(".dump")).collect();
+    let names = at.names();
+    let dumps = at.dumps();
     assert_eq!(dumps.len(), stage::DUMPS_KEPT, "{names:?}");
     assert_eq!(dumps[0], "weaver-web-20260104T000000Z.dump", "{names:?}");
     assert!(!names.iter().any(|n| n.ends_with(".partial")), "{names:?}");
     assert!(names.contains(&"notes.txt".to_owned()), "{names:?}");
+    assert!(
+        !names.contains(&"weaver-web-00 old.dump".to_owned()),
+        "the oldest, its name holding a space, is removed: {names:?}"
+    );
+    assert_eq!(
+        std::fs::read(named_as_a_dump.join("inside.txt")).unwrap(),
+        b"kept",
+        "a directory named as a dump is never read as one"
+    );
     let new = dumps.last().unwrap();
     assert!(!new.starts_with("weaver-web-202601"), "{names:?}");
-    let args = std::fs::read_to_string(folder.join(new)).unwrap();
+    let args = std::fs::read_to_string(at.folder.join(new)).unwrap();
     assert!(
         args.starts_with("-Fc --file=weaver-web-")
             && args.trim_end().ends_with(".dump.partial weaver_db"),
         "{args}"
     );
+}
+
+/// **A dump that fails leaves no dump and removes none** (Spec 8.1): the
+/// staged command run with a stand-in pg_dump that writes a partial file
+/// and exits 1, in a folder holding nine older dumps and the partial file
+/// of an earlier cut run. The run fails; the earlier partial file is gone
+/// and this run's stands, as the unit's comment says, for the next run to
+/// remove; no new dump appears; and the nine older dumps stand, each with
+/// its own bytes, since the prune never ran.
+///
+/// Perturbation: run the rename whatever pg_dump answered (`; mv` for
+/// `&& mv`), and the failed run's partial file becomes a dump.
+#[test]
+fn a_dump_that_fails_leaves_no_dump_and_removes_none() {
+    let at = DumpRun::new(
+        b"#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf 'half' > \"$f\"\nexit 1\n",
+    );
+    at.nine_older();
+    let earlier = "weaver-web-20260110T000000Z.dump.partial";
+    std::fs::write(at.folder.join(earlier), b"cut").unwrap();
+    let out = at.run();
+    let names = at.names();
+    assert_eq!(
+        at.dumps(),
+        (1..=9)
+            .map(|day| format!("weaver-web-2026010{day}T000000Z.dump"))
+            .collect::<Vec<_>>(),
+        "no new dump, and no older one removed: {names:?}"
+    );
+    assert!(!names.contains(&earlier.to_owned()), "{names:?}");
+    let partials: Vec<&String> = names.iter().filter(|n| n.ends_with(".partial")).collect();
+    assert_eq!(
+        partials.len(),
+        1,
+        "this run's partial file stands: {names:?}"
+    );
+    assert_eq!(
+        std::fs::read(at.folder.join(partials[0])).unwrap(),
+        b"half",
+        "{names:?}"
+    );
+    for day in 1..=9 {
+        assert_eq!(
+            std::fs::read_to_string(
+                at.folder
+                    .join(format!("weaver-web-2026010{day}T000000Z.dump"))
+            )
+            .unwrap(),
+            format!("old {day}"),
+            "an older dump untouched"
+        );
+    }
+    assert!(!out.status.success(), "the run fails as pg_dump does");
 }

@@ -261,7 +261,8 @@ impl ServerConfig {
     /// and 7.11): the model cache and the trace store, each named by the
     /// config or its default, each an absolute path to a directory the
     /// server can create a file in, or an error naming the setting and the
-    /// path that stops the start. Nothing here reads, counts or asks about a
+    /// path that stops the start, both settings where both fail, so one
+    /// start says all it refuses. Nothing here reads, counts or asks about a
     /// backup (Spec 8.5).
     pub fn storage(
         &self,
@@ -269,13 +270,17 @@ impl ServerConfig {
         crate::hugging_face::cache::Cache,
         crate::link::catch::Config,
     )> {
-        let cache = crate::hugging_face::cache::Cache::configured(&self.model_cache)?;
+        let cache = crate::hugging_face::cache::Cache::configured(&self.model_cache);
         let trace = crate::link::catch::Config::configured(
             &self.trace_store,
             self.trace_catch_agent_bytes,
             self.trace_catch_total_bytes,
-        )?;
-        Ok((cache, trace))
+        );
+        match (cache, trace) {
+            (Ok(cache), Ok(trace)) => Ok((cache, trace)),
+            (Err(e), Ok(_)) | (Ok(_), Err(e)) => Err(e),
+            (Err(cache), Err(trace)) => Err(anyhow::anyhow!("{cache:#}; and {trace:#}")),
+        }
     }
 
     /// Whether the config admits `method` for sign-in.
@@ -666,9 +671,12 @@ mod tests {
     /// and writes nothing, since a probe is made only in a directory that
     /// stands.
     ///
+    /// **Both are named where both fail.**
+    ///
     /// Perturbation: drop the trace store's check from `storage`, and the
     /// missing trace store is taken; drop the cache's, and the missing cache
-    /// is.
+    /// is; answer the cache's refusal alone where both fail, and the trace
+    /// store goes unnamed.
     #[test]
     fn the_start_refuses_a_store_it_cannot_write_naming_it() {
         let dir = crate::test_dir::tempdir().unwrap();
@@ -709,6 +717,16 @@ mod tests {
         }
         let why = format!("{:#}", both(&missing, &models).storage().unwrap_err());
         assert!(why.contains(&missing.display().to_string()), "{why}");
+        let also = dir.path().join("never-laid-either");
+        let why = format!("{:#}", both(&missing, &also).storage().unwrap_err());
+        for named in [
+            "trace_store".to_owned(),
+            "model_cache".to_owned(),
+            missing.display().to_string(),
+            also.display().to_string(),
+        ] {
+            assert!(why.contains(&named), "{named}: {why}");
+        }
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&trace, std::fs::Permissions::from_mode(0o500)).unwrap();
         let shut = both(&trace, &models).storage();

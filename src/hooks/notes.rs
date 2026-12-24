@@ -31,6 +31,10 @@ pub const FACTS_FILE: &str = "facts.md";
 /// 2.16's planted files), named by any part of a path, at any depth.
 pub const PLANTED: &[&str] = &[".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"];
 
+/// **What an acting ask is told where a switch of the path waits** (the
+/// Planner's review of #509): the switch goes first.
+pub const SWITCH_WAITS: &str = "A switch of the agent's path is waiting and goes first, so nothing was done; the ask may be asked again";
+
 /// **The one line a refused acting ask says under the column.**
 pub const COLUMN_HOLDS: &str = "Claude Code's column holds this agent in Weaver Web, so the hooks do not act on it; an operator switches it to hooks on the admin's Claude Code page";
 

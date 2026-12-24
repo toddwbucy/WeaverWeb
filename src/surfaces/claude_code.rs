@@ -1024,6 +1024,48 @@ pub(crate) fn reserved(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
+/// **A switch waiting for an agent's reservation, counted** (the Planner's
+/// review of #509): taken before the switch queues on the lock and given
+/// back once it holds it, or where its step is dropped while it waits. A
+/// hooks act that gets the lock while a switch waits lets it go at once,
+/// so the person's switch comes next.
+pub(crate) struct SwitchWaits(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl SwitchWaits {
+    pub(crate) fn begin(agent: &str) -> SwitchWaits {
+        let count = waiting(agent);
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        SwitchWaits(count)
+    }
+}
+
+impl Drop for SwitchWaits {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Whether a switch of `agent`'s path is waiting for its reservation.
+pub(crate) fn a_switch_waits(agent: &str) -> bool {
+    waiting(agent).load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// The count of switches waiting on `agent`, kept as [`reserved`] keeps
+/// its lock.
+fn waiting(agent: &str) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    static WAITING: std::sync::LazyLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+        >,
+    > = std::sync::LazyLock::new(Default::default);
+    WAITING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(agent.to_owned())
+        .or_default()
+        .clone()
+}
+
 pub(crate) async fn lay_state(store: &Store, client: &Client, agent: &str) -> Result<(), String> {
     use crate::claude::asks::StateFile;
     use crate::claude::laying::{asks, file_text};

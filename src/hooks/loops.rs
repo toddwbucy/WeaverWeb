@@ -52,7 +52,9 @@ fn refused_word(e: &VerbError) -> Answer {
 /// reservation, and a person's switch of the path waits for that
 /// reservation inside its own bound, the silence bound; at half, a switch
 /// asked while the act waits keeps the other half for its own record, the
-/// service's act and its write.
+/// service's act and its write. Acts queued behind the holder let a
+/// waiting switch go first (`door`'s `held_act`), so one act is the most
+/// ahead of it.
 const ADMIN_SHARE: u32 = 2;
 
 /// admin's object, as the answer carries it.

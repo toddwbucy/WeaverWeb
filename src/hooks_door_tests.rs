@@ -2127,7 +2127,8 @@ async fn an_acting_ask_waits_for_admin_half_the_silence_bound_and_lets_the_reser
 /// **A switch cut while it waits for the agent's reservation says what
 /// held it** (the Planner's review of #509): the reservation held past the
 /// switch's bound, the switch to `column` answers 503 naming another act
-/// on the agent, not the store, and the path stays `hooks`.
+/// on the agent, not the store, the path stays `hooks`, and the switch's
+/// first record takes `failed`, since nothing past it ran.
 #[tokio::test]
 async fn a_switch_cut_waiting_for_the_reservation_says_another_act_held_it() {
     use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
@@ -2150,6 +2151,120 @@ async fn a_switch_cut_waiting_for_the_reservation_says_another_act_held_it() {
         "{body}"
     );
     assert_eq!(store.agent_path(&karl).await.unwrap().path, HeldPath::Hooks);
+    assert_eq!(
+        switch_outcomes(&store).await,
+        [Some("ok".to_owned()), Some("failed".to_owned())]
+    );
+}
+
+/// The outcomes of the path switches' first records, in their order.
+async fn switch_outcomes(store: &crate::store::Store) -> Vec<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT o.outcome FROM audit f LEFT JOIN audit o ON o.answers = f.audit_id \
+         WHERE f.action = 'agent path' AND f.answers IS NULL AND f.refusal IS NULL \
+         ORDER BY f.at, f.audit_id",
+    )
+    .fetch_all(&store.pool)
+    .await
+    .unwrap()
+}
+
+/// **A waiting switch goes first** (the Planner's review of #509): one act
+/// holds the reservation waiting for admin and a second waits for it when
+/// the operator switches to `column`. The second, given the lock while the
+/// switch waits, lets it go and is answered `busy`, and the switch lands
+/// within a bound shorter than the two acts' waits together.
+#[tokio::test]
+async fn a_waiting_switch_goes_before_a_hooks_act_queued_ahead_of_it() {
+    use crate::link::frames::ToClient;
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    use std::time::Duration;
+    const SILENCE: Duration = Duration::from_secs(6);
+    let Some(mut rig) = Rig::with_loops_within(Who::Bea, SILENCE).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    let holding = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    match next_frame(&mut rig.o.admin_con).await {
+        ToClient::RemoveLoop { .. } => {}
+        other => panic!("expected the removal, got {other:?}"),
+    }
+    let queued = rig.spawn_ask("loops", serde_json::json!({}));
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    while door_outcomes(&store, "hooks loops").await.is_empty() {
+        assert!(tokio::time::Instant::now() < until, "no first record");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!queued.is_finished(), "the second act did not wait");
+    // Each act waits half the silence bound, 3 s: one ahead fits in this
+    // bound, two do not.
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(Duration::from_millis(4500))));
+    let (status, body) = rig.switch("column", 1).await;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        store.agent_path(&karl).await.unwrap().path,
+        HeldPath::Column
+    );
+    let answer = queued.await.unwrap();
+    assert_eq!(refused(&answer).0, "busy", "{answer:?}");
+    assert_eq!(refused(&holding.await.unwrap()).0, "unavailable");
+}
+
+/// **The verb's own record takes its outcome after the door stopped
+/// waiting** (the Planner's review of #509): admin answers the removal
+/// once the door has answered the session, and the listener's record of
+/// the verb reads `ok`, while the door's reads none.
+#[tokio::test]
+async fn a_verb_the_door_stopped_waiting_for_takes_its_outcome_at_admins_answer() {
+    use crate::link::frames::{FromClient, ToClient};
+    let Some(mut rig) = Rig::with_loops_within(Who::Bea, std::time::Duration::from_secs(4)).await
+    else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    let id = match next_frame(&mut rig.o.admin_con).await {
+        ToClient::RemoveLoop { id, .. } => id,
+        other => panic!("expected the removal, got {other:?}"),
+    };
+    let answer = asked.await.unwrap();
+    assert!(
+        refused(&answer)
+            .1
+            .starts_with("admin had not answered within"),
+        "{answer:?}"
+    );
+    let verb = || async {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT o.outcome FROM audit f LEFT JOIN audit o ON o.answers = f.audit_id \
+             WHERE f.action LIKE '%remove-loop%' AND f.method = 'hooks' \
+             AND f.answers IS NULL AND f.refusal IS NULL",
+        )
+        .fetch_all(&store.pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(verb().await, [None]);
+    let object = serde_json::json!({"kind": "loop_removed", "name": "triage"});
+    rig.o
+        .admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(admin_answer("remove-loop", 0, object)),
+            error: None,
+        })
+        .await;
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while verb().await != [Some("ok".to_owned())] {
+        assert!(tokio::time::Instant::now() < until, "{:?}", verb().await);
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(door_outcomes(&store, "hooks remove_loop").await, [None]);
 }
 
 /// **A hooks save whose commit's fate is unknown takes no outcome on

@@ -563,7 +563,16 @@ impl Asked {
             return self.act(request).await;
         }
         let reservation = crate::surfaces::claude_code::reserved(self.agent.as_str());
-        let _held = reservation.lock().await;
+        let held = reservation.lock().await;
+        // **A waiting switch goes first** (the Planner's review of #509): an
+        // act that gets the lock while a person's switch waits for it lets
+        // it go at once, so at most the act already holding it is ahead of
+        // the switch.
+        if crate::surfaces::claude_code::a_switch_waits(self.agent.as_str()) {
+            drop(held);
+            return Answer::refused("busy", notes::SWITCH_WAITS);
+        }
+        let _held = held;
         let _ = self.held_at.set(tokio::time::Instant::now());
         match self.door.store.agent_path(&self.agent).await {
             Ok(held) if held.path == Path::Hooks => self.act(request).await,

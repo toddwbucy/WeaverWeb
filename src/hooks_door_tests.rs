@@ -2046,3 +2046,27 @@ async fn a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it()
         .unwrap();
     assert_eq!(state, "none");
 }
+
+/// **A `brief` whose folder could not be listed records `failed`** (the
+/// Planner's review of #507): the session is told first that nothing was
+/// checked, and the door's record says the act failed in part.
+#[tokio::test]
+async fn a_brief_whose_folder_could_not_be_listed_records_failed() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    std::fs::remove_dir_all(rig.folder()).unwrap();
+    match rig.ask("brief").await {
+        Answer::Brief { text } => assert!(
+            text.starts_with("Weaver Web could not list this folder"),
+            "{text}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        door_outcomes(&store, "hooks brief").await,
+        [Some("failed".to_owned())]
+    );
+}

@@ -179,13 +179,13 @@ impl Page {
     }
 
     /// **The page's address for this setup.** The last step is the agent's
-    /// own page (Spec 6.3): the Agent tab opens the agent page, at the
-    /// agent's loop address, where Confirm stands and the box is paired
+    /// own page (Spec 6.3, 6.5): the Agent tab opens the agent page, at the
+    /// data cycle's address, where Confirm stands and the box is paired
     /// and the person reading may open it (`loop_open`), and the setup's
     /// stub otherwise.
     fn href(self, setup: &Setup, loop_open: bool) -> String {
         let agents = match self {
-            Page::Agent => loop_href(setup),
+            Page::Agent => cycle_href(setup),
             _ => None,
         };
         match agents {
@@ -205,10 +205,15 @@ fn agent_href(setup: &Setup, tail: &str) -> Option<String> {
         .map(|(agent, _)| format!("/agents/{agent}/{tail}"))
 }
 
-/// **The agent page**, at the agent's loop address (Spec 6.3), where
+/// **The tail of the address the Agent tab opens**: the data cycle (Spec
+/// 6.5, act (e), R0; the operator's ruling of 2026-12-18), where the loop's
+/// address stood.
+const AGENT_TAIL: &str = "cycle";
+
+/// **The agent page**, at the data cycle's address (Spec 6.5), where
 /// Confirm stands and the setup's box is paired.
-fn loop_href(setup: &Setup) -> Option<String> {
-    agent_href(setup, "loop")
+fn cycle_href(setup: &Setup) -> Option<String> {
+    agent_href(setup, AGENT_TAIL)
 }
 
 /// **The agent page with its database open** (Spec 6.3, 6.4), where
@@ -1064,7 +1069,7 @@ struct AgentPage {
     frame: Frame,
     /// **The agent page**, where Confirm stands, the setup's box is paired
     /// and the person holds a role on the agent.
-    loop_href: Option<String>,
+    cycle_href: Option<String>,
 }
 
 /// **One page of a setup**, drawn from the store and the config alone.
@@ -1096,7 +1101,7 @@ async fn page(
             admin: true,
             chrome,
             frame,
-            loop_href: loop_open.then(|| loop_href(&setup)).flatten(),
+            cycle_href: loop_open.then(|| cycle_href(&setup)).flatten(),
         }
         .render(),
         // Each is its child module's, never routed here.

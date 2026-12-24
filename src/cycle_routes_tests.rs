@@ -886,3 +886,49 @@ async fn a_view_past_the_windows_ring_marks_the_loss_with_no_count() {
     );
     assert!(!mark.chars().any(|c| c.is_ascii_digit()), "{mark}");
 }
+
+/// **The rail lists the data cycle, the database and the board** (Spec
+/// 6.5, act (e), R0): the ring's link is gone from the rail, and nothing
+/// else of the ring is: the loop's address still draws it, with no 303 to
+/// the cycle, and the agent's own page still links it.
+///
+/// Perturbation (measured 2026-12-24): put the ring's link back in the
+/// rail, and the rail's views are not the three.
+#[tokio::test]
+async fn the_rail_lists_the_data_cycle_the_database_and_the_board() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let (status, page) = read(&rig, &format!("/agents/{karl}/cycle"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let views = page
+        .split(r#"<span class="views" id="agent-views">"#)
+        .nth(1)
+        .and_then(|v| v.split("</span>").next())
+        .expect("the rail's views");
+    assert_eq!(
+        views,
+        format!(
+            r#"<a href="/agents/{karl}/cycle" class="here" aria-current="page">The data cycle</a><a href="/agents/{karl}/loop?database=open">The database</a><a href="/agents/{karl}/loop?board=open">The board</a>"#
+        ),
+        "the rail's views are the data cycle, the database and the board"
+    );
+    let (status, ring) = read(&rig, &format!("/agents/{karl}/loop"), &session).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the loop's address answers itself: {ring}"
+    );
+    assert!(
+        ring.contains(r#"<svg class="ring""#),
+        "and draws the ring: {ring}"
+    );
+    let (status, own) = read(&rig, &format!("/agents/{karl}"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert!(
+        own.contains(&format!(
+            r#"<a href="/agents/{karl}/loop">its agent page</a>"#
+        )),
+        "the agent's own page links the ring: {own}"
+    );
+}

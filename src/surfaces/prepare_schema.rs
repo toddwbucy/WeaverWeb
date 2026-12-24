@@ -31,6 +31,12 @@
 //! record), the content judged (422, no record), then the first record, the
 //! write and its outcome; a landed write answers 303 to the page showing
 //! what it made.
+//!
+//! **The steps are shared** (`surfaces::schema_edit`): the forms' parsing,
+//! the grant, the first record and the save, and the staging, which the
+//! data cycle's left column writes through too (Spec 6.5, act c), so a
+//! version saved or staged from either page is judged by one rule. This
+//! module keeps the page, its routes and its words.
 
 use askama::Template;
 use axum::Router;
@@ -986,7 +992,7 @@ pub(crate) async fn move_answered(
 // ---------------------------------------------------------------- writes
 
 /// **Save the next version from the whole file** (`POST`): the form (400),
-/// the session, the grant ([`SAVE`], target the new version), the version
+/// the session, the grant ([`crate::store::schema::SAVE`], target the new version), the version
 /// shown resolved (unknown 404), the text judged by the parse (422 naming
 /// the line, kept in the pane), then the first record and the save over
 /// the newest number the page read (stale 409, unchanged 409); landed, 303
@@ -1085,7 +1091,7 @@ pub async fn save_file(
 }
 
 /// **Save the next version from the Structure form** (`POST`): the form
-/// (400), the session, the grant ([`SAVE`]), the version shown resolved
+/// (400), the session, the grant ([`crate::store::schema::SAVE`]), the version shown resolved
 /// (unknown 404) and the table it names (400), the file made from the
 /// version shown with the table edited ([`crate::schema_file::write`]) and
 /// judged (422, the form kept as typed), then the first record and the
@@ -1171,7 +1177,7 @@ pub async fn save_structure(
 }
 
 /// **Add the fixed tables** (`POST`): the form (400), the session, the
-/// grant ([`SAVE`], target the new version), the version shown resolved
+/// grant ([`crate::store::schema::SAVE`], target the new version), the version shown resolved
 /// (unknown 404), then `routes` or the eight vocabulary tables not yet
 /// declared appended in their fixed shapes and the whole file written
 /// afresh, as a Structure save writes it; none to add, or a file today's
@@ -1279,7 +1285,7 @@ pub async fn save_fixed(
 }
 
 /// **Stage a version for the agent** (`POST`): the form (400), the
-/// session, the grant ([`STAGE`], target the agent), the version resolved
+/// session, the grant ([`crate::store::schema::STAGE`], target the agent), the version resolved
 /// (unknown 404), then the first record and the staging over the staged
 /// version the page showed (moved 409, the one staged already 409, another
 /// version once a lay is answered 409); staged, 303 to the page showing it.

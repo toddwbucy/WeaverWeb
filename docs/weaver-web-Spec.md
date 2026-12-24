@@ -16443,13 +16443,19 @@ the drafts are work in progress and not Weaver Web's records, and the operations
 log (section 2.14).
 
 **Each location is a setting with a default**, and another path may be named. Unset is
-the default, and there is no "off": a server that never names `trace_store` catches every
-agent's trace into `/var/lib/weaver/trace`. `serve` refuses to start where the trace
-store or the model cache is not an absolute path to a directory it can create a file in,
-naming the setting and the path, both where both fail, and where no authority stands at
-`authority_dir` (section 8). That refusal is about writing, never about a backup. The catalog names no
-path, so moving a store later is a systems step: stop the server, move the folder, set
-or unset the setting, start.
+the default, and there is no "off": a server that never names `trace_store` catches
+every agent's trace into `/var/lib/weaver/trace`. `serve` refuses to start where the
+trace store or the model cache is not an absolute path to a directory it can create a
+file in, naming the setting and the path, both where both fail, and where no authority
+stands at `authority_dir` (section 8). That refusal is about writing, never about a
+backup. The catalog names no path, so moving a store later is a systems step: stop the
+server, move the folder, set or unset the setting, start. **A config saved before the
+defaults** reads by the new rule: a server whose config names no `model_cache`, which
+refused every pull, now writes its pulls into `/var/lib/weaver/models`, about 31 GB for
+one decoder at Q8_0, and one whose config names no `trace_store`, which caught no trace,
+now catches every agent's trace into `/var/lib/weaver/trace`. The guide's upgrade note
+says so, with the remedy: name the paths, or mount the drive at `/var/lib/weaver` before
+the new release's first start.
 
 **Recommended, never forced.** Weaver Web says to back up its data in two places: the
 operator's install guide (`docs/operator/install.md`), which names `/var/lib/weaver`,

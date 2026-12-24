@@ -174,3 +174,27 @@ commit.
 
 The catalog names no path, so a store moves by a systems step: stop the server, move the
 folder, set or unset its setting in the config, and start the server.
+
+### Upgrading an install made before these defaults
+
+Before the operator's ruling of 2026-12-22, `model_cache` and `trace_store` had no default.
+A config that names neither now takes the defaults, and two behaviours change at the first
+start of the new release:
+
+- **An unset `model_cache` used to refuse every pull.** It now writes each model pulled
+  into `/var/lib/weaver/models`. One decoder at Q8_0 is about 31 GB, so a first pull can
+  fill a root disk that was not sized for it.
+- **An unset `trace_store` used to catch no trace**, and the agent's service held its
+  lines. It now catches every agent's trace into `/var/lib/weaver/trace`, and the agent
+  keeps its lines only until Weaver Web has them.
+
+Before you start the new release, do one of these:
+
+1. **Set the paths.** Name `model_cache` and `trace_store` in the server's config, each a
+   directory on storage sized for it that the server's account can write.
+2. **Lay the drive first.** Mount a drive sized for both at `/var/lib/weaver` (see "Two
+   layouts" above), then start the server.
+
+Stage the units again too. The stage now renders the dump's units and the authority's init
+unit, and the parameter file needs `[server] database`. Where an authority already
+stands, do not start the init unit: it refuses and changes nothing.

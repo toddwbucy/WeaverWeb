@@ -1169,8 +1169,8 @@ under a grant**, as the register page shows no agent's state (section
 An agent's open alerts stand beside its word as a fail status under a grant,
 since the open-alert count of the top row links here. **An agent's open
 requests a session staged** (section 2.17, the operator's approval of
-2026-12-24; not built, owed to the staging's code act) stand beside its word
-as a count, of the requests the person may carry out: install requests for a
+2026-12-24) stand beside its word under a grant as a count, of the requests the person may carry
+out: install requests for a
 person holding `install-loop` on the agent, removal requests for one holding
 `remove-loop` (this document's election of 2026-12-24, pending the
 operator's word), and the count links to the agent's Loop lane (section 6.5).
@@ -4418,21 +4418,16 @@ only through the one agent's folder a switch to `hooks` opened to it (section 8.
   column refuses within 2 s of the last refusal of the same ask, so a looping process grows
   neither the turns nor the audit (the Planner's review of #507). Each bound is a constant with its entry in `src/timeouts_tests.rs`. **An ask's
   act runs in a task of its own** with its outcome record, and the connection waits for its answer 4
-  s, `facts`, `save_loop` and the three stagings 30 s, and each ask through admin-con (the four the
-  tree serves until the staging's code act, below) the silence bound, a backstop, since each answers
-  within half of it from the reservation's taking (below) while the listener goes on to the full
-  bound and records the verb's outcome at
-  admin's answer: past its bound the session is answered `unavailable` and the act runs on
+  s, `facts`, `save_loop` and the three stagings 30 s: past its bound the session is answered
+  `unavailable` and the act runs on
   and records its outcome where its end is known, so a bound cuts no write that may have
   committed. **The
   outcome says what came of the act** (the Planner's reviews of #507 and #509): `failed` for
-  a refusal, for an answer of admin's whose exit is not 0, admin's own refusal, and for an
-  act that answers and failed in part, a `brief` whose folder could not be listed or a
-  `changes` whose facts were not laid again; none where the act's fate is unknown, a save
-  whose commit was sent and never answered or a verb admin-con never answered or answered
-  with a fault by which it may have run, `unknown`, `fault` or `not_landed` (the console's
-  own classifier, section 7.4; CodeRabbit's review of #509), since either may stand (section
-  2.13). **An answer stands on its outcome record** (CodeRabbit on #507):
+  a refusal and for an act that answers and failed in part, a `brief` whose folder or requests
+  could not be read or a `changes` whose facts were not laid again; none where the act's fate is
+  unknown, a save's or a staging's write whose commit was sent and never answered, since it may
+  stand (section 2.13). No ask of the door waits for admin-con, since none asks it anything. **An
+  answer stands on its outcome record** (CodeRabbit on #507):
   where the outcome cannot be written and is not read back as landed, the session is
   answered `unavailable`, and what the act did stands, never done again to mend the audit.
   **Both
@@ -4473,31 +4468,16 @@ its writer and time, and is `column` until switched.
 - Under `column`, the door's acting asks for that agent are refused `not_this_path`, and `brief`
   and `changes` answer with one line saying that the column holds it. **The acting asks are every
   ask of the door but those two**: `turn_ended`, `facts`, `save_loop`, `stage_loop`, `stage_removal`
-  and `stage_withdraw`. **As built until the staging's code act** (below), the tree serves no
-  staging and serves four more acting asks, `loops`, `read_loop`, `install_loop` and `remove_loop`;
-  the code act takes `install_loop` and `remove_loop` off the door, and `loops` and `read_loop` with
-  them on the default this section recommends, pending the operator's word. `loops` and `read_loop`
-  read alone and are acting asks all the same while they stand, since the session works the agent
-  only while the hooks hold it, and under `column` the agent is the column's (the Planner's rider of
-  2026-12-24). **An acting ask's act runs under the agent's reservation**, the one a switch
+  and `stage_withdraw`. The stagings change nothing on the agent and are acting asks all the same,
+  since the session works the agent only while the hooks hold it, and under `column` the agent is
+  the column's (the Planner's rider of 2026-12-24). **An acting ask's act runs under the agent's
+  reservation**, the one a switch
   holds over its whole act and a column send from its lay to its run's answer, and judges
   the path again under it: a switch and an act never interleave, and a switch to `column`
   that committed after the door's first read refuses the act `not_this_path`, recorded
-  `failed` (CodeRabbit and the Planner's reviews of #507 and #509). Admin's own act on a
-  verb the door stopped waiting for (below) may end after a switch, and writes nothing into
-  the folder. `brief` and `changes`
-  take no reservation. **An act through admin-con has half the silence bound** from the
-  reservation's taking (the Planner's review of #509), since a switch waits for the same
-  reservation inside its own bound, the silence bound. That one deadline covers the act's
-  own reads, the listener's held ask from its slot's wait to its enqueue, and the wait for
-  admin's answer (CodeRabbit's review of #509). Past it before the enqueue, the listener's
-  ask ends by the same deadline and never enqueues after it, the session is answered
-  `unavailable` saying admin-con was not asked, and the door's record is `failed`, nothing
-  having been sent. Past it after the enqueue, the door stops waiting and lets the
-  reservation go, the session is answered `unavailable` saying the verb was sent, and the
-  door's record takes no outcome; the listener goes on to its full silence bound, and the
-  verb's own record takes its outcome at admin's answer (section 2.13). **A waiting switch goes
-  first**: a switch counts itself as waiting on the agent until it holds the reservation, and
+  `failed` (CodeRabbit and the Planner's reviews of #507 and #509). `brief` and `changes`
+  take no reservation. **A waiting switch goes first**: a switch counts itself as waiting on the
+  agent until it holds the reservation, and
   a hooks act that gets the reservation while a switch waits lets it go at once, answered
   `busy` and recorded `failed`, so at most the act already holding it is ahead of a switch.
   A switch cut at its bound while it waits for the reservation is answered 503 naming
@@ -4667,8 +4647,8 @@ listed was not checked**, and `brief` says so first, naming the planted files to
 
 | Hook | Ask | What the session is given |
 |---|---|---|
-| SessionStart | `brief` | at most 8,000 characters: the agent by its name, the path held, how to work here (the loop's file, `weaver-hooks save_loop`, `stage_loop`, `stage_removal` and `stage_withdraw`, Save also a person's, and that a staged install or removal is carried out only by a person's Install or Remove on the agent page, never by the session), the agent's open requests and the ten latest ended, each with its end (below), and the line naming `reference/facts.md`. **As built until the staging's code act**, it names `weaver-hooks save_loop` and `install_loop`, Save and Install also a person's |
-| UserPromptSubmit | `changes` | nothing where nothing moved since this session's last ask (its person's latest hooks record under the session's claim written before this ask's first, so two asks at once each read the one before them and another person's ask under the same claim moves nothing); else at most 4,000 characters naming what moved: a loop version saved, a loop installed or removed, each staged request that ended, by its kind, loop, version, cap and end (below), the latest load's loops, the schema laid, an Install state or Install tables answered. `reference/facts.md` is laid again first |
+| SessionStart | `brief` | at most 8,000 characters: the agent by its name, the path held, how to work here (the loop's file, `weaver-hooks save_loop`, `stage_loop`, `stage_removal` and `stage_withdraw`, Save also a person's, and that a staged install or removal is carried out only by a person's Install or Remove on the agent page, never by the session), the agent's open requests and the ten latest ended, each with its end (below), and the line naming `reference/facts.md` |
+| UserPromptSubmit | `changes` | nothing where nothing moved since this session's last ask (its person's latest hooks record under the session's claim written before this ask's first, so two asks at once each read the one before them and another person's ask under the same claim moves nothing); else at most 4,000 characters naming what moved: a loop version saved, each install and removal by its kind, loop, version, cap and outcome, each staged request that ended, by its kind, loop, version, cap and end, and who ended it where a person did (below), the latest load's loops, the schema laid, an Install state or Install tables answered. `reference/facts.md` is laid again first |
 | Stop | `turn_ended` | nothing, ever, since a Stop hook's output would make Claude Code go on. The server records the turn's provenance (below) |
 
 **What a session may ask**, from its shell as `weaver-hooks <ask>`, each one JSON line as
@@ -4677,12 +4657,9 @@ outcome after (section 2.13), by the person's method `hooks`, with the session's
 the record as an unverified claim. Migration `0083` admits `hooks` among a person's methods
 (migrations `0014` and `0022` did not) and adds the claim's column, `claimed_session`, null on
 every record but a hooks ask's.
-**A session asks the agent nothing that changes it.** As built until the staging's code act,
-an ask to the agent is that person's held ask (section 7.12), under their grants and the
-connection's ceiling, as the page's form for it is, and `install_loop` and `remove_loop` are
-two such asks, whose consent is the mapped person's grants and the connection's ceiling with
-no person confirming them at the time. **The operator's ruling of 2026-12-24 reverses that**:
-a session saves and stages, and a person installs (below).
+**A session asks the agent nothing that changes it**, and asks admin-con and gate-con nothing:
+it saves and stages, and a person installs and removes (the operator's ruling of 2026-12-24,
+below).
 
 **The server's layings go through `weaver-claude`**, and the server's account never writes the
 drafts folder. The contract relies on five asks of `weaver-claude`, in section 2.16's table:
@@ -4697,15 +4674,12 @@ refused there.
 
 | Ask | What it does | Needs | Bound |
 |---|---|---|---|
-| `facts` | lays `reference/facts.md` in the agent's folder, read only to the operator's account (section 8.4), through `weaver-claude`'s `lay_reference`: the schema laid, its named queries and the tables each reads, the declared entries, the prompt's latest version by number and digest, the loops of the latest load the window holds and the saved loop versions; and `state/` by `weaver-claude`'s `lay_state` | any live grant | the note 32 KiB |
+| `facts` | lays `reference/facts.md` in the agent's folder, read only to the operator's account (section 8.4), through `weaver-claude`'s `lay_reference`: the schema laid, its named queries and the tables each reads, the declared entries, the prompt's latest version by number and digest, the loops of the latest load the window holds, the installs and removals recorded `ok` since that load (by its own clock, the event's `wall_ms`) or every one where the window holds none, each by its loop's name, version and cap, the agent's open requests, and the saved loop versions; and `state/` by `weaver-claude`'s `lay_state` | any live grant | the note 32 KiB |
 | `turn <feed> <run> <turn>` | lays one turn of a stored run of the paired agent, the feed resolved under that agent's feeds alone and another agent's answered as unknown, its events as the trace store holds them (section 7.11), as `reference/turn-<feed>-<run>-<turn>.ndjson` through `lay_reference`. **It lands with the trace store page's read of one turn, and not before**, so a person reads by hand what a session is given | any live grant on the agent, the trace store page's (section 7.11) | 4 MiB |
 | `save_loop <path> <expected>` | reads one regular file of the agent's folder through `weaver-claude`'s `read` (a relative path, no link on the way, never under `reference/` or `state/`), judges it as the loop editor's Save does (section 6.5, act c), and saves it as the agent's next loop version where the head is still the one `expected` names (its `lp-` identity, as `facts.md` lists the saved versions), or `absent` for none; otherwise refused `changed`, naming the head now standing; the answer names the version, its number, digest and size | the write the loop editor's Save takes, `operator` on the agent | 256 KiB, the loop's bound; the door waits 30 s |
-| `stage_loop <name> <cap> <version>` | stages the saved version named for a person's install under that name and at that cap: one install request (below), the version judged a saved version of the agent's before anything is written, else `not_found` with the install's own sentence. It installs nothing and asks admin-con nothing. The answer names the request's loop, cap and version, by the version's number and digest, says that a person installs it from the agent page and the session does not, and names the open request of that name it replaced, if any, by its version. **Not built**: the staging's code act builds it | `operator` on the agent, the write the loop editor's Save takes (this document's election of 2026-12-24) | the door waits 30 s |
-| `stage_removal <name>` | stages the removal of the loop laid under that name for a person's Remove: one removal request (below), the name judged by the grammar alone. It removes nothing and asks admin-con nothing. The answer names the loop, says that a person removes it from the agent page and the session does not, and names the open request of that name it replaced, if any, of either kind. **Not built**: the staging's code act builds it | `operator` on the agent, as `stage_loop` (this document's election of 2026-12-24) | the door waits 30 s |
-| `stage_withdraw <name>` | ends the open request of that name, of either kind, `withdrawn`, where the mapped person staged it (below); refused `not_yours` for another person's and `not_found` where none is open. It asks admin-con nothing. The answer names the request it ended. **Not built**: the staging's code act builds it | `operator` on the agent, as `stage_loop` (this document's election of 2026-12-24) | the door waits 30 s |
-| `loops`, `read_loop <name>` | **as built until the staging's code act, which takes both off the door on the default recommended below, pending the operator's word**: the list and the read by name (section 6.5, act d); the answers are the list and the laid loop's text | `read-loop` | act (d)'s, the listener's silence bound |
-| `install_loop <name> <cap> <version>` | **as built until the staging's code act, which takes it off the door** (the operator's ruling of 2026-12-24): the install by name of the saved version named, at that cap (section 6.5, act d), through admin-con to `install-loop`; a hooks install enrolls no gate-con, since a session mints no credential and the enrollment's signature checks a browser session: its line says so, nothing of gate-con is asked, and a person's install on the agent page enrolls it (section 7.4). No act enrolls gate-con from the hooks, since the install it follows is a person's alone; the answer is admin's object and that line | `install-loop`, judged before the version is read, and the ceiling | act (d)'s, the listener's silence bound |
-| `remove_loop <name>` | **as built until the staging's code act, which takes it off the door** (the same ruling): the removal by name (section 6.5, act d); the answer is admin's object. A session stages a removal and asks none (below) | `remove-loop`, and the ceiling | act (d)'s, the listener's silence bound |
+| `stage_loop <name> <cap> <version>` | stages the saved version named for a person's install under that name and at that cap: one install request (below), the version judged a saved version of the agent's before anything is written, else `not_found` with the install's own sentence. It installs nothing and asks admin-con nothing. The answer names the request's loop, cap and version, by the version's number and digest, says that a person installs it from the agent page and the session does not, and names the open request of that name it replaced, if any, by its version. | `operator` on the agent, the write the loop editor's Save takes (this document's election of 2026-12-24) | the door waits 30 s |
+| `stage_removal <name>` | stages the removal of the loop laid under that name for a person's Remove: one removal request (below), the name judged by the grammar alone. It removes nothing and asks admin-con nothing. The answer names the loop, says that a person removes it from the agent page and the session does not, and names the open request of that name it replaced, if any, of either kind. | `operator` on the agent, as `stage_loop` (this document's election of 2026-12-24) | the door waits 30 s |
+| `stage_withdraw <name>` | ends the open request of that name, of either kind, `withdrawn`, where the mapped person staged it (below); refused `not_yours` for another person's and `not_found` where none is open. It asks admin-con nothing. The answer names the request it ended. | `operator` on the agent, as `stage_loop` (this document's election of 2026-12-24) | the door waits 30 s |
 
 **The loop's asks are a person's own asks** (H2b, 2026-12-24). A request's members are judged before
 anything is read or recorded, each refusal `malformed` with its sentence: a path relative to the
@@ -4713,24 +4687,15 @@ agent's folder, at most 4,096 bytes, with no empty, `.` or `..` part, its first 
 `reference` nor `state`; `expected` an `lp-` identity or `absent`; a loop's name by the contract's
 grammar, and for the three stagings neither out of it nor `wires`, as act (d)'s forms judge it; a
 cap from 1 to 63; a version an `lp-` identity. **Every loop ask is an acting ask**, refused
-`not_this_path` under `column`: `save_loop`, the three stagings, and while the tree serves them the
-four through admin-con, `loops` and `read_loop` among them, since a session works the agent only
-while the hooks hold it. `save_loop` takes the loop editor's Save's steps: `operator` on the agent,
+`not_this_path` under `column`: `save_loop` and the three stagings, since a session works the agent
+only while the hooks hold it. `save_loop` takes the loop editor's Save's steps: `operator` on the
+agent,
 the text judged as Save judges it (refused
 `not_a_wire_file` with Save's sentence), the head against `expected`, then the version saved
 in Save's one transaction, whose insert keeps its own head check, so a save another raced is
 `changed` too; the person's enabled flag stands in for a session's check in that transaction.
 Its first record is the loop save's own, the hooks' principal with the session's claim and
-the version as target, beside the door's record of the ask. **The four through admin-con, as
-built until the staging's code act, are the listener's held asks** (section 2.13), as act
-(d)'s forms ask them, the asker the person
-by the claimed session: the principal is the hooks', the person's enabled flag stands in for
-the session's check under the ask's hold, and every other step is the person's own, the
-grants, the ceiling, the slots and the four asks a person holds at once, which count a
-person's hooks and browser asks together. The door waits half the silence bound from the
-reservation's taking, one deadline over its own reads, the ask's preparation and enqueue, and
-admin's answer (above); past it the session is answered `unavailable`. The listener goes on
-to its full silence bound and records the verb's outcome at admin's answer.
+the version as target, beside the door's record of the ask.
 
 **A session saves and stages, and a person installs** (the operator's ruling of 2026-12-24).
 In the operator's words: "Putting that code onto a server or onto a VM appliance, onto a Weaver
@@ -4742,10 +4707,10 @@ Code's." And: "I don't think Claude Code even needs to touch the internals of th
 Everything he needs to touch should be in Weaver Web." The same ruling approved the door's
 change, in the operator's words: "the hooks door's install_loop ask becomes stage for approval
 (the agent page shows the staged loop with an Install button), remove_loop likewise". This
-passage is that ruling's Spec (`docs/project/brief-2026-12-24-the-person-installs.md`) and
-authorizes the staging's code act. **No code of it stands**: until that act lands, the tree
-serves `install_loop` and `remove_loop` as the table above says, and each claim below is a
-section 9 row marked owed.
+passage is that ruling's Spec (`docs/project/brief-2026-12-24-the-person-installs.md`), and the
+staging's code act built it (`docs/project/brief-2026-12-24-the-staging.md`): migration `0086`,
+`src/store/loop_request.rs`, the stagings in `src/hooks/loops.rs`, and the Loop lane's column
+`open=staged` with the request-tied forms and Dismiss in `src/surfaces/cycle_loops.rs`.
 
 **What is ruled, and what is elected.** The ruling fixes that a person installs and removes,
 and that a session stages either, `install_loop` and `remove_loop` leaving the door. **The
@@ -4788,17 +4753,20 @@ of 2026-12-24, **pending the operator's word**, and section 10 names each.
   it: `operator` on the agent, as a save takes, each refusal one record (this document's
   election of 2026-12-24); for `stage_loop`, the version resolved among the agent's saved
   versions alone, one of another agent or of none refused `not_found` with the install's own
-  sentence, "No saved version of this agent has that identity.", and one record, as the door's
-  `install_loop` refuses it as built; then one identity transaction, in which the person's
+  sentence, "No saved version of this agent has that identity.", and one record, as the person's
+  Install refuses it; then one identity transaction, in which the person's
   enabled flag stands in for a session's check as in a save's, and their grant is read again,
   that ends the open request of the same name, whatever its kind, `replaced` and writes the new
   one, or for a withdrawal ends the person's own. Its first record names the person by `hooks`
   with the session's claim and the action `loop stage` (`loop withdraw` for a withdrawal), an
   install's target the staged version, the kind `loop` a save names, and a removal's and a
   withdrawal's the agent (this document's election of 2026-12-24), beside the door's record of
-  the ask; its `ok` outcome commits with the request or its end. None asks admin-con anything or
-  changes anything on the agent.
-- **The request's record** is a table of its own, made by the code act's migration. A request
+  the ask; its `ok` outcome commits with the request or its end. A refusal read before the first
+  record (`not_granted`, the version's `not_found`, a withdrawal's `not_yours` and `not_found`) is
+  one refusal record on the agent; one the transaction meets after it (the grant or the agent gone,
+  the path no longer `hooks`, a request taken meanwhile) is that first record's `failed` outcome.
+  None asks admin-con anything or changes anything on the agent.
+- **The request's record** is a table of its own, `loop_request` (migration `0086`). A request
   holds its identity, the agent, its kind, `install` or `removal`, the loop's name, for an
   install the cap and the saved version by its `lp-` identity, the person the uid mapped, the
   session's claim, the staging's first record, and when; and its end, written once with its
@@ -4809,13 +4777,18 @@ of 2026-12-24, **pending the operator's word**, and section 10 names each.
   whatever its kind**, which the store holds, and the latest replaces the one before, whoever
   staged either: a staged removal replaces an open install of the same name and a staged
   install an open removal, since the two ask opposite things of one name and the session's
-  latest word is the one a person is asked about. **Every request ends exactly once**, and an
-  ended request is kept, its end never written again. It holds no text: an install's text is the
+  latest word is the one a person is asked about. The store holds it by a partial unique index on
+  the agent and the name over the open requests. **Every request ends exactly once**, and an
+  ended request is kept, its end never written again: a trigger lets an update write an open
+  request's end and nothing else, and refuses a delete and a truncate. It holds no text: an
+  install's text is the
   saved version's.
 - **Every try names its request.** Each Install or Remove asked from a request is joined to it
-  by a row of the code act's migration, written with the try's first record before the frame:
-  for an install, `loop_install`'s row (migration `0041`) gains the request's identity, null on
-  every row kept before; for a removal, a row of its own beside the removal's first record. So a
+  by the row written with the try's first record before the frame: for an install,
+  `loop_install`'s row (migration `0041`) gains the request's identity (migration `0086`), null on
+  every row kept before; for a removal, the `laid_loop_removal` row beside the removal's first
+  record (migration `0079`) gains it likewise. The store refuses a try naming a request of another
+  agent or kind, or whose version, name or cap differ from the request's stored ones. So a
   try that failed is linked as well as one that landed, and the lane says what came of each.
 - **Its lifecycle.** A request is open from its staging until its one end:
   - `replaced`, by a later staging of the same name, of either kind, in that staging's
@@ -4883,37 +4856,37 @@ of 2026-12-24, **pending the operator's word**, and section 10 names each.
   approved detail allows `brief` as well, so `brief` lists the agent's open requests and the
   ten latest ended, each with its end, within its bound, and tells the session to save and
   stage, and that a person installs and removes (the hooks' table above; the ten this document's
-  election of 2026-12-24). **The code act extends `changes`, owed**: as built it names an
-  install or a removal by its time alone ("a loop was installed at" a time), with no name,
-  version, cap or kind, and no request.
-- **`loops` and `read_loop` leave the door too, on the default recommended, pending the
+  election of 2026-12-24). `changes` names each install and removal besides, by its kind, its
+  loop, an install's version and cap, and its outcome.
+- **`loops` and `read_loop` left the door too, on the default recommended, pending the
   operator's word**, on the operator's line "I don't think Claude Code even needs to touch the
-  internals of the agent". They are a session's one read of the agent itself, of what is laid on
+  internals of the agent". They were a session's one read of the agent itself, of what is laid on
   the agent's appliance now, through admin-con. Under the ruling a session acts on no loop that
   is laid, so it has no install or removal of its own to read back. **What Weaver Web gives the
-  session instead, as built, is less than what is laid**: `facts` names the latest load's loops
-  by name and digest alone, with no file and no cap, and names none where the window holds no
-  load of the agent; it names the saved versions by number, identity, digest, size, writer and
-  time, without their text; and `changes` names an install or a removal by its time alone. So
-  **the code act extends both, owed** (section 9): `facts` gains the installs and removals
-  recorded `ok` since the latest load the window holds, or all of them where it holds none, each
-  by its loop's name, version and cap, and the agent's open requests; and `changes` gains each
-  install's and removal's name, version, kind and outcome, and the requests replaced or dropped,
-  besides those a person ended. What Weaver Web cannot say, a loop laid on the agent's appliance
-  by some other path than Weaver Web, is no session's business. **The other outcome**, should
-  the operator rule that a session reads what is laid now: both stay as built, reads alone, the
-  person's held asks under `read-loop` through admin-con, acting asks under the reservation;
-  they change nothing on the agent, and they are the one reach of a session's into the agent's
-  internals that would remain.
+  session instead** is what it recorded: `facts` names the latest load's loops by name and
+  digest; the installs and removals recorded `ok` since the latest load the window holds, by that
+  load's own clock, or all of them where it holds none, each by its loop's name, version and cap;
+  the agent's open requests; and the saved versions by number, identity, digest, size, writer
+  and time, without their text. `changes` names each install's and removal's kind, loop, version,
+  cap and outcome, and every request that ended, replaced and dropped among them. What Weaver Web
+  cannot say, a loop laid on the agent's appliance by some other path than Weaver Web, is no
+  session's business. **The other outcome**, should the operator rule that a session reads what
+  is laid now: both come back as they stood, reads alone, the person's held asks under
+  `read-loop` through admin-con, acting asks under the reservation; they change nothing on the
+  agent, and they are the one reach of a session's into the agent's internals that would remain.
 - **A session stages a removal and asks none** (the operator's ruling of 2026-12-24, above).
-- **What it does to stored rows.** The rule refuses more than the tree does: once the code act
-  lands, a line naming `install_loop` or `remove_loop`, and on the default `loops` or
-  `read_loop`, is answered `ask_unknown` before any record, as every word the door does not
+- **What it does to stored rows.** The rule refuses more than the tree did: a line naming
+  `install_loop` or `remove_loop`, and on the default `loops` or `read_loop`, is answered
+  `ask_unknown` before any record, as every word the door does not
   serve. Stored rows are read as they were saved: the door's records of those asks and the
   verbs' own records under the method `hooks`, with their claimed sessions, keep reading as
   before on the audit and in `changes`; a `loop_install` row kept before names no request and
   reads as a try from the loops' forms; and nothing stored is refused, rewritten or removed.
-  Nothing stored is a request, since none stands before the code act's migration.
+  Nothing stored is a request, since none stands before migration `0086`. **A retirement names its
+  first record** in its transaction (`weaver.retiring_record`), and the store's trigger on the
+  register ends the agent's open requests `dropped` naming it; a write that would retire an agent
+  naming none is refused where a request stands open, so no writer of the register retires an
+  agent past its requests unnamed.
 
 **What a session may never do.** None of the following is an ask of the door, and each is
 answered `ask_unknown`:
@@ -4922,9 +4895,7 @@ answered `ask_unknown`:
   install state or tables; set a conversation; restore a save point;
 - ask a lifecycle verb (`load`, `unload`, `stop`, `save-point`, `force-unload`);
 - install or remove a loop, or enroll gate-con: a person's Install and Remove on the agent page
-  alone do, and a session stages either (the operator's ruling of 2026-12-24, above). As built until
-  the staging's code act, `install_loop` and `remove_loop` are asks of the door all the same (the
-  table above);
+  alone do, and a session stages either (the operator's ruling of 2026-12-24, above);
 - place a turn, or release or refuse a held one;
 - change a grant, a role, a person, a credential, the agent's path or any setting;
 - name an agent other than its folder's, or a principal of its own choosing: the uid alone
@@ -4990,8 +4961,8 @@ section 9 row by the code act that builds it. The door's act enforces six;
 `web-a-hooks-session-asks-only-the-listed-asks`;
 `web-a-hooks-ask-is-audited-as-its-person`;
 `web-a-hooks-turns-provenance-is-the-servers-own-listing`. **The staging's code act enforces an
-eighth**, `web-a-staged-request-is-carried-out-by-a-persons-click-alone`, and narrows
-`web-a-hooks-session-asks-only-the-listed-asks` to the asks it leaves on the door.
+eighth**, `web-a-staged-request-is-carried-out-by-a-persons-click-alone`, and narrowed
+`web-a-hooks-session-asks-only-the-listed-asks` to the asks it left on the door.
 
 ## 3. The write path
 
@@ -11075,7 +11046,7 @@ loop's reads alone.
 - **The loops** (act d, below): the loops the latest `load` the window holds runs, and
   the loops' forms by the person's grants.
 - **A loop a session staged** (act d, below): the agent's open install and removal requests,
-  each with Install or Remove, and Dismiss, by the person's grants (section 2.17; not built).
+  each with Install or Remove, and Dismiss, by the person's grants (section 2.17; `open=staged`).
 - **The channels** (act d, below): each channel's conversation, and the set by the
   person's grants.
 - **The tables** (act d, below): the tables' install by the person's grants, and the
@@ -11125,11 +11096,13 @@ by the name asked. Every form and answer says that an install or a removal
 changes no running agent: the next load runs what is laid. The loop tab of section 6.3
 keeps installing and reading `default` alone (the operator's answer Q4 of 2026-12-18).
 
-**A loop a session staged** (section 2.17; not built, owed to the staging's code act). The
+**A loop a session staged** (section 2.17). The
 shape is the operator's approval of 2026-12-24, the removal's the operator's ruling of the
 same day, and what is marked as this document's election stays pending the operator's word.
 The Loop lane links "Staged for a person" with the count of the agent's open requests, which
-opens the left column on them; opening it asks nothing, no frame and no record. Each request
+opens the left column on them (`open=staged`), the open requests first and then the ten latest
+ended (this document's election of 2026-12-24); opening it asks nothing, no frame and no record.
+Each request
 is drawn for every holder of a live grant on the agent (this document's election of
 2026-12-24): its kind, install or removal, its loop's name, for an install its cap and its
 version by number and digest, who staged it (the person, through the hooks, and the session
@@ -17761,18 +17734,18 @@ ran.
 | the force-close's mark is written only where its transaction's own checks pass: the admin grant revoked, or the agent retired, between the service's close and the mark refuses the write, since neither holds the agent's reservation; the version, the path and the mark are refused by the store's own checks, which a write from outside the reservation alone reaches (section 2.17) | in `src/hooks_door_tests.rs`: `a_force_close_never_sets_the_folder_back_where_the_store_refuses_its_mark`: take the authority's check out of `agent_path_force_close`, and a person holding no admin grant marks the agent; `a_force_close_checks_the_agent_again_at_its_mark`: take the agent's check out, and a retired agent is marked; `the_force_closes_write_checks_the_version_the_path_and_the_mark_again`, asked of the store alone: take the version's check out, and a stale write marks the newest version; take the path's or the mark's out, and the store answers an error of the table's own in place of the refusal (five perturbations, measured 2026-12-24) |
 | a force-close is refused, and nothing closed, where its reason does not hold: a planted file is refused `planted`, the folder's lists untouched and the service asked nothing after; a stale version is refused before the service is asked; a drafts folder's root that cannot be read is refused `drafts_unreadable`, never admitted under the word the agent's own folder would be (section 2.17) | `a_force_close_of_a_planted_folder_is_refused_and_touches_nothing` and `a_force_close_at_a_stale_version_is_refused_before_the_service_is_asked` in `src/hooks_door_tests.rs`, `a_force_close_is_admitted_by_the_agents_own_folder_alone` in `src/claude/run.rs`: admit a planted file in `force_reason`, and the folder is closed and marked; take the version's check out of `force_closed`, and the service closes the folder before the store refuses the mark; admit the root's refusal under its own word, and the root's failure admits the force-close (three perturbations, measured 2026-12-24) |
 | `brief` and `changes` read the force-close's mark again just before they list or lay, so a force-close committed after an ask's first read is answered the one line, the folder not listed and no note laid; under the mark a `changes` says its one line whether or not anything moved (section 2.17) | in `src/hooks_door_tests.rs`: `a_brief_and_a_changes_read_the_mark_again_before_they_list_or_lay`, both asks kept at their first record by a trigger of the test's waiting on an advisory lock while the force-close commits: take the second read out of `brief`, and it lists the closed folder and answers its files; take it out of `changes`, and it answers what moved and lays the note; `a_changes_under_a_force_close_says_its_one_line_and_lays_nothing`: take the mark out of `changes`' first read, and it says nothing (three perturbations, measured 2026-12-24) |
-| a hooks session asks only the listed asks: `brief`, `changes`, `turn_ended`, `facts`, `save_loop`, `loops`, `read_loop`, `install_loop` and `remove_loop`; every other word, the never-list among them, is `ask_unknown` whatever the line holds, and a line out of its ask's shape or past 16 KiB is refused before any record (section 2.17). **As built; the staging's code act retires this list** (the operator's ruling of 2026-12-24): it takes `install_loop` and `remove_loop` off it, and `loops` and `read_loop` on the default recommended, and adds `stage_loop`, `stage_removal` and `stage_withdraw`, and the row below that names a session's asks after it replaces this one | perturbation in `src/hooks_door_tests.rs`, `a_session_asks_only_the_listed_asks`: read the shape before the word, and `save_schema` is answered `malformed`; name the four asks of H2a in the refusal, and `save-loop` is told `save_loop` is no ask (measured 2026-12-24); and `src/hooks_tests.rs`, `the_door_serves_its_nine_asks_and_nothing_a_session_may_never_do` (measured 2026-12-23); `a_loops_path_is_relative_and_outside_the_two_laid_folders` and, in `src/hooks_door_tests.rs`, `a_save_loop_takes_the_saves_checks_and_its_path_is_judged_first`: take `reference/` as a path a save reads, and it is read; refuse no save under the column, and it saves; a link at the name or on the way that points out of the agent's folder is refused `a_link` by `weaver-claude`'s `read`, whose refusal is section 2.16's; `every_ask_but_brief_and_changes_is_an_acting_ask` in `src/hooks_tests.rs`: count `loops` as reading alone, and it leaves the list; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: save whatever head `expected` names, and a save over a moved head lands; `the_loops_asks_go_through_admin_con_as_the_persons_own` (measured 2026-12-24) |
-| a hooks ask is audited as its person, by the method `hooks`, its session the first record's unverified claim and no other method's: its first record before it acts and its outcome after, `failed` for admin's nonzero exit and none where the act's fate is unknown, a verb never answered or answered `unknown`, `fault` or `not_landed`, in a task the ask's bound does not cut (section 2.17). **The clauses of a hooks install and removal are as built, and the staging's code act retires them**: the perturbations of a hooks install, its gate-con line or a removal go with the asks: in `the_loops_asks_go_through_admin_con_as_the_persons_own`, enrolling gate-con from the hooks and recording `ok` for a removal admin refused; `a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it`; and the removals of `a_hooks_ask_whose_verb_goes_unanswered_takes_no_outcome` and `a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome`. The code act measures the outcome clauses again on an ask through admin-con that stays, or retires them with the last such ask, and the rest of the row stands | `src/hooks_door_tests.rs`, `a_session_is_claimed_on_a_hooks_ask_alone`, `facts_lays_the_note_read_only_and_changes_names_what_moved` and `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; `the_loops_asks_go_through_admin_con_as_the_persons_own`: give the listener's asker the session's principal whatever it is, and a verb's first record is the session's; enroll gate-con from the hooks as from the page, and the install's gate line is not the hooks' own; record `ok` for every answer but a refusal, and a removal admin refused reads `ok`; `a_hooks_ask_whose_verb_goes_unanswered_takes_no_outcome`: write the outcome whatever the act's fate, and a removal admin-con never answered reads `failed`; `a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it`: enroll gate-con from the hooks, and a `gate-request` frame leaves the server; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: the loop save's records the hooks' with the claim (measured 2026-12-24); migration `0083`'s checks; review, over `src/hooks/door.rs`'s `answer`: the act and its outcome run in a spawned task, and the bound waits for its hand-over (`src/timeouts_tests.rs`); `an_ask_whose_outcome_cannot_be_recorded_is_answered_unavailable`: give the answer whatever its record, and `facts` answers `Facts`; `the_last_ask_is_the_one_before_this_ones_first_record`: drop the person from the last ask, and another person's under the same claim is taken; `a_brief_too_soon_lists_nothing`: bound the listings alone, and a second `changes` answers; `a_brief_whose_folder_was_not_listed_says_first_it_was_not_checked` in `src/hooks_tests.rs`: drop the first line, and the brief does not open with it; `a_brief_whose_folder_could_not_be_listed_records_failed` in `src/hooks_door_tests.rs`: record by the answer alone, and the brief reads `ok`; `a_hooks_save_whose_commit_goes_unknown_takes_no_outcome`: mark no unknown fate at the save, and the door's record reads `failed` (measured 2026-12-24); `a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome`: match `Unanswered` alone in `verb_refused`, and the removals answered `unknown`, `fault` and `not_landed` read `failed` (measured 2026-12-24); `an_ask_held_past_the_doors_deadline_after_its_first_record_is_never_enqueued`: an ask stopped past the door's deadline before its enqueue leaves the door's record and the verb's own first record `failed`; drop the check before the enqueue, and a frame reaches admin-con (measured 2026-12-24) |
+| a hooks session asks only the listed asks: `brief`, `changes`, `turn_ended`, `facts`, `save_loop`, `stage_loop`, `stage_removal` and `stage_withdraw`; every other word, the never-list among them and `install_loop`, `remove_loop`, `loops` and `read_loop`, which the staging's code act took off the door (the operator's ruling of 2026-12-24), is `ask_unknown` whatever the line holds, and a line out of its ask's shape or past 16 KiB is refused before any record (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `a_session_asks_only_the_listed_asks`: read the shape before the word, and `save_schema` is answered `malformed`; name the four asks of H2a in the refusal, and `save-loop` is told `save_loop` is no ask (measured 2026-12-24); and `src/hooks_tests.rs`, `the_door_serves_its_eight_asks_and_nothing_a_session_may_never_do`: keep `install_loop` among the asks, and it is listed (measured 2026-12-24); `a_loops_path_is_relative_and_outside_the_two_laid_folders` and, in `src/hooks_door_tests.rs`, `a_save_loop_takes_the_saves_checks_and_its_path_is_judged_first`: take `reference/` as a path a save reads, and it is read; refuse no save under the column, and it saves; a link at the name or on the way that points out of the agent's folder is refused `a_link` by `weaver-claude`'s `read`, whose refusal is section 2.16's; `every_ask_but_brief_and_changes_is_an_acting_ask` in `src/hooks_tests.rs`: count a staging as no acting ask, and it leaves the list; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: save whatever head `expected` names, and a save over a moved head lands (measured 2026-12-24) |
+| a hooks ask is audited as its person, by the method `hooks`, its session the first record's unverified claim and no other method's: its first record before it acts and its outcome after, `failed` for a refusal and none where the act's fate is unknown, a save's or a staging's commit sent and never answered, in a task the ask's bound does not cut (section 2.17). The clauses of a hooks install and removal, and of a verb admin-con never answered or answered `unknown`, `fault` or `not_landed`, retired with the asks through admin-con, the last of which the staging's code act took off the door (the operator's ruling of 2026-12-24), with their perturbations: `the_loops_asks_go_through_admin_con_as_the_persons_own`, `a_hooks_ask_whose_verb_goes_unanswered_takes_no_outcome`, `a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it`, `a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome` and the three of the door's deadline before admin-con. No ask of the door stays through admin-con to measure them on | `src/hooks_door_tests.rs`, `a_session_is_claimed_on_a_hooks_ask_alone`, `facts_lays_the_note_read_only_and_changes_names_what_moved` and `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: the loop save's records the hooks' with the claim (measured 2026-12-24); migration `0083`'s checks; review, over `src/hooks/door.rs`'s `answer`: the act and its outcome run in a spawned task, and the bound waits for its hand-over (`src/timeouts_tests.rs`); `an_ask_whose_outcome_cannot_be_recorded_is_answered_unavailable`: give the answer whatever its record, and `facts` answers `Facts`; `the_last_ask_is_the_one_before_this_ones_first_record`: drop the person from the last ask, and another person's under the same claim is taken; `a_brief_too_soon_lists_nothing`: bound the listings alone, and a second `changes` answers; `a_brief_whose_folder_was_not_listed_says_first_it_was_not_checked` in `src/hooks_tests.rs`: drop the first line, and the brief does not open with it; `a_brief_whose_folder_could_not_be_listed_records_failed` in `src/hooks_door_tests.rs`: record by the answer alone, and the brief reads `ok`; `a_hooks_save_whose_commit_goes_unknown_takes_no_outcome`: mark no unknown fate at the save, and the door's record reads `failed` (measured 2026-12-24); `a_waiting_switch_goes_before_a_hooks_act_queued_ahead_of_it`, re-aimed at a staging: a staging that gets the reservation while a switch waits is `busy` and writes no request |
 | a hooks turn's provenance is the server's own listing: at `brief` and `turn_ended` the agent's folder is listed through `weaver-claude`, bounded and cut, every entry met counted against the bound, a file's size and owner read from the descriptor it was hashed through, and the difference from the last listing is one append-only row naming each file added, changed and removed with its digest, a listing that moved nothing writing none; the listing and its row are taken under the agent's listing lock, so an older listing never commits after a newer one, and a listing not recorded answers `unavailable`; a `turn_ended` within 2 s is `too_soon` (section 2.17) | `src/hooks_door_tests.rs`, `a_hooks_turns_provenance_is_the_servers_own_listing`; perturbation in `src/hooks_door_tests.rs`, `a_listing_is_taken_once_the_agents_listing_lock_is_held`: list before the lock, and the file written while the ask waited is not in its row (measured 2026-12-24); `src/hooks_tests.rs`, `a_listings_difference_names_each_file_added_changed_and_removed`; `src/hooks_folder_tests.rs`, `a_listing_past_its_file_bound_is_cut_and_says_so`; migration `0083`'s trigger refuses an update or delete (measured 2026-12-23); a loop version saved by `save_loop` names its session, turn and path, and the loop editor names who last wrote its file, "writer unknown" until a record names it: `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: count every first record of the session as a turn's end, and its first save falls in turn 2; `the_loop_editor_names_a_hooks_save_and_who_last_wrote_its_file`: read the hooks' listings for no writer, and the turn's end leaves the file's writer unknown; count no other record, and two hooks turns naming the head's content say nothing of the second (measured 2026-12-24); `brief_names_a_planted_file_at_any_depth` in `src/hooks_tests.rs`: judge a path by its first part, and `loops/CLAUDE.md` is not warned of; `a_digest_that_fails_answers_the_bytes_it_read` in `src/hooks_folder_tests.rs`: answer no bytes for a read past the bound, and it reads 0; `a_listing_of_empty_folders_past_its_bound_is_cut`, its folders split in two: count no entry, and the listing is not cut (measured 2026-12-24) |
-| a session asks no install and no removal: once the staging's code act lands, the door's asks are `brief`, `changes`, `turn_ended`, `facts`, `save_loop`, `stage_loop`, `stage_removal` and `stage_withdraw`, and `loops` and `read_loop` where the operator rules they stay; `install_loop` and `remove_loop` are `ask_unknown` before any record, and the stored records of those asks read as they were saved (section 2.17, the operator's ruling of 2026-12-24) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| a staging writes one request and changes nothing on the agent: `stage_loop` and `stage_removal` take `operator` on the agent, `stage_loop` a saved version of the agent's alone, each refusal one record and a version of another agent or of none `not_found` with the install's own sentence; the request and its `ok` outcome commit in one identity transaction that ends the open request of the same name `replaced`, whatever its kind, so one request of an agent and a loop name is open at a time and every request ends exactly once; no frame leaves the server; the answer names what was staged, that a person carries it out and the request it replaced (section 2.17) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| a session withdraws its person's own staging: `stage_withdraw` ends the open request of its name `withdrawn` where the mapped person staged it, refusing `not_yours` for another person's and `not_found` where none is open, each one record, and sends nothing (section 2.17) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| a staged install is carried out by a person's click alone, and its post is tied to its request: Install and Dismiss are drawn beside an install request where `install-loop` is granted and nowhere else; the post carries the request's identity, the request is resolved first, one no longer open or posted fields that differ from its stored ones are 409 with nothing sent, and the install asks the stored version, name and cap, never the posted ones, so a page drawn before a later staging never installs its older version under the newer request; every try's `loop_install` row names the request; under the person's session, grants and the ceiling, through the console's install and gate-con's enrollment; nothing of it is sent by the door; the listener's outcome write of a try naming the request, after a 202 too, ends it `installed` only where `ok`, any other outcome leaving it open (sections 2.17 and 6.5) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| a staged removal is carried out by a person's click alone, and its post is tied to its request: Remove and Dismiss are drawn beside a removal request where `remove-loop` is granted and nowhere else; the post carries the request's identity, resolved first, 409 with nothing sent for one no longer open or a name that differs, the removal asking the stored name; every try's row names the request; under the person's session, grants and the ceiling; nothing of it is sent by the door; the listener's outcome write of a try naming the request ends it `removed` only where `ok` (sections 2.17 and 6.5) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| a Dismiss is a person's audited write: a live grant on the agent, an agent without one answered as unknown; the request resolved under its agent; then the grant its kind takes, `install-loop` or `remove-loop`, unless the person staged it, with one refusal record; its first record before and its `ok` outcome committed with the end, a request no longer open 409 with `failed` (section 2.17) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| the requests are dropped when the agent leaves the hooks or is retired: a switch to `column` ends every open request of the agent, of either kind, `dropped` in its version's write; a retirement, the host's and the web's, ends them `dropped` in its own write; a switch refused drops none, and a force-close, which leaves the path `hooks` and marked, drops none; a try in flight when its request ends runs on, and the lane says so (section 2.17) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| what came of a staging is told: the Loop lane draws the agent's open requests of both kinds to every grant holder, with each try and what came of it, its link counting them; the Agents list counts beside the agent's word the requests the person may carry out, install requests under `install-loop` and removal requests under `remove-loop`, and says to every admin where an open request stands that no enabled person can carry out; `changes` names each request that ended since the session's last ask, by its kind, loop, version, cap and end; `brief` lists the open requests and the ten latest ended, and says to save and stage and that a person installs and removes (sections 2.8, 2.17 and 6.5) | perturbation, **owed** to the staging's code act. **No instrument stands** |
-| `facts` and `changes` say what is laid without a read of the agent: `facts` names the installs and removals recorded `ok` since the latest load the window holds, or all where it holds none, each by its loop's name, version and cap, and the agent's open requests; `changes` names each install's and removal's name, version, kind and outcome, and the requests replaced or dropped. As built `facts` names the latest load's loops by name and digest alone and `changes` an install or a removal by its time alone (section 2.17) | perturbation, **owed** to the staging's code act. **No instrument stands** |
+| a session asks no install and no removal: the door's asks are `brief`, `changes`, `turn_ended`, `facts`, `save_loop`, `stage_loop`, `stage_removal` and `stage_withdraw`; `install_loop`, `remove_loop`, `loops` and `read_loop` are `ask_unknown` before any record, and the stored records of those asks, the door's and the verbs' under the method `hooks`, and their `loop_install` rows, read as they were saved, on the audit and in `changes` (section 2.17, the operator's ruling of 2026-12-24) | perturbation in `src/hooks_door_tests.rs`, `the_four_asks_are_no_asks_and_their_stored_records_read_as_saved`: keep `install_loop` among the door's asks, and its line is answered `malformed`, not `ask_unknown` (measured 2026-12-24); and `the_door_serves_its_eight_asks_and_nothing_a_session_may_never_do` in `src/hooks_tests.rs` |
+| a staging writes one request and changes nothing on the agent: `stage_loop` and `stage_removal` take `operator` on the agent, `stage_loop` a saved version of the agent's alone, each refusal one record and a version of another agent or of none `not_found` with the install's own sentence; the request and its `ok` outcome commit in one identity transaction that ends the open request of the same name `replaced`, whatever its kind, so one request of an agent and a loop name is open at a time and every request ends exactly once; no frame leaves the server; the answer names what was staged, that a person carries it out and the request it replaced (section 2.17) | perturbation in `src/staging_tests.rs`, `one_request_of_a_name_is_open_and_each_ends_once`: end no open request at a staging, and the store's index refuses the second staging of the name (measured 2026-12-24); migration `0086`'s index and triggers, refused there by statement: an end written again, a delete, a second open request of a name, a request naming no saved version; `a_staging_is_refused_off_the_hooks_and_without_operator`; in `src/hooks_door_tests.rs`, `a_staging_writes_one_request_and_sends_nothing` and `a_staging_takes_operator_on_the_agent` |
+| a session withdraws its person's own staging: `stage_withdraw` ends the open request of its name `withdrawn` where the mapped person staged it, refusing `not_yours` for another person's and `not_found` where none is open, each one record, and sends nothing (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `a_session_withdraws_its_persons_own_staging`: read no stager before the first record, and another person's request is refused by the write's `failed` outcome, not one refusal record (measured 2026-12-24) |
+| a staged install is carried out by a person's click alone, and its post is tied to its request: Install and Dismiss are drawn beside an install request where `install-loop` is granted and nowhere else; the post carries the request's identity, the request is resolved first, one no longer open or posted fields that differ from its stored ones are 409 with nothing sent, and the install asks the stored version, name and cap, never the posted ones, so a page drawn before a later staging never installs its older version under the newer request; every try's `loop_install` row names the request, the store refusing one whose fields differ; under the person's session, grants and the ceiling, through the console's install and gate-con's enrollment; nothing of it is sent by the door; the listener's outcome write of a try naming the request, after a 202 too, ends it `installed` only where `ok`, any other outcome leaving it open (sections 2.17 and 6.5) | perturbation in `src/staging_tests.rs`, `a_staged_install_is_installed_by_a_persons_click_and_ends_installed`: end the request at any outcome, and the refused install ends it (measured 2026-12-24); `a_post_off_its_request_sends_nothing`; `an_install_answered_after_a_202_ends_its_request`; `a_try_asks_its_requests_stored_fields`: drop the cap from the store's check, and a try at another cap stands (measured 2026-12-24) |
+| a staged removal is carried out by a person's click alone, and its post is tied to its request: Remove and Dismiss are drawn beside a removal request where `remove-loop` is granted and nowhere else; the post carries the request's identity, resolved first, 409 with nothing sent for one no longer open or a name that differs, the removal asking the stored name; every try's row names the request; under the person's session, grants and the ceiling; nothing of it is sent by the door; the listener's outcome write of a try naming the request ends it `removed` only where `ok` (sections 2.17 and 6.5) | perturbation in `src/staging_tests.rs`, `a_staged_removal_is_removed_by_a_persons_click_and_ends_removed`: resolve no request at a removal, and a post naming another name is sent (measured 2026-12-24) |
+| a Dismiss is a person's audited write: a live grant on the agent, an agent without one answered as unknown; the request resolved under its agent; then the grant its kind takes, `install-loop` or `remove-loop`, unless the person staged it, with one refusal record; its first record before and its `ok` outcome committed with the end, a request no longer open 409 with `failed` (section 2.17) | perturbation in `src/staging_tests.rs`, `a_dismiss_is_a_persons_audited_write`: drop the stager's exception, and the Dismiss of the request cat staged is refused 403 (measured 2026-12-24) |
+| the requests are dropped when the agent leaves the hooks or is retired: a switch to `column` ends every open request of the agent, of either kind, `dropped` in its version's write; a retirement, the host's and the web's, ends them `dropped` in its own write, a write that would retire the agent naming no record refused while one stands open; a switch refused drops none, and a force-close, which leaves the path `hooks` and marked, drops none; a try in flight when its request ends runs on, and the lane says so (section 2.17) | perturbation in `src/staging_tests.rs`, `the_requests_drop_at_a_switch_and_at_a_retirement`: drop nothing at the switch, and its request stays open; raise nothing at a retirement naming no record, and the unrecorded one passes (measured 2026-12-24); `a_web_retirement_drops_the_open_requests`; `a_try_whose_request_ended_runs_on_and_the_lane_says_so`; in `src/hooks_door_tests.rs`, `a_switch_to_the_column_drops_the_requests_and_a_force_close_none` |
+| what came of a staging is told: the Loop lane draws the agent's open requests of both kinds to every grant holder, with each try and what came of it, its link counting them; the Agents list counts beside the agent's word the requests the person may carry out, install requests under `install-loop` and removal requests under `remove-loop`, and says to every admin where an open request stands that no enabled person can carry out; `changes` names each request that ended since the session's last ask, by its kind, loop, version, cap and end; `brief` lists the open requests and the ten latest ended, and says to save and stage and that a person installs and removes (sections 2.8, 2.17 and 6.5) | perturbation in `src/staging_tests.rs`, `the_agents_list_counts_the_requests_a_person_may_carry_out`: count every open request whatever the grants, and the observer is counted one (measured 2026-12-24); `a_staged_removal_is_removed_by_a_persons_click_and_ends_removed` for the lane drawn to an observer; in `src/hooks_door_tests.rs`, `brief_and_changes_tell_the_session_what_came_of_its_stagings` |
+| `facts` and `changes` say what is laid without a read of the agent: `facts` names the installs and removals recorded `ok` since the latest load the window holds, by that load's own clock, or all where it holds none or names no time, each by its loop's name, version and cap, and the agent's open requests; `changes` names each install's and removal's name, version, kind and outcome, and the requests replaced or dropped (section 2.17) | perturbation in `src/staging_tests.rs`, `facts_names_the_installs_since_the_latest_load_and_the_open_requests`: read every install whatever the load, and the note after a later load names it (measured 2026-12-24); in `src/hooks_door_tests.rs`, `the_four_asks_are_no_asks_and_their_stored_records_read_as_saved` for `changes` |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.
@@ -17780,9 +17753,7 @@ act that lands it states what removal makes it fail and confirms it does.
 **A row marked owed has no instrument and is not counted as enforced.**
 Two stand so marked as of 2026-10-16, and one more as of 2026-11-29, the stalled
 write of a pull's transfer, which the act moving the model onto the appliance's models
-disk leaves owed. Nine more stand so marked as of 2026-12-24, the claims of a session's
-staging and a person's install or removal of it (section 2.17), owed to the staging's code
-act.
+disk leaves owed.
 The pull request of the
 in-transition
 `show` of 2026-10-16 stood up an `in_transition` claiming no state and ended
@@ -18496,9 +18467,8 @@ a `web-` assertion beside `weaver-admin`'s.
   recommended, pending the operator's word, is that `loops` and `read_loop` leave the door with
   `install_loop` and `remove_loop`, on the operator's line of 2026-12-24, "I don't think Claude Code
   even needs to touch the internals of the agent": a session installs and removes nothing it would
-  read back. As built, `facts` names the latest load's loops by name and digest alone, and `changes`
-  an install or a removal by its time alone, so the code act extends both, owed: `facts` with the
+  read back. The staging's code act built the default: both left the door, and `facts` names the
   installs and removals recorded `ok` since the latest load and the open requests, and `changes`
-  with each install's and removal's name, version, kind and outcome and the requests replaced or
-  dropped. The other outcome keeps both as built, the person's held reads through admin-con under
-  `read-loop`. Settled by the operator, then the staging's code act.
+  each install's and removal's name, version, kind and outcome and the requests replaced or
+  dropped. The other outcome brings both back as they stood, the person's held reads through
+  admin-con under `read-loop`. Settled by the operator.

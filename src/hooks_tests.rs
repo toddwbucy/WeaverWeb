@@ -203,6 +203,7 @@ fn brief_names_a_planted_file_the_operator_did_not_write_first() {
         operator: 1000,
         service: Some(2000),
         listed: Ok(&listed),
+        requests: Ok((&[], &[])),
     });
     assert!(
         text.starts_with(
@@ -246,6 +247,7 @@ fn every_text_the_door_says_stays_within_its_bound() {
         operator: 1000,
         service: Some(2000),
         listed: Ok(&listed),
+        requests: Ok((&[], &[])),
     });
     assert!(text.chars().count() <= notes::BRIEF_MOST);
     assert!(text.ends_with("(cut at its bound)\n"), "a cut text says so");
@@ -255,20 +257,31 @@ fn every_text_the_door_says_stays_within_its_bound() {
     );
     let acts: Vec<crate::store::hooks::Act> = (0..500)
         .map(|_| crate::store::hooks::Act {
-            action: "install-loop".to_owned(),
+            action: "load".to_owned(),
             at: chrono::Utc::now(),
         })
         .collect();
-    let changes = notes::changes(&acts, None, None, true);
+    let moved = notes::Moved {
+        acts: &acts,
+        tries: &[],
+        ended: &[],
+        shut_out: true,
+    };
+    let changes = notes::changes(&moved, None, None);
     assert!(changes.chars().count() <= notes::CHANGES_MOST);
     // **A file that shuts the service out is said** (Spec 8.4).
     assert!(changes.contains(notes::SHUT_OUT), "{changes}");
-    assert!(!notes::changes(&acts[..1], None, None, false).contains(notes::SHUT_OUT));
+    let one = notes::Moved {
+        acts: &acts[..1],
+        shut_out: false,
+        ..moved
+    };
+    assert!(!notes::changes(&one, None, None).contains(notes::SHUT_OUT));
     assert!(notes::column_line("karl").contains("Claude Code's column holds the agent karl"));
 }
 
 #[test]
-fn the_door_serves_its_nine_asks_and_nothing_a_session_may_never_do() {
+fn the_door_serves_its_eight_asks_and_nothing_a_session_may_never_do() {
     assert_eq!(
         hooks::ASKS,
         [
@@ -277,10 +290,9 @@ fn the_door_serves_its_nine_asks_and_nothing_a_session_may_never_do() {
             "turn_ended",
             "facts",
             "save_loop",
-            "loops",
-            "read_loop",
-            "install_loop",
-            "remove_loop",
+            "stage_loop",
+            "stage_removal",
+            "stage_withdraw",
         ]
     );
     // **Each item of the never-list is no ask of the door** (Spec 2.17).
@@ -307,6 +319,12 @@ fn the_door_serves_its_nine_asks_and_nothing_a_session_may_never_do() {
         "as",
         "dial",
         "turn",
+        // **A session asks no install and no removal** (Spec 2.17, the
+        // operator's ruling of 2026-12-24), and reads nothing laid.
+        "install_loop",
+        "remove_loop",
+        "loops",
+        "read_loop",
     ] {
         assert!(!hooks::ASKS.contains(&never), "{never}");
     }
@@ -353,9 +371,9 @@ fn a_query_with_no_verdict_reads_what_is_not_proved() {
 }
 
 /// **The acting asks are every ask but `brief` and `changes`** (Spec 2.17,
-/// the Planner's rider of 2026-12-24): `loops` and `read_loop` among them,
-/// though they read alone, since a session works the agent only while the
-/// hooks hold it.
+/// the Planner's rider of 2026-12-24): the three stagings among them,
+/// though they change nothing on the agent, since a session works the
+/// agent only while the hooks hold it.
 #[test]
 fn every_ask_but_brief_and_changes_is_an_acting_ask() {
     let mut acting = Vec::new();
@@ -368,8 +386,8 @@ fn every_ask_but_brief_and_changes_is_an_acting_ask() {
         let mut line = line.as_object().unwrap().clone();
         let fields: &[&str] = match word {
             "save_loop" => &["path", "expected"],
-            "read_loop" | "remove_loop" => &["name"],
-            "install_loop" => &["name", "cap", "version"],
+            "stage_removal" | "stage_withdraw" => &["name"],
+            "stage_loop" => &["name", "cap", "version"],
             _ => &[],
         };
         line.retain(|k, _| {
@@ -387,10 +405,9 @@ fn every_ask_but_brief_and_changes_is_an_acting_ask() {
             "turn_ended",
             "facts",
             "save_loop",
-            "loops",
-            "read_loop",
-            "install_loop",
-            "remove_loop"
+            "stage_loop",
+            "stage_removal",
+            "stage_withdraw"
         ]
     );
 }
@@ -417,6 +434,7 @@ fn brief_names_a_planted_file_at_any_depth() {
         operator: 1000,
         service: Some(2000),
         listed: Ok(&listed),
+        requests: Ok((&[], &[])),
     });
     assert!(
         text.starts_with(
@@ -437,6 +455,7 @@ fn a_brief_whose_folder_was_not_listed_says_first_it_was_not_checked() {
         operator: 1000,
         service: Some(2000),
         listed: Err("the service did not answer"),
+        requests: Ok((&[], &[])),
     });
     assert!(
         text.starts_with(

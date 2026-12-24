@@ -1,4 +1,5 @@
 //! conforms: web-the-loop-lane-lays-reads-and-removes-loops-by-name
+//! conforms: web-a-staged-request-is-carried-out-by-a-persons-click-alone
 //!
 //! **The Loop lane's loops** (Spec 6.5, act d; the operator's approval of
 //! s115 on 2026-12-18): the agent's laid loops, asked of admin through
@@ -17,7 +18,17 @@
 //!   gate-con's enrollment after it stands and the answer says what came of
 //!   it;
 //! - `POST /agents/{agent}/cycle/loops/remove`, `name`: the loop removed
-//!   (`remove-loop`).
+//!   (`remove-loop`);
+//! - `POST /agents/{agent}/cycle/loops/dismiss`, `request`: a staged
+//!   request dismissed (Spec 2.17), a person's audited write.
+//!
+//! **A request a session staged is carried out here alone** (Spec 2.17; the
+//! operator's ruling of 2026-12-24): the install's and the removal's forms
+//! drawn beside an open request carry its identity, `request`; the request
+//! is resolved under the agent before any ask, one not open or whose stored
+//! fields differ from the posted ones refused 409 with nothing sent and no
+//! record, and the try asks the stored fields and names the request on its
+//! row beside its first record, so the listener's outcome write ends it.
 //!
 //! The steps are the Loop tab's (`surfaces::loop_install`): the agent's
 //! identity and the form parsed (400, no record: a name out of the
@@ -49,7 +60,9 @@ use crate::link::frames::VerbOutcome;
 use crate::link::gate_enrollment::{Gate, Installed};
 use crate::link::listener::{Act, LoopBack, LoopName, LoopsBack};
 use crate::store::Store;
+use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
+use crate::store::loop_request::{Kind, Refused, Request as LoopRequest, is_request_id};
 use crate::surfaces::loop_install::{
     Admitted, NOT_CONFIRMED, NOTHING_SAVED, admitted, in_its_words, is_loop_id, refused_answer,
     unconfirmed,
@@ -101,6 +114,16 @@ pub struct NameForm {
     name: String,
 }
 
+/// **The removal's form**: the name, and the request it is asked from
+/// where the form is drawn beside one (Spec 2.17).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveForm {
+    name: String,
+    #[serde(default)]
+    request: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
@@ -110,7 +133,28 @@ pub struct InstallForm {
     /// The saved version the button names, so a version saved after the
     /// page was drawn is never the one laid.
     loop_id: String,
+    /// The request the form is drawn beside, if any (Spec 2.17).
+    #[serde(default)]
+    request: Option<String>,
 }
+
+/// **A Dismiss's form**: the request's identity alone.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DismissForm {
+    request: String,
+}
+
+/// A Dismiss's first record's action.
+pub const DISMISS_ACTION: &str = crate::store::loop_request::DISMISS_ACTION;
+/// **A request the agent holds none of**, said.
+pub const NO_SUCH_REQUEST: &str = "No staged request of this agent has that identity.";
+/// **A post whose fields differ from its request's stored ones**, said.
+pub const NOT_THE_REQUEST: &str = "The form's fields are not the request's stored ones, so nothing was sent; draw the Loop lane again.";
+/// **A Dismiss for want of the grant its kind takes**, said.
+pub const DISMISS_NOT_GRANTED: &str = "Your grants on this agent do not carry the line this request's kind takes, and you did not stage it.";
+/// The heading of a Dismiss refused.
+pub const DISMISS_REFUSED: &str = "A staged request not dismissed";
 
 /// **The saved version an install form offers**: its number and its
 /// identity, which the form carries.
@@ -154,7 +198,8 @@ pub(crate) fn forms(granted: &BTreeSet<String>, head: Option<Offered>) -> LoopFo
 
 /// The cycle's loops' routes, taking the reading surface's seams.
 pub fn routes(seams: Seams) -> Router<Store> {
-    let (list_seams, read_seams, remove_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let (list_seams, read_seams, remove_seams, dismiss_seams) =
+        (seams.clone(), seams.clone(), seams.clone(), seams.clone());
     #[cfg(feature = "enrollment")]
     let router = {
         let install_seams = seams.clone();
@@ -168,7 +213,12 @@ pub fn routes(seams: Seams) -> Router<Store> {
                     let seams = install_seams.clone();
                     async move {
                         let which = match form {
-                            Ok(Form(f)) => judged_install(&f.name, f.max_decodes, &f.loop_id),
+                            Ok(Form(f)) => judged_install(
+                                &f.name,
+                                f.max_decodes,
+                                &f.loop_id,
+                                f.request.as_deref(),
+                            ),
                             Err(_) => Err(NOT_THE_FORM.to_owned()),
                         };
                         ask(store, &seams, headers, agent, which).await
@@ -225,11 +275,32 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(agent): Path<String>,
-                      form: Result<Form<NameForm>, FormRejection>| {
+                      form: Result<Form<RemoveForm>, FormRejection>| {
                     let seams = remove_seams.clone();
                     async move {
-                        let which = named(form).map(Which::Remove);
+                        let which = match form {
+                            Ok(Form(f)) => judged_removal(&f.name, f.request.as_deref()),
+                            Err(_) => Err(NOT_THE_FORM.to_owned()),
+                        };
                         ask(store, &seams, headers, agent, which).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/cycle/loops/dismiss",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      form: Result<Form<DismissForm>, FormRejection>| {
+                    let seams = dismiss_seams.clone();
+                    async move {
+                        let request = match form {
+                            Ok(Form(f)) if is_request_id(&f.request) => Ok(f.request),
+                            _ => Err(NOT_THE_FORM.to_owned()),
+                        };
+                        dismiss(store, &seams, headers, agent, request).await
                     }
                 },
             ),
@@ -240,10 +311,11 @@ pub fn routes(seams: Seams) -> Router<Store> {
 enum Which {
     List,
     Read(LoopName),
-    Remove(LoopName),
-    /// The name, the cap and the saved version's identity.
+    /// The name, and the request it is asked from.
+    Remove(LoopName, Option<String>),
+    /// The name, the cap, the saved version's identity and the request.
     #[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
-    Install(LoopName, u64, String),
+    Install(LoopName, u64, String, Option<String>),
 }
 
 impl Which {
@@ -251,7 +323,7 @@ impl Which {
         match self {
             Which::List => LIST_ACTION,
             Which::Read(_) => READ_ACTION,
-            Which::Remove(_) => REMOVE_ACTION,
+            Which::Remove(..) => REMOVE_ACTION,
             Which::Install(..) => INSTALL_ACTION,
         }
     }
@@ -267,7 +339,12 @@ fn named(form: Result<Form<NameForm>, FormRejection>) -> Result<LoopName, String
 
 /// An install form's loop, cap and saved version, judged.
 #[cfg_attr(not(feature = "enrollment"), allow(dead_code))]
-fn judged_install(name: &str, cap: u64, loop_id: &str) -> Result<Which, String> {
+fn judged_install(
+    name: &str,
+    cap: u64,
+    loop_id: &str,
+    request: Option<&str>,
+) -> Result<Which, String> {
     let name = LoopName::new(name)?;
     if !crate::link::admin_service::MAX_DECODES.contains(&cap) {
         return Err(CAP_OUTSIDE.to_owned());
@@ -275,7 +352,65 @@ fn judged_install(name: &str, cap: u64, loop_id: &str) -> Result<Which, String> 
     if !is_loop_id(loop_id) {
         return Err(NOT_THE_FORM.to_owned());
     }
-    Ok(Which::Install(name, cap, loop_id.to_owned()))
+    Ok(Which::Install(
+        name,
+        cap,
+        loop_id.to_owned(),
+        judged_request(request)?,
+    ))
+}
+
+/// A removal form's loop and request, judged.
+fn judged_removal(name: &str, request: Option<&str>) -> Result<Which, String> {
+    Ok(Which::Remove(
+        LoopName::new(name)?,
+        judged_request(request)?,
+    ))
+}
+
+/// A form's request, of its identity's shape where it names one.
+fn judged_request(request: Option<&str>) -> Result<Option<String>, String> {
+    match request {
+        None => Ok(None),
+        Some(r) if is_request_id(r) => Ok(Some(r.to_owned())),
+        Some(_) => Err(NOT_THE_FORM.to_owned()),
+    }
+}
+
+/// **The request a post names, resolved under the agent before any ask**
+/// (Spec 2.17): none, 404; one no longer open, 409 saying how it ended;
+/// one of another kind or whose stored fields differ from the posted ones,
+/// 409. Nothing is sent and no record written for any of them.
+async fn resolved(
+    store: &Store,
+    agent: &crate::store::key::AgentId,
+    request: &str,
+    kind: Kind,
+    name: &str,
+    install: Option<(u64, &str)>,
+) -> Result<Result<LoopRequest, (StatusCode, String)>, Response> {
+    let found = store.loop_request(agent, request).await.map_err(fault)?;
+    let Some(found) = found else {
+        return Ok(Err((StatusCode::NOT_FOUND, NO_SUCH_REQUEST.to_owned())));
+    };
+    if let Some(end) = found.end_said() {
+        return Ok(Err((
+            StatusCode::CONFLICT,
+            format!("This request ended {end}, so nothing was sent."),
+        )));
+    }
+    let same = found.kind == kind
+        && found.name == name
+        && match install {
+            Some((cap, loop_id)) => {
+                found.max_decodes == Some(cap) && found.loop_id.as_deref() == Some(loop_id)
+            }
+            None => true,
+        };
+    if !same {
+        return Ok(Err((StatusCode::CONFLICT, NOT_THE_REQUEST.to_owned())));
+    }
+    Ok(Ok(found))
 }
 
 /// **The answer page's headings**, each ask's four by what came of it
@@ -466,7 +601,7 @@ async fn ask(
     // **The name asked**, by which a read's status is said, whatever name
     // admin's answer carries.
     let asked_name = match &which {
-        Which::Read(name) | Which::Remove(name) | Which::Install(name, ..) => {
+        Which::Read(name) | Which::Remove(name, _) | Which::Install(name, ..) => {
             Some(name.as_str().to_owned())
         }
         Which::List => None,
@@ -514,19 +649,44 @@ async fn ask(
                 }),
             )
         }
-        Which::Remove(loop_name) => {
+        Which::Remove(loop_name, request) => {
+            // **A removal from a request asks the stored name** (Spec 2.17),
+            // the request resolved first.
+            if let Some(request) = &request {
+                match resolved(
+                    &store,
+                    &id,
+                    request,
+                    Kind::Removal,
+                    loop_name.as_str(),
+                    None,
+                )
+                .await
+                {
+                    Ok(Ok(_)) => {}
+                    Ok(Err((status, why))) => {
+                        return refused_form(&store, seams, &headers, agent, status, why).await;
+                    }
+                    Err(answer) => return answer,
+                }
+            }
             let (listener, task_agent) = (seams.asker.clone(), id.clone());
             (
                 REMOVED,
                 tokio::spawn(async move {
                     let (_admission, asked) = listener
-                        .ask_under(admission, &asker, &task_agent, Act::RemoveLoop(loop_name))
+                        .ask_under(
+                            admission,
+                            &asker,
+                            &task_agent,
+                            Act::RemoveLoop(loop_name, request),
+                        )
                         .await;
                     asked?.answer().await.map(Back::Removed)
                 }),
             )
         }
-        Which::Install(loop_name, cap, loop_id) => {
+        Which::Install(loop_name, cap, loop_id, request) => {
             #[cfg(feature = "enrollment")]
             {
                 // **The grant of `install-loop` before the version** (#489):
@@ -556,6 +716,35 @@ async fn ask(
                     }
                     Err(answer) => return answer,
                 }
+                // **An install from a request asks the stored version, name
+                // and cap** (Spec 2.17), the request resolved after the grant
+                // and before the version, as every post's fields are.
+                let (loop_name, cap, loop_id) = match &request {
+                    None => (loop_name, cap, loop_id),
+                    Some(request) => match resolved(
+                        &store,
+                        &id,
+                        request,
+                        Kind::Install,
+                        loop_name.as_str(),
+                        Some((cap, &loop_id)),
+                    )
+                    .await
+                    {
+                        Ok(Ok(found)) => {
+                            match (LoopName::new(&found.name), found.max_decodes, found.loop_id) {
+                                (Ok(name), Some(cap), Some(loop_id)) => (name, cap, loop_id),
+                                _ => {
+                                    return fault(anyhow::anyhow!("a stored request is not whole"));
+                                }
+                            }
+                        }
+                        Ok(Err((status, why))) => {
+                            return refused_form(&store, seams, &headers, agent, status, why).await;
+                        }
+                        Err(answer) => return answer,
+                    },
+                };
                 // **The version the button named**, never the head at post
                 // time: a version saved since the page was drawn is not laid.
                 let version = match store.loop_version(&id, &loop_id).await {
@@ -580,7 +769,10 @@ async fn ask(
                     version.text.into_bytes(),
                 )
                 .and_then(|i| i.named(loop_name.as_str(), Some(cap)))
-                {
+                .and_then(|i| match &request {
+                    Some(request) => i.from_request(request),
+                    None => Ok(i),
+                }) {
                     Ok(install) => install,
                     Err(why) => {
                         return fault(anyhow::anyhow!("a saved version is not installable: {why}"));
@@ -610,7 +802,7 @@ async fn ask(
             }
             #[cfg(not(feature = "enrollment"))]
             {
-                let _ = (loop_name, cap, loop_id, admission, asker);
+                let _ = (loop_name, cap, loop_id, request, admission, asker);
                 return (StatusCode::NOT_FOUND, "no install here").into_response();
             }
         }
@@ -775,4 +967,356 @@ async fn ask(
         replaces: (what == INSTALLED).then_some(INSTALL_REPLACES),
     };
     served(status, page)
+}
+
+/// **A person's Dismiss of a staged request** (Spec 2.17), in the admin
+/// writes' order: the identities parsed (400, no record); the session; a
+/// live grant on the agent, none answered as an unknown agent with one
+/// refusal record; the request resolved under the agent (unknown 404, no
+/// record); the grant its kind takes, `install-loop` or `remove-loop`,
+/// unless the person staged it (403, one refusal record); then its first
+/// record, `loop dismiss` on the staging's target, and its `ok` outcome
+/// committed with the end in one identity transaction that checks the
+/// session and the grant again. A request no longer open is 409 saying how
+/// it ended, its first record `failed`. A Dismiss sends nothing.
+async fn dismiss(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    request: Result<String, String>,
+) -> Response {
+    if !is_agent_id(&agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    let request = match request {
+        Ok(request) => request,
+        Err(why) => {
+            return refused_form(&store, seams, &headers, agent, StatusCode::BAD_REQUEST, why)
+                .await;
+        }
+    };
+    let id: crate::store::key::AgentId = match agent.parse() {
+        Ok(id) => id,
+        Err(e) => return fault(anyhow::Error::msg(e)),
+    };
+    let session = match session_of(&store, &seams.policy, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
+    let principal = || Principal::Person {
+        person_id: &session.person_id,
+        method: PersonMethod::Session,
+    };
+    let granted = match store.roles_on(&session.person_id, &id).await {
+        Ok(roles) => !roles.is_empty(),
+        Err(e) => return fault(e),
+    };
+    if !granted {
+        return match store
+            .audit_refusal(
+                principal(),
+                Target::Agent(id.as_str()),
+                DISMISS_ACTION,
+                "no grant on the agent",
+            )
+            .await
+        {
+            Ok(_) => super::reading::not_found(),
+            Err(e) => fault(e.context("the refusal could not be recorded")),
+        };
+    }
+    let found = match store.loop_request(&id, &request).await {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            return refused_form(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::NOT_FOUND,
+                NO_SUCH_REQUEST.to_owned(),
+            )
+            .await;
+        }
+        Err(e) => return fault(e),
+    };
+    if found.person_id != session.person_id {
+        let verbs = match store.verbs_on(&session.person_id, &id).await {
+            Ok(verbs) => verbs,
+            Err(e) => return fault(e),
+        };
+        if !verbs.contains(found.kind.verb()) {
+            if let Err(e) = store
+                .audit_refusal(
+                    principal(),
+                    Target::Agent(id.as_str()),
+                    DISMISS_ACTION,
+                    "the roles held on the agent do not carry the verb",
+                )
+                .await
+            {
+                return fault(e.context("the refusal could not be recorded"));
+            }
+            return refused_form(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::FORBIDDEN,
+                DISMISS_NOT_GRANTED.to_owned(),
+            )
+            .await;
+        }
+    }
+    let target = match (&found.kind, &found.loop_id) {
+        (Kind::Install, Some(loop_id)) => Target::Loop(loop_id),
+        _ => Target::Agent(id.as_str()),
+    };
+    let first = match store.audit_first(principal(), target, DISMISS_ACTION).await {
+        Ok(first) => first,
+        Err(e) => return fault(e),
+    };
+    // **The write runs in a task the request cannot cut**, so its outcome
+    // stands as it ended.
+    let (task_store, task_person, task_request, task_first, task_id) = (
+        store.clone(),
+        session.person_id.clone(),
+        request.clone(),
+        first.clone(),
+        id.clone(),
+    );
+    let session_id = session.session_id;
+    let written = tokio::spawn(async move {
+        let written = task_store
+            .dismiss_loop_request(
+                session_id,
+                &task_person,
+                &task_id,
+                &task_request,
+                &task_first,
+            )
+            .await;
+        let unknown = crate::store::commit::outcome_unknown(&written);
+        if !unknown
+            && !matches!(written, Ok(Ok(())))
+            && let Err(e) = task_store.audit_outcome(&task_first, false).await
+        {
+            tracing::error!("the outcome record of {task_first} was not written: {e:#}");
+        }
+        written
+    })
+    .await;
+    match written {
+        Ok(Ok(Ok(()))) => (
+            StatusCode::SEE_OTHER,
+            [
+                (
+                    header::LOCATION,
+                    format!("/agents/{}/cycle?open=staged", id.as_str()),
+                ),
+                (header::CACHE_CONTROL, "no-store".to_owned()),
+            ],
+        )
+            .into_response(),
+        Ok(Ok(Err(Refused::Ended(end)))) => {
+            refused_form(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::CONFLICT,
+                format!("This request ended {end}, so it was not dismissed."),
+            )
+            .await
+        }
+        Ok(Ok(Err(Refused::NotFound))) => {
+            refused_form(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::NOT_FOUND,
+                NO_SUCH_REQUEST.to_owned(),
+            )
+            .await
+        }
+        Ok(Ok(Err(_))) => {
+            refused_form(
+                &store,
+                seams,
+                &headers,
+                agent,
+                StatusCode::FORBIDDEN,
+                format!("{DISMISS_REFUSED}: your session or your grant ended before the write."),
+            )
+            .await
+        }
+        Ok(Err(e)) => fault(e),
+        Err(e) => fault(anyhow::anyhow!("a Dismiss's task ended: {e}")),
+    }
+}
+
+/// **The staged requests' column** (`open=staged`; Spec 2.17 and 6.5): the
+/// agent's open requests, then the latest ended, each with its tries and
+/// what came of each, drawn to every grant holder; beside an open request,
+/// Install or Remove by the grant its kind takes, and Dismiss by that grant
+/// or to the person who staged it. Drawing it asks nothing.
+pub(crate) struct StagedColumn {
+    pub(crate) note: &'static str,
+    pub(crate) open: Vec<StagedRow>,
+    pub(crate) ended: Vec<StagedRow>,
+    pub(crate) replaces: &'static str,
+}
+
+/// One request on the column.
+pub(crate) struct StagedRow {
+    pub(crate) request: String,
+    pub(crate) said: String,
+    pub(crate) staged: String,
+    /// Said against the latest load the window holds, as the laid loops
+    /// are.
+    pub(crate) status: &'static str,
+    pub(crate) end: Option<String>,
+    pub(crate) tries: Vec<String>,
+    /// An install request's form: the name, the cap and the version.
+    pub(crate) install: Option<(String, u64, String)>,
+    /// A removal request's form: the name.
+    pub(crate) remove: Option<String>,
+    pub(crate) dismiss: bool,
+}
+
+/// **What the column says first**: a session stages, and a person carries
+/// it out here.
+pub const STAGED_NOTE: &str = "A Claude Code session through the hooks stages an install or a removal; a person carries it out here, under their own session, or dismisses it. One request of a loop's name is open at a time, the latest staging replacing the one before.";
+
+/// **A try that ran on after its request ended**, said beside it (Spec
+/// 2.17).
+pub const RAN_ON: &str = "ran on after its request ended, and ended nothing";
+
+/// **A removal request said against the latest load**: whether that load
+/// runs a loop of its name.
+fn removal_status(load: Option<&crate::traceview::TraceEvent>, name: &str) -> &'static str {
+    let Some(load) = load else {
+        return crate::cycle::LOOP_NO_LOAD;
+    };
+    let runs = load
+        .raw
+        .get("payload")
+        .and_then(|p| p.get("loops"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|loops| {
+            loops
+                .iter()
+                .any(|l| l.get("name").and_then(serde_json::Value::as_str) == Some(name))
+        });
+    if runs {
+        REMOVAL_RUNS
+    } else {
+        REMOVAL_NOT_LOADED
+    }
+}
+
+/// A removal request whose loop the latest load runs.
+pub const REMOVAL_RUNS: &str = "the latest load runs a loop of this name";
+/// One whose loop it does not.
+pub const REMOVAL_NOT_LOADED: &str = "the latest load runs no loop of this name";
+
+/// The ended requests the column draws.
+pub const STAGED_ENDED_MOST: i64 = 10;
+
+/// **The column**, by the person's grants on the agent.
+pub(crate) async fn staged(
+    store: &Store,
+    agent: &crate::store::key::AgentId,
+    granted: &BTreeSet<String>,
+    person: &str,
+    load: Option<&crate::traceview::TraceEvent>,
+) -> anyhow::Result<StagedColumn> {
+    let open = store.open_loop_requests(agent).await?;
+    let ended = store.ended_loop_requests(agent, STAGED_ENDED_MOST).await?;
+    let mut rows = Vec::new();
+    for (request, is_open) in open
+        .into_iter()
+        .map(|r| (r, true))
+        .chain(ended.into_iter().map(|r| (r, false)))
+    {
+        let tries = store.loop_request_tries(&request.request_id).await?;
+        let ended_at = request
+            .end
+            .as_ref()
+            .filter(|e| e.word != "installed" && e.word != "removed")
+            .map(|e| e.at);
+        let tries = tries
+            .iter()
+            .map(|t| {
+                let came = t.outcome.as_deref().unwrap_or("no outcome yet");
+                let ran_on = match (ended_at, t.outcome_at) {
+                    (Some(end), Some(at)) => at > end,
+                    (Some(_), None) => true,
+                    _ => false,
+                };
+                format!(
+                    "{} by {} at {}{}: {came}",
+                    match request.kind {
+                        Kind::Install => "Install asked",
+                        Kind::Removal => "Remove asked",
+                    },
+                    t.person,
+                    t.asked_at.format("%Y-%m-%d %H:%M:%S UTC"),
+                    if ran_on {
+                        format!(", {RAN_ON}")
+                    } else {
+                        String::new()
+                    }
+                )
+            })
+            .collect();
+        let carries = granted.contains(request.kind.verb());
+        let install =
+            (is_open && carries && cfg!(feature = "enrollment") && request.kind == Kind::Install)
+                .then(|| {
+                    Some((
+                        request.name.clone(),
+                        request.max_decodes?,
+                        request.loop_id.clone()?,
+                    ))
+                })
+                .flatten();
+        let remove =
+            (is_open && carries && request.kind == Kind::Removal).then(|| request.name.clone());
+        rows.push((
+            is_open,
+            StagedRow {
+                said: request.said(),
+                staged: format!(
+                    "staged by {} through the hooks, the session naming itself {}, at {}",
+                    request.person,
+                    request.claimed_session,
+                    request.staged_at.format("%Y-%m-%d %H:%M:%S UTC")
+                ),
+                status: match (request.kind, request.sha256.as_deref()) {
+                    (Kind::Install, Some(sha256)) => loop_status(load, &request.name, sha256),
+                    _ => removal_status(load, &request.name),
+                },
+                end: request.end_said(),
+                tries,
+                install,
+                remove,
+                dismiss: is_open && (carries || request.person_id == person),
+                request: request.request_id,
+            },
+        ));
+    }
+    let (open, ended): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(o, _)| *o);
+    Ok(StagedColumn {
+        note: STAGED_NOTE,
+        open: open.into_iter().map(|(_, r)| r).collect(),
+        ended: ended.into_iter().map(|(_, r)| r).collect(),
+        replaces: INSTALL_REPLACES,
+    })
 }

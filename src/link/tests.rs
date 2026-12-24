@@ -2824,6 +2824,7 @@ async fn a_credential_signed_by_another_authority_is_revoked_by_the_rotation() {
         &mut lab.store.pool.acquire().await.unwrap(),
         &new_authority.fingerprint(),
         Some("lab"),
+        None,
     )
     .await
     .unwrap();
@@ -2935,6 +2936,7 @@ async fn the_revocation_read_back_asks_about_the_set_it_selected() {
     let revoked = Store::revoke_every_credential_on(
         &mut lab.store.pool.acquire().await.unwrap(),
         Some("lab"),
+        None,
     )
     .await
     .unwrap();

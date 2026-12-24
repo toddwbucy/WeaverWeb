@@ -1,3 +1,5 @@
+//! conforms: web-a-staged-request-is-carried-out-by-a-persons-click-alone
+//!
 //! **What the door's asks say** (Spec 2.17): `brief`'s text, `changes`'
 //! text, and `reference/facts.md`, each within its bound. A text names what
 //! the store and the server's own listing hold, never what a session said.
@@ -12,6 +14,7 @@ use crate::claude::asks::{Listed, ListedKind};
 use crate::store::Store;
 use crate::store::hooks::Act;
 use crate::store::key::AgentId;
+use crate::store::loop_request::{Request, Tried};
 use crate::traceview::{TraceEvent, TraceViews};
 
 /// **`brief`'s bound** (Spec 2.17), in characters.
@@ -24,6 +27,11 @@ pub const FACTS_MOST: usize = 32 << 10;
 pub const ACTS_MOST: i64 = 64;
 /// The most saved loop versions the facts name.
 pub const LOOP_VERSIONS_MOST: i64 = 32;
+/// **The ended requests `brief` lists**, the latest first (Spec 2.17, this
+/// document's election of 2026-12-24).
+pub const ENDED_MOST: i64 = 10;
+/// The most installs and removals the facts name.
+pub const TRIES_MOST: i64 = 64;
 /// The note's file in `reference/`.
 pub const FACTS_FILE: &str = "facts.md";
 
@@ -76,6 +84,9 @@ pub struct Folder<'a> {
     pub service: Option<u32>,
     /// The server's own listing, or why it could not be taken.
     pub listed: Result<&'a Listed, &'a str>,
+    /// **The agent's open requests**, and the [`ENDED_MOST`] latest ended
+    /// (Spec 2.17), or why they could not be read.
+    pub requests: Result<(&'a [Request], &'a [Request]), &'a str>,
 }
 
 /// **A planted file at any depth** (CodeRabbit and the Planner's review
@@ -128,9 +139,8 @@ pub fn brief(folder: &Folder<'_>) -> String {
         "Weaver Web: this folder is the agent {} ({}), and the hooks hold it.",
         folder.name, folder.agent
     );
-    out.push_str(
-        "How to work here: the agent's loop is a file of this folder. `weaver-hooks save_loop <path> <expected>` saves it as the agent's next loop version where the head is still the one you name, and `weaver-hooks install_loop <name> <cap> <version>` installs a saved version. A person does both on the agent page too, with Save and Install, under the same checks.\n",
-    );
+    out.push_str(HOW_TO_WORK);
+    requests_listed(&mut out, folder.requests);
     out.push_str(
         "`weaver-hooks facts` lays reference/facts.md: the schema laid, its queries, the declared entries, the prompt, the loops of the latest load and the saved loop versions.\n",
     );
@@ -173,6 +183,49 @@ pub fn brief(folder: &Folder<'_>) -> String {
     bounded(out, BRIEF_MOST)
 }
 
+/// **How to work here** (Spec 2.17): save and stage, and a person installs
+/// and removes (the operator's ruling of 2026-12-24).
+pub const HOW_TO_WORK: &str = "How to work here: the agent's loop is a file of this folder. `weaver-hooks save_loop <path> <expected>` saves it as the agent's next loop version where the head is still the one you name; a person saves on the agent page too, with Save, under the same checks. `weaver-hooks stage_loop <name> <cap> <version>` stages a saved version for an install under a loop's name and at a cap, `weaver-hooks stage_removal <name>` stages the removal of a laid loop, and `weaver-hooks stage_withdraw <name>` withdraws your own staging. This session installs and removes nothing: a person installs or removes a staged request from the agent page, with Install or Remove, or dismisses it.\n";
+
+/// **The agent's requests, as `brief` lists them** (Spec 2.17): the open
+/// ones, then the latest ended, each with its end.
+fn requests_listed(out: &mut String, requests: Result<(&[Request], &[Request]), &str>) {
+    match requests {
+        Err(why) => {
+            let _ = writeln!(out, "The staged requests could not be read: {why}");
+        }
+        Ok((open, ended)) => {
+            if open.is_empty() {
+                out.push_str("No staged request is open.\n");
+            } else {
+                out.push_str("Open for a person to carry out:\n");
+                for r in open {
+                    let _ = writeln!(
+                        out,
+                        "- {}: {}, staged by {} at {}",
+                        r.request_id,
+                        r.said(),
+                        r.person,
+                        clock(r.staged_at)
+                    );
+                }
+            }
+            if !ended.is_empty() {
+                out.push_str("Ended lately:\n");
+                for r in ended {
+                    let _ = writeln!(
+                        out,
+                        "- {}: {}, {}",
+                        r.request_id,
+                        r.said(),
+                        r.end_said().unwrap_or_default()
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// **What `brief` and `changes` say where a file shuts the service out**
 /// (Spec 8.4): its mode narrowed the access list's mask to none.
 pub const SHUT_OUT: &str =
@@ -180,14 +233,16 @@ pub const SHUT_OUT: &str =
 
 /// **`changes`' text** (Spec 2.17), at most [`CHANGES_MOST`] characters:
 /// what moved since the session's last ask, each act with its time, the
-/// latest load's loops where a load moved, and whether `facts.md` was laid
-/// again first.
-pub fn changes(
-    acts: &[Act],
-    load: Option<&TraceEvent>,
-    laid: Option<&str>,
-    shut_out: bool,
-) -> String {
+/// latest load's loops where a load moved, each install's and removal's
+/// kind, loop, version, cap and outcome, each request that ended with its
+/// end and who ended it, and whether `facts.md` was laid again first.
+pub fn changes(moved: &Moved<'_>, load: Option<&TraceEvent>, laid: Option<&str>) -> String {
+    let Moved {
+        acts,
+        tries,
+        ended,
+        shut_out,
+    } = *moved;
     let mut out = String::from("Weaver Web: since this session's last ask,\n");
     // **What the session must act on comes first**, so the bound never cuts
     // it: a file that shuts the service out, then whether the facts were
@@ -201,7 +256,10 @@ pub fn changes(
             let _ = writeln!(out, "reference/facts.md was not laid again: {why}");
         }
     }
-    for act in acts {
+    for act in acts
+        .iter()
+        .filter(|a| !SAID_BY_THE_TRIES.contains(&a.action.as_str()))
+    {
         let said = said(&act.action);
         let _ = writeln!(out, "- {said} at {}", clock(act.at));
         if act.action == "load"
@@ -215,7 +273,46 @@ pub fn changes(
             }
         }
     }
+    for tried in tries {
+        let _ = writeln!(
+            out,
+            "- {}: {} at {}",
+            tried.said(),
+            tried.outcome,
+            clock(tried.at)
+        );
+    }
+    for request in ended {
+        let _ = writeln!(
+            out,
+            "- the request {} for {} ended {}",
+            request.request_id,
+            request.said(),
+            request.end_said().unwrap_or_default()
+        );
+    }
     bounded(out, CHANGES_MOST)
+}
+
+/// **The actions an install's or removal's try says instead**, by its
+/// name, version, cap and outcome.
+const SAID_BY_THE_TRIES: &[&str] = &["install-loop", "remove-loop"];
+
+/// **What moved since a session's last ask**, as `changes` says it.
+#[derive(Clone, Copy)]
+pub struct Moved<'a> {
+    pub acts: &'a [Act],
+    pub tries: &'a [Tried],
+    pub ended: &'a [Request],
+    /// Whether a file of the folder shuts the service out.
+    pub shut_out: bool,
+}
+
+impl Moved<'_> {
+    /// Whether anything moved.
+    pub fn any(&self) -> bool {
+        !self.acts.is_empty() || !self.tries.is_empty() || !self.ended.is_empty()
+    }
 }
 
 /// **What an act's action is called**, by the first record's action.
@@ -238,6 +335,13 @@ fn clock(at: DateTime<Utc>) -> String {
 
 fn short(sha256: &str) -> &str {
     sha256.get(..12).unwrap_or(sha256)
+}
+
+/// **A load event's time**, by the agent's own clock (`wall_ms`), none
+/// where it names none.
+fn load_time(load: &TraceEvent) -> Option<DateTime<Utc>> {
+    let ms = load.raw.get("wall_ms")?.as_i64()?;
+    DateTime::from_timestamp_millis(ms)
 }
 
 /// The loops a load event names, by name and digest.
@@ -365,6 +469,37 @@ pub async fn facts(
                 let _ = writeln!(out, "- {name}, sha256 {sha256}");
             }
         }
+    }
+    // **What Weaver Web installed and removed since** (Spec 2.17): the
+    // tries recorded `ok` after the latest load the window holds, by the
+    // load's own clock, or every one where it holds none or names no time.
+    let since = load.as_ref().and_then(load_time);
+    out.push_str(if since.is_some() {
+        "\n## Installed and removed since that load\n\n"
+    } else {
+        "\n## Installed and removed through Weaver Web\n\n"
+    });
+    let tries = store.loop_tries(agent, since, TRIES_MOST, true).await?;
+    if tries.is_empty() {
+        out.push_str("None.\n");
+    }
+    for tried in &tries {
+        let _ = writeln!(out, "- {} at {}", tried.said(), clock(tried.at));
+    }
+    out.push_str("\n## The staged requests open\n\n");
+    let open = store.open_loop_requests(agent).await?;
+    if open.is_empty() {
+        out.push_str("None. A person carries out a staged request from the agent page.\n");
+    }
+    for r in &open {
+        let _ = writeln!(
+            out,
+            "- {}: {}, staged by {} at {}",
+            r.request_id,
+            r.said(),
+            r.person,
+            clock(r.staged_at)
+        );
     }
     out.push_str("\n## The saved loop versions\n\n");
     let versions = store.loop_versions(agent, LOOP_VERSIONS_MOST).await?;

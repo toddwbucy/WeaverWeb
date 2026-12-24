@@ -625,6 +625,36 @@ impl Store {
         Ok(id)
     }
 
+    /// **A loop's install or removal's outcome, and the end of the request
+    /// it was asked from, in one transaction** (Spec 2.17; migration
+    /// `0086`): written by the connection that took admin's answer, so a try
+    /// from a request recorded `ok` ends that request `installed` or
+    /// `removed` whatever became of the page that asked it, a 202 among
+    /// them. An outcome not `ok`, a try that names no request, and a request
+    /// ended already (replaced, dismissed, withdrawn or dropped while the try
+    /// ran on) end nothing. Where the end cannot be written, neither is the
+    /// outcome, and the write is tried again as any outcome's.
+    pub async fn audit_outcome_ending(&self, first: &str, ok: bool) -> anyhow::Result<String> {
+        if !ok {
+            return self.audit_outcome(first, false).await;
+        }
+        let mut tx = self.pool.begin().await?;
+        let id = Self::audit_outcome_in(&mut tx, first).await?;
+        sqlx::query(
+            "UPDATE loop_request SET \
+               ended = CASE kind WHEN 'install' THEN 'installed' ELSE 'removed' END, \
+               ended_at = clock_timestamp(), ended_by = $1 \
+             WHERE ended IS NULL AND request_id IN ( \
+               SELECT request_id FROM loop_install WHERE first_record = $1 \
+               UNION ALL SELECT request_id FROM laid_loop_removal WHERE first_record = $1)",
+        )
+        .bind(first)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
     /// **The save point kept beside an install's or a seed's record**, none
     /// where its answer's was not kept.
     pub async fn save_point_kept(

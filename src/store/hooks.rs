@@ -1,5 +1,6 @@
 //! conforms: web-one-path-holds-an-agent-column-or-hooks
 //! conforms: web-a-hooks-turns-provenance-is-the-servers-own-listing
+//! conforms: web-a-staged-request-is-carried-out-by-a-persons-click-alone
 //!
 //! **The hooks' rows** (Spec 2.17, migration `0083`): which path holds each
 //! agent, `column` or `hooks`, one append-only row per switch; and a hooks
@@ -266,6 +267,12 @@ impl Store {
         .bind(first)
         .execute(&mut *tx)
         .await?;
+        // **The agent leaving the hooks drops what a session staged** (Spec
+        // 2.17): every open request of the agent ends `dropped` in this
+        // version's write, so no request outlives the path that staged it.
+        if path == Path::Column {
+            crate::store::loop_request::drop_open_in(&mut tx, agent, first).await?;
+        }
         commit_with_outcome(tx, PATH_ACTION, self, first).await?;
         Ok(Ok(version))
     }

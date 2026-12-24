@@ -167,15 +167,17 @@ impl Store {
         agent: &AgentId,
         person_id: &str,
         name: &str,
+        request: Option<&str>,
     ) -> anyhow::Result<()> {
         sqlx::query(
-            "INSERT INTO laid_loop_removal (first_record, agent_id, person_id, name) \
-             VALUES ($1, $2, $3, $4)",
+            "INSERT INTO laid_loop_removal (first_record, agent_id, person_id, name, request_id) \
+             VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(first)
         .bind(agent.as_str())
         .bind(person_id)
         .bind(name)
+        .bind(request)
         .execute(&self.pool)
         .await?;
         Ok(())

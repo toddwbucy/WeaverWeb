@@ -458,7 +458,18 @@ struct ListRow {
     presence: Option<super::Presence>,
     /// Its open alerts, on an agent the person holds a grant on.
     alerts: i64,
+    /// **The open requests a session staged that the person may carry
+    /// out** (Spec 2.8, 2.17), linking to the agent's Loop lane.
+    staged: i64,
+    staged_href: String,
+    /// **To an admin, that an open request stands no enabled person can
+    /// carry out** (Spec 2.8, 2.17).
+    stranded: Option<&'static str>,
 }
+
+/// **What an admin is told beside an agent** where an open request stands
+/// that no enabled person holds the grant its kind takes for (Spec 2.17).
+pub const STRANDED: &str = "a staged request no one here can carry out";
 
 /// **One plain word for where an agent stands** (Spec 2.8; the operator's
 /// words of 2026-11-27: "on the first tab we should have a list of agents
@@ -569,11 +580,23 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
             store.listed_setups().await?,
             store.open_alerts_by_agent(&session.person_id).await?,
             super::Chrome::of(&store, &session.person_id).await?,
+            store.loop_requests_for(&session.person_id).await?,
+            if admin {
+                store.loop_requests_no_one_carries().await?
+            } else {
+                Vec::new()
+            },
         ))
     };
-    let (readable, admin, agents, setups, open, chrome) = match read.await {
+    let (readable, admin, agents, setups, open, chrome, staged, stranded) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
+    };
+    let staged_on = |agent: &str| {
+        staged
+            .iter()
+            .find(|(a, _)| a == agent)
+            .map_or(0, |(_, n)| *n)
     };
     let open_on = |agent: &str| open.iter().find(|(a, _)| a == agent).map_or(0, |(_, n)| *n);
     // The latest setup its pairing linked to each agent.
@@ -607,6 +630,9 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     state: state_word(Some(a), setup, granted),
                     presence: super::presence(a),
                     alerts: if granted { open_on(id) } else { 0 },
+                    staged: if granted { staged_on(id) } else { 0 },
+                    staged_href: format!("/agents/{id}/cycle?open=staged"),
+                    stranded: (admin && stranded.iter().any(|a| a == id)).then_some(STRANDED),
                 },
             )
         })
@@ -627,6 +653,9 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     state: state_word(None, Some((setup, *declared)), false),
                     presence: None,
                     alerts: 0,
+                    staged: 0,
+                    staged_href: String::new(),
+                    stranded: None,
                 },
             ));
         }

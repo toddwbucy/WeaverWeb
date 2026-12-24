@@ -1208,6 +1208,7 @@ async fn the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled() {
             &print(0),
             &print(1),
             &print(2),
+            None,
         )
         .await
         .unwrap();

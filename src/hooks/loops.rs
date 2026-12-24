@@ -1,23 +1,35 @@
 //! conforms: web-a-hooks-session-asks-only-the-listed-asks
 //! conforms: web-a-hooks-ask-is-audited-as-its-person
+//! conforms: web-a-staged-request-is-carried-out-by-a-persons-click-alone
 //!
-//! **The loop's five asks at the hooks' door** (Spec 2.17): `save_loop`,
-//! `loops`, `read_loop`, `install_loop` and `remove_loop`. Each is one a
-//! person does by hand on the agent page, with the same checks: the save
-//! takes the loop editor's Save's (Spec 6.5, act c), and the four through
-//! admin-con take act (d)'s, through the listener's held ask as the
-//! person's own ask (`Asker::hooks`), principal the hooks', the person's
-//! enabled flag standing in for a session's check under the ask's hold.
-//! Every act runs past the door's first record of the ask, in the task
-//! that writes its outcome; each ask's own records are its own beside it.
+//! **The loop's four asks at the hooks' door** (Spec 2.17): `save_loop`,
+//! `stage_loop`, `stage_removal` and `stage_withdraw`. The save takes the
+//! loop editor's Save's checks (Spec 6.5, act c). **A session stages, and a
+//! person installs** (the operator's ruling of 2026-12-24): a staging writes
+//! a request for a person's Install or Remove on the agent page and asks
+//! admin-con nothing, and a withdrawal ends the person's own. Each takes
+//! `operator` on the agent, as a save does, the person's enabled flag
+//! standing in for a session's check. Every act runs past the door's first
+//! record of the ask, in the task that writes its outcome; each ask's own
+//! records are its own beside it.
 
 use base64::Engine;
 
 use super::door::Asked;
 use super::{ABSENT, Answer};
 use crate::claude::asks::{Answer as ServiceAnswer, Ask, ConsoleAsk};
-use crate::link::listener::{Act, Asker, LoopBack, LoopName, LoopsBack, VerbError};
+use crate::store::audit::{Principal, Target};
+use crate::store::loop_request::{Kind, Refused, STAGE_ACTION, Stage, Staged, WITHDRAW_ACTION};
 use crate::store::loop_text::{HooksSave, Saved};
+
+/// **A staging's refusal for want of `operator`**, said.
+pub const NOT_OPERATOR: &str = "only a person holding operator on the agent stages or withdraws";
+/// **A withdrawal of a name with no open request**, said.
+pub const NONE_OPEN: &str = "no request of that loop's name is open on this agent";
+/// **A withdrawal of another person's staging**, said.
+pub const NOT_YOURS: &str = "another person staged the open request of that name, so it is theirs to withdraw or a person's to dismiss";
+/// **What a staging says of who carries it out** (Spec 2.17).
+pub const A_PERSON_CARRIES_IT_OUT: &str = "A person carries it out from the agent page's Loop lane, under their own session; this session does not.";
 
 /// **A save that found the head moved**, naming the head now standing.
 fn changed(head: Option<(String, i32)>) -> Answer {
@@ -32,126 +44,7 @@ fn changed(head: Option<(String, i32)>) -> Answer {
     )
 }
 
-/// **A held ask's refusal as the door says it**, by a word of its own and
-/// the listener's sentence, which names no text the ask carried.
-fn refused_word(e: &VerbError) -> Answer {
-    let word = match e {
-        VerbError::Shed | VerbError::Busy | VerbError::AlreadyAsked { .. } => "busy",
-        VerbError::NoGrant | VerbError::NotGranted { .. } | VerbError::OutsideCeiling { .. } => {
-            "not_granted"
-        }
-        VerbError::NotConnected => "not_connected",
-        VerbError::Fault(_) => "fault",
-        _ => "unavailable",
-    };
-    Answer::refused(word, e.to_string())
-}
-
-/// **The share of the silence bound an acting ask waits for admin's answer**
-/// (the Planner's review of #509): half. The wait runs under the agent's
-/// reservation, and a person's switch of the path waits for that
-/// reservation inside its own bound, the silence bound; at half, a switch
-/// asked while the act waits keeps the other half for its own record, the
-/// service's act and its write. Acts queued behind the holder let a
-/// waiting switch go first (`door`'s `held_act`), so one act is the most
-/// ahead of it.
-const ADMIN_SHARE: u32 = 2;
-
-/// admin's object, as the answer carries it.
-fn admin(outcome: &crate::link::frames::VerbOutcome, gate: Option<String>) -> Answer {
-    Answer::Admin {
-        exit_code: outcome.exit_code,
-        object: outcome.answer.clone(),
-        gate,
-    }
-}
-
 impl Asked {
-    /// **A held ask's refusal**, and where admin's outcome is unknown, its
-    /// fate unknown, so the door's record takes no outcome: the verb sent
-    /// and never answered, or answered `unknown`, `fault` or `not_landed`,
-    /// by the console's own classifier (CodeRabbit's review of #509). A
-    /// refusal before the ask ran, `not_started` among them, is `failed`.
-    /// An ask the listener refused `Stalled` past the door's deadline was
-    /// never enqueued, and is said so.
-    fn verb_refused(&self, e: &VerbError) -> Answer {
-        if crate::surfaces::loop_install::unconfirmed(e) {
-            self.fate_unknown();
-        }
-        if matches!(e, VerbError::Stalled) && tokio::time::Instant::now() >= self.until() {
-            return self.not_asked();
-        }
-        refused_word(e)
-    }
-
-    /// [`ADMIN_SHARE`] of the silence bound.
-    fn share(&self) -> std::time::Duration {
-        self.door.seams.asker.silence() / ADMIN_SHARE
-    }
-
-    /// **The act's one deadline through admin-con** (Spec 2.17; CodeRabbit's
-    /// review of #509): [`ADMIN_SHARE`] of the silence bound from the
-    /// reservation's taking, over the act's own reads, the listener's ask
-    /// to its enqueue (`Listener::ask_under_by`) and the wait for admin's
-    /// answer alike.
-    pub(super) fn until(&self) -> tokio::time::Instant {
-        *self.held_at.get_or_init(tokio::time::Instant::now) + self.share()
-    }
-
-    /// **An act through admin-con stopped before its verb was enqueued**:
-    /// nothing was sent, so the door's record is `failed`.
-    fn not_asked(&self) -> Answer {
-        Answer::refused(
-            "unavailable",
-            format!(
-                "admin-con was not asked within {:?} of the act taking the agent's reservation, so the door stopped; nothing was sent",
-                self.share()
-            ),
-        )
-    }
-
-    /// **A read of the act's own before its ask, bounded by
-    /// [`Asked::until`]**: past it the door stops with nothing asked.
-    pub(super) async fn prepared<T>(
-        &self,
-        read: impl std::future::Future<Output = T>,
-    ) -> Result<T, Answer> {
-        tokio::time::timeout_at(self.until(), read)
-            .await
-            .map_err(|_| self.not_asked())
-    }
-
-    /// **admin's answer, waited for to [`Asked::until`]** (Spec 2.17). Past
-    /// it the door stops waiting and lets the reservation go: the verb has
-    /// left the server, so a switch after it recalls nothing, its outcome is
-    /// written at admin's answer whoever waits for it (`Enqueued`), and the
-    /// door's record of the ask takes no outcome, its fate unknown here.
-    async fn admin_waited<T>(
-        &self,
-        wait: impl std::future::Future<Output = Result<T, VerbError>>,
-    ) -> Result<T, Answer> {
-        let share = self.share();
-        match tokio::time::timeout_at(self.until(), wait).await {
-            Ok(Ok(back)) => Ok(back),
-            Ok(Err(e)) => Err(self.verb_refused(&e)),
-            Err(_) => {
-                self.fate_unknown();
-                Err(Answer::refused(
-                    "unavailable",
-                    format!(
-                        "admin had not answered within {share:?}, so the door stopped waiting; the verb was sent, and its outcome is recorded at admin's answer"
-                    ),
-                ))
-            }
-        }
-    }
-
-    /// The listener's asker for this ask: the person, by the claimed
-    /// session.
-    fn asker(&self) -> Asker {
-        Asker::hooks(&self.person, &self.session)
-    }
-
     /// **`save_loop`** (Spec 2.17): the file read through `weaver-claude`'s
     /// `read`, judged as the loop editor's Save judges it, and saved as the
     /// agent's next loop version where the head is still the one `expected`
@@ -282,218 +175,303 @@ impl Asked {
         }
     }
 
-    /// **`loops`** (Spec 2.17, 6.5 act d): the laid loops, by `read-loop`.
-    pub(super) async fn loops(&self) -> Answer {
-        let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return self.verb_refused(&VerbError::Shed);
-        };
-        let (_admission, asked) = self
-            .door
-            .seams
-            .asker
-            .ask_under_by(
-                admission,
-                &self.asker(),
-                &self.agent,
-                Act::ListLoops,
-                self.until(),
-            )
-            .await;
-        let back = match asked {
-            Ok(enqueued) => self.admin_waited(enqueued.loops_read()).await,
-            Err(e) => Err(self.verb_refused(&e)),
-        };
-        match back {
-            Ok(LoopsBack::Listed(loops)) => Answer::Loops { loops },
-            Ok(LoopsBack::Refused(outcome)) => admin(&outcome, None),
-            Err(answer) => answer,
+    /// **The staging's principal**: the person, by the method `hooks` with
+    /// the session's claim.
+    fn principal(&self) -> Principal<'_> {
+        Principal::Hooks {
+            person_id: &self.person,
+            session: &self.session,
         }
     }
 
-    /// **`read_loop`** (Spec 2.17, 6.5 act d): one laid loop by its name, by
-    /// `read-loop`.
-    pub(super) async fn read_loop(&self, name: &str) -> Answer {
-        let Ok(loop_name) = LoopName::new(name) else {
-            return Answer::refused("malformed", super::LOOP_NAME_RULE);
-        };
-        let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return self.verb_refused(&VerbError::Shed);
-        };
-        let (_admission, asked) = self
+    /// **A refusal before the staging's first record**: one refusal record
+    /// of the action, on the agent, and the answer.
+    async fn refused_once(&self, action: &str, word: &str, message: &str) -> Answer {
+        if let Err(e) = self
             .door
-            .seams
-            .asker
-            .ask_under_by(
-                admission,
-                &self.asker(),
-                &self.agent,
-                Act::ReadNamedLoop(loop_name),
-                self.until(),
+            .store
+            .audit_refusal(
+                self.principal(),
+                Target::Agent(self.agent.as_str()),
+                action,
+                word,
             )
-            .await;
-        let back = match asked {
-            Ok(enqueued) => self.admin_waited(enqueued.loop_read()).await,
-            Err(e) => Err(self.verb_refused(&e)),
-        };
-        match back {
-            Ok(LoopBack::Laid {
-                sha256,
-                laid,
-                bytes,
-                name: laid_name,
-                max_decodes,
-            }) => match String::from_utf8(bytes) {
-                Ok(text) => Answer::Loop {
-                    name: laid_name.unwrap_or_else(|| name.to_owned()),
-                    sha256,
-                    laid,
-                    max_decodes,
-                    text,
-                },
-                Err(_) => Answer::refused("unavailable", "the laid loop is not UTF-8"),
-            },
-            Ok(LoopBack::None) => {
-                Answer::refused("not_found", crate::surfaces::cycle_loops::NO_SUCH_LOOP)
-            }
-            Ok(LoopBack::Refused(outcome)) => admin(&outcome, None),
-            Err(answer) => answer,
-        }
-    }
-
-    /// **`remove_loop`** (Spec 2.17, 6.5 act d): one laid loop removed by
-    /// its name, by `remove-loop` and the ceiling; the answer is admin's
-    /// object.
-    pub(super) async fn remove_loop(&self, name: &str) -> Answer {
-        let Ok(loop_name) = LoopName::new(name) else {
-            return Answer::refused("malformed", super::LOOP_NAME_RULE);
-        };
-        let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return self.verb_refused(&VerbError::Shed);
-        };
-        let (_admission, asked) = self
-            .door
-            .seams
-            .asker
-            .ask_under_by(
-                admission,
-                &self.asker(),
-                &self.agent,
-                Act::RemoveLoop(loop_name),
-                self.until(),
-            )
-            .await;
-        let back = match asked {
-            Ok(enqueued) => self.admin_waited(enqueued.answer()).await,
-            Err(e) => Err(self.verb_refused(&e)),
-        };
-        match back {
-            Ok(outcome) => admin(&outcome, None),
-            Err(answer) => answer,
-        }
-    }
-
-    /// **`install_loop`** (Spec 2.17, 6.5 act d): the saved version named,
-    /// installed by `name` at `cap` through the console's install, which
-    /// enrolls no gate-con for a hooks asker (`Gate::NotFromHooks`), since a
-    /// session mints no credential. `install-loop`
-    /// is judged before the version is read, so a person whose roles do not
-    /// carry it learns nothing of which versions are saved (#489).
-    #[cfg(feature = "enrollment")]
-    pub(super) async fn install_loop(&self, name: &str, cap: u64, version: &str) -> Answer {
-        let store = &self.door.store;
-        let granted = match self
-            .prepared(store.verbs_on(&self.person, &self.agent))
             .await
         {
-            Ok(granted) => granted,
-            Err(answer) => return answer,
-        };
-        match granted {
-            Ok(granted) if granted.contains("install-loop") => {}
-            Ok(_) => {
-                return Answer::refused(
-                    "not_granted",
-                    "the roles held on the agent do not carry install-loop",
-                );
-            }
+            tracing::error!("a hooks {action}'s refusal record was not written: {e:#}");
+            return super::door::unavailable();
+        }
+        Answer::refused(word, message)
+    }
+
+    /// **Whether the person holds `operator` on the agent**, as a save
+    /// asks: none where it could not be read.
+    async fn operator(&self) -> Option<bool> {
+        match self.door.store.roles_on(&self.person, &self.agent).await {
+            Ok(roles) => Some(roles.iter().any(|r| r == "operator")),
             Err(e) => {
-                tracing::error!("a hooks install_loop's grant could not be read: {e:#}");
-                return super::door::unavailable();
+                tracing::error!("a hooks staging's grant could not be read: {e:#}");
+                None
             }
         }
-        let saved = match self
-            .prepared(store.loop_version(&self.agent, version))
-            .await
-        {
-            Ok(read) => read,
-            Err(answer) => return answer,
-        };
-        let saved = match saved {
+    }
+
+    /// **A write's own refusal under its transaction**, after its first
+    /// record: the record takes `failed`, and the answer says why.
+    async fn refused_in_write(&self, first: &str, refused: Refused) -> Answer {
+        if let Err(e) = self.door.store.audit_outcome(first, false).await {
+            tracing::error!("the outcome record of {first} was not written: {e:#}");
+        }
+        match refused {
+            Refused::AuthorityGone => Answer::refused(
+                "not_granted",
+                "the person or their operator grant ended before the write",
+            ),
+            Refused::AgentGone => Answer::refused("not_paired", super::NOT_PAIRED),
+            Refused::NotHooks => Answer::refused("not_this_path", super::notes::COLUMN_HOLDS),
+            Refused::NoSuchVersion => {
+                Answer::refused("not_found", crate::surfaces::loop_install::NO_SUCH_VERSION)
+            }
+            Refused::NotFound | Refused::Ended(_) => Answer::refused("not_found", NONE_OPEN),
+            Refused::NotYours => Answer::refused("not_yours", NOT_YOURS),
+        }
+    }
+
+    /// **A write whose error may have left it standing**: the records take
+    /// no outcome where its commit's fate is unknown, else `failed`.
+    async fn write_failed(&self, first: &str, unknown: bool, e: &anyhow::Error) -> Answer {
+        tracing::error!("a hooks staging was not written: {e:#}");
+        if unknown {
+            self.fate_unknown();
+        } else if let Err(e) = self.door.store.audit_outcome(first, false).await {
+            tracing::error!("the outcome record of {first} was not written: {e:#}");
+        }
+        super::door::unavailable()
+    }
+
+    /// **`stage_loop <name> <cap> <version>`** (Spec 2.17): the saved
+    /// version staged for a person's install under `name` at `cap`, the
+    /// version resolved among the agent's own, else `not_found` with the
+    /// install's own sentence. It installs nothing and asks admin-con
+    /// nothing.
+    pub(super) async fn stage_loop(&self, name: &str, cap: u64, version: &str) -> Answer {
+        let store = &self.door.store;
+        match self.operator().await {
+            Some(true) => {}
+            Some(false) => {
+                return self
+                    .refused_once(STAGE_ACTION, "not_granted", NOT_OPERATOR)
+                    .await;
+            }
+            None => return super::door::unavailable(),
+        }
+        let saved = match store.loop_version(&self.agent, version).await {
             Ok(Some(saved)) => saved,
             Ok(None) => {
-                return Answer::refused(
-                    "not_found",
-                    crate::surfaces::loop_install::NO_SUCH_VERSION,
-                );
+                return self
+                    .refused_once(
+                        STAGE_ACTION,
+                        "not_found",
+                        crate::surfaces::loop_install::NO_SUCH_VERSION,
+                    )
+                    .await;
             }
             Err(e) => {
-                tracing::error!("a hooks install_loop's version could not be read: {e:#}");
+                tracing::error!("a hooks stage_loop's version could not be read: {e:#}");
                 return super::door::unavailable();
             }
         };
-        let install = match crate::link::listener::LoopInstall::new(
-            &saved.loop_id,
-            &saved.sha256,
-            saved.text.into_bytes(),
-        )
-        .and_then(|i| i.named(name, Some(cap)))
+        let first = match store
+            .audit_first(self.principal(), Target::Loop(&saved.loop_id), STAGE_ACTION)
+            .await
         {
-            Ok(install) => install,
-            Err(why) => {
-                tracing::error!("a saved version is not installable: {why}");
+            Ok(first) => first,
+            Err(e) => {
+                tracing::error!("a hooks stage_loop's first record was not written: {e:#}");
                 return super::door::unavailable();
             }
         };
-        let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return self.verb_refused(&VerbError::Shed);
+        let stage = Stage {
+            agent: &self.agent,
+            person: &self.person,
+            session: &self.session,
+            kind: Kind::Install,
+            name,
+            max_decodes: Some(cap),
+            loop_id: Some(&saved.loop_id),
+            first: &first,
         };
-        let seams = &self.door.seams;
-        let asker = self.asker();
-        let (admission, asked) = seams
-            .asker
-            .ask_under_by(
-                admission,
-                &asker,
-                &self.agent,
-                Act::InstallLoop(install),
-                self.until(),
-            )
-            .await;
-        let outcome = match asked {
-            Ok(enqueued) => self.admin_waited(enqueued.answer()).await,
-            Err(e) => Err(self.verb_refused(&e)),
-        };
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            Err(answer) => return answer,
-        };
-        let installed = crate::link::gate_enrollment::Console {
-            listener: &seams.asker,
-            store,
-            authority: &seams.authority,
-            cfg: &seams.cfg,
+        let written = store.stage_loop_request(&stage).await;
+        let unknown = crate::store::commit::outcome_unknown(&written);
+        match written {
+            Ok(Ok(staged)) => {
+                let said = format!(
+                    "an install of the saved version {} ({}, sha256 {}) as the loop {name} at max_decodes {cap}",
+                    saved.version, saved.loop_id, saved.sha256
+                );
+                staged_answer(staged, Kind::Install, name, said, |a| {
+                    if let Answer::Staged { install, .. } = a {
+                        *install = Some(Box::new(super::StagedInstall {
+                            max_decodes: cap,
+                            loop_id: saved.loop_id.clone(),
+                            version: saved.version,
+                            sha256: saved.sha256.clone(),
+                        }));
+                    }
+                })
+            }
+            Ok(Err(refused)) => self.refused_in_write(&first, refused).await,
+            Err(e) => self.write_failed(&first, unknown, &e).await,
         }
-        .installed(admission, &asker, &self.agent, outcome)
-        .await;
-        admin(
-            &installed.outcome,
-            Some(crate::surfaces::loop_install::gate_said(&installed.gate)),
-        )
     }
 
-    /// Without the enrollment feature, no install is served here.
-    #[cfg(not(feature = "enrollment"))]
-    pub(super) async fn install_loop(&self, _name: &str, _cap: u64, _version: &str) -> Answer {
-        Answer::refused("not_here", "this build serves no loop install")
+    /// **`stage_removal <name>`** (Spec 2.17): the removal of the loop laid
+    /// as `name` staged for a person's Remove, the name judged by the
+    /// grammar alone. It removes nothing and asks admin-con nothing.
+    pub(super) async fn stage_removal(&self, name: &str) -> Answer {
+        let store = &self.door.store;
+        match self.operator().await {
+            Some(true) => {}
+            Some(false) => {
+                return self
+                    .refused_once(STAGE_ACTION, "not_granted", NOT_OPERATOR)
+                    .await;
+            }
+            None => return super::door::unavailable(),
+        }
+        let first = match store
+            .audit_first(
+                self.principal(),
+                Target::Agent(self.agent.as_str()),
+                STAGE_ACTION,
+            )
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => {
+                tracing::error!("a hooks stage_removal's first record was not written: {e:#}");
+                return super::door::unavailable();
+            }
+        };
+        let stage = Stage {
+            agent: &self.agent,
+            person: &self.person,
+            session: &self.session,
+            kind: Kind::Removal,
+            name,
+            max_decodes: None,
+            loop_id: None,
+            first: &first,
+        };
+        let written = store.stage_loop_request(&stage).await;
+        let unknown = crate::store::commit::outcome_unknown(&written);
+        match written {
+            Ok(Ok(staged)) => staged_answer(
+                staged,
+                Kind::Removal,
+                name,
+                format!("the removal of the loop {name}"),
+                |_| {},
+            ),
+            Ok(Err(refused)) => self.refused_in_write(&first, refused).await,
+            Err(e) => self.write_failed(&first, unknown, &e).await,
+        }
     }
+
+    /// **`stage_withdraw <name>`** (Spec 2.17): the open request of `name`,
+    /// of either kind, ended `withdrawn` where the mapped person staged it;
+    /// `not_yours` for another person's and `not_found` where none is open,
+    /// each one refusal record. It asks admin-con nothing.
+    pub(super) async fn stage_withdraw(&self, name: &str) -> Answer {
+        let store = &self.door.store;
+        match self.operator().await {
+            Some(true) => {}
+            Some(false) => {
+                return self
+                    .refused_once(WITHDRAW_ACTION, "not_granted", NOT_OPERATOR)
+                    .await;
+            }
+            None => return super::door::unavailable(),
+        }
+        match store.open_loop_request_named(&self.agent, name).await {
+            Ok(Some(open)) if open.person_id == self.person => {}
+            Ok(Some(_)) => {
+                return self
+                    .refused_once(WITHDRAW_ACTION, "not_yours", NOT_YOURS)
+                    .await;
+            }
+            Ok(None) => {
+                return self
+                    .refused_once(WITHDRAW_ACTION, "not_found", NONE_OPEN)
+                    .await;
+            }
+            Err(e) => {
+                tracing::error!("a hooks stage_withdraw's request could not be read: {e:#}");
+                return super::door::unavailable();
+            }
+        }
+        let first = match store
+            .audit_first(
+                self.principal(),
+                Target::Agent(self.agent.as_str()),
+                WITHDRAW_ACTION,
+            )
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => {
+                tracing::error!("a hooks stage_withdraw's first record was not written: {e:#}");
+                return super::door::unavailable();
+            }
+        };
+        let written = store
+            .withdraw_loop_request(&self.agent, &self.person, name, &first)
+            .await;
+        let unknown = crate::store::commit::outcome_unknown(&written);
+        match written {
+            Ok(Ok(ended)) => Answer::Withdrawn {
+                text: format!(
+                    "Withdrawn: the request {} for {}. No person is asked to carry it out now.",
+                    ended.request_id,
+                    ended.said()
+                ),
+                request: ended.request_id,
+            },
+            Ok(Err(refused)) => self.refused_in_write(&first, refused).await,
+            Err(e) => self.write_failed(&first, unknown, &e).await,
+        }
+    }
+}
+
+/// **A staging's answer** (Spec 2.17): what was staged, that a person
+/// carries it out and the session does not, and the open request of the
+/// name it replaced, of either kind.
+fn staged_answer(
+    staged: Staged,
+    kind: Kind,
+    name: &str,
+    said: String,
+    fill: impl FnOnce(&mut Answer),
+) -> Answer {
+    let replaced = staged
+        .replaced
+        .as_ref()
+        .map(|r| format!("the request {} for {}", r.request_id, r.said()));
+    let mut text = format!(
+        "Staged as the request {}: {said}. {A_PERSON_CARRIES_IT_OUT}",
+        staged.request_id
+    );
+    if let Some(replaced) = &replaced {
+        text.push_str(&format!(" It replaced {replaced}."));
+    }
+    let mut answer = Answer::Staged {
+        request: staged.request_id,
+        kind,
+        name: name.to_owned(),
+        install: None,
+        replaced,
+        text,
+    };
+    fill(&mut answer);
+    answer
 }

@@ -118,6 +118,53 @@
   <p class="note read">{{ none }}</p>
   {%- endif %}
   {%- endif %}
+  {%- if let Some(st) = staged %}
+  {#- **The staged requests** (Spec 2.17): each open request with Install
+      or Remove by the grant its kind takes, and Dismiss by that grant or to
+      the person who staged it; each post names the request, and drawing
+      them asked nothing. -#}
+  <p class="note">{{ st.note }}</p>
+  {%- if st.open.is_empty() %}
+  <p class="note read">No request is open.</p>
+  {%- endif %}
+  {%- for r in st.open %}
+  <dl>
+    <dt>Request</dt><dd><span class="mono">{{ r.request }}</span></dd>
+    <dt>Asks</dt><dd>{{ r.said }}</dd>
+    <dt>Staged</dt><dd>{{ r.staged }}</dd>
+    <dt>Against the latest load</dt><dd>{{ r.status }}</dd>
+  </dl>
+  {%- for t in r.tries %}
+  <p class="note read">{{ t }}</p>
+  {%- endfor %}
+  {%- if let Some((name, cap, loop_id)) = r.install %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/install"><input type="hidden" name="request" value="{{ r.request }}"><input type="hidden" name="loop_id" value="{{ loop_id }}"><input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="max_decodes" value="{{ cap }}"><button type="submit" class="verb">Install</button></form>
+  <p class="note">{{ st.replaces }}</p>
+  {%- endif %}
+  {%- if let Some(name) = r.remove %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/remove"><input type="hidden" name="request" value="{{ r.request }}"><input type="hidden" name="name" value="{{ name }}"><button type="submit" class="verb">Remove</button></form>
+  {%- endif %}
+  {%- if r.dismiss %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/loops/dismiss"><input type="hidden" name="request" value="{{ r.request }}"><button type="submit" class="verb">Dismiss</button></form>
+  {%- endif %}
+  {%- endfor %}
+  {%- if !st.ended.is_empty() %}
+  <p class="note">Ended lately</p>
+  {%- endif %}
+  {%- for r in st.ended %}
+  <dl>
+    <dt>Request</dt><dd><span class="mono">{{ r.request }}</span></dd>
+    <dt>Asked</dt><dd>{{ r.said }}</dd>
+    <dt>Staged</dt><dd>{{ r.staged }}</dd>
+    {%- if let Some(end) = r.end %}
+    <dt>Ended</dt><dd>{{ end }}</dd>
+    {%- endif %}
+  </dl>
+  {%- for t in r.tries %}
+  <p class="note read">{{ t }}</p>
+  {%- endfor %}
+  {%- endfor %}
+  {%- endif %}
   {%- if let Some(t) = tables %}
   {#- **The tables' install** (Spec 6.5, act d), where install-tables is
       granted; drawing it asked nothing. -#}
@@ -161,7 +208,7 @@
 <div class="cycle-lanes">
   <section class="cycle-lane" id="lane-loop" aria-labelledby="lane-loop-title">
     <h2 id="lane-loop-title">Loop</h2>
-    <p><a href="{{ loop_lane.loops_href }}">The laid loops</a> <a href="{{ loop_lane.channels_href }}">The channels</a></p>
+    <p><a href="{{ loop_lane.loops_href }}">The laid loops</a> <a href="{{ loop_lane.channels_href }}">The channels</a> <a href="{{ loop_lane.staged_href }}">Staged for a person ({{ loop_lane.staged_open }})</a></p>
     <ul>
       <li><a href="{{ loop_lane.href }}">{% if let Some(n) = loop_lane.name %}{{ n }}{% else %}<span class="absent">absent</span>{% endif %}</a>{% if let Some(sha) = loop_lane.sha256 %} <span class="mono">{{ sha }}</span>{% endif %}</li>
       {%- for q in loop_lane.queries %}

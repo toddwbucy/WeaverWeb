@@ -104,6 +104,7 @@ async fn agent(s: &Store) -> String {
         &fp(b"gate"),
         &fp(b"admin"),
         &fp(b"authority"),
+        None,
     )
     .await
     .unwrap();

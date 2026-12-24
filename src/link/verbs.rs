@@ -234,7 +234,7 @@ pub async fn authority_rotate(
         Ok(first) => first,
         Err(refusal) => return refusal,
     };
-    let answer = rotate_the_authority(store, cfg, sans, author, &mut lock, &selected).await;
+    let answer = rotate_the_authority(store, cfg, sans, author, &mut lock, &selected, &first).await;
     with_outcome(store, first, answer).await
 }
 
@@ -246,8 +246,14 @@ async fn rotate_the_authority(
     author: Option<&str>,
     lock: &mut AuthorityLock,
     selected: &[String],
+    first: &str,
 ) -> Answer {
-    let retired = match Store::revoke_every_credential_on(lock.connection(), author).await {
+    // **The rotation's first record names each retirement** (Spec 2.17;
+    // migration `0086`), so every agent's open requests end `dropped` in
+    // the revocation's write.
+    let retired = match Store::revoke_every_credential_on(lock.connection(), author, Some(first))
+        .await
+    {
         Ok(retired) => Some(retired),
         Err(e) => {
             // A commit's outcome is unknown until it is read back: any of
@@ -315,6 +321,7 @@ async fn rotate_the_authority(
         lock.connection(),
         &authority.fingerprint(),
         author,
+        Some(first),
     )
     .await
     {
@@ -1304,6 +1311,7 @@ pub async fn register(
             &gate.fingerprint,
             &admin.fingerprint,
             &authority.fingerprint(),
+            Some(&first),
         )
         .await
         {

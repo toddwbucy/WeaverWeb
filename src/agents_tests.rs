@@ -75,8 +75,8 @@ pub(crate) fn server_config(
         session_idle_secs: 3600,
         session_absolute_secs: 43200,
         operations_log: None,
-        model_cache: None,
-        trace_store: None,
+        model_cache: dir.join("models"),
+        trace_store: dir.join("trace"),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,
         no_sign_in_as: None,
@@ -336,6 +336,18 @@ impl Rig {
             crate::surfaces::script_policy(reading).with_state(self.fresh.store.clone()),
             policy,
         )
+    }
+
+    /// **The trace store the rig's config names**, a folder of its own
+    /// temporary directory and never the default.
+    pub(crate) fn trace_store(&self) -> std::path::PathBuf {
+        server_config(self.dir.path(), self.listener.address()).trace_store
+    }
+
+    /// **The authority's folder the rig's config names**, a folder of its
+    /// own temporary directory and never the default.
+    pub(crate) fn authority_dir(&self) -> std::path::PathBuf {
+        server_config(self.dir.path(), self.listener.address()).authority_dir
     }
 
     /// The operations log's lines, as the listener wrote them.

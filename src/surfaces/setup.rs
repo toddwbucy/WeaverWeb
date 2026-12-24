@@ -852,9 +852,9 @@ struct PairingPage {
     /// (Spec 6.2; the operator's second walk of 2026-12-03): the report's
     /// drives, judged, at the page's end, with nothing to set. None before.
     directories: Option<report::Shown<report::DrivesBody>>,
-    /// The console's `model_cache`, where set, for the page's "Not in this
-    /// version" note on an agent on a host.
-    model_cache: Option<String>,
+    /// The console's `model_cache`, named or its default, for the page's
+    /// "Not in this version" note on an agent on a host.
+    model_cache: String,
     /// The way on once the box is paired: the declaration's first page.
     declare: Option<Next>,
 }
@@ -923,11 +923,7 @@ fn pairing_page(
         report,
         drives_kept,
         directories,
-        model_cache: seams
-            .cfg
-            .model_cache
-            .as_ref()
-            .map(|p| p.display().to_string()),
+        model_cache: seams.cfg.model_cache.display().to_string(),
         declare: setup
             .paired
             .is_some()

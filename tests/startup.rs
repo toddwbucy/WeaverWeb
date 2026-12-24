@@ -123,6 +123,17 @@ impl Server {
                 .to_string()
                 .into(),
         );
+        // The trace store and the model cache, under the scratch directory:
+        // unset, each is its default under /var/lib/weaver, which the
+        // acceptance never writes.
+        for member in ["trace_store", "model_cache"] {
+            if values.contains_key(member) {
+                continue;
+            }
+            let at = directory.join(member);
+            fs::create_dir(&at).unwrap();
+            values.insert(member.into(), at.display().to_string().into());
+        }
         fs::write(&config, toml::to_string(&values).unwrap()).unwrap();
         let init = Command::new(env!("CARGO_BIN_EXE_weaver-web"))
             .arg("--config")

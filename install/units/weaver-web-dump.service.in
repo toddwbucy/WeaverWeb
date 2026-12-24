@@ -1,0 +1,51 @@
+# The daily dump of WeaverWeb's store (Spec 8.5). weaver-web-stage renders
+# this file: each @NAME@ is a parameter with no default, kept outside this
+# repository.
+#
+# It runs pg_dump in its custom format as the server's own account, which
+# the database admits by peer authentication with no password, and writes
+# the dump into /var/lib/weaver/state/database, beside the authority, so one
+# backup of /var/lib/weaver takes the store's records with the traces. The
+# database needs a role named as the server's account that can read every
+# table and sequence of the store, a local peer line for it, and the
+# database the server's config names (the operator's guide,
+# docs/operator/install.md). It reaches a store on this machine alone, over
+# the local socket. A dump is written under a name of its own, renamed into
+# place once pg_dump has written it whole and synced it, and the folder
+# synced after the rename. A run that fails leaves its partial file, never a
+# file that looks like a dump, and removes no older dump; the next run
+# removes the partial.
+#
+# The prune keeps seven (stage::DUMPS_KEPT): the dump this run wrote, which
+# it never removes, and the newest six others by name. It counts only
+# regular files named in the form this unit writes,
+# weaver-web-<YYYYMMDD>T<HHMMSS>Z.dump, so a dump the operator named by hand
+# is never counted and never removed, and dumps dated after this run's (a
+# clock since set back) never push this run's out. The names are compared as
+# bytes (LC_ALL=C) and passed whole.
+#
+# Two bounds in time, since a oneshot has no start timeout of its own:
+# pg_dump gives up a table lock it has waited a minute for
+# (--lock-wait-timeout, in milliseconds, stage::DUMP_LOCK_WAIT_MS) and says
+# so, and the service manager ends a run of an hour, whatever holds it
+# (TimeoutStartSec=, stage::DUMP_START_TIMEOUT_SECS), so the unit reads
+# failed and never stays activating.
+#
+# weaver-web-dump.timer starts it daily. It is an offer and not a check:
+# nothing in Weaver Web reads whether it ran, and the operator may disable
+# the timer and take the database another way. It orders after
+# postgresql.service, so the run the timer catches up at boot waits for a
+# local store; where no such unit stands the ordering is empty. Its folder
+# is kept at 0700, as the server's unit keeps it (StateDirectoryMode=).
+[Unit]
+Description=WeaverWeb store's daily dump
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=@ACCOUNT@
+UMask=0077
+StateDirectory=weaver/state/database
+StateDirectoryMode=0700
+TimeoutStartSec=3600
+ExecStart=/bin/sh -c 'cd /var/lib/weaver/state/database && rm -f weaver-web-*.dump.partial && name=weaver-web-$$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump && pg_dump -Fc --lock-wait-timeout=60000 --file="$$name.partial" @DATABASE@ && mv "$$name.partial" "$$name" && sync . && LC_ALL=C find . -maxdepth 1 -type f -name "weaver-web-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.dump" ! -name "$$name" -print0 | LC_ALL=C sort -rz | tail -z -n +7 | xargs -0r rm -f --'

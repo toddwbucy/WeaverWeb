@@ -278,7 +278,7 @@
     <li>The waiting box: the appliance's setup script shows a short code and a fingerprint, the fingerprint compared with Weaver Web's own and the code entered here. It waits on the enrollment, which this build of Weaver Web does not serve.</li>
     {%- endif %}
     {%- if directories.is_some() %}
-    <li>An agent on a host rather than an appliance. Its models directory would be the console's <code>model_cache</code>, here {% match model_cache %}{% when Some with (dir) %}<span class="mono">{{ dir }}</span>{% when None %}not set{% endmatch %}. It waits on a host's setup, which is not built.</li>
+    <li>An agent on a host rather than an appliance. Its models directory would be the console's <code>model_cache</code>, here <span class="mono">{{ model_cache }}</span>. It waits on a host's setup, which is not built.</li>
     {%- endif %}
   </ul>
 </aside>

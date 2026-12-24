@@ -118,7 +118,7 @@ async fn the_page_says_the_trace_state_and_the_services_answer() {
     for said in [
         "Trace store",
         "not caught",
-        "no trace store is set on this server",
+        "the server&#39;s catch is not open",
         "not yet answered: the agent&#39;s service starts every agent at hold",
     ] {
         assert!(before.contains(said), "{said}: {before}");
@@ -1083,7 +1083,7 @@ async fn feed_row(o: &Operated, feed: &str) -> crate::store::catch::FeedRow {
 /// **A drop is an `operator` holder's, in the admin writes' order, and goes
 /// through the catch's writer** (Spec 7.11): the form's shape 400 and an
 /// unknown run 404, and a `before` not a feed's place 400, with no record;
-/// no trace store 503, a run not closed 409, and a run whose `end` was not
+/// the server's catch not open 503, a run not closed 409, and a run whose `end` was not
 /// caught on an open feed 409, before any record; an observer 403 and no grant 404, each one
 /// refusal record. Then the drop: the run's file removed and its row marked
 /// with who, when and the drop's first record, and the answer back to the
@@ -1127,7 +1127,7 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
         let (status, _, body) = drop_post_from(&o, &o.bea_session, B1, "2", Some(before)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{before}: {body}");
     }
-    // No trace store on this server.
+    // The server's catch not open.
     let (status, _, body) = drop_post(&o, &o.bea_session, B1, "2").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     catch_on(&o, dir.path()).await;
@@ -1320,4 +1320,346 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
             .join("run-2.ndjson")
             .exists()
     );
+}
+
+/// The trace store page's one line on its backup (Spec 8.5), as its
+/// template carries it.
+const ONLY_COPY_TEMPLATE: &str = "<p class=\"note\">This is the only copy of this agent's trace. Back up <code>{{ trace_store }}</code> together with Weaver Web's state, <code>{{ authority_dir }}</code> and <code>{{ dump_dir }}</code>; Weaver Web cannot see your backups.</p>";
+
+/// The line as the page draws it, naming the trace store's folder, the
+/// `authority`'s and the dumps' own, which no setting moves, each escaped
+/// as the template escapes it.
+fn only_copy(trace_store: &std::path::Path, authority: &std::path::Path) -> String {
+    let mut line = ONLY_COPY_TEMPLATE.to_owned();
+    for (member, folder) in [
+        ("{{ trace_store }}", trace_store.display().to_string()),
+        ("{{ authority_dir }}", authority.display().to_string()),
+        ("{{ dump_dir }}", crate::config::DUMP_DIR.to_owned()),
+    ] {
+        assert_eq!(line.matches(member).count(), 1, "{member} once in the line");
+        line = line.replace(member, &html_escaped(&folder));
+    }
+    line
+}
+
+/// The line a rig's page draws: its own trace store and authority.
+fn only_copy_of(rig: &crate::agents_tests::Rig) -> String {
+    only_copy(&rig.trace_store(), &rig.authority_dir())
+}
+
+/// `text` as askama's HTML escaper writes it: `&`, `<`, `>`, `"` and `'`.
+fn html_escaped(text: &str) -> String {
+    text.replace('&', "&#38;")
+        .replace('<', "&#60;")
+        .replace('>', "&#62;")
+        .replace('"', "&#34;")
+        .replace('\'', "&#39;")
+}
+
+/// Each mention of a backup in `text`, case folded: "backup" or "back up".
+fn backup_mentions(text: &str) -> usize {
+    let folded = text.to_lowercase();
+    folded.matches("backup").count() + folded.matches("back up").count()
+}
+
+/// **The store page says once, under its lede, where the trace's only copy
+/// stands and that it is backed up together with Weaver Web's state, the
+/// same on every opening** (Spec 7.11 and 8.5; the operator's ruling of
+/// 2026-12-22): one fixed line after the lede and before the first pane,
+/// with no condition, whether the store holds no feed, holds one, or the
+/// page is of older feeds.
+///
+/// Perturbation: drop the line from `trace_store.html`, and the page fails
+/// on it at its first opening; put it inside the feeds' loop, and the page
+/// holding no feed fails.
+#[tokio::test]
+async fn the_store_page_says_where_the_only_copy_stands_on_every_opening() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let only = only_copy_of(&o.rig);
+    let uri = format!("/agents/{}/trace/store", o.karl);
+    let open = |uri: String| {
+        let o = &o;
+        async move {
+            let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {page}");
+            page
+        }
+    };
+    let empty = open(uri.clone()).await;
+    sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash) \
+         VALUES ('tf-00000000000000b1', $1, '00000000000000b1', 1, 2, repeat('a', 64))",
+    )
+    .bind(&o.karl)
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let one = open(uri.clone()).await;
+    let older = open(format!("{uri}?before=2")).await;
+    for (opening, page) in [("no feed", &empty), ("one feed", &one), ("older", &older)] {
+        assert_eq!(page.matches(&only).count(), 1, "{opening}: {page}");
+        let lede = page.find("<p class=\"lede\">").expect("the lede");
+        let line = page.find(&only).unwrap();
+        let pane = page.find("<section class=\"pane\">").expect("a pane");
+        assert!(
+            lede < line && line < pane,
+            "{opening}: under the lede: {page}"
+        );
+        assert_eq!(
+            backup_mentions(page),
+            backup_mentions(&only),
+            "{opening}: no other word of a backup: {page}"
+        );
+    }
+}
+
+/// **The store page's line names the folders the config names, and the
+/// dumps' own** (Spec 7.11 and 8.5): the trace and Weaver Web's state are
+/// backed up and restored together, so on a server whose `trace_store` and
+/// `authority_dir` are not the defaults the one fixed line prints those two
+/// folders and the dumps' folder, which no setting moves. Neither default
+/// appears on the page, and `/var/lib/weaver` appears once, in the dumps'
+/// folder.
+///
+/// Perturbation: print `/var/lib/weaver` in the template in place of the
+/// configured trace store, or `/var/lib/weaver/state` in place of the
+/// authority's folder and the dumps', and the line naming the rig's own
+/// folders is not found; drop the dumps' folder from the line, and it is
+/// not found.
+#[tokio::test]
+async fn the_store_pages_line_names_the_configured_folders() {
+    use crate::config::{DATA_ROOT, DEFAULT_AUTHORITY_DIR, DEFAULT_TRACE_STORE, DUMP_DIR};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let (trace, authority) = (o.rig.trace_store(), o.rig.authority_dir());
+    for folder in [&trace, &authority] {
+        assert!(
+            !folder.starts_with(DATA_ROOT),
+            "the rig's folder is not the default: {}",
+            folder.display()
+        );
+    }
+    assert_ne!(trace, authority);
+    let (status, _, page) = send_as(
+        &o.rig.app,
+        "GET",
+        &format!("/agents/{}/trace/store", o.karl),
+        None,
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let line = only_copy(&trace, &authority);
+    for folder in [
+        trace.display().to_string(),
+        authority.display().to_string(),
+        DUMP_DIR.to_owned(),
+    ] {
+        assert_eq!(
+            line.matches(&format!("<code>{}</code>", html_escaped(&folder)))
+                .count(),
+            1,
+            "{folder} once in the line: {line}"
+        );
+    }
+    assert_eq!(page.matches(&line).count(), 1, "{page}");
+    for default in [DEFAULT_TRACE_STORE, DEFAULT_AUTHORITY_DIR] {
+        assert!(
+            !page.contains(default),
+            "{default}, a default, on a page whose folder is elsewhere: {page}"
+        );
+    }
+    assert_eq!(
+        page.matches(DATA_ROOT).count(),
+        1,
+        "the data's root once, in the dumps' folder: {page}"
+    );
+}
+
+/// **Never forced: a server whose store has no backup starts, and draws no
+/// backup notice beyond the store page's one line** (Spec 8.5): the start's
+/// storage check takes a trace store and a model cache that no backup has
+/// ever touched, the catch opens over the store, and then no page a grant
+/// holder opens, no alert, no line of the operations log and no line of the
+/// log says a word of a backup, but for the store page's fixed line, once.
+/// Nothing reads a backup's state, so the test is true by construction; it
+/// pins the absence against a later change.
+///
+/// Perturbation: draw a backup's note on the agent page (`agent_page.html`),
+/// and the agent page fails on it; make `storage` refuse a store holding no
+/// backup, and the start fails.
+#[tokio::test]
+async fn a_server_with_no_backup_starts_and_draws_no_backup_notice() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let only = only_copy_of(&o.rig);
+    let mark = crate::test_log::global_capture().mark();
+    let dir = crate::test_dir::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("trace")).unwrap();
+    std::fs::create_dir(dir.path().join("models")).unwrap();
+    let cfg = crate::agents_tests::server_config(dir.path(), "127.0.0.1:1".parse().unwrap());
+    let (_cache, trace) = cfg.storage().expect("a store with no backup starts");
+    o.rig
+        .listener
+        .catch_into_with(
+            trace,
+            Duration::from_millis(200),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap();
+    for (uri, expected) in [
+        (format!("/agents/{}", o.karl), 0),
+        ("/agents".to_owned(), 0),
+        (format!("/agents/{}/availability", o.karl), 0),
+        ("/availability".to_owned(), 0),
+        (format!("/agents/{}/trace/store", o.karl), 1),
+    ] {
+        let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {page}");
+        assert_eq!(page.matches(&only).count(), expected, "{uri}: {page}");
+        assert_eq!(
+            backup_mentions(&page),
+            expected * backup_mentions(&only),
+            "{uri}: a backup's word beyond the fixed line: {page}"
+        );
+    }
+    let alerts: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT subject, summary, detail FROM alert WHERE agent_id = $1")
+            .bind(&o.karl)
+            .fetch_all(&o.rig.store().pool)
+            .await
+            .unwrap();
+    for (subject, summary, detail) in &alerts {
+        assert_eq!(
+            backup_mentions(&format!("{subject} {summary} {detail}")),
+            0,
+            "{subject}: {summary}"
+        );
+    }
+    for line in o.rig.operations_log() {
+        assert_eq!(backup_mentions(&line.to_string()), 0, "{line}");
+    }
+    let logged = {
+        let bytes = crate::test_log::global_capture().0.lock().unwrap();
+        String::from_utf8_lossy(&bytes[mark.min(bytes.len())..]).into_owned()
+    };
+    for line in logged.lines() {
+        assert_eq!(backup_mentions(line), 0, "{line}");
+    }
+}
+
+/// **The lines of one source the backup scan reads**, each with its own
+/// line number in the file: a Rust file's code before its test module,
+/// outside comment lines, and a template outside its comments, a comment's
+/// lines counted so the lines after it keep their numbers. None for a file
+/// the scan does not read: a test file, or neither Rust nor a template.
+fn scanned_lines(name: &str, text: &str) -> Option<Vec<(usize, String)>> {
+    if name.ends_with(".rs") {
+        if name.ends_with("_tests.rs") || name == "tests.rs" {
+            return None;
+        }
+        // The code before the file's own test module.
+        let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+        Some(
+            code.lines()
+                .enumerate()
+                .filter(|(_, l)| !l.trim_start().starts_with("//"))
+                .map(|(i, l)| (i + 1, l.to_owned()))
+                .collect(),
+        )
+    } else if name.ends_with(".html") {
+        let mut kept = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find("{#") {
+            kept.push_str(&rest[..at]);
+            let (comment, after) = match rest[at..].find("#}") {
+                Some(end) => (&rest[at..at + end + 2], &rest[at + end + 2..]),
+                None => (&rest[at..], ""),
+            };
+            kept.push_str(&"\n".repeat(comment.matches('\n').count()));
+            rest = after;
+        }
+        kept.push_str(rest);
+        Some(
+            kept.lines()
+                .enumerate()
+                .map(|(i, l)| (i + 1, l.to_owned()))
+                .collect(),
+        )
+    } else {
+        None
+    }
+}
+
+/// **The scan names a line by its number in the file**: a comment line in
+/// Rust and a template comment of several lines, each before a line naming
+/// a backup, leave that line's number as the file gives it.
+///
+/// Perturbation: number the lines after dropping the comments, and each is
+/// named one or two lines early.
+#[test]
+fn the_backup_scan_names_the_files_own_line() {
+    let rust = "fn a() {}\n// a comment\nlet b = \"backup\";\n";
+    assert_eq!(
+        scanned_lines("x.rs", rust)
+            .unwrap()
+            .into_iter()
+            .filter(|(_, l)| backup_mentions(l) > 0)
+            .map(|(n, _)| n)
+            .collect::<Vec<_>>(),
+        [3]
+    );
+    let html = "<p>a</p>\n{# one\n   two\n   three #}\n<p>back up</p>\n";
+    assert_eq!(
+        scanned_lines("x.html", html)
+            .unwrap()
+            .into_iter()
+            .filter(|(_, l)| backup_mentions(l) > 0)
+            .map(|(n, _)| n)
+            .collect::<Vec<_>>(),
+        [5]
+    );
+    assert!(scanned_lines("x_tests.rs", rust).is_none());
+}
+
+/// **No code outside tests says a word of a backup, but the store page's
+/// one line** (Spec 8.5): every line of the crate's sources outside its
+/// tests and comments, and every template outside its comments, is read,
+/// and the only mention of a backup is the trace store page's fixed line,
+/// so no start refusal, alert, banner, log line or notice about a backup,
+/// and no read of one, stands unseen beside it. A line found is named by
+/// its file and its line number in that file.
+///
+/// Perturbation: log a line naming a backup in `serve`, and the scan names
+/// its file and line.
+#[test]
+fn no_code_says_a_word_of_a_backup_but_the_store_pages_line() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    let mut stack = vec![root.join("src")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let Some(lines) = scanned_lines(&name, &text) else {
+                continue;
+            };
+            for (n, line) in lines {
+                if backup_mentions(&line) > 0 && !line.contains(ONLY_COPY_TEMPLATE) {
+                    found.push(format!("{}:{n}: {line}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
 }

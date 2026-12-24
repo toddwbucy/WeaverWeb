@@ -106,6 +106,57 @@ pub fn checked_people(people: &[HooksPerson]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// **The socket's folder and every folder above it held** (Spec 2.17;
+/// CodeRabbit on #507), checked at the start before the bind: the path in
+/// its normal form, and each folder from the root down a folder and never
+/// a link, owned by root or the server's own account, that no other
+/// account may write. A folder above the socket's own may be one others
+/// write where it is root's and sticky, since no account may then rename
+/// or remove an entry it does not own, and the entry below it is checked
+/// as the server's or root's. So no other account can move a part of the
+/// path and put a socket of its own at its name.
+pub fn socket_folder_held(socket: &Path, own: u32) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let text = socket
+        .to_str()
+        .filter(|t| normal_form(t) && !t.ends_with('/'))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "hooks_socket is not an absolute UTF-8 path in its normal form, with no `.`, `..` or empty component"
+            )
+        })?;
+    let folder = Path::new(text)
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("hooks_socket names no folder"))?;
+    // From the root down to the socket's own folder.
+    let mut chain: Vec<&Path> = folder.ancestors().collect();
+    chain.reverse();
+    let last = chain.len() - 1;
+    for (n, at) in chain.into_iter().enumerate() {
+        let meta = std::fs::symlink_metadata(at).map_err(|e| {
+            anyhow::anyhow!(
+                "hooks_socket's folder {} could not be read: {e}",
+                at.display()
+            )
+        })?;
+        let owner = meta.uid() == 0 || meta.uid() == own;
+        let shared = meta.mode() & 0o022 != 0;
+        let sticky_roots = meta.uid() == 0 && meta.mode() & 0o1000 != 0;
+        let held = if n == last {
+            meta.uid() == own && !shared
+        } else {
+            owner && (!shared || sticky_roots)
+        };
+        if !meta.is_dir() || !held {
+            anyhow::bail!(
+                "hooks_socket's folder, and each folder above it, must be a folder and not a link, owned by root or the server's own account, that no other account can write ({} is not)",
+                at.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// **The server's own uid is never a person** (Spec 2.17): checked at the
 /// start, entry named.
 pub fn refuses_own_uid(people: &[HooksPerson], own: u32) -> anyhow::Result<()> {

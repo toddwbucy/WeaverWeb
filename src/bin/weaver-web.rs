@@ -722,20 +722,11 @@ async fn open_the_hooks_door(
     store: &store::Store,
     link: &Listener,
 ) -> anyhow::Result<tokio::sync::watch::Sender<bool>> {
-    use std::os::unix::fs::MetadataExt;
     use weaver_web::hooks::door;
     // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
     let own = unsafe { libc::geteuid() };
     weaver_web::hooks::refuses_own_uid(&cfg.hooks_people, own)?;
-    let folder = socket
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("hooks_socket names no folder"))?;
-    let meta = std::fs::symlink_metadata(folder)?;
-    if !meta.is_dir() || meta.uid() != own || meta.mode() & 0o022 != 0 {
-        anyhow::bail!(
-            "hooks_socket's folder is not a folder of the server's own account that no other account can write"
-        );
-    }
+    weaver_web::hooks::socket_folder_held(socket, own)?;
     let Some((claude, wire_test)) = cfg.drafts_sockets()? else {
         anyhow::bail!("hooks_socket is named and the drafts sockets are not");
     };

@@ -142,17 +142,20 @@ pub(crate) fn list(dir: &Dir) -> Result<Listed, Refusal> {
                         });
                         continue;
                     }
-                    let digest = held
-                        .open(&name, libc::O_RDONLY | libc::O_NONBLOCK)
-                        .and_then(|fd| digest_within(fd, LIST_HASHED - hashed));
+                    // **Every byte read counts against the bound**
+                    // (CodeRabbit on #507), a read that failed or found
+                    // the file changed among them.
+                    let (digest, read) = match held.open(&name, libc::O_RDONLY | libc::O_NONBLOCK) {
+                        Some(fd) => digest_within(fd, LIST_HASHED - hashed),
+                        None => (None, 0),
+                    };
+                    hashed += read;
                     match digest {
                         Some(Digested {
                             sha256,
-                            read,
                             size,
                             owner,
                         }) => {
-                            hashed += read;
                             files.push(ListedFile {
                                 path: rel,
                                 owner: Some(owner),
@@ -213,53 +216,62 @@ fn unreadable(path: &str, owner: Option<u32>) -> ListedFile {
 /// An opened regular file's SHA-256 and its length, read whole within
 /// `most` bytes; `None` where it is not a regular file, cannot be read or
 /// passed `most` while it was read.
-/// **A file read whole**: its digest, the bytes read, and its size and
-/// owner from the descriptor that was read, never from an earlier stat by
-/// name (CodeRabbit on #507).
-struct Digested {
-    sha256: String,
-    read: u64,
-    size: u64,
-    owner: u32,
+/// **A file read whole**: its digest, and its size and owner from the
+/// descriptor that was read, never from an earlier stat by name
+/// (CodeRabbit on #507).
+#[derive(Debug)]
+pub(crate) struct Digested {
+    pub(crate) sha256: String,
+    pub(crate) size: u64,
+    pub(crate) owner: u32,
 }
 
-fn digest_within(fd: OwnedFd, most: u64) -> Option<Digested> {
+/// **A file's digest within `most` bytes**, and the bytes read whether or
+/// not it was taken, so a read that failed or found the file changed still
+/// counts against the listing's bound.
+pub(crate) fn digest_within(fd: OwnedFd, most: u64) -> (Option<Digested>, u64) {
     use std::os::unix::fs::MetadataExt;
     let mut file = std::fs::File::from(fd);
-    let before = file.metadata().ok()?;
+    let Ok(before) = file.metadata() else {
+        return (None, 0);
+    };
     if !before.is_file() {
-        return None;
+        return (None, 0);
     }
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 << 10];
     let mut read = 0u64;
     loop {
-        let n = file.read(&mut buf).ok()?;
+        let Ok(n) = file.read(&mut buf) else {
+            return (None, read);
+        };
         if n == 0 {
             break;
         }
         read += n as u64;
         if read > most {
-            return None;
+            return (None, read);
         }
         hasher.update(&buf[..n]);
     }
     // **The bytes and the size are one state of the file**: one written
     // while it was read is named unreadable rather than listed with a
     // digest no state of it had.
-    let after = file.metadata().ok()?;
+    let Ok(after) = file.metadata() else {
+        return (None, read);
+    };
     let same = after.ino() == before.ino()
         && after.dev() == before.dev()
         && after.len() == before.len()
         && after.mtime() == before.mtime()
         && after.mtime_nsec() == before.mtime_nsec()
         && read == before.len();
-    same.then(|| Digested {
+    let digested = same.then(|| Digested {
         sha256: hex(&hasher.finalize()),
-        read,
         size: before.len(),
         owner: before.uid(),
-    })
+    });
+    (digested, read)
 }
 
 /// **One reference file laid** (Spec 2.17): `reference/` made where

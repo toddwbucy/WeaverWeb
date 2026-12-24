@@ -118,8 +118,14 @@ pub enum Ask {
     /// 8.4), made where missing: refused `busy` while a run is in flight,
     /// `planted` where a planted file stands, and `not_configured` where
     /// the service's config names no `hooks_uid`. The server's own ask, at
-    /// a switch to `hooks`.
-    HooksOpen { agent: String },
+    /// a switch to `hooks`. `services` are the services' uids the server's
+    /// dials read, refused `service_account` as the operator's account
+    /// before any access list is written (CodeRabbit on #507).
+    HooksOpen {
+        agent: String,
+        #[serde(default)]
+        services: Vec<u32>,
+    },
     /// **The agent's folder closed to the operator's account** (Spec 2.17,
     /// 8.4): refused `planted` where a planted file stands, which an
     /// outside session may have left. The server's own ask, at a switch to

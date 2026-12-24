@@ -99,12 +99,18 @@ fn a_listing_past_its_file_bound_is_cut_and_says_so() {
 }
 
 /// **Every entry met counts against the bound** (CodeRabbit on #507): a
-/// folder of empty folders past it, which list no file, is cut too.
+/// folder of empty folders, split across two folders each under the bound
+/// and past it together, which list no file, is cut too, so the second
+/// read depends on what the first left of the allowance.
 #[test]
 fn a_listing_of_empty_folders_past_its_bound_is_cut() {
     let top = crate::test_dir::tempdir().expect("a folder");
-    for n in 0..=LIST_FILES {
-        std::fs::create_dir(top.path().join(format!("d{n:05}"))).unwrap();
+    for part in ["a", "b"] {
+        let sub = top.path().join(part);
+        std::fs::create_dir(&sub).unwrap();
+        for n in 0..=LIST_FILES / 2 {
+            std::fs::create_dir(sub.join(format!("d{n:05}"))).unwrap();
+        }
     }
     let listed = hooks_folder::list(&dir(top.path())).expect("listed");
     assert!(listed.cut, "a listing past its bound says it was cut");
@@ -305,9 +311,28 @@ fn a_folder_listed_and_not_searched_fails_the_planted_check() {
     std::fs::create_dir(root.join("sub")).unwrap();
     std::fs::create_dir(root.join("sub/inner")).unwrap();
     std::fs::set_permissions(root.join("sub"), std::fs::Permissions::from_mode(0o600)).unwrap();
-    let checked = crate::claude::drafts::planted_within(&dir(root), &["CLAUDE.md"]);
+    let checked = crate::claude::drafts::planted_within(&dir(root), &["CLAUDE.md"], false);
     std::fs::set_permissions(root.join("sub"), std::fs::Permissions::from_mode(0o700)).unwrap();
     let refused = checked.expect_err("a folder not read whole is refused");
     assert_eq!(refused.word, "unreadable", "{refused:?}");
     assert!(refused.message.contains("sub/inner"), "{refused:?}");
+}
+
+/// **A read that fails still counts its bytes** (CodeRabbit on #507): a
+/// file past the allowance is read until it passes it, and those bytes are
+/// answered with no digest, so the listing deducts them.
+#[test]
+fn a_digest_that_fails_answers_the_bytes_it_read() {
+    use std::os::fd::OwnedFd;
+    let top = crate::test_dir::tempdir().expect("a folder");
+    let path = top.path().join("big");
+    std::fs::write(&path, vec![7u8; 1 << 20]).unwrap();
+    let fd = OwnedFd::from(std::fs::File::open(&path).unwrap());
+    let (digest, read) = hooks_folder::digest_within(fd, 256 << 10);
+    assert!(digest.is_none());
+    assert!(read > 256 << 10, "{read}");
+    let fd = OwnedFd::from(std::fs::File::open(&path).unwrap());
+    let (digest, read) = hooks_folder::digest_within(fd, 2 << 20);
+    assert_eq!(digest.map(|d| d.size), Some(1 << 20));
+    assert_eq!(read, 1 << 20);
 }

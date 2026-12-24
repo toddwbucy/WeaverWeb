@@ -2,8 +2,10 @@
 //! conforms: web-a-staged-backfill-is-bounded-as-admin-con-bounds-it
 //!
 //! **The install's staging tool** (Spec 8.1): it reads a parameter file the
-//! operator keeps outside the repository, renders the three units from the
-//! templates under `install/units/`, composes each agent's two connector
+//! operator keeps outside the repository, renders the units from the
+//! templates under `install/units/` (the server's with its authority's
+//! one-time init, its store's daily dump and that dump's timer, and the
+//! connectors'), composes each agent's two connector
 //! configs from `register`'s handover files and the box facts, beside each
 //! connector's key file in a folder of its plane's group, and writes
 //! them with a manifest into a directory the operator names. **An appliance
@@ -42,7 +44,37 @@ pub const ADMIN_UNIT: &str = "weaver-web-admin-con@.service";
 /// since admin starts no connector.
 pub const GATE_PATH_UNIT: &str = "weaver-web-gate-con@.path";
 
+/// **The authority's init** (Spec 8 and 8.1): a oneshot the operator starts
+/// by hand once, running `authority init` as the server's account under the
+/// server's `StateDirectory=` line. The server's own unit never mints.
+pub const AUTHORITY_INIT_UNIT: &str = "weaver-web-authority-init.service";
+
+/// **The store's daily dump** (Spec 8.5): a plain service run as the
+/// server's own account, and the timer that starts it once a day.
+pub const DUMP_UNIT: &str = "weaver-web-dump.service";
+pub const DUMP_TIMER: &str = "weaver-web-dump.timer";
+/// **How many dumps the dump keeps**: the one a run wrote, which that run
+/// never removes, and the newest others of the form the unit writes; older
+/// ones are removed at each run. The prune reads the others alone, so the
+/// template's `tail -n +7` is this, which a test holds.
+pub const DUMPS_KEPT: usize = 7;
+/// **The dump's bound on its whole run**, in seconds, the template's
+/// `TimeoutStartSec=` (Spec 8.1): a oneshot has no start timeout by
+/// default, so without it a run that hangs stays `activating` and the
+/// timer starts no other. An hour is far past a dump of the store's
+/// records, and under the day between two runs.
+pub const DUMP_START_TIMEOUT_SECS: u64 = 3600;
+/// **How long pg_dump waits for a table's lock**, in milliseconds, the
+/// template's `--lock-wait-timeout=` (Spec 8.1): past it pg_dump fails with
+/// its own error in the journal, well inside the run's bound, where a lock
+/// held over a table is what kept it.
+pub const DUMP_LOCK_WAIT_MS: u64 = 60_000;
+
 const SERVER_TEMPLATE: &str = include_str!("../install/units/weaver-web.service.in");
+const AUTHORITY_INIT_TEMPLATE: &str =
+    include_str!("../install/units/weaver-web-authority-init.service.in");
+const DUMP_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.service.in");
+const DUMP_TIMER_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.timer.in");
 const GATE_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.service.in");
 const ADMIN_TEMPLATE: &str = include_str!("../install/units/weaver-web-admin-con@.service.in");
 const GATE_PATH_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.path.in");
@@ -161,6 +193,10 @@ pub struct Server {
     pub account: String,
     /// The built `weaver-web` to place.
     pub binary: String,
+    /// **The server's database, by name**, which the daily dump reads as
+    /// the server's account (Spec 8.1): held to [`database_ok`], so it is
+    /// written into the dump's command as it stands.
+    pub database: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,6 +327,36 @@ pub fn account_ok(member: &str, a: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// **A database name the dump's command can carry as written** (Spec 8.1):
+/// a lowercase letter or `_`, then lowercase letters, digits, `_` or `-`,
+/// at most 63, PostgreSQL's longest name. pg_dump then reads it as a name
+/// and never as a connection string or an option, and the unit's command
+/// line quotes nothing around it. An uppercase letter is refused with its
+/// reason: PostgreSQL folds a name written without quotes to lowercase and
+/// pg_dump reads its argument as written, so a mixed-case name is one
+/// database quoted and another unquoted, and the stage takes only a name
+/// that reads the same either way.
+pub fn database_ok(member: &str, d: &str) -> anyhow::Result<()> {
+    let mut bytes = d.bytes();
+    let first_ok = matches!(bytes.next(), Some(b'a'..=b'z' | b'_'));
+    let rest_ok = bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'));
+    if !first_ok || !rest_ok || d.len() > 63 {
+        // **A mixed-case name is told why** (Spec 8.1; measured 2026-12-24
+        // on PostgreSQL 18: a database made under an unquoted mixed-case
+        // name is stored in lowercase, and pg_dump given the name as typed
+        // finds no such database).
+        let why = if d.bytes().any(|b| b.is_ascii_uppercase()) {
+            "it holds an uppercase letter, and PostgreSQL folds a name written without quotes to lowercase while pg_dump reads its argument as written, so the stage takes only a name that reads the same either way (name the database as `psql -l` lists it): "
+        } else {
+            ""
+        };
+        bail!(
+            "{member} {d:?} is not a database name the dump carries: {why}a lowercase letter or _, then lowercase letters, digits, _ or -, at most 63"
+        );
+    }
+    Ok(())
+}
+
 /// One line of the manifest: a directory or a file, with its owner, group
 /// (`-`, the owner's primary group) and mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,6 +461,37 @@ pub fn server_unit(account: &str, binaries: &str, config_root: &str) -> anyhow::
             ("CONFIG_ROOT", config_root),
         ],
     )
+}
+
+/// **The rendered authority init unit** (Spec 8.1): run once by hand as the
+/// server's `account`, naming the server's config.
+pub fn authority_init_unit(
+    account: &str,
+    binaries: &str,
+    config_root: &str,
+) -> anyhow::Result<String> {
+    render(
+        AUTHORITY_INIT_TEMPLATE,
+        &[
+            ("ACCOUNT", account),
+            ("BINARIES", binaries),
+            ("CONFIG_ROOT", config_root),
+        ],
+    )
+}
+
+/// **The rendered dump unit** (Spec 8.1): run as the server's `account`,
+/// dumping `database` into the state's `database/` folder.
+pub fn dump_unit(account: &str, database: &str) -> anyhow::Result<String> {
+    render(
+        DUMP_TEMPLATE,
+        &[("ACCOUNT", account), ("DATABASE", database)],
+    )
+}
+
+/// The rendered dump timer, which names no parameter.
+pub fn dump_timer() -> anyhow::Result<String> {
+    render(DUMP_TIMER_TEMPLATE, &[])
 }
 
 /// The rendered gate-con template, reading gate-con's config at the box's
@@ -764,6 +861,7 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
 
     if let Some(server) = &params.server {
         account_ok("server.account", &server.account)?;
+        database_ok("server.database", &server.database)?;
         let (bin, sum) = program("server.binary", &server.binary)?;
         dirs.insert(binaries.clone());
         dirs.insert(units.clone());
@@ -777,6 +875,23 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
             units.join(SERVER_UNIT),
             "0644",
             Content::Staged(unit.into_bytes()),
+        ));
+        files.push(root_file(
+            units.join(AUTHORITY_INIT_UNIT),
+            "0644",
+            Content::Staged(
+                authority_init_unit(&server.account, &loc.binaries, &loc.config_root)?.into_bytes(),
+            ),
+        ));
+        files.push(root_file(
+            units.join(DUMP_UNIT),
+            "0644",
+            Content::Staged(dump_unit(&server.account, &server.database)?.into_bytes()),
+        ));
+        files.push(root_file(
+            units.join(DUMP_TIMER),
+            "0644",
+            Content::Staged(dump_timer()?.into_bytes()),
         ));
     }
 

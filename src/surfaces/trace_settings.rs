@@ -36,7 +36,7 @@ pub(super) const ACTION: &str = "trace_setting";
 pub(super) fn not_caught(listener: &Listener, row: &Agent) -> Option<&'static str> {
     let Some(catch) = listener.catch() else {
         return Some(
-            "no trace store is set on this server, so nothing is caught and the agent's service holds its lines",
+            "the server's catch is not open, so nothing is caught and the agent's service holds its lines",
         );
     };
     if !row.admin.connected {
@@ -712,6 +712,17 @@ struct StorePage {
     /// Whether the reader holds `operator` on the agent, and so is offered
     /// each closed run's drop.
     operator: bool,
+    /// **The trace store's folder as the config names it**, or its default
+    /// (Spec 7.11 and 8.5), which the page's one fixed line on the backup
+    /// prints, so the line names the folder that holds the only copy.
+    trace_store: String,
+    /// **Weaver Web's state, the two folders that line names beside the
+    /// trace store** (Spec 8.5), since the trace and the state are backed
+    /// up and restored together: the authority's folder as the config
+    /// names it, or its default, and the dumps' folder, which no setting
+    /// moves ([`crate::config::DUMP_DIR`]).
+    authority_dir: String,
+    dump_dir: &'static str,
 }
 
 /// The store page's query: `before`, a feed's place, for older feeds.
@@ -797,6 +808,9 @@ pub(super) async fn store_page(
         paged: before.is_some(),
         before: before.map(|place| place.to_string()).unwrap_or_default(),
         operator: roles.iter().any(|r| r == "operator"),
+        trace_store: seams.cfg.trace_store.display().to_string(),
+        authority_dir: seams.cfg.authority_dir.display().to_string(),
+        dump_dir: crate::config::DUMP_DIR,
     })
     .render()
     {
@@ -870,7 +884,7 @@ pub(super) struct DropForm {
 /// an unknown agent (404) and one without `operator` 403, each one refusal
 /// record; the agent and the run resolved (unknown: 404, no record); a run
 /// not closed, dropped already, or with no `end` on an open feed, 409
-/// before any record; no trace store
+/// before any record; the server's catch not open
 /// 503; then the first record and the drop through the catch's writer for
 /// the agent, which closes the record. A done drop answers 303 to the trace
 /// store's page; one the writer has not taken within [`DROP_WAIT`] answers
@@ -984,7 +998,7 @@ pub(super) async fn drop_run(
     let Some(catch) = seams.asker.catch() else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            "no trace store is set on this server, so no run's trace can be dropped",
+            "the server's catch is not open, so no run's trace can be dropped",
         )
             .into_response();
     };

@@ -1,5 +1,16 @@
 # The WeaverWeb server (Spec 8.1). weaver-web-stage renders this file: each
 # @NAME@ is a parameter with no default, kept outside this repository.
+#
+# The service manager lays the directories Weaver Web keeps its data in, at
+# each start, each owned by the server's account (Spec 8.5; the operator's
+# ruling of 2026-12-22): the trace store, the state, the authority and the
+# dump's folder inside it, and the model cache,
+# all under /var/lib/weaver, the config's defaults. A drive mounted at
+# /var/lib/weaver and the root disk hold them alike, and the operator backs
+# them up. weaver-web-dump.service writes the dump's folder. Each is set to
+# 0700 at every start (StateDirectoryMode=): without it the service manager
+# sets each to 0755, over the authority's 0700, and every local account
+# could list the agents under trace/.
 [Unit]
 Description=WeaverWeb server
 Wants=network-online.target
@@ -14,6 +25,8 @@ Restart=on-failure
 RestartSec=5
 # The stop's bound, the blocking tasks' bound and a margin (listen::UNIT_STOP_SECS).
 TimeoutStopSec=90
+StateDirectory=weaver/trace weaver/state weaver/state/authority weaver/state/database weaver/models
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

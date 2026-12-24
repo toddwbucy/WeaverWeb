@@ -112,15 +112,12 @@ impl Cache {
     }
 
     /// **The cache the config names**, the start's refusal (Spec 2.15):
-    /// none where `model_cache` is unset, and where it is set, a directory
-    /// the server can create a file in, or an error that stops the start.
-    pub fn configured(root: Option<&Path>) -> anyhow::Result<Option<Cache>> {
-        let Some(root) = root else {
-            return Ok(None);
-        };
+    /// `model_cache`, or its default where unset, a directory the server
+    /// can create a file in, or an error naming it that stops the start.
+    pub fn configured(root: &Path) -> anyhow::Result<Cache> {
         let cache = Cache::at(root)?;
         cache.probe()?;
-        Ok(Some(cache))
+        Ok(cache)
     }
 
     /// **Whether the server can create a file in the cache**, the start's
@@ -412,27 +409,26 @@ pub fn hash_from_start(file: &mut File, size: u64, in_git: bool) -> io::Result<(
 mod tests {
     use super::*;
 
-    /// **The start's refusal** (Spec 2.15): unset is no cache, and a set
-    /// `model_cache` that is relative, missing, a file, a symbolic link or
-    /// a directory the server cannot create a file in stops the start. A
+    /// **The start's refusal** (Spec 2.15): a `model_cache`, named or its
+    /// default, that is relative, missing, a file, a symbolic link or a
+    /// directory the server cannot create a file in stops the start. A
     /// directory that serves is taken, and its probe leaves nothing behind.
     #[test]
     fn the_start_refuses_a_cache_it_cannot_write() {
-        assert!(Cache::configured(None).unwrap().is_none());
         let dir = crate::test_dir::tempdir().unwrap();
         let root = dir.path().join("cache");
-        assert!(Cache::configured(Some(Path::new("relative/cache"))).is_err());
-        assert!(Cache::configured(Some(&root)).is_err());
+        assert!(Cache::configured(Path::new("relative/cache")).is_err());
+        assert!(Cache::configured(&root).is_err());
         std::fs::write(&root, b"").unwrap();
-        assert!(Cache::configured(Some(&root)).is_err());
+        assert!(Cache::configured(&root).is_err());
         std::fs::remove_file(&root).unwrap();
         let elsewhere = dir.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &root).unwrap();
-        assert!(Cache::configured(Some(&root)).is_err());
+        assert!(Cache::configured(&root).is_err());
         std::fs::remove_file(&root).unwrap();
         std::fs::create_dir(&root).unwrap();
-        let cache = Cache::configured(Some(&root)).unwrap().unwrap();
+        let cache = Cache::configured(&root).unwrap();
         assert_eq!(cache.root(), root);
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         // A directory the server cannot write, where the test does not run
@@ -440,7 +436,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
         if unsafe { libc::geteuid() } != 0 {
-            assert!(Cache::configured(Some(&root)).is_err());
+            assert!(Cache::configured(&root).is_err());
         }
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
     }

@@ -9500,7 +9500,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             }
                         }
                         None => tracing::debug!(
-                            "link from {peer}: {} (admin) relayed line {} of instance {}, which no trace store keeps",
+                            "link from {peer}: {} (admin) relayed line {} of instance {}, which no open catch keeps",
                             agent.agent_id,
                             line.n,
                             line.instance
@@ -11233,17 +11233,20 @@ impl Inner {
     }
 
     /// **The feed's next line, as the catch holds it** (Spec 7.11), none
-    /// where the server keeps no trace store or the catalog cannot be
-    /// read, each said.
+    /// where the server's catch is not open or the catalog cannot be read,
+    /// each said. The server always keeps a trace store (its default where
+    /// the config names none), and its catch opens just after the listener
+    /// starts, so a feed asked in that moment, or of a listener a test
+    /// starts with no catch, meets none.
     async fn feed_next(&self, agent: &AgentId) -> Option<ToClient> {
         let Some(catch) = self.catch() else {
-            let summary = "admin-con carries the trace's feed and the server keeps no trace store: the agent's trace is not caught, and the agent's service holds its lines".to_owned();
+            let summary = "admin-con carries the trace's feed and the server's catch is not open: the agent's trace is not caught, and the agent's service holds its lines".to_owned();
             tracing::error!("{agent}: {summary}");
             self.alerts.raise(Failure {
                 raise: Raise {
                     agent: agent.clone(),
                     kind: AlertKind::DataAtRisk,
-                    subject: "no trace store".to_owned(),
+                    subject: "catch not open".to_owned(),
                     summary: summary.clone(),
                     detail: summary,
                     first: None,
@@ -11254,7 +11257,7 @@ impl Inner {
                 plane: "admin",
                 principal: "server".to_owned(),
                 outcome: "failed",
-                reason: serde_json::json!({ "trace": "no trace store" }),
+                reason: serde_json::json!({ "trace": "catch not open" }),
             });
             return None;
         };

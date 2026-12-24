@@ -77,16 +77,10 @@ pub struct Config {
 
 impl Config {
     /// **The trace store, as the server's start checks it** (Spec 7.11):
-    /// none where unset; set, an absolute path to a directory the server can
-    /// create a file in, or the server does not start.
-    pub fn configured(
-        dir: Option<&Path>,
-        agent_bytes: u64,
-        total_bytes: u64,
-    ) -> anyhow::Result<Option<Config>> {
-        let Some(dir) = dir else {
-            return Ok(None);
-        };
+    /// `trace_store`, or its default where unset, an absolute path to a
+    /// directory the server can create a file in, or the server does not
+    /// start.
+    pub fn configured(dir: &Path, agent_bytes: u64, total_bytes: u64) -> anyhow::Result<Config> {
         if !dir.is_absolute() {
             anyhow::bail!("trace_store {} is not an absolute path", dir.display());
         }
@@ -110,11 +104,11 @@ impl Config {
                 )
             })?;
         std::fs::remove_file(&probe)?;
-        Ok(Some(Config {
+        Ok(Config {
             dir: dir.to_owned(),
             agent_bytes,
             total_bytes,
-        }))
+        })
     }
 }
 

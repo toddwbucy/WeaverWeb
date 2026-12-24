@@ -15,6 +15,7 @@
 //! conforms: web-a-held-turn-is-read-from-the-trace-and-cleared-by-its-end
 //! conforms: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
 //! conforms: web-link-takes-the-feed-only-where-the-hello-states-it
+//! conforms: web-the-catch-is-open-before-a-door-accepts
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -2634,6 +2635,67 @@ impl Listener {
         silence: Duration,
         operations_log: Option<std::path::PathBuf>,
     ) -> anyhow::Result<Self> {
+        Self::start_opening(
+            store,
+            authority,
+            listen,
+            data_door,
+            silence,
+            operations_log,
+            |_| async { Ok(()) },
+        )
+        .await
+    }
+
+    /// **Start with the trace's catch open before a door accepts** (Spec
+    /// 7.11): the server's own start. The catch reads every feed's and run's
+    /// file against the catalog, which takes its time on a large store, and
+    /// an admin-con admitted before it ended would be sent no next line and
+    /// leave the agent a stored alert for a condition of the start alone
+    /// (#515). So the doors are bound, the store's lock held and the link
+    /// state reset, then the catch opens, and only then is a connection
+    /// accepted: one dialed meanwhile waits at its door and is served its
+    /// next line as its first. A catch that cannot open is the start's
+    /// refusal, with nothing accepted.
+    pub async fn start_catching(
+        store: Store,
+        authority: &Authority,
+        listen: &str,
+        data_door: Option<&str>,
+        silence: Duration,
+        operations_log: Option<std::path::PathBuf>,
+        catch: crate::link::catch::Config,
+    ) -> anyhow::Result<Self> {
+        Self::start_opening(
+            store,
+            authority,
+            listen,
+            data_door,
+            silence,
+            operations_log,
+            |listener| async move { listener.catch_into(catch).await },
+        )
+        .await
+    }
+
+    /// **The start, with what must stand before a door accepts** (Spec 7.11,
+    /// 8): `before_accept` runs on the listener once its doors are bound,
+    /// its lock held and its state reset, and before the first accept, so
+    /// no connection is served ahead of what it lays. Where it fails the
+    /// start fails with its error, and nothing was accepted.
+    pub(crate) async fn start_opening<F, Opened>(
+        store: Store,
+        authority: &Authority,
+        listen: &str,
+        data_door: Option<&str>,
+        silence: Duration,
+        operations_log: Option<std::path::PathBuf>,
+        before_accept: F,
+    ) -> anyhow::Result<Self>
+    where
+        F: FnOnce(Listener) -> Opened,
+        Opened: Future<Output = anyhow::Result<()>>,
+    {
         if silence.as_secs() < LEAST_SILENCE_SECS {
             anyhow::bail!(
                 "the silence bound is {silence:?}, under the {LEAST_SILENCE_SECS} s the cadence rule admits"
@@ -2823,6 +2885,14 @@ impl Listener {
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
             }),
         };
+        // **Before the first accept** (Spec 7.11): the doors are bound, so a
+        // connector that dials now waits at its door, and is accepted only
+        // once this has ended. The server's start opens the trace's catch
+        // here.
+        if let Err(e) = before_accept(listener.clone()).await {
+            listener.stop_now();
+            return Err(e);
+        }
         match data_address {
             Some(data) => tracing::info!(
                 "link listening under epoch {epoch}: the management door on {address}, the data door on {data}"
@@ -3066,8 +3136,10 @@ impl Listener {
     /// **The trace's catch over the trace store** (Spec 7.11): opened over
     /// the listener's store, alerts and window, each file cut back to its
     /// catalog and the lines synced past it taken again, then kept for
-    /// every feed connection after.
-    pub async fn catch_into(&self, cfg: crate::link::catch::Config) -> anyhow::Result<()> {
+    /// every feed connection after. The crate's own: the server opens its
+    /// catch through `start_catching` and no other way, before a door
+    /// accepts, and a test opens one on a listener it started with none.
+    pub(crate) async fn catch_into(&self, cfg: crate::link::catch::Config) -> anyhow::Result<()> {
         let catch = crate::link::catch::Catch::open(
             self.inner.store.clone(),
             cfg,
@@ -11233,11 +11305,11 @@ impl Inner {
     }
 
     /// **The feed's next line, as the catch holds it** (Spec 7.11), none
-    /// where the server's catch is not open or the catalog cannot be read,
-    /// each said. The server always keeps a trace store (its default where
-    /// the config names none), and its catch opens just after the listener
-    /// starts, so a feed asked in that moment, or of a listener a test
-    /// starts with no catch, meets none.
+    /// where the listener's catch is not open or the catalog cannot be
+    /// read, each said. The server always keeps a trace store (its default
+    /// where the config names none), and its catch is open before its doors
+    /// accept (`start_catching`), so only a listener a test starts with no
+    /// catch meets none.
     async fn feed_next(&self, agent: &AgentId) -> Option<ToClient> {
         let Some(catch) = self.catch() else {
             let summary = "admin-con carries the trace's feed and the server's catch is not open: the agent's trace is not caught, and the agent's service holds its lines".to_owned();

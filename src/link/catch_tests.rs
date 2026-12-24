@@ -1015,9 +1015,9 @@ async fn at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut()
 
 /// **A listener whose catch is not open sends no `feed_next`, and says the
 /// trace is not caught** (Spec 7.11): the log and the agent's alerts. The
-/// server always keeps a trace store now, its default where the config
-/// names none, so this is the moment between the listener's start and its
-/// catch's opening, which a listener started with no catch holds.
+/// server always keeps a trace store, its default where the config names
+/// none, and opens its catch before its doors accept, so this is a listener
+/// a test starts with no catch.
 #[tokio::test]
 async fn a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so() {
     let Some(lab) = Lab::open().await else { return };
@@ -1035,6 +1035,100 @@ async fn a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so() {
         said.is_some_and(|s| s.contains("the agent's trace is not caught")),
         "no alert"
     );
+}
+
+/// **The catch is open before a door accepts** (Spec 7.11): an admin-con
+/// that dials while the start is still opening the catch waits at its door,
+/// and once the doors accept it is served its hello's answer and the feed's
+/// next line, and no alert says the catch is not open. The start is held
+/// inside what it runs before the first accept, for a moment in which a
+/// connection the doors had accepted would have been answered.
+///
+/// Perturbation: in `Listener::start_opening`, run `before_accept` last,
+/// once the accepts and the lock's monitor are spawned, the order the
+/// server's start had. The connection is then admitted while the catch is
+/// not open, its hello is answered with no next line after it, and the
+/// assertion on the next line fails "the feed's next line, served as the
+/// doors accept: None" (measured 2026-12-24). Run only after the accepts
+/// and before the monitor, the test passes, since a hello's admission waits
+/// for the monitor's proof of the store's lock.
+///
+/// conforms: web-the-catch-is-open-before-a-door-accepts
+#[tokio::test]
+async fn an_admin_con_that_dials_while_the_catch_opens_is_served_its_next_line() {
+    let Some(mut lab) = Lab::open().await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    lab.listener.stop().await;
+    let dir = crate::test_dir::tempdir().unwrap();
+    let cfg = Config {
+        dir: dir.path().to_owned(),
+        agent_bytes: super::catch::AGENT_BYTES,
+        total_bytes: super::catch::TOTAL_BYTES,
+    };
+    let (bound, at) = tokio::sync::oneshot::channel();
+    let (open, opened) = tokio::sync::oneshot::channel::<()>();
+    let starting = super::listener::Listener::start_opening(
+        lab.store.clone(),
+        &lab.authority,
+        "127.0.0.1:0",
+        None,
+        super::tests::SILENCE,
+        None,
+        |listener| async move {
+            bound.send(listener.address()).unwrap();
+            opened.await.unwrap();
+            listener.catch_into(cfg).await
+        },
+    );
+    let dialing = async {
+        let address = at.await.unwrap();
+        let exchange = async {
+            let mut fake = Fake::try_connect(address, lab.authority.certificate_pem(), &karl.admin)
+                .await
+                .expect("the handshake completes once the doors accept");
+            fake.send(hello("karl")).await;
+            let answer = fake.recv().await;
+            let next = fake.recv().await;
+            (answer, next, fake)
+        };
+        tokio::pin!(exchange);
+        // The start stays held while the dial has half a second: doors
+        // that accepted it would have answered its hello by then.
+        let early = tokio::time::timeout(Duration::from_millis(500), &mut exchange).await;
+        open.send(()).unwrap();
+        match early {
+            Ok(done) => done,
+            Err(_) => exchange.await,
+        }
+    };
+    let (listener, (answer, next, _fake)) = tokio::join!(starting, dialing);
+    lab.listener = listener.expect("the listener starts with its catch open");
+    assert!(
+        matches!(answer, Some(ToClient::HelloAnswer { .. })),
+        "the hello's answer: {answer:?}"
+    );
+    assert!(
+        matches!(
+            next,
+            Some(ToClient::FeedNext {
+                instance: None,
+                next: 1
+            })
+        ),
+        "the feed's next line, served as the doors accept: {next:?}"
+    );
+    // An alert raised at the hello would have landed by now.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let alerts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM alert WHERE agent_id = $1 AND subject = 'catch not open'",
+    )
+    .bind(karl.id.as_str())
+    .fetch_one(&lab.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(alerts, 0, "no alert says the catch is not open");
 }
 
 /// **Catalog rows and break rows are never removed** (Spec 7.11, migration

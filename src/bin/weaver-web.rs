@@ -463,21 +463,25 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     let store = store::Store::connect(&cfg.database).await?;
     tracing::info!("store connected, migrations applied");
 
-    let link = Listener::start_doors(
+    // **The trace's catch is open before the link listener accepts** (Spec
+    // 7.11): the start binds the doors, opens the catch over the trace
+    // store, and only then accepts, so no admin-con is admitted to a
+    // listener that can name it no next line.
+    let link = Listener::start_catching(
         store.clone(),
         &authority,
         &cfg.link_listen,
         cfg.data_door(),
         Duration::from_secs(cfg.silence_bound_secs),
         Some(operations_log),
+        trace_store,
     )
     .await?;
+    tracing::info!("the trace's catch opened over its store, before the link's doors accepted");
     // **Pulls are served from the model cache** (Spec 8.3): what
     // `admin-con setup pull` takes to the appliance, read by blob from the
     // store's row and never written by a box.
     link.serve_models_from(Some(model_cache.clone()));
-    link.catch_into(trace_store).await?;
-    tracing::info!("the trace's catch opened over its store");
 
     // **The instrument's surfaces are mounted on the store alone**, per
     // Spec section 6: a surface that renders what is kept reads the store

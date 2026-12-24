@@ -1,8 +1,8 @@
-# Starts weaver-web-dump.service once a day (Spec 8.1, "Where Weaver Web keeps
-# its data"). weaver-web-stage renders this file, which names no parameter.
-# A day missed while the machine was off is dumped at its next start. The
-# operator who takes the database another way disables this timer: nothing in
-# Weaver Web reads whether a dump ran.
+# Starts weaver-web-dump.service once a day (Spec 8.5). weaver-web-stage
+# renders this file, which names no parameter. A day missed while the machine
+# was off is dumped at its next start. The operator who takes the database
+# another way disables this timer: nothing in Weaver Web reads whether a dump
+# ran.
 [Unit]
 Description=WeaverWeb store's daily dump, once a day
 

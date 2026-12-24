@@ -43,9 +43,8 @@ pub const ADMIN_UNIT: &str = "weaver-web-admin-con@.service";
 /// since admin starts no connector.
 pub const GATE_PATH_UNIT: &str = "weaver-web-gate-con@.path";
 
-/// **The store's daily dump** (Spec 8.1, "Where Weaver Web keeps its
-/// data"): a plain service run as the server's own account, and the timer
-/// that starts it once a day.
+/// **The store's daily dump** (Spec 8.5): a plain service run as the
+/// server's own account, and the timer that starts it once a day.
 pub const DUMP_UNIT: &str = "weaver-web-dump.service";
 pub const DUMP_TIMER: &str = "weaver-web-dump.timer";
 /// **How many dumps the dump keeps**, the newest; older ones are removed at

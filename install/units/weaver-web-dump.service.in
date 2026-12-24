@@ -1,6 +1,6 @@
-# The daily dump of WeaverWeb's store (Spec 8.1, "Where Weaver Web keeps its
-# data"). weaver-web-stage renders this file: each @NAME@ is a parameter with
-# no default, kept outside this repository.
+# The daily dump of WeaverWeb's store (Spec 8.5). weaver-web-stage renders
+# this file: each @NAME@ is a parameter with no default, kept outside this
+# repository.
 #
 # It runs pg_dump in its custom format as the server's own account, which
 # the database admits by peer authentication with no password, and writes

@@ -1270,16 +1270,15 @@ fn a_handover_key_that_is_not_its_configs_is_refused_and_writes_nothing() {
     assert!(!rig.out().exists(), "a refusal leaves no directory");
 }
 
-/// **The server's unit lays the directories the config's defaults name,
-/// and the store's dump is staged with it** (Spec 8.1, "Where Weaver Web
-/// keeps its data"; the operator's ruling of 2026-12-22): one
-/// `StateDirectory=` naming the trace store, the state, the authority and
-/// the dump's folder inside it, and the model cache, each the config's
-/// default under `/var/lib`; the dump unit runs as the server's account at
-/// its umask, lays its own folder, dumps the parameter's database in
-/// pg_dump's custom format into the config's dump folder and keeps
-/// [`stage::DUMPS_KEPT`]; its timer starts it once a day and catches up a
-/// day missed.
+/// **The server's unit lays the directories the config's defaults name, and
+/// the store's dump is staged with it** (Spec 8.5; the operator's ruling of
+/// 2026-12-22): one `StateDirectory=` naming the trace store, the state,
+/// the authority and the dump's folder inside it, and the model cache, each
+/// the config's default under `/var/lib`; the dump unit runs as the
+/// server's account at its umask, lays its own folder, dumps the
+/// parameter's database in pg_dump's custom format into the config's dump
+/// folder and keeps [`stage::DUMPS_KEPT`]; its timer starts it once a day
+/// and catches up a day missed.
 ///
 /// Perturbation: drop `weaver/models` from the server's `StateDirectory=`,
 /// or point the dump's `cd` elsewhere, and the comparison with the config's

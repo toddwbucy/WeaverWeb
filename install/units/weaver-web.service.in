@@ -2,9 +2,9 @@
 # @NAME@ is a parameter with no default, kept outside this repository.
 #
 # The service manager lays the directories Weaver Web keeps its data in, at
-# each start, each owned by the server's account (Spec 8.1, "Where Weaver Web
-# keeps its data"; the operator's ruling of 2026-12-22): the trace store, the
-# state, the authority and the dump's folder inside it, and the model cache,
+# each start, each owned by the server's account (Spec 8.5; the operator's
+# ruling of 2026-12-22): the trace store, the state, the authority and the
+# dump's folder inside it, and the model cache,
 # all under /var/lib/weaver, the config's defaults. A drive mounted at
 # /var/lib/weaver and the root disk hold them alike, and the operator backs
 # them up. weaver-web-dump.service writes the dump's folder.

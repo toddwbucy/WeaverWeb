@@ -193,7 +193,7 @@ fn default_sign_in() -> Vec<SignInMethod> {
     vec![SignInMethod::Passkey]
 }
 
-/// **Where Weaver Web keeps its data** (Spec 8.1, the operator's ruling of
+/// **Where Weaver Web keeps its data** (Spec 8.5, the operator's ruling of
 /// 2026-12-22): everything worth backing up stands under one directory,
 /// which the operator mounts a drive at or keeps on the root disk, and
 /// backs up. These are product defaults, each a setting another path may
@@ -262,7 +262,7 @@ impl ServerConfig {
     /// config or its default, each an absolute path to a directory the
     /// server can create a file in, or an error naming the setting and the
     /// path that stops the start. Nothing here reads, counts or asks about a
-    /// backup (Spec 8.1, "Where Weaver Web keeps its data").
+    /// backup (Spec 8.5).
     pub fn storage(
         &self,
     ) -> anyhow::Result<(

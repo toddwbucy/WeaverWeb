@@ -1322,8 +1322,8 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
     );
 }
 
-/// The trace store page's one line on its backup (Spec 8.1, "Where Weaver
-/// Web keeps its data"), as the page draws it.
+/// The trace store page's one line on its backup (Spec 8.5), as the page
+/// draws it.
 const ONLY_COPY: &str = "<p class=\"note\">This is the only copy of this agent's trace. Back up <code>/var/lib/weaver</code>; Weaver Web cannot see your backups.</p>";
 
 /// Each mention of a backup in `text`, case folded: "backup" or "back up".
@@ -1384,18 +1384,17 @@ async fn the_store_page_says_where_the_only_copy_stands_on_every_opening() {
 }
 
 /// **Never forced: a server whose store has no backup starts, and draws no
-/// backup notice beyond the store page's one line** (Spec 8.1, "Where
-/// Weaver Web keeps its data"): the start's storage check takes a trace
-/// store and a model cache that no backup has ever touched, the catch opens
-/// over the store, and then no page a grant holder opens, no alert, no
-/// line of the operations log and no line of the log says a word of a
-/// backup, but for the store page's fixed line, once. Nothing reads a
-/// backup's state, so the test is true by construction; it pins the
-/// absence against a later change.
+/// backup notice beyond the store page's one line** (Spec 8.5): the start's
+/// storage check takes a trace store and a model cache that no backup has
+/// ever touched, the catch opens over the store, and then no page a grant
+/// holder opens, no alert, no line of the operations log and no line of the
+/// log says a word of a backup, but for the store page's fixed line, once.
+/// Nothing reads a backup's state, so the test is true by construction; it
+/// pins the absence against a later change.
 ///
-/// Perturbation: draw a backup's note on the agent page
-/// (`agent.html`), and the agent page fails on it; make `storage` refuse a
-/// store holding no backup, and the start fails.
+/// Perturbation: draw a backup's note on the agent page (`agent_page.html`),
+/// and the agent page fails on it; make `storage` refuse a store holding no
+/// backup, and the start fails.
 #[tokio::test]
 async fn a_server_with_no_backup_starts_and_draws_no_backup_notice() {
     let Some(o) = operated(&["show"]).await else {
@@ -1458,12 +1457,11 @@ async fn a_server_with_no_backup_starts_and_draws_no_backup_notice() {
 }
 
 /// **No code outside tests says a word of a backup, but the store page's
-/// one line** (Spec 8.1, "Where Weaver Web keeps its data"): every line of
-/// the crate's sources outside its tests and comments, and every template
-/// outside its comments, is read, and the only mention of a backup is the
-/// trace store page's fixed line, so no start refusal, alert, banner, log
-/// line or notice about a backup, and no read of one, stands unseen beside
-/// it.
+/// one line** (Spec 8.5): every line of the crate's sources outside its
+/// tests and comments, and every template outside its comments, is read,
+/// and the only mention of a backup is the trace store page's fixed line,
+/// so no start refusal, alert, banner, log line or notice about a backup,
+/// and no read of one, stands unseen beside it.
 ///
 /// Perturbation: log a line naming a backup in `serve`, and the scan names
 /// its file and line.

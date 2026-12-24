@@ -72,13 +72,16 @@ impl Asked {
     /// and never answered, or answered `unknown`, `fault` or `not_landed`,
     /// by the console's own classifier (CodeRabbit's review of #509). A
     /// refusal before the ask ran, `not_started` among them, is `failed`.
-    /// An ask the listener refused `Stalled` past the door's deadline was
-    /// never enqueued, and is said so.
+    /// An ask the listener refused past the door's deadline,
+    /// `PastAskersDeadline` or `Stalled` where its own bound was the
+    /// earlier, was never enqueued, and is said so.
     fn verb_refused(&self, e: &VerbError) -> Answer {
         if crate::surfaces::loop_install::unconfirmed(e) {
             self.fate_unknown();
         }
-        if matches!(e, VerbError::Stalled) && tokio::time::Instant::now() >= self.until() {
+        if matches!(e, VerbError::Stalled | VerbError::PastAskersDeadline)
+            && tokio::time::Instant::now() >= self.until()
+        {
             return self.not_asked();
         }
         refused_word(e)

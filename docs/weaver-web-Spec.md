@@ -3055,8 +3055,10 @@ written or at the teardown:
   what the agent did cannot be said), **the server's own `show` excepted**: it acts on nothing, and the teardown's lost contact
   stands for the connection;
 - `refused`: a person's ask refused for a system reason, no connection, the
-  persons' slots taken, a stalled wait, the audit unwritable, the connection
-  lost, outside the ceiling, or a fault of the server's own, **and only where
+  persons' slots taken, a stalled wait, its asker's deadline passed before
+  the enqueue (the hooks' door's, section 2.17), the audit unwritable, the
+  connection lost, outside the ceiling, or a fault of the server's own, **and
+  only where
   the act's authorization stood**, the session standing and a grant carrying
   the act. A failure before that check, a stall or a store error on the way
   to it, is the server's log line at error and never an alert, so **no alert
@@ -3065,7 +3067,14 @@ written or at the teardown:
   are reached only past the check. **Not** an authorization refusal (no
   grant on the agent, a grant without the verb), which is the audit's and
   not an operational failure, and **not** a shed request, which by design
-  leaves no trace;
+  leaves no trace. **The alert says which bound passed**: an ask that ended
+  at its asker's deadline, where that came before the listener's own
+  silence bound, is its own refusal (`VerbError::PastAskersDeadline`). Its
+  summary says the ask was not made by its asker's deadline, its detail
+  names whose deadline it was, the hooks' door's, and the listener's silence
+  bound as the one that did not pass, and the log line beside it says the
+  same. A wait the listener's own bound ended reads as a stalled wait, with
+  no detail, so the two are never read as one;
 - `lost_contact`: a connection on either plane ending for any reason but the
   server's own act. Revocation, rotation, retirement and the halt (one
   reason, "closed by revocation, rotation or halt") and a row naming another
@@ -3095,6 +3104,16 @@ written or at the teardown:
   `forced` says by its own definition nothing of a save point lost, so a
   forced unload's loss is the `forced-unload` reset of the load after it and
   is not inferred from the unload.
+
+```graph
+node: web-the-not-asked-alert-says-which-bound-passed
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-not-asked-alert-says-which-bound-passed
+```
 
 **The connectors' entries** (act 12, PR 2; the operator's rulings of
 2026-10-14 and 2026-10-15): a connector sends log entries, not logs, so
@@ -4474,7 +4493,10 @@ its writer and time, and is `column` until switched.
   admin's answer (CodeRabbit's review of #509). Past it before the enqueue, the listener's
   ask ends by the same deadline and never enqueues after it, the session is answered
   `unavailable` saying admin-con was not asked, and the door's record is `failed`, nothing
-  having been sent. Past it after the enqueue, the door stops waiting and lets the
+  having been sent. Where the act's authorization stood by then, the agent's `refused` alert
+  (section 2.14) and the log line beside it say that the bound that passed was the door's
+  deadline, and not the listener's silence bound, which had not passed. Past it after the
+  enqueue, the door stops waiting and lets the
   reservation go, the session is answered `unavailable` saying the verb was sent, and the
   door's record takes no outcome; the listener goes on to its full silence bound, and the
   verb's own record takes its outcome at admin's answer (section 2.13). **A waiting switch goes
@@ -16958,6 +16980,7 @@ ran.
 | at most 16 boxes wait in all and 4 from one peer address, the first frame within 10 s and 288 KiB, and ten minutes from the dial the console closes the connection `expired` | perturbation in `src/link/pairing_tests.rs`, each bound alone, the time bounds shortened: the fifth box from one address and the seventeenth in all are refused `busy`, a silent box and a first line past 288 KiB are closed unanswered and give their places back, and a box past its life hears `expired`. Drop any one bound, and its box is held |
 | the server never asks a verb outside the agent's ceiling | perturbation: drop the ceiling check, ask a verb admin-con's hello did not declare, and it leaves the server; and admin-con's half, drop its typed error answer, and it reaches the invoker. **One clause is owed**: check against the row's copy, narrow the ceiling by reconnecting between the check and the enqueue, and an ask outside the new ceiling leaves. The race has no deterministic staging, and the guard is held by review: the check reads the live connection's ceiling under the live map's lock that finds the connection |
 | a verb its principal may not ask is refused before an ask | perturbation, in `src/verbs_tests.rs` against the real listener and a fake admin-con: drop the grant check, and an observer's `stop` leaves the server; drop the session's re-check under the hold, disable the person between the gate and the check, and the ask leaves; release the hold before the enqueue, and a revocation commits while the frame of the ask it revoked is still to be sent; reserve the slot under the hold, and a grant's removal waits on a stalled connector; run the ask in the request's own future, and a dropped request loses an authorized ask after its first, and a refusal its record; admit every ask, and a client posting past its share detaches tasks without bound; drop the per-connection cap on persons' slots, and asks parked on the server's own waits take the channel and an opening's `show` waits behind them; read the grants without the deadline, and an ask stalled on the store never answers and keeps its place; answer no grant with 403, and the page tells a stranger the agent exists. The server's `show`-only rule stands in the row of its asks, and the register verbs through the server in their own row |
+| the not-asked alert says which bound passed: an ask ended at its asker's deadline, shorter than the listener's silence bound, answers its own refusal, and the agent's `refused` alert says the asker's deadline passed, its detail naming whose it was and the listener's bound; a wait the listener's own bound ended reads as a stalled wait with no detail (sections 2.14 and 2.17) | `the_not_asked_alert_says_when_the_askers_deadline_was_the_bound_that_passed` in `src/link/deadline_tests.rs`: in `Inner::ask_held`, answer `Stalled` whichever bound the deadline was, and the ask answers `Stalled` (measured 2026-12-24); and through the hooks' door, the alert's assertions of `an_ask_held_past_the_doors_deadline_after_its_first_record_is_never_enqueued` in `src/hooks_door_tests.rs`: answer `Stalled` in `by_passed`, and the alert's summary reads as the listener's own bound (measured 2026-12-24) |
 | a turn its principal may not ask is refused before an ask | perturbation, in `src/verbs_tests.rs`, the verb's held ask on the gate plane: drop the grant check, and an observer places a turn; release the hold before the enqueue, and a revocation commits while the turn is still to be sent. The session's re-check, the admission, the slots and the deadline are the verb row's own instruments, the one mechanism serving both planes, and `src/verbs_tests.rs` shows the hold, the admission, the slots and the deadline on the gate plane once each |
 | a role, a grant, or another person's authentication material written by a principal not permitted to write it is refused | perturbation in `src/grants_tests.rs` and `src/keys_tests.rs`: drop the write's admin check at the surface, and a person holding no admin grant has a write audited as begun rather than refused; drop the live admin grant from the transaction's re-check, revoke the grant between the surface's read and the write, and the grant lands; drop the self-grant refusal at the surface, and it is refused only after a record, and drop the store's too, and an admin grants themselves a role; the same for revoking one's own grant, and for editing a role one holds, the admin holding the observer role then adding `stop` to it; take the role's edit outside the store's check, grant the role to its editor between the surface's read and the edit, and the editor widens a role they hold; take a revocation's transaction without the exclusion, have two admins revoke each other's admin grant at once, and no admin remains; drop the last-admin count from a revocation, and the store's refusal of the last enabled admin's grant rests on the own-grant rule alone, and drop that too, and the grant is revoked; drop the version from a role's edit or a revocation, and a second edit from the same page overwrites the first; write a grant as the host principal, and the record names no admin behind it; drop a removal's ownership check, and a person holding two passkeys removes another person's; drop the parse of a submitted person, agent, grant or role name, or the vocabulary's check, and a malformed ask is recorded or is the server's failure rather than refused before any record; drop the resolution of step three (a grant's role, scope, person and agent, a revocation's grant, a role edit's role, or a person write's person), and an admin's unknown reference leaves a begun and failed pair; move it before the first gate, and a non-admin's unknown reference answers not found where a known one answers the refusal, telling them what exists; drop the page's admin check, and a person holding no admin grant reads every grant |
 | the host's identity commands write their audit record before any mutation, and an outcome naming it | perturbation in `src/host_tests.rs`: drop any one command's first record (bootstrap, token, reset, grant add, grant remove, role set), and with the first record refused that command writes its rows unaudited |

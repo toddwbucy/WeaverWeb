@@ -1571,16 +1571,19 @@ pub(super) fn refuse(
 /// carrying it (403); the same person's same verb in flight, held, its
 /// first named and nothing sent (409); not connected, the persons' slots
 /// all taken, the connection lost after the first, or the ask's bound
-/// passed on the server's own waits (503). Everything else is the server's
+/// passed on the server's own waits, its asker's deadline where one was
+/// given and came first (503). Everything else is the server's
 /// own failure, a fault (500).
 pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
     match refused {
         VerbError::NoGrant => StatusCode::NOT_FOUND,
         VerbError::NotGranted { .. } | VerbError::OutsideCeiling { .. } => StatusCode::FORBIDDEN,
         VerbError::AlreadyAsked { .. } | VerbError::CheckOwed { .. } => StatusCode::CONFLICT,
-        VerbError::NotConnected | VerbError::Busy | VerbError::Lost | VerbError::Stalled => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+        VerbError::NotConnected
+        | VerbError::Busy
+        | VerbError::Lost
+        | VerbError::Stalled
+        | VerbError::PastAskersDeadline => StatusCode::SERVICE_UNAVAILABLE,
         VerbError::Unanswered
         | VerbError::Fault(_)
         | VerbError::ServerAsksShowOnly { .. }

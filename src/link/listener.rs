@@ -16,6 +16,7 @@
 //! conforms: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
 //! conforms: web-link-takes-the-feed-only-where-the-hello-states-it
 //! conforms: web-the-catch-is-open-before-a-door-accepts
+//! conforms: web-the-not-asked-alert-says-which-bound-passed
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -919,6 +920,13 @@ pub enum VerbError {
     /// The ask did not reach its enqueue within its bound, a store or a
     /// queue of asks too slow: the server's failure, and nothing was asked.
     Stalled,
+    /// **The ask did not reach its enqueue by its asker's deadline** (Spec
+    /// 2.17), the bound the hooks' door gives an act, where that came
+    /// before the listener's own silence bound: nothing was asked. Its own
+    /// refusal, so the alert and the log line say which bound passed and
+    /// do not read as a store or a queue the listener's bound found slow
+    /// (#517).
+    PastAskersDeadline,
     /// The server is taking no more asks now, or none more of this
     /// person's: nothing was asked and nothing recorded.
     Shed,
@@ -980,6 +988,10 @@ impl std::fmt::Display for VerbError {
             VerbError::Stalled => write!(
                 f,
                 "the ask was not made within its bound; nothing was asked"
+            ),
+            VerbError::PastAskersDeadline => write!(
+                f,
+                "the ask was not made by its asker's deadline, which came before the server's own bound; nothing was asked"
             ),
             VerbError::Shed => write!(
                 f,
@@ -4041,9 +4053,10 @@ impl Listener {
     /// or by its own silence bound, whichever comes first, so a caller
     /// whose own wait is shorter than the listener's gets its answer within
     /// it and leaves no task behind that could enqueue later. Past `by`
-    /// before the enqueue the ask is refused `Stalled`, nothing asked; an
-    /// ask enqueued by `by` is the caller's to wait for, and its outcome is
-    /// written at admin's answer as any ask's.
+    /// before the enqueue the ask is refused `PastAskersDeadline`, nothing
+    /// asked, or `Stalled` where the listener's own bound was the earlier;
+    /// an ask enqueued by `by` is the caller's to wait for, and its outcome
+    /// is written at admin's answer as any ask's.
     pub async fn ask_under_by(
         &self,
         admission: Admission,
@@ -4100,12 +4113,27 @@ impl Listener {
                 Err(VerbError::NotConnected
                     | VerbError::Busy
                     | VerbError::Stalled
+                    | VerbError::PastAskersDeadline
                     | VerbError::Audit
                     | VerbError::Lost
                     | VerbError::OutsideCeiling { .. }
                     | VerbError::Server(_))
             );
         if raises && let Err(refused) = &asked {
+            // **Which bound passed** (Spec 2.14, 2.17): the asker's
+            // deadline is not the listener's silence bound, and the alert
+            // names it, with whose it was.
+            let detail = match refused {
+                VerbError::PastAskersDeadline => format!(
+                    "the bound that passed was the deadline the ask's asker gave, {}, and not the server's own silence bound of {:?}",
+                    match asker.hooks {
+                        Some(_) => "the hooks' door's for an act through admin-con",
+                        None => "its caller's",
+                    },
+                    self.inner.silence
+                ),
+                _ => String::new(),
+            };
             self.inner.alerts.raise(failure_of(
                 agent,
                 plane,
@@ -4115,7 +4143,7 @@ impl Listener {
                 Raised {
                     kind: AlertKind::Refused,
                     summary: format!("{subject} was not asked: {refused}"),
-                    detail: String::new(),
+                    detail,
                     reason: serde_json::json!({ "refusal": refused.to_string() }),
                     options: Vec::new(),
                     outcome: "refused",
@@ -5086,8 +5114,10 @@ impl Inner {
     /// by it, without judging the peer silent, and the deadline is the
     /// earlier of it and the silence bound's, so past it the ask is refused
     /// before its first record, or in the record step with its first
-    /// answered `failed`, and never enqueued. Without it, the ask runs as
-    /// before.
+    /// answered `failed`, and never enqueued. **Where it is the bound that
+    /// passed, the refusal is `PastAskersDeadline`** and the log line says
+    /// so (Spec 2.14); `Stalled` is the listener's own bound. Without it,
+    /// the ask runs as before.
     async fn ask_held(
         &self,
         asker: &Asker,
@@ -5119,8 +5149,11 @@ impl Inner {
         let beside = act.beside();
         let needs = act.needs();
         let by_passed = |what: &str| {
-            tracing::error!("{agent}: a person's {verb} was not asked: {what}");
-            VerbError::Stalled
+            tracing::error!(
+                "{agent}: a person's {verb} was not asked: {what}, a bound shorter than the listener's own {:?}",
+                self.silence
+            );
+            VerbError::PastAskersDeadline
         };
         let reserved = match by {
             None => self.reserve(agent, plane).await,
@@ -5152,11 +5185,23 @@ impl Inner {
         let own = start + self.silence;
         let deadline = by.map_or(own, |by| by.min(own));
         let within = deadline.saturating_duration_since(start);
+        // **Whose bound the deadline is** (Spec 2.14, 2.17): the asker's
+        // where it comes before the listener's own, and then the refusal
+        // and the log line name it.
+        let askers = by.is_some_and(|by| by < own);
         let stalled = |what: &str| {
-            tracing::error!(
-                "{agent}: a person's {verb} was not asked: {what} did not complete within {within:?}"
-            );
-            VerbError::Stalled
+            if askers {
+                tracing::error!(
+                    "{agent}: a person's {verb} was not asked: {what} did not complete within {within:?}, what its asker's deadline left it, a bound shorter than the listener's own {:?}",
+                    self.silence
+                );
+                VerbError::PastAskersDeadline
+            } else {
+                tracing::error!(
+                    "{agent}: a person's {verb} was not asked: {what} did not complete within {within:?}"
+                );
+                VerbError::Stalled
+            }
         };
         let server = |what: &str, e: anyhow::Error| {
             tracing::error!("{agent}: a person's {verb} was not asked: {what}: {e:#}");

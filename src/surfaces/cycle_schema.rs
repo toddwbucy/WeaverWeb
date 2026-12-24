@@ -580,10 +580,19 @@ pub(crate) async fn column(
         None => NONE_LAID.to_owned(),
     };
     let based = match &loaded.based_on {
+        // A template's first version made from another template's names
+        // that template, as the Schema tab does.
         Some(b) => store
             .schema_version(b)
             .await?
-            .map(|b| format!(", based on v{}", b.version))
+            .map(
+                |b| match templates.iter().find(|t| t.schema_id == b.schema_id) {
+                    Some(t) if t.schema_id != loaded.schema_id => {
+                        format!(", based on {} v{}", t.name, b.version)
+                    }
+                    _ => format!(", based on v{}", b.version),
+                },
+            )
             .unwrap_or_default(),
         None => ", the first version".to_owned(),
     };

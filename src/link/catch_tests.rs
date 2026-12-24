@@ -1013,10 +1013,13 @@ async fn at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut()
     );
 }
 
-/// **A server keeping no trace store sends no `feed_next`, and says the
-/// trace is not caught** (Spec 7.11): the log and the agent's alerts.
+/// **A listener whose catch is not open sends no `feed_next`, and says the
+/// trace is not caught** (Spec 7.11): the log and the agent's alerts. The
+/// server always keeps a trace store now, its default where the config
+/// names none, so this is the moment between the listener's start and its
+/// catch's opening, which a listener started with no catch holds.
 #[tokio::test]
-async fn a_server_with_no_trace_store_sends_no_next_line_and_says_so() {
+async fn a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
     let mut fake = lab.connect(&karl.admin).await;
@@ -1027,7 +1030,7 @@ async fn a_server_with_no_trace_store_sends_no_next_line_and_says_so() {
     ));
     fake.send(FromClient::FeedAsk).await;
     assert!(fake.recv().await.is_none(), "no next line");
-    let said = alert(&lab, &karl.id, "no trace store").await;
+    let said = alert(&lab, &karl.id, "catch not open").await;
     assert!(
         said.is_some_and(|s| s.contains("the agent's trace is not caught")),
         "no alert"
@@ -1121,32 +1124,27 @@ async fn a_commit_written_again_keeps_its_breaks_once() {
     assert_eq!(store.breaks_of_feed(&row.feed_id).await.unwrap().len(), 3);
 }
 
-/// **The trace store is checked at the server's start** (Spec 7.11): unset
-/// is none; a relative path, a file and a directory the server cannot
-/// create a file in are refused; a directory it can is taken.
+/// **The trace store is checked at the server's start** (Spec 7.11): named
+/// or its default, a relative path, a file and a directory the server
+/// cannot create a file in are refused; a directory it can is taken.
 #[test]
 fn the_trace_store_is_checked_at_start() {
-    assert!(Config::configured(None, 1, 1).unwrap().is_none());
     let dir = crate::test_dir::tempdir().unwrap();
-    let why = Config::configured(Some(Path::new("relative")), 1, 1)
+    let why = Config::configured(Path::new("relative"), 1, 1)
         .unwrap_err()
         .to_string();
     assert!(why.contains("not an absolute path"), "{why}");
     let file = dir.path().join("a-file");
     std::fs::write(&file, b"").unwrap();
-    let why = Config::configured(Some(&file), 1, 1)
-        .unwrap_err()
-        .to_string();
+    let why = Config::configured(&file, 1, 1).unwrap_err().to_string();
     assert!(why.contains("not a directory"), "{why}");
     let shut = dir.path().join("shut");
     std::fs::create_dir(&shut).unwrap();
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let why = Config::configured(Some(&shut), 1, 1)
-        .unwrap_err()
-        .to_string();
+    let why = Config::configured(&shut, 1, 1).unwrap_err().to_string();
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(why.contains("cannot create a file"), "{why}");
-    let cfg = Config::configured(Some(dir.path()), 5, 9).unwrap().unwrap();
+    let cfg = Config::configured(dir.path(), 5, 9).unwrap();
     assert_eq!(
         (cfg.dir.as_path(), cfg.agent_bytes, cfg.total_bytes),
         (dir.path(), 5, 9)

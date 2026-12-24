@@ -118,7 +118,7 @@ async fn the_page_says_the_trace_state_and_the_services_answer() {
     for said in [
         "Trace store",
         "not caught",
-        "no trace store is set on this server",
+        "the server&#39;s catch is not open",
         "not yet answered: the agent&#39;s service starts every agent at hold",
     ] {
         assert!(before.contains(said), "{said}: {before}");
@@ -1083,7 +1083,7 @@ async fn feed_row(o: &Operated, feed: &str) -> crate::store::catch::FeedRow {
 /// **A drop is an `operator` holder's, in the admin writes' order, and goes
 /// through the catch's writer** (Spec 7.11): the form's shape 400 and an
 /// unknown run 404, and a `before` not a feed's place 400, with no record;
-/// no trace store 503, a run not closed 409, and a run whose `end` was not
+/// the server's catch not open 503, a run not closed 409, and a run whose `end` was not
 /// caught on an open feed 409, before any record; an observer 403 and no grant 404, each one
 /// refusal record. Then the drop: the run's file removed and its row marked
 /// with who, when and the drop's first record, and the answer back to the
@@ -1127,7 +1127,7 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
         let (status, _, body) = drop_post_from(&o, &o.bea_session, B1, "2", Some(before)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{before}: {body}");
     }
-    // No trace store on this server.
+    // The server's catch not open.
     let (status, _, body) = drop_post(&o, &o.bea_session, B1, "2").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     catch_on(&o, dir.path()).await;
@@ -1320,4 +1320,197 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
             .join("run-2.ndjson")
             .exists()
     );
+}
+
+/// The trace store page's one line on its backup (Spec 8.1, "Where Weaver
+/// Web keeps its data"), as the page draws it.
+const ONLY_COPY: &str = "<p class=\"note\">This is the only copy of this agent's trace. Back up <code>/var/lib/weaver</code>; Weaver Web cannot see your backups.</p>";
+
+/// Each mention of a backup in `text`, case folded: "backup" or "back up".
+fn backup_mentions(text: &str) -> usize {
+    let folded = text.to_lowercase();
+    folded.matches("backup").count() + folded.matches("back up").count()
+}
+
+/// **The store page says once, under its lede, where the trace's only copy
+/// stands, the same on every opening** (Spec 7.11 and 8.1; the operator's
+/// ruling of 2026-12-22): one fixed line after the lede and before the
+/// first pane, with no condition, whether the store holds no feed, holds
+/// one, or the page is of older feeds.
+///
+/// Perturbation: drop the line from `trace_store.html`, and every opening
+/// fails on it; put it inside the feeds' loop, and the page holding no
+/// feed fails.
+#[tokio::test]
+async fn the_store_page_says_where_the_only_copy_stands_on_every_opening() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let uri = format!("/agents/{}/trace/store", o.karl);
+    let open = |uri: String| {
+        let o = &o;
+        async move {
+            let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {page}");
+            page
+        }
+    };
+    let empty = open(uri.clone()).await;
+    sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash) \
+         VALUES ('tf-00000000000000b1', $1, '00000000000000b1', 1, 2, repeat('a', 64))",
+    )
+    .bind(&o.karl)
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let one = open(uri.clone()).await;
+    let older = open(format!("{uri}?before=2")).await;
+    for (opening, page) in [("no feed", &empty), ("one feed", &one), ("older", &older)] {
+        assert_eq!(page.matches(ONLY_COPY).count(), 1, "{opening}: {page}");
+        let lede = page.find("<p class=\"lede\">").expect("the lede");
+        let line = page.find(ONLY_COPY).unwrap();
+        let pane = page.find("<section class=\"pane\">").expect("a pane");
+        assert!(
+            lede < line && line < pane,
+            "{opening}: under the lede: {page}"
+        );
+        assert_eq!(
+            backup_mentions(page),
+            backup_mentions(ONLY_COPY),
+            "{opening}: no other word of a backup: {page}"
+        );
+    }
+}
+
+/// **Never forced: a server whose store has no backup starts, and draws no
+/// backup notice beyond the store page's one line** (Spec 8.1, "Where
+/// Weaver Web keeps its data"): the start's storage check takes a trace
+/// store and a model cache that no backup has ever touched, the catch opens
+/// over the store, and then no page a grant holder opens, no alert, no
+/// line of the operations log and no line of the log says a word of a
+/// backup, but for the store page's fixed line, once. Nothing reads a
+/// backup's state, so the test is true by construction; it pins the
+/// absence against a later change.
+///
+/// Perturbation: draw a backup's note on the agent page
+/// (`agent.html`), and the agent page fails on it; make `storage` refuse a
+/// store holding no backup, and the start fails.
+#[tokio::test]
+async fn a_server_with_no_backup_starts_and_draws_no_backup_notice() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let mark = crate::test_log::global_capture().mark();
+    let dir = crate::test_dir::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("trace")).unwrap();
+    std::fs::create_dir(dir.path().join("models")).unwrap();
+    let cfg = crate::agents_tests::server_config(dir.path(), "127.0.0.1:1".parse().unwrap());
+    let (_cache, trace) = cfg.storage().expect("a store with no backup starts");
+    o.rig
+        .listener
+        .catch_into_with(
+            trace,
+            Duration::from_millis(200),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap();
+    for (uri, expected) in [
+        (format!("/agents/{}", o.karl), 0),
+        ("/agents".to_owned(), 0),
+        (format!("/agents/{}/availability", o.karl), 0),
+        ("/availability".to_owned(), 0),
+        (format!("/agents/{}/trace/store", o.karl), 1),
+    ] {
+        let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {page}");
+        assert_eq!(page.matches(ONLY_COPY).count(), expected, "{uri}: {page}");
+        assert_eq!(
+            backup_mentions(&page),
+            expected * backup_mentions(ONLY_COPY),
+            "{uri}: a backup's word beyond the fixed line: {page}"
+        );
+    }
+    let alerts: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT subject, summary, detail FROM alert WHERE agent_id = $1")
+            .bind(&o.karl)
+            .fetch_all(&o.rig.store().pool)
+            .await
+            .unwrap();
+    for (subject, summary, detail) in &alerts {
+        assert_eq!(
+            backup_mentions(&format!("{subject} {summary} {detail}")),
+            0,
+            "{subject}: {summary}"
+        );
+    }
+    for line in o.rig.operations_log() {
+        assert_eq!(backup_mentions(&line.to_string()), 0, "{line}");
+    }
+    let logged = {
+        let bytes = crate::test_log::global_capture().0.lock().unwrap();
+        String::from_utf8_lossy(&bytes[mark.min(bytes.len())..]).into_owned()
+    };
+    for line in logged.lines() {
+        assert_eq!(backup_mentions(line), 0, "{line}");
+    }
+}
+
+/// **No code outside tests says a word of a backup, but the store page's
+/// one line** (Spec 8.1, "Where Weaver Web keeps its data"): every line of
+/// the crate's sources outside its tests and comments, and every template
+/// outside its comments, is read, and the only mention of a backup is the
+/// trace store page's fixed line, so no start refusal, alert, banner, log
+/// line or notice about a backup, and no read of one, stands unseen beside
+/// it.
+///
+/// Perturbation: log a line naming a backup in `serve`, and the scan names
+/// its file and line.
+#[test]
+fn no_code_says_a_word_of_a_backup_but_the_store_pages_line() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    let mut stack = vec![root.join("src")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let lines: Vec<String> = if name.ends_with(".rs") {
+                if name.ends_with("_tests.rs") || name == "tests.rs" {
+                    continue;
+                }
+                // The code before the file's own test module.
+                let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+                code.lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .map(str::to_owned)
+                    .collect()
+            } else if name.ends_with(".html") {
+                let mut kept = String::new();
+                let mut rest = text.as_str();
+                while let Some(at) = rest.find("{#") {
+                    kept.push_str(&rest[..at]);
+                    rest = rest[at..]
+                        .find("#}")
+                        .map_or("", |end| &rest[at + end + 2..]);
+                }
+                kept.push_str(rest);
+                kept.lines().map(str::to_owned).collect()
+            } else {
+                continue;
+            };
+            for (i, line) in lines.iter().enumerate() {
+                if backup_mentions(line) > 0 && !line.contains(ONLY_COPY) {
+                    found.push(format!("{}:{}: {line}", path.display(), i + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
 }

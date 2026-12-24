@@ -7,10 +7,15 @@
     catch's catalog when the page is opened. A closed run kept is offered
     its drop where the reader holds operator on the agent, a plain form
     whose answer is this page again; a dropped run says who dropped it and
-    when. No inline script. -#}
+    when. No inline script. **One fixed line under the lede** says where
+    the trace's only copy stands and that it is the operator's to back up
+    (Spec 8.1, "Where Weaver Web keeps its data"): the same on every
+    opening, with no condition and no state, since Weaver Web never looks
+    for a backup. -#}
 <p class="page-stage"><span class="stage"><b>3</b> Run</span></p>
 <h1>The trace store of {{ label }}</h1>
 <p class="lede"><span class="mono">{{ agent_id }}</span></p>
+<p class="note">This is the only copy of this agent's trace. Back up <code>/var/lib/weaver</code>; Weaver Web cannot see your backups.</p>
 <div class="stack">
 {%- if paged %}
 <p class="note">These are older feeds. <a href="/agents/{{ agent_id }}/trace/store">The latest feeds</a></p>

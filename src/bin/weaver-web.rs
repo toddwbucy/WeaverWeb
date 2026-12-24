@@ -453,20 +453,12 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     };
     weaver_web::alerting::appendable(&operations_log)?;
 
-    // **The model cache** (Spec 2.15): optional, and where it is set, a
-    // directory the server can create a file in, or the server does not
-    // start.
-    let model_cache =
-        weaver_web::hugging_face::cache::Cache::configured(cfg.model_cache.as_deref())?;
-
-    // **The trace store** (Spec 7.11): optional, and where it is set, a
-    // directory the server can create a file in, or the server does not
-    // start.
-    let trace_store = weaver_web::link::catch::Config::configured(
-        cfg.trace_store.as_deref(),
-        cfg.trace_catch_agent_bytes,
-        cfg.trace_catch_total_bytes,
-    )?;
+    // **The model cache and the trace store** (Spec 2.15, 7.11; the
+    // operator's ruling of 2026-12-22): each the config's path or its
+    // default under /var/lib/weaver, with no "off", and each a directory the
+    // server can create a file in, or the server does not start. Nothing
+    // here reads or asks about a backup.
+    let (model_cache, trace_store) = cfg.storage()?;
 
     let store = store::Store::connect(&cfg.database).await?;
     tracing::info!("store connected, migrations applied");
@@ -483,16 +475,9 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // **Pulls are served from the model cache** (Spec 8.3): what
     // `admin-con setup pull` takes to the appliance, read by blob from the
     // store's row and never written by a box.
-    link.serve_models_from(model_cache.clone());
-    match trace_store {
-        Some(trace_store) => {
-            link.catch_into(trace_store).await?;
-            tracing::info!("the trace's catch opened over its store");
-        }
-        None => tracing::warn!(
-            "trace_store is not configured: an agent whose admin-con carries the trace's feed is not caught"
-        ),
-    }
+    link.serve_models_from(Some(model_cache.clone()));
+    link.catch_into(trace_store).await?;
+    tracing::info!("the trace's catch opened over its store");
 
     // **The instrument's surfaces are mounted on the store alone**, per
     // Spec section 6: a surface that renders what is kept reads the store
@@ -519,7 +504,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     let puller = weaver_web::hugging_face::pull::Puller::start(
         store.clone(),
         hugging_face.clone(),
-        model_cache,
+        Some(model_cache),
         cfg.authority_dir.clone(),
         weaver_web::hugging_face::pull::Settings {
             at_once: cfg.model_pulls_at_once,

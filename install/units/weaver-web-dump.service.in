@@ -1,0 +1,24 @@
+# The daily dump of WeaverWeb's store (Spec 8.1, "Where Weaver Web keeps its
+# data"). weaver-web-stage renders this file: each @NAME@ is a parameter with
+# no default, kept outside this repository.
+#
+# It runs pg_dump in its custom format as the server's own account, which
+# the database admits by peer authentication with no password, and writes
+# the dump into /var/lib/weaver/state/database, beside the authority, so one
+# backup of /var/lib/weaver takes the store's records with the traces. A dump
+# is written under a name of its own and renamed into place once whole, so a
+# run cut short leaves no dump that looks whole, and the next run removes
+# what it left. The newest seven dumps are kept (stage::DUMPS_KEPT) and older
+# ones removed. weaver-web-dump.timer starts it daily. It is an offer and not
+# a check: nothing in Weaver Web reads whether it ran, and the operator may
+# disable the timer and take the database another way. Where the store is
+# local, ordering after it is the box's, as for the server's unit.
+[Unit]
+Description=WeaverWeb store's daily dump
+
+[Service]
+Type=oneshot
+User=@ACCOUNT@
+UMask=0077
+StateDirectory=weaver/state/database
+ExecStart=/bin/sh -c 'cd /var/lib/weaver/state/database && rm -f weaver-web-*.dump.partial && name=weaver-web-$$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump && pg_dump -Fc --file="$$name.partial" @DATABASE@ && mv "$$name.partial" "$$name" && ls -1 weaver-web-*.dump | sort -r | tail -n +8 | xargs -r rm -f --'

@@ -169,7 +169,7 @@ impl Rig {
 
     fn server(&self) -> String {
         format!(
-            "\n[server]\naccount = \"web-acct\"\nbinary = \"{}\"\n",
+            "\n[server]\naccount = \"web-acct\"\nbinary = \"{}\"\ndatabase = \"weaver_db\"\n",
             self.s("bin/weaver-web")
         )
     }
@@ -239,7 +239,7 @@ fn has_line(text: &str, line: &str) -> bool {
 fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
     let rig = Rig::new();
     let staged = rig.stage(&rig.params()).expect("stages");
-    assert_eq!(staged.lines, 27, "10 directories and 17 files");
+    assert_eq!(staged.lines, 29, "10 directories and 19 files");
     let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
     let agents = rig.s("agents");
 
@@ -496,6 +496,8 @@ fn the_units_pass_the_service_managers_verifier() {
     let mut files = Vec::new();
     for (staged, as_named) in [
         ("weaver-web.service", "weaver-web.service"),
+        (stage::DUMP_UNIT, stage::DUMP_UNIT),
+        (stage::DUMP_TIMER, stage::DUMP_TIMER),
         (
             "weaver-web-gate-con@.service",
             "weaver-web-gate-con@a1.service",
@@ -715,6 +717,21 @@ fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
             "a relative element of admin-con's PATH",
             full.replace(&rig.admin_path(), &format!("{}:relative", rig.s("path1"))),
             "an element of connectors.admin_path",
+        ),
+        (
+            "a database name out of its grammar",
+            full.replace("database = \"weaver_db\"", "database = \"postgres:///x\""),
+            "server.database \"postgres:///x\" is not a database name the dump carries",
+        ),
+        (
+            "a database name read as an option",
+            full.replace("database = \"weaver_db\"", "database = \"-x\""),
+            "server.database \"-x\" is not a database name",
+        ),
+        (
+            "a missing database",
+            full.replace("database = \"weaver_db\"\n", ""),
+            "missing field `database`",
         ),
         (
             "an account out of its grammar",
@@ -998,7 +1015,7 @@ fn the_manifest_names_every_directory_and_file_parents_first() {
         }
     }
     assert_eq!(dirs.len(), 10);
-    assert_eq!(files, 17);
+    assert_eq!(files, 19);
     for d in [
         format!("{cfg}/connectors"),
         format!("{cfg}/connectors/a1"),
@@ -1251,4 +1268,182 @@ fn a_handover_key_that_is_not_its_configs_is_refused_and_writes_nothing() {
     );
     assert!(!words.contains("PRIVATE KEY"), "{words}");
     assert!(!rig.out().exists(), "a refusal leaves no directory");
+}
+
+/// **The server's unit lays the directories the config's defaults name,
+/// and the store's dump is staged with it** (Spec 8.1, "Where Weaver Web
+/// keeps its data"; the operator's ruling of 2026-12-22): one
+/// `StateDirectory=` naming the trace store, the state, the authority and
+/// the dump's folder inside it, and the model cache, each the config's
+/// default under `/var/lib`; the dump unit runs as the server's account at
+/// its umask, lays its own folder, dumps the parameter's database in
+/// pg_dump's custom format into the config's dump folder and keeps
+/// [`stage::DUMPS_KEPT`]; its timer starts it once a day and catches up a
+/// day missed.
+///
+/// Perturbation: drop `weaver/models` from the server's `StateDirectory=`,
+/// or point the dump's `cd` elsewhere, and the comparison with the config's
+/// defaults fails; keep eight dumps in the template, and `tail -n +8` is
+/// not found.
+#[test]
+fn the_server_unit_lays_the_data_directories_and_the_dump_is_staged() {
+    use crate::config::{
+        DEFAULT_AUTHORITY_DIR, DEFAULT_MODEL_CACHE, DEFAULT_TRACE_STORE, DUMP_DIR,
+    };
+    let rig = Rig::new();
+    rig.stage(&rig.params()).expect("stages");
+    let units = rig.s("units");
+    let server = rig.read_staged(&format!("{units}/{}", stage::SERVER_UNIT));
+    let dump = rig.read_staged(&format!("{units}/{}", stage::DUMP_UNIT));
+    let timer = rig.read_staged(&format!("{units}/{}", stage::DUMP_TIMER));
+    let under = |p: &str| {
+        p.strip_prefix("/var/lib/")
+            .expect("under /var/lib")
+            .to_owned()
+    };
+    let state = Path::new(DEFAULT_AUTHORITY_DIR)
+        .parent()
+        .unwrap()
+        .display()
+        .to_string();
+    let laid = [
+        under(DEFAULT_TRACE_STORE),
+        under(&state),
+        under(DEFAULT_AUTHORITY_DIR),
+        under(DUMP_DIR),
+        under(DEFAULT_MODEL_CACHE),
+    ];
+    assert_eq!(
+        read_at(&server, "StateDirectory=", "StateDirectory="),
+        Some(laid.join(" ").as_str()),
+        "{server}"
+    );
+    for line in [
+        "Type=oneshot",
+        "User=web-acct",
+        "UMask=0077",
+        &format!("StateDirectory={}", under(DUMP_DIR)),
+    ] {
+        assert!(has_line(&dump, line), "{line} missing from:\n{dump}");
+    }
+    let script = dump_script(&dump);
+    for part in [
+        format!("cd {DUMP_DIR} && "),
+        "pg_dump -Fc --file=\"$name.partial\" weaver_db && ".to_owned(),
+        format!("tail -n +{} ", stage::DUMPS_KEPT + 1),
+    ] {
+        assert!(script.contains(&part), "{part} missing from:\n{script}");
+    }
+    assert!(
+        dump.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .all(|l| !l.contains('@')),
+        "a placeholder left in:\n{dump}"
+    );
+    for line in [
+        "[Timer]",
+        "OnCalendar=daily",
+        "Persistent=true",
+        "WantedBy=timers.target",
+    ] {
+        assert!(has_line(&timer, line), "{line} missing from:\n{timer}");
+    }
+}
+
+/// **The dump unit's command as the shell receives it**: the `ExecStart=`
+/// line's quoted script, with the service manager's `%%` and `$$` read as
+/// `%` and `$`.
+fn dump_script(unit: &str) -> String {
+    read_at(unit, "ExecStart=", "ExecStart=/bin/sh -c '")
+        .and_then(|s| s.strip_suffix('\''))
+        .expect("one ExecStart= running a quoted script")
+        .replace("%%", "%")
+        .replace("$$", "$")
+}
+
+/// **A dump is renamed into place whole, the newest seven are kept, and a
+/// run cut short leaves nothing at the next** (Spec 8.1): the staged
+/// command run in a temporary folder holding nine older dumps, a partial
+/// one a cut run left and a file of the operator's, with a stand-in
+/// pg_dump first on a `PATH` holding only it and the system's tools. After
+/// it the folder holds the new dump, written by the stand-in with the
+/// custom format and the parameter's database, the six newest older dumps,
+/// no partial file, and the operator's file untouched. No test reaches a
+/// database: the stand-in is checked to stand before the run.
+///
+/// Perturbation: keep the newest eight (`tail -n +9`), and nine dumps
+/// remain; drop the `rm` of a partial file, and the cut run's stays.
+#[test]
+fn the_dump_keeps_the_newest_seven_and_leaves_no_partial() {
+    let rig = Rig::new();
+    rig.stage(&rig.params()).expect("stages");
+    let dump = rig.read_staged(&format!("{}/{}", rig.s("units"), stage::DUMP_UNIT));
+    let work = crate::test_dir::tempdir().unwrap();
+    let folder = work.path().join("database");
+    let fake = work.path().join("bin");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(&fake).unwrap();
+    let pg_dump = fake.join("pg_dump");
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&pg_dump)
+            .unwrap();
+        f.write_all(
+            b"#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf '%s\\n' \"$*\" > \"$f\"\n",
+        )
+        .unwrap();
+    }
+    assert!(pg_dump.is_file(), "the stand-in stands before the run");
+    for day in 1..=9 {
+        std::fs::write(
+            folder.join(format!("weaver-web-2026010{day}T000000Z.dump")),
+            b"old",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        folder.join("weaver-web-20260110T000000Z.dump.partial"),
+        b"cut",
+    )
+    .unwrap();
+    std::fs::write(folder.join("notes.txt"), b"the operator's").unwrap();
+    let script = dump_script(&dump).replace(
+        &format!("cd {} ", crate::config::DUMP_DIR),
+        &format!("cd {} ", folder.display()),
+    );
+    let out = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&script)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", fake.display()))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{:?}: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut names: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let dumps: Vec<&String> = names.iter().filter(|n| n.ends_with(".dump")).collect();
+    assert_eq!(dumps.len(), stage::DUMPS_KEPT, "{names:?}");
+    assert_eq!(dumps[0], "weaver-web-20260104T000000Z.dump", "{names:?}");
+    assert!(!names.iter().any(|n| n.ends_with(".partial")), "{names:?}");
+    assert!(names.contains(&"notes.txt".to_owned()), "{names:?}");
+    let new = dumps.last().unwrap();
+    assert!(!new.starts_with("weaver-web-202601"), "{names:?}");
+    let args = std::fs::read_to_string(folder.join(new)).unwrap();
+    assert!(
+        args.starts_with("-Fc --file=weaver-web-")
+            && args.trim_end().ends_with(".dump.partial weaver_db"),
+        "{args}"
+    );
 }

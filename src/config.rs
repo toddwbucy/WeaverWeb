@@ -22,8 +22,10 @@ pub struct ServerConfig {
     pub database: String,
     /// The directory holding the server's authority and its own
     /// certificate (Spec section 8): created once by `authority init`,
-    /// loaded before the listener starts, and never minted at start. The
-    /// path is the operator's and never enters a repository.
+    /// loaded before the listener starts, and never minted at start.
+    /// [`DEFAULT_AUTHORITY_DIR`] where unset (the operator's ruling of
+    /// 2026-12-22); another path may be named.
+    #[serde(default = "default_authority_dir")]
     pub authority_dir: PathBuf,
     /// **The silence bound is the link's one tunable** (Spec section 8):
     /// a connection silent this long is closed, and each connector is
@@ -102,22 +104,21 @@ pub struct ServerConfig {
     pub operations_log: Option<PathBuf>,
     /// **The model cache** (Spec 2.15): the directory the console keeps the
     /// models it pulls from Hugging Face in, in Hugging Face's own layout.
-    /// Optional, with no default: unset, a pull is refused and the page
-    /// says why. Set, `serve` refuses to start where it is not an absolute
-    /// path to a directory the server can create a file in. The install
-    /// names it, and no path enters the repository.
-    #[serde(default)]
-    pub model_cache: Option<PathBuf>,
+    /// [`DEFAULT_MODEL_CACHE`] where unset (the operator's ruling of
+    /// 2026-12-22); another path may be named, and there is no "off".
+    /// `serve` refuses to start where it is not an absolute path to a
+    /// directory the server can create a file in ([`ServerConfig::storage`]).
+    #[serde(default = "default_model_cache")]
+    pub model_cache: PathBuf,
     /// **The trace store** (Spec 7.11): the directory the catch keeps the
-    /// trace's files in, one per run and one per feed, on the storage
-    /// attached to the server's machine. Optional, with no default: unset,
-    /// a connection whose admin-con carries the feed is sent no
-    /// `feed_next`, and the log and the agent's alerts say the trace is
-    /// not caught. Set, `serve` refuses to start where it is not an
-    /// absolute path to a directory the server can create a file in. The
-    /// install names it, and no path enters the repository.
-    #[serde(default)]
-    pub trace_store: Option<PathBuf>,
+    /// trace's files in, a folder per agent and in it one per feed, on the
+    /// storage attached to the server's machine. [`DEFAULT_TRACE_STORE`]
+    /// where unset (the operator's ruling of 2026-12-22); another path may
+    /// be named, and there is no "off". `serve` refuses to start where it is
+    /// not an absolute path to a directory the server can create a file in
+    /// ([`ServerConfig::storage`]).
+    #[serde(default = "default_trace_store")]
+    pub trace_store: PathBuf,
     /// **The catch's bound on an agent's lines not yet acknowledged**
     /// (Spec 7.11), 64 MiB where unset; at least 1 MiB and at most the
     /// total's.
@@ -192,6 +193,35 @@ fn default_sign_in() -> Vec<SignInMethod> {
     vec![SignInMethod::Passkey]
 }
 
+/// **Where Weaver Web keeps its data** (Spec 8.1, the operator's ruling of
+/// 2026-12-22): everything worth backing up stands under one directory,
+/// which the operator mounts a drive at or keeps on the root disk, and
+/// backs up. These are product defaults, each a setting another path may
+/// replace; the install's unit lays each directory (`StateDirectory=`).
+pub const DATA_ROOT: &str = "/var/lib/weaver";
+/// The trace store's default: the only copy of every agent's trace.
+pub const DEFAULT_TRACE_STORE: &str = "/var/lib/weaver/trace";
+/// The authority's default, inside Weaver Web's own state.
+pub const DEFAULT_AUTHORITY_DIR: &str = "/var/lib/weaver/state/authority";
+/// The model cache's default, beside the state and not in it: a model can
+/// be pulled again by its pinned commit.
+pub const DEFAULT_MODEL_CACHE: &str = "/var/lib/weaver/models";
+/// **Where the install's daily dump of the store lands** (Spec 8.1): the
+/// dump unit writes it, and the server never reads it.
+pub const DUMP_DIR: &str = "/var/lib/weaver/state/database";
+
+fn default_trace_store() -> PathBuf {
+    PathBuf::from(DEFAULT_TRACE_STORE)
+}
+
+fn default_authority_dir() -> PathBuf {
+    PathBuf::from(DEFAULT_AUTHORITY_DIR)
+}
+
+fn default_model_cache() -> PathBuf {
+    PathBuf::from(DEFAULT_MODEL_CACHE)
+}
+
 fn default_link_listen() -> String {
     "127.0.0.1:8081".into()
 }
@@ -225,6 +255,27 @@ impl ServerConfig {
             Some(gate) => self.gate_address.as_deref().unwrap_or(gate),
             None => self.link_address(),
         }
+    }
+
+    /// **The storage the server writes, as its start checks it** (Spec 2.15
+    /// and 7.11): the model cache and the trace store, each named by the
+    /// config or its default, each an absolute path to a directory the
+    /// server can create a file in, or an error naming the setting and the
+    /// path that stops the start. Nothing here reads, counts or asks about a
+    /// backup (Spec 8.1, "Where Weaver Web keeps its data").
+    pub fn storage(
+        &self,
+    ) -> anyhow::Result<(
+        crate::hugging_face::cache::Cache,
+        crate::link::catch::Config,
+    )> {
+        let cache = crate::hugging_face::cache::Cache::configured(&self.model_cache)?;
+        let trace = crate::link::catch::Config::configured(
+            &self.trace_store,
+            self.trace_catch_agent_bytes,
+            self.trace_catch_total_bytes,
+        )?;
+        Ok((cache, trace))
     }
 
     /// Whether the config admits `method` for sign-in.
@@ -513,7 +564,7 @@ mod tests {
 
     /// **The catch's bounds are 64 MiB an agent and 1 GiB in all by
     /// default** (Spec 7.11), an agent's refused under 1 MiB or past the
-    /// total's; the trace store is unset where the config names none.
+    /// total's.
     #[test]
     fn the_catchs_bounds_default_and_an_agents_is_held_under_the_total() {
         let dir = crate::test_dir::tempdir().unwrap();
@@ -523,12 +574,8 @@ mod tests {
         std::fs::write(&path, base).unwrap();
         let cfg = ServerConfig::load(&path).unwrap();
         assert_eq!(
-            (
-                cfg.trace_store.as_deref(),
-                cfg.trace_catch_agent_bytes,
-                cfg.trace_catch_total_bytes
-            ),
-            (None, 64 * 1024 * 1024, 1024 * 1024 * 1024)
+            (cfg.trace_catch_agent_bytes, cfg.trace_catch_total_bytes),
+            (64 * 1024 * 1024, 1024 * 1024 * 1024)
         );
         for (agent, total, ok) in [
             (1048576, 1048576, true),
@@ -544,6 +591,139 @@ mod tests {
             .unwrap();
             let loaded = ServerConfig::load(&path);
             assert_eq!(loaded.is_ok(), ok, "{agent} {total}: {:?}", loaded.err());
+        }
+    }
+
+    /// **The storage defaults under `/var/lib/weaver`** (Spec 7.11, 2.15
+    /// and 8; the operator's ruling of 2026-12-22): a config naming none of
+    /// the three settings resolves each to its default, the trace store at
+    /// `/var/lib/weaver/trace`, the authority at
+    /// `/var/lib/weaver/state/authority` and the model cache at
+    /// `/var/lib/weaver/models`; a config naming one keeps the path it
+    /// names, so another place can still be chosen. Read through the
+    /// config's own seam, so nothing under `/var/lib` is touched.
+    ///
+    /// Perturbation: point `default_trace_store`, `default_authority_dir`
+    /// or `default_model_cache` elsewhere, and the default's comparison
+    /// fails naming it.
+    #[test]
+    fn the_storage_settings_default_under_var_lib_weaver() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        std::fs::write(
+            &path,
+            "listen = \"127.0.0.1:0\"\ndatabase = \"postgres:///x\"\n",
+        )
+        .unwrap();
+        let cfg = ServerConfig::load(&path).unwrap();
+        assert_eq!(
+            cfg.trace_store,
+            Path::new("/var/lib/weaver/trace"),
+            "trace_store"
+        );
+        assert_eq!(
+            cfg.authority_dir,
+            Path::new("/var/lib/weaver/state/authority"),
+            "authority_dir"
+        );
+        assert_eq!(
+            cfg.model_cache,
+            Path::new("/var/lib/weaver/models"),
+            "model_cache"
+        );
+        for (setting, at) in [
+            (cfg.trace_store.as_path(), DEFAULT_TRACE_STORE),
+            (cfg.authority_dir.as_path(), DEFAULT_AUTHORITY_DIR),
+            (cfg.model_cache.as_path(), DEFAULT_MODEL_CACHE),
+        ] {
+            assert!(setting.starts_with(DATA_ROOT), "{at}");
+        }
+        std::fs::write(
+            &path,
+            "listen = \"127.0.0.1:0\"\ndatabase = \"postgres:///x\"\ntrace_store = \"/t\"\nauthority_dir = \"/a\"\nmodel_cache = \"/m\"\n",
+        )
+        .unwrap();
+        let named = ServerConfig::load(&path).unwrap();
+        assert_eq!(
+            (
+                named.trace_store.as_path(),
+                named.authority_dir.as_path(),
+                named.model_cache.as_path()
+            ),
+            (Path::new("/t"), Path::new("/a"), Path::new("/m"))
+        );
+    }
+
+    /// **A store the server cannot write refuses the start, the path named**
+    /// (Spec 2.15 and 7.11): `storage`, the start's check, takes a model
+    /// cache and a trace store that are directories it can create a file
+    /// in, and refuses one that is missing, relative or shut, naming the
+    /// setting and its path, so a machine that never laid them is refused
+    /// and never served quietly. **Unset is the default and is checked the
+    /// same way**: where this machine has no `/var/lib/weaver`, a config
+    /// naming no trace store, or no model cache, is refused naming the
+    /// default's path. The check of the default reads that path's metadata
+    /// and writes nothing, since a probe is made only in a directory that
+    /// stands.
+    ///
+    /// Perturbation: drop the trace store's check from `storage`, and the
+    /// missing trace store is taken; drop the cache's, and the missing cache
+    /// is.
+    #[test]
+    fn the_start_refuses_a_store_it_cannot_write_naming_it() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        let (trace, models) = (dir.path().join("trace"), dir.path().join("models"));
+        std::fs::create_dir(&trace).unwrap();
+        std::fs::create_dir(&models).unwrap();
+        let load = |members: &str| {
+            std::fs::write(
+                &path,
+                format!(
+                    "listen = \"127.0.0.1:0\"\ndatabase = \"postgres:///x\"\nauthority_dir = \"/a\"\n{members}"
+                ),
+            )
+            .unwrap();
+            ServerConfig::load(&path).unwrap()
+        };
+        let both = |t: &Path, m: &Path| {
+            load(&format!(
+                "trace_store = \"{}\"\nmodel_cache = \"{}\"\n",
+                t.display(),
+                m.display()
+            ))
+        };
+        let (cache, catch) = both(&trace, &models).storage().unwrap();
+        assert_eq!(
+            (cache.root(), catch.dir.as_path()),
+            (models.as_path(), trace.as_path())
+        );
+        let missing = dir.path().join("never-laid");
+        for (cfg, setting) in [
+            (both(&missing, &models), "trace_store"),
+            (both(&trace, &missing), "model_cache"),
+            (both(Path::new("relative"), &models), "trace_store"),
+        ] {
+            let why = format!("{:#}", cfg.storage().unwrap_err());
+            assert!(why.contains(setting), "{setting}: {why}");
+        }
+        let why = format!("{:#}", both(&missing, &models).storage().unwrap_err());
+        assert!(why.contains(&missing.display().to_string()), "{why}");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&trace, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let shut = both(&trace, &models).storage();
+        std::fs::set_permissions(&trace, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if unsafe { libc::geteuid() } != 0 {
+            let why = format!("{:#}", shut.unwrap_err());
+            assert!(why.contains("cannot create a file in trace_store"), "{why}");
+        }
+        if !Path::new(DATA_ROOT).exists() {
+            let only_models = load(&format!("model_cache = \"{}\"\n", models.display()));
+            let why = format!("{:#}", only_models.storage().unwrap_err());
+            assert!(why.contains(DEFAULT_TRACE_STORE), "{why}");
+            let only_trace = load(&format!("trace_store = \"{}\"\n", trace.display()));
+            let why = format!("{:#}", only_trace.storage().unwrap_err());
+            assert!(why.contains(DEFAULT_MODEL_CACHE), "{why}");
         }
     }
 

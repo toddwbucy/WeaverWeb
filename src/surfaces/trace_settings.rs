@@ -36,7 +36,7 @@ pub(super) const ACTION: &str = "trace_setting";
 pub(super) fn not_caught(listener: &Listener, row: &Agent) -> Option<&'static str> {
     let Some(catch) = listener.catch() else {
         return Some(
-            "no trace store is set on this server, so nothing is caught and the agent's service holds its lines",
+            "the server's catch is not open, so nothing is caught and the agent's service holds its lines",
         );
     };
     if !row.admin.connected {
@@ -870,7 +870,7 @@ pub(super) struct DropForm {
 /// an unknown agent (404) and one without `operator` 403, each one refusal
 /// record; the agent and the run resolved (unknown: 404, no record); a run
 /// not closed, dropped already, or with no `end` on an open feed, 409
-/// before any record; no trace store
+/// before any record; the server's catch not open
 /// 503; then the first record and the drop through the catch's writer for
 /// the agent, which closes the record. A done drop answers 303 to the trace
 /// store's page; one the writer has not taken within [`DROP_WAIT`] answers
@@ -984,7 +984,7 @@ pub(super) async fn drop_run(
     let Some(catch) = seams.asker.catch() else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            "no trace store is set on this server, so no run's trace can be dropped",
+            "the server's catch is not open, so no run's trace can be dropped",
         )
             .into_response();
     };

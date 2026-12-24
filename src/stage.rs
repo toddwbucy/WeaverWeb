@@ -2,8 +2,9 @@
 //! conforms: web-a-staged-backfill-is-bounded-as-admin-con-bounds-it
 //!
 //! **The install's staging tool** (Spec 8.1): it reads a parameter file the
-//! operator keeps outside the repository, renders the three units from the
-//! templates under `install/units/`, composes each agent's two connector
+//! operator keeps outside the repository, renders the units from the
+//! templates under `install/units/` (the server's with its store's daily
+//! dump and that dump's timer, and the connectors'), composes each agent's two connector
 //! configs from `register`'s handover files and the box facts, beside each
 //! connector's key file in a folder of its plane's group, and writes
 //! them with a manifest into a directory the operator names. **An appliance
@@ -42,7 +43,19 @@ pub const ADMIN_UNIT: &str = "weaver-web-admin-con@.service";
 /// since admin starts no connector.
 pub const GATE_PATH_UNIT: &str = "weaver-web-gate-con@.path";
 
+/// **The store's daily dump** (Spec 8.1, "Where Weaver Web keeps its
+/// data"): a plain service run as the server's own account, and the timer
+/// that starts it once a day.
+pub const DUMP_UNIT: &str = "weaver-web-dump.service";
+pub const DUMP_TIMER: &str = "weaver-web-dump.timer";
+/// **How many dumps the dump keeps**, the newest; older ones are removed at
+/// each run. The template's `tail -n +8` is this plus one, which a test
+/// holds.
+pub const DUMPS_KEPT: usize = 7;
+
 const SERVER_TEMPLATE: &str = include_str!("../install/units/weaver-web.service.in");
+const DUMP_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.service.in");
+const DUMP_TIMER_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.timer.in");
 const GATE_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.service.in");
 const ADMIN_TEMPLATE: &str = include_str!("../install/units/weaver-web-admin-con@.service.in");
 const GATE_PATH_TEMPLATE: &str = include_str!("../install/units/weaver-web-gate-con@.path.in");
@@ -161,6 +174,10 @@ pub struct Server {
     pub account: String,
     /// The built `weaver-web` to place.
     pub binary: String,
+    /// **The server's database, by name**, which the daily dump reads as
+    /// the server's account (Spec 8.1): held to [`database_ok`], so it is
+    /// written into the dump's command as it stands.
+    pub database: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,6 +308,23 @@ pub fn account_ok(member: &str, a: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// **A database name the dump's command can carry as written** (Spec 8.1):
+/// a lowercase letter or `_`, then lowercase letters, digits, `_` or `-`,
+/// at most 63, PostgreSQL's longest name. pg_dump then reads it as a name
+/// and never as a connection string or an option, and the unit's command
+/// line quotes nothing around it.
+pub fn database_ok(member: &str, d: &str) -> anyhow::Result<()> {
+    let mut bytes = d.bytes();
+    let first_ok = matches!(bytes.next(), Some(b'a'..=b'z' | b'_'));
+    let rest_ok = bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'));
+    if !first_ok || !rest_ok || d.len() > 63 {
+        bail!(
+            "{member} {d:?} is not a database name the dump carries: a lowercase letter or _, then lowercase letters, digits, _ or -, at most 63"
+        );
+    }
+    Ok(())
+}
+
 /// One line of the manifest: a directory or a file, with its owner, group
 /// (`-`, the owner's primary group) and mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,6 +429,20 @@ pub fn server_unit(account: &str, binaries: &str, config_root: &str) -> anyhow::
             ("CONFIG_ROOT", config_root),
         ],
     )
+}
+
+/// **The rendered dump unit** (Spec 8.1): run as the server's `account`,
+/// dumping `database` into the state's `database/` folder.
+pub fn dump_unit(account: &str, database: &str) -> anyhow::Result<String> {
+    render(
+        DUMP_TEMPLATE,
+        &[("ACCOUNT", account), ("DATABASE", database)],
+    )
+}
+
+/// The rendered dump timer, which names no parameter.
+pub fn dump_timer() -> anyhow::Result<String> {
+    render(DUMP_TIMER_TEMPLATE, &[])
 }
 
 /// The rendered gate-con template, reading gate-con's config at the box's
@@ -764,6 +812,7 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
 
     if let Some(server) = &params.server {
         account_ok("server.account", &server.account)?;
+        database_ok("server.database", &server.database)?;
         let (bin, sum) = program("server.binary", &server.binary)?;
         dirs.insert(binaries.clone());
         dirs.insert(units.clone());
@@ -777,6 +826,16 @@ fn plan(params: &Params, euid: u32) -> anyhow::Result<(Vec<Entry>, Vec<PlannedFi
             units.join(SERVER_UNIT),
             "0644",
             Content::Staged(unit.into_bytes()),
+        ));
+        files.push(root_file(
+            units.join(DUMP_UNIT),
+            "0644",
+            Content::Staged(dump_unit(&server.account, &server.database)?.into_bytes()),
+        ));
+        files.push(root_file(
+            units.join(DUMP_TIMER),
+            "0644",
+            Content::Staged(dump_timer()?.into_bytes()),
         ));
     }
 

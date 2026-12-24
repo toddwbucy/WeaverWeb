@@ -10792,8 +10792,8 @@ shares and what came of it to `surfaces::ask`, a loop's install's words to
 `surfaces::cycle_loops`, what an install of the tables gathers and says to
 `surfaces::tables`, the chat's facts and the maintenance mark to `surfaces::cycle`, the
 wire file's save to `surfaces::cycle_loop`, and the board's address out of the ring's
-file), the Agent tab opens on this page, and the rail no longer links the ring. **R1 landed
-on 2026-12-24** and removed the ring (section 6.3): its page, its columns kept per person
+file), the Agent tab opens on this page, and the rail no longer links the ring. **R1, the act
+of 2026-12-24,** removes the ring (section 6.3): its page, its columns kept per person
 (their stylesheet and their write), the wide view and the smaller screens, and their seven
 assertions. The loop's address answers 303 here wherever its query opens neither the database
 nor the board, reading nothing and carrying no member, an identity of another shape refused

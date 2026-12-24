@@ -570,9 +570,10 @@ pub fn difference(head: &str, value: &str) -> (Vec<DiffLine>, Option<String>) {
     (lines, cut)
 }
 
-/// **The entries' box**, or a scope of it: the database view's whole box,
-/// or the agent page's Details column, one entry's box or the declare form
-/// alone (act 3b).
+/// **The entries' box**, the database view's whole box. Its scopes for the
+/// ring's Details column (one entry's box, or the declare form alone) left
+/// with the ring (Spec 6.5, act (e), R1), so `target`, `whole` and
+/// `declaring` each take one value until the database view goes.
 pub(crate) struct EntriesView {
     pub(crate) agent_id: String,
     /// The element each form's htmx answer is swapped into.
@@ -819,75 +820,6 @@ async fn entries_view(
     })
 }
 
-/// **The Details column's element** an entry's forms answer in through
-/// htmx (act 3b): a write whose request targets it is answered with that
-/// scope of the box and the tables column's list of entries out of band.
-pub(crate) const DETAILS_TARGET: &str = "entry-details";
-
-/// **The entries' box scoped to the Details column** (Spec 6.3, act 3b):
-/// the entry `pick` names, or the declare form alone where it names none,
-/// its forms answering in the column. None where `pick` names no live
-/// entry of the agent.
-fn scoped(mut e: EntriesView, pick: Option<&str>) -> Option<EntriesView> {
-    e.target = "#entry-details";
-    e.whole = false;
-    match pick {
-        Some(entry) => {
-            e.rows.retain(|r| r.entry_id == entry);
-            if e.rows.is_empty() {
-                return None;
-            }
-            e.declaring = false;
-        }
-        None => e.rows.clear(),
-    }
-    Some(e)
-}
-
-/// **One entry's box, or the declare form**, for the agent page's Details
-/// column (act 3b), read for `person` as the database view reads it; none
-/// where `pick` names no live entry.
-pub(crate) async fn entry_details(
-    store: &Store,
-    seams: &Seams,
-    agent: &str,
-    person: &str,
-    id: &AgentId,
-    may_write: bool,
-    pick: Option<&str>,
-) -> anyhow::Result<Option<EntriesView>> {
-    let reader = Reader {
-        person: person.to_owned(),
-        name: String::new(),
-        id: id.clone(),
-        may_write,
-    };
-    let mut e = entries_view(store, agent, &reader, Said::default()).await?;
-    e.ask_about = seams.cfg.claude_code && store.is_admin(person).await?;
-    Ok(scoped(e, pick))
-}
-
-impl EntriesView {
-    /// The Details column's title for this scope.
-    pub(crate) fn title(&self) -> String {
-        match self.rows.first() {
-            Some(r) => format!("The entry {}", r.key),
-            None => "A new entry".to_owned(),
-        }
-    }
-}
-
-/// **A write's answer in the Details column** (act 3b): the box scoped, and
-/// the tables column's list of entries again, out of band.
-#[derive(Template)]
-#[template(path = "ring_entry_details.html")]
-struct DetailsFragment {
-    e: EntriesView,
-    l: super::ring_fill::EntriesList,
-    /// The Details column's title, drawn again out of band.
-    title: String,
-}
-
 /// **What became of Claude Code's last state file, in words** (Spec 6.4),
 /// and whether something of it landed nothing.
 pub(crate) fn claude_said_of(s: &crate::store::state_proposal::Said) -> (bool, String) {
@@ -1051,7 +983,6 @@ async fn answered(
         return finished(status, SeedFragment { s }.render());
     }
     let tie_entry = said.tie.clone();
-    let said_at = said.at.clone();
     let mut e = match entries_view(store, agent, &reader, said).await {
         Ok(e) => e,
         Err(e) => return not_read(status, wrote, e),
@@ -1063,43 +994,6 @@ async fn answered(
         Err(err) => return not_read(status, wrote, err),
     };
     e.ask_about = seams.cfg.claude_code && admin;
-    if headers.contains_key("hx-request")
-        && headers.get("hx-target").and_then(|t| t.to_str().ok()) == Some(DETAILS_TARGET)
-    {
-        // **The Details column's scope**: the entry the write was at where
-        // it stands, else the declare form, the outcome said in it.
-        let pick = said_at.filter(|at| e.rows.iter().any(|r| r.entry_id == *at));
-        let list = match super::ring_fill::entries_list(
-            store,
-            agent,
-            &reader.id,
-            reader.may_write,
-            pick.as_deref(),
-        )
-        .await
-        {
-            Ok(list) => list,
-            Err(err) => return not_read(status, wrote, err),
-        };
-        // **The page's address follows the scope** (the Planner's review
-        // of #455): the entry the box now holds, else the declare form, so
-        // a reload draws what the column shows and never an entry retired.
-        let address = format!(
-            "/agents/{agent}/loop?entry={}",
-            pick.as_deref().unwrap_or("new")
-        );
-        return match scoped(e, pick.as_deref()) {
-            Some(e) => {
-                let title = e.title();
-                let mut answer = finished(status, DetailsFragment { e, l: list, title }.render());
-                if let Ok(value) = header::HeaderValue::from_str(&address) {
-                    answer.headers_mut().insert("hx-replace-url", value);
-                }
-                answer
-            }
-            None => not_read(status, wrote, anyhow::anyhow!("the entry left the list")),
-        };
-    }
     if headers.contains_key("hx-request") {
         return finished(status, Fragment { e }.render());
     }

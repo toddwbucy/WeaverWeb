@@ -12,8 +12,6 @@ pub mod adapters;
 #[cfg(all(test, feature = "passkeys"))]
 mod admin_tests;
 #[cfg(all(test, feature = "passkeys"))]
-mod agent_columns_tests;
-#[cfg(all(test, feature = "passkeys"))]
 mod agents_tests;
 pub mod alerting;
 #[cfg(all(test, feature = "passkeys"))]
@@ -23,6 +21,8 @@ mod alerts_tests;
 pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod chat_tests;
 pub mod claude;
 #[cfg(all(test, feature = "passkeys"))]
 mod claude_code_tests;
@@ -155,10 +155,6 @@ mod prepare_tests;
 mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod ring_fill_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod ring_tests;
 pub mod schema_file;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_adapter_tests;
@@ -186,8 +182,6 @@ mod setup_tests;
 mod sign_in_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod sign_in_token_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod smaller_screens_tests;
 pub mod stage;
 #[cfg(test)]
 mod stage_tests;

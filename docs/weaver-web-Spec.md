@@ -12316,7 +12316,13 @@ ceiling and `loop`, each refusal one record. **Read back** (`POST
 `read-loop`. Each ask runs in a task the request cannot cut; the page answers at the
 refusal's status, or that the ask runs on past the silence bound (202). An install's page
 names the digest laid, "the saved version `<n>`'s digest", or admin's refusal in its words
-(its `kind`, then each member as it came), and what came of gate-con. **An install sent and
+(its `kind`, then each member as it came), and what came of gate-con. **Where another
+install held the agent's enrollment lock past this one's wait** (section 8.2), the page's
+line for gate-con is one fixed sentence, with no error's text in it: "gate-con: not asked,
+since another install was enrolling this agent's gate-con and had not ended within this
+install's wait; this install asked nothing and wrote nothing, and a later install that lands
+enrolls it where that one left its credential none." The install's own answer stands beside
+it. **An install sent and
 not confirmed**, its connection ended before the answer, admin-con answering `unknown`
 at its bound or `fault` (the verb ended with no answer to read), or the server answering
 `not_landed`, is said "not confirmed" (502), never "not installed": admin may have laid
@@ -15550,7 +15556,8 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   The box keeps its request across a reconnection, and an adopt against an earlier
   request is refused `key_mismatch` by `gate-con adopt` itself.
 - **The order is the brief's**: `install_loop` answered exit 0, which the door has
-  checked names the digest and size sent; the row read, a gate not `none` asking
+  checked names the digest and size sent; the agent's enrollment lock taken (below, one
+  enrollment of an agent at a time); the row read, a gate not `none` asking
   nothing; **admin-con's ceiling read for both enrollment lines**, one lacking either
   asking nothing, since a ceiling carrying the request and not the adoption would see the
   gate written `live` and no config laid (each ask is checked against the live ceiling
@@ -15584,6 +15591,57 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   has no console path back to an enrolled gate-con; the operator rules on it.
 - A gate already `live` or `revoked`, an admin-con that stated no `gate`, and an install
   admin refused each ask nothing of gate-con, and the install's answer says which.
+- **One enrollment of an agent at a time** (issue #522; the mechanism is the Planner's word
+  of 2026-12-24). Every enrollment of one agent is serialized from before its row is read to
+  its end: the answer to `gate_adopt`, the listener's bound for it where no answer comes, or
+  the stop that ends it sooner. An enrollment is a person's install on the agent's pages, by
+  the loop's Install form (section 7.4) or by a name in the Loop lane (section 6.5). Both go
+  through the console's enrollment, so the rule is held there. **The reason is the box's one
+  request.** The box keeps one request, a request asked again replaces its key, and an adopt
+  against an earlier request is refused `key_mismatch` (above). Two enrollments that
+  interleave would so leave a gate with no way back. The first asks its request. The second's
+  request replaces the first's key. The first's write moves the gate to `live` with a
+  certificate of the replaced key. The second's write is refused `gate_not_none`. The first's
+  adopt is refused `key_mismatch`. The gate then reads `live` with no config laid, the state
+  held open above. No check of the write's sees it, since each write is right by the row it
+  reads, and the authority lock holds only from the signature to the write's commit.
+  - **The mechanism is a lock of the agent's own, the enrollment lock**, kept in the server's
+    memory (`gate_enrollment::EnrollmentLock`). The console's enrollment takes it once the
+    install answered exit 0, before it reads the row, and holds it to the enrollment's end,
+    whatever ends it, its task's end included. It is not the agent's reservation (section
+    2.17), which a person's install does not take. The server is the one process that
+    enrolls a gate by its request, since no register verb moves a gate from `none` (section
+    2.12), so a lock in its memory covers every enrollment. **The server keeps a lock only
+    for an agent with an enrollment in flight or waiting.** The entry leaves with its last
+    holder or waiter, so the locks kept are bounded by the asks admitted at once (section
+    2.13), and none is kept for a retired agent. Two agents never wait for each other, each
+    lock being its agent's own.
+  - **An enrollment that finds the lock held waits for it** as it waits for the authority
+    lock, for `LOCK_WAIT`, 30 s, holding its admission meanwhile. Once it holds the lock it
+    reads the row. So where the first enrolled, the second reads `live`, asks nothing and says
+    the gate was enrolled already, and where the first stopped with the gate `none`, the
+    second enrolls. **One that does not get the lock within its wait reads no row and asks
+    nothing of gate-con.** Its outcome is its own, and the install's page says it in one fixed
+    sentence (section 7.4): another install was enrolling the agent's gate-con, this one
+    asked nothing and wrote nothing, and a later install enrolls it where that one left the
+    credential `none`. The install's own answer stands.
+  - **A request left on the box is safe under the lock.** A `gate_request` sent and not
+    answered within the listener's bound leaves the box a key and its request. Nothing is
+    signed for it, then or later, since the enrollment that asked it ended before its lock was
+    let go, and an ended enrollment signs nothing. The next enrollment asks a request of its
+    own, which replaces that key, and the console signs that request alone. admin-con runs
+    one verb at a time, in arrival order (section 7.2), so the earlier request runs before
+    the later one and never after it, and the key the box holds at the adopt is the one the
+    certificate names.
+  - **The lock is memory, and a restart holds none.** A restart ends every enrollment in
+    flight together with its lock, and leaves what a stop at that step leaves (above), as it
+    did before the lock stood. Before the write the gate reads `none`, with at most a request
+    on the box that the next enrollment's replaces. After the write the gate reads `live`,
+    its config laid or not as the adopt went, which the console does not know.
+  - **What the lock does not hold.** A pairing that replaces the box while an enrollment is
+    in flight is the write's own check, `admin_replaced` (above), and the lock adds nothing
+    to it. An enrollment whose adopt is refused for another reason still leaves the gate
+    `live` with no config laid, the state held open above.
 
 ```graph
 node: web-gate-con-is-enrolled-at-the-loops-install
@@ -15593,6 +15651,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-gate-con-is-enrolled-at-the-loops-install
+```
+
+```graph
+node: web-every-enrollment-of-one-agent-is-serialized
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-every-enrollment-of-one-agent-is-serialized
 ```
 
 **Each connector's key is made inside the appliance and never leaves it**: admin-con's
@@ -17276,6 +17344,7 @@ ran.
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |
 | the console installs a saved version alone, judged on `install-loop` before the version is read, read back shows what is laid against the saved and the ran digests, and every refusal is shown in its words (sections 6.3, 7.4) | perturbations in `src/loop_install_tests.rs`, each measured 2026-12-01 unless dated: `the_grant_of_install_loop_is_judged_before_the_version`, the grant judged on `show`, and the version never saved is answered 404 (measured 2026-12-20, #489); `each_pane_says_the_first_reason_it_is_not_offered`, the ceiling read before the capability, and a connection that stated no `loop` reads the ceiling's reason; `the_loop_page_offers_install_and_read_back_or_says_why_not`, Install drawn offered whatever its reason, and the observer's page carries it enabled; `an_install_lays_the_saved_version_named_and_draws_admins_answer`, the head installed whatever the form names, and the frame carries the second version's digest; `an_install_names_a_saved_version_of_the_agents_alone`, the version resolved without its agent, and another agent's is framed, and migration `0045`'s trigger dropped, and the store's row naming no saved version lands; `read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran`, the head marked against itself, and a head that differs reads "the same as laid". In `src/surfaces/loop_install.rs`: the form's identity unchecked, and `the_install_form_names_one_saved_version_once` fails; a refusal said by its kind alone, and `a_refusal_is_said_in_its_own_words` fails; an unconfirmed install mapped as a refusal, and `an_install_lays_the_saved_version_named_and_draws_admins_answer` answers 500; `fault` left out of the unconfirmed kinds, and the same test reads an install that ran as not installed; a refused read's laid state drawn as none, and `read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran` reads no loop laid; a stop at the enrollment's write said as one before it, and `gate_cons_words_promise_only_what_is_known` fails (each measured 2026-12-01) |
 | gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves`: ask the enrollment after any install, and the refused install is followed by a request; carry the admin plane's certificate in the answer, and the answer is found carrying it; enroll a gate reading `live` as one reading `none`, and the later install asks again; `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's re-read of the gate, and the second write fails as a moved row; drop the grant's check, and the observer's write moves the gate; in `src/link/admin_con_tests.rs`, against the real listener, admin-con and the fake service running this repository's `request` and `adopt`, `gate_con_is_enrolled_at_the_loops_install_through_admin_con`: state no `gate` in admin-con's hello, and the install enrolls nothing; `a_version_2_service_states_no_gate_and_an_install_enrolls_nothing`: let the service invoker speak the enrollment at version 2, and the listener reads the connection as taking it (each measured 2026-12-01); `the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line`: drop the check of both lines in the ceiling, and a ceiling lacking `gate-adopt` is sent the request (measured 2026-12-01); `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's check of the admin credential, and a write over a credential since replaced moves the gate (measured 2026-12-01); `a_request_answered_over_a_replaced_admin_credential_writes_nothing`: compare the row's admin fingerprint read before the request instead of the answering connection's, and a request answered over the replaced box's connection moves the gate (measured 2026-12-01) |
+| `web-every-enrollment-of-one-agent-is-serialized`: every enrollment of one agent is serialized from before its row's read to its end under the agent's enrollment lock, kept in the server's memory for an agent with an enrollment in flight or waiting and no other; a second enrollment waits `LOCK_WAIT` and then reads the row, and one that does not get the lock reads no row, asks nothing and says so in one fixed sentence; two agents never wait for each other (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, against the real listener and a fake admin-con that keeps one request as the box does, `two_installs_of_one_agent_at_once_enroll_its_gate_con_once`: take no lock in `Console::enroll`, and two requests leave the server, the first install's adopt is refused `gate_refused` by the fake's own `adopt` against the key it kept, the second's write is refused `gate_not_none`, and the gate reads `live` with no config laid; `an_enrollment_that_does_not_get_the_lock_in_its_wait_asks_nothing`: go on to the row's read where the wait ended without the lock, and a `gate_request` reaches admin-con; `two_agents_enroll_side_by_side_without_waiting_for_each_other`: keep one lock for every agent, and the second agent's enrollment does not end while the first's is in flight (each measured 2026-12-24); the wait's bound is an entry of `src/timeouts_tests.rs` |
 | `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
 | gate-con's service starts when the loop's install lays its config and is skipped, never failed, before it, and its two units read the config at one path, the agent's own gate part (sections 7.4 and 8.1) | perturbations in `src/stage_tests.rs`, `gate_cons_path_unit_starts_its_service_when_its_config_appears`: point the path unit's `PathExists=`, the service's `ConditionPathExists=` or its `--config` at another file, and the three differ; drop `ConditionPathExists=`, and it is not found; `the_manifest_names_every_directory_and_file_parents_first`: stage gate-con's files beneath the config root again, and the agent's gate part holds none; `the_units_pass_the_service_managers_verifier` verifies the path unit (each measured 2026-12-01) |

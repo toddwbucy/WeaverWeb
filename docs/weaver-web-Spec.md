@@ -7050,352 +7050,32 @@ stays as its own planned work.
 of 2026-12-15, his picks on the hub that day, 17:12 to 17:14 UTC, and the Planner's ruling of
 the same day on its address). The sub-tabs Prepare state and Loop become one sub-tab, Agent.
 Models, Adapter, Placement and Confirm stay as the setup's tabs before it. The page
-stands at the agent's loop address, `GET /agents/{agent}/loop`, and the Prepare state address,
+stood at the agent's loop address, `GET /agents/{agent}/loop`, and the Prepare state address,
 `GET /agents/{agent}/prepare`, answers 303 to it with the database open, so a link to either
 reaches it. **Act 2a landed on 2026-12-15**: the Agent tab, the 303 (an entry's identity in its
 query carried, a member of another shape dropped, reading nothing, an agent's identity of
 another shape refused 400), and the database at `/agents/{agent}/loop?database=open`, which
 draws what the Prepare state page drew; the Schema tab keeps its addresses under
-`/agents/{agent}/prepare/schema`. **Act 2b landed on 2026-12-15**: the loop's address draws
-the ring and the tables column (below), and the board stands until section 6.5's act (e) at
+`/agents/{agent}/prepare/schema`. **Act 2b landed on 2026-12-15**: the loop's address drew
+the ring, and the board stands until section 6.5's act (e) at
 `/agents/{agent}/loop?board=open`, and wherever the query carries a member of the board's own
 (`object`, `part`, `wire`, `strip`), so a link to it from before 2b still opens it; its forms
-post where they did. The rail carries the agent page's views beside the setup's tabs, the
-loop, the database and the board, the one shown marked; since 2026-12-24 (section 6.5,
-act (e), R0) it carries the data cycle, the database and the board, the Agent tab opens
-the data cycle, and the ring is linked from the agent's own page alone. The text from
+post where they did. The rail carries the agent page's views beside the setup's tabs, the one
+shown marked; since 2026-12-24 (section 6.5, act (e), R0) they are the data cycle, the
+database and the board, and the Agent tab opens the data cycle. The text from
 "**The loop the agent runs**" below describes the board; where it or section 9 names the
 Loop page or its address for the board, the board is at `?board=open` since 2b. **Act 2c
-landed on 2026-12-15**: the
-agent's chat stands as the ring's far column (below), and the Person step reads it. **Act 3a
-landed on 2026-12-15**: the columns are moved and kept per person, and a table opens wide
-(below). **Act 3b landed on 2026-12-16**: the selection fills the columns with the rows Weaver
-Web keeps, and the selected row's form opens in a Details column (below). **Act 3c landed on
-2026-12-16**: below the full width one side column stands beside the ring and the others open
-as drawers, and a phone draws the ring as its steps' list (below). It stands until the
-act that replaces
-it lands (the planned block at the end of this section names each act), and that act removes
+landed on 2026-12-15**: the agent's chat, which section 6.5 describes as the data cycle's
+right column. Acts 3a, 3b and 3c (2026-12-15 and 2026-12-16) gave the ring its columns kept
+per person, a table opened wide, the selection filling the columns and the smaller screens.
+**The ring left on 2026-12-24** (section 6.5, act (e), R1), its columns, its wide view and its
+smaller screens with it: wherever its query opens neither the database nor the board, the
+loop's address answers 303 to the data cycle, and the columns' stylesheet
+(`/agent-page/columns.css`) and their write (`POST /agent-page/columns`) are served no more.
+Migrations `0074` and `0075` stay, their table read by nothing: no migration drops a row, and
+a drop is its own ruling. The rest of this section stands until the act that replaces it
+lands (the planned block at the end of this section names each act), and that act removes
 the text its code replaces.
-
-**The fixed loop is the drawing.** The middle of the page is the loop, drawn as a ring around
-the agent's database. The free board, with its pieces and wires, goes. Nothing on the ring
-moves: an operator changes the agent's behaviour by changing rows in its tables. The ring
-draws twelve steps, in this order, each with the tables or the panel it reads:
-
-| Step | What it reads |
-|---|---|
-| Person | the agent's chat, the far column |
-| Gate in | risky words, read on the raw English |
-| English to STE | the model and its contexts, the adapter's context |
-| Classify the STE | the gate-input behaviour table, the vocabulary, risky words |
-| State calls | the state-output behaviour table, settings (the hop budget), results history |
-| Build the prompt | prompts, settings (the re-ranker) |
-| Model | the model and its contexts, the plain context |
-| Classify the output | the model-output behaviour table, the vocabulary |
-| Supervisory | the supervisory table |
-| STE to English | the model and its contexts, the adapter's context |
-| Check | no table; it always runs |
-| Gate out | no table |
-
-**A behaviour table** (the operator's term of 2026-12-15) is one of the "tables which match
-STE100 verbs to pre-staged autonomic actions", in his words; what columns it holds beyond the
-verb is WeaverAgent's to define. Tools are run by those actions, so the tools
-table lights the three steps where an action can fire: Classify the STE, State calls and
-Classify the output. **A table that sits on no step** (the round-trip samples, the trace
-tables) is drawn inside the database, covering no step. **WeaverAgent defines the behaviour
-tables, the vocabulary, risky words, the tools table and the settings**, and none is defined
-yet. Until each is, its step is drawn with its tables named and empty, and the column says
-that the agent defines no such table yet. The results history, the round-trip samples and the
-trace tables are read by no step today either, and are drawn the same way (act 2b). Build the
-prompt reads the system prompt now (the system prompt box, below), and the three model passes
-read the model and its contexts now: the deployment record as Confirm locked it,
-read only, which a person holding no admin grant is told is an admin's, as on the board.
-
-**Selecting works both ways.** Select a step and the tables it reads open in the tables
-column. Select a table and the steps it covers are lit on the ring. "Draw every link" draws
-the whole map at once. With nothing selected the tables column shows the whole database. The
-selection is the page's query, so a selection is a link and is read with no script: `step`
-names a step, `table` a table, and `links=all` draws every link; a step named wins over a table
-named, a name that is neither selects nothing, and a member named twice is read at its first,
-an invalid first value included (act 2b). The database itself is a link to
-the database view.
-
-**The database itself opens the schema**: the library, the versions, the rows, the import,
-staging, Seed and Install state, and Fork to a new agent, which comes later. This is what
-Prepare state and its Schema tab hold today (section 6.4), with
-the declared entries and the system prompt box beside it. **The wire file stays** (the
-operator's pick of 2026-12-15): Weaver Web still saves, installs and reads back a loop file
-(section 7.4), as an advanced pane under the database.
-
-**The model and its contexts open from any of the three model passes**: the model, the
-adapter, the context length, the turn context and the devices, as the agent's current setup
-record holds them.
-
-**The columns.** At the full width the ring has the middle; the tables column stands at its
-right by default, and the agent's chat at the far right (the operator's pick of 2026-12-15).
-Each side column folds. Each column is moved by dragging its title, or from the keyboard,
-and its place and width are kept per person. A table opens in a wide, centred view for long
-rows. **On smaller screens the drawing keeps the middle**: below the full width the side
-columns become rails at the edges, each opening as a drawer over the drawing that Escape
-closes, one standing beside the ring while there is room for it, and on a phone the ring
-unrolls into a numbered list of the twelve steps, a step opening its tables under it (act 3c,
-below). No inline script, as on every surface (section 2.13).
-
-**Since act 3a the columns are the floorplan-weaver hub's, kept per person in the store** (the
-Planner's rulings of 2026-12-15, and the operator's word of the same day pointing at the hub's
-collapsible columns). Each change a person makes to the agent page's columns is one row of
-migration `0074`'s table, append-only by trigger, and the page is drawn from the person's
-latest row at its draw; a person who has kept none is drawn from the browser's copy, a cookie
-the same write sets, and a browser holding none from the default (the ring, the tables column,
-the Details column, the chat, each at its default width, none folded). A cookie the write did not set is read as
-none. The cookie is the browser's and not the person's: on a browser two people share, a
-person who has kept no row is drawn the other's last layout, and keeps it with their first
-change, which the first-visit fallback accepts, since a layout holds nothing of the agent's. A row holds the order of the four columns, each side column's width and fold, and the
-side columns in the order last opened. **The Details column came with act 3b** (migration
-`0075`, which widens the CHECKs and refuses nothing it took): a row kept before it names three
-columns and is read with the Details column just after the tables column, open at its default
-width, and the next change keeps a row of the four; a cookie of act 3a's shape is read as none. The layout is drawn by the server as a stylesheet of
-its own, `GET /agent-page/columns.css`, read after the shared one: the order and the widths;
-the page's columns carry their folds. **The ring stays the middle**: it never folds, is never
-moved itself, and takes the width the side columns leave, down to its floor of 640 pixels.
-Each side column moves one place left or right, past the ring to its other side, so side
-columns may stand on either side of it, their order on each side kept; the move is a small form
-per column, posted without script and through htmx with it, drawn off at the edge, and with
-script a side column is also moved by dragging its title to its place. **A side column folds
-to a 44-pixel rail** at its place, which opens it again. **Its width is set by the 16-pixel
-gap beside it, toward the ring**, dragged or by the arrow keys on it 16 pixels at a time, and
-Home puts back its default width; a width under the floor of 320 pixels folds the column and
-keeps its width, a drag or the widening key from the rail opens it, and a widening is held to
-what the ring has above its floor. An opening, a width and Home each mark the column opened
-last. **On a window too narrow for what is kept, the side columns give way**: first down to
-their floors, then folded to rails, the least recently opened first (one never opened before
-one opened, the chat, then the tables column, then the Details column), the one opened last
-keeping its width until the others have folded; giving way is drawn by the columns' module and never kept, so a wider
-window draws the kept layout again. The row starts at the full width, 100rem. While the
-Details column is its rail (nothing selected in it), the default widths leave the ring well
-above its floor, so a column folds to give way only where the kept widths ask more than the
-row has; with an entry or a row open in it, the four at their defaults ask more than 100rem
-holds, and the chat gives way first. Below the full width the layout is act 3c's (below), and
-the Details column, where nothing is open in it, is not drawn. With no script the columns stand at their kept widths, shrinking toward their floors
-before the ring passes under its own, so the row fits with every side column open down to the
-full width, and do not fold to give way. The write is `POST /agent-page/columns`, for a signed-in person alone: it reads the latest row
-and writes the next under one lock of the person's, so two changes at once are both kept; a
-change it does not name is refused, 400, with no row; a change that leaves the layout as it
-stands (a move at the edge, a fold of a folded column, the same width) keeps no row; from htmx
-it answers 204 and the page draws the change once the answer is a 2xx, and from a form it
-answers 303 to the agent page the form names, by an agent's identity and the page's query
-alone. The columns' module sends its writes one at a time, in the order made, a width the
-arrow keys set before any later change and before the keys set another column's; a column's
-form (a move, a fold, an opening) goes by the same write with script, in that order, and is
-drawn once the answer is a 2xx; a write not answered 2xx is said on the page, and the module
-sends nothing more, a form included, until the page is drawn again. A width dragged is held at
-its release under what the ring can give then. A gap says the width drawn, which its keys start
-from, and on a rail says the column is folded. The order, the widths and the gaps are drawn
-at the full width; below it the order places the rails and the column standing, a kept width
-is the standing column's and a drawer's, and no gap is drawn (act 3c, below). The board's
-columns (`/loop/columns.css`, one cookie per browser) are the board's, and its assertion
-stands until section 6.5's act (e) retires the board.
-
-**A table opens wide** (act 3a): whatever has rows now opens in a wide, centred view of its
-own at the agent page's address, `?wide=entries` for the agent's state entries and
-`?wide=rows&of=<table>` for a table of the staged schema holding live rows, its columns in the
-schema's order. Each row is one line of the table, each value cut at 160 characters and said
-cut, the database view and the Schema tab holding the whole. A table's view lists its first 500
-rows by key and says how many more there are; the entries are at most the 32 an agent declares,
-their heads read in one read. The view reads as every reading
-page reads (section 2.13): a person with no grant on the agent meets 404, as for an unknown
-one, and a view of no table holding rows is 404 too. The tables column links each view where
-nothing is selected, and the database view links them beside its entries and each table's
-rows. The behaviour tables open the same way once they exist.
-
-**The selection fills the columns** (act 3b, the plan the Planner accepted on 2026-12-15). The
-page's query stays the one selection every column reads, as act 2b built it; besides a step
-and a ring table it names what Weaver Web keeps for the agent, and the columns are drawn from
-it at the page's draw:
-
-- **Nothing selected**: the tables column is the whole database, the loop's twelve tables and,
-  beside them, what Weaver Web keeps: the system prompt, the entries with their count, and each
-  table of the staged schema (or holding live rows) with its live rows' count, each a link
-  selecting it.
-- **The Prompts tile, or a step whose tables hold it** (`table=prompts`, `step=prompt`): the
-  system prompt's box and its save points in the tables column, loaded through htmx from its
-  own address (section 6.4), each read asked there; without script a link draws it on a page
-  of its own.
-- **The entries** (`entries=open`): their list, each entry's key, a link selecting it, its
-  shape and its head cut to 80 characters. **An entry selected** (`entry=<se->`) opens its box
-  in the Details column, with its versions and its forms (revise, save a value, confirm or
-  discard a held change, retire), and `entry=new` the declare form, for a person whose grant
-  carries `seed`. Each form posts through htmx into the Details column and answers there, the
-  write's outcome in the box, the list and the column's title drawn again beside it out of
-  band, and the page's address moved to what the box now holds (`HX-Replace-Url`: the entry,
-  or `entry=new` where the write leaves the declare form, a retirement's), so a reload draws
-  what the column shows; the same write posted from the database view answers in its box
-  there, by the element htmx targets. Without script a form posts and answers on the database
-  view, which keeps the whole box, until act 6 (below).
-- **A staged table** (`rows=<table>`): its first 200 live rows by key, the key and the first
-  two columns beside it, each cut to 80 characters and escaped, the key a link selecting the
-  row, with how many more are not listed. A table holding live rows that no staged schema
-  declares, which no staging leaves (a staging that drops a table holding live rows is
-  refused, section 6.4), lists its rows by key alone, unlinked, and offers no form. **A row selected** (`row=<sr->`) opens its form, one field per column,
-  and its versions in the Details column, and `row=new` a new row's form, for a person whose
-  grant carries `seed`. The forms post `back=loop`: a landed save or approval answers 303 to
-  this page at the row and a removal to the table's rows; a refusal draws this page again at its status,
-  the fields as typed and the version read kept, under the schema version the form posted, as
-  the Schema tab draws it: where another version is staged since, the form keeps the one
-  posted and says it is no longer staged, so a second press is refused again and nothing is
-  written under a version the person has not read; `back` of any other value refuses the form,
-  400. Clearing the whole table stays on the Schema tab until act 6 (below).
-
-**The Details column** (the floorplan-weaver hub's Details) stands beside the tables column,
-moved, resized, folded and kept as the other side columns are. While the selection names no
-entry and no row it stands as its rail whatever its kept fold, saying so, with no opening and
-no gap. A step or a ring table selected wins over these members; a value of none of their
-shapes selects nothing; an entry, a row or a table the agent does not hold answers 404, and so
-does `entry=new` or `row=new` for a person who may not write. Reading is every grant holder's,
-an observer included, as every reading page; a person with no grant meets 404, as for an
-unknown agent. Every write checks the grant again, as it did before (section 6.4).
-
-**Smaller screens keep the drawing in the middle** (act 3c, the plan the Planner accepted on
-2026-12-15 and the go of 2026-12-16). The page's width is read as its container's, by the
-stylesheet alone, in four bands; nothing in them needs a script to read or to write, and
-nothing a band draws is kept, so the person's folds, widths and order stay the full width's.
-
-- **The full width, 100rem and wider**: the row of section 6.3's columns above, unchanged.
-- **64rem up to the full width**: the ring has the middle, and one side column stands open
-  beside it at its kept side and width, at least 20rem and at most 45% of the row. It is the
-  one the server names, which the columns' module keeps after a fold or an opening: the
-  Details column while an entry or a row is open in it, whatever its kept fold, since the
-  selection asked for it; else the side column opened last and not folded; else those never
-  opened, the one giving way last first (the tables column before the chat); none where every
-  one is folded. This is the hub's give-way carried below the full width: the columns that give
-  way first are rails first. The Details column holding nothing is not drawn.
-- **40rem up to 64rem**: no side column stands; each is its rail at its kept side. The Details
-  column holding an entry or a row takes the middle, its rails beside it, and the drawing
-  stands under it.
-- **Under 40rem, a phone**: the ring unrolls into the twelve steps as a numbered list, each a
-  link selecting it, the step selected marked and its tables listed under it, each a link; a
-  table selected marks the steps it lights and stands under each of them, marked; and the
-  database after them. The doors stand in a strip above, the Details column holding an entry
-  or a row between them and the list.
-
-**A rail below the full width is a door**: the tables column and the chat each carry the
-browser's popover, and the rail's one button (`popovertarget`), one vertical line the rail's
-whole width with its box turned with its text, so nothing reaches past the rail (as a folded
-column's opening on its rail at the full width is), opens the column as a drawer
-over the drawing from its kept side's edge, as wide as it is kept within the window (the width
-dragged at the full width on this visit included, which the columns' module carries), a
-panel over a scrim, named by its heading. The browser moves the focus to the drawer's Close
-as it opens (its `autofocus`, the popover's own focusing steps) and gives it back to the door
-as it closes; Escape, the Close and a press outside close it. The Details column is never a
-drawer: it takes the middle or stands. The column's controls stand in its drawer as in the
-row, each a plain form, and **a column kept folded offers its opening in its tools row, in
-place of its fold**, wherever it is drawn in full below the full width (in its drawer, or the
-Details column standing), so a fold
-made below the full width is undone below it, with or without script; an opening there marks
-the column opened last, so it stands where there is room. The columns' module closes a
-drawer open when the window widens to the full width, where none is offered; without script
-such a drawer stays a drawer at its edge, with its Close. Outside its
-drawer a side column is drawn as a panel, as the Details column is, and never as the
-browser's popover box.
-**On a touch screen** (a coarse pointer) each column control and door is at least 44 pixels
-each way, and a gap at the full width is grabbed across 24 pixels centred on the 16 it stands
-in; the gap is dragged by the pointer's events, touch included, and takes the arrow keys and
-Home from the keyboard (act 3a). A browser without the popover draws no rail and no drawer:
-below the full width each side column stands in full under the drawing, the Details column
-holding something above it, the steps' list on a phone, the full width and every form as
-they are.
-
-**Until act 6 the database view keeps its panes** (the Planner's grade of #455, 2026-12-16):
-the system prompt's box, the entries and Seed stand there, and the Schema tab keeps its rows
-pane and the clearing of a table, since Claude Code's panel stands on the database view and
-ties an entry there and its turn's end reads that box again. An entry's form without script
-answers there for the same reason. Act 6 takes the panel off the agent page and these with it.
-
-**The agent's chat** is the far column: a person places a turn through the gate (section 7.1),
-reads its answer and where it went on the trace, opens the row it hit, changes it, saves,
-pushes and tries again. The chat holds only the turns the open page placed (the operator's
-pick of 2026-12-15): a turn's text is never recorded, so a reload starts it empty. Since act 2c
-the composer is drawn where the person's grants carry `turn` and gate-con is connected, and
-otherwise the chat says why in the words of the board's Talk to the agent tab, which stands
-with the board; its form posts to the agent's turn route (section 2.13) and each answer is
-appended to the chat's log through htmx, the person's own words drawn beside it by the chat's
-module as text, which sends and keeps nothing. The field is cleared on a 2xx answer, and only
-while it still holds the words sent, so a draft typed while the turn was in flight stays. A
-2xx answer includes the agent's own answer that it refused or stopped the turn at the gate,
-or that the gate faulted: that turn left the server, its words stand in the log above the
-answer, and the field is cleared. A refusal before the turn left the server (a 400, 403, 404
-or 503, section 2.13) keeps the words in the field to be changed; a turn the server did not answer leaves a line in the
-log saying so; and the browser is told not to restore the field's unsent text. Where a turn went on the trace is the agent's
-page's live trace, which the chat links. Without script the answers alone are drawn, and
-without htmx the form posts and the answer is its own page. Below the full width the chat
-stands beside the ring or is its rail and its drawer (act 3c, below). Which
-behaviour-table row a turn hit needs the trace to name it, which waits for WeaverAgent.
-
-**A held turn is answered in the chat** (section 7.10; s107c). From version 9 the agent may
-hold a turn until a person releases or refuses it or the hold's time ends: a loop's `tripwire`
-ask holds a turn whose STE came out without a risky word's verb, and a loop's `hold` ask holds
-every turn of its source (the contract's section 8.17). **The hold is read from the trace's
-record of it**: a `turn.path` record whose `state` is `held`, as `weaver-trace-Spec` section 3
-names it, as WeaverAgent pull requests 810 and 814 merged it (WeaverAgent main `de3574af` and
-`3963101e`). The server reads its envelope's `run` and `turn`, and its `by`, `english`, `ste`,
-`risky` (each row's `word` and `risky_verb`) and `deadline_wall_ms` (`link::hold`). It never
-reads `deadline_ns`, which is the harness's own clock. **`by`, `english`, `ste` and `risky`
-are read as optional**, on the Planner's word of 2026-12-16: a `hold` ask's record carries no
-text and no risky row, and a tripwire's carries its English and its STE where it read one. A
-record naming no `by`, as 810 wrote, is a tripwire's, and one naming a `by` this server does
-not know is a hold all the same, so a person can still answer it. A `held` record without its
-deadline, or without a run and a turn of 1 to 256 bytes holding no control character, sets no
-hold, and the server logs why.
-
-- **The panel stands above the composer**, drawn with the page and re-fetched every 5 s
-  (`GET /agents/{agent}/held`, under the session and the grant as at the page's load), so a
-  hold that comes or clears while the page is open is drawn. It holds:
-  - what held the turn: the tripwire, or a hold step of the loop, which holds every turn of
-    its source and whose record carries none of the turn's text;
-  - the English, where the record carries it, with each risky word marked, whole words with letters' case folded,
-    server-rendered, every text escaped;
-  - its STE beside it, where the record carries one, with **each expected verb the STE lacks**
-    listed under it ("expected "remove" (for "wipe"), not in the STE"), on the operator's
-    approval of 2026-12-16. The tripwire holds a turn exactly when its STE holds none of the
-    risky verbs its English's word names, so the STE has no word to mark;
-  - the deadline as text ("held until 13:42:10 UTC");
-  - Release and Refuse as two plain forms, which work with no script.
-  Script adds a countdown from the deadline. Past the deadline by the server's clock the panel
-  says so; the agent ends the hold by its own clock, so the buttons stay until the hold
-  clears, since asking still finds it or not. **A press is never swapped away**: the refresh
-  and both forms share one htmx sync on the refreshed element, so the refresh is dropped while
-  a press is in flight, and a second click with it.
-  Each text is cut at 61,440 bytes, the trace's own value bound, and at most 64 risky rows are
-  kept.
-- **Each button is drawn only where every condition holds**, otherwise disabled with why, the
-  first that fails in this order (`surfaces::held`):
-  - admin-con is connected;
-  - the connection's ceiling names its line, `release-turn` or `refuse-turn`, each apart;
-  - the person's grant on the agent carries that line;
-  - admin-con stated `hold`.
-  The panel itself is drawn only while a hold stands in the server's view.
-- **A button posts** `POST /agents/{agent}/held/{release|refuse}` with the hold's run and
-  turn, through the held ask of section 7.10.
-- **The answer is said in the panel**:
-
-  | The answer | What the panel does |
-  | --- | --- |
-  | `turn_released` or `turn_refused` | Says so, and clears on the trace's record of the answer |
-  | `not_held` | Clears the hold |
-  | `busy` | Says "asking again"; the server asks again every 2 s until a final answer or the hold clears, within the deadline and 30 s past it (section 7.10). The press answers 202 at the page's wait, and the panel says which answer the server is asking. A refusal pressed while a release is asked again takes its place, and the release's press says so; a release pressed while a refusal is asked again is told the refusal is asked |
-  | `unanswered` | Says the agent did not answer, and keeps the buttons for the person to ask again |
-  | `not_granted` | The ceiling moved: 403, as for a verb, and an alert |
-
-- **The hold clears** on the trace's record of a release or a refusal for that run and turn,
-  whoever answered; on a `not_held` naming it; on the trace's first record of a later run;
-  and on a `show` answering unloaded after the hold was read, or, for a hold rebuilt from an
-  opening's replay, on any `show` answering unloaded (section 7.10).
-- **The hold lives in the server's memory**, per agent, read from the trace the listener
-  already reads. A server restart rebuilds it from the backfill, which covers a five-minute
-  hold. The hold itself is never stored; each answer is audited (section 7.10).
-- **Where the chat is a rail, a drawer or folded**, its door says "turn held" as the page is
-  drawn, and the hold's banner (section 2.14) names it on the agent's other pages and names a
-  hold that comes later.
 
 **Claude Code leaves the agent page** (the operator's pick of 2026-12-15): its column becomes
 the agent's chat, and Claude Code's settings stand under IAM, Claude Code (section 2.16). What
@@ -9965,21 +9645,15 @@ assertions above with their headers. Act 6 takes Claude Code off the agent page:
 panel goes, (b) proposals as proposed rows, its own planned work. The migrations' tables stay: they
 are append-only records, their writes go, and no migration drops a row. Until an act lands,
 the assertions it retires stand for the code as it is. **2a landed on 2026-12-15** and
-enforces its two assertions; it retired none. **2b landed on 2026-12-15** and enforces its
-three; it retired none. **2c landed on 2026-12-15** and enforces its one; it retired none.
-**3a landed on 2026-12-15** and enforces its two; it retired none. **3b landed on 2026-12-16**
-and enforces its one; it retired none. **3c landed on 2026-12-16** and enforces its one; it
-retired none.
+enforces its two assertions; it retired none. 2b, 2c, 3a, 3b and 3c landed on 2026-12-15 and
+2026-12-16, and **R1 of section 6.5's act (e) retired their seven assertions of the ring on
+2026-12-24**, nodes, headers and section 9 rows, with the ring (2b's three, the ring, a step's
+tables and a table the agent does not define; 3a's two, the columns kept per person and the
+wide table; 3b's, the selection filling the columns; and 3c's, the smaller screens). 2c's
+assertion, the chat's, stands with the chat in section 6.5.
 
 Their acts: `web-the-agent-tab-replaces-prepare-state-and-the-loop`, 2a;
 `web-the-prepare-address-answers-the-agents-loop-address`, 2a;
-`web-the-ring-draws-the-twelve-steps-around-the-database`, 2b;
-`web-a-step-opens-its-tables-and-a-table-lights-its-steps`, 2b;
-`web-a-table-the-agent-does-not-define-is-drawn-empty-and-said`, 2b;
-`web-the-chat-places-a-turn-and-records-no-text`, 2c;
-`web-a-columns-place-and-width-are-kept-per-person`, 3a;
-`web-a-table-opens-wide`, 3a; `web-the-selection-fills-the-columns-with-its-rows`, 3b;
-`web-a-smaller-screen-keeps-the-drawing-in-the-middle`, 3c;
 `web-claude-code-stands-on-no-agent-page`, 6a; `web-a-proposal-is-a-proposed-row`, 6b.
 
 ```graph
@@ -10000,86 +9674,6 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-prepare-address-answers-the-agents-loop-address
-```
-
-```graph
-node: web-the-ring-draws-the-twelve-steps-around-the-database
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-the-ring-draws-the-twelve-steps-around-the-database
-```
-
-```graph
-node: web-a-step-opens-its-tables-and-a-table-lights-its-steps
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-a-step-opens-its-tables-and-a-table-lights-its-steps
-```
-
-```graph
-node: web-a-table-the-agent-does-not-define-is-drawn-empty-and-said
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-a-table-the-agent-does-not-define-is-drawn-empty-and-said
-```
-
-```graph
-node: web-the-chat-places-a-turn-and-records-no-text
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-the-chat-places-a-turn-and-records-no-text
-```
-
-```graph
-node: web-a-columns-place-and-width-are-kept-per-person
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-a-columns-place-and-width-are-kept-per-person
-```
-
-```graph
-node: web-a-table-opens-wide
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-a-table-opens-wide
-```
-
-```graph
-node: web-the-selection-fills-the-columns-with-its-rows
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-the-selection-fills-the-columns-with-its-rows
-```
-
-```graph
-node: web-a-smaller-screen-keeps-the-drawing-in-the-middle
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-a-smaller-screen-keeps-the-drawing-in-the-middle
 ```
 
 ```graph
@@ -10106,13 +9700,11 @@ to: web-a-proposal-is-a-proposed-row
 
 **This page is the database on the agent page** (section 6.3, act 2a, 2026-12-15): it is drawn
 at `/agents/{agent}/loop?database=open`, titled The database, under the Agent tab, and its
-old address answers 303 there; its panes open from the ring's database once the ring lands
-(2b), and its Claude Code panel goes with act 6. What follows describes its panes and writes,
-which stand, under the page's old name where the text was written before 2a. **Since act 3b**
-the agent page's columns hold the system prompt's box, the entries and a staged table's rows
-too (section 6.3), through the same routes and checks; this page keeps its panes until act 6,
-since Claude Code's panel stands here and ties an entry until act 6 takes it off, and the
-Schema tab keeps its rows pane and the clearing of a table until then.
+old address answers 303 there; its Claude Code panel goes with act 6. What follows describes
+its panes and writes, which stand, under the page's old name where the text was written before
+2a. From act 3b until R1 of section 6.5's act (e) the ring's columns held the system prompt's
+box, the entries and a staged table's rows too; since R1 (2026-12-24) this page and the Schema
+tab hold them alone, until section 6.5's act (c) homes them on the data cycle.
 
 **An agent's path is pairing, then Prepare state, then the loop** (the operator's ruling of
 2026-12-10; `docs/project/brief-2026-12-10-the-prepare-state.md`). Prepare state fills the
@@ -10702,23 +10294,23 @@ follows the design system (`docs/design/system/README.md`).
 - The left column opens what is clicked: the loop, a query, a rule, a table, an event,
   the agent's loops, its channels, the tables' install or the tables laid (act d), and
   the loop's text, the schema, a table's rows, the prompt, the declared entries and
-  Install state, each edited in place (act c). The right column is the agent's chat, as
-  section 6.3 has it.
+  Install state, each edited in place (act c). The right column is the agent's chat
+  (below).
 - A filter rule is part of the schema, so saving a changed rule makes a new agent (the
   operator's ruling of 2026-12-11, as the mock-up cites it). The rule editor says so
   before its Save.
 
 **The page's address** is `GET /agents/{agent}/cycle`, a view of the Agent tab beside the
-database and the board in its rail, under the agent page's grant rule (section
-6.3: an agent without a grant answers 404, as an unknown one). `turn=<turn>` selects a turn
-of the window; without it the page opens on the latest turn and follows the next as it
-starts. **The Agent tab opens on it** since act (e)'s first stage (R0, 2026-12-24, below):
-the setup's rail's Agent step and the setup's Agent pane link this address where they
-linked the loop's, and the rail lists the data cycle, the database and the board, the
-ring's link gone from it. The ring stands at the loop's address until R1, linked from the
-agent's own page. Confirm's Next and a passed check of the model keep opening the database
-until act (c) lands whole (below). The address and the window below stand on the
-operator's word of 2026-12-17.
+database and the board in its rail, under the agent page's grant rule (section 6.3: an agent
+without a grant answers 404, as an unknown one). `turn=<turn>` selects a turn of the window;
+without it the page opens on the latest turn and follows the next as it starts. **The Agent tab
+opens on it** since act (e)'s first stage (R0, 2026-12-24, below): the setup's rail's Agent step
+and the setup's Agent pane link this address where they linked the loop's, and the rail lists
+the data cycle, the database and the board, the ring's link gone from it. Since R1 (2026-12-24,
+below) the ring is gone: the loop's address answers 303 here wherever its query opens neither
+the database nor the board, and the agent's own page links this address. Confirm's Next and a
+passed check of the model keep opening the database until act (c) lands whole (below). The
+address and the window below stand on the operator's word of 2026-12-17.
 
 **The lanes.**
 
@@ -10874,6 +10466,92 @@ loop's reads alone.
   latest install of the tables the window holds.
 - **The loop's text, the schema, a table's rows, the prompt, the declared entries and
   Install state** (act c, below): each edited in place by the person's grants.
+
+**The agent's chat** is the right column (section 6.3's act 2c built it, beside the ring until
+R1 of act (e) below; its text moved here with R1): a person places a turn through the gate
+(section 7.1), reads its answer and where it went on the trace, opens the row it hit, changes
+it, saves, pushes and tries again. The chat holds only the turns the open page placed (the
+operator's pick of 2026-12-15): a turn's text is never recorded, so a reload starts it empty.
+Since act 2c the composer is drawn where the person's grants carry `turn` and gate-con is
+connected, and otherwise the chat says why in the words of the board's Talk to the agent tab,
+which stands with the board; its form posts to the agent's turn route (section 2.13) and each
+answer is appended to the chat's log through htmx, the person's own words drawn beside it by the
+chat's module as text, which sends and keeps nothing. The field is cleared on a 2xx answer, and
+only while it still holds the words sent, so a draft typed while the turn was in flight stays. A
+2xx answer includes the agent's own answer that it refused or stopped the turn at the gate, or
+that the gate faulted: that turn left the server, its words stand in the log above the answer,
+and the field is cleared. A refusal before the turn left the server (a 400, 403, 404 or 503,
+section 2.13) keeps the words in the field to be changed; a turn the server did not answer
+leaves a line in the log saying so; and the browser is told not to restore the field's unsent
+text. Where a turn went on the trace is the agent's page's live trace, which the chat links.
+Without script the answers alone are drawn, and without htmx the form posts and the answer is
+its own page. Which behaviour-table row a turn hit needs the trace to name it, which waits for
+WeaverAgent.
+
+**A held turn is answered in the chat** (section 7.10; s107c). From version 9 the agent may
+hold a turn until a person releases or refuses it or the hold's time ends: a loop's `tripwire`
+ask holds a turn whose STE came out without a risky word's verb, and a loop's `hold` ask holds
+every turn of its source (the contract's section 8.17). **The hold is read from the trace's
+record of it**: a `turn.path` record whose `state` is `held`, as `weaver-trace-Spec` section 3
+names it, as WeaverAgent pull requests 810 and 814 merged it (WeaverAgent main `de3574af` and
+`3963101e`). The server reads its envelope's `run` and `turn`, and its `by`, `english`, `ste`,
+`risky` (each row's `word` and `risky_verb`) and `deadline_wall_ms` (`link::hold`). It never
+reads `deadline_ns`, which is the harness's own clock. **`by`, `english`, `ste` and `risky`
+are read as optional**, on the Planner's word of 2026-12-16: a `hold` ask's record carries no
+text and no risky row, and a tripwire's carries its English and its STE where it read one. A
+record naming no `by`, as 810 wrote, is a tripwire's, and one naming a `by` this server does
+not know is a hold all the same, so a person can still answer it. A `held` record without its
+deadline, or without a run and a turn of 1 to 256 bytes holding no control character, sets no
+hold, and the server logs why.
+
+- **The panel stands above the composer**, drawn with the page and re-fetched every 5 s
+  (`GET /agents/{agent}/held`, under the session and the grant as at the page's load), so a
+  hold that comes or clears while the page is open is drawn. It holds:
+  - what held the turn: the tripwire, or a hold step of the loop, which holds every turn of
+    its source and whose record carries none of the turn's text;
+  - the English, where the record carries it, with each risky word marked, whole words with letters' case folded,
+    server-rendered, every text escaped;
+  - its STE beside it, where the record carries one, with **each expected verb the STE lacks**
+    listed under it ("expected "remove" (for "wipe"), not in the STE"), on the operator's
+    approval of 2026-12-16. The tripwire holds a turn exactly when its STE holds none of the
+    risky verbs its English's word names, so the STE has no word to mark;
+  - the deadline as text ("held until 13:42:10 UTC");
+  - Release and Refuse as two plain forms, which work with no script.
+  Script adds a countdown from the deadline. Past the deadline by the server's clock the panel
+  says so; the agent ends the hold by its own clock, so the buttons stay until the hold
+  clears, since asking still finds it or not. **A press is never swapped away**: the refresh
+  and both forms share one htmx sync on the refreshed element, so the refresh is dropped while
+  a press is in flight, and a second click with it.
+  Each text is cut at 61,440 bytes, the trace's own value bound, and at most 64 risky rows are
+  kept.
+- **Each button is drawn only where every condition holds**, otherwise disabled with why, the
+  first that fails in this order (`surfaces::held`):
+  - admin-con is connected;
+  - the connection's ceiling names its line, `release-turn` or `refuse-turn`, each apart;
+  - the person's grant on the agent carries that line;
+  - admin-con stated `hold`.
+  The panel itself is drawn only while a hold stands in the server's view.
+- **A button posts** `POST /agents/{agent}/held/{release|refuse}` with the hold's run and
+  turn, through the held ask of section 7.10.
+- **The answer is said in the panel**:
+
+  | The answer | What the panel does |
+  | --- | --- |
+  | `turn_released` or `turn_refused` | Says so, and clears on the trace's record of the answer |
+  | `not_held` | Clears the hold |
+  | `busy` | Says "asking again"; the server asks again every 2 s until a final answer or the hold clears, within the deadline and 30 s past it (section 7.10). The press answers 202 at the page's wait, and the panel says which answer the server is asking. A refusal pressed while a release is asked again takes its place, and the release's press says so; a release pressed while a refusal is asked again is told the refusal is asked |
+  | `unanswered` | Says the agent did not answer, and keeps the buttons for the person to ask again |
+  | `not_granted` | The ceiling moved: 403, as for a verb, and an alert |
+
+- **The hold clears** on the trace's record of a release or a refusal for that run and turn,
+  whoever answered; on a `not_held` naming it; on the trace's first record of a later run;
+  and on a `show` answering unloaded after the hold was read, or, for a hold rebuilt from an
+  opening's replay, on any `show` answering unloaded (section 7.10).
+- **The hold lives in the server's memory**, per agent, read from the trace the listener
+  already reads. A server restart rebuilds it from the backfill, which covers a five-minute
+  hold. The hold itself is never stored; each answer is audited (section 7.10).
+- **The hold's banner** (section 2.14) names it on the agent's pages, its link the data
+  cycle's chat (`/agents/{agent}/cycle#chat`), and names a hold that comes later.
 
 **Act (d): the agent's loops, named** (the operator's approval of 2026-12-18; the
 operator contract's version 10, section 8.9). The Loop lane links "The laid loops", which
@@ -11113,11 +10791,18 @@ shares and what came of it to `surfaces::ask`, a loop's install's words to
 `surfaces::cycle_loops`, what an install of the tables gathers and says to
 `surfaces::tables`, the chat's facts and the maintenance mark to `surfaces::cycle`, the
 wire file's save to `surfaces::cycle_loop`, and the board's address out of the ring's
-file), the Agent tab opens on this page, and the rail no longer links the ring. No address
-answers 303 here yet: the loop's address draws the ring until R1 removes it, and the
-Prepare state address answers the database until R3. A Claude Code turn's "On the Loop
-page" link keeps opening the board, which draws the diagram the turn proposed, until R2.
-R1 removes the ring, R2 the board, R3 the database, each once what it holds has its home.
+file), the Agent tab opens on this page, and the rail no longer links the ring. **R1 landed
+on 2026-12-24** and removed the ring (section 6.3): its page, its columns kept per person
+(their stylesheet and their write), the wide view and the smaller screens, and their seven
+assertions. The loop's address answers 303 here wherever its query opens neither the database
+nor the board, reading nothing and carrying no member, an identity of another shape refused
+400; the agent's own page and the held turn's banner link this page; and a row's forms take no
+way back: `back=loop`, the ring's Details column's, is refused 400 as any member a form does
+not take, so a form posted from a ring page drawn before R1 writes nothing. The chat's text
+and its assertion moved here. The Prepare state address answers the database until R3. A
+Claude Code turn's "On the Loop page" link keeps opening the board, which draws the diagram
+the turn proposed, until R2. R2 removes the board, R3 the database, each once what it holds
+has its home.
 Act (f) builds the caught mark, the State lane's counts from the trace and
 the Filter lane's rules, once WeaverAgent's filter is merged. Their
 assertions, each enforced with its `conforms:` header and its section 9 row measured by
@@ -11136,7 +10821,9 @@ the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, 
 `web-install-state-is-asked-from-the-cycle`, c;
 `web-the-loop-lane-lays-reads-and-removes-loops-by-name`, d;
 `web-a-channels-conversation-is-shown-from-the-trace-and-set-by-person`, d;
-`web-the-tables-are-installed-restoring-then-clearing`, d.
+`web-the-tables-are-installed-restoring-then-clearing`, d;
+`web-the-chat-places-a-turn-and-records-no-text`, section 6.3's act 2c, its node moved here by
+R1.
 
 ```graph
 node: web-the-cycle-draws-four-lanes-and-a-band-that-only-reads
@@ -11228,13 +10915,23 @@ from: weaver-web
 to: web-the-tables-are-installed-restoring-then-clearing
 ```
 
+```graph
+node: web-the-chat-places-a-turn-and-records-no-text
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-chat-places-a-turn-and-records-no-text
+```
+
 ## 7. The seams
 
 ### 7.1 The gate
 
-**The agent page's chat places a turn here** (section 6.3, act 2): the person's turn of
-`POST /agents/{agent}/turn`, its text in the frame and in no record. The chat holds only the
-turns the open page placed.
+**The agent page's chat places a turn here** (section 6.5; section 6.3's act 2c): the
+person's turn of `POST /agents/{agent}/turn`, its text in the frame and in no record. The chat
+holds only the turns the open page placed.
 
 A turn crosses at the gate as any client's does. The gate does not stream,
 so a whole-turn answer is presented whole and an in-flight state is clear
@@ -17269,7 +16966,7 @@ ran.
 | a state value is the loop contract's write grammar in the board's own spelling: null never whole, no fraction, exponent or -0, integers from -2^63 to 2^64 - 1, nesting at most 64, at most 61,440 bytes spelled; object members in the order written, a key named twice refused, a lone surrogate refused; the spelling byte for byte the board fixture's `encode` (section 6.4) | in `src/state_value.rs`, `a_value_is_spelled_as_the_board_writes_it`: spell the value again through `serde_json::Value`, whose map sorts its keys, and the first value is spelled with `a` before `b`; `the_spelling_is_the_boards_encode`: spell `/` as `\/`, and the first value's spelling differs from the board's; `a_value_the_grammar_refuses_is_refused`: let -0 through, and it is spelled (each measured 2026-12-10) |
 | a schema template is kept in Weaver Web as numbered versions (section 6.4): Template 1 made byte for byte by `0072`; a version saved over the newest the page read, a moved newest answering the newest now and the newest's own bytes answering unchanged; a refused file answering the line that fails; a Structure save written again so that it parses as the form's structure; one version staged for an agent, over the staging the page read; a row of a table kept under its key as versions, judged by the staged version's table, at most one live under a key; each write's first record before it, after its grant and every reference are checked | perturbations, each measured 2026-12-14: in `src/store/schema_tests.rs`, `a_template_is_saved_as_numbered_versions`: drop the read check, and the save over a moved newest lands; `a_row_is_kept_under_the_staged_version`: drop the key check, and a second live row lands under a held key; in `src/prepare_schema_tests.rs`, `a_file_save_lands_and_a_refused_one_names_its_line`: name the refusal's field without its line, and the 422 lacks the line; `a_structure_save_of_an_added_column_lands`: drop the Add column row, and the saved version has two columns; `a_save_over_a_moved_newest_answers_409`: send the newest number rather than the one read, and the second save lands; `stage_and_stage_again`: send no `read`, and the re-staging is refused as stale; `no_grant_is_unknown_and_an_observer_cannot_write`: check the grant after the version is resolved, and a person with no grant meets 404 with no record; `the_import_form_stands_on_the_staged_version_alone`: offer the form on any version loaded, and it stands where nothing is staged; `a_save_over_a_moved_newest_answers_409`: redraw the File form with the newest now rather than the read posted, and it carries `2`; `a_version_is_staged_only_where_every_row_fits`: stage without judging the rows, and a version adding a required column is staged over rows without it; `schema_file::tests::a_table_named_file_is_refused`: rename `file` on the reserved list, and the file parses; `a_template_is_saved_as_numbered_versions`: check line breaks alone, and a NUL in a name answers a fault after the first record; `a_row_is_kept_under_the_staged_version`: read a row's versions without its agent, and another agent's lookup finds them; `schema_file::lines`'s `a_quoted_key_holding_a_dot_is_found`: follow the path one part at a time, and the key is named at the wrong line; in `src/prepare_rows_tests.rs`, `rows_are_listed_on_the_staged_version_alone`: draw the rows pane on every version loaded, and the page of a version not staged carries the rows' count, and offer the row form whatever the grant, and the observer's page carries it; `a_save_over_a_moved_head_answers_409_twice`: redraw the form with the head's version rather than the read posted, and the redrawn form no longer keeps the read; `no_grant_answers_404_and_an_observer_is_refused`: check the grant after the references, and a person with no grant meets 404 with no record; `a_refused_field_answers_422_naming_its_column`: write the first record before the field is judged, and a record is left; `a_table_is_cleared_over_the_rows_read`: skip the rows-read check, and a clear over a stale read removes a row written since, draw the confirm whatever the grant, and the observer's page carries it, draw it after a refused clear, and its redraw carries a fresh read, and check the rows read before an emptied table, and the empty table is said as rows to read again; `an_edit_into_a_key_held_answers_409`: check a key taken for new rows alone, and the edit lands a second live row under the key; `a_clear_stays_in_its_table_and_its_agent`: drop the table from the clear's read with the rows-read check, and the clear writes a version of the other table's row, and drop the staging check from the clear, and a clear under a version no longer staged lands; `store::schema_tests`'s `a_row_is_kept_under_the_staged_version`: drop the staging check from the removal, and a removal under a version no longer staged lands; `a_key_taken_and_a_staging_moved_answer_409`: draw the pane as on the staged version whatever is staged, and the redraw of a version no longer staged lists the rows; `surfaces::prepare_rows`'s `a_cell_is_cut_at_its_characters`: cut at 120 bytes, and 61 two-byte characters are cut; `surfaces::tests::the_pickers_decode_strictly`: keep the selection on a refused file, and it fails; `surfaces::tests::the_pickers_decode_strictly`: read the entries' file with `file.text()`, and it fails; `a_row_is_saved_again_from_its_form_as_drawn`: draw every `json` field indented, and the untouched form's post answers 413; `surfaces::prepare_rows`'s `every_line_break_is_taken_to_lf`: take CR LF alone to LF, and a lone CR stands in the field; the round trip `parse(write(f)) == f` is a unit test in `src/schema_file/write.rs` |
 | a schema file is the agent's grammar as read (section 6.4): the copy of weaver-types-Spec section 2.1 at WeaverAgent `9fcf159f` is held beside the module and its reserved names, bounds, template 1 and nine fixed shapes are compared with it; a key is one required column or two, named once; a named append binds text columns of a declared table not among the nine, once each, `origin` to `origin`, every other required column but its one integer key, the key refused at a binding as not text, at most 32, its name apart from every query's; `translate-returns` is a boolean; `turn` is reserved; the nine keep their shape and the eight vocabulary tables come together; the election's rendering is at most 8,192 bytes; a file faulty in two places is refused where the agent's parse meets the first; template 1's version 2 takes the template's next number; a stored version is read by the rules of its day, a new save and a lay by today's; a two-column key's row is held under the list of its two values; Add routes and Add the vocabulary tables save the next version in the fixed shape | perturbations, each measured 2026-12-16: in `src/schema_file/tests.rs`, `a_table_named_turn_is_refused`: take `turn` off the reserved list, and the file parses; `a_key_is_one_column_or_two`: take a list of three as two, or drop the named-once check, and the file parses; `each_refusal_of_an_append_names_its_member`: drop, one at a time, the check of a table among the nine, of a text column (the case binding the key is the one that parses, measured again after B1), of a column bound twice, of `origin` bound to `origin`, of every required column bound, of the one integer key, or of a name a query holds, and that case's file parses or is refused elsewhere; `the_appends_are_bounded`: drop the bound, and 33 appends parse; `a_fixed_table_keeps_its_shape`: judge no table's shape, and a changed column parses; `the_eight_come_together_and_routes_alone`: drop the together check, and seven of the eight parse; `the_nine_shapes_are_the_agents_as_read`: type `routes.caller` as text, and the shapes differ from the copy's; `the_elections_rendering_is_bounded`: drop the bound, and the long election parses; `a_query_may_translate_its_returns`: take `translate-returns` off a query's members, and it is refused; `a_saved_version_is_read_by_the_rules_of_its_day`: read a stored version by today's rules, and the version holding `turn` is refused; drop the together rule, and `vocabulary` alone is not refused (measured again 2026-12-16 after the case was split from the shape's); `a_file_faulty_twice_is_refused_where_the_agent_refuses_it`, each measured 2026-12-16 after the Planner's review: judge a table's name taken after the whole table, and the case names `table.1.column.0.type`; a query's, and it names `query.1.sql`; an append's, and it names `append.0.table`; read the bindings before the append's table, and it names `append.0.binding`; judge a binding's column before the key, and it names `append.0.binding.0.column`; judge a binding's input before its column, and it names `append.0.binding.0.input`; in `src/migration_0077_tests.rs`, `migration_0077_takes_the_next_number`: number the version 2 again, and the migration fails on `schema_version_one_row_per_version`; and in `src/prepare_schema_tests.rs` `a_version_saved_before_todays_rules_loads` fails; `src/schema_file/row.rs`'s `a_two_column_key_is_spelled_as_a_list`: spell the key from its first column, and the spelling differs, and in `src/prepare_rows_tests.rs` `rows_of_a_two_column_key_are_held_under_both`'s second row answers 409; in `src/prepare_schema_tests.rs`, `the_fixed_tables_are_added_in_their_shape`: add `routes` whatever the file declares, and the page of version 2, which declares it, offers Add routes; `a_structure_save_of_a_two_column_key_lands`: read no second key from the form, and the saved key is one column; `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the lay's `routes` check, and Lay schema is not disabled for template 1's version 1, which declares no `routes` |
-| the nine tables' rows are judged by their checks, and approved by Approve alone (sections 6.4 and 7.9): a route's position, caller kind, caller range and loop name, a behaviour row's `chains_to` pairs and a rule's `conditions` refused naming the column at a save and an import, an approval in its form; an approval written only by Approve, by an `operator` holder, its form never drawn beside a refused save's fields as typed and answering in the agent page's Details column where posted there, as the row's next version with the source `approve`, the role read again in the write, a typed or imported approval refused and an edit saving the row not approved, a CSV header free to leave the approval out; the rows pane warning of what the checks find; Install state refusing a refused value, a row not approved, an empty `routes` and a chained pair no `state_output` row holds; each row sent kept by its place | perturbations, each measured 2026-12-17: `src/schema_file/fixed_rows/tests.rs`, `a_routes_values_are_judged_by_their_column`: admit any `caller` not negative, and 4294967296 passes; judge `loop` for emptiness alone, and `Main` passes; `chains_to_is_a_list_of_pairs`: drop the two-member bound, and a pair carrying `side` passes; `a_rules_conditions_are_two_or_three_on_distinct_sides`: drop the distinct-side check, and two conditions on `gate_input` pass; `an_approval_is_judged_and_never_typed`: drop the typed-approval refusal, and a typed `approved_by` saves; `src/link/state_install/tests.rs`, `install_judges_the_nine_tables_rows`: drop `approval_stands`'s person check, or its source check, and a route approved by another person, or typed, is sent; drop the empty `routes` refusal, the unchained refusal or the approval refusal, and each such install is sent; `src/prepare_routes_tests.rs`, `approve_needs_the_operator_role`: drop the route's role check, and the refusal is not the role's; drop it and the store's check too, and the approval lands; `a_route_is_approved_by_approve_alone_and_an_edit_clears_it`: keep `0078`'s source check at `typed` and `import`, and the approval is not written; drop `judge_saved` from the row form, and a caller past 4294967295 saves; leave the pane's warnings out, and the warning of the row not approved is not drawn; `src/prepare_move_tests.rs`, `install_state_sends_the_laid_tables_rows_and_keeps_the_save_point`: write no `state_install_row`, and the rows sent are not kept; `src/schema_file/csv.rs`, `an_import_of_routes_is_judged_and_carries_no_approval`: hold the approval's columns required at a save, and the plain route import is refused; drop the header's exemption, and a header without the approval is refused; drop `judge_saved` from the import, and a caller past 4294967295 is imported; `src/prepare_routes_tests.rs`, `approve_is_offered_on_the_values_shown_and_answers_where_pressed`: drop the redraw's condition from the form's, and a stale save's redraw draws Approve; leave `back=loop` out of the Approve form, and the Details column's carries none; send a landed approval to the Schema tab whatever the form names, and the 303 names the Schema tab |
+| the nine tables' rows are judged by their checks, and approved by Approve alone (sections 6.4 and 7.9): a route's position, caller kind, caller range and loop name, a behaviour row's `chains_to` pairs and a rule's `conditions` refused naming the column at a save and an import, an approval in its form; an approval written only by Approve, by an `operator` holder, its form never drawn beside a refused save's fields as typed, a form naming a way back refused 400, as the row's next version with the source `approve`, the role read again in the write, a typed or imported approval refused and an edit saving the row not approved, a CSV header free to leave the approval out; the rows pane warning of what the checks find; Install state refusing a refused value, a row not approved, an empty `routes` and a chained pair no `state_output` row holds; each row sent kept by its place | perturbations, each measured 2026-12-17: `src/schema_file/fixed_rows/tests.rs`, `a_routes_values_are_judged_by_their_column`: admit any `caller` not negative, and 4294967296 passes; judge `loop` for emptiness alone, and `Main` passes; `chains_to_is_a_list_of_pairs`: drop the two-member bound, and a pair carrying `side` passes; `a_rules_conditions_are_two_or_three_on_distinct_sides`: drop the distinct-side check, and two conditions on `gate_input` pass; `an_approval_is_judged_and_never_typed`: drop the typed-approval refusal, and a typed `approved_by` saves; `src/link/state_install/tests.rs`, `install_judges_the_nine_tables_rows`: drop `approval_stands`'s person check, or its source check, and a route approved by another person, or typed, is sent; drop the empty `routes` refusal, the unchained refusal or the approval refusal, and each such install is sent; `src/prepare_routes_tests.rs`, `approve_needs_the_operator_role`: drop the route's role check, and the refusal is not the role's; drop it and the store's check too, and the approval lands; `a_route_is_approved_by_approve_alone_and_an_edit_clears_it`: keep `0078`'s source check at `typed` and `import`, and the approval is not written; drop `judge_saved` from the row form, and a caller past 4294967295 saves; leave the pane's warnings out, and the warning of the row not approved is not drawn; `src/prepare_move_tests.rs`, `install_state_sends_the_laid_tables_rows_and_keeps_the_save_point`: write no `state_install_row`, and the rows sent are not kept; `src/schema_file/csv.rs`, `an_import_of_routes_is_judged_and_carries_no_approval`: hold the approval's columns required at a save, and the plain route import is refused; drop the header's exemption, and a header without the approval is refused; drop `judge_saved` from the import, and a caller past 4294967295 is imported; `src/prepare_routes_tests.rs`, `approve_is_offered_on_the_values_shown_and_answers_where_pressed`: drop the redraw's condition from the form's, and a stale save's redraw draws Approve; the Details column's `back=loop` and its two perturbations left with the ring at R1 of section 6.5's act (e) (2026-12-24) |
 | the nine tables' rows are judged by every check B1b makes on one row alone (section 6.4): a behaviour row's `receives`, its `window` by what it receives, a `file` receiver, `chains_to` by its kind; a rule's `receives`; for both the side effects, the kind, `saves` with `state-append` and the action fitting its kind; a tool's digest in form and over its `script`, its placement, timeout, and an internal tool's reach and returns; a vocabulary row's part and a noun kind's forms; a setting's name and value; a condition of exactly three members, an approval's time spelled back as read and no leap second; the Approve form drawn for an `operator` holder alone; the rows an install sends written in one statement | perturbations, each measured 2026-12-17: `src/schema_file/fixed_rows/tests.rs`, `a_tools_values_are_judged`: admit a `timeout_ms` of 0, drop the digest's comparison with `script`, judge the digest's form for emptiness alone, admit any placement, drop an internal tool's reach check, or its returns check, and each such tool passes; `a_behaviour_rows_values_are_judged`: admit any `receives`, drop the window's tie to `sentences`, read a negative window as unsigned, drop the file receiver's check, the `chains_to` kind check, the kind's list, `saves` without `state-append`, the action's fit or the side effects' distinctness, and each such row passes; `a_rules_values_are_judged`: admit any rule's `receives`, and `noun` passes; `a_vocabulary_row_and_a_setting_are_judged`: admit any part, a noun kind without `forms`, forms not text, any setting's name or a value of 0, and each passes; `a_rules_conditions_are_two_or_three_on_distinct_sides`: admit a condition of more than three members, and a fourth member passes; `an_approval_is_judged_and_never_typed`: drop the spelling back, and `+026-12-17T01:02:03Z` passes, or the leap second's check, and `23:59:60` passes; `src/prepare_move_tests.rs`, `an_install_keeps_its_rows_sent_in_a_bounded_count_of_statements`: write each row sent in a statement of its own, and the install of 1001 rows passes the bound of 40; `src/prepare_routes_tests.rs`, `approve_needs_the_operator_role`: drop the role from the form's condition, and a `seed` holder without `operator` is shown the Approve form |
 | the agent's laying refusals are said and two of its checks run first (sections 6.4 and 7.9): `tables_refused` naming `check` said with its check of the contract's 30, its column where present and its row by its key from the install sent, counted from 0; a lay refused naming `routes`, or `grammar` at `query.<n>` with the query's name and the page's note of the two forms; a row of an appended table holds `origin` `operator`, prefilled, refused otherwise at a save and an import, and at Install state before anything is sent; `routes` holds at most 16 `group` rows, refused at a save, an import and Install state, `uid` rows and another table's `caller_kind` uncounted; rows stored before either rule warned of on the pane; the fake refusing a lay without `routes` at version 9 alone and mirroring the two checks at every version; gate-con's line bound 48,894 octets | perturbations, each measured 2026-12-17: `src/link/client_tests.rs`, `the_gate_request_line_bound_is_48894_octets`: set the bound back to 49,041, and the line one octet past 48,894 is built; `src/prepare_move_tests.rs`, `the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first`: drop the origin check from `StateInstall`, and the note of origin `turn` leaves Install state offered; let the group bound pass one more there, and the page does not name the 17th group route; read the refused row's key one place on in `install_said`, and the sentence names another key; drop the page's note of the query forms, and the schema page lacks it; `src/prepare_schema_tests.rs`, `the_page_carries_the_library_the_panes_and_the_strip`: draw the note whatever the file declares, and template 1's page, which declares no append, carries it; `src/surfaces/tables_refused.rs`, `a_check_is_said_with_its_row_and_column`: say every check alike, and the spelling check's sentence lacks its words; `a_lay_refusal_names_routes_or_the_query`: read the query's place from 1, and the query `notes`, at `query.1`, is not named; `src/schema_file/fixed_rows/tests.rs`, `an_appended_rows_origin_is_operator`: compare the origin without case, and `Operator` passes; `src/surfaces/prepare_rows.rs`, `appended_only_where_the_version_parses_and_names_it`: read a file that does not parse as appended, and it reads true; `src/surfaces/tables_refused.rs`, `an_unknown_check_keeps_its_name`: look the row up in the first table's keys where none is named, and a key is named; drop the cut, and the 80-character name stands whole; `a_lay_refusal_names_routes_or_the_query`: say any `grammar` refusal as a query's, and `append.0.table` is said; `the_seventeenth_group_route_is_named`: let the bound pass one more, and no 17th is named; `src/prepare_routes_tests.rs`, `an_appended_tables_row_holds_origin_operator`: drop the origin check from `judge_saved`, and the row of origin `turn` saves; prefill no origin, and the new row's field is empty; warn of no stored origin, and the pane lacks the count; `sixteen_group_routes_and_no_more_at_a_save_and_an_import`: refuse a save only past 16 others, and the 17th saves; count no stored group rows at an import, and the file's 17th is taken; `src/link/service_invoker_tests.rs`, `the_fake_mirrors_the_layings_refusals_at_every_version`: require `routes` at every version, and the version 8 lay is refused; judge no origin, and the note of origin `turn` installs; judge no group bound, and the 17th group route installs; `src/link/state_install/tests.rs`, `group_rows_are_counted_in_routes_alone` (measured on CodeRabbit's review of #462): count every appended table's `group` rows at Install state, and the 17th row of a table an append names is refused |
 | a named query is proved as the agent proves it (section 6.4): the file's tables stand in an in-memory store, a two-column key as one primary key of both, and each query is prepared reading those alone, the store's `turn`, `event`, `message` and `part` not among them until the agent's member reads them; a query reading a table an append names selects that table's `origin` | perturbations, each measured 2026-12-16: in `src/schema_file/prove.rs`'s tests, `the_stores_tables_are_not_read_yet` (measured 2026-12-16 after the Planner's review): stand the store's `turn` and admit its read, and the query of `turn` proves; `a_query_of_an_appended_table_selects_its_origin`: drop the origin check, and the query selecting no origin proves; `a_two_column_key_stands_as_one_primary_key`: stand a two-column key with no primary key, and the table's statement lacks it |
@@ -17293,7 +16990,7 @@ ran.
 | a person's answer to a held turn goes through the held ask (sections 2.13 and 7.10): `release-turn` and `refuse-turn` join the vocabulary and an unedited `operator`, an edited one left and `observer` never; the answer is judged when made, and sent only where the grant, the ceiling and the `hold` capability carry its line, each answer on its own line so a role may carry `refuse-turn` alone, each refusal one record; its first record and a `held_answer` row naming the line, the run and the turn come before the frame, the row append-only; the answer is checked at the door against the run and the turn asked; and neither line, nor `install-tables`, is a plain verb on the page or in a `verb` frame | the answer's bounds are read by `src/link/held_turn_tests.rs`, `a_held_turns_answer_is_judged_when_it_is_made` (a test, no perturbation measured); perturbations, each measured 2026-12-16: `src/link/held_turn_tests.rs`, `a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the listener's `hold` check, or seed the two lines into `observer` in migration `0076`, and it fails; write no refusal's record, and the refusals' rows are missing; `a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse`: judge both answers on `refuse-turn`'s line, and the release is sent; `a_held_turns_answer_reaches_admin_con_and_its_record_names_the_turn`: write no `held_answer` row beside the first record, and the row is missing; `an_answer_naming_another_turn_is_refused_at_the_door`: take any answer at the door, and the answer naming another turn is taken; `a_held_turns_lines_are_never_asked_as_plain_verbs`: drop the three lines from `is_typed_line_as_verb`, and `release-turn` asked as a plain verb is not refused at once; `the_answers_record_holds_its_shape_and_is_append_only`: drop the turn's control-character check in `0076`, and a turn holding one is kept; `src/store/identity_tests.rs`, `the_unedited_operator_gains_a_held_turns_lines_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened; `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the two lines, and `release-turn` is among the page's verbs |
 | a held turn is read from the trace and cleared by its end (section 7.10): a `turn.path` record of state `held` sets the agent's hold, its deadline and identity required and its `by`, `english`, `ste` and `risky` optional, its texts cut at the trace's value bound; it clears on `released` or `refused` for its run and turn and on no other turn's end, on a record of another run, on a `not_held` naming it, and on an unloaded `show` asked after it was read or, for a hold read from an opening's replay, whenever asked | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `a_held_record_is_read_whole`: read the risky verb from `word`, and the rows differ; `a_held_record_without_its_texts_or_risky_is_a_hold`: require `ste`, and the record is read as malformed; require the English, and a loop's `hold` record is read as malformed; `a_held_record_without_its_deadline_or_identity_sets_no_hold`: drop the run's shape check, and a run of 257 bytes is a hold; `the_held_texts_are_cut_at_the_bound`: drop the cut, and the English is kept whole; `a_released_or_refused_record_is_the_holds_end`: read `refused` as any other record, and its end is not seen; `the_hold_clears_on_its_end_or_a_record_of_a_later_run`: clear on any end, and the hold goes on another turn's end; `a_not_held_or_a_later_unloaded_show_clears_the_hold`: clear on an unloaded `show` whenever it was asked, and a `show` asked before the live hold clears it; clear a replayed hold only by the ask's time, and the replayed hold stands; `src/link/held_turn_tests.rs`, against the real listener and a fake admin-con, `the_hold_is_read_from_the_trace_and_cleared_by_its_end`: read no hold in the listener's event landing, and the hold never stands; `a_not_held_or_an_unloaded_show_clears_the_hold`: clear nothing at a `not_held`, and the hold stands after it; `a_hold_rebuilt_from_the_backfill_clears_on_the_admissions_unloaded_show`: clear a replayed hold only by the ask's time, and the hold rebuilt at the admission stands |
 | a `busy` answer to a held turn is asked again until the hold clears (section 7.10): in a task the listener owns, every 2 s, while the hold the answer names stands and until its deadline and 30 s by the agent's clock and its read and `hold_ms` and 30 s by the server's; one press at a time, a refusal taking a release's place and never the reverse; the press told 202 at its wait | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `a_hold_is_asked_again_by_one_press_at_a_time`: let any press mark the hold, and two releases ask again at once; let no answer take another's place, and the refusal is told a release is asked; `the_deadline_is_said_and_asked_again_past_by_thirty_seconds`: ask again to the deadline alone, and the margin is lost; drop the server's cap, and the hold of an agent whose clock runs a day ahead is asked again past it; `src/link/held_turn_tests.rs`, `a_busy_answer_is_asked_again_until_a_final_answer`: answer the press at the first `busy`, and nothing is asked again; `the_asking_again_stops_when_the_hold_clears_or_its_time_passes`: drop the hold's check after the gap, and the press is told it is asked again where the hold cleared; ask again with no time bound, and the `busy` past the deadline and 30 s is asked again too; `a_refusal_takes_a_releases_place_in_the_asking_again`: let no answer take another's place, and the release's press is never told the refusal took it |
-| a held turn's panel draws each button only where every condition holds (sections 2.14 and 6.3): above the chat's composer, saying what held the turn, the English marked and escaped, the STE with each verb it lacks, the English alone, or no text for a loop's hold step, each button disabled with why at the first failing condition, the chat's door noting the hold; a press never swapped away by the refresh; re-fetched with the banner, the fragment 404 without a grant; the press parsed before any ask | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `each_risky_word_is_marked_in_the_english_as_a_whole_word`: drop the whole-word check, and the marks differ; `src/held_tests.rs`, against the real router, listener and a fake admin-con, `the_panel_stands_above_the_composer_while_a_hold_stands`: draw the panel below the chat's own words, and the order check fails; give the chat's door no note, and the door's check fails; drop the refresher's sync with the forms, and the sync check fails; `a_hold_shows_what_its_record_carries`: require the STE in `hold::read`, and the hold never stands; require the English, and the hold step's record sets no hold; `each_button_is_disabled_with_why_where_a_condition_fails`: drop the ceiling's check in `held::why_not`, and Refuse is drawn outside the ceiling; `the_panel_and_the_banner_are_re_fetched`: read no hold in the banners' re-fetch, and the banner check fails; `a_button_posts_the_held_ask_parsed_first`: take "approve" as a release, and it is not refused 400 |
+| a held turn's panel draws each button only where every condition holds (sections 2.14 and 6.3): above the chat's composer, saying what held the turn, the English marked and escaped, the STE with each verb it lacks, the English alone, or no text for a loop's hold step, each button disabled with why at the first failing condition; a press never swapped away by the refresh; re-fetched with the banner, the fragment 404 without a grant; the press parsed before any ask | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `each_risky_word_is_marked_in_the_english_as_a_whole_word`: drop the whole-word check, and the marks differ; `src/held_tests.rs`, against the real router, listener and a fake admin-con, `the_panel_stands_above_the_composer_while_a_hold_stands`: draw the panel below the chat's own words, and the order check fails; drop the refresher's sync with the forms, and the sync check fails (the chat's door, the ring's below the full width, and its check left with the ring at R1 of section 6.5's act (e), 2026-12-24); `a_hold_shows_what_its_record_carries`: require the STE in `hold::read`, and the hold never stands; require the English, and the hold step's record sets no hold; `each_button_is_disabled_with_why_where_a_condition_fails`: drop the ceiling's check in `held::why_not`, and Refuse is drawn outside the ceiling; `the_panel_and_the_banner_are_re_fetched`: read no hold in the banners' re-fetch, and the banner check fails; `a_button_posts_the_held_ask_parsed_first`: take "approve" as a release, and it is not refused 400 |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
 | `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |
@@ -17367,7 +17064,7 @@ ran.
 | a selected step's Contract card stands above its own card and names each ask its legs name with what answers it and the contracts behind it, as the carried loop contract's closed list and its words say, the list a constant held to the copy's table; an ask outside the list flagged, `classify` and `score` as the harness's own (section 6.3) | perturbations in `src/surfaces/step_contracts.rs`, `the_closed_list_is_the_carried_copys_table`: write `decode` in `shape`'s place, and it fails; `each_ask_lands_where_the_carried_loop_contract_says`: land `decode` on the state member's contract, and it fails; `an_ask_outside_the_closed_list_is_flagged`: give every ask a landing, and `turn` is not flagged; and in `src/loop_grid_tests.rs`, `a_steps_contract_card_and_a_wires_say_where_each_crosses`: drop the step's Contract card from the page, and it fails (measured 2026-12-08) |
 | a wire is selected by the query member `wire`, a plain link on the board and in the step's wire list, and its Contract card, headed by its number, says where it crosses: between two steps inside the loop under the loop contract alone, from turn in or to turn ends the gate's side under the harness-gate contract, a call the decoder's seam under the decode contract, a write and a read the state member, a write's value crossing the tee whole, and the tee's wire to state what it keeps (section 6.3) | perturbation in `src/surfaces/step_contracts.rs`, `a_wire_says_where_it_crosses`: give a wire between two steps the harness-gate contract, and it fails (measured 2026-12-08); say a call as a read, and it fails (measured 2026-12-08, by child 3 of the board as the harness) |
 | the step's Contract card says what Weaver Web checked with its result and what it cannot know as unknown: the running agent's contract version, its seams, the real harness's answers and STE100 at run time, never a version claimed (section 6.3) | perturbation in `src/surfaces/step_contracts.rs`, `what_weaver_web_cannot_know_is_said_so`: say the running version as the carried copy's `weaver-loop/3`, and it fails (measured 2026-12-08); in `src/surfaces/loop_parts.rs`, `the_spus_panel_says_its_seams_are_unknown`: leave the seams out of the SPU's facts, and it fails (CodeRabbit on #370) |
-| the setup's last step is named Agent and opens the agent page once Confirm stands and the box is paired, the data cycle since 2026-12-24 (section 6.5, act (e), R0), the page's rail marking it and the board's left column holding the deployment record as Confirm locked it (section 6.3; named Loop until act 2a) | perturbation in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid`: leave the step on the setup's Agent step, and the rail's Agent links no agent page (measured 2026-12-03 as the Loop tab, and 2026-12-15 as Agent; since 2026-12-24 the test reads the Agent step at the data cycle's address, the same rail on the ring and the database, and the record on the board) |
+| the setup's last step is named Agent and opens the agent page once Confirm stands and the box is paired, the data cycle since 2026-12-24 (section 6.5, act (e), R0), the page's rail marking it and the board's left column holding the deployment record as Confirm locked it (section 6.3; named Loop until act 2a) | perturbation in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid`: leave the step on the setup's Agent step, and the rail's Agent links no agent page (measured 2026-12-03 as the Loop tab, and 2026-12-15 as Agent; since 2026-12-24 the test reads the Agent step at the data cycle's address, the same rail on the board and the database, the ring's too until R1 removed it, and the record on the board) |
 | the Loop page's deployment record is the agent's latest confirmed setup's, an open `replace box` setup begun since hiding none (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_open_replacement_setup_hides_no_confirmed_record`: read the record from the latest setup begun, and the page says no tuple is confirmed (measured 2026-12-03) |
 | the board draws every object of the assembly that made the saved head, numbered in calling order, then each saved object the assembly does not name, unnumbered and said not assembled, each a link that selects it (section 6.3) | perturbations in `src/loop_grid_tests.rs`, `the_board_draws_the_heads_assembly_in_calling_order`: lay the objects out in name order, and the board's order is not the calling order (measured 2026-12-03); leave the heads the assembly does not name off the board, and the saved object is not drawn (measured 2026-12-04) |
 | an object with no passed test is drawn untested, its legs dashed and its words saying so (section 6.3) | perturbation in `src/loop_grid_tests.rs`, `an_untested_object_is_drawn_untested`: draw every object as passed, and the untested object carries no mark (measured 2026-12-03) |
@@ -17427,22 +17124,15 @@ ran.
 | only a person holding `operator` on the agent reloads, whatever verbs another role carries, each refusal one record before any frame (section 6.3) | perturbation in `src/loop_tests.rs`, `only_an_operator_holder_reloads`: drop the handler's `operator` check, and the observer's reload sends an `unload` frame |
 | a reload left half done draws the unload that ran at the refusal's status and raises one alert, the door's or its own (sections 2.14, 6.3) | perturbations in `src/loop_tests.rs`: `a_refused_load_draws_the_unload_that_ran`, answer a 500 with nothing drawn, and the page is the plain fault; raise the reload's alert whether or not the door raised one, and a second alert stands; `a_reload_left_half_done_raises_an_alert`, raise nothing from the reload, and no alert stands |
 | the Agent tab replaces Prepare state and the Loop: the setup's rail is Models, Adapter, Placement, Confirm, Agent, Agent opening the agent page, and the two old steps answer 303 to the Agent step (sections 6.2, 6.3) | perturbations in `src/setup_tests.rs`, `the_agent_tab_replaces_prepare_state_and_the_loop`: answer the old steps 200 in the place of 303, and their status is 200; name the Agent tab Loop, and no step named Agent is marked |
-| the Prepare state address answers the agent's loop address with the database open, carrying an entry's identity, and the loop address draws the database where its query opens it (section 6.3) | perturbations in `src/prepare_tests.rs`, `the_prepare_address_answers_the_agents_loop_address`: answer the Prepare address 200 in the place of 303, and its status is 200; take out the loop address's branch on `database=open`, and the board (the ring since act 2b) is drawn in the database's place |
-| the loop's address draws the ring: the twelve steps in the loop's order, each a link, around the agent's database, itself a link to the database view, holding the twelve tables; the board stands at `?board=open` and wherever the query carries a member of its own; a person holding no grant is answered 404 (section 6.3, act 2b) | perturbations in `src/ring_tests.rs`, `the_ring_draws_the_twelve_steps_around_the_database`: draw the steps in reverse, and they are out of order; send the bare loop address to the board, and no ring is drawn; open the board on `board=open` alone, and a link with `object` draws the ring; in `src/surfaces/mod.rs`, `the_boards_kinds_are_strokes_beside_their_words` holds the ring's kinds as the board's: draw its gate in `n-service`, give its words a kind's fill, or stroke its behaviour group in a kind, and it fails; `the_rings_selection_is_its_widest_line`: set a selected step at 2.5, or a link at 3, and it fails (each measured 2026-12-15) |
-| a step opens its tables and a table lights its steps: the query's `step` marks the step, lights the tiles of the tables it reads with a link to each and holds them in the column, a model pass the model and its contexts; `table` marks the tile, lights the steps it covers with a link to each and names them, the tools the three steps where an action can fire; nothing selected, or a name of neither, shows the whole database; `links=all` draws every link (section 6.3, act 2b) | perturbations in `src/ring_tests.rs`, `a_step_opens_its_tables_and_a_table_lights_its_steps`: light no step for a selected table, and Classify the STE is not lit for the tools; let a step's tables be its own reads alone, and Classify the STE opens no Tools; draw no faint links, and `links=all` draws only the selection's; in `src/surfaces/ring.rs`, `the_query_names_the_selection`: read a member named twice at its last, and `step=check&step=model` selects Model (each measured 2026-12-15) |
-| a table the agent does not define is drawn named and empty, its tile saying "not defined", and the column says the agent defines no such table yet, alone or among a step's tables; the prompts read the system prompt now, linked in the agent's database (section 6.3, act 2b) | perturbation in `src/ring_tests.rs`, `a_table_the_agent_does_not_define_is_drawn_empty_and_said`: hold the vocabulary as the system prompt is held, and its tile and column say nothing of its absence (measured 2026-12-15) |
-| the agent's chat, the ring's far column, holds the composer where the person's grants carry `turn` and gate-con is connected, and otherwise says why; its form posts to the agent's turn route and appends each answer to the chat's log, empty at every load, its field never restored; a turn's text reaches gate-con and no answer, record or later load; the chat's module draws the person's words as text, clears the field on a 2xx answer alone and only while it holds the words sent, says a turn left unanswered, and opens no request and no storage; the Person step reads the chat (section 6.3, act 2c) | perturbation in `src/ring_tests.rs`: `the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the grants and gate-con, swap the answer into the log's place, or link the Person step to the agent's page, or drop the field's `autocomplete="off"`, and it fails; `the_chat_places_a_turn_and_records_no_text`: draw anything in the log at the load, and the reload's log is not empty; `the_chats_module_draws_words_as_text_and_keeps_nothing`: write the words through `innerHTML`, clear the field on htmx's `successful` or whatever it holds, drop the no-answer line, or call `sendBeacon`, and it fails; in `src/surfaces/mod.rs`, `the_rings_links_keep_their_focus_outline`: switch a step's focus outline off, and it fails (each measured 2026-12-15) |
-| each change a person makes to the agent page's columns is one row of their own (migration `0074`, append-only by trigger), the latest drawn at the page's draw and as `/agent-page/columns.css`, never cached; a person who kept none is drawn from the browser's cookie the write sets, a cookie not of its shape read as none, and a kept row wins over any cookie; another person's layout is their own; a move is one place, past the ring to its other side, the ring never moved, its form drawn off at the edge; a fold draws the column's rail, which opens it; a width past the ceiling is held at it and one under the floor folds the column and keeps its width; Home opens the column at its default width; an opening, a width and Home mark the column opened last, which the page hands the columns' module with the ring's floor and each column's side of the ring; two changes at once are both kept; a change that leaves the layout as it stands keeps no row; a change the write does not name is refused, 400, with no row and no cookie, and a request with no session 401 with no row; from htmx 204, from a form 303 to the agent page named by its identity and its query alone; the columns' module draws a form's change on a 2xx answer alone, keeps a change by the one write, its writes one at a time and in order, a write not answered 2xx said on the page, a held gap's preview not drawn over by a resize, carries the hub's measures (a 44-pixel rail, a 16-pixel gap and step, the give-way order) and opens no other request and no storage (section 6.3, act 3a) | perturbations in `src/agent_columns_tests.rs`, each measured 2026-12-15: `a_change_is_kept_for_its_person_and_drawn_on_their_next_page`: read no row in `agent_columns::drawn`, and the stylesheet after the move draws the default; `the_browsers_copy_is_the_first_visits_fallback_and_a_kept_row_wins`: read the cookie before the row, and the later cookie is drawn over the kept row; `an_ask_this_module_does_not_write_is_refused_with_no_row`: take an unknown act as a reset, and it is kept as a row; `a_fold_draws_its_rail_and_a_width_is_the_hubs`: keep a width as asked, and the width 5000 meets the store's CHECK as a fault, draw no fold on the chat's aside, and it lacks `folded`, and leave an opening unmarked, and the opened order lacks the chat; `a_kept_layout_is_never_changed`: drop `0074`'s update trigger, and the update stands; `a_layout_kept_before_the_details_column_is_read_with_it` in `src/ring_fill_tests.rs` (measured 2026-12-16): read a stored order as a write's, and a row of `0074`'s three columns draws the default; `two_changes_at_once_are_both_kept` (measured 2026-12-16): take no lock in `Store::change_page_columns`, and a round's latest row carries one change; `a_change_that_changes_nothing_keeps_no_row` (measured 2026-12-16): keep every change, and the fold of a folded column is a row; `the_columns_module_keeps_a_change_by_the_one_write_alone`: draw a form's change whatever the answer, or post to another address, and it fails, and (measured 2026-12-16) draw over a held gap on a resize, or send a write without waiting for the one before, and it fails, and on CodeRabbit's review of #453 (measured the same day) let htmx post a form beside the one write, keep one column's pending width when another's keys are pressed, or keep a released width unclamped, and it fails; and unit tests in `src/surfaces/agent_columns.rs` (a move, a fold under the floor, Home and the opened order, the cookie and the row read back, the stylesheet, the way back). The module's give-way is a pure function its text pins; no test executes it, since the toolchain holds no script runtime |
-| the agent's state entries and each table of the staged schema holding live rows open in a wide, centred view of their own at the agent page's address (`?wide=entries`, `?wide=rows&of=<table>`), a table's columns in the schema's order, its first 500 rows by key with how many more said, each value cut at 160 characters and said cut, every value escaped, never cached; the tables column links each view where nothing is selected and only where it has rows, and the database view links them beside its entries and each table's rows; a grant holder reads them, an observer included, a person with no grant meets 404, and a view of no table holding rows, or of a name not an identifier, is 404 (section 6.3, act 3a) | perturbations in `src/agent_columns_tests.rs`, `a_table_opens_wide`, each measured 2026-12-15: open any table named in `wide::rows`, and the view of a table with no rows answers 200; link the entries whether any is declared in `ring::page`, and the column links them before the first; and unit tests in `src/surfaces/wide.rs` (the query names the view, a member named twice read at its first; a cell cut at its bound) |
-| the selection fills the columns with the rows Weaver Web keeps: with nothing selected the tables column lists the system prompt, the entries with their count and each staged table with its live rows' count, each a link; the Prompts tile and the Prompt step load the system prompt's box from its own address; `entries=open` lists each entry's key, shape and head, `entry=` opens that entry's box alone in the Details column, its forms answering there, and `entry=new` the declare form; `rows=` lists a staged table's first rows by key, every cell escaped, and `row=` opens the row's form and versions in the Details column, posting `back=loop`, `row=new` a new row's; a table holding rows that no staged schema declares lists them unlinked; the Details column is its rail while nothing is open in it; an entry's write targeted at the Details column answers that entry's box alone, the list and the column's title again out of band and the page's address moved to what the box holds (a retirement's to `entry=new`), and at the database view's box the whole box and no address; a row's landed save or approval with `back=loop` answers 303 to the agent page at the row, a removal to the table's rows, a refusal the agent page again at its status with the fields as typed and the version read kept, under the version posted where another is staged since, and any other `back` 400; an observer reads with no form; a name the agent does not hold, and a new row or entry for a person who may not write, 404; a person with no grant 404; a kept layout of three columns read with the Details column after the tables column (section 6.3, act 3b) | perturbations in `src/ring_fill_tests.rs`, each measured 2026-12-16: `the_selection_fills_the_columns_with_its_rows`: read no `entry` member in `ring_fill::fill_of`, and the entry's selection draws neither its list nor its box; `a_write_in_the_details_column_answers_there`: answer every htmx write with the whole box (`prepare::answered`'s Details branch never taken), and the answer's forms target the database view's box, and send a landed row to the Schema tab whatever the form names, and the 303 names the Schema tab, and (measured on the Planner's review of #455) draw a refusal's redraw under the version staged now, and the form's hidden version is the later one, and answer no address, and the answer carries no `HX-Replace-Url`; `the_selection_fills_the_columns_with_its_rows` (measured on the same review): link every row whatever is staged, and the table no staged schema declares lists no unlinked key, and draw a cell unescaped, and the body holds the raw tag; `a_layout_kept_before_the_details_column_is_read_with_it`: read a stored order as a write's, and the kept row of three draws the default; and unit tests in `src/surfaces/ring_fill.rs` (the query's fill, a step or a ring table winning; a listed cell one line, cut at its characters) and `src/surfaces/prepare_rows.rs` (`back=loop` read, any other refused) |
-| below the full width the drawing keeps the middle: one side column stands beside the ring, the one the server names (the Details column while it holds an entry or a row, else the side column opened last and not folded, else the one giving way last, none where every one is folded), and the columns' module names it so after a fold or an opening; the tables column and the chat are each a popover with its door and its Close, the Details column neither; the Details column holding an entry or a row takes the middle under 64rem; on a phone the ring unrolls into the twelve steps in order, each a link, the step selected marked and its tables alone listed under it, and the database after them; the stylesheet draws the bands under the popover's support and each side column in full without it, the rails, the standing column, the drawer at its kept side's edge as a panel of its own, every side column outside its drawer as a panel and not the browser's popover box, each door and each folded column's opening on its rail one vertical line the rail's width, a column kept folded drawn in full with its opening in its tools row in place of its fold, and, on a coarse pointer, the 44px controls and the wider gap; the drawer's Close takes the focus as it opens; a column kept folded carries its opening in its markup, and an opening below the full width makes it stand; on a phone a table selected stands under each step it lights, marked; the module reads the row from the stylesheet's mark, carries the kept width below the full width and closes a drawer when the row is drawn (section 6.3, act 3c) | perturbations, each measured 2026-12-16: in `src/smaller_screens_tests.rs`, `below_the_full_width_one_column_stands_and_the_others_open_as_drawers`: let the Details column stand whatever the selection, and the default page names it, and draw the tables column with no `popover`, and its door opens nothing; `a_phone_unrolls_the_ring_into_its_steps`: list every step's tables, and a step not selected opens its tables; `the_stylesheet_draws_the_bands_below_the_full_width`: draw the drawer in the page and not fixed at its edge, and the drawer's rule is missing; and on the Planner's review of #456 (measured the same day): leave the popover's box on the panel, and the bands test misses the rule; draw the tables column with no opening in its tools row, and `below_the_full_width_...` misses it; and on the Planner's browser check of #456 (measured the same day): draw the door at the button's own height, or offer Fold beside Open on a folded column, and the bands test misses the rule; and on CodeRabbit's review of #453 (measured the same day): draw the drawer below the full width alone, or hold the ring at its floor without script, and the bands test misses the rule; draw the Close with no `autofocus`, and the same test fails; list no table under a step a table lights, and `a_phone_unrolls_the_ring_into_its_steps` fails; and unit tests in `src/surfaces/agent_columns.rs` (`one_column_stands_beside_the_ring_below_the_full_width`). The bands are container queries no test lays out, and the module's lines are pinned by their text (`the_columns_module_keeps_the_standing_column`), since the toolchain holds no browser |
+| the Prepare state address answers the agent's loop address with the database open, carrying an entry's identity, and the loop address draws the database where its query opens it (section 6.3) | perturbations in `src/prepare_tests.rs`, `the_prepare_address_answers_the_agents_loop_address`: answer the Prepare address 200 in the place of 303, and its status is 200; take out the loop address's branch on `database=open`, and the board (the ring from act 2b, a 303 to the data cycle since R1 of section 6.5's act (e)) is drawn in the database's place |
+| the agent's chat, the data cycle's right column, holds the composer where the person's grants carry `turn` and gate-con is connected, and otherwise says why; its form posts to the agent's turn route and appends each answer to the chat's log, empty at every load, its field never restored; a turn's text reaches gate-con and no answer, record or later load; the chat's module draws the person's words as text, clears the field on a 2xx answer alone and only while it holds the words sent, says a turn left unanswered, and opens no request and no storage (section 6.5; section 6.3's act 2c built it as the ring's far column) | perturbation in `src/chat_tests.rs` (moved from `src/ring_tests.rs` with the ring's removal at R1 of section 6.5's act (e), 2026-12-24, the tests reading the data cycle): `the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the grants and gate-con, swap the answer into the log's place, or drop the field's `autocomplete="off"`, and it fails; `the_chat_places_a_turn_and_records_no_text`: draw anything in the log at the load, and the reload's log is not empty; `the_chats_module_draws_words_as_text_and_keeps_nothing`: write the words through `innerHTML`, clear the field on htmx's `successful` or whatever it holds, drop the no-answer line, or call `sendBeacon`, and it fails (each measured 2026-12-15 on the ring, which drew the same chat body) |
 | the data cycle draws four lanes, Loop, Trace, Filter and State, in that order, and a band from State back to the loop along their foot, which only reads: no form stands on the lanes, nor on the opened column but the loops', the channels' and the tables' of act d, the chat's posting only the agent's turn; the Filter lane says "The filter's rules will show here." and the page its "Not in this version" note; an agent without a grant answers its page and its stream as an unknown one (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: draw the State lane before the Filter lane, and the order fails; put a form posting to the agent's loop before the band, and the lanes' check fails |
 | a turn of the data cycle is read through one reader, `cycle::Reader`, over the listener's window: the page draws the turn's events and every discontinuity from its first event to the window's cursor, a turn whose start has left the window under its sentence and one the window holds nothing of under its own, and the stream sends each card of the turn that lands after, by its id, nothing of another turn, and the next turn's start as a `turn` event where the page follows the latest, one begun before the stream opened included; a resumed stream sends the entries card again, and a view past the window's ring marks the loss with no count (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: send every event whatever its turn, and another turn's card reaches the stream; send no `turn` event, and the followed stream never names the next turn; and, each measured 2026-12-18: drop the stream's first check of the latest turn, and a followed stream opened after the next turn began never names it (`a_followed_stream_names_a_turn_begun_before_it_opened`); send the entries card on a resumed stream only where a write lands after it, and the resumed stream never sends it (`a_resumed_stream_sends_the_entries_card_again`); mark a lag past the window's ring with the broadcast's count, and the mark names a number (`a_view_past_the_windows_ring_marks_the_loss_with_no_count`); perturbation in `src/cycle/tests.rs`: keep only the marks up to the turn's last event, and the newest break is not drawn |
 | an event is marked read by the loop where it is a `loop.ask` whose `ask` is `query`, the mark naming the query, the tables its proof reads (`schema_file::prove`'s authorizer), the rows counted and `more`, or the value held as a digest (section 6.5, act b) | perturbation in `src/cycle/tests.rs`: mark an ask read where it is `decode`, and the query's card is trace only |
 | a loop's write is drawn landing: a `state.write` is marked written by the loop, naming its key, and the State lane's entries card draws each entry the turn's writes made, key and value, the later write of a key standing over the earlier and saying so, on the page and again in the stream as each write lands, and whole after a view falls behind, read again from the window (section 6.5, act b; the operator's pick of 2026-12-17) | perturbation in `src/cycle/tests.rs`: keep the earlier write of a key standing, and the entry holds the first value; perturbation in `src/cycle_routes_tests.rs`: send no entries card when a write lands, and the stream never redraws the entries; answer a lag with its mark alone, and the entries card never shows the key's later value |
 | the Loop lane's loops (section 6.5, act d): opening them asks nothing, no frame and no record; the column lists the latest load's loops, or says the window holds no load, or that the latest load names none; it draws the list and a read where `read-loop` is granted, the install of a saved version by a name and a cap where `install-loop` is, disabled with its reason where none is saved, and a removal where `remove-loop` is; an agent without a grant answers as an unknown one; the list says each laid loop against the latest load the window holds by its name and digest together; a read by name names its loop and draws its file and status, and `none` is said; a named install sends the version its button named, never one saved after the page was drawn, with the name and cap asked, its record keeping both, and its answer names the version, says what came of gate-con and that a name already laid is replaced; an identity of no saved version is 404 with nothing sent, judged only once the person's roles carry `install-loop`; a bad name or cap is 400 on the framed page with no frame and no record, from a person with no grant too; admin's refusal is said in its words on the list, a removal and an install; sent and not confirmed is 502, an install's saying gate-con was not asked; an ask past the page's wait is 202; a removal names its loop, and a person without `remove-loop` is refused with its one record and nothing sent; the answer page's heading names the ask done only where admin answered it, an answer otherwise headed as answered, a 502 or a 202 as asked with no answer read, and a refusal before any ask as not done | perturbations in `src/cycle_loops_tests.rs`, each measured 2026-12-18: `the_loops_column_draws_each_form_where_its_grant_carries_it`: draw the removal whatever the grants, and the observer's column offers it; `opening_the_loops_asks_nothing`: ask the list as the column is drawn, and a frame leaves the server; `the_list_says_each_loops_status_against_the_load`: compare by the name alone, and the loop laid again is said to run; `a_read_by_name_draws_its_text_and_status`: ask the read of `default` whatever the form names, and the frame names no loop; `a_named_install_sends_the_saved_head_with_its_name_and_cap`: install at the default cap whatever the form asks, and the frame's cap is not 3; and, on the Planner's review of #475, measured the same day: `an_install_lays_the_version_its_button_named`: install the head at post time, and the frame carries the later version's bytes; `a_named_install_sends_the_saved_head_with_its_name_and_cap`: leave gate-con's step off the answer, and the page does not say it; `a_bad_name_or_cap_is_refused_before_any_record`: judge the form after the grant, and the person with no grant meets 404 and a refusal record; `admins_refusal_is_said_in_its_words` and `an_ask_refused_before_admin_con_is_headed_not_asked`: head every answer by its ask's own heading, and the refused install is headed installed and the removal outside the ceiling removed (2026-12-20); `the_grant_of_install_loop_is_judged_before_the_version`: judge the install's grant on `show`, and the version never saved is answered 404 (measured 2026-12-20, #489) |
 | the loop's text is edited in place (section 6.5, act c): opening the loop draws a box over the saved head with Save and the newest versions with who saved each and when, asking nothing; a save lands back on the column as the next version, its records naming the digest and never the text; a save over a moved head is 409 and draws the page again with the head now standing beside the person's text, kept in the box over the new head; no grant answers as an unknown agent, an `observer` reads the box read only with Save disabled and its reason, a save posted anyway 403, each refusal one record; a form not of its shape 400 with no record | `the_loops_text_is_saved_in_place_over_the_head_read` in `src/cycle_loop_tests.rs`: draw the head's text in the box at 409, and the person's text is lost; land a done save on the board's address, and the save does not return to the column; `the_loop_editor_is_drawn_by_grant_and_saves_by_operator_alone`: take every grant holder as holding `operator`, and an observer's box is a form (each measured 2026-12-22) |
-| the three views' retirement begins by removing none (section 6.5, act (e), R0): the Agent tab opens the data cycle, on the setup's rail and in the setup's Agent pane, neither linking the loop's address; the rail lists the data cycle, the database and the board and no ring, the loop's address still drawing the ring with no 303 and the agent's own page still linking it; and a Claude Code turn's page link opens the board while the board stands, and a Prepare state turn's the database | `the_agent_step_links_the_agent_page_once_confirmed` in `src/setup_panes_tests.rs`: open the Agent tab on the loop's address again, and the pane links no data cycle; `the_rail_lists_the_data_cycle_the_database_and_the_board` in `src/cycle_routes_tests.rs`: put the ring's link back in the rail, and the rail's views are not the three; `a_turns_page_link_leads_where_its_outcome_is_drawn` in `src/store/claude_conversation.rs`: lead the Loop page's turns to the data cycle, and the link is not the board's address (each measured 2026-12-24) |
+| the three views' retirement begins by removing none (section 6.5, act (e), R0): the Agent tab opens the data cycle, on the setup's rail and in the setup's Agent pane, neither linking the loop's address; the rail lists the data cycle, the database and the board and no ring; and a Claude Code turn's page link opens the board while the board stands, and a Prepare state turn's the database | `the_agent_step_links_the_agent_page_once_confirmed` in `src/setup_panes_tests.rs`: open the Agent tab on the loop's address again, and the pane links no data cycle; `the_rail_lists_the_data_cycle_the_database_and_the_board` in `src/cycle_routes_tests.rs`: put the ring's link back in the rail, and the rail's views are not the three; `a_turns_page_link_leads_where_its_outcome_is_drawn` in `src/store/claude_conversation.rs`: lead the Loop page's turns to the data cycle, and the link is not the board's address (each measured 2026-12-24) |
 | a channel's conversation on the Loop lane (section 6.5, act d): the channels are the positions the stored `routes` rows hold and nothing else, a set the trace records of another channel not drawn; opening them asks nothing; each says the conversation the window's latest serving run records, its opening's sets, each later change and each turn's `conversation`, the last word standing, a `null` clearing and an absent member saying nothing, a `Seeding` run passed over and a serving run's turn writes not taken for one; a channel none names has no conversation, and a run whose `load` has left the window, a tail of it alone in the window or after the serving run's `load`, cannot be told; a set naming no `conversation` says nothing; a set kept and not yet on the record is said beside it until a load's opening records it, and where the record cannot tell, as one it cannot confirm; after an `install-state`, `install-tables` or `restore` answered `ok`, and only at `ok`, each channel whose last set was kept before it is said emptied, the kept sets and the emptying read at one snapshot, and the button sets each such channel again to its last kept conversation, never a refused one, one at a time, a refusal of one by this server said beside its channel and the next asked; admin's answer is said by its exit, kept at 0, refused at 1 (`invocation_in_flight` in the lock's words), not known at any other; sent and not confirmed is 502, past the silence bound 202 naming each channel asked, the asks running on past it; the heading says the channels were set again only where admin kept every set asked, and one channel's set is headed as one; the set is drawn where `set-conversation` is granted, its channel a choice from the rows, the observer's post refused with its one record and nothing sent, whatever the channel; a channel no route holds, a conversation out of the grammar or a form of another shape is 400, framed, with no frame and no record | perturbations in `src/cycle_channels_tests.rs`, measured 2026-12-18 and again on the rebased tree on 2026-12-19: `the_channels_are_the_routes_positions_and_nothing_else`: draw the channels from the trace's sets too, and channel 9 is drawn; `the_conversation_is_the_serving_runs_last_word`: keep each channel's first word, and channel 0 reads `a`; `what_the_record_cannot_tell_is_said_so`: say a run with no load in the window has no conversation, and the channel does not say it cannot tell; take only a `turn.started` for a run's sign, and a `conversation.set` alone is said no run; draw a kept setting only beside a record, and it is not said where the record cannot tell; drop `seeding_mark`'s turn test, and the serving run with a turn's write is taken for a `Seeding` run; read only the serving run (CodeRabbit on #484), and a later run's set after its `load` shows the serving run's word; take a set naming no `conversation` for a `null`, and it clears the channel; `a_kept_setting_shows_until_the_record_shows_it`: say the kept setting whatever the record shows, and it stands beside the load that took it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: read the last set whether or not it was kept, and channel 5's last kept conversation is said to be the refused one; `the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing`: draw the set whatever the grants, and the observer's column offers it; take a field the form does not carry, or a body on set-again, and the set is asked or set-again says nothing was emptied; answer a channel no route holds as plain text, and the page is not framed; judge the channel whatever the grants, and the observer's set of channel 7 is 400 with no record; `src/cycle_routes_tests.rs`, `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read`: draw the channels' link without the turn, and it names none; measured 2026-12-19: `a_sets_answer_is_said_by_its_exit`: say "not kept" at every exit but 0, and exit 2 is said refused; `sent_and_not_confirmed_is_502_and_past_the_wait_202`: answer 200 where every set was unconfirmed, and the page is not 502; cancel the sets' task at the silence bound (CodeRabbit on #484), and channel 4 is never asked; `a_refusal_of_set_agains_first_channel_lists_them_all`: return at the first refusal, and channel 4 is not listed; `each_emptying_line_empties_at_its_ok_and_set_again_skips_a_later_set`: drop `install-state` or `install-tables` from `EMPTYING`, and its emptying is not said; drop the emptying read's `ok` filter, and the refused `restore` is said; drop set-again's filter by the emptying's time, and the channel set after it is asked again; `the_kept_and_the_emptying_are_read_at_one_snapshot` (CodeRabbit on #484): read at `READ COMMITTED`, and the emptying is read without the keep after it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: head every answer as set again, and the page whose channel 4 was not kept is headed so (2026-12-20); `a_refusal_of_set_agains_first_channel_lists_them_all`: head a single set by set-again's headings, and its refusal says the channels were not set again (2026-12-20) |
 | the tables installed alone from the State lane (section 6.5, act d): the form is drawn where `install-tables` is granted, disabled saying so where installs are switched off (the post 403), offered where the agent is down with what it sends and what it does, drawn with nothing asked and no record, disabled with its reason where the agent is loaded; the observer sees no form and the grant's lack; the install sends the rows Install state sends for the nine tables alone, `routes`' approved row spelled as Install state spells it and a table outside the nine not sent; a form of another shape is 400 and one not the install the page showed 409, each with no frame and no record, and the observer's post is refused with its one record, its stale form and its install that cannot be made now 403 with one record each, never 409 or 422, the page saying the grant's lack and nothing of the tables; a refusal before any ask is framed under "Refused here", never under admin's answer, the 409 and the 422 alike; at exit 0 the page names the save point, what was kept and that the channels were emptied, linking the channels' column; a save point this server did not keep is said not kept, and one kept that cannot be read back is said not checked, never not kept; `save_point_not_taken` and `malformed` are said not known, never as the rows refused; a check's refusal names its table, its row by key and its column; the heading says the tables installed only at exit 0, an answer otherwise headed as answered, a 502 or a 202 as asked with no answer read, and a refusal before any ask (admin-con away: 503) as not asked, under "Refused here"; sent and not confirmed is 502, past the server's wait 202 with this page's own sentence; the State lane's links keep the turn shown; the latest tables-form run's clear and each turnless write after it are drawn from the trace, an earlier run's and a turn's write not; a chrome that cannot be read once admin has answered leaves the answer page drawn, never a fault | perturbations in `src/cycle_tables_tests.rs` unless named, each with the dates it was measured: `the_install_form_is_drawn_where_granted_and_the_agent_is_down`: offer the form whatever the load state, and the loaded agent's is not disabled (2026-12-18, 2026-12-19); `the_install_sends_the_rows_install_state_sends`: build the install from no rows, and none can be made, the stale form answered 422 where 409 is due (2026-12-18, 2026-12-19); answer the stale form as plain text, and the page is not framed (2026-12-19); `a_published_save_point_is_shown_and_the_channels_are_said_emptied`: drop the emptied sentence from the answer, and the page does not say it (2026-12-18, 2026-12-19); `a_save_point_not_kept_or_not_read_back_is_said`: read a failed read back as unkept, and the unreadable install's page says it was not kept (2026-12-19); leave an unkept save point unsaid, and the page does not say it was not kept (2026-12-19); `a_refusal_at_the_leave_is_said_not_known`: say them as any other refusal, and the page does not say not known (2026-12-18, 2026-12-19); head every answer as installed, and these pages are headed so, the 502's below too (2026-12-20); `a_check_refusal_names_its_table_row_and_column`: say it without the rows sent, and the row is not named by its key (2026-12-18, 2026-12-19); `an_unconfirmed_install_is_502_past_the_wait_202_and_one_not_made_now_422`: answer every refusal as the link's busy, past the shared answer mapping's 502, and the page is not 502; give the 202 the box's sentence, and the page tells the person to read a box it has not; draw a refusal before any ask under admin's answer, and the 422 is (each 2026-12-20); `the_clear_and_each_row_laid_are_drawn_from_the_trace`: draw every write of the run, and the turn's write is drawn (2026-12-18, 2026-12-19); `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read` in `src/cycle_routes_tests.rs`: link the State lane's tables without the turn shown, and the tables' link drops the turn (2026-12-19); `an_install_refused_before_any_ask_is_headed_not_asked`: class a refusal before the ask as unanswered, and the page is headed asked with no answer read (2026-12-20); `the_grant_of_install_tables_is_judged_before_the_form_and_the_install`: judge the grant on `show`, a line the observer holds, and the observer's stale form is answered 409 (2026-12-20); `an_installs_outcome_is_drawn_though_the_chrome_cannot_be_read`: answer a failed chrome read with a fault, and the page is a 500 (2026-12-20) |
 | every other event is marked trace only, a `state.append` and a `match` among them until the caught mark arrives with WeaverAgent's filter (section 6.5, act b) | perturbation in `src/cycle/tests.rs`: mark a `state.append` read, and its card is no longer trace only |

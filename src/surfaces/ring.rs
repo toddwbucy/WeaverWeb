@@ -38,26 +38,6 @@ use crate::store::Store;
 use crate::surfaces::reading::{PlaneView, Seams, fault, not_found, readable};
 use crate::surfaces::setup::{RailStep, agent_rail};
 
-/// The query member that opens the board on the agent page.
-pub const BOARD_OPEN: &str = "board=open";
-
-/// The board's own query members, each of which opens the board.
-const BOARD_MEMBERS: [&str; 4] = ["object=", "part=", "wire=", "strip="];
-
-/// **The board's address** on the agent page.
-pub fn board_href(agent: &str) -> String {
-    format!("/agents/{agent}/loop?{BOARD_OPEN}")
-}
-
-/// **Whether the query opens the board**: `board=open`, or a member of the
-/// board's own (Spec 6.3, act 2b).
-pub fn board_open(query: Option<&str>) -> bool {
-    query.is_some_and(|q| {
-        q.split('&')
-            .any(|m| m == BOARD_OPEN || BOARD_MEMBERS.iter().any(|b| m.starts_with(b)))
-    })
-}
-
 /// What the column says of a table the agent does not define.
 pub const NOT_DEFINED: &str = "The agent defines no such table yet.";
 
@@ -1382,25 +1362,5 @@ mod tests {
         assert!(!all_links(Some("links=some&links=all")));
         assert!(all_links(Some("step=check&links=all")));
         assert!(!all_links(Some("links=some")));
-        for board in [
-            "board=open",
-            "object=ob-1",
-            "part=gate",
-            "wire=bw-1",
-            "strip=talk",
-            "step=a&strip=talk",
-        ] {
-            assert!(board_open(Some(board)), "{board}");
-        }
-        for ring in [
-            "",
-            "step=check",
-            "table=tools&links=all",
-            "database=open",
-            "boards=open",
-        ] {
-            assert!(!board_open(Some(ring)), "{ring}");
-        }
-        assert!(!board_open(None));
     }
 }

@@ -549,7 +549,7 @@ pub(crate) async fn landed_answer(
     match landed {
         Ok(Saved::Done { .. }) => (
             StatusCode::SEE_OTHER,
-            [(header::LOCATION, super::ring::board_href(agent))],
+            [(header::LOCATION, super::loop_grid::board_href(agent))],
         )
             .into_response(),
         Ok(Saved::AuthorityGone) => {

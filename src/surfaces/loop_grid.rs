@@ -110,6 +110,26 @@ use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, 
 use crate::surfaces::setup::{RailStep, agent_rail};
 use crate::surfaces::step_contracts::{self, CodeAgainst, Laid, StepCard, WireCard};
 
+/// The query member that opens the board on the agent page.
+pub const BOARD_OPEN: &str = "board=open";
+
+/// The board's own query members, each of which opens the board.
+const BOARD_MEMBERS: [&str; 4] = ["object=", "part=", "wire=", "strip="];
+
+/// **The board's address** on the agent page.
+pub fn board_href(agent: &str) -> String {
+    format!("/agents/{agent}/loop?{BOARD_OPEN}")
+}
+
+/// **Whether the query opens the board**: `board=open`, or a member of the
+/// board's own (Spec 6.3, act 2b).
+pub fn board_open(query: Option<&str>) -> bool {
+    query.is_some_and(|q| {
+        q.split('&')
+            .any(|m| m == BOARD_OPEN || BOARD_MEMBERS.iter().any(|b| m.starts_with(b)))
+    })
+}
+
 /// Why Run end to end is drawn disabled.
 pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.";
 /// **The system prompt box's line** (Spec 6.3, 6.4, 7.5): the box and the
@@ -792,7 +812,7 @@ impl Strip {
         };
         let claude_href = match &kept {
             Some(member) => format!("{page}?{member}#strip"),
-            None => format!("{page}?{}#strip", super::ring::BOARD_OPEN),
+            None => format!("{page}?{}#strip", BOARD_OPEN),
         };
         let talk_href = match &kept {
             Some(member) => format!("{page}?strip=talk&{member}#strip"),
@@ -996,7 +1016,7 @@ pub(crate) async fn page(
     // **The board's own address** (Spec 6.3, act 2b): the ring holds the
     // loop's address, and the board's links carry `board=open` or a member
     // of its own; its forms post under `page_href` as before.
-    let board_href = super::ring::board_href(&agent);
+    let board_href = board_href(&agent);
     // **A platform part selected** (Todd's walk of 2026-12-04) stands in place
     // of any object: the query names one or the other, and a part wins.
     let part = part_of(query.as_deref());
@@ -1747,5 +1767,31 @@ mod tests {
             selected_of(Some("x=1&object=ob-0000000000000001")),
             Some("ob-0000000000000001")
         );
+    }
+
+    /// **The board's own members open the board** (Spec 6.3, act 2b), and
+    /// no other member does.
+    #[test]
+    fn the_boards_members_open_the_board() {
+        for board in [
+            "board=open",
+            "object=ob-1",
+            "part=gate",
+            "wire=bw-1",
+            "strip=talk",
+            "step=a&strip=talk",
+        ] {
+            assert!(board_open(Some(board)), "{board}");
+        }
+        for ring in [
+            "",
+            "step=check",
+            "table=tools&links=all",
+            "database=open",
+            "boards=open",
+        ] {
+            assert!(!board_open(Some(ring)), "{ring}");
+        }
+        assert!(!board_open(None));
     }
 }

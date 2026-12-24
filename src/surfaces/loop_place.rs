@@ -255,7 +255,7 @@ pub async fn place(
                 StatusCode::SEE_OTHER,
                 [(
                     header::LOCATION,
-                    format!("{}#board", super::ring::board_href(&agent)),
+                    format!("{}#board", super::loop_grid::board_href(&agent)),
                 )],
             )
                 .into_response(),

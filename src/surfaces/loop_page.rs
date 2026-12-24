@@ -284,7 +284,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
                         }
                         // **The board** (Spec 6.3, act 2b) where the query
                         // opens it, until act 7; else the ring.
-                        if super::ring::board_open(query.as_deref()) {
+                        if super::loop_grid::board_open(query.as_deref()) {
                             return super::loop_grid::page(store, &seams, headers, agent, query)
                                 .await;
                         }

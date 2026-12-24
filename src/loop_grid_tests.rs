@@ -1642,9 +1642,9 @@ async fn build_holds_the_loops_three_verbs_and_nothing_else() {
     );
     let granted = o.rig.store().verbs_on(&o.ada, &karl).await.unwrap();
     let why = short_why(if granted.contains("install-loop") {
-        crate::surfaces::loop_install::NOTHING_SAVED
+        crate::surfaces::cycle_loops::NOTHING_SAVED
     } else {
-        crate::surfaces::loop_install::INSTALL_NOT_GRANTED
+        crate::surfaces::cycle_loops::INSTALL_NOT_GRANTED
     });
     assert!(
         build.contains(&format!(
@@ -1661,8 +1661,8 @@ async fn build_holds_the_loops_three_verbs_and_nothing_else() {
     // **Every reason Build can give holds one line**.
     use crate::surfaces::{loop_install as i, loop_page as p};
     for reason in [
-        i::INSTALL_NOT_GRANTED,
-        i::NOTHING_SAVED,
+        crate::surfaces::cycle_loops::INSTALL_NOT_GRANTED,
+        crate::surfaces::cycle_loops::NOTHING_SAVED,
         i::NOT_CONNECTED,
         i::NOT_HERE_YET,
         i::INSTALL_NOT_CEILING,

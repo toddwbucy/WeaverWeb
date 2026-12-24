@@ -218,8 +218,8 @@ pub fn short_why(reason: &'static str) -> &'static str {
     use super::loop_install as install;
     use super::loop_page as page;
     match reason {
-        r if r == install::INSTALL_NOT_GRANTED => "Your grants lack install-loop.",
-        r if r == install::NOTHING_SAVED => "No version is saved yet.",
+        r if r == super::cycle_loops::INSTALL_NOT_GRANTED => "Your grants lack install-loop.",
+        r if r == super::cycle_loops::NOTHING_SAVED => "No version is saved yet.",
         r if r == install::NOT_CONNECTED || r == page::RELOAD_NOT_CONNECTED => {
             "admin-con is not connected."
         }

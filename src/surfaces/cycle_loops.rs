@@ -1,4 +1,5 @@
 //! conforms: web-the-loop-lane-lays-reads-and-removes-loops-by-name
+//! conforms: web-the-console-installs-a-saved-version-and-reads-it-back
 //!
 //! **The Loop lane's loops** (Spec 6.5, act d; the operator's approval of
 //! s115 on 2026-12-18): the agent's laid loops, asked of admin through
@@ -31,6 +32,14 @@
 //! install or a removal changes no running agent: the next load runs what
 //! is laid, and the page says so. The old Loop tab keeps installing and
 //! reading `default` alone (the operator's answer Q4).
+//!
+//! **A loop's install, said**: the sentences an install says here, on the
+//! board's Install while it stands and through the hooks' door
+//! ([`NO_SUCH_VERSION`], [`NOTHING_SAVED`], [`INSTALL_NOT_GRANTED`],
+//! [`NOT_CONFIRMED`], [`GATE_NOT_ASKED_UNCONFIRMED`]), the `lp-` identity's
+//! shape ([`is_loop_id`]) and what came of gate-con (`gate_said`). They
+//! stood in `surfaces::loop_install` until the three old views began to
+//! retire (the operator's ruling of 2026-12-18).
 
 use std::collections::BTreeSet;
 
@@ -46,16 +55,15 @@ use serde::Deserialize;
 use crate::cycle::{Reader, loop_status};
 use crate::link::frames::VerbOutcome;
 #[cfg(feature = "enrollment")]
-use crate::link::gate_enrollment::{Gate, Installed};
+use crate::link::gate_enrollment::{Gate, Installed, Step};
 use crate::link::listener::{Act, LoopBack, LoopName, LoopsBack};
+#[cfg(feature = "enrollment")]
+use crate::link::register::CredentialState;
 use crate::store::Store;
 use crate::store::identity::is_agent_id;
 use crate::surfaces::ask::{
     Admitted, Came, Heads, admitted, in_its_words, refused_answer, unconfirmed,
 };
-#[cfg(feature = "enrollment")]
-use crate::surfaces::loop_install::{GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, gate_said};
-use crate::surfaces::loop_install::{NOT_CONFIRMED, NOTHING_SAVED, is_loop_id};
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 
 /// The list's refusal records' action.
@@ -93,6 +101,77 @@ pub const PAST_THE_WAIT: &str =
     "The ask runs on past the page's wait; list the loops again for what it did.";
 /// The heading of a form refused before any ask.
 pub const FORM_REFUSED: &str = "A loop's form refused";
+
+/// A version not among the agent's.
+pub const NO_SUCH_VERSION: &str = "No saved version of this agent has that identity.";
+/// Why an ask is not offered: the person's grants.
+pub const INSTALL_NOT_GRANTED: &str = "Your grants on this agent do not carry install-loop.";
+/// Why an install is not offered: nothing saved.
+pub const NOTHING_SAVED: &str =
+    "No version is saved for this agent; save one, and Install lays that version.";
+/// **An install sent and not answered**: admin may have laid the file.
+pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the file with no answer of it read here, so Read back shows what is laid";
+/// gate-con, where the install was not confirmed.
+pub const GATE_NOT_ASKED_UNCONFIRMED: &str =
+    "gate-con: nothing asked, since the install was not confirmed.";
+
+/// The `lp-` identity's shape: `lp-` and sixteen lowercase hex digits.
+pub(crate) fn is_loop_id(id: &str) -> bool {
+    id.len() == 19
+        && id.starts_with("lp-")
+        && id[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// **What came of gate-con, said** (Spec 7.4, 8.2).
+#[cfg(feature = "enrollment")]
+pub fn gate_said(gate: &Gate) -> String {
+    match gate {
+        Gate::NotAsked => "gate-con: nothing asked, since the install did not land.".to_owned(),
+        Gate::AlreadyEnrolled(state) => format!(
+            "gate-con: enrolled already, its credential {}; nothing asked.",
+            match state {
+                CredentialState::Live => "live",
+                CredentialState::Revoked => "revoked",
+                CredentialState::None => "none",
+            }
+        ),
+        Gate::NotFromHooks => "gate-con: not enrolled from the hooks, since a session mints no credential; a person's install on the agent page enrolls it.".to_owned(),
+        Gate::NotCarried => "gate-con: not enrolled here, since admin's service speaks an earlier version of the operator contract; a later install enrolls it.".to_owned(),
+        Gate::Enrolled {
+            fingerprint,
+            config_sha256,
+        } => format!(
+            "gate-con: enrolled, its certificate's fingerprint {fingerprint}; the box laid its config, sha256 {config_sha256}."
+        ),
+        Gate::Stopped { step, why } => match step {
+            Step::Adopt => format!(
+                "gate-con: its credential is live and the box did not lay its config ({why}); from now on the register's verbs alone move it."
+            ),
+            // **Nothing was written**: the row read `none` and the
+            // enrollment stopped before its write.
+            Step::Request | Step::Verify => format!(
+                "gate-con: not enrolled, stopped at {} ({why}); nothing was written, so its credential still reads none, and a later install that lands where admin-con states gate enrolls it.",
+                if matches!(step, Step::Request) {
+                    "its request"
+                } else {
+                    "the request's signature"
+                }
+            ),
+            // **Not confirmed**: the row was not read, or the write's
+            // outcome may be unknown, so the page promises nothing.
+            Step::Row | Step::Sign => format!(
+                "gate-con: not confirmed enrolled, stopped at {} ({why}); whether its credential moved is not confirmed here, so read it on the Register page: where it reads none, a later install that lands where admin-con states gate enrolls it.",
+                if matches!(step, Step::Row) {
+                    "the agent's row"
+                } else {
+                    "the signature and the register's write"
+                }
+            ),
+        },
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -537,7 +616,7 @@ async fn ask(
                     &id,
                     "install-loop",
                     INSTALL_ACTION,
-                    super::loop_install::INSTALL_NOT_GRANTED,
+                    INSTALL_NOT_GRANTED,
                 )
                 .await
                 {
@@ -774,4 +853,35 @@ async fn ask(
         replaces: (what == INSTALLED).then_some(INSTALL_REPLACES),
     };
     served(status, page)
+}
+
+#[cfg(all(test, feature = "enrollment"))]
+mod tests {
+    use super::*;
+
+    /// **gate-con's words promise only what is known** (Spec 7.4): a stop
+    /// before the write says the credential still reads none; a stop at the
+    /// row or the write says nothing of the credential is confirmed.
+    ///
+    /// Perturbation: say a stop at the write as a stop before it, and its
+    /// words claim the credential still reads none.
+    #[cfg(feature = "enrollment")]
+    #[test]
+    fn gate_cons_words_promise_only_what_is_known() {
+        let said = |step| {
+            gate_said(&Gate::Stopped {
+                step,
+                why: "why".into(),
+            })
+        };
+        for step in [Step::Request, Step::Verify] {
+            let words = said(step);
+            assert!(words.contains("still reads none"), "{words}");
+        }
+        for step in [Step::Row, Step::Sign] {
+            let words = said(step);
+            assert!(!words.contains("still reads none"), "{words}");
+            assert!(words.contains("not confirmed"), "{words}");
+        }
+    }
 }

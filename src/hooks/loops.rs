@@ -431,10 +431,7 @@ impl Asked {
         let saved = match saved {
             Ok(Some(saved)) => saved,
             Ok(None) => {
-                return Answer::refused(
-                    "not_found",
-                    crate::surfaces::loop_install::NO_SUCH_VERSION,
-                );
+                return Answer::refused("not_found", crate::surfaces::cycle_loops::NO_SUCH_VERSION);
             }
             Err(e) => {
                 tracing::error!("a hooks install_loop's version could not be read: {e:#}");
@@ -487,7 +484,7 @@ impl Asked {
         .await;
         admin(
             &installed.outcome,
-            Some(crate::surfaces::loop_install::gate_said(&installed.gate)),
+            Some(crate::surfaces::cycle_loops::gate_said(&installed.gate)),
         )
     }
 

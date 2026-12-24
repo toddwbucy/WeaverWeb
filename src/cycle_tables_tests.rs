@@ -19,7 +19,7 @@ use crate::prepare_move_tests::{MOVED, approved_route, laid, route_row, row, tem
 use crate::store::AgentId;
 use crate::surfaces::cycle_tables::{
     ANSWERED, EMPTIED, FORM_REFUSED, INSTALLED, NO_TABLES_GRANT, NOT_ASKED, NOT_CONFIRMED,
-    NOT_DOWN, NOT_KNOWN, NOT_THE_FORM, TABLES_PENDING, UNANSWERED, WHAT_IT_DOES,
+    NOT_DOWN, NOT_KNOWN, NOT_THE_FORM, TABLES_PENDING, UNANSWERED, UNLOAD_THERE, WHAT_IT_DOES,
 };
 use crate::surfaces::prepare_move::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
 use crate::traceview::TraceEvent;
@@ -193,6 +193,14 @@ async fn installed(
 ///
 /// Perturbation (measured 2026-12-18): offer the form whatever the load
 /// state, and the loaded agent's is not disabled.
+///
+/// **Where the reason says to unload the agent first, a link beside it
+/// leads to the agent's own page** (Spec 6.5; the Planner's audit of
+/// 2026-12-24), since this page holds no lifecycle verb; a form disabled
+/// because installs are switched off carries no such link. Perturbation
+/// (measured 2026-12-24): drop the link from `cycle_page.html`, and the
+/// loaded agent's page fails "no link to the agent's page beside the
+/// reason".
 #[tokio::test]
 async fn the_install_form_is_drawn_where_granted_and_the_agent_is_down() {
     let Some((mut o, _)) = rig().await else {
@@ -203,6 +211,10 @@ async fn the_install_form_is_drawn_where_granted_and_the_agent_is_down() {
 
     let page = column(&o, &off, &o.bea_session, "tables").await;
     assert!(page.contains(&disabled_with(why::SWITCHED_OFF)), "{page}");
+    assert!(
+        !page.contains(UNLOAD_THERE),
+        "a reason that names no unload links to none: {page}"
+    );
     let (status, _, said) = posted(&o, &off, &o.bea_session, "laid=x&digest=y".into())
         .await
         .unwrap();
@@ -228,6 +240,22 @@ async fn the_install_form_is_drawn_where_granted_and_the_agent_is_down() {
         .unwrap();
     let page = column(&o, &on, &o.bea_session, "tables").await;
     assert!(page.contains(&disabled_with(NOT_DOWN)), "{page}");
+    // **The reason leads to where it can be done** (Spec 6.5): this page
+    // holds no lifecycle verb, so "unload it first" is followed by a link
+    // to the agent's own page, where Load and Unload stand.
+    let there = format!(
+        r#"{} <a href="/agents/{}">{UNLOAD_THERE}</a>"#,
+        disabled_with(NOT_DOWN),
+        o.karl
+    );
+    assert!(
+        page.contains(&there),
+        "no link to the agent's page beside the reason: {page}"
+    );
+    assert!(
+        !page.contains(&format!(r#"action="/agents/{}/verb""#, o.karl)),
+        "the data cycle page holds a verb form: {page}"
+    );
 
     let (cat, cat_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cat").await;
     let granted = host::grant_add(&s, &cat, "observer", Some(&o.karl), None).await;

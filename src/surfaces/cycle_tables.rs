@@ -54,6 +54,10 @@ pub const WHAT_IT_DOES: &str = "Install the tables restores the save point the n
 /// The agent is not down.
 pub const NOT_DOWN: &str =
     "The agent is loaded: unload it first, since an install refuses a running agent.";
+/// **Where to unload it**, the link's words beside [`NOT_DOWN`] (Spec 6.5;
+/// the Planner's audit of 2026-12-24): the data cycle page holds no
+/// lifecycle verb, and Load and Unload stand on the agent's own page.
+pub const UNLOAD_THERE: &str = "Unload it on the agent's page";
 /// No grant of the line.
 pub const NO_TABLES_GRANT: &str = "Your grants lack install-tables.";
 /// A form not of its shape.
@@ -97,6 +101,11 @@ pub(crate) struct TablesForm {
     pub(crate) note: &'static str,
     /// The version laid, the digest and what it sends; or why not.
     pub(crate) offered: Result<(String, String, String), String>,
+    /// **The words of the link to the agent's own page**, where the reason
+    /// is that the agent is loaded and says to unload it first: this page
+    /// offers no verb, so the reason leads to the page that does. None for
+    /// every other reason, and where the install is offered.
+    pub(crate) unload_there: Option<&'static str>,
 }
 
 /// **The form**, none where `install-tables` is not granted.
@@ -136,9 +145,12 @@ pub(crate) async fn form(
             Err((why, detail)) => Err(detail.unwrap_or_else(|| why.to_owned())),
         }
     };
+    let unload_there =
+        matches!(&offered, Err(why) if why.as_str() == NOT_DOWN).then_some(UNLOAD_THERE);
     Ok(Some(TablesForm {
         note: WHAT_IT_DOES,
         offered,
+        unload_there,
     }))
 }
 

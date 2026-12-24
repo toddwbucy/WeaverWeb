@@ -3326,3 +3326,240 @@ fn the_force_closes_remedy_names_the_session_and_both_grants() {
         assert!(said.contains("root's authority"), "{said}");
     }
 }
+
+/// **A force-close of a planted folder is refused, and the folder is
+/// untouched** (the Planner's review of #519; Spec 2.17): a file Claude Code
+/// would load stands in karl's folder, so the close's check refuses
+/// `planted`, which is no reason of a force-close's. The answer gives the
+/// service's sentence and says nothing was closed, which is known, since
+/// the service refuses before its close; the folder stays open with its
+/// default list, no mark is written, and `weaver-claude` is asked nothing
+/// after. Perturbation: admit `planted` among the force-close's reasons in
+/// `force_reason`, and the folder is closed.
+#[tokio::test]
+async fn a_force_close_of_a_planted_folder_is_refused_and_touches_nothing() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    std::fs::create_dir(rig.folder().join("loops")).unwrap();
+    std::fs::write(rig.folder().join("loops").join("CLAUDE.md"), "planted\n").unwrap();
+    let lists = || {
+        (
+            access_list(&rig.folder()),
+            crate::claude::hooks_folder::default_list(&rig.folder()),
+            access_list(&rig.folder().join("loops")),
+        )
+    };
+    let before = lists();
+    let relay = Relay::before(&rig);
+    let (status, body) = rig.force_closing(&relay, 1).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("(planted)")
+            && body.contains("loops/CLAUDE.md")
+            && body.ends_with("Nothing was closed."),
+        "{body}"
+    );
+    assert_eq!(lists(), before, "the folder's access lists are untouched");
+    assert!(opened(&rig), "the folder stays open to the hooks");
+    assert!(rig.folder().join("loops").join("CLAUDE.md").exists());
+    assert_eq!(relay.seen(), ["hooks_force_close"]);
+    let store = rig.o.rig.store();
+    assert_eq!(store.agent_path(&rig.karl()).await.unwrap().closed, None);
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [
+            (ada.clone(), "first".to_owned()),
+            (ada, "failed".to_owned())
+        ]
+    );
+}
+
+/// **A force-close at a stale version is refused before the service is
+/// asked** (the Planner's review of #519; Spec 2.17): the page read
+/// version 0 and the hooks hold karl at version 1, so the force-close is
+/// refused stale under the reservation, its record `failed`, `weaver-claude`
+/// never asked and the folder open. Perturbation: take the version's check
+/// out of `force_closed`, and the service is asked and closes the folder
+/// before the store's own check refuses the mark.
+#[tokio::test]
+async fn a_force_close_at_a_stale_version_is_refused_before_the_service_is_asked() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.leave_a_link();
+    let relay = Relay::before(&rig);
+    let (status, body) = rig.force_closing(&relay, 0).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body, crate::store::admin::Refusal::Stale.to_string());
+    assert!(relay.seen().is_empty(), "weaver-claude was asked nothing");
+    assert!(opened(&rig), "the folder stays open to the hooks");
+    let store = rig.o.rig.store();
+    assert_eq!(store.agent_path(&rig.karl()).await.unwrap().closed, None);
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [
+            (ada.clone(), "first".to_owned()),
+            (ada, "failed".to_owned())
+        ]
+    );
+}
+
+/// **A `changes` under a force-close says its one line and lays nothing**
+/// (the Planner's review of #519; Spec 2.17), whether or not anything moved
+/// since the session's last ask: with nothing moved it is the mark at the
+/// ask's first read that answers, where an unmarked agent is told nothing;
+/// with an act answered since, the note is still not laid. Perturbation:
+/// take the mark out of `changes`' first read, and the first `changes` says
+/// nothing.
+#[tokio::test]
+async fn a_changes_under_a_force_close_says_its_one_line_and_lays_nothing() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    rig.hooks().await;
+    rig.leave_a_link();
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let closed = Answer::Changes {
+        text: notes::closed_line("karl"),
+    };
+    assert_eq!(rig.ask("changes").await, closed);
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            "lay-schema",
+        )
+        .await
+        .unwrap();
+    store.audit_outcome(&first, true).await.unwrap();
+    // `changes` comes at most once in two seconds (Spec 2.17).
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    assert_eq!(rig.ask("changes").await, closed);
+    assert!(!rig.folder().join("reference/facts.md").exists());
+    assert!(!rig.folder().join("state").exists());
+    let changes: Vec<String> = hooks_records(store)
+        .await
+        .into_iter()
+        .filter(|r| r.2 == "hooks changes")
+        .map(|r| r.3)
+        .collect();
+    assert_eq!(changes, ["first", "ok", "first", "ok"]);
+}
+
+/// **The mark's write checks the agent again** (the Planner's review of
+/// #519; Spec 2.17): karl is retired after `weaver-claude` closed the folder
+/// and before the mark's transaction, a write no reservation of the
+/// agent's orders against a force-close. The transaction reads the
+/// register again and refuses, so no retired agent is marked; the folder
+/// is left closed and the answer says so. Perturbation: take the agent's
+/// check out of `agent_path_force_close`, and the retired agent is marked.
+#[tokio::test]
+async fn a_force_close_checks_the_agent_again_at_its_mark() {
+    use crate::surfaces::agent_path::FORCE_LEFT;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.leave_a_link();
+    let relay = Relay::before(&rig);
+    relay.held.keep(1);
+    let closing = rig.force_closing(&relay, 1);
+    relay.held.arrival(1).await;
+    assert!(!opened(&rig), "the service closed the folder");
+    let (status, _, answer) = crate::admin_tests::send_as(
+        &rig.o.rig.app,
+        "POST",
+        "/admin/agents/retire",
+        Some(crate::admin_tests::form(&[("agent", &rig.o.karl)])),
+        &rig.o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    relay.held.release_one();
+    let (status, body) = closing.await.unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(
+        body.starts_with("The force-close's mark was refused: no such agent in the register.")
+            && body.ends_with(FORCE_LEFT),
+        "{body}"
+    );
+    rig.left_closed_and_unmarked(&relay).await;
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [
+            (ada.clone(), "first".to_owned()),
+            (ada, "failed".to_owned())
+        ]
+    );
+}
+
+/// **The mark's write checks the version, the path and the mark again**
+/// (the Planner's review of #519; Spec 2.17), asked here of the store
+/// alone, since no act of one server reaches these three past the
+/// handler's own check: every writer of `agent_path` and of
+/// `agent_path_closed`, a switch and a force-close, holds the agent's
+/// reservation over its whole step, the force-close holds it from its
+/// check to its commit, and a version's path never changes. They stand
+/// for a write from outside the reservation, a second server on the store.
+/// Each refuses with its own word and writes no row. Perturbations: take
+/// the version's check out, and a stale write marks the newest version;
+/// take the path's or the mark's out, and the store answers an error of
+/// the table's own in place of the refusal.
+#[tokio::test]
+async fn the_force_closes_write_checks_the_version_the_path_and_the_mark_again() {
+    use crate::store::admin::Refusal;
+    use crate::store::audit::{PersonMethod, Principal, Target};
+    use crate::store::hooks::{FORCE_CLOSE_ACTION, ForceRefusal};
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let karl = rig.karl();
+    let session: i64 = sqlx::query_scalar(
+        "SELECT session_id FROM session WHERE person_id = $1 ORDER BY session_id DESC LIMIT 1",
+    )
+    .bind(&rig.o.ada)
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    let write = |read: i64| {
+        let (karl, ada) = (karl.clone(), rig.o.ada.clone());
+        async move {
+            let first = store
+                .audit_first(
+                    Principal::Person {
+                        person_id: &ada,
+                        method: PersonMethod::Session,
+                    },
+                    Target::Agent(karl.as_str()),
+                    FORCE_CLOSE_ACTION,
+                )
+                .await
+                .unwrap();
+            store
+                .agent_path_force_close(&ada, session, &first, &karl, read, "not_a_file")
+                .await
+                .expect("the store answers a refusal, never an error")
+        }
+    };
+    assert_eq!(write(0).await, Err(ForceRefusal::NotHooks));
+    rig.hooks().await;
+    assert_eq!(write(0).await, Err(ForceRefusal::Admin(Refusal::Stale)));
+    assert_eq!(store.agent_path(&karl).await.unwrap().closed, None);
+    assert_eq!(write(1).await, Ok(()));
+    assert_eq!(write(1).await, Err(ForceRefusal::Already));
+    let marks: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_path_closed")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(marks, 1);
+}

@@ -1326,9 +1326,22 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
 /// template carries it.
 const ONLY_COPY_TEMPLATE: &str = "<p class=\"note\">This is the only copy of this agent's trace. Back up <code>{{ trace_store }}</code>; Weaver Web cannot see your backups.</p>";
 
-/// The line as the page draws it, naming the trace store's `folder`.
+/// The line as the page draws it, naming the trace store's `folder`,
+/// escaped as the template escapes it.
 fn only_copy(folder: &std::path::Path) -> String {
-    ONLY_COPY_TEMPLATE.replace("{{ trace_store }}", &folder.display().to_string())
+    ONLY_COPY_TEMPLATE.replace(
+        "{{ trace_store }}",
+        &html_escaped(&folder.display().to_string()),
+    )
+}
+
+/// `text` as askama's HTML escaper writes it: `&`, `<`, `>`, `"` and `'`.
+fn html_escaped(text: &str) -> String {
+    text.replace('&', "&#38;")
+        .replace('<', "&#60;")
+        .replace('>', "&#62;")
+        .replace('"', "&#34;")
+        .replace('\'', "&#39;")
 }
 
 /// Each mention of a backup in `text`, case folded: "backup" or "back up".

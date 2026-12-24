@@ -14414,8 +14414,7 @@ setting and `0700` after a start with it). The dump's unit and the
 authority init's carry the same line. The mode closes the model cache under
 `models/` to other accounts too; a host agent reading models in place,
 which is not built, would need a group mode on that folder then. The mode
-is this document's election of 2026-12-24, recorded as such and not as the
-operator's ruling, which is asked. **`weaver-web-dump.service` dumps the
+is the operator's ruling of 2026-12-24. **`weaver-web-dump.service` dumps the
 store**, started once a day by `weaver-web-dump.timer` (`OnCalendar=daily`,
 `Persistent=true`, so a day missed while the machine was off is dumped at
 its next start): `pg_dump -Fc` as the server's own account into
@@ -16424,7 +16423,12 @@ a local address, through the same seam that sets the API's base.
 **`/var/lib/weaver` must be on storage the operator backs up.** A mirror is not a backup:
 it copies a deletion, a corruption or a bad upgrade at once. The database's dump and the
 trace store are taken at one point in time and restored together, since a database
-restored alone cuts the trace's files back to the lengths it names.
+restored alone cuts the trace's files back to the lengths it names. The dump runs once a
+day, so a backup runs it by hand just before it takes the trace store: lines caught after
+the dump are found again at a restore's start only in each agent's latest feed, and cut
+from every other (the operator's guide, `docs/operator/install.md`, "Taking a backup").
+Where `trace_store` or `authority_dir` names another folder, that folder is the one taken
+and restored.
 
 **The layout under `/var/lib/weaver`:**
 

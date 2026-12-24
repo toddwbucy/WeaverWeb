@@ -31,7 +31,11 @@ as normal hypervisor administration.
 Each is a setting in the server's config with this path as its default: `trace_store`,
 `authority_dir` and `model_cache`. Leave them unset to use the defaults. Another path may
 be named, but there is no "off": a server that names no `trace_store` catches every
-agent's trace into `/var/lib/weaver/trace`.
+agent's trace into `/var/lib/weaver/trace`. **Where a setting names another path, that path
+is the folder to back up and restore**, in place of the default this guide names: the
+trace store is the folder `trace_store` names, and the authority the folder `authority_dir`
+names. The trace store page names its own folder. The dumps always stand in
+`/var/lib/weaver/state/database/`.
 
 Not under `/var/lib/weaver`:
 
@@ -77,6 +81,12 @@ that older database names, and the lines past it are lost. A trace store restore
 older than the database, holds less than the database names, and the next start records
 each shortfall as a loss, with a break and an alert. So a backup of the two is taken at
 one point in time, and a restore puts both back from that point.
+
+**The dump is the database's copy, and it runs once a day.** A snapshot of `trace/` taken
+hours after the last dump holds lines that dump does not name. Restored together, the next
+start finds those lines again in each agent's latest feed, and cuts them from every other
+feed, with only a warning in the server's log. So the dump runs by hand just before each
+backup, as the next section says, and the backup takes the trace store after it.
 
 ### The daily dump
 
@@ -158,14 +168,33 @@ systemd-run --wait --pipe -p User=<server account> -p UMask=0077 -p StateDirecto
   <binaries>/weaver-web --config <config root>/config.toml authority init --san <name>
 ```
 
+### Taking a backup
+
+The trace store and the dump are taken together, the dump first:
+
+1. Run the dump by hand, as root: `systemctl start weaver-web-dump.service`. The command
+   returns once the dump has ended. Check that it succeeded with
+   `systemctl status weaver-web-dump.service` before going on.
+2. At once, take the trace store (`trace_store`, by default `/var/lib/weaver/trace/`) and
+   `state/` (the dumps in `/var/lib/weaver/state/database/` and the authority in
+   `authority_dir`, by default `/var/lib/weaver/state/authority/`), in one snapshot or
+   one backup run.
+
+Lines the server catches between the dump's end and the snapshot are found again at a
+restore's start in each agent's latest feed. For a backup with no such window, stop
+`weaver-web.service` before step 1 and start it after step 2.
+
 ### Restoring
 
-Restore `trace/` and the dump from the same point in time, in this order:
+Restore the trace store and the dump from the same backup, in this order:
 
 1. Stop `weaver-web.service` and `weaver-web-dump.timer`.
-2. Restore `/var/lib/weaver/trace/` and `/var/lib/weaver/state/` from one point in time.
-3. Restore the store from the dump of that point into an empty database of the server's,
-   with `pg_restore`, as the server's account.
+2. Restore the trace store (the folder `trace_store` names, by default
+   `/var/lib/weaver/trace/`), the authority (the folder `authority_dir` names, by default
+   `/var/lib/weaver/state/authority/`) and the dumps (`/var/lib/weaver/state/database/`)
+   from that backup.
+3. Restore the store from the newest dump in that backup into an empty database of the
+   server's, with `pg_restore`, as the server's account.
 4. Start `weaver-web.service`, then the timer.
 
 The model cache needs no restore: a model missing from it is pulled again by its pinned

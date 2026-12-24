@@ -1076,6 +1076,7 @@ async fn an_admin_con_that_dials_while_the_catch_opens_is_served_its_next_line()
         None,
         super::tests::SILENCE,
         None,
+        lab.models(),
         |listener| async move {
             bound.send(listener.address()).unwrap();
             opened.await.unwrap();

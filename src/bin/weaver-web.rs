@@ -466,7 +466,10 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // **The trace's catch is open before the link listener accepts** (Spec
     // 7.11): the start binds the doors, opens the catch over the trace
     // store, and only then accepts, so no admin-con is admitted to a
-    // listener that can name it no next line.
+    // listener that can name it no next line. **Pulls are served from the
+    // model cache** (Spec 8.3), the listener's from its start: what
+    // `admin-con setup pull` takes to the appliance, read by blob from the
+    // store's row and never written by a box.
     let link = Listener::start_catching(
         store.clone(),
         &authority,
@@ -474,14 +477,11 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         cfg.data_door(),
         Duration::from_secs(cfg.silence_bound_secs),
         Some(operations_log),
+        model_cache.clone(),
         trace_store,
     )
     .await?;
     tracing::info!("the trace's catch opened over its store, before the link's doors accepted");
-    // **Pulls are served from the model cache** (Spec 8.3): what
-    // `admin-con setup pull` takes to the appliance, read by blob from the
-    // store's row and never written by a box.
-    link.serve_models_from(Some(model_cache.clone()));
 
     // **The instrument's surfaces are mounted on the store alone**, per
     // Spec section 6: a surface that renders what is kept reads the store
@@ -508,7 +508,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     let puller = weaver_web::hugging_face::pull::Puller::start(
         store.clone(),
         hugging_face.clone(),
-        Some(model_cache),
+        model_cache,
         cfg.authority_dir.clone(),
         weaver_web::hugging_face::pull::Settings {
             at_once: cfg.model_pulls_at_once,
@@ -520,7 +520,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // pull the puller verifies, and stops when `main` returns.
     let _identities = weaver_web::hugging_face::base_identity::BaseIdentities::start(
         store.clone(),
-        puller.cache().cloned(),
+        puller.cache().clone(),
         puller.verified(),
     );
     let instrument = weaver_web::surfaces::routes(policy.clone())

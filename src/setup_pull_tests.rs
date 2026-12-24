@@ -55,8 +55,6 @@ pub(crate) async fn ready(
         Arc::new(crate::box_report::Kept),
     )
     .await?;
-    rig.listener()
-        .serve_models_from(rig.puller.cache().cloned());
     let (ada, setup) = setup_unpaired_of(&rig, "karl").await;
     let on_box = crate::test_dir::tempdir().unwrap();
     enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
@@ -137,7 +135,7 @@ pub(crate) async fn replace_part(
     size: u64,
     write: impl FnOnce(&mut std::fs::File, &mut Hasher),
 ) -> (String, String) {
-    let cache = rig.puller.cache().unwrap();
+    let cache = rig.puller.cache();
     let staged = cache.root().join("part.staged");
     let sha256 = {
         let mut file = std::fs::File::create(&staged).unwrap();
@@ -228,7 +226,7 @@ async fn the_console_serves_a_verified_picks_blob_from_the_offset_asked() {
     let s = rig.store();
     let config = on_box.path().join("admin-con.toml");
     let (_, blob, _, size) = decoder_files(s, &setup).await[0].clone();
-    let whole = std::fs::read(rig.puller.cache().unwrap().blob(&split(), &blob).unwrap()).unwrap();
+    let whole = std::fs::read(rig.puller.cache().blob(&split(), &blob).unwrap()).unwrap();
     assert_eq!(whole.len() as u64, size);
 
     let body = served(ask_pull(&config, &blob, 5).await, &blob, size, 5).await;
@@ -484,9 +482,8 @@ async fn a_lost_revoke_ends_a_transfer_at_the_sweep() {
 /// verified is refused `not_verified`; another box's
 /// credential, linked to a setup of its own, is refused `not_picked` for
 /// this setup's blob; an offset past the file and a blob out of its shape
-/// are refused `malformed`. A link at a blob's name, a cache file short of
-/// the row's bytes and a console serving no cache are each refused
-/// `cache_fault`, and a lookup or a cache open held past the setup's one
+/// are refused `malformed`. A link at a blob's name and a cache file short
+/// of the row's bytes are each refused `cache_fault`, and a lookup or a cache open held past the setup's one
 /// deadline `store_unavailable`, the open's claim gone at the bound. No
 /// refusal serves a byte.
 ///
@@ -578,12 +575,7 @@ async fn the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_b
     // The second part's cache file a link to its bytes, then one byte
     // short of them.
     let (_, other_blob, _, _) = want[1].clone();
-    let at = rig
-        .puller
-        .cache()
-        .unwrap()
-        .blob(&split(), &other_blob)
-        .unwrap();
+    let at = rig.puller.cache().blob(&split(), &other_blob).unwrap();
     let aside = at.with_extension("aside");
     std::fs::rename(&at, &aside).unwrap();
     std::os::unix::fs::symlink(&aside, &at).unwrap();
@@ -625,15 +617,6 @@ async fn the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_b
     rig.listener().set_setup_answer_bound(Duration::from_secs(
         crate::link::listener::SETUP_ANSWER_SECS,
     ));
-
-    // A console serving no cache refuses by name.
-    rig.listener().serve_models_from(None);
-    assert_eq!(
-        refusal(ask_pull(&config, &blob, 0).await),
-        Refusal::CacheFault
-    );
-    rig.listener()
-        .serve_models_from(rig.puller.cache().cloned());
 
     // The pick's pull no longer verified.
     let pull = pull_of(s, &setup, "decoder").await;
@@ -1056,7 +1039,7 @@ async fn a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed() {
 
     // A byte flipped in the console's cache file.
     let into = crate::test_dir::tempdir().unwrap();
-    let in_cache = rig.puller.cache().unwrap().blob(&split(), &blob).unwrap();
+    let in_cache = rig.puller.cache().blob(&split(), &blob).unwrap();
     let mut flipped = std::fs::read(&in_cache).unwrap();
     let at = flipped.len() - 1;
     flipped[at] ^= 0xff;
@@ -1343,7 +1326,7 @@ async fn a_mismatch_keeps_its_precedence_over_a_later_refusal() {
         .map(|l| l["sha256"].as_str().unwrap().to_owned())
         .collect();
     assert!(order.len() >= 2, "{order:?}");
-    let in_cache = |sha: &str| rig.puller.cache().unwrap().blob(&split(), sha).unwrap();
+    let in_cache = |sha: &str| rig.puller.cache().blob(&split(), sha).unwrap();
     let mut flipped = std::fs::read(in_cache(&order[0])).unwrap();
     flipped[0] ^= 0xff;
     std::fs::write(in_cache(&order[0]), &flipped).unwrap();

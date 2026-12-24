@@ -58,6 +58,7 @@ async fn rig() -> Option<Rig> {
         "127.0.0.1:0",
         SILENCE,
         Some(dir.path().join("operations.log")),
+        crate::hugging_face::cache::Cache::under(dir.path()),
     )
     .await
     .unwrap();
@@ -951,6 +952,7 @@ async fn the_data_door_never_serves_the_pairing_protocol() {
         Some("127.0.0.1:0"),
         SILENCE,
         None,
+        crate::hugging_face::cache::Cache::under(dir.path()),
     )
     .await
     .unwrap();

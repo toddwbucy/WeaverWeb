@@ -223,7 +223,7 @@ async fn rig() -> Option<Rig> {
             puller: crate::hugging_face::pull::Puller::start(
                 fresh.store.clone(),
                 Client::with_base(&base).unwrap(),
-                None,
+                crate::hugging_face::cache::Cache::under(dir.path()),
                 dir.path().join("authority"),
                 crate::hugging_face::pull::Settings::default(),
             ),

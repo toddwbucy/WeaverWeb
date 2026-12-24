@@ -2405,9 +2405,9 @@ struct Inner {
     /// completes, so its bound can be watched.
     #[cfg(test)]
     stall_next_setup: std::sync::atomic::AtomicBool,
-    /// **The model cache a pull is served from** (Spec 8.3), set once the
-    /// server has it; none, and every pull is refused `cache_fault`.
-    models: std::sync::RwLock<Option<crate::hugging_face::cache::Cache>>,
+    /// **The model cache a pull is served from** (Spec 8.3, 2.15): a
+    /// value, given at the start, since the server always holds one.
+    models: crate::hugging_face::cache::Cache,
     /// **The trace's catch** (Spec 7.11), where the server keeps a trace
     /// store.
     catch: std::sync::RwLock<Option<crate::link::catch::Catch>>,
@@ -2614,13 +2614,38 @@ impl Listener {
     /// recorded as connected, and only then accepts. The notification
     /// channel for revocations is subscribed before the first accept, so
     /// no revocation committed after this returns can be missed.
+    ///
+    /// **`models` is the model cache pulls are served from** (Spec 8.3),
+    /// at every start: the server's own, and a test's a directory of its
+    /// own. A value (Spec 2.15), so a listener with none is not built, and
+    /// the compiler says so:
+    ///
+    /// ```compile_fail,E0308
+    /// use weaver_web::link::{authority::Authority, listener::Listener};
+    /// # async fn f(store: weaver_web::store::Store, authority: &Authority) {
+    /// let silence = std::time::Duration::from_secs(60);
+    /// Listener::start(store, authority, "127.0.0.1:0", silence, None).await.unwrap();
+    /// # }
+    /// ```
+    ///
+    /// The same call with a cache compiles, which is the pin's other half:
+    ///
+    /// ```no_run
+    /// use weaver_web::hugging_face::cache::Cache;
+    /// use weaver_web::link::{authority::Authority, listener::Listener};
+    /// # async fn f(store: weaver_web::store::Store, authority: &Authority, models: Cache) {
+    /// let silence = std::time::Duration::from_secs(60);
+    /// Listener::start(store, authority, "127.0.0.1:0", silence, models).await.unwrap();
+    /// # }
+    /// ```
     pub async fn start(
         store: Store,
         authority: &Authority,
         listen: &str,
         silence: Duration,
+        models: crate::hugging_face::cache::Cache,
     ) -> anyhow::Result<Self> {
-        Self::start_with(store, authority, listen, silence, None).await
+        Self::start_with(store, authority, listen, silence, None, models).await
     }
 
     /// **Start, writing the operations log** (Spec 2.14) at the path the
@@ -2632,8 +2657,18 @@ impl Listener {
         listen: &str,
         silence: Duration,
         operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
     ) -> anyhow::Result<Self> {
-        Self::start_doors(store, authority, listen, None, silence, operations_log).await
+        Self::start_doors(
+            store,
+            authority,
+            listen,
+            None,
+            silence,
+            operations_log,
+            models,
+        )
+        .await
     }
 
     /// **Start with two doors** (Spec 8): `listen` is the management door,
@@ -2646,6 +2681,7 @@ impl Listener {
         data_door: Option<&str>,
         silence: Duration,
         operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
     ) -> anyhow::Result<Self> {
         Self::start_opening(
             store,
@@ -2654,6 +2690,7 @@ impl Listener {
             data_door,
             silence,
             operations_log,
+            models,
             |_| async { Ok(()) },
         )
         .await
@@ -2669,6 +2706,7 @@ impl Listener {
     /// accepted: one dialed meanwhile waits at its door and is served its
     /// next line as its first. A catch that cannot open is the start's
     /// refusal, with nothing accepted.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_catching(
         store: Store,
         authority: &Authority,
@@ -2676,6 +2714,7 @@ impl Listener {
         data_door: Option<&str>,
         silence: Duration,
         operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
         catch: crate::link::catch::Config,
     ) -> anyhow::Result<Self> {
         Self::start_opening(
@@ -2685,6 +2724,7 @@ impl Listener {
             data_door,
             silence,
             operations_log,
+            models,
             |listener| async move { listener.catch_into(catch).await },
         )
         .await
@@ -2695,6 +2735,7 @@ impl Listener {
     /// its lock held and its state reset, and before the first accept, so
     /// no connection is served ahead of what it lays. Where it fails the
     /// start fails with its error, and nothing was accepted.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start_opening<F, Opened>(
         store: Store,
         authority: &Authority,
@@ -2702,6 +2743,7 @@ impl Listener {
         data_door: Option<&str>,
         silence: Duration,
         operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
         before_accept: F,
     ) -> anyhow::Result<Self>
     where
@@ -2858,7 +2900,7 @@ impl Listener {
                 stall_next_first: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
-                models: std::sync::RwLock::new(None),
+                models,
                 catch: std::sync::RwLock::new(None),
                 trace_full_order: Mutex::new(HashMap::new()),
                 #[cfg(test)]
@@ -3136,13 +3178,6 @@ impl Listener {
 
     pub fn address(&self) -> SocketAddr {
         self.inner.address
-    }
-
-    /// **Serve pulls from this model cache** (Spec 8.3): what `admin-con
-    /// setup pull` is served from. Unset, every pull is refused
-    /// `cache_fault`.
-    pub fn serve_models_from(&self, cache: Option<crate::hugging_face::cache::Cache>) {
-        *self.inner.models.write().unwrap() = cache;
     }
 
     /// **The trace's catch over the trace store** (Spec 7.11): opened over
@@ -8452,15 +8487,7 @@ async fn serve_pull(
         refuse(tx, writer, refusal).await;
         return;
     };
-    let cache = inner.models.read().unwrap().clone();
-    let Some(cache) = cache else {
-        let refusal = refused(
-            Refusal::CacheFault,
-            "the server has no model cache configured".to_owned(),
-        );
-        refuse(tx, writer, refusal).await;
-        return;
-    };
+    let cache = inner.models.clone();
     let (repository, name, bytes) = (
         servable.repository.clone(),
         servable.blob.clone(),

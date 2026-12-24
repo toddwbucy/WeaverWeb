@@ -428,9 +428,11 @@ async fn rig(cached: bool) -> Option<(Rig, Arc<Fake>, String, tempfile::TempDir)
     rig_boxed(cached, Arc::new(Kept)).await
 }
 
-/// A rig over the fake, with a model cache where `cached`, and what the
-/// box reports answered by `boxes`: the rig, the fake, its base and the
-/// cache's directory.
+/// A rig over the fake, and what the box reports answered by `boxes`: the
+/// rig, the fake, its base and the cache's directory. Where `cached`, the
+/// rig's model cache is that directory, which a test fills and reads;
+/// otherwise it is an empty one of the rig's own, since a server always
+/// holds a cache (Spec 2.15).
 pub(crate) async fn rig_boxed(
     cached: bool,
     boxes: Arc<dyn BoxReports>,
@@ -987,36 +989,6 @@ async fn a_crafted_pick_is_refused_saving_nothing() {
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().version, 1);
 }
 
-/// **With `model_cache` unset the page says why and offers no pick**: the
-/// header's facts are shown without a form, and a pick is refused at 503,
-/// saving nothing.
-#[tokio::test]
-async fn without_a_cache_the_page_says_why_and_offers_no_pick() {
-    let Some((rig, _fake, _, _cache)) = rig(false).await else {
-        return;
-    };
-    let s = rig.store();
-    let (ada, setup) = setup_of(&rig, "karl").await;
-    let shown = page(&rig.app, &models(&setup, "org/lone"), &ada).await;
-    let why = crate::store::admin::Refusal::NoModelCache.to_string();
-    assert!(shown.contains(&why), "{shown}");
-    let fragment = part(&rig, &header_of(&setup, "org/lone", "lone.gguf"), &ada).await;
-    assert!(fragment.contains("<td>BF16</td>"), "{fragment}");
-    assert!(fragment.contains(&why), "{fragment}");
-    assert!(!fragment.contains("<form"), "{fragment}");
-    let (status, body) = post_pick(
-        &rig,
-        &ada,
-        &setup,
-        pick("1", "decoder", "org/lone", "lone.gguf", None),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    assert_eq!(count(s, "model_pull").await, 0);
-    assert_eq!(count(s, "agent_setup_model").await, 0);
-    assert_eq!(audited(s, "setup pick").await, (0, 0, 0, 0));
-}
-
 /// **An adapter's pick carries a finite scale**: one without a scale, or
 /// with one that is not finite, is refused, saving nothing. A decoder's
 /// pick of an adapter's file and an adapter's pick of a model's are
@@ -1259,7 +1231,7 @@ async fn the_base_identity_is_owed_until_a_start_hashes_it() {
     let expected = split_identity();
     let hashing = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         Arc::new(tokio::sync::Notify::new()),
     );
     let shown = shows(&rig, &pulls, &ada, &expected).await;
@@ -1287,7 +1259,7 @@ async fn a_verified_pull_wakes_the_hasher() {
     let (ada, setup) = setup_of(&rig, "karl").await;
     let hashing = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     // The hasher's first read of the owed choices, at its start, finds
@@ -1403,7 +1375,7 @@ async fn a_git_kept_decoder_part_is_hashed_from_its_blob() {
     assert_eq!(blob_id, git_blob_id(&part));
     assert_eq!(digest, Some(sha256(&part)));
     // The cache: the blob under its git id, and none under the SHA-256.
-    let cache = rig.puller.cache().cloned().expect("a cache");
+    let cache = rig.puller.cache().clone();
     let repo = RepoId::parse("org/in-git").unwrap();
     assert!(cache.blob(&repo, &blob_id).unwrap().is_file());
     assert!(!cache.blob(&repo, &sha256(&part)).unwrap().exists());
@@ -1411,7 +1383,7 @@ async fn a_git_kept_decoder_part_is_hashed_from_its_blob() {
     let expected = blake3::hash(&part).to_hex().to_string();
     let hashing = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        Some(cache),
+        cache,
         Arc::new(tokio::sync::Notify::new()),
     );
     let pulls = format!("/setup/{setup}/models/pull");
@@ -1527,7 +1499,7 @@ async fn an_open_setups_adapter_pick_is_dropped_and_a_confirmed_setups_is_not() 
     let s = rig.store();
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (ada, setup) = setup_of(&rig, "karl").await;

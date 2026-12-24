@@ -218,8 +218,8 @@ const UNPROVED: &str = "SELECT id FROM nowhere WHERE label = :label";
 /// 404; a part the version does not hold is said; no grant answers as an
 /// unknown agent.
 ///
-/// Perturbation: in the page's template, draw a form in the State lane
-/// beside the link, and the lanes hold a form.
+/// Perturbation (measured 2026-12-24): in the page's template, draw a
+/// form in the State lane beside the link, and the lanes hold a form.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -355,8 +355,8 @@ async fn the_schema_column_draws_the_library_and_the_parts_and_asks_nothing() {
 /// hidden** (Spec 6.5, act c): an observer reads every form of the column,
 /// its Save, Stage and Lay each disabled as "not in your roles".
 ///
-/// Perturbation: take every reader as carrying `seed` in `column`, and
-/// the observer's Save is drawn enabled.
+/// Perturbation (measured 2026-12-24): take every reader as carrying
+/// `seed` in `column`, and the observer's Stage is drawn enabled.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -415,11 +415,13 @@ async fn an_observer_reads_the_forms_disabled_with_their_reason() {
 /// answer under "Refused here", the form marked `data-unsaved` and the
 /// page's own address named for a turn drawn in place; no record.
 ///
-/// Perturbations: in the template, draw the sentence after the button,
-/// and the order check fails; in `cycle_schema::finish`, land a done save
-/// on the Schema tab's address, and the `Location` is not the column's; in
-/// `finish`, redraw a refusal with no form kept, and the typed column is
-/// gone.
+/// Perturbations (each measured 2026-12-24): in the template, draw the
+/// sentence after the button, and the order check fails; in
+/// `cycle_schema::finish`, land a done save on the Schema tab's address,
+/// and the `Location` is not the column's; in `finish`, redraw a refusal
+/// with no form kept, and the typed column is gone; in `cycle.js`, drop
+/// the loop over the forms marked `data-keep`, and the script keeps no
+/// schema form.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 /// conforms: web-a-rule-saved-says-first-it-makes-a-new-agent
@@ -565,8 +567,9 @@ async fn a_table_is_saved_in_place_as_the_next_version() {
 /// does not prove loads, and its proving query is saved; only the query
 /// the form saves is judged.
 ///
-/// Perturbation: in `cycle_schema::save_query`, take every query as
-/// proved, and the query reading `nowhere` is saved (303).
+/// Perturbation (measured 2026-12-24): in `cycle_schema::save_query`,
+/// take every query as proved, and the query reading `nowhere` is saved
+/// (303).
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[cfg(feature = "schema")]
@@ -715,8 +718,8 @@ async fn a_query_is_proved_before_it_is_saved() {
 /// the line, kept in the box, no record. The whole file reaches what the
 /// forms do not: a named append and the election.
 ///
-/// Perturbation: in `cycle_schema::save_file`, say a refusal without its
-/// line, and the answer names no line.
+/// Perturbation (measured 2026-12-24): in `cycle_schema::save_file`, say
+/// a refusal without its line, and the answer names no line.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -802,10 +805,11 @@ async fn the_whole_file_is_saved_in_place_and_a_refusal_names_its_line() {
 /// its record failed, the page drawn again with the number it read, so a
 /// second press meets the same check.
 ///
-/// Perturbations: in `schema_edit::ready`, resolve the version before the
-/// grant, and dee's save over an unknown version writes no record; in
-/// `schema_edit::save_next`, send the store the newest number rather than
-/// the one the form read, and the stale saves land.
+/// Perturbations (each measured 2026-12-24): in `schema_edit::ready`,
+/// resolve the version before the grant, and dee's save over an unknown
+/// version writes no record; in `schema_edit::save_next`, send the store
+/// the newest number rather than the one the form read, and the stale
+/// saves land.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -901,10 +905,11 @@ async fn every_save_is_refused_by_the_grant_and_over_a_moved_newest() {
 /// 409, and the column draws Stage disabled with "this agent's schema is
 /// laid".
 ///
-/// Perturbations: in `schema_edit::stage_asked`, send the store no `read`,
-/// and the staging over the version read is refused as moved; in
-/// `cycle_schema::column`, offer Stage whatever is laid, and the laid
-/// agent's Stage is drawn enabled.
+/// Perturbations (each measured 2026-12-24): in
+/// `schema_edit::stage_asked`, send the store no `read`, and the staging
+/// over the version read is refused as moved; in `cycle_schema::column`,
+/// offer Stage whatever is laid, and the laid agent's Stage is drawn
+/// enabled.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -1092,11 +1097,13 @@ fn lay_form(staged: &str, digest: &str) -> String {
 /// whose grants lack `lay-schema` is refused 403 on the page with one
 /// record, nothing asked.
 ///
-/// Perturbations: in `prepare_move::lay_prepared`, drop the check of
-/// another version laid, and the lay of the other version is sent; in
-/// `cycle_schema::column`, do not read the lay laid, and Lay is offered on
-/// the laid agent; in `cycle_schema::lay`, draw no object, and the answer
-/// holds no `pre.raw`.
+/// Perturbations (each measured 2026-12-24): in
+/// `prepare_move::lay_prepared`, drop the check of another version laid,
+/// and the lay of the other version is sent; in `cycle_schema::column`, do
+/// not read the lay laid, and Lay is offered on the laid agent; in
+/// `cycle_schema::lay`, draw no object, and the answer holds no `pre.raw`;
+/// in `prepare_move::lay_asked`, skip the grant of `lay-schema`, and the
+/// person without it is answered by the store's lay (422), not 403.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[cfg(feature = "schema")]

@@ -1253,8 +1253,9 @@ mod tests {
     /// laid", "admin-con not connected", "the agent is loaded; unload it
     /// first", and any other in the Schema tab's words.
     ///
-    /// Perturbation: judge the connection before the laid schema, and a
-    /// laid agent whose admin-con is away reads "admin-con not connected".
+    /// Perturbation (measured 2026-12-24): judge the connection before the
+    /// laid schema, and a laid agent whose admin-con is away reads
+    /// "admin-con not connected".
     #[test]
     fn lay_is_disabled_with_the_first_reason_that_holds() {
         let all: BTreeSet<String> = ["lay-schema".to_owned()].into_iter().collect();

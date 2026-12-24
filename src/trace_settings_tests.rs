@@ -1324,15 +1324,27 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
 
 /// The trace store page's one line on its backup (Spec 8.5), as its
 /// template carries it.
-const ONLY_COPY_TEMPLATE: &str = "<p class=\"note\">This is the only copy of this agent's trace. Back up <code>{{ trace_store }}</code>; Weaver Web cannot see your backups.</p>";
+const ONLY_COPY_TEMPLATE: &str = "<p class=\"note\">This is the only copy of this agent's trace. Back up <code>{{ trace_store }}</code> together with Weaver Web's state, <code>{{ authority_dir }}</code> and <code>{{ dump_dir }}</code>; Weaver Web cannot see your backups.</p>";
 
-/// The line as the page draws it, naming the trace store's `folder`,
-/// escaped as the template escapes it.
-fn only_copy(folder: &std::path::Path) -> String {
-    ONLY_COPY_TEMPLATE.replace(
-        "{{ trace_store }}",
-        &html_escaped(&folder.display().to_string()),
-    )
+/// The line as the page draws it, naming the trace store's folder, the
+/// `authority`'s and the dumps' own, which no setting moves, each escaped
+/// as the template escapes it.
+fn only_copy(trace_store: &std::path::Path, authority: &std::path::Path) -> String {
+    let mut line = ONLY_COPY_TEMPLATE.to_owned();
+    for (member, folder) in [
+        ("{{ trace_store }}", trace_store.display().to_string()),
+        ("{{ authority_dir }}", authority.display().to_string()),
+        ("{{ dump_dir }}", crate::config::DUMP_DIR.to_owned()),
+    ] {
+        assert_eq!(line.matches(member).count(), 1, "{member} once in the line");
+        line = line.replace(member, &html_escaped(&folder));
+    }
+    line
+}
+
+/// The line a rig's page draws: its own trace store and authority.
+fn only_copy_of(rig: &crate::agents_tests::Rig) -> String {
+    only_copy(&rig.trace_store(), &rig.authority_dir())
 }
 
 /// `text` as askama's HTML escaper writes it: `&`, `<`, `>`, `"` and `'`.
@@ -1351,10 +1363,11 @@ fn backup_mentions(text: &str) -> usize {
 }
 
 /// **The store page says once, under its lede, where the trace's only copy
-/// stands, the same on every opening** (Spec 7.11 and 8.1; the operator's
-/// ruling of 2026-12-22): one fixed line after the lede and before the
-/// first pane, with no condition, whether the store holds no feed, holds
-/// one, or the page is of older feeds.
+/// stands and that it is backed up together with Weaver Web's state, the
+/// same on every opening** (Spec 7.11 and 8.5; the operator's ruling of
+/// 2026-12-22): one fixed line after the lede and before the first pane,
+/// with no condition, whether the store holds no feed, holds one, or the
+/// page is of older feeds.
 ///
 /// Perturbation: drop the line from `trace_store.html`, and the page fails
 /// on it at its first opening; put it inside the feeds' loop, and the page
@@ -1364,7 +1377,7 @@ async fn the_store_page_says_where_the_only_copy_stands_on_every_opening() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
-    let only = only_copy(&o.rig.trace_store());
+    let only = only_copy_of(&o.rig);
     let uri = format!("/agents/{}/trace/store", o.karl);
     let open = |uri: String| {
         let o = &o;
@@ -1402,24 +1415,34 @@ async fn the_store_page_says_where_the_only_copy_stands_on_every_opening() {
     }
 }
 
-/// **The store page's line names the folder the config names** (Spec 7.11
-/// and 8.5): on a server whose `trace_store` is not the default, the one
-/// fixed line prints that folder, and the default's path appears nowhere on
-/// the page.
+/// **The store page's line names the folders the config names, and the
+/// dumps' own** (Spec 7.11 and 8.5): the trace and Weaver Web's state are
+/// backed up and restored together, so on a server whose `trace_store` and
+/// `authority_dir` are not the defaults the one fixed line prints those two
+/// folders and the dumps' folder, which no setting moves. Neither default
+/// appears on the page, and `/var/lib/weaver` appears once, in the dumps'
+/// folder.
 ///
 /// Perturbation: print `/var/lib/weaver` in the template in place of the
-/// configured folder, and the line naming the rig's own store is not found.
+/// configured trace store, or `/var/lib/weaver/state` in place of the
+/// authority's folder and the dumps', and the line naming the rig's own
+/// folders is not found; drop the dumps' folder from the line, and it is
+/// not found.
 #[tokio::test]
-async fn the_store_pages_line_names_the_configured_folder() {
+async fn the_store_pages_line_names_the_configured_folders() {
+    use crate::config::{DATA_ROOT, DEFAULT_AUTHORITY_DIR, DEFAULT_TRACE_STORE, DUMP_DIR};
     let Some(o) = operated(&["show"]).await else {
         return;
     };
-    let folder = o.rig.trace_store();
-    assert!(
-        !folder.starts_with(crate::config::DATA_ROOT),
-        "the rig's store is not the default: {}",
-        folder.display()
-    );
+    let (trace, authority) = (o.rig.trace_store(), o.rig.authority_dir());
+    for folder in [&trace, &authority] {
+        assert!(
+            !folder.starts_with(DATA_ROOT),
+            "the rig's folder is not the default: {}",
+            folder.display()
+        );
+    }
+    assert_ne!(trace, authority);
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
@@ -1429,10 +1452,30 @@ async fn the_store_pages_line_names_the_configured_folder() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert_eq!(page.matches(&only_copy(&folder)).count(), 1, "{page}");
-    assert!(
-        !page.contains(crate::config::DATA_ROOT),
-        "the default's path on a page whose store is elsewhere: {page}"
+    let line = only_copy(&trace, &authority);
+    for folder in [
+        trace.display().to_string(),
+        authority.display().to_string(),
+        DUMP_DIR.to_owned(),
+    ] {
+        assert_eq!(
+            line.matches(&format!("<code>{}</code>", html_escaped(&folder)))
+                .count(),
+            1,
+            "{folder} once in the line: {line}"
+        );
+    }
+    assert_eq!(page.matches(&line).count(), 1, "{page}");
+    for default in [DEFAULT_TRACE_STORE, DEFAULT_AUTHORITY_DIR] {
+        assert!(
+            !page.contains(default),
+            "{default}, a default, on a page whose folder is elsewhere: {page}"
+        );
+    }
+    assert_eq!(
+        page.matches(DATA_ROOT).count(),
+        1,
+        "the data's root once, in the dumps' folder: {page}"
     );
 }
 
@@ -1453,7 +1496,7 @@ async fn a_server_with_no_backup_starts_and_draws_no_backup_notice() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
-    let only = only_copy(&o.rig.trace_store());
+    let only = only_copy_of(&o.rig);
     let mark = crate::test_log::global_capture().mark();
     let dir = crate::test_dir::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("trace")).unwrap();

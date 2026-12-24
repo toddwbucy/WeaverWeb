@@ -322,6 +322,12 @@ impl Rig {
         server_config(self.dir.path(), self.listener.address()).trace_store
     }
 
+    /// **The authority's folder the rig's config names**, a folder of its
+    /// own temporary directory and never the default.
+    pub(crate) fn authority_dir(&self) -> std::path::PathBuf {
+        server_config(self.dir.path(), self.listener.address()).authority_dir
+    }
+
     /// The operations log's lines, as the listener wrote them.
     pub(crate) fn operations_log_path(&self) -> std::path::PathBuf {
         self.dir.path().join("operations.log")

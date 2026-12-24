@@ -9,13 +9,16 @@
     whose answer is this page again; a dropped run says who dropped it and
     when. No inline script. **One fixed line under the lede** says where
     the trace's only copy stands and that it is the operator's to back up
-    (Spec 8.5): the same on every opening, with no condition and no
-    state, since Weaver Web never looks for a backup, and naming the folder
-    the config's `trace_store` names, or its default. -#}
+    together with Weaver Web's state (Spec 8.5): the same on every opening,
+    with no condition and no state, since Weaver Web never looks for a
+    backup. It names the three folders the guide says go together, each
+    as the server reads it: the trace store the config's `trace_store`
+    names, the authority `authority_dir` names, each or its default, and
+    the dumps' folder, which no setting moves. -#}
 <p class="page-stage"><span class="stage"><b>3</b> Run</span></p>
 <h1>The trace store of {{ label }}</h1>
 <p class="lede"><span class="mono">{{ agent_id }}</span></p>
-<p class="note">This is the only copy of this agent's trace. Back up <code>{{ trace_store }}</code>; Weaver Web cannot see your backups.</p>
+<p class="note">This is the only copy of this agent's trace. Back up <code>{{ trace_store }}</code> together with Weaver Web's state, <code>{{ authority_dir }}</code> and <code>{{ dump_dir }}</code>; Weaver Web cannot see your backups.</p>
 <div class="stack">
 {%- if paged %}
 <p class="note">These are older feeds. <a href="/agents/{{ agent_id }}/trace/store">The latest feeds</a></p>

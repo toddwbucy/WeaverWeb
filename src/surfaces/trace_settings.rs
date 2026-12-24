@@ -716,6 +716,13 @@ struct StorePage {
     /// (Spec 7.11 and 8.5), which the page's one fixed line on the backup
     /// prints, so the line names the folder that holds the only copy.
     trace_store: String,
+    /// **Weaver Web's state, the two folders that line names beside the
+    /// trace store** (Spec 8.5), since the trace and the state are backed
+    /// up and restored together: the authority's folder as the config
+    /// names it, or its default, and the dumps' folder, which no setting
+    /// moves ([`crate::config::DUMP_DIR`]).
+    authority_dir: String,
+    dump_dir: &'static str,
 }
 
 /// The store page's query: `before`, a feed's place, for older feeds.
@@ -802,6 +809,8 @@ pub(super) async fn store_page(
         before: before.map(|place| place.to_string()).unwrap_or_default(),
         operator: roles.iter().any(|r| r == "operator"),
         trace_store: seams.cfg.trace_store.display().to_string(),
+        authority_dir: seams.cfg.authority_dir.display().to_string(),
+        dump_dir: crate::config::DUMP_DIR,
     })
     .render()
     {

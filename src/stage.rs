@@ -53,10 +53,22 @@ pub const AUTHORITY_INIT_UNIT: &str = "weaver-web-authority-init.service";
 /// server's own account, and the timer that starts it once a day.
 pub const DUMP_UNIT: &str = "weaver-web-dump.service";
 pub const DUMP_TIMER: &str = "weaver-web-dump.timer";
-/// **How many dumps the dump keeps**, the newest; older ones are removed at
-/// each run. The template's `tail -n +8` is this plus one, which a test
-/// holds.
+/// **How many dumps the dump keeps**: the one a run wrote, which that run
+/// never removes, and the newest others of the form the unit writes; older
+/// ones are removed at each run. The prune reads the others alone, so the
+/// template's `tail -n +7` is this, which a test holds.
 pub const DUMPS_KEPT: usize = 7;
+/// **The dump's bound on its whole run**, in seconds, the template's
+/// `TimeoutStartSec=` (Spec 8.1): a oneshot has no start timeout by
+/// default, so without it a run that hangs stays `activating` and the
+/// timer starts no other. An hour is far past a dump of the store's
+/// records, and under the day between two runs.
+pub const DUMP_START_TIMEOUT_SECS: u64 = 3600;
+/// **How long pg_dump waits for a table's lock**, in milliseconds, the
+/// template's `--lock-wait-timeout=` (Spec 8.1): past it pg_dump fails with
+/// its own error in the journal, well inside the run's bound, where a lock
+/// held over a table is what kept it.
+pub const DUMP_LOCK_WAIT_MS: u64 = 60_000;
 
 const SERVER_TEMPLATE: &str = include_str!("../install/units/weaver-web.service.in");
 const AUTHORITY_INIT_TEMPLATE: &str =
@@ -319,14 +331,27 @@ pub fn account_ok(member: &str, a: &str) -> anyhow::Result<()> {
 /// a lowercase letter or `_`, then lowercase letters, digits, `_` or `-`,
 /// at most 63, PostgreSQL's longest name. pg_dump then reads it as a name
 /// and never as a connection string or an option, and the unit's command
-/// line quotes nothing around it.
+/// line quotes nothing around it. An uppercase letter is refused with its
+/// reason: PostgreSQL folds a name written without quotes to lowercase and
+/// pg_dump reads its argument as written, so a mixed-case name is one
+/// database quoted and another unquoted, and the stage takes only a name
+/// that reads the same either way.
 pub fn database_ok(member: &str, d: &str) -> anyhow::Result<()> {
     let mut bytes = d.bytes();
     let first_ok = matches!(bytes.next(), Some(b'a'..=b'z' | b'_'));
     let rest_ok = bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'));
     if !first_ok || !rest_ok || d.len() > 63 {
+        // **A mixed-case name is told why** (Spec 8.1; measured 2026-12-24
+        // on PostgreSQL 18: a database made under an unquoted mixed-case
+        // name is stored in lowercase, and pg_dump given the name as typed
+        // finds no such database).
+        let why = if d.bytes().any(|b| b.is_ascii_uppercase()) {
+            "it holds an uppercase letter, and PostgreSQL folds a name written without quotes to lowercase while pg_dump reads its argument as written, so the stage takes only a name that reads the same either way (name the database as `psql -l` lists it): "
+        } else {
+            ""
+        };
         bail!(
-            "{member} {d:?} is not a database name the dump carries: a lowercase letter or _, then lowercase letters, digits, _ or -, at most 63"
+            "{member} {d:?} is not a database name the dump carries: {why}a lowercase letter or _, then lowercase letters, digits, _ or -, at most 63"
         );
     }
     Ok(())

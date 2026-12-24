@@ -13,9 +13,10 @@ agent page shows the staged loop with an Install button), remove_loop likewise".
 
 This act is the Spec of that ruling, before its code:
 
-1. The install, and gate-con's enrollment with it, and the removal happen only on a person's
-   click on the agent page. This reverses section 2.17's "An install a session asks has no person confirming it at
-   the time" and the hooks' `install_loop`; the planned hooks enrollment is withdrawn.
+1. The install, and gate-con's enrollment with it, and the removal happen only on a person's click
+   on the agent page. This reverses section 2.17's "An install a session asks has no person
+   confirming it at the time" and the hooks' `install_loop`; the planned hooks enrollment is
+   withdrawn.
 2. A session stages a loop: a saved version it names becomes an install request for a person.
    The operator approved this shape on 2026-12-24:
    - the staging is reported to the session in its answer, and in `changes` once a person acts
@@ -32,8 +33,8 @@ This act is the Spec of that ruling, before its code:
    a request a person approves with the existing Remove form, filled in from the request, or
    dismisses. Every other choice of the text is marked as its own election, pending the
    operator's word.
-3. `install_loop` and `remove_loop` leave the door, by the same ruling. Until the code act lands, the tree still
-   serves them, and the text says so where it names them.
+3. `install_loop` and `remove_loop` leave the door, by the same ruling. Until the code act lands,
+   the tree still serves them, and the text says so where it names them.
 4. `loops` and `read_loop` read the agent through admin-con. The Spec says whether a session
    needs them, given the operator's second sentence; where it does not, they leave the door
    too.

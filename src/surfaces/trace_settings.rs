@@ -712,6 +712,10 @@ struct StorePage {
     /// Whether the reader holds `operator` on the agent, and so is offered
     /// each closed run's drop.
     operator: bool,
+    /// **The trace store's folder as the config names it**, or its default
+    /// (Spec 7.11 and 8.5), which the page's one fixed line on the backup
+    /// prints, so the line names the folder that holds the only copy.
+    trace_store: String,
 }
 
 /// The store page's query: `before`, a feed's place, for older feeds.
@@ -797,6 +801,7 @@ pub(super) async fn store_page(
         paged: before.is_some(),
         before: before.map(|place| place.to_string()).unwrap_or_default(),
         operator: roles.iter().any(|r| r == "operator"),
+        trace_store: seams.cfg.trace_store.display().to_string(),
     })
     .render()
     {

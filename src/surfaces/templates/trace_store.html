@@ -10,11 +10,12 @@
     when. No inline script. **One fixed line under the lede** says where
     the trace's only copy stands and that it is the operator's to back up
     (Spec 8.5): the same on every opening, with no condition and no
-    state, since Weaver Web never looks for a backup. -#}
+    state, since Weaver Web never looks for a backup, and naming the folder
+    the config's `trace_store` names, or its default. -#}
 <p class="page-stage"><span class="stage"><b>3</b> Run</span></p>
 <h1>The trace store of {{ label }}</h1>
 <p class="lede"><span class="mono">{{ agent_id }}</span></p>
-<p class="note">This is the only copy of this agent's trace. Back up <code>/var/lib/weaver</code>; Weaver Web cannot see your backups.</p>
+<p class="note">This is the only copy of this agent's trace. Back up <code>{{ trace_store }}</code>; Weaver Web cannot see your backups.</p>
 <div class="stack">
 {%- if paged %}
 <p class="note">These are older feeds. <a href="/agents/{{ agent_id }}/trace/store">The latest feeds</a></p>

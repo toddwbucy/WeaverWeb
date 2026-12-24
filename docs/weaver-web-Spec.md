@@ -13274,7 +13274,9 @@ back to the latest; each feed with its latest 100 runs and its latest 100 breaks
 count of those not shown, read in one query per level whatever the number of feeds. The
 catalog's rows are never removed, so its page never reads all of them. **Under its lede the
 page carries one fixed line**, "This is the only copy of this agent's trace. Back up
-`/var/lib/weaver`; Weaver Web cannot see your backups.", the same on every opening, with no
+`<folder>`; Weaver Web cannot see your backups.", where `<folder>` is the trace store's
+folder as the config's `trace_store` names it, `/var/lib/weaver/trace` where it names none,
+so the line names the folder that holds the only copy. The same on every opening, with no
 condition and no state (the operator's ruling of 2026-12-22, section 8.5).
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
@@ -16449,17 +16451,19 @@ naming the setting and the path, and where no authority stands at `authority_dir
 path, so moving a store later is a systems step: stop the server, move the folder, set
 or unset the setting, start.
 
-**Recommended, never forced.** Weaver Web says to back up `/var/lib/weaver` in two
-places: the operator's install guide (`docs/operator/install.md`), and one fixed line
-under the lede of each agent's trace store page (section 7.11), "This is the only copy
-of this agent's trace. Back up `/var/lib/weaver`; Weaver Web cannot see your backups."
-The line is the same on every opening, with no condition and no state, and names the
-default whatever `trace_store` names. It is not a pane, an alert, a banner or a mark,
-and it has nothing to dismiss. **Nothing else is said or done about a backup**: no start
-refusal, alert, banner, log line or repeated notice, and no reading of the filesystem's
-or the hypervisor's backup state. The dump timer is an offer and not a check: the install
-lays it, the guide says what it writes and how to turn it off, and nothing reads whether
-it ran.
+**Recommended, never forced.** Weaver Web says to back up its data in two places: the
+operator's install guide (`docs/operator/install.md`), which names `/var/lib/weaver`,
+and one fixed line under the lede of each agent's trace store page (section 7.11), "This
+is the only copy of this agent's trace. Back up `<folder>`; Weaver Web cannot see your
+backups.", where `<folder>` is the trace store's folder as `trace_store` names it, or
+its default. The line is the same on every opening, with no condition and no state, and
+names the folder the server writes the trace into, so a store moved elsewhere is the one
+the line names. It is not a pane, an alert, a banner or a mark, and it has nothing to
+dismiss. **Nothing else is said or done about a backup**: no start refusal, alert,
+banner, log line or repeated notice, and no reading of the filesystem's or the
+hypervisor's backup state. The dump timer is an offer and not a check: the install lays
+it, the guide says what it writes and how to turn it off, and nothing reads whether it
+ran.
 
 ## 9. What is enforced, and by which instrument
 
@@ -17084,8 +17088,9 @@ it ran.
 | the server's unit lays the data's directories under the config's defaults, and the stage renders the store's dump, run as the server's account into the state's `database/` folder, keeping the newest seven, and its daily timer (sections 8.1 and 8.5) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop `weaver/models` from the server's `StateDirectory=`, or point the dump's `cd` elsewhere, and the comparison with the config's defaults fails; and `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, the staged command run with a stand-in pg_dump in a temporary folder: keep eight (`tail -z -n +9`), and eight dumps remain; drop the removal of a partial file, and a cut run's stays (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads both new units |
 | the authority's init is a unit of its own, started once by hand, never at boot, under the server's own `StateDirectory=` line, and the server's unit never mints (sections 8 and 8.1) | `the_authority_is_made_once_by_hand_and_the_server_never_mints` in `src/stage_tests.rs`: drop `weaver/models` from the init unit's `StateDirectory=`, and it differs from the server's; give the init unit `WantedBy=multi-user.target`, and it is started at boot; add an `ExecStartPre=` running `authority init` to the server's unit, and the server mints at its start (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads the init unit |
 | the dump orders after `postgresql.service`; its prune counts only regular files named as a dump, reading each name whole; and a dump that fails leaves its partial file, makes no dump and removes none (section 8.1) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop the dump's `After=postgresql.service`, and its line is missing; `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, a directory named as a dump and a dump whose name holds a blank among the older ones: drop `-type f`, and the directory is counted among the seven, so six dumps remain; split the names on blanks (no `-print0`, `-z` or `-0`), and the blank's dump stays, so eight remain; `a_dump_that_fails_leaves_no_dump_and_removes_none`, a stand-in pg_dump that writes a partial file and exits 1: rename whatever pg_dump answered (`; mv` for `&& mv`), and the partial file becomes a dump and the prune removes three older ones (each measured 2026-12-24) |
-| the trace store page carries one fixed line under its lede, that it is the agent's only copy of its trace and to back up `/var/lib/weaver`, the same on every opening (sections 7.11 and 8.5) | `the_store_page_says_where_the_only_copy_stands_on_every_opening` in `src/trace_settings_tests.rs`, opened with no feed, with one and for older feeds: drop the line from `trace_store.html`, and the page fails on it at its first opening; draw it inside the feeds' loop, and the page holding no feed fails (each measured 2026-12-24) |
-| a backup is recommended and never forced: no start refusal, alert, banner, log line or repeated notice about a backup, and no read of any backup's state; the store page's fixed line is the one mention (section 8.5) | `a_server_with_no_backup_starts_and_draws_no_backup_notice` in `src/trace_settings_tests.rs`: the start's storage check passes on stores no backup ever touched, the catch opens, and no page, alert, operations log line or log line names a backup beyond the fixed line; draw a backup's note on the agent page, and the agent page fails; make `storage` refuse a store holding no backup, and the start fails. And `no_code_says_a_word_of_a_backup_but_the_store_pages_line` in the same file, a scan of every source line outside tests and comments and every template outside its comments: log a line naming a backup in `serve`, and the scan names its file and line (each measured 2026-12-24) |
+| the trace store page carries one fixed line under its lede, that it is the agent's only copy of its trace and to back up the trace store's folder, the same on every opening (sections 7.11 and 8.5) | `the_store_page_says_where_the_only_copy_stands_on_every_opening` in `src/trace_settings_tests.rs`, opened with no feed, with one and for older feeds: drop the line from `trace_store.html`, and the page fails on it at its first opening; draw it inside the feeds' loop, and the page holding no feed fails (each measured 2026-12-24) |
+| the store page's line prints the folder the config's `trace_store` names, and on a store elsewhere the default's path appears nowhere on the page (sections 7.11 and 8.5) | `the_store_pages_line_names_the_configured_folder` in `src/trace_settings_tests.rs`, on a rig whose store is a temporary folder: print `/var/lib/weaver` in `trace_store.html` in place of the configured folder, and the line naming the rig's own store is not found (measured 2026-12-24) |
+| a backup is recommended and never forced: no start refusal, alert, banner, log line or repeated notice about a backup, and no read of any backup's state; the store page's fixed line is the one mention (section 8.5) | `a_server_with_no_backup_starts_and_draws_no_backup_notice` in `src/trace_settings_tests.rs`: the start's storage check passes on stores no backup ever touched, the catch opens, and no page, alert, operations log line or log line names a backup beyond the fixed line; draw a backup's note on the agent page, and the agent page fails; make `storage` refuse a store holding no backup, and the start fails. And `no_code_says_a_word_of_a_backup_but_the_store_pages_line` in the same file, a scan of every source line outside tests and comments and every template outside its comments, each named by its own line number in the file: log a line naming a backup in `serve`, and the scan names its file and line (each measured 2026-12-24); `the_backup_scan_names_the_files_own_line`: number the lines after dropping the comments, and a Rust line is named one line early and a template's two (measured 2026-12-24) |
 | the server asks `trace_full` at every opening of the trace connection with the store's values, audited as its own, and after a person's change; the answer lands on the agent's row (section 7.11, migration `0081`) | `each_opening_is_asked_trace_full_with_the_stores_values` in `src/link/trace_setting_tests.rs`: ask only at an instance the catch has not met, and the third opening, of the same instance, is not asked |
 | admin-con carries `trace_full` on a control connection of its own, outside its invocation slot, so a change goes through while a held load runs (section 7.11) | `a_change_goes_through_while_a_held_load_runs` in `src/link/trace_setting_tests.rs`: have the worker wait for the invocation slot to free before it asks, and the ask waits behind the load until its bound, a fault coming in place of the answer |
 | past four waiting a `trace_full` is answered `busy` and never asked, and the four are asked in the order received; no answer within 10 seconds of its receipt is `unknown`; a hello stating no `feed` asks none (section 7.11) | `past_four_waiting_a_trace_full_is_answered_a_fault_and_never_asked`, `no_answer_within_the_bound_is_answered_unknown` and `below_version_11_a_trace_full_is_answered_and_never_asked` in `src/link/trace_setting_tests.rs`: let the queue hold five, and the fault never comes; drop the worker's bound, and no fault comes |

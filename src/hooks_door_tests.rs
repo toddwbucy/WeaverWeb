@@ -2974,14 +2974,14 @@ impl Rig {
             (held.path, held.version, held.closed),
             (HeldPath::Hooks, 1, None)
         );
+        assert!(
+            !opened(self),
+            "the folder stays closed to the operator's account"
+        );
         assert_eq!(
             relay.seen(),
             ["hooks_force_close"],
             "weaver-claude was asked nothing after the force-close"
-        );
-        assert!(
-            !opened(self),
-            "the folder stays closed to the operator's account"
         );
         assert!(
             access_list(&self.folder().join("loops"))

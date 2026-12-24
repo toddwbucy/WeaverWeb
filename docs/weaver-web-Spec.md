@@ -7635,8 +7635,9 @@ Confirm stands and the box is paired it opens the agent page, at this address un
 2026-12-24 and at the data cycle's since (section 6.5, act (e), R0); before that it opens
 the setup's Agent step. On this page an admin reading an agent whose setup is paired sees
 the setup's steps in the rail, the Agent tab marked; anyone else sees the stage's mark
-alone; and every reader sees the agent page's two views beside them, the loop and the
-database. **The head**
+alone; and every reader sees the agent page's views beside them, the data cycle, the
+database and the board (the loop and the database until section 6.5's page stood, and
+the ring's link until 2026-12-24). **The head**
 names the agent, its maintenance mark (in maintenance where the register row says
 `unloaded`, live where it names another state, and that the state was never read where it
 names none), the tuple's chips, and Run end to end drawn disabled with its reason. **The
@@ -10784,8 +10785,8 @@ reads. Act (c) is editing in place. Act (d) builds the faces the operator approv
 2026-12-18 (a conversation per routes position,
 Install tables, named loops) on this page, after WeaverAgent's act S15-B reaches its main.
 Act (e) retires section 6.3's three views, once (b) to (d) cover what they do, and the
-board with them, in four stages (the operator's ruling of 2026-12-18). **R0 landed on
-2026-12-24** and removes nothing: the code this page, the hooks (section 2.17) and the
+board with them, in four stages (the operator's ruling of 2026-12-18). **R0, the act of
+2026-12-24,** removes nothing: the code this page, the hooks (section 2.17) and the
 other kept pages read moves out of the modules the later stages delete (the steps an ask
 shares and what came of it to `surfaces::ask`, a loop's install's words to
 `surfaces::cycle_loops`, what an install of the tables gathers and says to

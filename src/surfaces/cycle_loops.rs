@@ -865,7 +865,6 @@ mod tests {
     ///
     /// Perturbation: say a stop at the write as a stop before it, and its
     /// words claim the credential still reads none.
-    #[cfg(feature = "enrollment")]
     #[test]
     fn gate_cons_words_promise_only_what_is_known() {
         let said = |step| {

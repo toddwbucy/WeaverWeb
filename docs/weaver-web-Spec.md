@@ -3577,16 +3577,19 @@ space, and the latest twenty pulls with their record and progress, a queued or r
 pull with its cancel, re-fetched every 15 s through the session's background read. The models page
 that asks a pull is a later act's.
 
-**The cache is the directory `model_cache` names**, optional and with no default. Unset,
-a pull is refused and the page says why. Set, the server refuses to start where it is
-not an absolute path to a directory the server can create a file in. The install sets
-it, inside the Weaver Web install on an appliance's console and to the user's Hugging
-Face cache on a host, so a host's models already pulled there are found, and no path
-enters this repository. On a host the console is the only account that talks to Hugging
-Face and the only writer of that directory, and agents read the model in place,
-read-only, through a group (the operator's rulings of 2026-11-16 (setup pages), items 11
-and 13 of their addendum). **The console writes Hugging Face's cache layout itself**, so
-no Hugging Face tool is needed on the machine:
+**The cache is the directory `model_cache` names**, `/var/lib/weaver/models` where the
+config names none (the operator's ruling of 2026-12-22, section 8.5): beside Weaver Web's
+state and not in it, since a model is pulled again by its repository and pinned commit.
+Another path may be named, and there is no "off": the server refuses to start where it
+is not an absolute path to a directory the server can create a file in, naming the
+setting and the path (`ServerConfig::storage`). On a host the install may name the
+user's Hugging Face cache, so a host's models already pulled there are found. The
+puller's code still holds a puller with no cache, which refuses every pull and whose
+page says why; the server never builds one. On a host the console is the only account
+that talks to Hugging Face and the only writer of that directory, and agents read the
+model in place, read-only, through a group (the operator's rulings of 2026-11-16 (setup
+pages), items 11 and 13 of their addendum). **The console writes Hugging Face's cache
+layout itself**, so no Hugging Face tool is needed on the machine:
 
 - `models--<owner>--<name>/blobs/<id>`, where `<id>` is the SHA-256 for an LFS file and
   the git blob id for a file kept in git, and `<id>.incomplete` beside it while the file
@@ -13137,13 +13140,17 @@ from: weaver-web
 to: web-the-catch-keeps-each-line-once-and-says-each-break
 ```
 
-**Storage: the catalog in the database, the contents as files.** The files live under the
-configured `trace_store`, a directory on the storage attached to the server's machine,
-required for a server whose agents speak version 11 and refused at start where it is not a
-directory the server can write. No path of it enters the repository. **Where it is not
-configured**, the server sends no `feed_next` to an admin-con that states `feed`, so no
-trace connection opens and the service holds the agent's lines; the operations log and the
-agent's alerts say the trace is not caught. **One file per run**,
+**Storage: the catalog in the database, the contents as files.** The files live under
+`trace_store`, `/var/lib/weaver/trace` where the config names none (the operator's ruling
+of 2026-12-22, section 8.5), a directory on the storage attached to the server's machine.
+Another path may be named, and there is no "off": the server refuses to start where it is
+not an absolute path to a directory it can create a file in, naming the setting and the
+path (`ServerConfig::storage`), so a machine that never laid it is refused and never
+served quietly. **Until the catch opens**, a moment after the listener starts, and on a
+listener a test starts with no catch, the server sends no `feed_next` to an admin-con that
+states `feed`, so no trace connection opens and the service holds the agent's lines; the
+operations log and the agent's alerts say the server's catch is not open, and the agent's
+page says the trace is not caught. **One file per run**,
 from its `run` line through its `end` line, and one per feed for the lines outside every run
 (the `feed` line, a `gap` or `on_full` between runs). A run's file is named by its feed's
 identity and the number of its `run` line, never by the `load` event's `run`, which follows
@@ -13265,7 +13272,10 @@ bounded** (the operator's approval of 2026-12-21): the agent's latest 20 feeds, 
 to the 20 before the last shown (`?before=` its place, any other value 400), which links
 back to the latest; each feed with its latest 100 runs and its latest 100 breaks, and a
 count of those not shown, read in one query per level whatever the number of feeds. The
-catalog's rows are never removed, so its page never reads all of them.
+catalog's rows are never removed, so its page never reads all of them. **Under its lede the
+page carries one fixed line**, "This is the only copy of this agent's trace. Back up
+`/var/lib/weaver`; Weaver Web cannot see your backups.", the same on every opening, with no
+condition and no state (the operator's ruling of 2026-12-22, section 8.5).
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
 is our administrative console so this is where that decision is made by the operator NOT in
@@ -13767,8 +13777,10 @@ verbs, the trace and the setup's asks on admin-con and the admin plane, as built
 
 **The server's authority is durable state and is never minted at start.**
 Its key and certificate are created once by an explicit register verb, the
-first of them, run before any agent is registered; they are stored at a
-path the server's config names and never in a repository, loaded before
+first of them, run before any agent is registered; they are stored in the
+directory the config's `authority_dir` names, `/var/lib/weaver/state/authority`
+where it names none (the operator's ruling of 2026-12-22, section 8.5), and
+never in a repository, loaded before
 the listener starts, and **the server refuses to start rather than mint a
 new one when they are absent**. An authority minted at start would strand
 every installed connector after the first restart, since each client
@@ -14370,16 +14382,37 @@ operator applies; no privileged invocation stands in the repository, per
 section 7.2 and section 9's row. **No account, group or sudo
 rule is created**: those are WeaverAgent's (`create-agent.sh`), so the
 install requires them and refuses by name where one is missing at apply.
-Whether the repository's own locations may become overridable defaults, and
-whether a script the operator runs as root to apply the staged files stands
-outside the one-privileged-invocation rule, are the operator's, named in
-section 10.
+**The data's locations are the one exception to the first rule**: the
+operator's ruling of 2026-12-22 makes `/var/lib/weaver/trace` and
+`/var/lib/weaver/state` fixed defaults, and with them the model cache's
+`/var/lib/weaver/models` (section 8.5), which the server's unit lays.
+Whether the repository's other locations (the programs, the units, the
+config root) may become overridable defaults, and whether a script the
+operator runs as root to apply the staged files stands outside the
+one-privileged-invocation rule, are the operator's, named in section 10.
 
-**Four units, three of them templates.** `weaver-web.service` runs the
+**Six units, three of them templates.** `weaver-web.service` runs the
 server, with `TimeoutStopSec=90` (`listen::UNIT_STOP_SECS`): the server's
 own stop takes at most 75 seconds for its connections and 5 for its
 blocking tasks (section 2.13, #476), so it exits on its own before the
-service manager's timeout. `weaver-web-gate-con@.service` and `weaver-web-admin-con@.service`
+service manager's timeout. **It lays the directories the data stands in**
+(section 8.5): `StateDirectory=weaver/trace weaver/state
+weaver/state/authority weaver/state/database weaver/models`, so the service
+manager makes each under `/var/lib` at every start, owned by the server's
+account, on a drive mounted at `/var/lib/weaver` or on the root disk alike,
+before the server reads its config. **`weaver-web-dump.service` dumps the
+store**, started once a day by `weaver-web-dump.timer` (`OnCalendar=daily`,
+`Persistent=true`, so a day missed while the machine was off is dumped at
+its next start): `pg_dump -Fc` as the server's own account, which the
+database admits by peer authentication with no password and no privilege,
+into `/var/lib/weaver/state/database/`, a folder it names with its own
+`StateDirectory=`. A dump is written under a name of its own and renamed
+into place once whole, so a run cut short leaves no dump that looks whole,
+and the next run removes what it left; the newest seven are kept
+(`stage::DUMPS_KEPT`) and older ones removed. The two are an offer and not
+a check (section 8.5): nothing reads whether a dump ran, and the operator
+who takes the database another way disables the timer.
+`weaver-web-gate-con@.service` and `weaver-web-admin-con@.service`
 run the connectors, the instance being the agent's name, so one file per
 plane serves every agent on a box and each agent's connectors start, stop
 and fail apart. **The instance is the agent's name as written, never escaped**: a
@@ -14531,8 +14564,12 @@ repository, read by the staging tool alone:
   drop-ins are placed in; `config_root`, the directory holding the server's
   `config.toml` and `connectors/<agent>/admin/` beneath it; `agents_root`, the
   folder holding each agent's own folder of settings on its box (below).
-- **`[server]`, where the server's unit is staged**: `account`, and
-  `binary`, the built `weaver-web` to place.
+- **`[server]`, where the server's unit is staged**: `account`,
+  `binary`, the built `weaver-web` to place, and `database`, the server's
+  database by name, which the dump's unit reads as the server's account.
+  **`database` is new on 2026-12-24 and required**: a parameter file written
+  before it stages nothing until the line is added, and the refusal names
+  the missing member.
 - **`[connectors]`, where the connectors are staged**: `gate_account`,
   `admin_account`, `gate_group` and `admin_group` (each connector's unit's
   `Group=`, and the group of its folder, config and key file),
@@ -14604,7 +14641,10 @@ read (whitespace, quotes, the backslash, `%`, `$`, `;` and `:`), so each is
 written into a unit as it stands; `admin_path` one or
 more such directories joined by `:`; every account a portable user name (a
 lowercase letter or `_`, then lowercase letters, digits, `_` or `-`, at most
-32); `name` letters, digits, `_` and `-`, and `box` those and `.`, not `.`
+32); `database` a lowercase letter or `_`, then lowercase letters, digits,
+`_` or `-`, at most 63, so pg_dump reads it as a name and never as a
+connection string or an option; `name` letters, digits, `_` and `-`, and
+`box` those and `.`, not `.`
 or `..`, the grammar `register` holds them to, so a name is also a systemd
 instance name that needs no escaping; no `name` twice; no member
 the tool does not know, so a misspelled member is a refusal and not a
@@ -14625,7 +14665,7 @@ only what that run made, so a second run on the same `<out>`, whose check
 passed before the first wrote, is refused at the tree's make and removes
 nothing of the first's. It writes, under `<out>`:
 
-- **`files/`**, a tree mirroring each destination: the four units, each
+- **`files/`**, a tree mirroring each destination: the six units, each
   admin-con instance's stop-timeout drop-in, and each agent's two
   connector configs, each beside its key file in its plane's folder. **A
   connector config is its handover file, unchanged, then the box facts from
@@ -14695,8 +14735,9 @@ constituent anywhere else fails the install, named: the operator unloads the
 agent and examines the box's provisioning before another load. The check is
 the install's, once, and drives no behaviour of admin-con's (section 8).
 
-**Not in this act**, each waiting on what is named: the locations as
-overridable defaults, and a script that applies the staged directory
+**Not in this act**, each waiting on what is named: the other locations
+(the programs, the units, the config root) as overridable defaults, and a
+script that applies the staged directory
 (the operator's rulings, section 10); the restart policy (the same);
 squashing the migrations into one schema file, which epic #18's install
 item carried under the operator's ruling of 2026-10-08 that no deployment
@@ -16319,6 +16360,72 @@ the test at its start, is the only `claude` on the child's `PATH`, and `weaver-c
 refuses to spawn under test without it. The API's check is tested against a fake API at
 a local address, through the same seam that sets the API's base.
 
+### 8.5 Where Weaver Web keeps its data
+
+**The operator's ruling of 2026-12-22**, in the operator's words:
+
+1. "Traces live at /var/lib/weaver/trace. Weaver Web's own state lives at
+   /var/lib/weaver/state. The paths are fixed defaults."
+2. "The operator may mount one drive at /var/lib/weaver for both, or use the root disk if
+   it is sized for them. No second drive is required."
+3. "Backup and redundancy of that storage are the operator's job, as normal hypervisor
+   administration. The docs say it must be storage the operator backs up, not only
+   mirrored."
+
+**`/var/lib/weaver` must be on storage the operator backs up.** A mirror is not a backup:
+it copies a deletion, a corruption or a bad upgrade at once. The database's dump and the
+trace store are taken at one point in time and restored together, since a database
+restored alone cuts the trace's files back to the lengths it names.
+
+**The layout under `/var/lib/weaver`:**
+
+- `trace/<agent>/<feed>/run-<n>.ndjson` and `trace/<agent>/<feed>/feed.ndjson`: the
+  trace store, `trace_store`'s default (section 7.11), a folder per agent and in it one
+  per feed. It is the only copy of every agent's trace, since an agent keeps its lines
+  only until Weaver Web acknowledges them.
+- `state/`, Weaver Web's own records and its authority:
+  - `state/authority/`, `authority_dir`'s default (section 8). Every pairing's credential
+    is minted under it, so a backup of `state/` holds the authority's private key and is
+    kept as the operator keeps keys.
+  - `state/database/`, the store's daily dump, which the install's dump unit writes
+    (section 8.1). The store holds Weaver Web's own records: the register, the pairings
+    and their setups, the tuples, the load and unload records with their hashes, the
+    audit, the persons and grants, and the saved versions of schemas, loops, prompts,
+    entries and rows. None of these is an agent's state, which the agent keeps.
+- `models/`, the model cache, `model_cache`'s default (section 2.15), beside `state/`
+  and not in it: a model is pulled again by its repository and pinned commit, so the
+  operator may leave it out of a backup.
+
+**Postgres's data directory stays where the distribution puts it.** Moving it under
+`state/` would change the distribution's unit and the path its upgrade tools assume,
+relabel its files where the system labels them, and give a backup that is only
+consistent where the whole volume is snapshotted at once. The dump is consistent by
+itself and lands where the backup already reaches. **Out of `state/`**: the drafts folder
+and `weaver-claude`'s own folder (section 8.4) stay where their install puts them, since
+the drafts are work in progress and not Weaver Web's records, and the operations log is a
+log (section 2.14).
+
+**Each location is a setting with a default**, and another path may be named. Unset is
+the default, and there is no "off": a server that never names `trace_store` catches every
+agent's trace into `/var/lib/weaver/trace`. `serve` refuses to start where the trace
+store or the model cache is not an absolute path to a directory it can create a file in,
+naming the setting and the path, and where no authority stands at `authority_dir`
+(section 8). That refusal is about writing, never about a backup. The catalog names no
+path, so moving a store later is a systems step: stop the server, move the folder, set
+or unset the setting, start.
+
+**Recommended, never forced.** Weaver Web says to back up `/var/lib/weaver` in two
+places: the operator's install guide (`docs/operator/install.md`), and one fixed line
+under the lede of each agent's trace store page (section 7.11), "This is the only copy
+of this agent's trace. Back up `/var/lib/weaver`; Weaver Web cannot see your backups."
+The line is the same on every opening, with no condition and no state, and names the
+default whatever `trace_store` names. It is not a pane, an alert, a banner or a mark,
+and it has nothing to dismiss. **Nothing else is said or done about a backup**: no start
+refusal, alert, banner, log line or repeated notice, and no reading of the filesystem's
+or the hypervisor's backup state. The dump timer is an offer and not a check: the install
+lays it, the guide says what it writes and how to turn it off, and nothing reads whether
+it ran.
+
 ## 9. What is enforced, and by which instrument
 
 | claim | instrument |
@@ -16504,7 +16611,7 @@ a local address, through the same seam that sets the API's base.
 | no privileged invocation exists in the repository (section 7.2) | perturbation, `tests/no_privilege.rs`: it reads every tracked file outside `docs/`, never following a symlink, comment lines aside by each file's syntax and Markdown read in its fences only, for a privilege-escalating program named as a word, a setuid family call, a child's user or group set on a command, and a setuid or setgid mode bit, with no file excepted; shown to fail when one of each family is planted, in Rust and in a README fence, and in the two files that once held admin-con's sudo invoker. Restore that invoker's file, tracked, and the test is red (measured 2026-11-27). No test reaches a privileged program: admin-con's verbs reach the fake service of `src/link/fake_service.rs`, which runs no program |
 | the staged units carry section 8.1's properties, and admin-con's sets nothing the contract forbids | perturbation in `src/stage_tests.rs`, rendering with invented parameters into a temporary directory: drop `UMask`, `KillMode=mixed`, the stop timeout or `PATH` from a template, and the read of the rendered unit fails; plant one directive of each of section 8.1's five forbidden groups in admin-con's template, and the read fails; drop the renderer's refusal of a placeholder it does not fill, and its test renders such a template instead of refusing it. And the service manager's own verifier: each rendered unit, instanced, passes `systemd-analyze verify` with nothing on its error stream, since the verifier warns and still exits 0 on an unknown key or a value it cannot parse (measured 2026-11-11, systemd 262); the test prints a `skipped:` line where the verifier is absent |
 | a staged connector config is its handover file, the box facts and `key_file`, beside its handover key, and loads under the connector's own loader of the config alone | perturbation in `src/stage_tests.rs`: drop a box fact from the composition, and the connector's loader refuses the staged file; drop the key's check against its config's certificate, and another credential's key stages beside it; stage an admin plane's handover file as gate-con's, or one naming another agent, and the tool refuses at the staged file's load and leaves `<out>` as it found it; drop that load, or the agent's check, or the removal after a refusal, and the case stages or leaves `<out>` behind |
-| the staging tool refuses every parameter out of shape, and a refusal writes nothing | perturbation in `src/stage_tests.rs`, one case per refusal: a missing member, an unknown member, a relative path, a `..` component, a trailing separator, a character a unit would read, a relative element of admin-con's `PATH`, an account or a name out of its grammar, a name twice, an agent without `[connectors]`, a handover with no agent, an agent with no handover, a file that stages nothing, a program that is a directory or a symlink, a handover file that is missing, a symlink, a directory, open to others or not the operator's own, a location that is a program's destination or lies under one, an `<out>` that is not empty, open to others or not the operator's own; drop each check and its case stages instead, or is refused for another reason, which the case's expected reason catches; after every refusal `<out>` is absent, or as it stood, and a refusal after the writes began empties an `<out>` that stood empty. And a second run on the same `<out>`, its check passed before the first wrote, with `<out>` absent and with it standing empty: refused, the first run's files and manifest unchanged; make `files/` without exclusion, or let a run that made nothing remove `<out>`, and the test fails. And a relative `<out>` with a `.` component and repeated and trailing separators is taken against the working directory and stages, a `..` kept and refused: drop the normalization, and the case is refused for its `.` |
+| the staging tool refuses every parameter out of shape, and a refusal writes nothing | perturbation in `src/stage_tests.rs`, one case per refusal: a missing member, an unknown member, a relative path, a `..` component, a trailing separator, a character a unit would read, a relative element of admin-con's `PATH`, an account, a database or a name out of its grammar, a missing database, a name twice, an agent without `[connectors]`, a handover with no agent, an agent with no handover, a file that stages nothing, a program that is a directory or a symlink, a handover file that is missing, a symlink, a directory, open to others or not the operator's own, a location that is a program's destination or lies under one, an `<out>` that is not empty, open to others or not the operator's own; drop each check and its case stages instead, or is refused for another reason, which the case's expected reason catches; after every refusal `<out>` is absent, or as it stood, and a refusal after the writes began empties an `<out>` that stood empty. And a second run on the same `<out>`, its check passed before the first wrote, with `<out>` absent and with it standing empty: refused, the first run's files and manifest unchanged; make `files/` without exclusion, or let a run that made nothing remove `<out>`, and the test fails. And a relative `<out>` with a `.` component and repeated and trailing separators is taken against the working directory and stages, a `..` kept and refused: drop the normalization, and the case is refused for its `.` |
 | an appliance image stages the connectors' half and nothing of an agent | perturbation in `src/stage_tests.rs`, `an_image_stages_the_connectors_programs_and_templates_and_nothing_of_an_agent`, the manifest compared whole with the rendered units' lines and every file written: refuse `[connectors]` with no agent as before, and the image is refused; admit a handover with no agent, or an agent with no handover, and `every_parameter_out_of_shape_is_refused_and_writes_nothing` stages the case or refuses it for another reason (3 cases, each caught) |
 | the manifest names every directory and file with its owner, group, mode and sum, parents first | perturbation in `src/stage_tests.rs`, the manifest read line by line against the parameters: give a connector config another mode or owner, list a file before its directory, or leave a binary's sum out, and the read fails |
 | a staged backfill is bounded as admin-con bounds it | perturbation in `src/stage_tests.rs`, `a_staged_backfill_is_bounded_as_admin_con_bounds_it`: absent, the staged admin-con config carries no member and loads with admin-con's default; zero and admin-con's bound each stage and load as given, the other agent untouched, and gate-con's config carries none; one past the bound is refused naming the agent's parameter, and no `<out>` is made; drop the bound, tighten it to refuse the bound itself, refuse zero, leave the value out of admin-con's config or put it in gate-con's, and the case fails |
@@ -16612,7 +16719,7 @@ a local address, through the same seam that sets the API's base.
 | the base's identity is computed at a start that finds it owed, and once the puller verifies a decoder's pull, and is "not read" until then | perturbation in `src/setup_models_tests.rs`, `the_base_identity_is_owed_until_a_start_hashes_it` and `a_verified_pull_wakes_the_hasher`, each waiting ten seconds against the hasher's idle recheck of fifteen: let the hasher wait before its first read, and a start with no word pending leaves the identity owed; drop the puller's word at a verified pull, and the running hasher misses it; show the identity read while it is owed, and the first test names it (each measured). `a_git_kept_decoder_part_is_hashed_from_its_blob`: hash the pull's rows as read, so a part kept in git is opened under its computed SHA-256, and the identity stays owed (measured) |
 | a choice is offered only where every part stands, and its header's split count agrees with its names | perturbation in `src/hugging_face/choice.rs`'s tests and `src/setup_models_tests.rs`, `the_header_is_read_by_range_and_one_past_the_bound_is_not_read`: offer a choice with a part missing, or group parts by their stem alone, and the grouping's test fails; never see a split count the names contradict, and that choice offers a pick (each measured) |
 | a header is read by range through the commit, bounded at 16 MiB, kept in memory, and at most four are read at once | perturbation in `src/setup_models_tests.rs`, `the_header_is_read_by_range_and_one_past_the_bound_is_not_read` and `at_most_four_header_reads_run_at_once`: read without the range, keep no answer, or let a header past the bound be read on to its end, and the first fails; allow eight reads in flight, and the second counts more than four (each measured). Dropping only the memory's check before the slot leaves the test passing, since the check after the slot keeps it. `a_404_is_never_kept_so_another_account_reads_through`: keep every answer, and one account's 404 stands for another that sees the file; keep none, and an answer of the file's own asks Hugging Face again (each measured) |
-| a gated repository the account lacks offers no pick, and the page offers none without `model_cache` | perturbation in `src/setup_models_tests.rs`, `a_gated_repository_offers_no_pick_until_it_is_granted` and `without_a_cache_the_page_says_why_and_offers_no_pick`: skip the gate's check, or drop the cache's, and a pick is offered (each measured) |
+| a gated repository the account lacks offers no pick, and the page offers none from a puller holding no cache, which the server never builds (section 2.15) | perturbation in `src/setup_models_tests.rs`, `a_gated_repository_offers_no_pick_until_it_is_granted` and `without_a_cache_the_page_says_why_and_offers_no_pick`: skip the gate's check, or drop the cache's, and a pick is offered (each measured) |
 | a decoder's pick of an adapter's file, or an adapter's pick of a model's, is refused | perturbation in `src/setup_models_tests.rs`, `an_adapters_pick_carries_a_finite_scale`: drop the check of the role against the header's type, and the crossed pick is not refused (measured) |
 | the models directory's need, on the models page, counts a blob two paths share once | perturbation in `src/setup_models_tests.rs`, `the_models_drives_need_counts_a_shared_blob_once`: count each path's bytes, and two parts of the same bytes count twice (measured); drop the need's pane from the models page, and it fails (measured 2026-11-24) |
 | an adapter's pick carries a finite scale | perturbation in `src/setup_models_tests.rs`, `an_adapters_pick_carries_a_finite_scale`, and in `src/surfaces/setup/models.rs`'s tests: take a scale that is not finite, and the form no longer refuses it (measured). The store's CHECK (migration `0026`) holds a finite scale beside the form's |
@@ -16934,7 +17041,14 @@ a local address, through the same seam that sets the API's base.
 | `feed_next` names the highest line stored, so after an admin-con restart the lines stored and not taken are carried again, the same bytes and no break, and taken (sections 7.11, 8) | `after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken` in `src/link/catch_tests.rs`: name the line after the highest stored in `Catch::next`, and the second connection asks from 5, past line 4 (measured 2026-12-20) |
 | a number skipped is asked again once, at the first missing, the lines past it not kept until it comes; a skip that stands is said, and the server asks again from the first line it saw past it (section 7.11) | `a_number_skipped_is_asked_again_once_at_the_first_missing` in `src/link/catch_tests.rs`: leave the skip's `feed_from` unsent in `Catch::line`, and no ask comes (measured 2026-12-20); `a_skip_that_stands_is_said_and_the_catch_goes_on`: never let a skip stand in `Catch::idle`, and no ask from line 4 comes (measured 2026-12-20) |
 | the catch is bounded: while the trace store refuses, nothing is acknowledged and the alert says so; past the agent's bound a line is dropped unread with no break and the alert says the catch is full; when room returns, where both bounds have it or the agent's catch holds nothing, the server asks again from the first line dropped, and every line is kept once (section 7.11) | `a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns` in `src/link/catch_tests.rs`: drop the bound in `Catch::line`, and the full catch's alert is never raised; `a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing`: ask again only where both bounds have room in `Catch::stored`, and line 3 is never stored while another agent holds the total (each measured 2026-12-20) |
-| a server keeping no trace store sends no `feed_next` and says the trace is not caught; a trace store set is checked at start (section 7.11) | `a_server_with_no_trace_store_sends_no_next_line_and_says_so` in `src/link/catch_tests.rs`: answer a `feed_next` with no store in the listener's `feed_next`, and the next line comes (measured 2026-12-20); `the_trace_store_is_checked_at_start`, a relative path, a file and a shut directory refused |
+| a listener whose catch is not open sends no `feed_next` and says the server's catch is not open; the trace store, named or its default, is checked at start (sections 7.11 and 8.5) | `a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so` in `src/link/catch_tests.rs`: answer a `feed_next` with no catch in the listener's `feed_next`, and the next line comes (measured 2026-12-20, as `a_server_with_no_trace_store_sends_no_next_line_and_says_so`); `the_trace_store_is_checked_at_start`, a relative path, a file and a shut directory refused |
+| the trace store is `/var/lib/weaver/trace` where the config names none, and the path a config names where it names one (sections 7.11 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`, read through the config's own seam and touching nothing under `/var/lib`: point `default_trace_store` elsewhere, and the comparison fails naming `trace_store` |
+| the authority is `/var/lib/weaver/state/authority` where the config names none, and the path a config names where it names one (sections 8 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `default_authority_dir` elsewhere, and the comparison fails naming `authority_dir` |
+| the model cache is `/var/lib/weaver/models` where the config names none, and the path a config names where it names one (sections 2.15 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `default_model_cache` elsewhere, and the comparison fails naming `model_cache` |
+| the start refuses a trace store or a model cache, named or its default, that is not an absolute path to a directory the server can create a file in, naming the setting and the path, so a machine that never laid them is never served quietly (section 8.5) | `the_start_refuses_a_store_it_cannot_write_naming_it` in `src/config.rs`, on `ServerConfig::storage`, the check `serve` runs: drop the trace store's check from `storage`, and a trace store never laid is taken; drop the cache's, and a cache never laid is. Where the machine has no `/var/lib/weaver`, a config naming none is refused naming the default's path, read by metadata alone |
+| the server's unit lays the data's directories under the config's defaults, and the stage renders the store's dump, run as the server's account into the state's `database/` folder, keeping the newest seven, and its daily timer (sections 8.1 and 8.5) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop `weaver/models` from the server's `StateDirectory=`, or point the dump's `cd` elsewhere, and the comparison with the config's defaults fails; and `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, the staged command run with a stand-in pg_dump in a temporary folder: keep eight (`tail -n +9`), and nine dumps remain; drop the removal of a partial file, and a cut run's stays. `the_units_pass_the_service_managers_verifier` reads both new units |
+| the trace store page carries one fixed line under its lede, that it is the agent's only copy of its trace and to back up `/var/lib/weaver`, the same on every opening (sections 7.11 and 8.5) | `the_store_page_says_where_the_only_copy_stands_on_every_opening` in `src/trace_settings_tests.rs`, opened with no feed, with one and for older feeds: drop the line from `trace_store.html`, and every opening fails on it; draw it inside the feeds' loop, and the page holding no feed fails |
+| a backup is recommended and never forced: no start refusal, alert, banner, log line or repeated notice about a backup, and no read of any backup's state; the store page's fixed line is the one mention (section 8.5) | `a_server_with_no_backup_starts_and_draws_no_backup_notice` in `src/trace_settings_tests.rs`: the start's storage check passes on stores no backup ever touched, the catch opens, and no page, alert, operations log line or log line names a backup beyond the fixed line; draw a backup's note on the agent page, and the agent page fails; make `storage` refuse a store holding no backup, and the start fails. And `no_code_says_a_word_of_a_backup_but_the_store_pages_line` in the same file, a scan of every source line outside tests and comments and every template outside its comments: log a line naming a backup in `serve`, and the scan names its file and line |
 | the server asks `trace_full` at every opening of the trace connection with the store's values, audited as its own, and after a person's change; the answer lands on the agent's row (section 7.11, migration `0081`) | `each_opening_is_asked_trace_full_with_the_stores_values` in `src/link/trace_setting_tests.rs`: ask only at an instance the catch has not met, and the third opening, of the same instance, is not asked |
 | admin-con carries `trace_full` on a control connection of its own, outside its invocation slot, so a change goes through while a held load runs (section 7.11) | `a_change_goes_through_while_a_held_load_runs` in `src/link/trace_setting_tests.rs`: have the worker wait for the invocation slot to free before it asks, and the ask waits behind the load until its bound, a fault coming in place of the answer |
 | past four waiting a `trace_full` is answered `busy` and never asked, and the four are asked in the order received; no answer within 10 seconds of its receipt is `unknown`; a hello stating no `feed` asks none (section 7.11) | `past_four_waiting_a_trace_full_is_answered_a_fault_and_never_asked`, `no_answer_within_the_bound_is_answered_unknown` and `below_version_11_a_trace_full_is_answered_and_never_asked` in `src/link/trace_setting_tests.rs`: let the queue hold five, and the fault never comes; drop the worker's bound, and no fault comes |
@@ -16957,7 +17071,7 @@ a local address, through the same seam that sets the API's base.
 | a load refused `descriptors_unusable` is one sentence, the service's word named only where a member carries `busy`, `stopping` or `buffer_full`, `busy` by whether the run's `end` was caught (section 7.11) | `a_load_refused_is_said_in_weaver_webs_words` in `src/trace_settings_tests.rs`: read the word from the answer's `kind` alone, and a member naming `busy` is said as the one sentence |
 | a load refused naming `busy` where the catalog cannot be read is said as Weaver Web's fault, never as another reason (section 7.11) | `a_catalog_not_read_is_said_as_weaver_webs_fault` in `src/trace_settings_tests.rs`: read a failed catalog as no run open, and the sentence says another reason |
 | a gap is said by the setting its drop happened under, `mark_gap` wherever it stood since the last kept worker line (section 7.11) | `a_gap_is_said_by_the_setting_its_drop_happened_under` in `src/link/catch_tests.rs`: say a gap by the setting in force when it comes, and the gap after the `on_full` naming `hold` is said as `hold`'s |
-| a drop is an `operator` holder's, in the admin writes' order: the form's shape and a `before` not a feed's place 400 and an unknown run 404 with no record, no trace store 503 and a run not closed, dropped already, or with no `end` on an open feed 409 before any record, an observer 403 and no grant 404 each one refusal record; then through the catch's writer the run's file removed and its row marked with who, when and the first record, the answer back to the page it was asked from; a closed feed's own file kept while a run of it is kept and removed with the last, the feed naming its last line; an open feed's own file kept whole with every run dropped; the store's page says who dropped a run and offers an operator alone each closed run's drop (section 7.11, migration `0082`) | `a_drop_is_an_operators_through_the_catchs_writer` in `src/trace_settings_tests.rs`: leave out the refusal of a run not closed, and the writer refuses it after a first record; take the feed's own file whether it is closed or open, and migration `0082`'s check refuses the drop of the open feed's last run; leave the feed's close out of `RunRow::droppable`, and the open feed's run with no `end` is dropped; answer the latest page whatever the form's `before`, and the answer's place is wrong |
+| a drop is an `operator` holder's, in the admin writes' order: the form's shape and a `before` not a feed's place 400 and an unknown run 404 with no record, the server's catch not open 503 and a run not closed, dropped already, or with no `end` on an open feed 409 before any record, an observer 403 and no grant 404 each one refusal record; then through the catch's writer the run's file removed and its row marked with who, when and the first record, the answer back to the page it was asked from; a closed feed's own file kept while a run of it is kept and removed with the last, the feed naming its last line; an open feed's own file kept whole with every run dropped; the store's page says who dropped a run and offers an operator alone each closed run's drop (section 7.11, migration `0082`) | `a_drop_is_an_operators_through_the_catchs_writer` in `src/trace_settings_tests.rs`: leave out the refusal of a run not closed, and the writer refuses it after a first record; take the feed's own file whether it is closed or open, and migration `0082`'s check refuses the drop of the open feed's last run; leave the feed's close out of `RunRow::droppable`, and the open feed's run with no `end` is dropped; answer the latest page whatever the form's `before`, and the answer's place is wrong |
 | a drop the writer has not taken within the page's wait is answered 202, and the writer takes it after and closes its record (section 7.11) | `a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after` in `src/trace_settings_tests.rs`: wait for the writer with no bound, and the page answers 303 |
 | the writer closes the record of a drop it refuses, and of one still queued when it stops; a drop asked after it stops is refused before it is queued (section 7.11) | `the_writer_closes_a_drops_record_it_refuses_or_does_not_take` in `src/link/catch_tests.rs`: write no outcome for a refusal in `take_drop`, or none in `close_queued_drops`, and that drop's record stays open |
 | a feed's close takes its own file where every run of it is dropped already, and keeps it where a run is kept; a closed feed's own file a removal left is cut at the next start; a feed's own drop is never changed or written on a new row (section 7.11, migration `0082`) | `a_feeds_close_takes_its_own_file_once_every_run_is_dropped` in `src/link/catch_tests.rs`: take no own file at a close, and feed 1's stands; leave out the check that every run is dropped, and feed 2's is taken with its run kept |
@@ -17270,7 +17384,12 @@ a `web-` assertion beside `weaver-admin`'s.
   changing a hard boundary he wrote: whether this repository's own
   locations (the binaries, the units, its config root, the operations log)
   may be written as overridable defaults, the box facts that are
-  WeaverAgent's staying out either way; and whether a script the operator
+  WeaverAgent's staying out either way; **the data's locations are ruled**,
+  by the operator's ruling of 2026-12-22 (section 8.5): the trace store, the
+  state with its authority and the store's dump, and the model cache stand
+  under `/var/lib/weaver` as defaults, which the server's unit lays and a
+  daily dump unit and its timer serve, and the rest of the question stays
+  open; and whether a script the operator
   runs as root to apply the staged directory, which the product never runs
   and nothing from the network reaches, stands outside the
   one-privileged-invocation rule. The act is built to lose nothing either

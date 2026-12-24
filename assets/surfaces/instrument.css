@@ -1230,6 +1230,7 @@ svg.ring-key .k-tools { stroke: var(--n-script); }
 .cycle-open dt { color: var(--dim); }
 .cycle-open dd { margin: 0; overflow-wrap: anywhere; }
 .cycle-open textarea { width: 100%; min-height: 16rem; resize: vertical; white-space: pre; }
+.cycle-grid.cycle-editing { grid-template-columns: minmax(380px, 2fr) minmax(0, 3fr) minmax(240px, 1fr); }
 .cycle-lanes { min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
 .cycle-lane { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
 .cycle-lane > h2 { margin: 0; padding: var(--space-2) var(--space-3); font: var(--type-label); border-bottom: 1px solid var(--line-soft); }
@@ -1252,7 +1253,7 @@ svg.ring-key .k-tools { stroke: var(--n-script); }
 .cycle-band { grid-column: 1 / -1; margin: 0; padding: var(--space-2) var(--space-3); border: 1px dashed var(--line); border-radius: var(--r-panel); color: var(--dim); font: var(--type-cell); }
 .cycle-band.lit { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
 @container cycle (max-width: 1100px) {
-  .cycle-grid { grid-template-columns: minmax(0, 1fr); }
+  .cycle-grid, .cycle-grid.cycle-editing { grid-template-columns: minmax(0, 1fr); }
   .cycle-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container cycle (max-width: 640px) {

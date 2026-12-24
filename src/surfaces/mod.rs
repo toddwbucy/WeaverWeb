@@ -26,6 +26,7 @@ pub mod cycle;
 pub mod cycle_channels;
 pub mod cycle_loop;
 pub mod cycle_loops;
+pub mod cycle_schema;
 pub mod cycle_tables;
 pub mod declare_pane;
 #[cfg(feature = "passkeys")]
@@ -64,6 +65,7 @@ pub mod reading;
 pub mod record;
 pub mod ring;
 pub mod ring_fill;
+pub mod schema_edit;
 pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;

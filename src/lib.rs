@@ -50,6 +50,8 @@ mod cycle_loop_tests;
 mod cycle_loops_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_routes_tests;
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+mod cycle_schema_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_tables_tests;
 pub(crate) mod deadline;

@@ -32,7 +32,7 @@
   <a href="{{ link }}"{% if *here %} class="here" aria-current="page"{% endif %}>{{ t }}</a>
   {%- endfor %}
 </nav>
-<div class="cycle-grid">
+<div class="cycle-grid{% if schema.is_some() %} cycle-editing{% endif %}">
 <aside class="cycle-open" aria-labelledby="open-title">
   <header class="column-head">
     <p class="crumb">{{ opened.crumb }}</p>
@@ -93,6 +93,9 @@
     {%- endfor %}
   </ul>
   {%- endif %}
+  {%- endif %}
+  {%- if let Some(s) = schema %}
+{% include "cycle_schema.html" %}
   {%- endif %}
   {%- if let Some(f) = loop_forms %}
   {#- **The loops' forms** (Spec 6.5, act d), each by its grant; each
@@ -180,7 +183,7 @@
     {%- if turn.is_none() %}
     <p class="note read">The window holds no turn of this agent.</p>
     {%- endif %}
-    <ol class="cycle-trace" id="cycle-trace" data-stream="{{ stream }}"{% if let Some(e) = loop_editor %}{% if e.standing.is_some() %} data-page="/agents/{{ agent_id }}/cycle?open=loop"{% endif %}{% endif %}>
+    <ol class="cycle-trace" id="cycle-trace" data-stream="{{ stream }}"{% if let Some(address) = data_page %} data-page="{{ address }}"{% endif %}>
     {%- for c in cards %}
 {% include "cycle_card.html" %}
     {%- endfor %}
@@ -200,7 +203,7 @@
   </section>
   <section class="cycle-lane" id="lane-state" aria-labelledby="lane-state-title">
     <h2 id="lane-state-title">State</h2>
-    <p><a href="{{ state.tables_href }}">Install the tables</a> <a href="{{ state.clear_href }}">The tables laid</a></p>
+    <p><a href="{{ state.schema_href }}">The schema</a> <a href="{{ state.tables_href }}">Install the tables</a> <a href="{{ state.clear_href }}">The tables laid</a></p>
     <p class="note read">{{ state_said }}</p>
     {%- if let Some(said) = state.install %}
     <p class="note read">{{ said }}</p>

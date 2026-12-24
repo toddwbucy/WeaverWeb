@@ -4,7 +4,7 @@
 //! (Spec 7.4, 2.16): `POST /agents/{agent}/loop/draft` reads a file of the
 //! drafts folder through `weaver-claude`'s `read` ask and saves it as the
 //! agent's next version, judged as the Loop page judges a save
-//! ([`super::loop_page::judged`]): UTF-8, no NUL, at most 262,144 bytes.
+//! ([`super::cycle_loop::judged`]): UTF-8, no NUL, at most 262,144 bytes.
 //! Its digest is the console's own, computed here from the bytes read, and
 //! never one the service named.
 //!
@@ -47,8 +47,8 @@ use crate::store::loop_text::{DRAFT_REFUSED_ACTION, digest, draft_action};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
 use crate::surfaces::claude_code::{Seams, asked_then};
+use crate::surfaces::cycle_loop::{judged, landed_answer, percent_decoded, version_of};
 use crate::surfaces::gate::Session;
-use crate::surfaces::loop_page::{judged, landed_answer, percent_decoded, version_of};
 use crate::surfaces::reading::{not_found, session_of};
 
 /// The path a draft is saved through.

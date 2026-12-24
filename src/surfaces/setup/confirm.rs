@@ -755,7 +755,7 @@ pub(super) async fn page(
     } else {
         (None, None)
     };
-    let loop_open = match super::loop_open(&store, &session.person_id, &setup).await {
+    let agent_open = match super::agent_open(&store, &session.person_id, &setup).await {
         Ok(open) => open,
         Err(e) => return fault(e),
     };
@@ -771,7 +771,7 @@ pub(super) async fn page(
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, Page::Confirm, loop_open),
+        frame: frame(&setup, Page::Confirm, agent_open),
         version: setup.version,
         members: members_shown,
         confirmed,

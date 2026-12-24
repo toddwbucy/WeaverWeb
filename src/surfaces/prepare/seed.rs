@@ -21,8 +21,8 @@ use crate::link::state_seed::{SeedUnfit, StateSeed};
 use crate::state_value::{SEED_FRAME_BOUND, written};
 use crate::store::state::{Draft, Entry};
 use crate::store::{AgentId, Store};
-use crate::surfaces::loop_install::{Admitted, admitted};
-use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said, written as said_of};
+use crate::surfaces::ask::{Admitted, admitted, written as said_of};
+use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said};
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 
 /// Seed's address.
@@ -64,7 +64,7 @@ pub mod why {
     pub const LAID_SWITCHED_OFF: &str = "A schema is laid, and Install state is switched off.";
     /// A keyed entry is named as a table of the schema laid, or a part of
     /// one (Spec 7.9).
-    pub use crate::surfaces::prepare_move::why::ENTRY_NAMES_TABLE;
+    pub use crate::surfaces::tables::why::ENTRY_NAMES_TABLE;
 }
 
 /// **Whether the agent's connection carries Seed, or why not** (Spec 7.5):

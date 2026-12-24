@@ -29,9 +29,8 @@ use crate::store::state::PersonSource;
 use crate::store::state_tests::{declare, save};
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::seed_why;
-use crate::surfaces::prepare_move::{
-    INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, LAY_STALE, LAY_UNKEPT, why,
-};
+use crate::surfaces::prepare_move::{LAY_STALE, LAY_UNKEPT, why};
+use crate::surfaces::tables::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT};
 use crate::verbs_tests::{Operated, operated_saying};
 
 /// A schema whose one query proves.

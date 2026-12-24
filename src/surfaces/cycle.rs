@@ -86,6 +86,61 @@ pub const NOT_IN_THIS_VERSION: [&str; 3] = [
     "After Confirm, the appliance's setup makes the agent from the laying; until WeaverAgent's setup does it, that step is done on the appliance by hand.",
 ];
 
+/// What the chat says of itself: what it holds and where a turn goes.
+pub const CHAT_SAID: &str = "Each turn goes through the gate and lands on the trace. This chat holds only the turns this page placed: a turn's text is never recorded, so a reload starts the chat empty.";
+
+/// **What the chat knows of the agent's turns** (Spec 6.3, act 2c), read
+/// as the board's Talk to the agent tab reads them: why no composer
+/// stands, or the shared-conversation note and the page's wait.
+/// Presentation alone: the turn's route checks everything again.
+pub(crate) struct Chat {
+    pub(crate) said: Option<&'static str>,
+    pub(crate) shared: Option<&'static str>,
+    /// The page's wait for an answer, the silence bound, in seconds.
+    pub(crate) wait: u64,
+}
+
+/// Why Talk to the agent's tab holds no composer: the agent's gate-con is
+/// not made yet, in the agent page's words.
+pub const TALK_NO_GATE: &str = "No turn: gate-con is created at the loop's install.";
+/// Why: the person's grants on the agent carry no `turn`.
+pub const TALK_NOT_CARRIED: &str =
+    "Talk to the agent is for a person whose roles carry turn on this agent.";
+/// Why: gate-con is not connected.
+pub const TALK_NOT_CONNECTED: &str =
+    "No turn: gate-con is not connected, so the agent takes no turn now.";
+/// **The shared-conversation note** (Spec 2.13), where more than one
+/// enabled person holds `turn` on the agent, in the agent page's words.
+pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";
+
+/// **Why Talk to the agent's tab holds no composer**, or `None` where it
+/// holds one, in the agent page's order (Spec 2.13): an agent whose
+/// gate-con is not made yet, then grants carrying no `turn`, then gate-con
+/// not connected. Presentation alone: the turn's route checks everything
+/// again.
+pub(crate) fn talk_said(admin_alone: bool, carried: bool, connected: bool) -> Option<&'static str> {
+    if admin_alone {
+        Some(TALK_NO_GATE)
+    } else if !carried {
+        Some(TALK_NOT_CARRIED)
+    } else if !connected {
+        Some(TALK_NOT_CONNECTED)
+    } else {
+        None
+    }
+}
+
+/// **The maintenance mark**, from the register row's load state: an agent
+/// unloaded is in maintenance, where a loop may change; a loaded one is
+/// live; and a state never read is said so.
+pub fn mark_said(load_state: Option<&str>) -> (&'static str, String) {
+    match load_state {
+        Some("unloaded") => (" hold", "in maintenance: unloaded".to_owned()),
+        Some(state) => (" ok", format!("live: {state}")),
+        None => ("", "load state not read".to_owned()),
+    }
+}
+
 /// The behaviour tables, whose rows name an append as their action.
 const BEHAVIOUR_TABLES: [&str; 4] = ["gate_input", "state_output", "model_output", "supervisory"];
 
@@ -446,7 +501,7 @@ struct CyclePage {
     /// reads the page from it (cycle.js).
     data_page: Option<String>,
     not_in_version: [&'static str; 3],
-    chat: super::ring::Chat,
+    chat: Chat,
     chat_said: &'static str,
     held: Option<super::held::HeldPanel>,
 }
@@ -963,8 +1018,8 @@ pub(crate) async fn page_said(
     } else {
         opened
     };
-    let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
-    let chat_why = super::loop_grid::talk_said(
+    let (mark_class, mark) = mark_said(row.load_state.as_deref());
+    let chat_why = talk_said(
         row.admin_alone(),
         granted.contains("turn"),
         row.gate.connected,
@@ -1021,12 +1076,12 @@ pub(crate) async fn page_said(
         schema,
         data_page,
         not_in_version: NOT_IN_THIS_VERSION,
-        chat: super::ring::Chat {
+        chat: Chat {
             said: chat_why,
-            shared: (chat_why.is_none() && shared).then_some(super::loop_grid::TALK_SHARED),
+            shared: (chat_why.is_none() && shared).then_some(TALK_SHARED),
             wait: seams.asker.silence().as_secs(),
         },
-        chat_said: super::ring::CHAT_SAID,
+        chat_said: CHAT_SAID,
         held,
         agent_id: agent,
     };
@@ -1509,4 +1564,16 @@ fn card_event(agent: &str, turn: Option<&str>, card: &Card) -> SseEvent {
         .event("card")
         .id(card.seq.to_string())
         .data(html.replace('\n', " "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_maintenance_mark_follows_the_load_state() {
+        assert_eq!(mark_said(Some("unloaded")).0, " hold");
+        assert_eq!(mark_said(Some("loaded")).1, "live: loaded");
+        assert_eq!(mark_said(None).1, "load state not read");
+    }
 }

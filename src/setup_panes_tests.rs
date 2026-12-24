@@ -360,7 +360,13 @@ async fn the_agent_step_says_the_account_is_laid_at_the_pairing() {
 /// is paired** (Spec 6.2, 6.3), and not before Confirm, and only for a
 /// person holding a role on the agent, as Confirm's grant gives the
 /// confirming admin; the setup here is confirmed by hand, so the grant is
-/// written by hand too.
+/// written by hand too. **The agent page it links is the data cycle**
+/// (Spec 6.5, act (e), R0), in the pane and on the setup's rail, and
+/// neither links the loop's address.
+///
+/// Perturbation (measured 2026-12-24): open the Agent tab on the loop's
+/// address again (`setup::AGENT_TAIL` as `loop`), and the pane links no
+/// data cycle.
 #[tokio::test]
 async fn the_agent_step_links_the_agent_page_once_confirmed() {
     let reported = Arc::new(Reported::default());
@@ -373,7 +379,7 @@ async fn the_agent_step_links_the_agent_page_once_confirmed() {
         .fetch_one(&rig.store().pool)
         .await
         .unwrap();
-    let link = format!("<a href=\"/agents/{agent}/loop\">its agent page</a>");
+    let link = format!("<a href=\"/agents/{agent}/cycle\">its agent page</a>");
     let open = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
     assert!(!open.contains(&link), "not before Confirm: {open}");
     sqlx::query("UPDATE agent_setup SET state = 'confirmed' WHERE setup_id = $1")
@@ -394,7 +400,18 @@ async fn the_agent_step_links_the_agent_page_once_confirmed() {
         crate::host::grant_add(rig.store(), &person, "operator", Some(&agent), None).await;
     assert!(granted.ok, "{}", granted.value);
     let granted = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
-    assert!(granted.contains(&link), "{granted}");
+    assert!(
+        granted.contains(&link),
+        "the pane links the data cycle: {granted}"
+    );
+    assert!(
+        granted.contains(&format!("href=\"/agents/{agent}/cycle\">Agent</a>")),
+        "the rail's Agent step opens the data cycle: {granted}"
+    );
+    assert!(
+        !granted.contains(&format!("href=\"/agents/{agent}/loop\"")),
+        "neither links the loop's address: {granted}"
+    );
 }
 
 /// **A value a report chose is drawn through the templates' escaping**

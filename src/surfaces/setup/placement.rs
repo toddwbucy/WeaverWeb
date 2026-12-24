@@ -333,7 +333,7 @@ pub(super) async fn page(
             })
             .collect()
     });
-    let loop_open = match super::loop_open(&store, &session.person_id, &setup).await {
+    let agent_open = match super::agent_open(&store, &session.person_id, &setup).await {
         Ok(open) => open,
         Err(e) => return fault(e),
     };
@@ -342,7 +342,7 @@ pub(super) async fn page(
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, Page::Placement, loop_open),
+        frame: frame(&setup, Page::Placement, agent_open),
         version: setup.version,
         open: setup.state == "open",
         context,

@@ -116,8 +116,11 @@ impl TurnPage {
     /// The page's address for an agent.
     pub fn href(self, agent: &str) -> String {
         match self {
-            // **The board** (Spec 6.3, act 2b), where the panel stands.
-            TurnPage::Loop => crate::surfaces::ring::board_href(agent),
+            // **The board** (Spec 6.3, act 2b), where the panel stands and
+            // the diagram a turn proposed is drawn. It stays the board's
+            // while the board stands: the data cycle draws neither (Spec
+            // 6.5, act (e), R0), and the board's retirement repoints it.
+            TurnPage::Loop => crate::surfaces::loop_grid::board_href(agent),
             // **The agent page with its database open** (Spec 6.3), where
             // the Prepare state page stood.
             TurnPage::Prepare => crate::surfaces::prepare::database_href(agent),
@@ -1112,5 +1115,33 @@ impl Store {
             .into_iter()
             .map(|(_, test)| test)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TurnPage;
+
+    /// **A turn's page link leads where its outcome is drawn** (Spec 6.3,
+    /// 6.5, act (e), R0): a turn asked from the Loop page links the board,
+    /// which draws the diagram it proposed and holds the panel, and one
+    /// asked from the Prepare state page links the database. Neither is
+    /// repointed to the data cycle while its view stands.
+    ///
+    /// Perturbation (measured 2026-12-24): lead the Loop page's turns to
+    /// the data cycle, and the link is not the board's address.
+    #[test]
+    fn a_turns_page_link_leads_where_its_outcome_is_drawn() {
+        let agent = "ag-0000000000000001";
+        assert_eq!(
+            TurnPage::Loop.href(agent),
+            "/agents/ag-0000000000000001/loop?board=open",
+            "a Loop page turn's link opens the board"
+        );
+        assert_eq!(
+            TurnPage::Prepare.href(agent),
+            "/agents/ag-0000000000000001/loop?database=open",
+            "a Prepare state turn's link opens the database"
+        );
     }
 }

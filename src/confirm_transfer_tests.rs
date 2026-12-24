@@ -943,13 +943,15 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
         landed.contains(&format!(
             "href=\"/setup/{setup}/agent\">Go to the Agent step"
         )) && !landed.contains(&format!("/agents/{agent}/loop"))
+            && !landed.contains(&format!("/agents/{agent}/cycle"))
             && !landed.contains(&format!("/agents/{agent}/prepare\"")),
         "{landed}"
     );
     let step = read(&app, &format!("/setup/{setup}/agent"), &bob).await;
     assert!(
         step.contains("<a class=\"step here\" href=")
-            && !step.contains(&format!("/agents/{agent}/loop")),
+            && !step.contains(&format!("/agents/{agent}/loop"))
+            && !step.contains(&format!("/agents/{agent}/cycle")),
         "{step}"
     );
     // **The rail's Agent step** leads ada to the agent page and bob to the
@@ -961,7 +963,7 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
         (&bob, format!("/setup/{setup}")),
     ] {
         let agent_at = if at.starts_with("/agents") {
-            format!("{at}/loop")
+            format!("{at}/cycle")
         } else {
             format!("{at}/agent")
         };
@@ -1013,7 +1015,7 @@ async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
         .split("<a href=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
-        .find(|href| href.starts_with("/agents/") && href.ends_with("/loop"))
+        .find(|href| href.starts_with("/agents/") && href.ends_with("/cycle"))
         .unwrap_or_else(|| panic!("the Agent step links no agent page: {build}"))
         .to_owned();
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
@@ -1048,9 +1050,10 @@ async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
 /// **The Agent tab opens the agent page in its grid** (Spec 6.3; the
 /// operator's walk notes 7 and 8, his design of 2026-12-15): once Confirm
 /// stands and the box is paired, the setup's last step is named Agent and
-/// opens the agent page, whose rail marks the Agent tab and whose left
-/// column holds the deployment record as Confirm locked it; the database
-/// carries the same rail, Agent after Confirm.
+/// opens the agent page, the data cycle since 2026-12-24 (Spec 6.5, act
+/// (e), R0), whose rail marks the Agent tab; the ring and the database
+/// carry the same rail, Agent after Confirm, and the board's left column
+/// holds the deployment record as Confirm locked it.
 ///
 /// Perturbation (measured 2026-12-15, act 2a): leave the step on the
 /// setup's Agent step, and the rail's Agent links no agent page.
@@ -1084,14 +1087,22 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
         .await
         .unwrap()
         .expect("confirmed");
-    let href = format!("/agents/{agent}/loop");
+    let href = format!("/agents/{agent}/cycle");
+    let looped = format!("/agents/{agent}/loop");
 
     let models = read(&app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(
         models.contains(&format!("<a class=\"step\" href=\"{href}\">Agent</a>")),
         "{models}"
     );
-    let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
+    let (status, _, cycle) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
+    assert_eq!(status, StatusCode::OK, "{cycle}");
+    assert!(
+        crate::loop_tests::decoded(&cycle)
+            .contains(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>")),
+        "the data cycle marks the Agent tab: {cycle}"
+    );
+    let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &looped, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = crate::loop_tests::decoded(&page);
     assert!(
@@ -1122,14 +1133,14 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
     );
     // **The record** stands on the board's left column, and the ring's model
     // passes hold it too (act 2b).
-    let board = format!("{href}?board=open");
+    let board = format!("{looped}?board=open");
     let (status, _, board) = crate::admin_tests::send_as(&app, "GET", &board, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{board}");
     let board = crate::loop_tests::decoded(&board);
     let record = &board[board.find("id=\"deployment-record\"").expect("the record")..];
     let record = &record[..record.find("</details>").expect("its end")];
     let (status, _, ring) =
-        crate::admin_tests::send_as(&app, "GET", &format!("{href}?step=model"), None, &ada).await;
+        crate::admin_tests::send_as(&app, "GET", &format!("{looped}?step=model"), None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{ring}");
     let ring = crate::loop_tests::decoded(&ring);
     let model = &ring[ring.find("id=\"ring-model\"").expect("the model panel")..];

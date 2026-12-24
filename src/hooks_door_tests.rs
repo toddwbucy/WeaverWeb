@@ -3175,3 +3175,115 @@ async fn a_force_close_never_sets_the_folder_back_where_its_bound_cuts_it() {
         "a cut write's first record stands with no outcome"
     );
 }
+
+/// **`brief` and `changes` read the mark again before they list or lay**
+/// (the Planner's review of #519; Spec 2.17): neither takes the agent's
+/// reservation, so a force-close may commit after an ask's first read of
+/// the mark. Both asks are kept at their first record, which comes after
+/// that read, by a trigger of the test's that waits on an advisory lock
+/// the test holds; ada's force-close commits meanwhile; let go, each
+/// answers the closed line, the `brief` listing nothing and the `changes`
+/// laying no `reference/facts.md`. Perturbations: take the second read out
+/// of `brief`, and it lists the closed folder and answers its files; take
+/// it out of `changes`, and the note is laid in the closed folder.
+#[tokio::test]
+async fn a_brief_and_a_changes_read_the_mark_again_before_they_list_or_lay() {
+    const KEY: i64 = 5_190_002;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store().clone();
+    rig.hooks().await;
+    rig.leave_a_link();
+    // The session's earlier ask, whose listing is the folder's baseline;
+    // the folder then moves, so a later listing would write a row.
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    std::fs::write(rig.folder().join("moved.py"), "x = 1\n").unwrap();
+    let listings = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hooks_turn")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap()
+    };
+    let listed = listings().await;
+    for sql in [
+        format!(
+            "CREATE FUNCTION wwt_wait_at_the_first() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN PERFORM pg_advisory_xact_lock({KEY}); RETURN NEW; END $$"
+        ),
+        "CREATE TRIGGER wwt_wait_at_the_first BEFORE INSERT ON audit FOR EACH ROW \
+         WHEN (NEW.action IN ('hooks brief', 'hooks changes') AND NEW.answers IS NULL \
+         AND NEW.refusal IS NULL) EXECUTE FUNCTION wwt_wait_at_the_first()"
+            .to_owned(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    let mut holder = store.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    // `brief` comes at most once in two seconds (Spec 2.17).
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    let brief = rig.spawn_ask("brief", serde_json::json!({}));
+    let changes = rig.spawn_ask("changes", serde_json::json!({}));
+    // **Both asks wait at their first record**, past their first read.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        if waiting == 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the asks never reached their first records"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // An act on the agent answered since either ask's own, so the
+    // `changes` has something to say and would lay the note again.
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            "lay-schema",
+        )
+        .await
+        .unwrap();
+    store.audit_outcome(&first, true).await.unwrap();
+    let (status, body) = rig.force_close_as(&rig.o.ada_session, 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    match brief.await.unwrap() {
+        Answer::Brief { text } => assert_eq!(text, notes::closed_line("karl")),
+        other => panic!("{other:?}"),
+    }
+    match changes.await.unwrap() {
+        Answer::Changes { text } => assert_eq!(text, notes::closed_line("karl")),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        listings().await,
+        listed,
+        "the brief listed the closed folder"
+    );
+    assert!(
+        !rig.folder().join("reference/facts.md").exists(),
+        "the changes laid its note in the closed folder"
+    );
+}

@@ -697,9 +697,30 @@ impl Asked {
         }
     }
 
+    /// **Whether an admin force-closed the folder, read again** (the
+    /// Planner's review of #519): `brief` and `changes` take no
+    /// reservation, so a force-close may commit after the ask's first read
+    /// of the mark. Each reads it again just before it lists the folder or
+    /// lays into it, and answers the closed line where it stands. A
+    /// force-close that commits after this read meets at most the one
+    /// listing or laying already asked, which the service's account makes
+    /// and which gives the operator's account nothing, the folder's own
+    /// entry being gone.
+    async fn closed_by_now(&self) -> Result<bool, Answer> {
+        match self.door.store.agent_path(&self.agent).await {
+            Ok(held) => Ok(held.closed.is_some()),
+            Err(e) => {
+                tracing::error!("a hooks ask's path could not be read again: {e:#}");
+                Err(unavailable())
+            }
+        }
+    }
+
     /// **`brief`** (Spec 2.17): under the column, its one line; under
     /// hooks, the agent's folder checked first by the server's own listing,
-    /// which is recorded, then what the session is given.
+    /// which is recorded, then what the session is given. A force-closed
+    /// folder is given its one line and never listed, the mark read at the
+    /// ask's first read and again just before the listing.
     async fn brief(&self) -> Answer {
         let name = self.name().await;
         if self.closed {
@@ -711,6 +732,15 @@ impl Asked {
             return Answer::Brief {
                 text: notes::column_line(&name),
             };
+        }
+        match self.closed_by_now().await {
+            Ok(false) => {}
+            Ok(true) => {
+                return Answer::Brief {
+                    text: notes::closed_line(&name),
+                };
+            }
+            Err(answer) => return answer,
         }
         let (listed, recorded) = self.listed_and_recorded("brief").await;
         // **A listing the server could not record is no brief** (CodeRabbit
@@ -737,7 +767,10 @@ impl Asked {
 
     /// **`changes`** (Spec 2.17): under the column, its one line; under
     /// hooks, nothing where nothing moved since this session's last ask,
-    /// else `reference/facts.md` laid again and what moved named.
+    /// else `reference/facts.md` laid again and what moved named. A
+    /// force-closed folder is given its one line and nothing is laid in
+    /// it, the mark read at the ask's first read and again just before
+    /// the laying.
     async fn changes(&self) -> Answer {
         if self.closed {
             return Answer::Changes {
@@ -798,6 +831,15 @@ impl Asked {
                     String::new()
                 },
             };
+        }
+        match self.closed_by_now().await {
+            Ok(false) => {}
+            Ok(true) => {
+                return Answer::Changes {
+                    text: notes::closed_line(&self.name().await),
+                };
+            }
+            Err(answer) => return answer,
         }
         let laid = match self.facts().await {
             Answer::Facts { .. } => None,

@@ -13274,10 +13274,14 @@ back to the latest; each feed with its latest 100 runs and its latest 100 breaks
 count of those not shown, read in one query per level whatever the number of feeds. The
 catalog's rows are never removed, so its page never reads all of them. **Under its lede the
 page carries one fixed line**, "This is the only copy of this agent's trace. Back up
-`<folder>`; Weaver Web cannot see your backups.", where `<folder>` is the trace store's
-folder as the config's `trace_store` names it, `/var/lib/weaver/trace` where it names none,
-so the line names the folder that holds the only copy. The same on every opening, with no
-condition and no state (the operator's ruling of 2026-12-22, section 8.5).
+`<trace store>` together with Weaver Web's state, `<authority>` and `<dumps>`; Weaver Web
+cannot see your backups.", where `<trace store>` is the folder the config's `trace_store`
+names, `/var/lib/weaver/trace` where it names none, `<authority>` the folder
+`authority_dir` names, `/var/lib/weaver/state/authority` where it names none, and `<dumps>`
+is `/var/lib/weaver/state/database`, which no setting moves. So the line names the folder
+that holds the only copy and the two that are backed up and restored with it (section
+8.5), each as the server reads it. The same on every opening, with no condition and no
+state (the operator's ruling of 2026-12-22, section 8.5).
 
 **The operator's settings, in Weaver Web** (the operator's words of 2026-12-17: "weaverweb
 is our administrative console so this is where that decision is made by the operator NOT in
@@ -14425,8 +14429,17 @@ the ordering is empty. A oneshot has no restart to recover a run started
 before its store, which is why the dump carries this ordering itself while
 the server's is the box's (below). **What the dump needs of the database,
 which nothing here lays**: a role named as the server's account, a local
-line admitting it by peer authentication, with no password and no
-privilege, and the same database the server's config names. The parameter
+line admitting it by peer authentication with no password, the right to
+read every table and sequence of the store, since pg_dump takes `SELECT` on
+each, and the same database the server's config names. The role that owns
+the store's objects has that right, and it is the dump's role wherever the
+server itself connects over the local socket as its account, since the
+server's migrations make every object (section 8.5); where the server
+connects as another role, the dump's role is made a member of it. **The unit
+reaches a store on its own machine alone**, over the local socket:
+`database` is a name and never a connection string, so a Postgres on another
+machine is dumped by the operator's own means, with the timer disabled, at
+the same point in time as the trace store. The parameter
 file's `[server] database` is a second copy of that name, and nothing checks
 that the two agree: the stage renders the server's unit, which names the
 config, and never reads or writes the config itself. The operator's guide
@@ -14435,11 +14448,34 @@ run. A dump is written under a name of its own, which pg_dump syncs,
 renamed into place once whole, and the folder synced after the rename
 (coreutils' `sync .`), so a run cut short leaves no dump that looks whole. A
 run that fails leaves its partial file and removes no older dump; the next
-run removes the partial. The newest seven regular files named as a dump are
-kept (`stage::DUMPS_KEPT`) and older ones removed, the names read whole
-(`find -maxdepth 1 -type f -print0`, `sort -z` and `xargs -0`), so a
-directory named as a dump is never taken for one and a name holding a blank
-is never split. The two are an offer and not a check (section 8.5): nothing
+run removes the partial. **Seven dumps are kept** (`stage::DUMPS_KEPT`): the
+one the run wrote, which its prune never reads and so never removes, and
+the newest six others by name, older ones removed. The prune counts only
+regular files named in the form the unit writes,
+`weaver-web-<YYYYMMDD>T<HHMMSS>Z.dump` (`find -maxdepth 1 -type f` with that
+pattern and `! -name` the run's own, the names compared as bytes under
+`LC_ALL=C` and passed whole by `-print0`, `sort -z` and `xargs -0`). So a
+directory named as a dump is never taken for one; a dump the operator named
+by hand is never counted and never removed, where one sorting above the
+dated names would otherwise hold a place among the seven for ever; and dumps
+dated after the run's, which a clock since set back leaves, never push the
+run's own out, where a prune reading the run's own dump with the others
+would, under seven later names, remove the dump just written and exit 0.
+**A run is bounded in time, twice.** A oneshot has no start timeout by
+default (`systemd.service(5)`), so a pg_dump waiting on a table's lock
+would leave the unit `activating`, never the `failed` the guide tells the
+operator to look for, and the timer could start no other run.
+`TimeoutStartSec=3600` (`stage::DUMP_START_TIMEOUT_SECS`) ends any run of an
+hour, which then reads `failed` with the result `timeout` (measured
+2026-12-24 under a user service manager), and `pg_dump
+--lock-wait-timeout=60000` (`stage::DUMP_LOCK_WAIT_MS`, in milliseconds)
+fails a run a minute into a lock's wait with pg_dump's own error (measured
+2026-12-24 on PostgreSQL 18 against a table held under an exclusive lock:
+exit 1 at the bound with the option, and no end without it). Both stand:
+the timeout bounds every cause, and the lock's wait names the likeliest one
+an hour sooner. An hour is far past a dump of the store's records and under
+the day between two runs; a store that needs longer takes a drop-in of the
+operator's. The two are an offer and not a check (section 8.5): nothing
 reads whether a dump ran, and the operator who takes the database another
 way disables the timer. **`weaver-web-authority-init.service` makes the
 authority once** (section 8): a oneshot the operator starts by hand, never
@@ -14687,7 +14723,11 @@ more such directories joined by `:`; every account a portable user name (a
 lowercase letter or `_`, then lowercase letters, digits, `_` or `-`, at most
 32); `database` a lowercase letter or `_`, then lowercase letters, digits,
 `_` or `-`, at most 63, so pg_dump reads it as a name and never as a
-connection string or an option; `name` letters, digits, `_` and `-`, and
+connection string or an option, an uppercase letter refused with its
+reason, since PostgreSQL folds a name written without quotes to lowercase
+and pg_dump reads its argument as written (measured 2026-12-24: a database
+made under an unquoted mixed-case name is stored in lowercase, and pg_dump
+given the name as typed finds none); `name` letters, digits, `_` and `-`, and
 `box` those and `.`, not `.`
 or `..`, the grammar `register` holds them to, so a name is also a systemd
 instance name that needs no escaping; no `name` twice; no member
@@ -14709,7 +14749,7 @@ only what that run made, so a second run on the same `<out>`, whose check
 passed before the first wrote, is refused at the tree's make and removes
 nothing of the first's. It writes, under `<out>`:
 
-- **`files/`**, a tree mirroring each destination: the six units, each
+- **`files/`**, a tree mirroring each destination: the seven units, each
   admin-con instance's stop-timeout drop-in, and each agent's two
   connector configs, each beside its key file in its plane's folder. **A
   connector config is its handover file, unchanged, then the box facts from
@@ -16430,6 +16470,29 @@ from every other (the operator's guide, `docs/operator/install.md`, "Taking a ba
 Where `trace_store` or `authority_dir` names another folder, that folder is the one taken
 and restored.
 
+**A restore gives the files to the server's account and the store to the server's role**
+(the guide's "Restoring"). The service manager changes owners beneath a directory a
+unit's `StateDirectory=` names only where that directory itself is not the account's
+(`systemd.exec(5)`), and never touches a folder a setting names elsewhere, so files
+restored as root into a folder that is already the account's stay root's. A start over
+them refuses where it cannot read an authority file or enter an agent's folder in the
+trace store, and where it cannot open a feed's folder or a trace file it starts and
+records what it could not read as lost, a break and an alert that stay (section 7.11;
+each measured 2026-12-24 against a file or a folder closed to the server). So the restore
+keeps each file's owner or changes it before the start. **The store is restored into an
+empty database owned by the role the server connects as, by `pg_restore --no-owner` run
+as that role**: a dump names an owner for every object, and without the option a restore
+by a role that is not a superuser fails wherever that role is not the same role under
+the same name. **The store uses one role.** The server applies its migrations at each
+start as the owner of every object, no migration grants a right or names an owner, and
+the audit's append-only rule is a trigger the dump carries, not a role's right; section
+2.13's migration role is a provisioning decision that is not built. Measured 2026-12-24
+on PostgreSQL 18: the dump of a migrated store names an owner in 160 statements and
+grants nothing, and restored with `--no-owner` into a fresh database it holds every
+migration's row with its checksum and the audit's trigger, which refuses an update, and
+the server starts on it. The two-role case, where the dump's role is not the store's
+owner, was not run.
+
 **The layout under `/var/lib/weaver`:**
 
 - `trace/<agent>/<feed>/run-<n>.ndjson` and `trace/<agent>/<feed>/feed.ndjson`: the
@@ -16470,17 +16533,24 @@ defaults** reads by the new rule: a server whose config names no `model_cache`, 
 refused every pull, now writes its pulls into `/var/lib/weaver/models`, about 31 GB for
 one decoder at Q8_0, and one whose config names no `trace_store`, which caught no trace,
 now catches every agent's trace into `/var/lib/weaver/trace`. The guide's upgrade note
-says so, with the remedy: name the paths, or mount the drive at `/var/lib/weaver` before
-the new release's first start.
+says so, with the remedy in its order: stage the units again first, since the new server's
+unit is the one that lays the directories and the new release under the old unit is refused
+at each restart, then name the paths or mount the drive at `/var/lib/weaver`, and only
+then start the new release.
 
 **Recommended, never forced.** Weaver Web says to back up its data in two places: the
 operator's install guide (`docs/operator/install.md`), which names `/var/lib/weaver`,
 and one fixed line under the lede of each agent's trace store page (section 7.11), "This
-is the only copy of this agent's trace. Back up `<folder>`; Weaver Web cannot see your
-backups.", where `<folder>` is the trace store's folder as `trace_store` names it, or
-its default. The line is the same on every opening, with no condition and no state, and
-names the folder the server writes the trace into, so a store moved elsewhere is the one
-the line names. It is not a pane, an alert, a banner or a mark, and it has nothing to
+is the only copy of this agent's trace. Back up `<trace store>` together with Weaver Web's
+state, `<authority>` and `<dumps>`; Weaver Web cannot see your backups.", where
+`<trace store>` and `<authority>` are the folders `trace_store` and `authority_dir` name,
+or their defaults, and `<dumps>` is `/var/lib/weaver/state/database`, where the dump unit
+always writes. The line is the same on every opening, with no condition and no state. It
+names the folder the server writes the trace into and the two folders of the state that
+go with it, since the trace and the state are taken and restored together, so a store or
+an authority moved elsewhere is the one the line names. It says nothing of whether a dump
+stands in the dumps' folder: an operator who takes the database another way backs up
+that copy with the rest. It is not a pane, an alert, a banner or a mark, and it has nothing to
 dismiss. **Nothing else is said or done about a backup**: no start refusal, alert,
 banner, log line or repeated notice, and no reading of the filesystem's or the
 hypervisor's backup state. The dump timer is an offer and not a check: the install lays
@@ -17107,12 +17177,16 @@ ran.
 | the authority is `/var/lib/weaver/state/authority` where the config names none, and the path a config names where it names one (sections 8 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_AUTHORITY_DIR` elsewhere, and the comparison fails naming `authority_dir` (measured 2026-12-24) |
 | the model cache is `/var/lib/weaver/models` where the config names none, and the path a config names where it names one (sections 2.15 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_MODEL_CACHE` elsewhere, and the comparison fails naming `model_cache` (measured 2026-12-24) |
 | the start refuses a trace store or a model cache, named or its default, that is not an absolute path to a directory the server can create a file in, naming the setting and the path, and both where both fail, so a machine that never laid them is never served quietly (section 8.5) | `the_start_refuses_a_store_it_cannot_write_naming_it` in `src/config.rs`, on `ServerConfig::storage`, the check `serve` runs: drop the trace store's check from `storage`, and a trace store never laid is taken; drop the cache's, and a cache never laid is; where both fail both are named, and answering the cache's refusal alone leaves the trace store unnamed (each measured 2026-12-24). Where the machine has no `/var/lib/weaver`, a config naming none is refused naming the default's path, read by metadata alone |
-| the server's unit lays the data's directories under the config's defaults, and the stage renders the store's dump, run as the server's account into the state's `database/` folder, keeping the newest seven, and its daily timer (sections 8.1 and 8.5) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop `weaver/models` from the server's `StateDirectory=`, or point the dump's `cd` elsewhere, and the comparison with the config's defaults fails; and `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, the staged command run with a stand-in pg_dump in a temporary folder: keep eight (`tail -z -n +9`), and eight dumps remain; drop the removal of a partial file, and a cut run's stays (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads both new units |
+| the server's unit lays the data's directories under the config's defaults, and the stage renders the store's dump, run as the server's account into the state's `database/` folder, keeping seven, and its daily timer (sections 8.1 and 8.5) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop `weaver/models` from the server's `StateDirectory=`, or point the dump's `cd` elsewhere, and the comparison with the config's defaults fails; keep eight (`tail -z -n +8`), and `tail -z -n +7` is not found; and `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, the staged command run with a stand-in pg_dump in a temporary folder: keep eight, and eight dumps remain; drop the removal of a partial file, and a cut run's stays (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads both new units |
 | every unit that lays the data's directories keeps them at `0700`, so a start never sets the authority's folder or the trace store's to `0755` (sections 8.1 and 8.5) | `every_unit_that_lays_the_data_directories_keeps_them_at_0700` in `src/stage_tests.rs`, reading every staged unit file and finding the server's, the authority init's and the dump's among those that lay them: drop `StateDirectoryMode=0700` from the server's unit, or from the dump's, and that unit is named (each measured 2026-12-24) |
 | the authority's init is a unit of its own, started once by hand, never at boot, under the server's own `StateDirectory=` line, and the server's unit never mints (sections 8 and 8.1) | `the_authority_is_made_once_by_hand_and_the_server_never_mints` in `src/stage_tests.rs`: drop `weaver/models` from the init unit's `StateDirectory=`, and it differs from the server's; give the init unit `WantedBy=multi-user.target`, and it is started at boot; add an `ExecStartPre=` running `authority init` to the server's unit, and the server mints at its start (each measured 2026-12-24). `the_units_pass_the_service_managers_verifier` reads the init unit |
-| the dump orders after `postgresql.service`; its prune counts only regular files named as a dump, reading each name whole; and a dump that fails leaves its partial file, makes no dump and removes none (section 8.1) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop the dump's `After=postgresql.service`, and its line is missing; `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, a directory named as a dump and a dump whose name holds a blank among the older ones: drop `-type f`, and the directory is counted among the seven, so six dumps remain; split the names on blanks (no `-print0`, `-z` or `-0`), and the blank's dump stays, so eight remain; `a_dump_that_fails_leaves_no_dump_and_removes_none`, a stand-in pg_dump that writes a partial file and exits 1: rename whatever pg_dump answered (`; mv` for `&& mv`), and the partial file becomes a dump and the prune removes three older ones (each measured 2026-12-24) |
-| the trace store page carries one fixed line under its lede, that it is the agent's only copy of its trace and to back up the trace store's folder, the same on every opening (sections 7.11 and 8.5) | `the_store_page_says_where_the_only_copy_stands_on_every_opening` in `src/trace_settings_tests.rs`, opened with no feed, with one and for older feeds: drop the line from `trace_store.html`, and the page fails on it at its first opening; draw it inside the feeds' loop, and the page holding no feed fails (each measured 2026-12-24) |
-| the store page's line prints the folder the config's `trace_store` names, and on a store elsewhere the default's path appears nowhere on the page (sections 7.11 and 8.5) | `the_store_pages_line_names_the_configured_folder` in `src/trace_settings_tests.rs`, on a rig whose store is a temporary folder: print `/var/lib/weaver` in `trace_store.html` in place of the configured folder, and the line naming the rig's own store is not found (measured 2026-12-24) |
+| the dump orders after `postgresql.service`; its prune counts only regular files; and a dump that fails leaves its partial file, makes no dump and removes none (section 8.1) | `the_server_unit_lays_the_data_directories_and_the_dump_is_staged` in `src/stage_tests.rs`: drop the dump's `After=postgresql.service`, and its line is missing; `the_dump_keeps_the_newest_seven_and_leaves_no_partial`, a directory named as a dump among the older ones: drop `-type f`, and the directory is counted among the six others kept, so six dumps remain; `a_dump_that_fails_leaves_no_dump_and_removes_none`, a stand-in pg_dump that writes a partial file and exits 1: rename whatever pg_dump answered (`; mv` for `&& mv`), and the partial file becomes a dump and the prune removes three older ones (each measured 2026-12-24) |
+| the dump's prune never removes the dump its run just wrote, though seven names sort above it (section 8.1) | `the_dump_just_written_is_never_pruned_under_later_names` in `src/stage_tests.rs`, the staged command run with a stand-in pg_dump in a folder holding seven dumps dated after the run: let the prune read the run's own dump with the others (drop `! -name "$name"` from its `find`), and the dump just written is gone, the later ones standing (measured 2026-12-24) |
+| the dump's prune counts and removes only files named in the form the unit writes, so a dump the operator named by hand is never counted and never removed (section 8.1) | `a_dump_named_by_hand_is_never_counted_or_removed` in `src/stage_tests.rs`, five names outside the form beside nine older dumps, one sorting above every dated name and one holding a blank: match any `weaver-web-*.dump` in the prune's `find`, and the hand-named dumps are counted, the oldest of them, the one holding the blank, removed (measured 2026-12-24) |
+| the dump is bounded in time twice: the unit's start timeout, an hour and under a day, and pg_dump's wait for a table's lock, a minute and inside it (section 8.1) | `the_dump_is_bounded_in_time` in `src/stage_tests.rs`, on the staged unit's text: drop `TimeoutStartSec=3600` from the template, and the unit's start timeouts are none; drop `--lock-wait-timeout=60000` from its command, and pg_dump's lock waits are none (each measured 2026-12-24). The service manager's and pg_dump's own behaviour at each bound is section 8.1's measurement, and no test runs either |
+| the stage refuses a database name holding an uppercase letter with its reason (section 8.1) | `every_parameter_out_of_shape_is_refused_and_writes_nothing` in `src/stage_tests.rs`, its case of a mixed-case name: give the refusal no reason, and the case's words are not found (measured 2026-12-24) |
+| the trace store page carries one fixed line under its lede, that it is the agent's only copy of its trace and to back up the trace store's folder together with Weaver Web's state, the same on every opening (sections 7.11 and 8.5) | `the_store_page_says_where_the_only_copy_stands_on_every_opening` in `src/trace_settings_tests.rs`, opened with no feed, with one and for older feeds: drop the line from `trace_store.html`, and the page fails on it at its first opening; draw it inside the feeds' loop, and the page holding no feed fails (each measured 2026-12-24) |
+| the store page's line prints the folders the config's `trace_store` and `authority_dir` name and the dumps' folder, which no setting moves; where the two are elsewhere neither default appears on the page, and `/var/lib/weaver` appears once, in the dumps' folder (sections 7.11 and 8.5) | `the_store_pages_line_names_the_configured_folders` in `src/trace_settings_tests.rs`, on a rig whose trace store and authority are temporary folders: print `/var/lib/weaver` in `trace_store.html` in place of the configured trace store, or `/var/lib/weaver/state` in place of the authority's folder and the dumps', or drop the dumps' folder from the line, and the line naming the rig's own folders is not found (each measured 2026-12-24) |
 | a backup is recommended and never forced: no start refusal, alert, banner, log line or repeated notice about a backup, and no read of any backup's state; the store page's fixed line is the one mention (section 8.5) | `a_server_with_no_backup_starts_and_draws_no_backup_notice` in `src/trace_settings_tests.rs`: the start's storage check passes on stores no backup ever touched, the catch opens, and no page, alert, operations log line or log line names a backup beyond the fixed line; draw a backup's note on the agent page, and the agent page fails; make `storage` refuse a store holding no backup, and the start fails. And `no_code_says_a_word_of_a_backup_but_the_store_pages_line` in the same file, a scan of every source line outside tests and comments and every template outside its comments, each named by its own line number in the file: log a line naming a backup in `serve`, and the scan names its file and line (each measured 2026-12-24); `the_backup_scan_names_the_files_own_line`: number the lines after dropping the comments, and a Rust line is named one line early and a template's two (measured 2026-12-24) |
 | the server asks `trace_full` at every opening of the trace connection with the store's values, audited as its own, and after a person's change; the answer lands on the agent's row (section 7.11, migration `0081`) | `each_opening_is_asked_trace_full_with_the_stores_values` in `src/link/trace_setting_tests.rs`: ask only at an instance the catch has not met, and the third opening, of the same instance, is not asked |
 | admin-con carries `trace_full` on a control connection of its own, outside its invocation slot, so a change goes through while a held load runs (section 7.11) | `a_change_goes_through_while_a_held_load_runs` in `src/link/trace_setting_tests.rs`: have the worker wait for the invocation slot to free before it asks, and the ask waits behind the load until its bound, a fault coming in place of the answer |

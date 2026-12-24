@@ -465,6 +465,7 @@ pub(super) async fn choose(
     let asker = Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),
+        hooks: None,
     };
     let listener = seams.asker.clone();
     let sequence = if option == SAVE_POINT_THEN_UNLOAD {

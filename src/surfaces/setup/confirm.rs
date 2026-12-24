@@ -1353,6 +1353,7 @@ async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) 
     let asker = crate::link::listener::Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),
+        hooks: None,
     };
     // **The ask and its answer's keeping are one task a dropped request
     // cannot cut** (Spec 2.13; CodeRabbit on #400): the request waits for

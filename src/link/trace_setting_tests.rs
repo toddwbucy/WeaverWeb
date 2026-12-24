@@ -942,6 +942,7 @@ async fn a_change_is_an_operators_at_the_version_read() {
     let again = super::listener::Asker {
         session_id: bea.session_id,
         person_id: bea.person_id.clone(),
+        hooks: None,
     };
     assert_eq!(change(bea, 0).await, Changed::Done);
     let row = lab.store.trace_setting(&karl.id).await.unwrap().unwrap();

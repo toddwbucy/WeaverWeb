@@ -37,7 +37,7 @@ use crate::store::Store;
 use crate::store::audit::{Principal, Target};
 use crate::store::hooks::Path;
 use crate::store::key::AgentId;
-use crate::traceview::TraceViews;
+use crate::surfaces::reading::Seams;
 
 /// Where the door reads the uids the drafts services answered from.
 type Services = Box<dyn Fn() -> ServiceUids + Send + Sync>;
@@ -45,9 +45,12 @@ type Services = Box<dyn Fn() -> ServiceUids + Send + Sync>;
 /// **The door**: what its asks read and write, whom it admits, and its
 /// slots.
 pub struct Door {
-    store: Store,
-    client: Client,
-    windows: TraceViews,
+    pub(super) store: Store,
+    pub(super) client: Client,
+    /// The listener, its windows, the authority and the config, as the
+    /// agent page's surfaces hold them: what the asks through admin-con
+    /// and an install's gate-con step read.
+    pub(super) seams: Seams,
     people: BTreeMap<u32, String>,
     drafts: PathBuf,
     services: Services,
@@ -57,20 +60,20 @@ pub struct Door {
 }
 
 impl Door {
-    /// The door over the store, `weaver-claude`'s client and the trace's
-    /// windows, admitting `people`, pairing under `drafts`; the services'
-    /// uids those this process's dials read.
+    /// The door over the store, `weaver-claude`'s client and the agent
+    /// page's seams, admitting `people`, pairing under `drafts`; the
+    /// services' uids those this process's dials read.
     pub fn new(
         store: Store,
         client: Client,
-        windows: TraceViews,
+        seams: Seams,
         people: &[HooksPerson],
         drafts: PathBuf,
     ) -> Arc<Door> {
         Door::with_services(
             store,
             client,
-            windows,
+            seams,
             people,
             drafts,
             Box::new(crate::claude::client::service_uids),
@@ -82,7 +85,7 @@ impl Door {
     pub(crate) fn with_services(
         store: Store,
         client: Client,
-        windows: TraceViews,
+        seams: Seams,
         people: &[HooksPerson],
         drafts: PathBuf,
         services: Services,
@@ -90,7 +93,7 @@ impl Door {
         Arc::new(Door {
             store,
             client,
-            windows,
+            seams,
             people: people.iter().map(|p| (p.uid, p.person.clone())).collect(),
             drafts,
             services,
@@ -304,7 +307,7 @@ pub(crate) fn listing_held(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>
         .clone()
 }
 
-fn unavailable() -> Answer {
+pub(super) fn unavailable() -> Answer {
     Answer::refused(
         "unavailable",
         "Weaver Web could not answer this ask now; the server's log says why",
@@ -324,7 +327,7 @@ async fn read_request(stream: &mut UnixStream) -> Result<Request, Answer> {
         _ => {
             return Err(Answer::refused(
                 "ask_unknown",
-                "the door serves brief, changes, turn_ended and facts, and no other ask",
+                format!("the door serves {}, and no other ask", ASKS.join(", ")),
             ));
         }
     }
@@ -351,6 +354,9 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             "malformed",
             "a session is Claude Code's identifier: letters, digits and -, at most 128",
         );
+    }
+    if let Err(answer) = request.judged() {
+        return answer;
     }
     let not_paired = || Answer::refused("not_paired", NOT_PAIRED);
     let Some(agent) = agent_of(&door.drafts, request.cwd()) else {
@@ -419,9 +425,17 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             return unavailable();
         }
     };
-    let bound = match request {
-        Request::Facts { .. } => TYPED_ASK_BOUND,
-        _ => ASK_BOUND,
+    // **An ask through admin-con is bounded by the listener's silence
+    // bound**, act (d)'s, as a backstop: its act answers by half of it
+    // from the reservation's taking (`loops`' `Asked::until`). One a person
+    // types from the shell its own; a hook's the hook's.
+    let bound = if request.through_admin() {
+        door.seams.asker.silence()
+    } else {
+        match request {
+            Request::Facts { .. } | Request::SaveLoop { .. } => TYPED_ASK_BOUND,
+            _ => ASK_BOUND,
+        }
     };
     let acted = Asked {
         door: door.clone(),
@@ -431,7 +445,9 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         session: request.session().to_owned(),
         first,
         path,
+        unknown: std::sync::atomic::AtomicBool::new(false),
         failed: std::sync::atomic::AtomicBool::new(false),
+        held_at: std::sync::OnceLock::new(),
     };
     // **The act and its outcome record run in a task of their own**, so a
     // bound that passes cuts no write that may have committed: the act's
@@ -445,22 +461,28 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         // them.
         let _held = held;
         let answer = acted.held_act(&request).await;
-        let ok = !matches!(answer, Answer::Refused { .. })
-            && !acted.failed.load(std::sync::atomic::Ordering::SeqCst);
-        // **An answer stands on its outcome record** (CodeRabbit on #507):
-        // where the record cannot be written and is not read back as
+        // **The record says what came of the act** (the Planner's reviews of
+        // #507 and #509): admin's refusal, a nonzero exit, and an act that
+        // failed in part are no `ok`; an act whose fate is unknown takes no
+        // outcome. **An answer stands on its outcome record** (CodeRabbit on
+        // #507): where the record cannot be written and is not read back as
         // landed, the session is told the server failed, and what the act
         // did stands as it ended, never done again to mend the audit.
-        let answer = match acted.door.store.audit_outcome(&acted.first, ok).await {
-            Ok(_) => answer,
-            Err(e) => {
-                tracing::error!(
-                    "the outcome record of {} was not written: {e:#}",
-                    acted.first
-                );
-                match acted.door.store.audit_outcome_landed(&acted.first).await {
-                    Ok(true) => answer,
-                    _ => unrecorded(),
+        let ok = answer.succeeded() && !acted.failed.load(std::sync::atomic::Ordering::SeqCst);
+        let answer = if acted.unknown.load(std::sync::atomic::Ordering::SeqCst) {
+            answer
+        } else {
+            match acted.door.store.audit_outcome(&acted.first, ok).await {
+                Ok(_) => answer,
+                Err(e) => {
+                    tracing::error!(
+                        "the outcome record of {} was not written: {e:#}",
+                        acted.first
+                    );
+                    match acted.door.store.audit_outcome_landed(&acted.first).await {
+                        Ok(true) => answer,
+                        _ => unrecorded(),
+                    }
                 }
             }
         };
@@ -472,7 +494,7 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         Err(_) => Answer::refused(
             "unavailable",
             format!(
-                "the ask was not answered within {bound:?}; it runs on and its outcome is recorded"
+                "the ask was not answered within {bound:?}; it runs on, and its outcome is recorded where its end is known"
             ),
         ),
     }
@@ -506,35 +528,66 @@ fn unrecorded() -> Answer {
 }
 
 /// An ask past its first record: what its act reads.
-struct Asked {
-    door: Arc<Door>,
-    agent: AgentId,
-    person: String,
-    uid: u32,
-    session: String,
-    first: String,
-    path: Path,
+pub(super) struct Asked {
+    pub(super) door: Arc<Door>,
+    pub(super) agent: AgentId,
+    pub(super) person: String,
+    pub(super) uid: u32,
+    pub(super) session: String,
+    pub(super) first: String,
+    pub(super) path: Path,
+    /// **Whether the act's fate is unknown** (the Planner's review of
+    /// #509): a write whose commit was sent and never answered, or a verb
+    /// sent and never answered, may stand, so the door's record of the ask
+    /// takes no outcome, as Spec 2.13 has it for a cut write.
+    pub(super) unknown: std::sync::atomic::AtomicBool,
     /// **Whether the act failed in part** though it answers: a `brief`
     /// whose folder could not be listed, a `changes` whose facts were not
     /// laid again (the Planner's review of #507). Its outcome is `failed`.
-    failed: std::sync::atomic::AtomicBool,
+    pub(super) failed: std::sync::atomic::AtomicBool,
+    /// **When the act took the agent's reservation**, from which an act
+    /// through admin-con is bounded, its reads, its ask and its wait for
+    /// admin alike (`loops`' `Asked::until`).
+    pub(super) held_at: std::sync::OnceLock<tokio::time::Instant>,
 }
 
 impl Asked {
     /// **An acting ask runs under the agent's reservation, its path judged
-    /// again under it** (CodeRabbit and the Planner's review of #507): the
-    /// reservation a switch holds over its whole act and a column's send
-    /// holds from its lay to its run's answer, so no switch commits between
-    /// the door's read of `hooks` and the act's landing, and a switch to
-    /// `column` that committed first refuses the act `not_this_path`.
-    /// `brief` and `changes` answer under either path and take none.
+    /// again under it** (CodeRabbit and the Planner's reviews of #507 and
+    /// #509): the reservation a switch holds over its whole act and a
+    /// column's send holds from its lay to its run's answer, so no switch
+    /// commits between the door's read of `hooks` and the act's landing, and
+    /// a switch to `column` that committed first refuses the act
+    /// `not_this_path`. `brief` and `changes` answer under either path and
+    /// take none.
     async fn held_act(&self, request: &Request) -> Answer {
         if !request.acts() {
             return self.act(request).await;
         }
         let reservation = crate::surfaces::claude_code::reserved(self.agent.as_str());
-        let _held = reservation.lock().await;
-        match self.door.store.agent_path(&self.agent).await {
+        let held = reservation.lock().await;
+        // **A waiting switch goes first** (the Planner's review of #509): an
+        // act that gets the lock while a person's switch waits for it lets
+        // it go at once, so at most the act already holding it is ahead of
+        // the switch.
+        if crate::surfaces::claude_code::a_switch_waits(self.agent.as_str()) {
+            drop(held);
+            return Answer::refused("busy", notes::SWITCH_WAITS);
+        }
+        let _held = held;
+        let _ = self.held_at.set(tokio::time::Instant::now());
+        // **An act through admin-con reads the path within its one
+        // deadline** (`loops`' `Asked::until`), the read being its first.
+        let read = self.door.store.agent_path(&self.agent);
+        let read = if request.through_admin() {
+            match self.prepared(read).await {
+                Ok(read) => read,
+                Err(answer) => return answer,
+            }
+        } else {
+            read.await
+        };
+        match read {
             Ok(held) if held.path == Path::Hooks => self.act(request).await,
             Ok(_) => Answer::refused("not_this_path", notes::COLUMN_HOLDS),
             Err(e) => {
@@ -542,6 +595,12 @@ impl Asked {
                 unavailable()
             }
         }
+    }
+
+    /// The act's fate is unknown: the door's record takes no outcome.
+    pub(super) fn fate_unknown(&self) {
+        self.unknown
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The act failed in part: its outcome is `failed`.
@@ -554,6 +613,13 @@ impl Asked {
             Request::Brief { .. } => self.brief().await,
             Request::Changes { .. } => self.changes().await,
             Request::TurnEnded { .. } => self.turn_ended().await,
+            Request::SaveLoop { path, expected, .. } => self.save_loop(path, expected).await,
+            Request::Loops { .. } => self.loops().await,
+            Request::ReadLoop { name, .. } => self.read_loop(name).await,
+            Request::InstallLoop {
+                name, cap, version, ..
+            } => self.install_loop(name, *cap, version).await,
+            Request::RemoveLoop { name, .. } => self.remove_loop(name).await,
             Request::Facts { .. } => self.facts().await,
         }
     }
@@ -717,8 +783,8 @@ impl Asked {
         if laid.is_some() {
             self.failed_in_part();
         }
-        let load =
-            crate::cycle::Reader::new(self.door.windows.clone()).latest_load(self.agent.as_str());
+        let load = crate::cycle::Reader::new(self.door.seams.windows.clone())
+            .latest_load(self.agent.as_str());
         Answer::Changes {
             text: notes::changes(&acts, load.as_ref(), laid.as_deref(), shut_out),
         }
@@ -746,7 +812,7 @@ impl Asked {
     async fn facts(&self) -> Answer {
         let note = match notes::facts(
             &self.door.store,
-            &self.door.windows,
+            &self.door.seams.windows,
             &self.agent,
             &self.name().await,
         )

@@ -810,6 +810,7 @@ pub(crate) async fn bea_asker(o: &Operated) -> Asker {
     Asker {
         session_id,
         person_id: o.bea.clone(),
+        hooks: None,
     }
 }
 

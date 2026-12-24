@@ -1747,6 +1747,7 @@ async fn act(
     let asker = Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),
+        hooks: None,
     };
     let act = match asking {
         Asking::Verb(verb) => Act::Verb(verb),
@@ -1971,6 +1972,7 @@ async fn held_answer(
     let asker = Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),
+        hooks: None,
     };
     let wait = seams.asker.silence();
     let at = chrono::Utc::now();

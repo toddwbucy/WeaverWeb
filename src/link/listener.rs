@@ -1834,6 +1834,38 @@ fn hold_said(asked: &Result<VerbOutcome, VerbError>) -> String {
 pub struct Asker {
     pub session_id: i64,
     pub person_id: String,
+    /// **A hooks session's ask** (Spec 2.17): its claimed session, where
+    /// the person asks through the hooks' door and holds no browser
+    /// session. Its principal is the hooks', and the person's enabled flag
+    /// stands in for the session's check under the ask's hold; every other
+    /// step is the person's own. `session_id` is not read where it is set.
+    pub hooks: Option<String>,
+}
+
+impl Asker {
+    /// The asker of a hooks session's ask, by its person and claimed
+    /// session.
+    pub fn hooks(person_id: &str, session: &str) -> Asker {
+        Asker {
+            session_id: 0,
+            person_id: person_id.to_owned(),
+            hooks: Some(session.to_owned()),
+        }
+    }
+
+    /// The ask's principal in the audit.
+    pub fn principal(&self) -> audit::Principal<'_> {
+        match &self.hooks {
+            None => audit::Principal::Person {
+                person_id: &self.person_id,
+                method: PersonMethod::Session,
+            },
+            Some(session) => audit::Principal::Hooks {
+                person_id: &self.person_id,
+                session,
+            },
+        }
+    }
 }
 
 /// **A person's verb in the channel**, its first record durable before it:
@@ -3929,11 +3961,46 @@ impl Listener {
         agent: &AgentId,
         act: Act,
     ) -> (Option<Admission>, Result<Enqueued, VerbError>, bool) {
+        self.asked_by(admission, asker, agent, act, None).await
+    }
+
+    /// **[`Listener::ask_under`] by the caller's deadline `by`** (Spec
+    /// 2.17): the ask's whole task, the slot's wait included, ends by `by`
+    /// or by its own silence bound, whichever comes first, so a caller
+    /// whose own wait is shorter than the listener's gets its answer within
+    /// it and leaves no task behind that could enqueue later. Past `by`
+    /// before the enqueue the ask is refused `Stalled`, nothing asked; an
+    /// ask enqueued by `by` is the caller's to wait for, and its outcome is
+    /// written at admin's answer as any ask's.
+    pub async fn ask_under_by(
+        &self,
+        admission: Admission,
+        asker: &Asker,
+        agent: &AgentId,
+        act: Act,
+        by: tokio::time::Instant,
+    ) -> (Option<Admission>, Result<Enqueued, VerbError>) {
+        let (admission, asked, _) = self.asked_by(admission, asker, agent, act, Some(by)).await;
+        (admission, asked)
+    }
+
+    /// The one body of [`Listener::ask_under_raising`] and
+    /// [`Listener::ask_under_by`]: `by`, where given, the caller's deadline.
+    async fn asked_by(
+        &self,
+        admission: Admission,
+        asker: &Asker,
+        agent: &AgentId,
+        act: Act,
+        by: Option<tokio::time::Instant>,
+    ) -> (Option<Admission>, Result<Enqueued, VerbError>, bool) {
         let (inner, asker_, agent_) = (self.inner.clone(), asker.clone(), agent.clone());
         let (plane, subject) = (act.plane(), act.line().to_owned());
         let task = async move {
             let mut authorized = false;
-            let asked = inner.ask_held(&asker_, &agent_, act, &mut authorized).await;
+            let asked = inner
+                .ask_held(&asker_, &agent_, act, by, &mut authorized)
+                .await;
             (asked, authorized, admission)
         };
         let (asked, authorized, admission) = match tokio::spawn(task).await {
@@ -4941,11 +5008,20 @@ impl Inner {
     /// **`authorized` is set once the act's authorization stands**, the
     /// session standing and a grant carrying the act, so the caller raises
     /// an alert only for a failure past that check (Spec 2.14).
+    ///
+    /// **`by`, the caller's deadline where it gives one** (Spec 2.17), the
+    /// hooks' door's half of the silence bound: the slot's wait is bounded
+    /// by it, without judging the peer silent, and the deadline is the
+    /// earlier of it and the silence bound's, so past it the ask is refused
+    /// before its first record, or in the record step with its first
+    /// answered `failed`, and never enqueued. Without it, the ask runs as
+    /// before.
     async fn ask_held(
         &self,
         asker: &Asker,
         agent: &AgentId,
         act: Act,
+        by: Option<tokio::time::Instant>,
         authorized: &mut bool,
     ) -> Result<Enqueued, VerbError> {
         if act.is_typed_line_as_verb() {
@@ -4970,17 +5046,43 @@ impl Inner {
         let keeps = act.keeps();
         let beside = act.beside();
         let needs = act.needs();
-        let reserved = self.reserve(agent, plane).await;
+        let by_passed = |what: &str| {
+            tracing::error!("{agent}: a person's {verb} was not asked: {what}");
+            VerbError::Stalled
+        };
+        let reserved = match by {
+            None => self.reserve(agent, plane).await,
+            // **The slot's wait ends at the caller's deadline**, its place
+            // let go with the dropped wait; a peer that has not yet read
+            // its queue is not judged silent by a bound shorter than its
+            // own.
+            Some(by) => match tokio::time::timeout_at(by, self.reserve(agent, plane)).await {
+                Ok(reserved) => reserved,
+                Err(_) => {
+                    return Err(by_passed(
+                        "no slot on the connection was had by its asker's deadline",
+                    ));
+                }
+            },
+        };
+        let start = tokio::time::Instant::now();
+        if by.is_some_and(|by| start >= by) {
+            return Err(by_passed(
+                "a slot on the connection was had only past its asker's deadline",
+            ));
+        }
         // **One deadline from the place to the commit** (6b1's rule: nothing
         // waits unboundedly on the store), an instant read at each await.
         // Passed before the first record, the ask is the server's failure
         // with nothing asked and nothing recorded; passed in the record
-        // step, `Unsent` answers its first `failed`.
-        let deadline = tokio::time::Instant::now() + self.silence;
+        // step, `Unsent` answers its first `failed`. The caller's deadline,
+        // where earlier, is this one.
+        let own = start + self.silence;
+        let deadline = by.map_or(own, |by| by.min(own));
+        let within = deadline.saturating_duration_since(start);
         let stalled = |what: &str| {
             tracing::error!(
-                "{agent}: a person's {verb} was not asked: {what} did not complete within {:?}",
-                self.silence
+                "{agent}: a person's {verb} was not asked: {what} did not complete within {within:?}"
             );
             VerbError::Stalled
         };
@@ -4999,14 +5101,13 @@ impl Inner {
             Ok(hold) => hold.map_err(|e| server("the hold", e))?,
             Err(_) => return Err(stalled("the hold")),
         };
-        let principal = audit::Principal::Person {
-            person_id: &asker.person_id,
-            method: PersonMethod::Session,
-        };
-        let stands = match tokio::time::timeout_at(
-            deadline,
-            session_stands(&mut hold, asker.session_id, &asker.person_id),
-        )
+        let principal = asker.principal();
+        let stands = match tokio::time::timeout_at(deadline, async {
+            match &asker.hooks {
+                None => session_stands(&mut hold, asker.session_id, &asker.person_id).await,
+                Some(_) => crate::store::hooks::enabled_in(&mut hold, &asker.person_id).await,
+            }
+        })
         .await
         {
             Ok(stands) => stands.map_err(|e| server("the session", e))?,
@@ -5329,6 +5430,14 @@ impl Inner {
         };
         unsent.pending = Some(pending.clone());
         unsent.asks = Some(asks);
+        // **Never enqueued past the caller's deadline**, though every await
+        // before it was ready at its first poll: the caller has answered
+        // that nothing was asked, and `Unsent` answers the first `failed`.
+        if by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+            return Err(by_passed(
+                "the enqueue was not reached by its asker's deadline",
+            ));
+        }
         // **The enqueue, through the slot reserved before the hold**: no
         // wait, so nothing of the peer runs under the hold.
         permit.send(act.frame(id, &asker.person_id));

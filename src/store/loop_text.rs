@@ -105,6 +105,24 @@ pub fn loop_ran_of(composer: Option<&serde_json::Value>) -> Option<String> {
     }
 }
 
+/// **Who a save is checked as**, inside its transaction.
+#[derive(Clone, Copy)]
+pub(crate) enum Saver<'a> {
+    /// A person's browser session, by its row.
+    Session(i64),
+    /// A person through the hooks' door, with what the save records.
+    Hooks(&'a HooksSave<'a>),
+}
+
+/// **What a hooks save records beside its version** (Spec 2.17): the
+/// claimed session, the turn it claims to fall in and the file of the
+/// agent's folder its text was read from.
+pub struct HooksSave<'a> {
+    pub session: &'a str,
+    pub turn: i32,
+    pub path: &'a str,
+}
+
 /// How a save ended, where the store answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Saved {
@@ -278,8 +296,84 @@ impl Store {
         text: &str,
         first: &str,
     ) -> anyhow::Result<Saved> {
-        self.save_version(session_id, person, agent, read, loop_id, text, first, None)
-            .await
+        self.save_version(
+            Saver::Session(session_id),
+            person,
+            agent,
+            read,
+            loop_id,
+            text,
+            first,
+            None,
+        )
+        .await
+    }
+
+    /// **A loop save through the hooks' door** (Spec 2.17): [`Store::save_loop`]'s
+    /// one transaction, the person's enabled flag standing in for a session's
+    /// check, and the save's session, turn and path recorded beside the
+    /// version (`hooks_loop_save`, migration `0084`) before the commit.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_loop_by_hooks(
+        &self,
+        hooks: &HooksSave<'_>,
+        person: &str,
+        agent: &AgentId,
+        read: i32,
+        loop_id: &str,
+        text: &str,
+        first: &str,
+    ) -> anyhow::Result<Saved> {
+        self.save_version(
+            Saver::Hooks(hooks),
+            person,
+            agent,
+            read,
+            loop_id,
+            text,
+            first,
+            None,
+        )
+        .await
+    }
+
+    /// **A hooks save's first record**, the loop save's own action with the
+    /// hooks' principal, so the loop's records read alike whoever saved.
+    pub async fn loop_save_first_by_hooks(
+        &self,
+        person: &str,
+        session: &str,
+        loop_id: &str,
+        text: &str,
+    ) -> anyhow::Result<String> {
+        let principal = Principal::Hooks {
+            person_id: person,
+            session,
+        };
+        self.audit_first(
+            principal,
+            Target::Loop(loop_id),
+            &action(&digest(text), text.len()),
+        )
+        .await
+    }
+
+    /// **The turn a hooks session's save falls in**, as the session claims
+    /// it (Spec 2.17): one more than the `turn_ended` asks the audit holds
+    /// from that claimed session on that agent, each its first record. The
+    /// asks are counted, never the listing's rows, since a turn that
+    /// changed nothing writes no row.
+    pub async fn hooks_session_turn(&self, agent: &AgentId, session: &str) -> anyhow::Result<i32> {
+        let ended: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit WHERE method = 'hooks' AND claimed_session = $1 \
+             AND target_kind = 'agent' AND target_id = $2 AND action = 'hooks turn_ended' \
+             AND answers IS NULL AND refusal IS NULL",
+        )
+        .bind(session)
+        .bind(agent.as_str())
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(i32::try_from(ended)?.saturating_add(1))
     }
 
     /// **[`Store::save_loop`]'s one transaction**, and, where `assembly`
@@ -290,7 +384,7 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn save_version(
         &self,
-        session_id: i64,
+        by: Saver<'_>,
         person: &str,
         agent: &AgentId,
         read: i32,
@@ -300,7 +394,11 @@ impl Store {
         assembly: Option<&[String]>,
     ) -> anyhow::Result<Saved> {
         let mut tx = crate::store::access::shared_hold(self).await?;
-        let operator: bool = if session_stands(&mut tx, session_id, person).await? {
+        let stands = match by {
+            Saver::Session(session_id) => session_stands(&mut tx, session_id, person).await?,
+            Saver::Hooks(_) => crate::store::hooks::enabled_in(&mut tx, person).await?,
+        };
+        let operator: bool = if stands {
             sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND agent_id = $2 \
                  AND role = 'operator' AND revoked_at IS NULL)",
@@ -344,6 +442,21 @@ impl Store {
             tx.rollback().await?;
             return Ok(Saved::Stale);
         };
+        if let Saver::Hooks(hooks) = by {
+            sqlx::query(
+                "INSERT INTO hooks_loop_save (loop_id, agent_id, person_id, claimed_session, \
+                 turn, path, first_record) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(loop_id)
+            .bind(agent.as_str())
+            .bind(person)
+            .bind(hooks.session)
+            .bind(hooks.turn)
+            .bind(hooks.path)
+            .bind(first)
+            .execute(&mut *tx)
+            .await?;
+        }
         if let Some(objects) = assembly {
             sqlx::query(
                 "INSERT INTO loop_assembly (loop_id, agent_id, sha256, objects) \

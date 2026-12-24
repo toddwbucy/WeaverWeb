@@ -127,6 +127,7 @@ pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>
     Asker {
         session_id,
         person_id,
+        hooks: None,
     }
 }
 

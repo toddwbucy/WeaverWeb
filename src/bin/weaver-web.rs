@@ -659,7 +659,19 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // uids are read by a dial first, and again until both have answered,
     // since the door admits no one until it knows whom it refuses.
     let _hooks_stop = match cfg.hooks_socket.as_deref() {
-        Some(socket) => Some(open_the_hooks_door(&cfg, socket, &store, &link).await?),
+        Some(socket) => {
+            // The agent page's seams, as the reading surfaces hold them:
+            // the asks through admin-con are a person's asks.
+            let seams = weaver_web::surfaces::reading::Seams {
+                policy: policy.clone(),
+                windows: link.windows().clone(),
+                recheck: weaver_web::surfaces::reading::RECHECK,
+                asker: link.clone(),
+                authority: authority.clone(),
+                cfg: cfg.clone(),
+            };
+            Some(open_the_hooks_door(&cfg, socket, &store, seams).await?)
+        }
         None => None,
     };
     // **A person's own passkeys** (design section 7), where passkeys are on.
@@ -720,7 +732,7 @@ async fn open_the_hooks_door(
     cfg: &weaver_web::config::ServerConfig,
     socket: &std::path::Path,
     store: &store::Store,
-    link: &Listener,
+    seams: weaver_web::surfaces::reading::Seams,
 ) -> anyhow::Result<tokio::sync::watch::Sender<bool>> {
     use weaver_web::hooks::door;
     // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
@@ -738,7 +750,7 @@ async fn open_the_hooks_door(
     let door = door::Door::new(
         store.clone(),
         client.clone(),
-        link.windows().clone(),
+        seams,
         &cfg.hooks_people,
         drafts,
     );

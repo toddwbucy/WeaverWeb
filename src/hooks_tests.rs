@@ -268,8 +268,21 @@ fn every_text_the_door_says_stays_within_its_bound() {
 }
 
 #[test]
-fn the_door_serves_its_four_asks_and_nothing_a_session_may_never_do() {
-    assert_eq!(hooks::ASKS, ["brief", "changes", "turn_ended", "facts"]);
+fn the_door_serves_its_nine_asks_and_nothing_a_session_may_never_do() {
+    assert_eq!(
+        hooks::ASKS,
+        [
+            "brief",
+            "changes",
+            "turn_ended",
+            "facts",
+            "save_loop",
+            "loops",
+            "read_loop",
+            "install_loop",
+            "remove_loop",
+        ]
+    );
     // **Each item of the never-list is no ask of the door** (Spec 2.17).
     for never in [
         "save_schema",
@@ -300,6 +313,35 @@ fn the_door_serves_its_four_asks_and_nothing_a_session_may_never_do() {
     let _ = PathBuf::new();
 }
 
+#[test]
+fn a_loops_path_is_relative_and_outside_the_two_laid_folders() {
+    for ok in [
+        "loop.py",
+        "src/loop.py",
+        "a/b/c.py",
+        "reference.py",
+        "states/x",
+    ] {
+        assert!(hooks::is_loop_path(ok), "{ok}");
+    }
+    for refused in [
+        "",
+        "/abs/loop.py",
+        "../loop.py",
+        "a/../loop.py",
+        "./loop.py",
+        "a//b",
+        "a/",
+        "reference/facts.md",
+        "state/x",
+        "reference",
+        "a\0b",
+    ] {
+        assert!(!hooks::is_loop_path(refused), "{refused:?}");
+    }
+    assert!(!hooks::is_loop_path(&"a".repeat(4097)));
+}
+
 /// **A query with no verdict is not said to read nothing** (CodeRabbit on
 /// #507): `none` is a verdict's, and its absence is said as such.
 #[test]
@@ -308,6 +350,49 @@ fn a_query_with_no_verdict_reads_what_is_not_proved() {
     assert_eq!(said_reads(None), READS_UNKNOWN);
     assert_eq!(said_reads(Some(Vec::new())), "none");
     assert_eq!(said_reads(Some(vec!["note", "turns"])), "note, turns");
+}
+
+/// **The acting asks are every ask but `brief` and `changes`** (Spec 2.17,
+/// the Planner's rider of 2026-12-24): `loops` and `read_loop` among them,
+/// though they read alone, since a session works the agent only while the
+/// hooks hold it.
+#[test]
+fn every_ask_but_brief_and_changes_is_an_acting_ask() {
+    let mut acting = Vec::new();
+    for &word in hooks::ASKS.iter() {
+        let line = serde_json::json!({
+            "ask": word, "cwd": "/d/ag-0123456789abcdef", "session": "s",
+            "path": "loop.py", "expected": "absent", "name": "default",
+            "cap": 1, "version": "lp-0123456789abcdef",
+        });
+        let mut line = line.as_object().unwrap().clone();
+        let fields: &[&str] = match word {
+            "save_loop" => &["path", "expected"],
+            "read_loop" | "remove_loop" => &["name"],
+            "install_loop" => &["name", "cap", "version"],
+            _ => &[],
+        };
+        line.retain(|k, _| {
+            ["ask", "cwd", "session"].contains(&k.as_str()) || fields.contains(&k.as_str())
+        });
+        let request: hooks::Request =
+            serde_json::from_value(serde_json::Value::Object(line)).expect(word);
+        if request.acts() {
+            acting.push(request.word());
+        }
+    }
+    assert_eq!(
+        acting,
+        [
+            "turn_ended",
+            "facts",
+            "save_loop",
+            "loops",
+            "read_loop",
+            "install_loop",
+            "remove_loop"
+        ]
+    );
 }
 
 /// **A planted file at any depth is warned of** (CodeRabbit and the

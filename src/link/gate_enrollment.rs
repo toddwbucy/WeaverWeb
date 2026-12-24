@@ -102,6 +102,10 @@ pub enum Gate {
     },
     /// Stopped at `step`, and why.
     Stopped { step: Step, why: String },
+    /// **The install was a hooks session's** (Spec 2.17): a session mints
+    /// no credential, so nothing of gate-con was asked, and a person's own
+    /// install on the agent page enrolls it.
+    NotFromHooks,
 }
 
 impl Console<'_> {
@@ -138,21 +142,40 @@ impl Console<'_> {
             .ask_under(admission, asker, agent, Act::InstallLoop(install))
             .await;
         let outcome = enqueued?.answer().await?;
+        Ok(self.installed(admission, asker, agent, outcome).await)
+    }
+
+    /// **What follows admin's answer to an install**: the enrollment where
+    /// it answered exit 0, else none asked. The hooks' door waits for the
+    /// answer itself, under its own bound (Spec 2.17), and goes on here.
+    pub async fn installed(
+        &self,
+        admission: Option<Admission>,
+        asker: &Asker,
+        agent: &AgentId,
+        outcome: VerbOutcome,
+    ) -> Installed {
         if outcome.exit_code != Some(0) {
-            return Ok(Installed {
+            return Installed {
                 outcome,
                 gate: Gate::NotAsked,
-            });
+            };
         }
         let gate = self.enroll(admission, asker, agent).await;
         if let Gate::Stopped { step, why } = &gate {
             tracing::error!("{agent}: gate-con was not enrolled at the install ({step:?}): {why}");
         }
-        Ok(Installed { outcome, gate })
+        Installed { outcome, gate }
     }
 
     /// **The enrollment after an install that answered `loop_installed`.**
     async fn enroll(&self, admission: Option<Admission>, asker: &Asker, agent: &AgentId) -> Gate {
+        // **Never from the hooks**, before the row is read or anything is
+        // asked: the enrollment signs a credential, which no session's ask
+        // does (Spec 2.17's never-list).
+        if asker.hooks.is_some() {
+            return Gate::NotFromHooks;
+        }
         let stop = |step, why: String| Gate::Stopped { step, why };
         let row = match self.store.agent(agent).await {
             Ok(Some(row)) => row,

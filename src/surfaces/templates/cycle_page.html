@@ -63,6 +63,9 @@
       own address in `data-page`, so a turn drawn in place keeps the box
       (cycle.js) and reads the page from the address, never the post's. -#}
   <p class="note read">{{ e.head }}</p>
+  {%- if let Some(w) = e.writer %}
+  <p class="note read">{{ w }}</p>
+  {%- endif %}
   {%- if let Some(s) = e.standing %}
   <p class="note read" role="alert">{{ e.moved }}</p>
   <p class="note read">The head now standing: {{ s.said }}</p>

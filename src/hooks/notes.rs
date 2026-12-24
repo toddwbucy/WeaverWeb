@@ -31,6 +31,10 @@ pub const FACTS_FILE: &str = "facts.md";
 /// 2.16's planted files), named by any part of a path, at any depth.
 pub const PLANTED: &[&str] = &[".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"];
 
+/// **What an acting ask is told where a switch of the path waits** (the
+/// Planner's review of #509): the switch goes first.
+pub const SWITCH_WAITS: &str = "A switch of the agent's path is waiting and goes first, so nothing was done; the ask may be asked again";
+
 /// **The one line a refused acting ask says under the column.**
 pub const COLUMN_HOLDS: &str = "Claude Code's column holds this agent in Weaver Web, so the hooks do not act on it; an operator switches it to hooks on the admin's Claude Code page";
 
@@ -108,7 +112,7 @@ pub fn brief(folder: &Folder<'_>) -> String {
         folder.name, folder.agent
     );
     out.push_str(
-        "How to work here: the agent's loop is a file of this folder. A person saves it as the agent's next loop version with Save in the agent page's loop editor, where the head is still the one they read, and installs a saved version with Install there.\n",
+        "How to work here: the agent's loop is a file of this folder. `weaver-hooks save_loop <path> <expected>` saves it as the agent's next loop version where the head is still the one you name, and `weaver-hooks install_loop <name> <cap> <version>` installs a saved version. A person does both on the agent page too, with Save and Install, under the same checks.\n",
     );
     out.push_str(
         "`weaver-hooks facts` lays reference/facts.md: the schema laid, its queries, the declared entries, the prompt, the loops of the latest load and the saved loop versions.\n",

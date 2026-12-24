@@ -228,6 +228,7 @@ pub fn gate_said(gate: &Gate) -> String {
                 CredentialState::None => "none",
             }
         ),
+        Gate::NotFromHooks => "gate-con: not enrolled from the hooks, since a session mints no credential; a person's install on the agent page enrolls it.".to_owned(),
         Gate::NotCarried => "gate-con: not enrolled here, since admin's service speaks an earlier version of the operator contract; a later install enrolls it.".to_owned(),
         Gate::Enrolled {
             fingerprint,
@@ -315,6 +316,7 @@ pub(super) async fn admitted(
         asker: Asker {
             session_id: session.session_id,
             person_id: session.person_id,
+            hooks: None,
         },
         name: session.name,
         admission,
@@ -338,13 +340,9 @@ pub(super) async fn carried(
     if granted.contains(verb) {
         return Ok(None);
     }
-    let principal = Principal::Person {
-        person_id: &asker.person_id,
-        method: PersonMethod::Session,
-    };
     match store
         .audit_refusal(
-            principal,
+            asker.principal(),
             Target::Agent(id.as_str()),
             action,
             "the roles held on the agent do not carry the verb",

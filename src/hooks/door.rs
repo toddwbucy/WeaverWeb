@@ -446,6 +446,7 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         path,
         unknown: std::sync::atomic::AtomicBool::new(false),
         failed: std::sync::atomic::AtomicBool::new(false),
+        held_at: std::sync::OnceLock::new(),
     };
     // **The act and its outcome record run in a task of their own**, so a
     // bound that passes cuts no write that may have committed: the act's
@@ -492,7 +493,7 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         Err(_) => Answer::refused(
             "unavailable",
             format!(
-                "the ask was not answered within {bound:?}; it runs on and its outcome is recorded"
+                "the ask was not answered within {bound:?}; it runs on, and its outcome is recorded where its end is known"
             ),
         ),
     }
@@ -543,6 +544,9 @@ pub(super) struct Asked {
     /// whose folder could not be listed, a `changes` whose facts were not
     /// laid again (the Planner's review of #507). Its outcome is `failed`.
     pub(super) failed: std::sync::atomic::AtomicBool,
+    /// **When the act took the agent's reservation**, from which its wait
+    /// for admin is bounded (`loops::admin_waited`).
+    pub(super) held_at: std::sync::OnceLock<tokio::time::Instant>,
 }
 
 impl Asked {
@@ -560,6 +564,7 @@ impl Asked {
         }
         let reservation = crate::surfaces::claude_code::reserved(self.agent.as_str());
         let _held = reservation.lock().await;
+        let _ = self.held_at.set(tokio::time::Instant::now());
         match self.door.store.agent_path(&self.agent).await {
             Ok(held) if held.path == Path::Hooks => self.act(request).await,
             Ok(_) => Answer::refused("not_this_path", notes::COLUMN_HOLDS),

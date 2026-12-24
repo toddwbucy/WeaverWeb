@@ -91,6 +91,20 @@ impl Rig {
         Rig::on(o, person, known()).await
     }
 
+    /// As [`Rig::with_loops`], the listener's silence bound `silence`.
+    async fn with_loops_within(person: Who, silence: std::time::Duration) -> Option<Rig> {
+        let o = crate::verbs_tests::operated_saying_with(
+            &LOOP_CEILING,
+            &[
+                crate::link::frames::capability::LOOP,
+                crate::link::frames::capability::NAMED,
+            ],
+            silence,
+        )
+        .await?;
+        Rig::on(o, person, known()).await
+    }
+
     async fn on(o: Operated, person: Who, services: ServiceUids) -> Option<Rig> {
         let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
         assert!(granted.ok, "{}", granted.value);
@@ -2069,4 +2083,133 @@ async fn a_brief_whose_folder_could_not_be_listed_records_failed() {
         door_outcomes(&store, "hooks brief").await,
         [Some("failed".to_owned())]
     );
+}
+
+/// **An acting ask waits for admin half the silence bound and lets the
+/// reservation go** (the Planner's review of #509; Spec 2.17): admin-con
+/// takes the removal and never answers; the door answers that it stopped
+/// waiting before the silence bound, the reservation is free at once, and
+/// the door's record takes no outcome, the verb's fate unknown here.
+#[tokio::test]
+async fn an_acting_ask_waits_for_admin_half_the_silence_bound_and_lets_the_reservation_go() {
+    use crate::link::frames::ToClient;
+    const SILENCE: std::time::Duration = std::time::Duration::from_secs(4);
+    let Some(mut rig) = Rig::with_loops_within(Who::Bea, SILENCE).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    let asked_at = tokio::time::Instant::now();
+    let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    match next_frame(&mut rig.o.admin_con).await {
+        ToClient::RemoveLoop { .. } => {}
+        other => panic!("expected the removal, got {other:?}"),
+    }
+    let answer = asked.await.unwrap();
+    let waited = asked_at.elapsed();
+    let (word, message) = refused(&answer);
+    assert_eq!(word, "unavailable", "{answer:?}");
+    assert!(
+        message.starts_with("admin had not answered within"),
+        "{message}"
+    );
+    assert!(waited < SILENCE, "the door waited {waited:?}");
+    assert!(
+        crate::surfaces::claude_code::reserved(karl.as_str())
+            .try_lock()
+            .is_ok(),
+        "the reservation is still held"
+    );
+    assert_eq!(door_outcomes(&store, "hooks remove_loop").await, [None]);
+}
+
+/// **A switch cut while it waits for the agent's reservation says what
+/// held it** (the Planner's review of #509): the reservation held past the
+/// switch's bound, the switch to `column` answers 503 naming another act
+/// on the agent, not the store, and the path stays `hooks`.
+#[tokio::test]
+async fn a_switch_cut_waiting_for_the_reservation_says_another_act_held_it() {
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    let held = crate::surfaces::claude_code::reserved(karl.as_str())
+        .lock_owned()
+        .await;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(std::time::Duration::from_millis(1500))));
+    let (status, body) = rig.switch("column", 1).await;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+    drop(held);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(
+        body.contains(crate::surfaces::agent_path::RESERVATION_HELD),
+        "{body}"
+    );
+    assert_eq!(store.agent_path(&karl).await.unwrap().path, HeldPath::Hooks);
+}
+
+/// **A hooks save whose commit's fate is unknown takes no outcome on
+/// either record** (the Planner's review of #509; Spec 2.13): the save's
+/// COMMIT outlasts the read-back's bound, so the save answers the server's
+/// failure, and neither its own record nor the door's says what it cannot
+/// know; once the COMMIT completes, the save's own `ok` stands.
+#[tokio::test]
+async fn a_hooks_save_whose_commit_goes_unknown_takes_no_outcome() {
+    use std::time::Duration;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    sqlx::query(
+        "CREATE FUNCTION slow_loop_save() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END $$",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE CONSTRAINT TRIGGER slow_loop_save AFTER INSERT ON audit \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW \
+         WHEN (NEW.action LIKE 'loop save %' AND NEW.outcome = 'ok') \
+         EXECUTE FUNCTION slow_loop_save()",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    std::fs::write(rig.folder().join("loop.py"), WIRE).unwrap();
+    crate::store::commit::GIVE_UP_ON_COMMIT
+        .with(|g| g.set(Some(("loop save", Duration::from_millis(100)))));
+    crate::store::commit::READ_BACK_BOUND_FOR_TEST
+        .with(|b| b.set(Some(Duration::from_millis(200))));
+    let answer = rig
+        .ask_with(
+            "save_loop",
+            serde_json::json!({ "path": "loop.py", "expected": "absent" }),
+        )
+        .await;
+    crate::store::commit::READ_BACK_BOUND_FOR_TEST.with(|b| b.set(None));
+    assert!(
+        crate::store::commit::GIVE_UP_ON_COMMIT.with(|g| g.get().is_none()),
+        "the commit's answer was given up"
+    );
+    assert_eq!(refused(&answer).0, "unavailable", "{answer:?}");
+    let saves = || async {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT o.outcome FROM audit f LEFT JOIN audit o ON o.answers = f.audit_id \
+             WHERE f.action LIKE 'loop save %' AND f.answers IS NULL",
+        )
+        .fetch_all(&store.pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(saves().await, [None], "the save's record took an outcome");
+    assert_eq!(door_outcomes(&store, "hooks save_loop").await, [None]);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(saves().await, [Some("ok".to_owned())]);
+    assert_eq!(door_outcomes(&store, "hooks save_loop").await, [None]);
 }

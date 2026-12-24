@@ -47,6 +47,14 @@ fn refused_word(e: &VerbError) -> Answer {
     Answer::refused(word, e.to_string())
 }
 
+/// **The share of the silence bound an acting ask waits for admin's answer**
+/// (the Planner's review of #509): half. The wait runs under the agent's
+/// reservation, and a person's switch of the path waits for that
+/// reservation inside its own bound, the silence bound; at half, a switch
+/// asked while the act waits keeps the other half for its own record, the
+/// service's act and its write.
+const ADMIN_SHARE: u32 = 2;
+
 /// admin's object, as the answer carries it.
 fn admin(outcome: &crate::link::frames::VerbOutcome, gate: Option<String>) -> Answer {
     Answer::Admin {
@@ -64,6 +72,33 @@ impl Asked {
             self.fate_unknown();
         }
         refused_word(e)
+    }
+
+    /// **admin's answer, waited for to [`ADMIN_SHARE`] of the silence bound
+    /// from the reservation's taking** (Spec 2.17). Past it the door stops
+    /// waiting and lets the reservation go: the verb has left the server, so
+    /// a switch after it recalls nothing, its outcome is written at admin's
+    /// answer whoever waits for it (`Enqueued`), and the door's record of the
+    /// ask takes no outcome, its fate unknown here.
+    async fn admin_waited<T>(
+        &self,
+        wait: impl std::future::Future<Output = Result<T, VerbError>>,
+    ) -> Result<T, Answer> {
+        let share = self.door.seams.asker.silence() / ADMIN_SHARE;
+        let until = *self.held_at.get_or_init(tokio::time::Instant::now) + share;
+        match tokio::time::timeout_at(until, wait).await {
+            Ok(Ok(back)) => Ok(back),
+            Ok(Err(e)) => Err(self.verb_refused(&e)),
+            Err(_) => {
+                self.fate_unknown();
+                Err(Answer::refused(
+                    "unavailable",
+                    format!(
+                        "admin had not answered within {share:?}, so the door stopped waiting; the verb was sent, and its outcome is recorded at admin's answer"
+                    ),
+                ))
+            }
+        }
     }
 
     /// The listener's asker for this ask: the person, by the claimed
@@ -214,13 +249,13 @@ impl Asked {
             .ask_under(admission, &self.asker(), &self.agent, Act::ListLoops)
             .await;
         let back = match asked {
-            Ok(enqueued) => enqueued.loops_read().await,
-            Err(e) => Err(e),
+            Ok(enqueued) => self.admin_waited(enqueued.loops_read()).await,
+            Err(e) => Err(self.verb_refused(&e)),
         };
         match back {
             Ok(LoopsBack::Listed(loops)) => Answer::Loops { loops },
             Ok(LoopsBack::Refused(outcome)) => admin(&outcome, None),
-            Err(e) => self.verb_refused(&e),
+            Err(answer) => answer,
         }
     }
 
@@ -245,8 +280,8 @@ impl Asked {
             )
             .await;
         let back = match asked {
-            Ok(enqueued) => enqueued.loop_read().await,
-            Err(e) => Err(e),
+            Ok(enqueued) => self.admin_waited(enqueued.loop_read()).await,
+            Err(e) => Err(self.verb_refused(&e)),
         };
         match back {
             Ok(LoopBack::Laid {
@@ -269,7 +304,7 @@ impl Asked {
                 Answer::refused("not_found", crate::surfaces::cycle_loops::NO_SUCH_LOOP)
             }
             Ok(LoopBack::Refused(outcome)) => admin(&outcome, None),
-            Err(e) => self.verb_refused(&e),
+            Err(answer) => answer,
         }
     }
 
@@ -295,12 +330,12 @@ impl Asked {
             )
             .await;
         let back = match asked {
-            Ok(enqueued) => enqueued.answer().await,
-            Err(e) => Err(e),
+            Ok(enqueued) => self.admin_waited(enqueued.answer()).await,
+            Err(e) => Err(self.verb_refused(&e)),
         };
         match back {
             Ok(outcome) => admin(&outcome, None),
-            Err(e) => self.verb_refused(&e),
+            Err(answer) => answer,
         }
     }
 
@@ -356,21 +391,31 @@ impl Asked {
             return self.verb_refused(&VerbError::Shed);
         };
         let seams = &self.door.seams;
+        let asker = self.asker();
+        let (admission, asked) = seams
+            .asker
+            .ask_under(admission, &asker, &self.agent, Act::InstallLoop(install))
+            .await;
+        let outcome = match asked {
+            Ok(enqueued) => self.admin_waited(enqueued.answer()).await,
+            Err(e) => Err(self.verb_refused(&e)),
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(answer) => return answer,
+        };
         let installed = crate::link::gate_enrollment::Console {
             listener: &seams.asker,
             store,
             authority: &seams.authority,
             cfg: &seams.cfg,
         }
-        .install_loop_admitted(admission, &self.asker(), &self.agent, install)
+        .installed(admission, &asker, &self.agent, outcome)
         .await;
-        match installed {
-            Ok(installed) => admin(
-                &installed.outcome,
-                Some(crate::surfaces::loop_install::gate_said(&installed.gate)),
-            ),
-            Err(e) => self.verb_refused(&e),
-        }
+        admin(
+            &installed.outcome,
+            Some(crate::surfaces::loop_install::gate_said(&installed.gate)),
+        )
     }
 
     /// Without the enrollment feature, no install is served here.

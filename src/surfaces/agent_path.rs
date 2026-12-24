@@ -54,6 +54,10 @@ pub const NOT_OPERATOR: &str = "Switching an agent's path takes the operator rol
 pub const SERVICE_ACCOUNT: &str = "weaver-claude's config names one of the services' accounts as the operator's, so the agent's folder was not opened to it. Nothing was switched.";
 /// What a switch is told before both services' accounts are known.
 pub const SERVICES_UNKNOWN: &str = "Weaver Web has not yet read both services' accounts, so it cannot check the account the folder would open to. Nothing was switched.";
+/// **What a switch cut at its bound while it waited for the agent's
+/// reservation is told** (the Planner's review of #509): the true cause,
+/// another act holding the agent, and never the store's.
+pub const RESERVATION_HELD: &str = "Another act on this agent held it past the switch's bound: a hooks ask waiting for admin's answer, a column run, or another switch. Nothing was switched; try again once it ends.";
 /// What a switch to the path that holds is told.
 pub const UNCHANGED: &str = "That path holds the agent already. Nothing was switched.";
 
@@ -141,9 +145,24 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
             switched(store, client, session, agent, path, form.read, kept),
         )
         .await;
-        let (guard, acted) = {
+        let (guard, acted, waiting) = {
             let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
-            (s.guard.take(), std::mem::take(&mut s.acted))
+            (
+                s.guard.take(),
+                std::mem::take(&mut s.acted),
+                std::mem::take(&mut s.waiting),
+            )
+        };
+        // **A step cut while it waited for the reservation** did nothing
+        // past its first record, and says what it waited for.
+        let answer = if waiting {
+            tracing::error!(
+                "the path switch of {} was cut at its bound waiting for the agent's reservation",
+                after_agent.as_str()
+            );
+            (StatusCode::SERVICE_UNAVAILABLE, RESERVATION_HELD).into_response()
+        } else {
+            answer
         };
         if acted {
             tracing::error!(
@@ -162,11 +181,13 @@ async fn switch(store: Store, seams: &Seams, headers: HeaderMap, form: SwitchFor
 }
 
 /// **What a switch holds past its bounded step**: the agent's reservation,
-/// taken inside the step, and whether the service acted on the folder with
-/// no outcome of the write handled yet.
+/// taken inside the step, whether the step is still waiting for it, and
+/// whether the service acted on the folder with no outcome of the write
+/// handled yet.
 #[derive(Default)]
 struct Switching {
     guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    waiting: bool,
     acted: bool,
 }
 
@@ -201,8 +222,13 @@ async fn switched(
         // held over the whole switch, so two switches never interleave and
         // no run starts between a send's read and a switch to the hooks.
         let reservation = super::claude_code::reserved(agent.as_str());
+        switching.lock().unwrap_or_else(|e| e.into_inner()).waiting = true;
         let held = reservation.lock_owned().await;
-        switching.lock().unwrap_or_else(|e| e.into_inner()).guard = Some(held);
+        {
+            let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
+            s.guard = Some(held);
+            s.waiting = false;
+        }
         // **The reads a switch must pass, before the service is asked**, so
         // a switch the row would refuse never opens or closes the folder.
         match pre_checked(&store, &session.person_id, &agent, path, read).await {

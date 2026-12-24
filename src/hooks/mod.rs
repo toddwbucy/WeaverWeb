@@ -59,9 +59,14 @@ pub fn checked_config(cfg: &ServerConfig) -> anyhow::Result<()> {
     if !socket.is_absolute() {
         anyhow::bail!("hooks_socket is not an absolute path");
     }
+    // **The drafts folder in its normal form** (CodeRabbit on #507): a
+    // session's `cwd` is judged in that form and compared with this one
+    // as written, so a `..` here would pair no folder at all.
     match cfg.hooks_drafts.as_deref() {
-        Some(drafts) if drafts.is_absolute() && drafts.to_str().is_some() => {}
-        Some(_) => anyhow::bail!("hooks_drafts is not an absolute UTF-8 path"),
+        Some(drafts) if drafts.to_str().is_some_and(normal_form) => {}
+        Some(_) => anyhow::bail!(
+            "hooks_drafts is not an absolute UTF-8 path in its normal form, with no `.`, `..` or empty component"
+        ),
         None => anyhow::bail!(
             "hooks_socket is named and hooks_drafts is not: a session is paired by its folder under the drafts folder"
         ),
@@ -416,6 +421,20 @@ pub fn is_session(session: &str) -> bool {
 /// agent's `ag-` identity. The tool resolved `cwd` without following a
 /// link; the server takes it as a string and opens nothing. `None` for a
 /// folder of no agent.
+/// **An absolute path in its normal form**: from the root, with no `.`,
+/// `..` or empty component, a trailing `/` allowed. A session's `cwd` and
+/// the configured drafts folder are both judged by it.
+fn normal_form(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    rest.is_empty()
+        || !rest
+            .split('/')
+            .any(|c| c.is_empty() || c == "." || c == "..")
+}
+
 pub fn agent_of(drafts: &Path, cwd: &str) -> Option<AgentId> {
     if cwd.len() > 4096 || cwd.contains('\0') {
         return None;
@@ -424,12 +443,7 @@ pub fn agent_of(drafts: &Path, cwd: &str) -> Option<AgentId> {
     // 2026-12-23): the tool sends the real path it resolved, so a `.`, a
     // `..` or an empty component is refused as a string, before any
     // component is read, and no spelling of another folder pairs.
-    let rest = cwd.strip_prefix('/')?;
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    if rest
-        .split('/')
-        .any(|c| c.is_empty() || c == "." || c == "..")
-    {
+    if !normal_form(cwd) {
         return None;
     }
     let cwd = Path::new(cwd);

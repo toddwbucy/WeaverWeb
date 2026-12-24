@@ -14,6 +14,9 @@
       its box (`claude_turn.html`), a running one re-reading itself. A
       posted turn's box is appended here. -#}
   <ol class="strip-log" id="conversation" aria-live="polite">
+    {%- if let Some(held) = claude.held %}
+    <li><b>Claude Code</b><span class="note read">{{ held }}</span></li>
+    {%- endif %}
     {%- if claude.conversation.earlier %}
     <li><b>earlier</b><span class="note read">{{ claude.earlier_said }}</span></li>
     {%- endif %}

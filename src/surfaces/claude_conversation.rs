@@ -1034,6 +1034,9 @@ pub(crate) struct ClaudePanel {
     pub(crate) rules: &'static str,
     /// Why the panel holds no form, where it holds none.
     pub(crate) said: Option<&'static str>,
+    /// **That the hooks hold the agent**, said at the head of the
+    /// conversation, which stands beneath it (CodeRabbit on #507).
+    pub(crate) held: Option<&'static str>,
     /// The composer's tie to the selection, where the composer stands.
     pub(crate) tie: Option<Tie>,
     /// **The agent's conversation with Claude Code** (child 5c), drawn
@@ -1080,6 +1083,7 @@ impl ClaudePanel {
             agent: agent.to_owned(),
             rules,
             said: (!on).then_some(off),
+            held: None,
             tie: if on && admin { tie } else { None },
             conversation,
             writes: on && admin,
@@ -1100,7 +1104,7 @@ impl ClaudePanel {
     /// conversation's log stands.
     pub(crate) fn held_by_hooks(mut self, hooks: bool) -> ClaudePanel {
         if hooks {
-            self.said = Some(HOOKS_HOLD_PANEL);
+            self.held = Some(HOOKS_HOLD_PANEL);
             self.tie = None;
             self.writes = false;
         }

@@ -64,6 +64,18 @@ fn the_door_names_everything_it_stands_on_or_the_start_is_refused() {
             format!("{SOCKETS}hooks_socket = \"/s/hooks\"\nhooks_drafts = \"d\"\n{PEOPLE}"),
             "not an absolute",
         ),
+        // **A drafts folder named through `..` or `.` is refused** at the
+        // load (CodeRabbit on #507), since no session's folder would pair.
+        (
+            format!(
+                "{SOCKETS}hooks_socket = \"/s/hooks\"\nhooks_drafts = \"/srv/staging/../d\"\n{PEOPLE}"
+            ),
+            "in its normal form",
+        ),
+        (
+            format!("{SOCKETS}hooks_socket = \"/s/hooks\"\nhooks_drafts = \"/srv/./d\"\n{PEOPLE}"),
+            "in its normal form",
+        ),
     ] {
         let refused = loaded(&extra).expect_err(&extra).to_string();
         assert!(refused.contains(said), "{extra}: {refused}");
@@ -328,4 +340,14 @@ fn a_loops_path_is_relative_and_outside_the_two_laid_folders() {
         assert!(!hooks::is_loop_path(refused), "{refused:?}");
     }
     assert!(!hooks::is_loop_path(&"a".repeat(4097)));
+}
+
+/// **A query with no verdict is not said to read nothing** (CodeRabbit on
+/// #507): `none` is a verdict's, and its absence is said as such.
+#[test]
+fn a_query_with_no_verdict_reads_what_is_not_proved() {
+    use crate::hooks::notes::{READS_UNKNOWN, said_reads};
+    assert_eq!(said_reads(None), READS_UNKNOWN);
+    assert_eq!(said_reads(Some(Vec::new())), "none");
+    assert_eq!(said_reads(Some(vec!["note", "turns"])), "note, turns");
 }

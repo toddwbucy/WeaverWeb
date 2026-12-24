@@ -330,8 +330,10 @@ impl Store {
     }
 
     /// **When this session last asked of this agent**, before the ask whose
-    /// first record is `first`: its latest hooks record's time, none where
-    /// it never asked.
+    /// first record is `first`: its latest hooks record's time written
+    /// before that record, none where it never asked. An ask that wrote its
+    /// first record after this one's is never its "last" (CodeRabbit on
+    /// #507), so two asks at once each read the one before them.
     pub async fn hooks_last_asked(
         &self,
         session: &str,
@@ -340,7 +342,8 @@ impl Store {
     ) -> anyhow::Result<Option<DateTime<Utc>>> {
         Ok(sqlx::query_scalar(
             "SELECT max(at) FROM audit WHERE claimed_session = $1 AND target_id = $2 \
-             AND method = 'hooks' AND audit_id <> $3 AND answers IS NULL",
+             AND method = 'hooks' AND audit_id <> $3 AND answers IS NULL \
+             AND at < (SELECT at FROM audit WHERE audit_id = $3)",
         )
         .bind(session)
         .bind(agent.as_str())
@@ -359,11 +362,16 @@ impl Store {
         since: DateTime<Utc>,
         most: i64,
     ) -> anyhow::Result<Vec<Act>> {
+        // **A loop's save names its loop, not its agent** (CodeRabbit on
+        // #507): its first record's target is the version, and the version's
+        // row names the agent, so a save is found through it.
         let rows = sqlx::query(
             "SELECT f.action, o.at FROM audit f JOIN audit o ON o.answers = f.audit_id \
-             WHERE f.target_kind = 'agent' AND f.target_id = $1 AND o.at > $2 \
-             AND o.outcome = 'ok' \
-             AND (f.action = ANY($3) OR f.action LIKE 'loop save%') \
+             LEFT JOIN agent_loop l ON f.target_kind = 'loop' AND l.loop_id = f.target_id \
+             WHERE o.at > $2 AND o.outcome = 'ok' \
+             AND ((f.target_kind = 'agent' AND f.target_id = $1 \
+                   AND (f.action = ANY($3) OR f.action LIKE 'loop save%')) \
+               OR (l.agent_id = $1 AND f.action LIKE 'loop save%')) \
              ORDER BY o.at LIMIT $4",
         )
         .bind(agent.as_str())

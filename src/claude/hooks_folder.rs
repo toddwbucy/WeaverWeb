@@ -15,10 +15,11 @@
 //! starts at the agent's folder's own descriptor and never resolves a path
 //! again.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::io::Read;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
+use std::rc::Rc;
 
 use sha2::{Digest, Sha256};
 
@@ -71,21 +72,36 @@ pub(crate) fn list(dir: &Dir) -> Result<Listed, Refusal> {
     let mut files = Vec::new();
     let mut cut = false;
     let mut hashed = 0u64;
-    let mut stack = vec![(top, String::new(), 0usize)];
-    'walk: while let Some((held, prefix, depth)) = stack.pop() {
-        let mut names = match held.try_names() {
-            Ok(names) => names,
+    // **Every entry met counts against the bound** (CodeRabbit on #507),
+    // folders and what is not listed among them, not the files alone.
+    let mut visited = 0usize;
+    let mut stack = vec![(Queued::Open(top), String::new(), 0usize)];
+    'walk: while let Some((queued, prefix, depth)) = stack.pop() {
+        let held = match queued {
+            Queued::Open(held) => Rc::new(held),
+            Queued::Named(parent, name, owner) => {
+                match parent.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) {
+                    Some(sub) => Rc::new(Held(sub)),
+                    None => {
+                        files.push(unreadable(&prefix, owner));
+                        continue;
+                    }
+                }
+            }
+        };
+        let (mut names, more) = match held.try_names_within(LIST_FILES - visited) {
+            Ok(read) => read,
             Err(_) => {
                 files.push(unreadable(&prefix, None));
                 continue;
             }
         };
+        if more {
+            cut = true;
+        }
         names.sort();
         for name in names {
-            if files.len() >= LIST_FILES {
-                cut = true;
-                break 'walk;
-            }
+            visited += 1;
             let Ok(text) = name.to_str() else {
                 // A name not UTF-8 is named by what can be said of it.
                 files.push(unreadable(&joined(&prefix, &name.to_string_lossy()), None));
@@ -105,10 +121,7 @@ pub(crate) fn list(dir: &Dir) -> Result<Listed, Refusal> {
                         files.push(unreadable(&rel, owner));
                         continue;
                     }
-                    match held.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) {
-                        Some(sub) => stack.push((Held(sub), rel, depth + 1)),
-                        None => files.push(unreadable(&rel, owner)),
-                    }
+                    stack.push((Queued::Named(Rc::clone(&held), name, owner), rel, depth + 1));
                 }
                 libc::S_IFLNK => files.push(ListedFile {
                     path: rel,
@@ -133,11 +146,16 @@ pub(crate) fn list(dir: &Dir) -> Result<Listed, Refusal> {
                         .open(&name, libc::O_RDONLY | libc::O_NONBLOCK)
                         .and_then(|fd| digest_within(fd, LIST_HASHED - hashed));
                     match digest {
-                        Some((sha256, read)) => {
+                        Some(Digested {
+                            sha256,
+                            read,
+                            size,
+                            owner,
+                        }) => {
                             hashed += read;
                             files.push(ListedFile {
                                 path: rel,
-                                owner,
+                                owner: Some(owner),
                                 size,
                                 kind: ListedKind::File,
                                 sha256: Some(sha256),
@@ -151,9 +169,23 @@ pub(crate) fn list(dir: &Dir) -> Result<Listed, Refusal> {
                 _ => {}
             }
         }
+        // **Past the bound the walk stops**, the names read within it
+        // listed: a folder that held more is the cut.
+        if more {
+            break 'walk;
+        }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Listed { files, cut })
+}
+
+/// **A folder a walk will read**, opened only when its turn comes, so the
+/// walk holds a descriptor for each folder on its way down and not one for
+/// every folder it has queued (CodeRabbit on #507): the walk's top, open
+/// already, or a folder by its parent and its name.
+enum Queued<T> {
+    Open(Held),
+    Named(Rc<Held>, CString, T),
 }
 
 fn joined(prefix: &str, name: &str) -> String {
@@ -181,9 +213,21 @@ fn unreadable(path: &str, owner: Option<u32>) -> ListedFile {
 /// An opened regular file's SHA-256 and its length, read whole within
 /// `most` bytes; `None` where it is not a regular file, cannot be read or
 /// passed `most` while it was read.
-fn digest_within(fd: OwnedFd, most: u64) -> Option<(String, u64)> {
+/// **A file read whole**: its digest, the bytes read, and its size and
+/// owner from the descriptor that was read, never from an earlier stat by
+/// name (CodeRabbit on #507).
+struct Digested {
+    sha256: String,
+    read: u64,
+    size: u64,
+    owner: u32,
+}
+
+fn digest_within(fd: OwnedFd, most: u64) -> Option<Digested> {
+    use std::os::unix::fs::MetadataExt;
     let mut file = std::fs::File::from(fd);
-    if !file.metadata().ok()?.is_file() {
+    let before = file.metadata().ok()?;
+    if !before.is_file() {
         return None;
     }
     let mut hasher = Sha256::new();
@@ -200,7 +244,22 @@ fn digest_within(fd: OwnedFd, most: u64) -> Option<(String, u64)> {
         }
         hasher.update(&buf[..n]);
     }
-    Some((hex(&hasher.finalize()), read))
+    // **The bytes and the size are one state of the file**: one written
+    // while it was read is named unreadable rather than listed with a
+    // digest no state of it had.
+    let after = file.metadata().ok()?;
+    let same = after.ino() == before.ino()
+        && after.dev() == before.dev()
+        && after.len() == before.len()
+        && after.mtime() == before.mtime()
+        && after.mtime_nsec() == before.mtime_nsec()
+        && read == before.len();
+    same.then(|| Digested {
+        sha256: hex(&hasher.finalize()),
+        read,
+        size: before.len(),
+        owner: before.uid(),
+    })
 }
 
 /// **One reference file laid** (Spec 2.17): `reference/` made where
@@ -371,8 +430,24 @@ fn masked(mut entries: Vec<Entry>) -> Vec<Entry> {
     entries
 }
 
+/// **Each group-class entry held to what the mask let it have** (CodeRabbit
+/// on #507): a named user's, a named group's and the owning group's rights
+/// as they took effect, so a mask [`masked`] sets again never gives any of
+/// them more than it had. A list with no mask is as it is.
+fn effective(mut entries: Vec<Entry>) -> Vec<Entry> {
+    if let Some(mask) = entries.iter().find(|e| e.tag == MASK).map(|e| e.perm) {
+        for e in entries
+            .iter_mut()
+            .filter(|e| matches!(e.tag, GROUP_OBJ | USER | GROUP))
+        {
+            e.perm &= mask;
+        }
+    }
+    entries
+}
+
 fn with_user(entries: Vec<Entry>, uid: u32, perm: u16) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = entries
+    let mut entries: Vec<Entry> = effective(entries)
         .into_iter()
         .filter(|e| !(e.tag == USER && e.id == uid))
         .collect();
@@ -386,7 +461,7 @@ fn with_user(entries: Vec<Entry>, uid: u32, perm: u16) -> Vec<Entry> {
 
 fn without_user(entries: Vec<Entry>, uid: u32) -> Vec<Entry> {
     masked(
-        entries
+        effective(entries)
             .into_iter()
             .filter(|e| !(e.tag == USER && e.id == uid))
             .collect(),
@@ -446,9 +521,26 @@ fn each_owned(
         folder: true,
     })?;
     let mut seen = 0usize;
-    let mut stack = vec![(top, String::new(), 0usize)];
-    while let Some((held, prefix, depth)) = stack.pop() {
-        for name in held.try_names()? {
+    let mut stack = vec![(Queued::Open(top), String::new(), 0usize)];
+    while let Some((queued, prefix, depth)) = stack.pop() {
+        let held = match queued {
+            Queued::Open(held) => Rc::new(held),
+            // **Opened again at its turn, and the same folder**: one
+            // replaced since it was given its entry is passed over.
+            Queued::Named(parent, name, stat) => {
+                match parent.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) {
+                    Some(sub) if still(&sub, &stat) => Rc::new(Held(sub)),
+                    _ => continue,
+                }
+            }
+        };
+        let (names, more) = held.try_names_within(LIST_FILES - seen)?;
+        if more {
+            return Err(std::io::Error::other(format!(
+                "the agent's folder holds more than {LIST_FILES} entries"
+            )));
+        }
+        for name in names {
             seen += 1;
             if seen > LIST_FILES {
                 return Err(std::io::Error::other(format!(
@@ -475,7 +567,8 @@ fn each_owned(
                         rel: &rel,
                         folder: true,
                     })?;
-                    stack.push((Held(sub), rel, depth + 1));
+                    drop(sub);
+                    stack.push((Queued::Named(Rc::clone(&held), name, stat), rel, depth + 1));
                 }
                 libc::S_IFREG => {
                     let Some(fd) = held.open(&name, libc::O_RDONLY | libc::O_NONBLOCK) else {
@@ -685,9 +778,36 @@ impl NoFollow for std::fs::OpenOptions {
     }
 }
 
+/// **An access list set on `path`**, for a test that needs a list the
+/// server did not make: each entry a tag, a uid where the tag names one,
+/// and its permission.
+#[cfg(test)]
+pub(crate) fn set_access_list(path: &Path, entries: &[(u16, u32, u16)]) {
+    let fd: OwnedFd = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags_nofollow()
+        .open(path)
+        .expect("opened")
+        .into();
+    let entries: Vec<Entry> = entries
+        .iter()
+        .map(|&(tag, id, perm)| {
+            if tag == USER || tag == GROUP {
+                Entry { tag, id, perm }
+            } else {
+                Entry::of(tag, perm)
+            }
+        })
+        .collect();
+    write_acl(&fd, ACCESS, &entries).expect("set");
+}
+
 /// The tags, for a test that reads a list.
 #[cfg(test)]
 pub(crate) mod tag {
+    pub const USER_OBJ: u16 = super::USER_OBJ;
     pub const USER: u16 = super::USER;
+    pub const GROUP_OBJ: u16 = super::GROUP_OBJ;
     pub const MASK: u16 = super::MASK;
+    pub const OTHER: u16 = super::OTHER;
 }

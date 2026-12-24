@@ -613,17 +613,36 @@ pub(crate) fn planted_within(at: &Dir, names: &[&str]) -> Result<Option<String>,
     let top =
         Held::of(at).ok_or_else(|| unreadable("the agent's folder could not be opened".into()))?;
     let mut seen = 0usize;
-    let mut stack = vec![(top, String::new(), 0usize)];
-    while let Some((held, prefix, depth)) = stack.pop() {
-        let listed = held
-            .try_names()
+    // **A queued folder is opened at its turn**, from its parent and its
+    // name (CodeRabbit on #507), so the walk holds a descriptor for each
+    // folder on its way down and not one for every folder it queued.
+    let top = std::rc::Rc::new(top);
+    let mut stack: Vec<(std::rc::Rc<Held>, Option<CString>, String, usize)> =
+        vec![(top, None, String::new(), 0usize)];
+    while let Some((parent, name, prefix, depth)) = stack.pop() {
+        let held = match name {
+            None => parent,
+            Some(name) => std::rc::Rc::new(Held(
+                parent
+                    .open(&name, libc::O_RDONLY | libc::O_DIRECTORY)
+                    .ok_or_else(|| unreadable(format!("{prefix} could not be opened")))?,
+            )),
+        };
+        let past = || {
+            unreadable(format!(
+                "the agent's folder holds more than {PLANTED_ENTRIES} entries, so it was not checked whole for a planted file"
+            ))
+        };
+        let (listed, more) = held
+            .try_names_within(PLANTED_ENTRIES - seen)
             .map_err(|e| unreadable(format!("the agent's folder could not be read: {e}")))?;
+        if more {
+            return Err(past());
+        }
         for name in listed {
             seen += 1;
             if seen > PLANTED_ENTRIES {
-                return Err(unreadable(format!(
-                    "the agent's folder holds more than {PLANTED_ENTRIES} entries, so it was not checked whole for a planted file"
-                )));
+                return Err(past());
             }
             let text = name.to_string_lossy();
             let rel = if prefix.is_empty() {
@@ -634,8 +653,13 @@ pub(crate) fn planted_within(at: &Dir, names: &[&str]) -> Result<Option<String>,
             if names.contains(&text.as_ref()) {
                 return Ok(Some(rel));
             }
-            let Some(stat) = held.stat(&name) else {
-                continue;
+            // **An entry that cannot be statted fails the check**
+            // (CodeRabbit on #507), since a folder among them would go
+            // unread; one removed during the walk is passed over.
+            let stat = match held.stat_or(&name) {
+                Ok(stat) => stat,
+                Err(e) if e.raw_os_error() == Some(libc::ENOENT) => continue,
+                Err(e) => return Err(unreadable(format!("{rel} could not be read: {e}"))),
             };
             if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
                 if depth + 1 >= PLANTED_DEPTH {
@@ -643,10 +667,7 @@ pub(crate) fn planted_within(at: &Dir, names: &[&str]) -> Result<Option<String>,
                         "the agent's folder is more than {PLANTED_DEPTH} folders deep, so it was not checked whole for a planted file"
                     )));
                 }
-                let sub = held
-                    .open(&name, libc::O_RDONLY | libc::O_DIRECTORY)
-                    .ok_or_else(|| unreadable(format!("{rel} could not be opened")))?;
-                stack.push((Held(sub), rel, depth + 1));
+                stack.push((std::rc::Rc::clone(&held), Some(name), rel, depth + 1));
             }
         }
     }
@@ -704,6 +725,12 @@ impl Held {
 
     /// `name`'s own status, never a link's target.
     pub(crate) fn stat(&self, name: &CStr) -> Option<libc::stat> {
+        self.stat_or(name).ok()
+    }
+
+    /// [`Held::stat`], or why not, so a caller tells an entry removed
+    /// meanwhile (`ENOENT`) from one it may not read.
+    pub(crate) fn stat_or(&self, name: &CStr) -> std::io::Result<libc::stat> {
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: `fstatat` writes one `stat` into the buffer it is given
         // and reads the NUL-terminated name.
@@ -715,8 +742,11 @@ impl Held {
                 libc::AT_SYMLINK_NOFOLLOW,
             )
         };
+        if done != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
         // SAFETY: `fstatat` returned 0, so it filled the buffer.
-        (done == 0).then(|| unsafe { stat.assume_init() })
+        Ok(unsafe { stat.assume_init() })
     }
 
     /// The folder's names, `.` and `..` left out, read from a duplicate of
@@ -731,6 +761,14 @@ impl Held {
     /// on the whole listing (removing what it does not name) never takes a
     /// failure for an empty folder (CodeRabbit on #416).
     pub(crate) fn try_names(&self) -> std::io::Result<Vec<CString>> {
+        self.try_names_within(usize::MAX).map(|(names, _)| names)
+    }
+
+    /// **At most `most` names, and whether another stands past them**
+    /// (CodeRabbit on #507): the folder read no further than its bound
+    /// allows, so a folder of any size costs a walk its allowance and one
+    /// entry more.
+    pub(crate) fn try_names_within(&self, most: usize) -> std::io::Result<(Vec<CString>, bool)> {
         // SAFETY: `fcntl` duplicates the descriptor or returns -1.
         let dup = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if dup < 0 {
@@ -745,6 +783,7 @@ impl Held {
             return Err(failed);
         }
         let mut names = Vec::new();
+        let mut more = false;
         loop {
             // SAFETY: `errno` is this thread's; cleared so a null from
             // `readdir` tells its end from its failure.
@@ -766,12 +805,16 @@ impl Held {
             // SAFETY: `d_name` is NUL-terminated within its entry.
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
             if name.to_bytes() != b"." && name.to_bytes() != b".." {
+                if names.len() >= most {
+                    more = true;
+                    break;
+                }
                 names.push(name.to_owned());
             }
         }
         // SAFETY: the stream is open and closed once, closing `dup`.
         unsafe { libc::closedir(stream) };
-        Ok(names)
+        Ok((names, more))
     }
 }
 

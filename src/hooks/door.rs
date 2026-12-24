@@ -287,6 +287,19 @@ fn uid_slot(door: &Arc<Door>, uid: u32) -> Option<UidSlot> {
     })
 }
 
+/// **The agent's listing lock**, one per agent the door has listed, kept
+/// for the process's life: the register bounds them.
+pub(crate) fn listing_held(agent: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static HELD: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(agent.to_owned())
+        .or_default()
+        .clone()
+}
+
 pub(super) fn unavailable() -> Answer {
     Answer::refused(
         "unavailable",
@@ -506,6 +519,26 @@ impl Asked {
         }
     }
 
+    /// **The folder listed and the listing recorded under the agent's
+    /// listing lock** (CodeRabbit on #507): two asks for one agent list and
+    /// record one after the other, so an older listing never commits after
+    /// a newer one and stands as the baseline. The server is the door's one
+    /// process, so the lock is its own. A listing that failed records
+    /// nothing; the record's result is `None` then.
+    async fn listed_and_recorded(
+        &self,
+        asked: &str,
+    ) -> (Result<Listed, String>, Option<anyhow::Result<bool>>) {
+        let lock = listing_held(self.agent.as_str());
+        let _held = lock.lock().await;
+        let listed = self.listing().await;
+        let recorded = match &listed {
+            Ok(listed) => Some(self.recorded(listed, asked).await),
+            Err(_) => None,
+        };
+        (listed, recorded)
+    }
+
     /// **The listing recorded** as a hooks turn's row where it moved
     /// anything since the agent's last: whether a row was written.
     async fn recorded(&self, listed: &Listed, asked: &str) -> anyhow::Result<bool> {
@@ -542,11 +575,13 @@ impl Asked {
                 text: notes::column_line(&name),
             };
         }
-        let listed = self.listing().await;
-        if let Ok(listed) = &listed
-            && let Err(e) = self.recorded(listed, "brief").await
-        {
+        let (listed, recorded) = self.listed_and_recorded("brief").await;
+        // **A listing the server could not record is no brief** (CodeRabbit
+        // on #507): the session is told the store did not answer, as
+        // `turn_ended` tells it, and the ask's outcome is not `ok`.
+        if let Some(Err(e)) = recorded {
             tracing::error!("a hooks brief's listing was not recorded: {e:#}");
+            return unavailable();
         }
         let service = (self.door.services)().claude;
         Answer::Brief {
@@ -634,19 +669,17 @@ impl Asked {
     /// **`turn_ended`** (Spec 2.17): the agent's folder listed and the
     /// difference from its last listing recorded as the turn's row.
     async fn turn_ended(&self) -> Answer {
-        let listed = match self.listing().await {
-            Ok(listed) => listed,
-            Err(why) => {
+        match self.listed_and_recorded("turn_ended").await {
+            (Err(why), _) => {
                 tracing::warn!("a hooks turn's folder was not listed: {why}");
-                return Answer::refused("unavailable", format!("the folder was not listed: {why}"));
+                Answer::refused("unavailable", format!("the folder was not listed: {why}"))
             }
-        };
-        match self.recorded(&listed, "turn_ended").await {
-            Ok(recorded) => Answer::TurnEnded { recorded },
-            Err(e) => {
+            (Ok(_), Some(Ok(recorded))) => Answer::TurnEnded { recorded },
+            (Ok(_), Some(Err(e))) => {
                 tracing::error!("a hooks turn's row was not written: {e:#}");
                 unavailable()
             }
+            (Ok(_), None) => unavailable(),
         }
     }
 

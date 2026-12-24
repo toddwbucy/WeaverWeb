@@ -50,8 +50,8 @@ use crate::store::loop_object::check_name;
 use crate::store::loop_proposal::{Act, Piece, ProposalActed, Standing};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
+use crate::surfaces::cycle_loop::percent_decoded;
 use crate::surfaces::gate::Session;
-use crate::surfaces::loop_page::percent_decoded;
 use crate::surfaces::reading::{Seams, not_found, session_of};
 
 /// The path a wire is added at.

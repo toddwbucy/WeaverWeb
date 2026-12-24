@@ -193,7 +193,7 @@ impl Asked {
             }
             Err(unanswered) => return Answer::refused("unavailable", unanswered.to_string()),
         };
-        let text = match crate::surfaces::loop_page::judged(raw) {
+        let text = match crate::surfaces::cycle_loop::judged(raw) {
             Ok(text) => text,
             Err(why) => return Answer::refused("not_a_wire_file", why),
         };

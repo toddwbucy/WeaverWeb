@@ -33,7 +33,10 @@
 //! check passes; the path stays `hooks`, marked (migration `0085`), so the
 //! column never runs in the folder and the door acts on nothing of it. The
 //! server opens no path in the folder. The mark ends at the next switch to
-//! `column` that passes.
+//! `column` that passes. **A force-close never sets the folder back** (the
+//! Planner's review of #519): where it ends with no mark after the service
+//! was asked, nothing more is asked, so the folder is never opened or
+//! walked, and its answer says that the folder may be closed.
 
 use axum::Router;
 use axum::extract::rejection::FormRejection;
@@ -88,6 +91,24 @@ pub const FORCE_ALREADY: &str = "This agent's hooks folder is force-closed alrea
 /// **What a force-close is told where the switch's check passes**: the
 /// switch is the way.
 pub const FORCE_CLOSABLE: &str = "The agent's folder passes the switch's check, so a force-close is refused: switch the agent back to the column instead. Nothing was closed.";
+/// **What a force-close that ended with no mark says of the folder**, where
+/// `weaver-claude` closed it or may have (the Planner's review of #519):
+/// nothing sets the folder back, since that would open and walk it, and a
+/// force-close again is admitted, the close at the top being the same on a
+/// folder closed already.
+pub const FORCE_LEFT: &str = "The agent is not marked force-closed, and its hooks folder may be closed to the operator's account at its top all the same, since a force-close never opens the folder again. A force-close again closes it and marks the agent.";
+/// What a force-close whose mark's commit went unanswered is told.
+pub const FORCE_MARK_UNKNOWN: &str = "The agent's hooks folder is closed to the operator's account at its top, and the store did not answer the mark's commit, so whether the agent is marked is not known. Read the page again: where the agent is not marked, a force-close again marks it.";
+/// **The words `weaver-claude` refuses a force-close with before its
+/// close**, so nothing was closed: every other refusal is read as one the
+/// close itself may have given.
+const BEFORE_THE_CLOSE: [&str; 5] = [
+    "planted",
+    "not_configured",
+    "not_found",
+    "a_link",
+    "superseded",
+];
 /// **What a force-closed agent's pages say, with the remedy** (Spec 2.17).
 pub const CLOSED_SAID: &str = "An admin force-closed this agent's hooks folder, since the switch back to the column refused it: the folder held a link, or more than 4,096 entries or 16 folders deep, or an entry that could not be read. The operator's account no longer reaches the folder, the column has not taken it, and the hooks act on nothing of it. The agent needs the operator: with root's authority on Weaver Web's host, the operator removes what the session left in the agent's folder, and then an admin switches the agent to the column on the admin's Claude Code page.";
 
@@ -230,8 +251,9 @@ async fn force_close(store: Store, seams: &Seams, headers: HeaderMap, form: Forc
     .await
 }
 
-/// **A switch's or a force-close's step four, run so a cut ends as the
-/// path holds**.
+/// **A switch's or a force-close's step four, run so a cut switch ends as
+/// the path holds** and a cut force-close is said to have left the folder
+/// as it is.
 async fn held_step<S, F>(
     store: Store,
     seams: &Seams,
@@ -258,11 +280,12 @@ where
     let step = step(kept);
     let task = tokio::spawn(async move {
         let answer = step_four(&policy, step).await;
-        let (guard, acted, waiting, first) = {
+        let (guard, acted, closing, waiting, first) = {
             let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
             (
                 s.guard.take(),
                 std::mem::take(&mut s.acted),
+                std::mem::take(&mut s.closing),
                 std::mem::take(&mut s.waiting),
                 s.first.take(),
             )
@@ -287,11 +310,30 @@ where
         };
         if acted {
             tracing::error!(
-                "the path switch or force-close of {} was cut at its bound after the service acted; its folder is set from the stored path",
+                "the path switch of {} was cut at its bound after the service acted; its folder is set from the stored path",
                 after_agent.as_str()
             );
             reconcile(&after_store, &after_client, &after_agent).await;
         }
+        // **A force-close cut after the service was asked sets nothing
+        // back** (the Planner's review of #519): the step is cut only
+        // before its COMMIT is sent, so no mark stands, and the folder is
+        // left as closed as the service left it, never opened or walked.
+        let answer = if closing {
+            tracing::error!(
+                "the force-close of {} was cut at its bound after the service was asked; no mark was written and its folder is left as it is",
+                after_agent.as_str()
+            );
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "The force-close did not end within the write's bound, so its mark was not written. {FORCE_LEFT}"
+                ),
+            )
+                .into_response()
+        } else {
+            answer
+        };
         drop(guard);
         answer
     });
@@ -304,13 +346,16 @@ where
 /// **What a switch holds past its bounded step**: the agent's reservation,
 /// taken inside the step, whether the step is still waiting for it and its
 /// first record meanwhile, and whether the service acted on the folder with
-/// no outcome of the write handled yet.
+/// no outcome of the write handled yet: a switch's `acted`, which a cut
+/// sets back from the stored path, and a force-close's `closing`, which a
+/// cut leaves as it is.
 #[derive(Default)]
 struct Switching {
     guard: Option<tokio::sync::OwnedMutexGuard<()>>,
     waiting: bool,
     first: Option<String>,
     acted: bool,
+    closing: bool,
 }
 
 /// **The switch's step four**, bounded by the write's deadline: the first
@@ -443,8 +488,8 @@ async fn force_closed(
     read: i64,
     switching: std::sync::Arc<std::sync::Mutex<Switching>>,
 ) -> Response {
-    let acted = |now: bool| {
-        switching.lock().unwrap_or_else(|e| e.into_inner()).acted = now;
+    let closing = |now: bool| {
+        switching.lock().unwrap_or_else(|e| e.into_inner()).closing = now;
     };
     let first = match first_of(
         &store,
@@ -479,12 +524,19 @@ async fn force_closed(
         failed(store, first).await;
         return force_refused(&refusal);
     }
-    acted(true);
+    // **From here the folder may be closed, and nothing sets it back** (the
+    // Planner's review of #519; the operator's pick of 2026-12-24, that a
+    // force-close never walks the folder): `reconcile` would ask
+    // `hooks_open` under the hooks, which walks the folder and writes the
+    // operator's account back onto each entry. So a force-close that ends
+    // with no mark asks nothing more. Closing more widens nothing, the
+    // answer says what the folder is left as, and a force-close again
+    // closes it and marks the agent.
+    closing(true);
     let reason = match force_asked(&client, &agent).await {
         Ok(reason) => reason,
         Err(answer) => {
-            reconcile(&store, &client, &agent).await;
-            acted(false);
+            closing(false);
             failed(store, first).await;
             return answer;
         }
@@ -499,28 +551,35 @@ async fn force_closed(
             &reason,
         )
         .await;
+    closing(false);
     match written {
-        Ok(Ok(())) => {
-            acted(false);
-            (
-                StatusCode::SEE_OTHER,
-                [(axum::http::header::LOCATION, PAGE)],
-            )
-                .into_response()
-        }
+        Ok(Ok(())) => (
+            StatusCode::SEE_OTHER,
+            [(axum::http::header::LOCATION, PAGE)],
+        )
+            .into_response(),
         Ok(Err(refusal)) => {
-            reconcile(&store, &client, &agent).await;
-            acted(false);
             failed(store, first).await;
-            force_refused(&refusal)
+            force_refused_closed(&refusal)
+        }
+        Err(e) if e.is::<crate::store::commit::OutcomeUnknown>() => {
+            tracing::error!(
+                "the force-close of {} closed its folder, and its mark's commit went unanswered: {e:#}",
+                agent.as_str()
+            );
+            (StatusCode::INTERNAL_SERVER_ERROR, FORCE_MARK_UNKNOWN).into_response()
         }
         Err(e) => {
-            reconcile(&store, &client, &agent).await;
-            acted(false);
-            if !e.is::<crate::store::commit::OutcomeUnknown>() {
-                failed(store, first).await;
-            }
-            fault(e)
+            tracing::error!(
+                "the force-close of {} closed its folder, and its mark was not written: {e:#}",
+                agent.as_str()
+            );
+            failed(store, first).await;
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("The store failed the force-close's mark. {FORCE_LEFT}"),
+            )
+                .into_response()
         }
     }
 }
@@ -533,12 +592,39 @@ fn force_refused(refusal: &ForceRefusal) -> Response {
     }
 }
 
+/// **The mark refused after `weaver-claude` closed the folder**: the
+/// refusal's own status and reason, then what the folder is left as, since
+/// nothing sets it back. A column's version and a version closed already
+/// keep their own texts: their folders were closed before this close, which
+/// changed nothing.
+fn force_refused_closed(refusal: &ForceRefusal) -> Response {
+    match refusal {
+        ForceRefusal::Admin(refusal) => (
+            super::admin::refused(refusal).status(),
+            format!("The force-close's mark was refused: {refusal}. {FORCE_LEFT}"),
+        )
+            .into_response(),
+        ForceRefusal::NotHooks | ForceRefusal::Already => force_refused(refusal),
+    }
+}
+
 /// **`weaver-claude` asked to force-close the agent's folder**: the word
 /// the switch's check refused with, `unreadable` or `not_a_file`, or the
-/// answer that it would not, `closable` the switch being the way.
+/// answer that it would not, `closable` the switch being the way. **"Nothing
+/// was closed" is said only where that is known** (the Planner's review of
+/// #519): a refusal the service gives before its close, and an ask whose
+/// line never went out. Any other end, an ask sent and not answered among
+/// them, says the folder may be closed.
 async fn force_asked(client: &Client, agent: &AgentId) -> Result<String, Response> {
     let ask = Ask::HooksForceClose {
         agent: agent.as_str().to_owned(),
+    };
+    let left = |why: String| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{why} {FORCE_LEFT}"),
+        )
+            .into_response()
     };
     match client.ask(&ConsoleAsk::Claude(ask)).await {
         Ok(Answer::HooksForceClosed { reason, .. })
@@ -549,37 +635,29 @@ async fn force_asked(client: &Client, agent: &AgentId) -> Result<String, Respons
         Ok(Answer::Refused { word, .. }) if word == "closable" => {
             Err((StatusCode::CONFLICT, FORCE_CLOSABLE).into_response())
         }
-        Ok(Answer::Refused { word, message })
-            if matches!(
-                word.as_str(),
-                "planted" | "not_configured" | "not_found" | "a_link" | "superseded"
-            ) =>
-        {
-            Err((
-                StatusCode::CONFLICT,
-                format!(
-                    "weaver-claude refused the force-close ({word}): {message}. A force-close is only for a folder past the switch's bounds or holding a link. Nothing was closed."
-                ),
-            )
-                .into_response())
-        }
-        Ok(Answer::Refused { word, .. }) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("weaver-claude refused the force-close ({word}). Nothing was closed."),
-        )
-            .into_response()),
-        Ok(_) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "weaver-claude answered the force-close with another kind of answer. Nothing was closed.",
-        )
-            .into_response()),
-        Err(unanswered) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
+        Ok(Answer::Refused { word, message }) if BEFORE_THE_CLOSE.contains(&word.as_str()) => Err((
+            StatusCode::CONFLICT,
             format!(
-                "weaver-claude did not answer the force-close ({unanswered}). Nothing was closed."
+                "weaver-claude refused the force-close ({word}): {message}. A force-close is only for a folder past the switch's bounds or holding a link. Nothing was closed."
             ),
         )
             .into_response()),
+        Ok(Answer::Refused { word, .. }) => Err(left(format!(
+            "weaver-claude refused the force-close ({word})."
+        ))),
+        Ok(_) => Err(left(
+            "weaver-claude answered the force-close with another kind of answer.".to_owned(),
+        )),
+        Err(unanswered) if !unanswered.sent() => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "weaver-claude was not asked the force-close ({unanswered}). Nothing was closed."
+            ),
+        )
+            .into_response()),
+        Err(unanswered) => Err(left(format!(
+            "weaver-claude did not answer the force-close ({unanswered})."
+        ))),
     }
 }
 

@@ -2845,3 +2845,333 @@ async fn a_force_close_marks_the_agent_and_closes_the_folder_at_its_top() {
             .any(|(t, id, _)| t == tag::USER && id == operator())
     );
 }
+
+/// **A relay in front of `weaver-claude`** (the Planner's review of #519):
+/// every ask goes on to the real service and its answer comes back, each
+/// ask's word kept in `seen`. A `hooks_force_close`'s answer waits at `held`
+/// where the test keeps it there, the service having acted, and is never
+/// sent where `lose` is set, as a connection lost after the close.
+struct Relay {
+    _dir: tempfile::TempDir,
+    app: axum::Router,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    lose: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    held: std::sync::Arc<crate::test_hold::Hold>,
+}
+
+impl Relay {
+    /// The relay bound, and the admin's Claude Code page over it.
+    fn before(rig: &Rig) -> Relay {
+        use std::sync::atomic::Ordering;
+        let dir = crate::test_dir::socket_dir().unwrap();
+        let socket = dir.path().join(crate::test_dir::SOCKET);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let lose = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held = crate::test_hold::Hold::new("the force-close's answer");
+        let service = rig.claude_socket.clone();
+        tokio::spawn({
+            let (seen, lose, held) = (seen.clone(), lose.clone(), held.clone());
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (seen, lose, held) = (seen.clone(), lose.clone(), held.clone());
+                    let service = service.clone();
+                    tokio::spawn(async move {
+                        let (read, mut write) = stream.into_split();
+                        let mut line = String::new();
+                        // The server's probe of the service's account sends
+                        // nothing, and is answered with nothing.
+                        match BufReader::new(read).read_line(&mut line).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(_) => {}
+                        }
+                        let word = serde_json::from_str::<serde_json::Value>(&line)
+                            .ok()
+                            .and_then(|ask| ask["ask"].as_str().map(str::to_owned))
+                            .unwrap_or_default();
+                        let mut service = UnixStream::connect(&service).await.unwrap();
+                        service.write_all(line.as_bytes()).await.unwrap();
+                        let mut answer = String::new();
+                        BufReader::new(service)
+                            .read_line(&mut answer)
+                            .await
+                            .unwrap();
+                        seen.lock().unwrap().push(word.clone());
+                        if word == "hooks_force_close" {
+                            held.pass().await;
+                            if lose.swap(false, Ordering::SeqCst) {
+                                return;
+                            }
+                        }
+                        let _ = write.write_all(answer.as_bytes()).await;
+                    });
+                }
+            }
+        });
+        let client = Client::new(socket, rig._wire_test.socket.clone());
+        Relay {
+            _dir: dir,
+            app: rig.o.rig.with_claude_code(client),
+            seen,
+            lose,
+            held,
+        }
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl Rig {
+    /// Ada's force-close through the relay, in a task of its own, so the
+    /// test can act while the relay keeps the service's answer.
+    fn force_closing(
+        &self,
+        relay: &Relay,
+        read: i64,
+    ) -> tokio::task::JoinHandle<(StatusCode, String)> {
+        let (app, karl, session) = (
+            relay.app.clone(),
+            self.o.karl.clone(),
+            self.o.ada_session.clone(),
+        );
+        tokio::spawn(async move {
+            let read = read.to_string();
+            post_form(
+                &app,
+                crate::surfaces::agent_path::FORCE_CLOSE,
+                &[("agent", &karl), ("read", &read)],
+                &session,
+                false,
+            )
+            .await
+        })
+    }
+
+    /// **What a force-close that ended with no mark leaves** (the Planner's
+    /// review of #519): the hooks hold karl at the version they did,
+    /// unmarked; the folder is closed at its top and nothing inside was
+    /// touched, the entry on `loops` standing; and `weaver-claude` was asked
+    /// the force-close and nothing after it, so the folder was neither
+    /// opened nor walked.
+    async fn left_closed_and_unmarked(&self, relay: &Relay) {
+        let held = self.o.rig.store().agent_path(&self.karl()).await.unwrap();
+        assert_eq!(
+            (held.path, held.version, held.closed),
+            (HeldPath::Hooks, 1, None)
+        );
+        assert_eq!(
+            relay.seen(),
+            ["hooks_force_close"],
+            "weaver-claude was asked nothing after the force-close"
+        );
+        assert!(
+            !opened(self),
+            "the folder stays closed to the operator's account"
+        );
+        assert!(
+            access_list(&self.folder().join("loops"))
+                .into_iter()
+                .any(|(t, id, _)| t == tag::USER && id == operator()),
+            "nothing inside the folder was touched"
+        );
+    }
+}
+
+/// **A force-close whose answer never comes leaves the folder closed** (the
+/// Planner's review of #519; Spec 2.17): `weaver-claude` closes the folder
+/// at its top and its answer is lost. Nothing sets the folder back, since
+/// that would open it and walk it; no mark is written, the record takes
+/// `failed`, and the answer says the folder may be closed, never that
+/// nothing was. A force-close again is admitted, the top closed already,
+/// and marks the agent. Perturbation: call `reconcile` where `force_asked`
+/// fails, and `hooks_open` is asked, which opens the folder and walks it.
+#[tokio::test]
+async fn a_force_close_never_sets_the_folder_back_where_weaver_claude_does_not_answer() {
+    use crate::surfaces::agent_path::FORCE_LEFT;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.leave_a_link();
+    let relay = Relay::before(&rig);
+    relay.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = rig.force_closing(&relay, 1).await.unwrap();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(
+        body.contains("did not answer the force-close") && body.ends_with(FORCE_LEFT),
+        "{body}"
+    );
+    assert!(!body.contains("Nothing was closed"), "{body}");
+    rig.left_closed_and_unmarked(&relay).await;
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [
+            (ada.clone(), "first".to_owned()),
+            (ada.clone(), "failed".to_owned())
+        ]
+    );
+    // **A force-close again is admitted, and marks the agent.**
+    let (status, body) = rig.force_closing(&relay, 1).await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(!opened(&rig));
+    let held = rig.o.rig.store().agent_path(&rig.karl()).await.unwrap();
+    assert_eq!(
+        held.closed.map(|c| c.reason).as_deref(),
+        Some("not_a_file"),
+        "the second force-close marks the agent"
+    );
+    assert_eq!(relay.seen(), ["hooks_force_close", "hooks_force_close"]);
+    assert_eq!(
+        force_records(&rig).await[2..],
+        [(ada.clone(), "first".to_owned()), (ada, "ok".to_owned())]
+    );
+}
+
+/// **A force-close whose mark the store refuses leaves the folder closed**
+/// (the Planner's review of #519; Spec 2.17): ada's admin grant is revoked
+/// after `weaver-claude` closed the folder and before the mark's
+/// transaction, which checks the grant again and refuses. Nothing sets the
+/// folder back; the answer gives the refusal and says the folder may be
+/// closed. Perturbations: call `reconcile` where the store refuses, and
+/// `hooks_open` is asked, which opens the folder and walks it; take the
+/// authority's check out of `agent_path_force_close`, and a person holding
+/// no admin grant marks the agent.
+#[tokio::test]
+async fn a_force_close_never_sets_the_folder_back_where_the_store_refuses_its_mark() {
+    use crate::surfaces::agent_path::FORCE_LEFT;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    // A second admin, so the last-admin rule lets ada's grant go.
+    let granted = host::grant_add(store, &rig.o.bea, "admin", None, None).await;
+    assert!(granted.ok, "{}", granted.value);
+    rig.hooks().await;
+    rig.leave_a_link();
+    let relay = Relay::before(&rig);
+    relay.held.keep(1);
+    let closing = rig.force_closing(&relay, 1);
+    relay.held.arrival(1).await;
+    assert!(!opened(&rig), "the service closed the folder");
+    let revoked = host::grant_remove(store, &rig.o.ada, "admin", None, None).await;
+    assert!(revoked.ok, "{}", revoked.value);
+    relay.held.release_one();
+    let (status, body) = closing.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.starts_with("The force-close's mark was refused: the session or the admin grant")
+            && body.ends_with(FORCE_LEFT),
+        "{body}"
+    );
+    rig.left_closed_and_unmarked(&relay).await;
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [
+            (ada.clone(), "first".to_owned()),
+            (ada, "failed".to_owned())
+        ]
+    );
+}
+
+/// **A force-close whose mark the store fails leaves the folder closed**
+/// (the Planner's review of #519; Spec 2.17): the mark's row is refused by
+/// the store with an error after `weaver-claude` closed the folder. Nothing
+/// sets the folder back, the record takes `failed`, and the answer says
+/// the folder may be closed. A force-close again marks the agent once the
+/// store takes the row. Perturbation: call `reconcile` where the store
+/// fails, and `hooks_open` is asked, which opens the folder and walks it.
+#[tokio::test]
+async fn a_force_close_never_sets_the_folder_back_where_the_store_fails_its_mark() {
+    use crate::surfaces::agent_path::FORCE_LEFT;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    rig.hooks().await;
+    rig.leave_a_link();
+    for sql in [
+        "CREATE FUNCTION wwt_refuse_the_mark() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$",
+        "CREATE TRIGGER wwt_refuse_the_mark BEFORE INSERT ON agent_path_closed \
+         FOR EACH ROW EXECUTE FUNCTION wwt_refuse_the_mark()",
+    ] {
+        sqlx::query(sql).execute(&store.pool).await.unwrap();
+    }
+    let relay = Relay::before(&rig);
+    let (status, body) = rig.force_closing(&relay, 1).await.unwrap();
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(
+        body.starts_with("The store failed the force-close's mark.") && body.ends_with(FORCE_LEFT),
+        "{body}"
+    );
+    rig.left_closed_and_unmarked(&relay).await;
+    let ada = Some(rig.o.ada.clone());
+    assert_eq!(
+        force_records(&rig).await,
+        [
+            (ada.clone(), "first".to_owned()),
+            (ada.clone(), "failed".to_owned())
+        ]
+    );
+    sqlx::query("DROP TRIGGER wwt_refuse_the_mark ON agent_path_closed")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let (status, body) = rig.force_closing(&relay, 1).await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        store
+            .agent_path(&rig.karl())
+            .await
+            .unwrap()
+            .closed
+            .is_some()
+    );
+}
+
+/// **A force-close its bound cuts after the close leaves the folder
+/// closed** (the Planner's review of #519; Spec 2.17): the mark's write is
+/// held at its COMMIT past the write's bound and dropped unsent, so no mark
+/// stands. The step's caller sets nothing back, as it would for a switch,
+/// and answers that the mark was not written and the folder may be closed.
+/// Perturbation: set the folder from the stored path at a cut force-close,
+/// as at a cut switch, and `hooks_open` is asked, which opens the folder
+/// and walks it.
+#[tokio::test]
+async fn a_force_close_never_sets_the_folder_back_where_its_bound_cuts_it() {
+    use crate::deadline::hold::{self, Point};
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    use crate::surfaces::agent_path::FORCE_LEFT;
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(1500);
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.leave_a_link();
+    let relay = Relay::before(&rig);
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+    let held = hold::arm(Point::AdminWrite);
+    let answered = tokio::time::timeout(BOUND * 4, rig.force_closing(&relay, 1)).await;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+    let (status, body) = answered
+        .expect("the force-close was answered at its bound")
+        .unwrap();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(
+        body.contains("so its mark was not written") && body.ends_with(FORCE_LEFT),
+        "{body}"
+    );
+    assert!(held.reached(), "the write reached its commit");
+    assert!(!held.let_go(), "the commit was never sent");
+    drop(held);
+    rig.left_closed_and_unmarked(&relay).await;
+    assert_eq!(
+        force_records(&rig).await,
+        [(Some(rig.o.ada.clone()), "first".to_owned())],
+        "a cut write's first record stands with no outcome"
+    );
+}

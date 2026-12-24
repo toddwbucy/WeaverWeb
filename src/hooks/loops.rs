@@ -34,7 +34,7 @@ fn changed(head: Option<(String, i32)>) -> Answer {
 
 /// **A held ask's refusal as the door says it**, by a word of its own and
 /// the listener's sentence, which names no text the ask carried.
-fn verb_refused(e: &VerbError) -> Answer {
+fn refused_word(e: &VerbError) -> Answer {
     let word = match e {
         VerbError::Shed | VerbError::Busy | VerbError::AlreadyAsked { .. } => "busy",
         VerbError::NoGrant | VerbError::NotGranted { .. } | VerbError::OutsideCeiling { .. } => {
@@ -57,6 +57,15 @@ fn admin(outcome: &crate::link::frames::VerbOutcome, gate: Option<String>) -> An
 }
 
 impl Asked {
+    /// **A held ask's refusal**, and where the verb was sent and never
+    /// answered, its fate unknown, so the door's record takes no outcome.
+    fn verb_refused(&self, e: &VerbError) -> Answer {
+        if matches!(e, VerbError::Unanswered) {
+            self.fate_unknown();
+        }
+        refused_word(e)
+    }
+
     /// The listener's asker for this ask: the person, by the claimed
     /// session.
     fn asker(&self) -> Asker {
@@ -181,8 +190,11 @@ impl Asked {
             Err(e) => {
                 tracing::error!("a hooks save_loop was not saved: {e:#}");
                 // **No outcome where the commit's fate is unknown** (Spec
-                // 2.13): the version may stand.
-                if !unknown && let Err(e) = store.audit_outcome(&first, false).await {
+                // 2.13): the version may stand, so neither the save's record
+                // nor the door's takes one (the Planner's review of #509).
+                if unknown {
+                    self.fate_unknown();
+                } else if let Err(e) = store.audit_outcome(&first, false).await {
                     tracing::error!("the outcome record of {first} was not written: {e:#}");
                 }
                 super::door::unavailable()
@@ -193,7 +205,7 @@ impl Asked {
     /// **`loops`** (Spec 2.17, 6.5 act d): the laid loops, by `read-loop`.
     pub(super) async fn loops(&self) -> Answer {
         let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return verb_refused(&VerbError::Shed);
+            return self.verb_refused(&VerbError::Shed);
         };
         let (_admission, asked) = self
             .door
@@ -208,7 +220,7 @@ impl Asked {
         match back {
             Ok(LoopsBack::Listed(loops)) => Answer::Loops { loops },
             Ok(LoopsBack::Refused(outcome)) => admin(&outcome, None),
-            Err(e) => verb_refused(&e),
+            Err(e) => self.verb_refused(&e),
         }
     }
 
@@ -219,7 +231,7 @@ impl Asked {
             return Answer::refused("malformed", super::LOOP_NAME_RULE);
         };
         let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return verb_refused(&VerbError::Shed);
+            return self.verb_refused(&VerbError::Shed);
         };
         let (_admission, asked) = self
             .door
@@ -257,7 +269,7 @@ impl Asked {
                 Answer::refused("not_found", crate::surfaces::cycle_loops::NO_SUCH_LOOP)
             }
             Ok(LoopBack::Refused(outcome)) => admin(&outcome, None),
-            Err(e) => verb_refused(&e),
+            Err(e) => self.verb_refused(&e),
         }
     }
 
@@ -269,7 +281,7 @@ impl Asked {
             return Answer::refused("malformed", super::LOOP_NAME_RULE);
         };
         let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return verb_refused(&VerbError::Shed);
+            return self.verb_refused(&VerbError::Shed);
         };
         let (_admission, asked) = self
             .door
@@ -288,7 +300,7 @@ impl Asked {
         };
         match back {
             Ok(outcome) => admin(&outcome, None),
-            Err(e) => verb_refused(&e),
+            Err(e) => self.verb_refused(&e),
         }
     }
 
@@ -341,7 +353,7 @@ impl Asked {
             }
         };
         let Some(admission) = self.door.seams.asker.admit_ask(&self.person) else {
-            return verb_refused(&VerbError::Shed);
+            return self.verb_refused(&VerbError::Shed);
         };
         let seams = &self.door.seams;
         let installed = crate::link::gate_enrollment::Console {
@@ -357,7 +369,7 @@ impl Asked {
                 &installed.outcome,
                 Some(crate::surfaces::loop_install::gate_said(&installed.gate)),
             ),
-            Err(e) => verb_refused(&e),
+            Err(e) => self.verb_refused(&e),
         }
     }
 

@@ -72,14 +72,20 @@ impl Rig {
     /// The rig over an admin-con whose service speaks act (d)'s loops,
     /// its ceiling carrying their lines.
     async fn with_loops(person: Who) -> Option<Rig> {
-        let o = crate::verbs_tests::operated_saying(
+        Rig::saying(
             &LOOP_CEILING,
             &[
                 crate::link::frames::capability::LOOP,
                 crate::link::frames::capability::NAMED,
             ],
+            person,
         )
-        .await?;
+        .await
+    }
+
+    /// The rig over an admin-con with `ceiling`, stating `capabilities`.
+    async fn saying(ceiling: &[&str], capabilities: &[&str], person: Who) -> Option<Rig> {
+        let o = crate::verbs_tests::operated_saying(ceiling, capabilities).await?;
         Rig::on(o, person, known()).await
     }
 
@@ -260,6 +266,20 @@ fn refused(answer: &Answer) -> (&str, &str) {
     }
 }
 
+/// **The outcome of each first record the door wrote for `action`**, in
+/// order: `ok`, `failed`, or none where no outcome answers it.
+async fn door_outcomes(store: &crate::store::Store, action: &str) -> Vec<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT o.outcome FROM audit f LEFT JOIN audit o ON o.answers = f.audit_id \
+         WHERE f.action = $1 AND f.method = 'hooks' AND f.answers IS NULL \
+         AND f.refusal IS NULL ORDER BY f.at, f.audit_id",
+    )
+    .bind(action)
+    .fetch_all(&store.pool)
+    .await
+    .unwrap()
+}
+
 /// The audit's hooks records of the test's session: method, claim, action,
 /// and whether each is a first, an outcome or a refusal.
 async fn hooks_records(store: &crate::store::Store) -> Vec<(String, String, String, String)> {
@@ -341,6 +361,14 @@ async fn a_session_asks_only_the_listed_asks() {
         "hooks_open",
     ] {
         assert_eq!(refused(&rig.ask(never).await).0, "ask_unknown", "{never}");
+    }
+    // **The refusal names every ask the door serves** (the Planner's review
+    // of #509), so a misspelt acting ask is told the right word.
+    let misspelt = rig.ask("save-loop").await;
+    let (word, message) = refused(&misspelt);
+    assert_eq!(word, "ask_unknown");
+    for &served in crate::hooks::ASKS.iter() {
+        assert!(message.contains(served), "{served}: {message}");
     }
     // **A request out of its shape**, a member past the ask's among them.
     let line =
@@ -1475,6 +1503,33 @@ async fn the_loops_asks_go_through_admin_con_as_the_persons_own() {
             gate: None,
         }
     );
+    // **A removal admin refused is recorded `failed`** on the door's own
+    // record (the Planner's review of #509): a nonzero exit is no `ok`.
+    let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    let id = match next_frame(&mut rig.o.admin_con).await {
+        ToClient::RemoveLoop { id, .. } => id,
+        other => panic!("expected the removal, got {other:?}"),
+    };
+    let none_laid = serde_json::json!({"kind": "refused", "reason": "no_such_loop"});
+    rig.o
+        .admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(admin_answer("remove-loop", 1, none_laid)),
+            error: None,
+        })
+        .await;
+    assert!(matches!(
+        asked.await.unwrap(),
+        Answer::Admin {
+            exit_code: Some(1),
+            ..
+        }
+    ));
+    assert_eq!(
+        door_outcomes(&store, "hooks remove_loop").await,
+        [Some("ok".to_owned()), Some("failed".to_owned())]
+    );
     // **A named install** of a saved version, at its cap.
     let karl = rig.karl();
     crate::loop_tests::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
@@ -1632,4 +1687,176 @@ async fn the_loop_editor_names_a_hooks_save_and_who_last_wrote_its_file() {
         ),
         "{drawn}"
     );
+}
+
+/// **A verb sent and never answered takes no outcome on the door's record**
+/// (the Planner's review of #509; Spec 2.13): admin-con's connection ends
+/// with the removal in flight, so the removal may have run on the box, and
+/// the door's record of the ask says nothing it cannot know.
+#[tokio::test]
+async fn a_hooks_ask_whose_verb_goes_unanswered_takes_no_outcome() {
+    use crate::link::frames::ToClient;
+    let Some(mut rig) = Rig::with_loops(Who::Bea).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let asked = rig.spawn_ask("remove_loop", serde_json::json!({ "name": "triage" }));
+    match next_frame(&mut rig.o.admin_con).await {
+        ToClient::RemoveLoop { .. } => {}
+        other => panic!("expected the removal, got {other:?}"),
+    }
+    drop(rig.o.admin_con);
+    let answer = asked.await.unwrap();
+    assert_eq!(refused(&answer).0, "unavailable", "{answer:?}");
+    assert_eq!(door_outcomes(&store, "hooks remove_loop").await, [None]);
+}
+
+/// **An acting ask runs under the agent's reservation and reads the path
+/// again under it** (the Planner's review of #509): while a switch holds
+/// the reservation the act waits, and a switch to `column` that commits
+/// in that wait refuses it `not_this_path`, recorded `failed`. `brief`
+/// takes no reservation and answers meanwhile.
+#[tokio::test]
+async fn an_acting_ask_waits_for_a_switch_and_reads_the_path_again_under_it() {
+    use crate::store::audit::{Principal, Target};
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    let reservation = crate::surfaces::claude_code::reserved(karl.as_str());
+    let switching = reservation.lock().await;
+    let asked = rig.spawn_ask("facts", serde_json::json!({}));
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while door_outcomes(&store, "hooks facts").await.is_empty() {
+        assert!(tokio::time::Instant::now() < until, "no first record");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!asked.is_finished(), "the act ran under the switch");
+    // `brief` reads and takes no reservation.
+    assert!(
+        !matches!(rig.ask("brief").await, Answer::Refused { .. }),
+        "brief waited on the reservation"
+    );
+    // The switch to `column` commits while it holds the reservation.
+    let first = store
+        .audit_first(
+            Principal::Host { author: None },
+            Target::Agent(karl.as_str()),
+            "path switch",
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_path (agent_id, version, path, person_id, first_record) \
+         SELECT $1, max(version) + 1, 'column', $2, $3 FROM agent_path WHERE agent_id = $1",
+    )
+    .bind(karl.as_str())
+    .bind(&rig.o.ada)
+    .bind(&first)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    drop(switching);
+    let answer = asked.await.unwrap();
+    assert_eq!(refused(&answer).0, "not_this_path", "{answer:?}");
+    assert_eq!(
+        door_outcomes(&store, "hooks facts").await,
+        [Some("failed".to_owned())]
+    );
+}
+
+/// **A hooks install asks gate-con nothing where a person's would enroll
+/// it** (the Planner's review of #509): the service takes gates, the
+/// ceiling holds `gate-request` and `gate-adopt` and the gate reads
+/// `none`, the one setup where the enrollment goes on, and still no gate
+/// frame leaves the server and the gate stays `none`.
+#[tokio::test]
+async fn a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it() {
+    use crate::link::admin_service::sha256_hex;
+    use crate::link::frames::{FromClient, ToClient, capability};
+    let ceiling: Vec<&str> = LOOP_CEILING
+        .iter()
+        .copied()
+        .chain(["gate-request", "gate-adopt"])
+        .collect();
+    let Some(mut rig) = Rig::saying(
+        &ceiling,
+        &[capability::LOOP, capability::NAMED, capability::GATE],
+        Who::Bea,
+    )
+    .await
+    else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let karl = rig.karl();
+    sqlx::query(
+        "UPDATE agent SET gate_state = 'none', gate_fingerprint = NULL, gate_authority = NULL \
+         WHERE agent_id = $1",
+    )
+    .bind(karl.as_str())
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    crate::loop_tests::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
+    let version = store.loop_head(&karl).await.unwrap().unwrap().loop_id;
+    let asked = rig.spawn_ask(
+        "install_loop",
+        serde_json::json!({ "name": "triage", "cap": 3, "version": version }),
+    );
+    let id = match next_frame(&mut rig.o.admin_con).await {
+        ToClient::InstallLoop { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    let installed = serde_json::json!({"kind": "loop_installed",
+        "sha256": sha256_hex(WIRE.as_bytes()), "bytes": WIRE.len(), "name": "triage",
+        "max_decodes": 3});
+    rig.o
+        .admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(admin_answer("install-loop", 0, installed)),
+            error: None,
+        })
+        .await;
+    // **No frame leaves for the enrollment**, looked for before the answer
+    // is awaited, so an enrollment asked fails here and not at a bound.
+    let quiet = async {
+        while let Some(frame) = rig.o.admin_con.recv().await {
+            assert!(
+                !matches!(
+                    frame,
+                    ToClient::GateRequest { .. }
+                        | ToClient::GateAdopt { .. }
+                        | ToClient::Verb { .. }
+                ),
+                "a frame left for the enrollment: {frame:?}"
+            );
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), quiet).await;
+    match asked.await.unwrap() {
+        Answer::Admin {
+            exit_code: Some(0),
+            gate: Some(gate),
+            ..
+        } => assert_eq!(
+            gate,
+            crate::surfaces::loop_install::gate_said(
+                &crate::link::gate_enrollment::Gate::NotFromHooks
+            )
+        ),
+        other => panic!("not installed: {other:?}"),
+    }
+    let state: String = sqlx::query_scalar("SELECT gate_state FROM agent WHERE agent_id = $1")
+        .bind(karl.as_str())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "none");
 }

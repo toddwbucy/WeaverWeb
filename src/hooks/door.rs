@@ -320,7 +320,7 @@ async fn read_request(stream: &mut UnixStream) -> Result<Request, Answer> {
         _ => {
             return Err(Answer::refused(
                 "ask_unknown",
-                "the door serves brief, changes, turn_ended and facts, and no other ask",
+                format!("the door serves {}, and no other ask", ASKS.join(", ")),
             ));
         }
     }
@@ -426,6 +426,7 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         session: request.session().to_owned(),
         first,
         path,
+        unknown: std::sync::atomic::AtomicBool::new(false),
     };
     // **The act and its outcome record run in a task of their own**, so a
     // bound that passes cuts no write that may have committed: the act's
@@ -438,9 +439,17 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         // the door's connections and its uid's, and work is bounded with
         // them.
         let _held = held;
-        let answer = acted.act(&request).await;
-        let ok = !matches!(answer, Answer::Refused { .. });
-        if let Err(e) = acted.door.store.audit_outcome(&acted.first, ok).await {
+        let answer = acted.held_act(&request).await;
+        // **The record says what came of the act** (the Planner's review of
+        // #509): admin's refusal, a nonzero exit, is no `ok`; an act whose
+        // fate is unknown takes no outcome.
+        if !acted.unknown.load(std::sync::atomic::Ordering::SeqCst)
+            && let Err(e) = acted
+                .door
+                .store
+                .audit_outcome(&acted.first, answer.succeeded())
+                .await
+        {
             tracing::error!(
                 "the outcome record of {} was not written: {e:#}",
                 acted.first
@@ -487,9 +496,43 @@ pub(super) struct Asked {
     pub(super) session: String,
     pub(super) first: String,
     pub(super) path: Path,
+    /// **Whether the act's fate is unknown** (the Planner's review of
+    /// #509): a write whose commit was sent and never answered, or a verb
+    /// sent and never answered, may stand, so the door's record of the ask
+    /// takes no outcome, as Spec 2.13 has it for a cut write.
+    pub(super) unknown: std::sync::atomic::AtomicBool,
 }
 
 impl Asked {
+    /// **An acting ask runs under the agent's reservation, its path judged
+    /// again under it** (the Planner's review of #509): the reservation a
+    /// path's switch holds over its whole act, so no switch commits
+    /// between the door's read of `hooks` and the act's landing, and a
+    /// switch to `column` that committed first refuses the act
+    /// `not_this_path`. `brief` and `changes` answer under either path and
+    /// take no reservation.
+    async fn held_act(&self, request: &Request) -> Answer {
+        if !request.acts() {
+            return self.act(request).await;
+        }
+        let reservation = crate::surfaces::claude_code::reserved(self.agent.as_str());
+        let _held = reservation.lock().await;
+        match self.door.store.agent_path(&self.agent).await {
+            Ok(held) if held.path == Path::Hooks => self.act(request).await,
+            Ok(_) => Answer::refused("not_this_path", notes::COLUMN_HOLDS),
+            Err(e) => {
+                tracing::error!("a hooks ask's path could not be read again: {e:#}");
+                unavailable()
+            }
+        }
+    }
+
+    /// The act's fate is unknown: the door's record takes no outcome.
+    pub(super) fn fate_unknown(&self) {
+        self.unknown
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     async fn act(&self, request: &Request) -> Answer {
         match request {
             Request::Brief { .. } => self.brief().await,

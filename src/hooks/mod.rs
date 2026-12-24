@@ -395,6 +395,19 @@ pub enum Answer {
 }
 
 impl Answer {
+    /// **Whether the act succeeded**, for the door's outcome record (the
+    /// Planner's review of #509): a refusal did not, and neither did an
+    /// answer of admin's whose exit was not 0, admin's own refusal.
+    pub fn succeeded(&self) -> bool {
+        match self {
+            Answer::Refused { .. } => false,
+            Answer::Admin { exit_code, .. } => *exit_code == Some(0),
+            _ => true,
+        }
+    }
+}
+
+impl Answer {
     pub fn refused(word: &str, message: impl Into<String>) -> Answer {
         Answer::Refused {
             word: word.to_owned(),

@@ -30,7 +30,7 @@ use super::tests::{
 };
 use crate::store::AgentId;
 use crate::store::audit::{PersonMethod, Principal as AuditPrincipal, Target};
-use crate::surfaces::loop_install::{GATE_ANOTHER_ENROLLING, gate_said};
+use crate::surfaces::cycle_loops::{GATE_ANOTHER_ENROLLING, gate_said};
 use serde_json::json;
 use std::time::Duration;
 

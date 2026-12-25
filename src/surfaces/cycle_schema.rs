@@ -37,11 +37,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::post;
 
 use crate::link::register::Agent;
@@ -54,7 +55,7 @@ use crate::surfaces::ask::{Came, Heads};
 use crate::surfaces::cycle::CycleQuery;
 use crate::surfaces::prepare_move::{LayRefused, carried, lay_asked, lay_prepared, why};
 use crate::surfaces::prompt_box::version_of;
-use crate::surfaces::reading::{Seams, live_ceiling, not_found};
+use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found};
 use crate::surfaces::schema_edit::{
     GONE, NOT_THE_FORM, Ready, StructureForm, StructureView, TableAt, agent_of, as_shown, fields,
     is_version_id, not_an_agent, parse_file, parse_stage, parse_structure, ready, refused_at,
@@ -222,6 +223,7 @@ pub fn parse_query(body: &[u8]) -> Result<QueryForm, &'static str> {
 // ---------------------------------------------------------------- views
 
 /// **An answer, drawn under the column's forms** (Spec 6.5, act c).
+#[derive(Clone)]
 pub(crate) struct Answer {
     pub(crate) head: &'static str,
     /// Where the answer came from.
@@ -266,10 +268,65 @@ pub(crate) struct Kept {
     pub(crate) posted: bool,
 }
 
+impl Kept {
+    /// **What was typed and not saved, as one text**: the file's or the
+    /// query's as it was typed, a table's fields a line each.
+    fn typed(&self) -> Option<String> {
+        self.text
+            .clone()
+            .or_else(|| self.sql.clone())
+            .or_else(|| self.structure.as_ref().map(table_typed))
+    }
+}
+
+/// A table's form as text, a line for each column it posted.
+fn table_typed(form: &StructureForm) -> String {
+    let mut text = format!("table: {}\nabout: {}\n", form.name, form.about);
+    for (n, c) in form.columns.iter().enumerate() {
+        if form.untouched_add(n) {
+            continue;
+        }
+        text.push_str(&format!("column {n}: {}, {}", c.name, c.column_type));
+        for (holds, word) in [
+            (c.required, "required"),
+            (form.key == Some(n), "key"),
+            (form.key2 == Some(n), "second key"),
+            (c.remove, "to remove"),
+        ] {
+            if holds {
+                text.push_str(", ");
+                text.push_str(word);
+            }
+        }
+        if !c.about.is_empty() {
+            text.push_str(", about: ");
+            text.push_str(&c.about);
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// **A write's answer on a page of its own**, where the column could not
+/// be drawn again: it reads nothing of the store.
+#[derive(Template)]
+#[template(path = "cycle_schema_alone.html")]
+struct Alone {
+    answer: Option<Answer>,
+    typed: Option<String>,
+    /// The status the page's read answered.
+    read: u16,
+    back: String,
+}
+
 /// One version in a template's picker.
 pub(crate) struct VersionOption {
     pub(crate) version_id: String,
     pub(crate) version: i64,
+    /// The one the picker opens on: the version loaded, else the
+    /// template's newest. **Each picker marks one**, since the script
+    /// reads a choice against the mark, and a browser picks the first
+    /// where none is marked.
     pub(crate) selected: bool,
 }
 
@@ -665,6 +722,11 @@ pub(crate) async fn column(
             let mut library = Vec::with_capacity(templates.len());
             for t in &templates {
                 let versions = store.schema_versions(&t.schema_id).await?;
+                let opens_on = if t.schema_id == loaded.schema_id {
+                    Some(loaded.version_id.clone())
+                } else {
+                    versions.first().map(|v| v.version_id.clone())
+                };
                 library.push(LibraryRow {
                     name: t.name.clone(),
                     newest: t.newest,
@@ -674,7 +736,7 @@ pub(crate) async fn column(
                         .map(|v| VersionOption {
                             version_id: v.version_id.clone(),
                             version: v.version,
-                            selected: v.version_id == loaded.version_id,
+                            selected: opens_on.as_ref() == Some(&v.version_id),
                         })
                         .collect(),
                 });
@@ -870,6 +932,12 @@ pub fn routes(seams: Seams) -> Router<Store> {
 /// The page is marked as drawn by a post, so it names the column's own
 /// address and a turn drawn in place reads the page from there, never
 /// from the post's address, which answers no `GET`.
+///
+/// **Where the page cannot be drawn, the answer is not lost**: whatever
+/// stopped the draw, a store read or a session or a grant that ended since,
+/// the answer goes out at its own status on a page of its own, with what
+/// was typed and not saved and a link back, since a lay the agent answered
+/// is done whatever this server reads after it.
 #[allow(clippy::too_many_arguments)]
 async fn redrawn(
     store: &Store,
@@ -881,6 +949,15 @@ async fn redrawn(
     version: Option<&str>,
     kept: Kept,
 ) -> Response {
+    let mut alone = Alone {
+        answer: kept.answer.clone(),
+        typed: kept.typed(),
+        read: 0,
+        back: match version {
+            Some(version) => href(agent, item, version),
+            None => format!("/agents/{agent}/cycle?open={}", Item::Overview.word()),
+        },
+    };
     // Every page this draws stands at a post's address.
     let kept = Kept {
         posted: true,
@@ -898,9 +975,12 @@ async fn redrawn(
     )
     .await;
     if drawn.status().is_success() {
-        (status, drawn).into_response()
-    } else {
-        drawn
+        return (status, drawn).into_response();
+    }
+    alone.read = drawn.status().as_u16();
+    match alone.render() {
+        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Err(e) => fault(e),
     }
 }
 

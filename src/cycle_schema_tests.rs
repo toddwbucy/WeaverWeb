@@ -204,6 +204,24 @@ fn disabled(label: &str, id: &str, why: &str) -> String {
     )
 }
 
+/// **Every select of a form the script keeps marks one option**, as the
+/// script reads a choice against the marks: how many there are.
+fn each_kept_select_marks_one(page: &str) -> usize {
+    let mut selects = 0;
+    for form in page.split("<form ").skip(1) {
+        let form = form.split("</form>").next().unwrap();
+        if !form.split('>').next().unwrap().contains("data-keep") {
+            continue;
+        }
+        for select in form.split("<select ").skip(1) {
+            let select = select.split("</select>").next().unwrap();
+            assert_eq!(select.matches(" selected>").count(), 1, "{select}");
+            selects += 1;
+        }
+    }
+    selects
+}
+
 /// A query that proves on the fixture, and one that does not.
 const PROVED: &str = "SELECT id, label FROM node WHERE label = :label";
 const UNPROVED: &str = "SELECT id FROM nowhere WHERE label = :label";
@@ -219,12 +237,15 @@ const UNPROVED: &str = "SELECT id FROM nowhere WHERE label = :label";
 /// unknown agent.
 ///
 /// The version picker is marked `data-keep`, so a version chosen and not
-/// loaded is kept through a turn drawn in place.
+/// loaded is kept through a turn drawn in place, and every select of such a
+/// form marks one option, so one nobody touched is not read as chosen.
 ///
 /// Perturbations: in the page's template, draw a form in the State lane
 /// beside the link, and the lanes hold a form (measured 2026-12-24); in
 /// the column's template, drop the picker's `data-keep`, and the picker's
-/// form is not found (measured 2026-12-25).
+/// form is not found; mark no version of a template not loaded, or no type
+/// of the Add column row, and a kept select marks none (measured
+/// 2026-12-25).
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -285,9 +306,21 @@ async fn the_schema_column_draws_the_library_and_the_parts_and_asks_nothing() {
         "{page}"
     );
     assert!(
-        page.contains(&format!("<option value=\"{}\">v1</option>", r.v1)),
-        "the fixture's version in the picker: {page}"
+        page.contains(&format!("<option value=\"{}\" selected>v1</option>", r.v1)),
+        "the fixture's picker opens on its newest, marked: {page}"
     );
+    assert!(each_kept_select_marks_one(&page) >= 2, "{page}");
+    let (_, _, new) = plain(
+        &r,
+        "GET",
+        &column(&r, "schema-table:new", &r.v1),
+        None,
+        &bea,
+    )
+    .await;
+    assert!(each_kept_select_marks_one(&new) >= 1, "{new}");
+    let (_, _, table) = plain(&r, "GET", &column(&r, "schema-table:0", &r.v1), None, &bea).await;
+    assert!(each_kept_select_marks_one(&table) >= 4, "{table}");
     for said in [STAGE_ACT, LAY_ACT, RULES_IN_THE_FILE] {
         assert!(page.contains(said), "{said}: {page}");
     }
@@ -876,6 +909,7 @@ async fn the_whole_file_is_saved_in_place_and_a_refusal_names_its_line() {
 /// saves land.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[cfg(feature = "schema")]
 #[tokio::test]
 async fn every_save_is_refused_by_the_grant_and_over_a_moved_newest() {
     let Some(r) = rigged().await else {
@@ -1158,6 +1192,115 @@ async fn nothing_asked(c: &mut Connector) {
 /// The lay's form.
 fn lay_form(staged: &str, digest: &str) -> String {
     format!("staged={staged}&digest={digest}")
+}
+
+/// **An answer outlives the page it could not be drawn on** (Spec 6.5, act
+/// c): with a read of the page failing, a refused save of a table, a query
+/// and the whole file each answer 422 with the refusal and the text as
+/// typed on a page of its own, and a lay admin confirmed answers 200 with
+/// its heading and admin's object, each with a link back to the column.
+///
+/// Perturbation (measured 2026-12-25): in `cycle_schema::redrawn`, answer
+/// the failed draw itself, and the first refused save is 500.
+///
+/// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[cfg(feature = "schema")]
+#[tokio::test]
+async fn an_answer_outlives_the_page_it_could_not_be_drawn_on() {
+    let Some(mut r) = rigged_to_lay().await else {
+        return;
+    };
+    let s = r.o.rig.store().clone();
+    let bea = r.o.bea_session.clone();
+    let karl: AgentId = r.o.karl.parse().unwrap();
+    stage(&s, &r.o.bea, &karl, &r.v1, None).await;
+    // The page reads the tables' latest install, and no write here does.
+    sqlx::query("ALTER TABLE state_install_answer RENAME TO state_install_answer_away")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let overview = format!("/agents/{}/cycle?open=schema", r.o.karl);
+    let (status, _, _) = plain(&r, "GET", &overview, None, &bea).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "the page fails");
+
+    let bad_sql = "SELECT id FROM nowhere";
+    let bad_file = format!("{}\n[[table]]\nname = \"keyless\"\n", fixture());
+    for (path, form, open, typed) in [
+        (
+            TABLE_PATH,
+            table_form(&r.v1, 1, "label"),
+            "schema-table:0",
+            "column 0: id, integer, required, key\ncolumn 1: label, text, required\n\
+             column 2: tags, json\ncolumn 3: label, integer\n",
+        ),
+        (
+            QUERY_PATH,
+            query_form(&r.v1, 1, "by_label", bad_sql),
+            "schema-query:by_label",
+            bad_sql,
+        ),
+        (
+            FILE_PATH,
+            file_form(&r.v1, 1, &bad_file),
+            "schema-file",
+            bad_file.as_str(),
+        ),
+    ] {
+        let (status, headers, page) = plain(&r, "POST", &at(&r, path), Some(form), &bea).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {page}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{path}");
+        assert!(page.contains(REFUSED_HERE), "{path}: {page}");
+        assert!(page.contains("Refused"), "{path}: {page}");
+        assert!(page.contains("its read answered 500"), "{path}: {page}");
+        assert!(page.contains(typed), "{path}, as typed: {page}");
+        assert!(
+            page.contains(&format!("<a href=\"{}\">", column(&r, open, &r.v1))),
+            "{path}: {page}"
+        );
+    }
+
+    let digest = sha256_hex(fixture().as_bytes());
+    let (app, session) = (r.o.rig.app.clone(), bea.clone());
+    let (posting, posted) = (at(&r, LAY_PATH), lay_form(&r.v1, &digest));
+    let asked =
+        tokio::spawn(async move { send_as(&app, "POST", &posting, Some(posted), &session).await });
+    let ToClient::LaySchema { id, .. } = next(&mut r.o.admin_con).await else {
+        panic!("expected the lay");
+    };
+    r.o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(VerbOutcome {
+                verb: "lay-schema".into(),
+                agent: "karl".into(),
+                exit_code: Some(0),
+                answer: Some(json!({
+                    "kind": "schema_laid",
+                    "sha256": digest,
+                    "bytes": fixture().len(),
+                    "version": 1,
+                    "origin": r.v1,
+                    "again": false,
+                })),
+                raw_stdout: None,
+                stderr: None,
+                took: None,
+            }),
+            error: None,
+        })
+        .await;
+    let (status, _, page) = asked.await.unwrap();
+    let page = decoded(&page);
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains("The schema laid: admin-con, admin's answer"),
+        "{page}"
+    );
+    assert!(page.contains("\"kind\": \"schema_laid\""), "{page}");
+    assert!(page.contains("its read answered 500"), "{page}");
+    assert!(page.contains(&format!("<a href=\"{overview}\">")), "{page}");
+    assert!(!page.contains("As typed, not saved"), "{page}");
+    assert!(s.schema_laid(&karl).await.unwrap().is_some());
 }
 
 /// **The schema is laid from the column, and never over a laid one** (Spec

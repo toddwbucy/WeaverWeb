@@ -978,6 +978,77 @@ async fn a_stalled_store_answers_within_the_bound_and_frees_its_place() {
     drop(enqueued);
 }
 
+/// **The enqueue's last check names the bound that came first** (Spec
+/// 2.14, 2.17): an ask paused under its hold past both its asker's deadline
+/// and the listener's own bound is refused by the earlier of the two. With
+/// the listener's bound first it is `Stalled`, and with the asker's first
+/// it is `PastAskersDeadline`.
+///
+/// Perturbation: at the enqueue's last check, answer `PastAskersDeadline`
+/// whenever the asker's deadline has passed, and the first ask, whose
+/// listener bound came first, fails "expected the listener's own bound".
+#[tokio::test]
+async fn the_enqueues_last_check_names_the_bound_that_came_first() {
+    let silence = Duration::from_secs(4);
+    let Some(o) = operated_with(&["show", "load"], silence).await else {
+        return;
+    };
+    let asker = bea_asker(&o).await;
+    let id: AgentId = o.karl.parse().unwrap();
+    let Operated { rig, admin_con, .. } = o;
+    // admin-con keeps its link alive while the asks are paused.
+    let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+    let beating = tokio::spawn(async move {
+        let mut admin_con = admin_con;
+        loop {
+            tokio::select! {
+                _ = &mut stopped => return admin_con,
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                    admin_con.send(FromClient::Heartbeat).await;
+                }
+            }
+        }
+    });
+    // The listener's own bound first (4 s), the asker's later (6 s); then
+    // the asker's first (1 s), the listener's later.
+    for (after, expected) in [
+        (Duration::from_secs(6), "the listener's own bound"),
+        (Duration::from_secs(1), "the asker's deadline"),
+    ] {
+        let (reached, release) = rig.listener.pause_ask_at(AskPoint::UnderHold);
+        let by = tokio::time::Instant::now() + after;
+        let (listener, asker, id) = (rig.listener.clone(), asker.clone(), id.clone());
+        let admission = listener
+            .admit_ask(&asker.person_id)
+            .expect("within bea's share");
+        let asked = tokio::spawn(async move {
+            listener
+                .ask_under_by(admission, &asker, &id, Act::Verb("load".into()), by)
+                .await
+                .1
+        });
+        reached.notified().await;
+        // Past both bounds before the ask goes on.
+        tokio::time::sleep_until(by.max(tokio::time::Instant::now() + silence) + SOON_PAST).await;
+        release.notify_one();
+        let asked = tokio::time::timeout(Duration::from_secs(5), asked)
+            .await
+            .expect("the paused ask answers once released")
+            .unwrap();
+        let named = match &asked {
+            Err(VerbError::Stalled) => "the listener's own bound",
+            Err(VerbError::PastAskersDeadline) => "the asker's deadline",
+            other => panic!("expected a bound's refusal, got {:?}", other.as_ref().err()),
+        };
+        assert_eq!(named, expected, "expected {expected}, got {named}");
+    }
+    let _ = stop.send(());
+    drop(beating.await.unwrap());
+}
+
+/// A margin past a bound, so the paused ask resumes clearly after it.
+const SOON_PAST: Duration = Duration::from_millis(300);
+
 /// **Detached work is admitted against a bound before it is detached**:
 /// with every held place taken, bea's asks past her share answer 503 at
 /// once and record nothing, and the asks outstanding stay at her share

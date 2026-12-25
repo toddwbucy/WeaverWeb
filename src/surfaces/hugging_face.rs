@@ -7,7 +7,7 @@
 //! shows the account, its token's role, who set it and when, when it was
 //! last checked, whether Hugging Face last refused it and whether its seal
 //! opens. Three writes, connect, check and disconnect. **The cache's
-//! section** shows whether `model_cache` is set, its free space, and the
+//! section** shows the cache's free space, and the
 //! latest pulls with their record and progress, re-fetched every 15 s by
 //! the page itself (`GET /admin/hugging-face/pulls`) through the session's
 //! background read and the admin check, a running pull with its cancel
@@ -175,34 +175,27 @@ struct PullView {
     files: Vec<FileView>,
 }
 
-/// The cache's section: whether `model_cache` is set, its free space, and
-/// the latest pulls with their files.
+/// The cache's section: its free space, and the latest pulls with their
+/// files. The server always holds a cache (Spec 2.15), so the section has
+/// no state for one that is not set.
 struct CacheView {
-    set: bool,
     free: String,
     pulls: Vec<PullView>,
 }
 
-async fn cache_view(store: &Store, cache: Option<&Cache>) -> anyhow::Result<CacheView> {
-    let free = match cache {
-        Some(cache) => match Cache::free_space(cache.root()) {
-            Ok(free) => bytes(free),
-            Err(e) => {
-                tracing::warn!("the model cache's free space could not be read: {e}");
-                "unknown".to_owned()
-            }
-        },
-        None => String::new(),
+async fn cache_view(store: &Store, cache: &Cache) -> anyhow::Result<CacheView> {
+    let free = match Cache::free_space(cache.root()) {
+        Ok(free) => bytes(free),
+        Err(e) => {
+            tracing::warn!("the model cache's free space could not be read: {e}");
+            "unknown".to_owned()
+        }
     };
     let mut pulls = Vec::new();
     for pull in store.pulls(PULLS_SHOWN).await? {
         pulls.push(pull_view(store, pull).await?);
     }
-    Ok(CacheView {
-        set: cache.is_some(),
-        free,
-        pulls,
-    })
+    Ok(CacheView { free, pulls })
 }
 
 async fn pull_view(store: &Store, pull: Pull) -> anyhow::Result<PullView> {

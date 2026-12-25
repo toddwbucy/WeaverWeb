@@ -206,7 +206,7 @@ async fn confirmed_setup() -> Option<(
     let (rig, fake, _, cache) = rig_boxed(true, reported.clone()).await?;
     let identities = crate::hugging_face::base_identity::BaseIdentities::start(
         rig.store().clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (ada, _) = setup_of(&rig, "bob").await;

@@ -96,7 +96,7 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
     // The second setup's pick finds the cached parts, and the first one's
     // check is held.
     let files = s.pull_files(&downloaded).await.unwrap();
-    let cache = rig.puller.cache().unwrap();
+    let cache = rig.puller.cache();
     let repo = RepoId::parse("org/split").unwrap();
     let held = hold_check(cache.blob(&repo, files[0].file.blob()).unwrap());
     // A cache this server keeps no check of, as one filled before it ran:

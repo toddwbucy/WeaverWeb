@@ -681,11 +681,8 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, setup) = setup_of(&rig, "karl").await;
     let confirm = format!("/setup/{setup}/confirm");
     let action = format!(r#"<form method="post" action="{confirm}" "#);
@@ -1214,11 +1211,8 @@ async fn confirm_writes_its_tuple_from_the_report_and_never_a_drives_row() {
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, _) = setup_of(&rig, "bob").await;
     let setup = confirmed_on(&rig, &reported, &ada, "karl", false, false).await;
     let confirmed = s
@@ -1269,11 +1263,8 @@ async fn a_tuples_adapter_members_are_whole_or_absent() {
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, other) = setup_of(&rig, "bob").await;
     confirmed(&rig, &reported, &ada, "karl", true).await;
     let copy = |tuple_id: &str, absent: &[&str]| {
@@ -1336,11 +1327,8 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, setup) = setup_of(&rig, "karl").await;
     let admin_fingerprint = "2".repeat(64);
     let (karl, _) = s
@@ -1530,11 +1518,8 @@ async fn a_base_outside_the_closed_list_is_refused_at_confirm() {
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, setup) = setup_of(&rig, "karl").await;
     let (status, body) = post_pick(
         &rig,
@@ -1612,11 +1597,8 @@ async fn setup_describe_answers_the_picks_their_need_and_the_laying_once_confirm
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, setup) = setup_of(&rig, "karl").await;
     let admin_fingerprint = "2".repeat(64);
     let (karl, _) = s
@@ -1816,11 +1798,8 @@ async fn setup_describe_reads_every_member_in_one_snapshot() {
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, setup) = setup_of(&rig, "karl").await;
     let fingerprint = "2".repeat(64);
     let (karl, _) = s
@@ -1996,11 +1975,8 @@ async fn a_placement_and_a_confirm_dropped_at_their_first_records_still_land() {
         return;
     };
     let s = rig.store();
-    let _identities = BaseIdentities::start(
-        s.clone(),
-        rig.puller.cache().cloned(),
-        rig.puller.verified(),
-    );
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, setup) = setup_of(&rig, "karl").await;
     let person = person_named(s, "ada").await;
     decoder_picked(&rig, &ada, &setup, "1").await;

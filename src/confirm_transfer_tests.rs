@@ -297,7 +297,7 @@ async fn at_confirm_on(
     };
     let identities = BaseIdentities::start(
         rig.store().clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (ada, _) = setup_of(&rig, "bob").await;

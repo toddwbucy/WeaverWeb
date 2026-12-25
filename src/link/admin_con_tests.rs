@@ -1121,6 +1121,7 @@ pub(super) async fn restart_on_its_address(lab: &mut Lab, between: impl FnOnce()
             &lab.authority,
             &address.to_string(),
             SILENCE,
+            lab.models(),
         )
         .await
         {
@@ -2815,6 +2816,7 @@ async fn restart_after(lab: &mut Lab, con: &mut Running, between: impl AsyncFnOn
             &lab.authority,
             &address.to_string(),
             SILENCE,
+            lab.models(),
         )
         .await
         {

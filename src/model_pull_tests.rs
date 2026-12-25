@@ -371,7 +371,7 @@ impl Rig {
         Puller::start(
             self.fresh.store.clone(),
             Client::with_base(&self.base).unwrap(),
-            Some(Cache::at(&self.root()).unwrap()),
+            Cache::at(&self.root()).unwrap(),
             self.dir.path().join("authority"),
             settings,
         )
@@ -1149,24 +1149,6 @@ async fn an_ask_past_the_queues_bound_is_refused_writing_nothing() {
     assert_eq!(asked_ids.len(), QUEUE_BOUND);
 }
 
-/// **No cache, no pull**: an ask where `model_cache` is unset is refused
-/// before any row.
-#[tokio::test]
-async fn without_a_cache_an_ask_is_refused() {
-    let Some(rig) = rig().await else { return };
-    let puller = Puller::start(
-        rig.store().clone(),
-        Client::with_base(&rig.base).unwrap(),
-        None,
-        rig.dir.path().join("authority"),
-        quick(),
-    );
-    let (pull_id, asked) = rig.ask(&puller, &[model_file()]).await;
-    assert_eq!(asked, Err(Refusal::NoModelCache));
-    assert!(rig.store().pull(&pull_id).await.unwrap().is_none());
-    puller.stop();
-}
-
 /// **The cache's section shows each pull with the rulings' record**: the
 /// repository, the commit, every file's SHA-256 and size, its source, the
 /// account and who asked, on the page and in the fragment the page
@@ -1198,24 +1180,6 @@ async fn the_cache_section_shows_each_pull_with_its_record() {
             assert!(body.contains(shown), "{uri} lacks {shown}: {body}");
         }
     }
-    puller.stop();
-}
-
-/// **Without a cache the section says why** no pull can run.
-#[tokio::test]
-async fn without_a_cache_the_section_says_why() {
-    let Some(rig) = rig().await else { return };
-    let puller = Puller::start(
-        rig.store().clone(),
-        Client::with_base(&rig.base).unwrap(),
-        None,
-        rig.dir.path().join("authority"),
-        quick(),
-    );
-    let web = rig.surface(&puller);
-    let (status, _, body) = send_as(&web, "GET", "/admin/hugging-face", None, &rig.cookie).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("No model_cache is set"), "{body}");
     puller.stop();
 }
 

@@ -2443,6 +2443,14 @@ async fn an_ask_that_stalls_before_its_enqueue_ends_at_the_doors_deadline() {
 ///
 /// Perturbation: drop the check of the caller's deadline just before the
 /// enqueue in `ask_held`, and the frame reaches admin-con.
+///
+/// **And the agent's alert says the door's deadline was the bound that
+/// passed** (Spec 2.14, 2.17), its detail naming the hooks' door and the
+/// listener's own bound. Perturbation: in `ask_held`'s `by_passed`, answer
+/// `Stalled`, and the alert's summary reads as the listener's own bound
+/// (measured 2026-12-24).
+///
+/// conforms: web-the-not-asked-alert-says-which-bound-passed
 #[tokio::test]
 async fn an_ask_held_past_the_doors_deadline_after_its_first_record_is_never_enqueued() {
     use crate::link::listener::AskPoint;
@@ -2492,6 +2500,38 @@ async fn an_ask_held_past_the_doors_deadline_after_its_first_record_is_never_enq
         assert!(tokio::time::Instant::now() < until, "{:?}", verb().await);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // **The agent's not-asked alert names the door's deadline** (Spec 2.14,
+    // 2.17): the ask's authorization stood, so the alert is raised, and it
+    // says the bound that passed was the hooks' door's and not the
+    // listener's own.
+    let karl = rig.karl();
+    let alert = || async {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT summary, detail FROM alert WHERE agent_id = $1 AND kind = 'refused'",
+        )
+        .bind(karl.as_str())
+        .fetch_optional(&store.pool)
+        .await
+        .unwrap()
+    };
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    let (summary, detail) = loop {
+        if let Some(alert) = alert().await {
+            break alert;
+        }
+        assert!(tokio::time::Instant::now() < until, "no refused alert");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(
+        summary.contains(
+            "was not asked: the ask was not made by its asker's deadline, which came before the server's own bound"
+        ),
+        "{summary}"
+    );
+    assert_eq!(
+        detail,
+        "the bound that passed was the deadline the ask's asker gave, the hooks' door's for an act through admin-con, and not the server's own silence bound of 4s"
+    );
 }
 
 /// **The door's own reads before its ask end at its deadline** (the

@@ -347,6 +347,7 @@ impl Lab {
             data_door,
             silence,
             None,
+            crate::hugging_face::cache::Cache::under(dir.path()),
         )
         .await
         .unwrap();
@@ -365,10 +366,22 @@ impl Lab {
         // A dead process: nothing torn down, the lock released with the
         // session, which is what the startup reset is for.
         self.listener.stop_now();
-        self.listener =
-            Listener::start(self.store.clone(), &self.authority, "127.0.0.1:0", SILENCE)
-                .await
-                .unwrap();
+        self.listener = Listener::start(
+            self.store.clone(),
+            &self.authority,
+            "127.0.0.1:0",
+            SILENCE,
+            self.models(),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// **The lab's model cache** (Spec 2.15, 8.3), a directory of its own
+    /// under the lab's: what its listener serves pulls from, and what a
+    /// test's own listener over the lab's store takes.
+    pub(super) fn models(&self) -> crate::hugging_face::cache::Cache {
+        crate::hugging_face::cache::Cache::under(self._dir.path())
     }
 
     pub(super) async fn register(&self, name: &str) -> Registered {
@@ -2149,17 +2162,29 @@ async fn a_show_answer_the_register_never_took_closes_the_connection_and_fails_t
 #[tokio::test]
 async fn a_second_listener_against_one_store_is_refused() {
     let Some(lab) = Lab::open().await else { return };
-    let refused = Listener::start(lab.store.clone(), &lab.authority, "127.0.0.1:0", SILENCE)
-        .await
-        .map(|_| ())
-        .unwrap_err()
-        .to_string();
+    let refused = Listener::start(
+        lab.store.clone(),
+        &lab.authority,
+        "127.0.0.1:0",
+        SILENCE,
+        lab.models(),
+    )
+    .await
+    .map(|_| ())
+    .unwrap_err()
+    .to_string();
     assert!(refused.contains("another weaver-web listener"), "{refused}");
 
     lab.listener.stop().await;
-    let second = Listener::start(lab.store.clone(), &lab.authority, "127.0.0.1:0", SILENCE)
-        .await
-        .expect("admitted once the first released the store");
+    let second = Listener::start(
+        lab.store.clone(),
+        &lab.authority,
+        "127.0.0.1:0",
+        SILENCE,
+        lab.models(),
+    )
+    .await
+    .expect("admitted once the first released the store");
     second.stop().await;
 }
 
@@ -2484,9 +2509,15 @@ async fn the_listener_halts_when_its_lock_session_is_lost() {
             "a connection after the halt is dropped"
         ),
     }
-    let next = Listener::start(lab.store.clone(), &lab.authority, "127.0.0.1:0", SILENCE)
-        .await
-        .expect("the store is free for the next listener");
+    let next = Listener::start(
+        lab.store.clone(),
+        &lab.authority,
+        "127.0.0.1:0",
+        SILENCE,
+        lab.models(),
+    )
+    .await
+    .expect("the store is free for the next listener");
     next.stop().await;
 }
 

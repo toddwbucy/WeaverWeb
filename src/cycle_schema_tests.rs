@@ -27,7 +27,7 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_schema::{
     FILE_PATH, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID, NO_SUCH_PART, NONE_LAID, NONE_STAGED,
     NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE, RULES_IN_THE_FILE, SAVE_ACT, STAGE_ACT, STAGE_PATH,
-    STAGED_ALREADY, TABLE_PATH,
+    STAGED_ALREADY, TABLE_PATH, TRANSLATES,
 };
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::NOT_GRANTED;
@@ -218,8 +218,13 @@ const UNPROVED: &str = "SELECT id FROM nowhere WHERE label = :label";
 /// 404; a part the version does not hold is said; no grant answers as an
 /// unknown agent.
 ///
-/// Perturbation (measured 2026-12-24): in the page's template, draw a
-/// form in the State lane beside the link, and the lanes hold a form.
+/// The version picker is marked `data-keep`, so a version chosen and not
+/// loaded is kept through a turn drawn in place.
+///
+/// Perturbations: in the page's template, draw a form in the State lane
+/// beside the link, and the lanes hold a form (measured 2026-12-24); in
+/// the column's template, drop the picker's `data-keep`, and the picker's
+/// form is not found (measured 2026-12-25).
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -264,7 +269,7 @@ async fn the_schema_column_draws_the_library_and_the_parts_and_asks_nothing() {
     );
     assert!(
         page.contains(&format!(
-            "<form method=\"get\" action=\"/agents/{}/cycle\" class=\"schema-load\">",
+            "<form method=\"get\" action=\"/agents/{}/cycle\" class=\"schema-load\" data-keep>",
             r.o.karl
         )),
         "{page}"
@@ -711,6 +716,65 @@ async fn a_query_is_proved_before_it_is_saved() {
     );
 }
 
+/// **A query's `translate-returns` is said on its form, and a save keeps
+/// it** (Spec 6.5, act c): a query that states it draws the sentence, so a
+/// person changing what the query returns sees that its answer is put into
+/// STE; a query that does not state it draws none; the form saves the SQL
+/// and leaves `translate-returns` as saved.
+///
+/// Perturbation (measured 2026-12-25): in `cycle_schema::column`, read
+/// every query as not translating, and the sentence is not drawn.
+///
+/// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[cfg(feature = "schema")]
+#[tokio::test]
+async fn a_querys_translate_returns_is_said_and_kept() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let text = format!(
+        "{}\n[[query]]\nname = \"labels\"\nsql = \"SELECT label FROM node\"\ntranslate-returns = true\n",
+        fixture()
+    );
+    let r = rigged_as(o, &text).await;
+    let s = r.o.rig.store().clone();
+    let bea = r.o.bea_session.clone();
+    let opened = column(&r, "schema-query:labels", &r.v1);
+    let (status, _, page) = plain(&r, "GET", &opened, None, &bea).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(&format!(
+            "<p class=\"note read\" id=\"schema-query-translates\">{TRANSLATES}</p>"
+        )),
+        "{page}"
+    );
+    let (_, _, other) = plain(
+        &r,
+        "GET",
+        &column(&r, "schema-query:by_label", &r.v1),
+        None,
+        &bea,
+    )
+    .await;
+    assert!(!other.contains("schema-query-translates"), "{other}");
+
+    let (status, headers, body) = plain(
+        &r,
+        "POST",
+        &at(&r, QUERY_PATH),
+        Some(query_form(&r.v1, 1, "labels", "SELECT label, id FROM node")),
+        &bea,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let saved = s.schema_version(&led_to(&headers)).await.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    let labels = file.queries.iter().find(|q| q.name == "labels").unwrap();
+    assert_eq!(labels.sql, "SELECT label, id FROM node");
+    assert!(labels.translate_returns, "the save keeps translate-returns");
+    assert!(!file.queries[0].translate_returns);
+}
+
 /// **The whole file is saved in place as typed, and a refusal names its
 /// line** (Spec 6.5, act c; the File pane's rules): the box holds the
 /// version's text; a save lands as the next version, its bytes the text
@@ -905,11 +969,17 @@ async fn every_save_is_refused_by_the_grant_and_over_a_moved_newest() {
 /// 409, and the column draws Stage disabled with "this agent's schema is
 /// laid".
 ///
+/// **A refused staging's page names the column's own address**
+/// (`data-page`), since it is drawn at the post's, which answers no `GET`:
+/// a turn drawn in place reads the page from there.
+///
 /// Perturbations (each measured 2026-12-24): in
 /// `schema_edit::stage_asked`, send the store no `read`, and the staging
 /// over the version read is refused as moved; in `cycle_schema::column`,
 /// offer Stage whatever is laid, and the laid agent's Stage is drawn
-/// enabled.
+/// enabled. Measured 2026-12-25: in `cycle::page_said`, name the address
+/// only where a form is unsaved, and the refused staging's page names
+/// none.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -984,6 +1054,12 @@ async fn a_version_is_staged_from_the_column() {
         "{page}"
     );
     assert!(page.contains(REFUSED_HERE), "{page}");
+    // Drawn at the post's address, the page names the column's own, so a
+    // turn drawn in place reads it there and never asks the post's.
+    assert!(
+        page.contains(&format!("data-page=\"{}\"", column(&r, "schema", &r.v1))),
+        "a refused staging names the page's address: {page}"
+    );
     let (status, _, page) = plain(
         &r,
         "POST",
@@ -1104,6 +1180,10 @@ fn lay_form(staged: &str, digest: &str) -> String {
 /// `cycle_schema::lay`, draw no object, and the answer holds no `pre.raw`;
 /// in `prepare_move::lay_asked`, skip the grant of `lay-schema`, and the
 /// person without it is answered by the store's lay (422), not 403.
+/// Measured 2026-12-25: in `cycle::page_said`, name the page's address
+/// only where a form is unsaved, and the refused lay's page names none. A
+/// refused lay's page and a lay's answer each name the column's own
+/// address (`data-page`).
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[cfg(feature = "schema")]
@@ -1164,6 +1244,10 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
     assert!(page.contains(LAY_STALE), "{page}");
     assert!(page.contains(REFUSED_HERE), "{page}");
     assert!(!page.contains("<pre class=\"raw\">"), "{page}");
+    assert!(
+        page.contains(&format!("data-page=\"{}\"", column(&r, "schema", &r.v1))),
+        "a refused lay names the page's address: {page}"
+    );
     nothing_asked(&mut r.o.admin_con).await;
 
     // The lay: the staged file, the person's ask, admin's answer drawn.
@@ -1219,6 +1303,10 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
     assert!(
         page.contains("<p class=\"found\" role=\"status\">Laid: Fixture v1.</p>"),
         "{page}"
+    );
+    assert!(
+        page.contains(&format!("data-page=\"{}\"", column(&r, "schema", &r.v1))),
+        "a lay's answer names the page's address: {page}"
     );
     let raw_at = page.find("<pre class=\"raw\">").expect("admin's object");
     let raw = &page[raw_at..raw_at + page[raw_at..].find("</pre>").unwrap()];

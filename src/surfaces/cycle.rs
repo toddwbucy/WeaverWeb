@@ -976,7 +976,9 @@ pub(crate) async fn page_said(
     };
     let data_page = match (&loop_editor, &schema) {
         (Some(e), _) if e.standing.is_some() => Some(format!("/agents/{agent}/cycle?open=loop")),
-        (_, Some(s)) if s.unsaved => Some(s.address.clone()),
+        // A page a post drew, a refused save or staging or a lay's answer,
+        // names the column's own address: the post's answers no `GET`.
+        (_, Some(s)) if s.posted => Some(s.address.clone()),
         _ => None,
     };
     let opened = if let Some(s) = &schema {

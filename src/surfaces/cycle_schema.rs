@@ -99,9 +99,12 @@ pub const NONE_STAGED: &str = "No schema is staged for this agent.";
 pub const NONE_LAID: &str =
     "No schema is laid on this agent, as this server's record of its lays says.";
 /// **What the query form reaches.**
-pub const QUERY_REACH: &str = "This form saves the query's SQL, proved before it is saved. Its name, its parameters, a new query and a removal are edited in the whole file.";
+pub const QUERY_REACH: &str = "This form saves the query's SQL, proved before it is saved. Its name, its parameters, translate-returns, a new query and a removal are edited in the whole file.";
 /// **What the forms do not reach yet**: a named append and the election.
 pub const RULES_IN_THE_FILE: &str = "A rule today is a named append and the behaviour rows naming it. A named append and the election are edited in the whole file; their own forms are not in this version.";
+/// **A query that states `translate-returns`**, said on its form, which
+/// keeps it as saved (the Schema tab's words for it, and where it changes).
+pub const TRANSLATES: &str = "This query states translate-returns: its answer is put into STE before a lookup reads it. This form keeps that as saved; the whole file changes it.";
 /// **What a form's save does not keep.**
 pub const FORM_KEEPS: &str = "A form's save writes the whole file afresh, without the file's comments or layout; save from the whole file to keep them.";
 /// **What the whole file's save keeps.**
@@ -257,6 +260,10 @@ pub(crate) struct Kept {
     pub(crate) staged_read: Option<String>,
     /// Whether a form holds what was typed and not saved.
     pub(crate) unsaved: bool,
+    /// **Whether a post draws the page**: a refused save or staging, or a
+    /// lay's answer. Such a page stands at the post's address, so it names
+    /// the column's own for a turn drawn in place.
+    pub(crate) posted: bool,
 }
 
 /// One version in a template's picker.
@@ -320,6 +327,9 @@ pub(crate) struct QueryView {
     pub(crate) name: String,
     pub(crate) about: String,
     pub(crate) parameters: String,
+    /// Whether the query states `translate-returns`: its answer is put
+    /// into STE before a lookup reads it. The form keeps it as saved.
+    pub(crate) translates: bool,
     pub(crate) sql: String,
     /// The saved query's proof: why it is refused, or the tables it reads.
     pub(crate) proof: Result<String, String>,
@@ -351,6 +361,8 @@ pub(crate) struct SchemaColumn {
     pub(crate) unreadable: Option<&'static str>,
     pub(crate) answer: Option<Answer>,
     pub(crate) unsaved: bool,
+    /// Whether a post drew the page ([`Kept::posted`]).
+    pub(crate) posted: bool,
     pub(crate) types: [&'static str; 4],
     pub(crate) new_agent_said: &'static str,
     pub(crate) save_act: &'static str,
@@ -358,6 +370,7 @@ pub(crate) struct SchemaColumn {
     pub(crate) lay_act: &'static str,
     pub(crate) not_in_roles: &'static str,
     pub(crate) query_reach: &'static str,
+    pub(crate) translates_said: &'static str,
     pub(crate) rules_in_the_file: &'static str,
     pub(crate) form_keeps: &'static str,
     pub(crate) file_keeps: &'static str,
@@ -633,6 +646,7 @@ pub(crate) async fn column(
         missing: None,
         unreadable,
         unsaved: kept.unsaved,
+        posted: kept.posted,
         types: ["text", "integer", "boolean", "json"],
         new_agent_said: NEW_AGENT_SAID,
         save_act: SAVE_ACT,
@@ -640,6 +654,7 @@ pub(crate) async fn column(
         lay_act: LAY_ACT,
         not_in_roles: NOT_IN_ROLES,
         query_reach: QUERY_REACH,
+        translates_said: TRANSLATES,
         rules_in_the_file: RULES_IN_THE_FILE,
         form_keeps: FORM_KEEPS,
         file_keeps: FILE_KEEPS,
@@ -796,6 +811,7 @@ pub(crate) async fn column(
                         .map(|p| format!(":{} {}", p.name, p.parameter_type.as_str()))
                         .collect::<Vec<_>>()
                         .join(", "),
+                    translates: q.translate_returns,
                     sql: kept.sql.clone().unwrap_or_else(|| q.sql.clone()),
                     proof: verdicts(&file)
                         .remove(&q.name)
@@ -850,7 +866,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
 }
 
 /// **The page drawn again at `status`**, the column on `item` of `version`
-/// with what the refused write kept.
+/// with what the write kept: a refused save or staging, or a lay's answer.
+/// The page is marked as drawn by a post, so it names the column's own
+/// address and a turn drawn in place reads the page from there, never
+/// from the post's address, which answers no `GET`.
 #[allow(clippy::too_many_arguments)]
 async fn redrawn(
     store: &Store,
@@ -862,6 +881,11 @@ async fn redrawn(
     version: Option<&str>,
     kept: Kept,
 ) -> Response {
+    // Every page this draws stands at a post's address.
+    let kept = Kept {
+        posted: true,
+        ..kept
+    };
     let query = CycleQuery::opening_version(&item.word(), version);
     let drawn = super::cycle::page_said(
         store.clone(),

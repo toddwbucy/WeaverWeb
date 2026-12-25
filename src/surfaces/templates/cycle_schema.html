@@ -5,8 +5,9 @@
     schema; on a part, its form. Every form is a plain post that says
     which of two acts it is, a save or an ask of the agent, and one that
     does not apply is drawn disabled with its reason, never hidden. A save
-    form is marked `data-keep`, and `data-unsaved` where it holds what a
-    refused save typed, so a turn drawn in place keeps it (cycle.js). The
+    form and the version picker are marked `data-keep`, and a save form
+    `data-unsaved` where it holds what a refused save typed, so a turn
+    drawn in place keeps it (cycle.js). The
     answer of a write stands under the forms. Drawing the column asked
     nothing. A textarea's text starts on the line after its tag, since a
     browser drops one newline right after it. -#}
@@ -25,7 +26,7 @@
     {%- for row in o.library %}
     <li{% if row.loaded %} class="here"{% endif %}>
       <span>{{ row.name }}</span> <span class="pill">v{{ row.newest }}</span>
-      <form method="get" action="/agents/{{ agent_id }}/cycle" class="schema-load">
+      <form method="get" action="/agents/{{ agent_id }}/cycle" class="schema-load" data-keep>
         <input type="hidden" name="open" value="schema">
         {%- if let Some(shown) = s.turn %}
         <input type="hidden" name="turn" value="{{ shown }}">
@@ -147,6 +148,9 @@
   {%- endif %}
   {%- if !q.parameters.is_empty() %}
   <p class="note read mono">{{ q.parameters }}</p>
+  {%- endif %}
+  {%- if q.translates %}
+  <p class="note read" id="schema-query-translates">{{ s.translates_said }}</p>
   {%- endif %}
   {%- match q.proof %}
   {%- when Ok(said) %}

@@ -568,6 +568,7 @@ impl Store {
             gate_fingerprint,
             admin_fingerprint,
             authority,
+            None,
         )
         .await
     }
@@ -588,6 +589,10 @@ impl Store {
     /// own session, so a lost session kills the transaction with it.
     // The row's members arrive as the verb holds them: eight arguments,
     // each one a column of the one insert the lock orders.
+    /// **`retiring` is the verb's first record**, which a previous row it
+    /// retires names as its retirement's (Spec 2.17; migration `0086`), so
+    /// that row's open requests a session staged end `dropped` in this
+    /// write.
     #[allow(clippy::too_many_arguments)]
     pub async fn register_agent_on(
         conn: &mut sqlx::PgConnection,
@@ -598,10 +603,19 @@ impl Store {
         gate_fingerprint: &str,
         admin_fingerprint: &str,
         authority: &str,
+        retiring: Option<&str>,
     ) -> anyhow::Result<(AgentId, Vec<String>)> {
-        Self::register_agent_in(conn, None, id, r#box, name, author, authority, || {
-            Ok((gate_fingerprint.to_owned(), admin_fingerprint.to_owned()))
-        })
+        Self::register_agent_in(
+            conn,
+            None,
+            id,
+            r#box,
+            name,
+            author,
+            authority,
+            retiring,
+            || Ok((gate_fingerprint.to_owned(), admin_fingerprint.to_owned())),
+        )
         .await
     }
 
@@ -630,6 +644,7 @@ impl Store {
             name,
             Some(admin.person),
             authority,
+            Some(admin.first),
             fingerprints,
         )
         .await
@@ -644,11 +659,15 @@ impl Store {
         name: &str,
         author: Option<&str>,
         authority: &str,
+        retiring: Option<&str>,
         fingerprints: impl FnOnce() -> anyhow::Result<(String, String)>,
     ) -> anyhow::Result<(AgentId, Vec<String>)> {
         let mut tx = conn.begin().await?;
         if let Some(admin) = admin {
             admin.stands(&mut tx).await?;
+        }
+        if let Some(first) = retiring {
+            crate::store::loop_request::retiring_in(&mut tx, first).await?;
         }
         let (gate_fingerprint, admin_fingerprint) = fingerprints()?;
         // **The retire is ordered on the previous row's version** like every
@@ -743,6 +762,9 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         admin.stands(&mut tx).await?;
         lock_row(&mut tx, agent_id).await?;
+        // **A retirement names its first record** (Spec 2.17; migration
+        // `0086`): the agent's open requests end `dropped` in this write.
+        crate::store::loop_request::retiring_in(&mut tx, admin.first).await?;
         let row = sqlx::query(
             "SELECT gate_state, admin_state, gate_fingerprint, admin_fingerprint \
              FROM agent WHERE agent_id = $1",
@@ -849,6 +871,9 @@ impl Store {
         let p = plane_columns(plane);
         let mut tx = self.pool.begin().await?;
         lock_row(&mut tx, &agent.agent_id).await?;
+        if let Some(first) = first {
+            crate::store::loop_request::retiring_in(&mut tx, first).await?;
+        }
         let affected = sqlx::query(audited(format!(
             "UPDATE agent SET \
                {p}_state = 'revoked', {p}_state_at = now(), \
@@ -1048,7 +1073,7 @@ impl Store {
     /// rows were retired.
     pub async fn revoke_every_credential(&self, author: Option<&str>) -> anyhow::Result<u64> {
         let mut conn = self.pool.acquire().await?;
-        Self::revoke_every_credential_on(&mut conn, author).await
+        Self::revoke_every_credential_on(&mut conn, author, None).await
     }
 
     /// The same on a given connection: a verb that holds the authority
@@ -1057,8 +1082,12 @@ impl Store {
     pub async fn revoke_every_credential_on(
         conn: &mut sqlx::PgConnection,
         author: Option<&str>,
+        retiring: Option<&str>,
     ) -> anyhow::Result<u64> {
         let mut tx = conn.begin().await?;
+        if let Some(first) = retiring {
+            crate::store::loop_request::retiring_in(&mut tx, first).await?;
+        }
         let rows = sqlx::query(
             // A gate plane not enrolled stays `none` (Spec 2.12).
             "UPDATE agent SET \
@@ -1098,8 +1127,12 @@ impl Store {
         conn: &mut sqlx::PgConnection,
         authority: &str,
         author: Option<&str>,
+        retiring: Option<&str>,
     ) -> anyhow::Result<u64> {
         let mut tx = conn.begin().await?;
+        if let Some(first) = retiring {
+            crate::store::loop_request::retiring_in(&mut tx, first).await?;
+        }
         let mut count = 0u64;
         for plane in ["gate", "admin"] {
             let rows = sqlx::query(audited(format!(

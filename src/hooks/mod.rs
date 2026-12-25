@@ -24,6 +24,8 @@ pub mod door;
 mod loops;
 pub mod notes;
 
+pub use loops::{A_PERSON_CARRIES_IT_OUT, NONE_OPEN, NOT_OPERATOR, NOT_YOURS};
+
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
@@ -226,10 +228,9 @@ pub const ASKS: &[&str] = &[
     "turn_ended",
     "facts",
     "save_loop",
-    "loops",
-    "read_loop",
-    "install_loop",
-    "remove_loop",
+    "stage_loop",
+    "stage_removal",
+    "stage_withdraw",
 ];
 
 /// **A request**, by its `ask` member, each naming the session's working
@@ -254,25 +255,25 @@ pub enum Request {
         path: String,
         expected: String,
     },
-    /// The laid loops, through admin-con.
-    Loops { cwd: String, session: String },
-    /// One laid loop by its name, through admin-con.
-    ReadLoop {
-        cwd: String,
-        session: String,
-        name: String,
-    },
-    /// The saved version `version` installed by `name` at `cap`, through
-    /// admin-con.
-    InstallLoop {
+    /// **The saved version `version` staged for a person's install** by
+    /// `name` at `cap` (Spec 2.17): an install request, installing nothing.
+    StageLoop {
         cwd: String,
         session: String,
         name: String,
         cap: u64,
         version: String,
     },
-    /// One laid loop removed by its name, through admin-con.
-    RemoveLoop {
+    /// **The removal of the loop laid as `name` staged** for a person's
+    /// Remove: a removal request, removing nothing.
+    StageRemoval {
+        cwd: String,
+        session: String,
+        name: String,
+    },
+    /// **The open request of `name` withdrawn**, where the mapped person
+    /// staged it.
+    StageWithdraw {
         cwd: String,
         session: String,
         name: String,
@@ -287,10 +288,9 @@ impl Request {
             Request::TurnEnded { .. } => "turn_ended",
             Request::Facts { .. } => "facts",
             Request::SaveLoop { .. } => "save_loop",
-            Request::Loops { .. } => "loops",
-            Request::ReadLoop { .. } => "read_loop",
-            Request::InstallLoop { .. } => "install_loop",
-            Request::RemoveLoop { .. } => "remove_loop",
+            Request::StageLoop { .. } => "stage_loop",
+            Request::StageRemoval { .. } => "stage_removal",
+            Request::StageWithdraw { .. } => "stage_withdraw",
         }
     }
 
@@ -301,10 +301,9 @@ impl Request {
             | Request::TurnEnded { cwd, .. }
             | Request::Facts { cwd, .. }
             | Request::SaveLoop { cwd, .. }
-            | Request::Loops { cwd, .. }
-            | Request::ReadLoop { cwd, .. }
-            | Request::InstallLoop { cwd, .. }
-            | Request::RemoveLoop { cwd, .. } => cwd,
+            | Request::StageLoop { cwd, .. }
+            | Request::StageRemoval { cwd, .. }
+            | Request::StageWithdraw { cwd, .. } => cwd,
         }
     }
 
@@ -315,32 +314,19 @@ impl Request {
             | Request::TurnEnded { session, .. }
             | Request::Facts { session, .. }
             | Request::SaveLoop { session, .. }
-            | Request::Loops { session, .. }
-            | Request::ReadLoop { session, .. }
-            | Request::InstallLoop { session, .. }
-            | Request::RemoveLoop { session, .. } => session,
+            | Request::StageLoop { session, .. }
+            | Request::StageRemoval { session, .. }
+            | Request::StageWithdraw { session, .. } => session,
         }
     }
 
     /// **Whether the ask acts on the agent**, and so is refused
     /// `not_this_path` under the column; `brief` and `changes` answer there
-    /// with one line instead. `loops` and `read_loop` read alone, and are
-    /// refused there all the same, since a session works the agent only
-    /// while the hooks hold it.
+    /// with one line instead. The three stagings change nothing on the
+    /// agent, and are acting asks all the same, since a session works the
+    /// agent only while the hooks hold it.
     pub fn acts(&self) -> bool {
         !matches!(self, Request::Brief { .. } | Request::Changes { .. })
-    }
-
-    /// **Whether the ask is answered through admin-con**, and so waited
-    /// for as long as the listener waits for admin's answer.
-    pub fn through_admin(&self) -> bool {
-        matches!(
-            self,
-            Request::Loops { .. }
-                | Request::ReadLoop { .. }
-                | Request::InstallLoop { .. }
-                | Request::RemoveLoop { .. }
-        )
     }
 
     /// **The ask's own members judged**, before anything is read or
@@ -368,8 +354,8 @@ impl Request {
                 }
                 Ok(())
             }
-            Request::ReadLoop { name, .. } | Request::RemoveLoop { name, .. } => named(name),
-            Request::InstallLoop {
+            Request::StageRemoval { name, .. } | Request::StageWithdraw { name, .. } => named(name),
+            Request::StageLoop {
                 name, cap, version, ..
             } => {
                 named(name)?;
@@ -418,43 +404,44 @@ pub enum Answer {
         sha256: String,
         bytes: u64,
     },
-    /// `loops`': the laid loops as admin lists them.
-    Loops {
-        loops: Vec<crate::link::admin_service::ListedLoop>,
-    },
-    /// `read_loop`'s: the laid loop's text, its digest, when it was laid and
-    /// its cap where admin named them.
-    Loop {
+    /// **A staging's** (Spec 2.17): the request written, its kind, its
+    /// loop, an install's cap and version by number and digest, the open
+    /// request of the name it replaced, and the sentence that says it, that
+    /// a person carries it out on the agent page and the session does not.
+    Staged {
+        request: String,
+        kind: crate::store::loop_request::Kind,
         name: String,
-        sha256: String,
-        laid: String,
-        max_decodes: Option<u64>,
+        /// An install's cap and version, flattened into the answer's
+        /// members; boxed, so a refusal's `Result` stays small.
+        #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+        install: Option<Box<StagedInstall>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaced: Option<String>,
         text: String,
     },
-    /// **admin's object**, for `install_loop` and `remove_loop`, and for a
-    /// list or a read admin refused: its exit and its answer as admin
-    /// wrote it; an install's says what came of gate-con.
-    Admin {
-        exit_code: Option<i32>,
-        object: Option<serde_json::Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        gate: Option<String>,
-    },
+    /// **A withdrawal's**: the request it ended, and the sentence.
+    Withdrawn { request: String, text: String },
     /// A refusal: a word and a message, which never repeats what the ask
     /// carried.
     Refused { word: String, message: String },
 }
 
+/// **A staged install's cap and version** (Spec 2.17), by the version's
+/// identity, number and digest.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct StagedInstall {
+    pub max_decodes: u64,
+    pub loop_id: String,
+    pub version: i32,
+    pub sha256: String,
+}
+
 impl Answer {
     /// **Whether the act succeeded**, for the door's outcome record (the
-    /// Planner's review of #509): a refusal did not, and neither did an
-    /// answer of admin's whose exit was not 0, admin's own refusal.
+    /// Planner's review of #509): a refusal did not.
     pub fn succeeded(&self) -> bool {
-        match self {
-            Answer::Refused { .. } => false,
-            Answer::Admin { exit_code, .. } => *exit_code == Some(0),
-            _ => true,
-        }
+        !matches!(self, Answer::Refused { .. })
     }
 }
 

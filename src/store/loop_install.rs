@@ -48,11 +48,42 @@ impl Store {
         name: Option<&str>,
         max_decodes: Option<u64>,
     ) -> anyhow::Result<()> {
+        self.record_requested_loop_install(
+            first,
+            agent,
+            person_id,
+            loop_id,
+            sha256,
+            bytes,
+            name,
+            max_decodes,
+            None,
+        )
+        .await
+    }
+
+    /// **An install's record naming the request it was asked from** (Spec
+    /// 2.17; migration `0086`), none for an install from the loops' forms.
+    /// The store refuses a request that is not the agent's install request
+    /// asking this version, name and cap.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_requested_loop_install(
+        &self,
+        first: &str,
+        agent: &AgentId,
+        person_id: &str,
+        loop_id: &str,
+        sha256: &str,
+        bytes: usize,
+        name: Option<&str>,
+        max_decodes: Option<u64>,
+        request: Option<&str>,
+    ) -> anyhow::Result<()> {
         let bytes = i32::try_from(bytes)?;
         let max_decodes = max_decodes.map(i32::try_from).transpose()?;
         sqlx::query(
             "INSERT INTO loop_install (first_record, agent_id, person_id, loop_id, sha256, bytes, \
-             name, max_decodes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             name, max_decodes, request_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(first)
         .bind(agent.as_str())
@@ -62,6 +93,7 @@ impl Store {
         .bind(bytes)
         .bind(name)
         .bind(max_decodes)
+        .bind(request)
         .execute(&self.pool)
         .await?;
         Ok(())

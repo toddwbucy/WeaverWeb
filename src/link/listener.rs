@@ -1071,8 +1071,10 @@ pub enum Act {
     /// under `read-loop`'s grant.
     ListLoops,
     /// **One laid loop, removed** (Spec 7.12; section 8.9, version 10), by
-    /// `remove-loop`, the name checked when it was made.
-    RemoveLoop(LoopName),
+    /// `remove-loop`, the name checked when it was made; and the request a
+    /// session staged that the person's Remove was asked from, if any (Spec
+    /// 2.17), which the removal's record beside its first names.
+    RemoveLoop(LoopName, Option<String>),
     /// **A channel's conversation, set or cleared** (Spec 7.12; section
     /// 8.19, version 9), by `set-conversation`.
     SetConversation(ConversationSet),
@@ -1130,7 +1132,7 @@ impl ConversationSet {
 ///
 /// ```compile_fail,E0423
 /// use weaver_web::link::listener::{Act, LoopName};
-/// let _ = Act::RemoveLoop(LoopName("wires".to_owned()));
+/// let _ = Act::RemoveLoop(LoopName("wires".to_owned()), None);
 /// ```
 ///
 /// Nor can an act carry an unchecked string:
@@ -1145,7 +1147,7 @@ impl ConversationSet {
 ///
 /// ```
 /// use weaver_web::link::listener::{Act, LoopName};
-/// let _ = Act::RemoveLoop(LoopName::new("triage").unwrap());
+/// let _ = Act::RemoveLoop(LoopName::new("triage").unwrap(), None);
 /// let _ = Act::ReadNamedLoop(LoopName::new("triage").unwrap());
 /// assert!(LoopName::new("wires").is_err());
 /// ```
@@ -1233,6 +1235,10 @@ pub struct LoopInstall {
     /// 7.12), else `default` at the default cap.
     name: Option<String>,
     max_decodes: Option<u64>,
+    /// **The request a session staged that the person's Install was asked
+    /// from** (Spec 2.17), which the install's record names; none for an
+    /// install from the loops' forms.
+    request: Option<String>,
 }
 
 impl LoopInstall {
@@ -1265,7 +1271,20 @@ impl LoopInstall {
             bytes,
             name: None,
             max_decodes: None,
+            request: None,
         })
+    }
+
+    /// **The install asked from the request `request`** (Spec 2.17), or
+    /// why not: an identity of another shape. The install's record names it,
+    /// and the store checks the request is the agent's install request
+    /// asking this version, name and cap.
+    pub fn from_request(mut self, request: &str) -> Result<Self, String> {
+        if !crate::store::loop_request::is_request_id(request) {
+            return Err(format!("{request} names no request"));
+        }
+        self.request = Some(request.to_owned());
+        Ok(self)
     }
 
     /// **The install laid as the loop `name`, with its decode cap** (Spec
@@ -1373,7 +1392,7 @@ impl Act {
             | Act::HeldTurn(_)
             | Act::ReadNamedLoop(_)
             | Act::ListLoops
-            | Act::RemoveLoop(_)
+            | Act::RemoveLoop(..)
             | Act::SetConversation(_)
             | Act::InstallTables(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
@@ -1409,7 +1428,7 @@ impl Act {
             }
             Act::ReadNamedLoop(name) => Expect::ReadNamed(name.0.clone()),
             Act::ListLoops => Expect::Listed,
-            Act::RemoveLoop(name) => Expect::Removed(name.0.clone()),
+            Act::RemoveLoop(name, _) => Expect::Removed(name.0.clone()),
             Act::SetConversation(set) => Expect::ConversationKept(set.clone()),
             Act::InstallTables(install) => {
                 Expect::TablesInstalled(install.sha256.clone(), install.bytes.len())
@@ -1487,7 +1506,7 @@ impl Act {
             Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
             Act::HeldTurn(_) | Act::InstallTables(_) => Some(Needs::Hold),
             Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
-            Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(_) => Some(Needs::Named),
+            Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(..) => Some(Needs::Named),
             Act::SetConversation(_) => Some(Needs::Conversation),
             _ => None,
         }
@@ -1505,9 +1524,11 @@ impl Act {
                 bytes: install.bytes.len(),
                 name: install.name.clone(),
                 max_decodes: install.max_decodes,
+                request: install.request.clone(),
             }),
-            Act::RemoveLoop(name) => Some(Beside::Removal {
+            Act::RemoveLoop(name, request) => Some(Beside::Removal {
                 name: name.0.clone(),
+                request: request.clone(),
             }),
             Act::SetConversation(set) => Some(Beside::Conversation(set.clone())),
             Act::InstallTables(install) => Some(Beside::Tables {
@@ -1567,7 +1588,7 @@ impl Act {
             Act::InstallState(_) => "install-state",
             Act::HeldTurn(held) => held.line(),
             Act::ReadNamedLoop(_) | Act::ListLoops => "read-loop",
-            Act::RemoveLoop(_) => "remove-loop",
+            Act::RemoveLoop(..) => "remove-loop",
             Act::SetConversation(_) => "set-conversation",
             Act::InstallTables(_) => "install-tables",
         }
@@ -1641,7 +1662,7 @@ impl Act {
                     person_id: person_id.to_owned(),
                 },
             },
-            Act::RemoveLoop(name) => ToClient::RemoveLoop {
+            Act::RemoveLoop(name, _) => ToClient::RemoveLoop {
                 id,
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
@@ -1765,10 +1786,13 @@ enum Beside {
         bytes: usize,
         name: Option<String>,
         max_decodes: Option<u64>,
+        /// The request the install was asked from (Spec 2.17).
+        request: Option<String>,
     },
-    /// A loop's removal: its name.
+    /// A loop's removal: its name, and the request it was asked from.
     Removal {
         name: String,
+        request: Option<String>,
     },
     /// A channel's conversation set.
     Conversation(ConversationSet),
@@ -4279,7 +4303,7 @@ impl Listener {
     ) -> Result<VerbOutcome, VerbError> {
         let name = LoopName::new(name).map_err(VerbError::Server)?;
         let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::RemoveLoop(name))
+        self.ask_as_person(admission, asker, agent, Act::RemoveLoop(name, None))
             .await?
             .answer()
             .await
@@ -4700,7 +4724,9 @@ impl Inner {
     ///
     /// **`kept` is the save point an `ok` outcome keeps** (Spec 7.9, 7.12):
     /// written with it in one transaction at every try, so neither lands
-    /// without the other.
+    /// without the other. **`ends` marks a loop's install or removal**
+    /// (Spec 2.17): its `ok` outcome ends the request the try was asked
+    /// from in the same transaction, at every try.
     async fn record_outcome(
         &self,
         agent: &AgentId,
@@ -4708,6 +4734,7 @@ impl Inner {
         ok: bool,
         kept: Option<(audit::SavePointOf, &str)>,
         retry_until: Option<tokio::time::Instant>,
+        ends: bool,
     ) {
         let kept = kept.filter(|_| ok);
         let write = || async move {
@@ -4717,6 +4744,7 @@ impl Inner {
                         .audit_outcome_keeping(first, of, save_point)
                         .await
                 }
+                None if ends => self.store.audit_outcome_ending(first, ok).await,
                 None => self.store.audit_outcome(first, ok).await,
             }
         };
@@ -5404,9 +5432,10 @@ impl Inner {
                     bytes,
                     name,
                     max_decodes,
+                    request,
                 } => {
                     deadline::before(
-                        self.store.record_named_loop_install(
+                        self.store.record_requested_loop_install(
                             first,
                             agent,
                             person,
@@ -5415,14 +5444,21 @@ impl Inner {
                             *bytes,
                             name.as_deref(),
                             *max_decodes,
+                            request.as_deref(),
                         ),
                         deadline,
                     )
                     .await
                 }
-                Beside::Removal { name } => {
+                Beside::Removal { name, request } => {
                     deadline::before(
-                        self.store.record_loop_removal(first, agent, person, name),
+                        self.store.record_loop_removal(
+                            first,
+                            agent,
+                            person,
+                            name,
+                            request.as_deref(),
+                        ),
                         deadline,
                     )
                     .await
@@ -9796,7 +9832,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // the connection, as a verb's.
                     if let Some((first, ok)) = first.clone().zip(answer.audited()) {
                         inner
-                            .record_outcome(&agent.agent_id, &first, ok, None, None)
+                            .record_outcome(&agent.agent_id, &first, ok, None, None, false)
                             .await;
                     }
                     // **A failed or unknown outcome is an alert**, raised
@@ -9940,7 +9976,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     };
                     if let Some(first) = &asked.first {
                         inner
-                            .record_outcome(id_of, first, answer.is_some(), None, None)
+                            .record_outcome(id_of, first, answer.is_some(), None, None, false)
                             .await;
                     }
                     // **A refusal or a fault is an alert** (Spec 2.14): the
@@ -10057,7 +10093,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // connection, as a verb's is. A read lands nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
                         inner
-                            .record_outcome(&agent.agent_id, first, ok, None, None)
+                            .record_outcome(&agent.agent_id, first, ok, None, None, false)
                             .await;
                     }
                     if let Some(raised) = answer.raised() {
@@ -10135,7 +10171,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // nothing.
                     if let (Some(first), Some(ok)) = (&asked.first, answer.audited()) {
                         inner
-                            .record_outcome(&agent.agent_id, first, ok, None, None)
+                            .record_outcome(&agent.agent_id, first, ok, None, None, false)
                             .await;
                     }
                     if let Some(raised) = answer.raised() {
@@ -10282,8 +10318,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             .filter(|(ask, _)| *ask == id)
                             .map(|(_, deadline)| deadline);
                         let kept = keeps.zip(answer.save_point());
+                        // **A loop's install or removal ends its request**
+                        // in its outcome's write (Spec 2.17).
+                        let ends = matches!(verb.as_str(), "install-loop" | "remove-loop");
                         inner
-                            .record_outcome(&agent.agent_id, &first, ok, kept, retry_until)
+                            .record_outcome(&agent.agent_id, &first, ok, kept, retry_until, ends)
                             .await;
                     }
                     // **A failed or unknown outcome is an alert**, and a

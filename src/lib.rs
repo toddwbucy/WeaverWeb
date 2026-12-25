@@ -187,6 +187,8 @@ mod sign_in_token_tests;
 pub mod stage;
 #[cfg(test)]
 mod stage_tests;
+#[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
+mod staging_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod standing_tests;
 pub mod state_value;

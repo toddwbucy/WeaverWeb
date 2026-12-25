@@ -434,17 +434,15 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
             return unavailable();
         }
     };
-    // **An ask through admin-con is bounded by the listener's silence
-    // bound**, act (d)'s, as a backstop: its act answers by half of it
-    // from the reservation's taking (`loops`' `Asked::until`). One a person
-    // types from the shell its own; a hook's the hook's.
-    let bound = if request.through_admin() {
-        door.seams.asker.silence()
-    } else {
-        match request {
-            Request::Facts { .. } | Request::SaveLoop { .. } => TYPED_ASK_BOUND,
-            _ => ASK_BOUND,
-        }
+    // **An ask a person types from the shell is bounded by its own**, a
+    // hook's by the hook's.
+    let bound = match request {
+        Request::Facts { .. }
+        | Request::SaveLoop { .. }
+        | Request::StageLoop { .. }
+        | Request::StageRemoval { .. }
+        | Request::StageWithdraw { .. } => TYPED_ASK_BOUND,
+        _ => ASK_BOUND,
     };
     let acted = Asked {
         door: door.clone(),
@@ -457,7 +455,6 @@ async fn answer(door: &Arc<Door>, uid: u32, person: &str, request: Request, held
         closed,
         unknown: std::sync::atomic::AtomicBool::new(false),
         failed: std::sync::atomic::AtomicBool::new(false),
-        held_at: std::sync::OnceLock::new(),
     };
     // **The act and its outcome record run in a task of their own**, so a
     // bound that passes cuts no write that may have committed: the act's
@@ -558,10 +555,6 @@ pub(super) struct Asked {
     /// whose folder could not be listed, a `changes` whose facts were not
     /// laid again (the Planner's review of #507). Its outcome is `failed`.
     pub(super) failed: std::sync::atomic::AtomicBool,
-    /// **When the act took the agent's reservation**, from which an act
-    /// through admin-con is bounded, its reads, its ask and its wait for
-    /// admin alike (`loops`' `Asked::until`).
-    pub(super) held_at: std::sync::OnceLock<tokio::time::Instant>,
 }
 
 impl Asked {
@@ -588,19 +581,7 @@ impl Asked {
             return Answer::refused("busy", notes::SWITCH_WAITS);
         }
         let _held = held;
-        let _ = self.held_at.set(tokio::time::Instant::now());
-        // **An act through admin-con reads the path within its one
-        // deadline** (`loops`' `Asked::until`), the read being its first.
-        let read = self.door.store.agent_path(&self.agent);
-        let read = if request.through_admin() {
-            match self.prepared(read).await {
-                Ok(read) => read,
-                Err(answer) => return answer,
-            }
-        } else {
-            read.await
-        };
-        match read {
+        match self.door.store.agent_path(&self.agent).await {
             Ok(held) if held.closed.is_some() => Answer::refused("closed", notes::FORCE_CLOSED),
             Ok(held) if held.path == Path::Hooks => self.act(request).await,
             Ok(_) => Answer::refused("not_this_path", notes::COLUMN_HOLDS),
@@ -618,7 +599,7 @@ impl Asked {
     }
 
     /// The act failed in part: its outcome is `failed`.
-    fn failed_in_part(&self) {
+    pub(super) fn failed_in_part(&self) {
         self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -628,12 +609,11 @@ impl Asked {
             Request::Changes { .. } => self.changes().await,
             Request::TurnEnded { .. } => self.turn_ended().await,
             Request::SaveLoop { path, expected, .. } => self.save_loop(path, expected).await,
-            Request::Loops { .. } => self.loops().await,
-            Request::ReadLoop { name, .. } => self.read_loop(name).await,
-            Request::InstallLoop {
+            Request::StageLoop {
                 name, cap, version, ..
-            } => self.install_loop(name, *cap, version).await,
-            Request::RemoveLoop { name, .. } => self.remove_loop(name).await,
+            } => self.stage_loop(name, *cap, version).await,
+            Request::StageRemoval { name, .. } => self.stage_removal(name).await,
+            Request::StageWithdraw { name, .. } => self.stage_withdraw(name).await,
             Request::Facts { .. } => self.facts().await,
         }
     }
@@ -754,6 +734,20 @@ impl Asked {
             self.failed_in_part();
         }
         let service = (self.door.services)().claude;
+        // **The agent's requests, listed** (Spec 2.17): a read that fails is
+        // said in the brief, which fails in part.
+        let store = &self.door.store;
+        let requests = match store
+            .loop_requests_listed(&self.agent, notes::ENDED_MOST)
+            .await
+        {
+            Ok(listed) => Ok(listed),
+            Err(e) => {
+                tracing::error!("a hooks brief's requests were not read: {e:#}");
+                self.failed_in_part();
+                Err("the store did not answer".to_owned())
+            }
+        };
         Answer::Brief {
             text: notes::brief(&notes::Folder {
                 name: &name,
@@ -761,6 +755,10 @@ impl Asked {
                 operator: self.uid,
                 service,
                 listed: listed.as_ref().map_err(String::as_str),
+                requests: requests
+                    .as_ref()
+                    .map(|(open, ended)| (open.as_slice(), ended.as_slice()))
+                    .map_err(String::as_str),
             }),
         }
     }
@@ -799,18 +797,32 @@ impl Asked {
                 return unavailable();
             }
         };
-        let acts = match self
-            .door
-            .store
-            .hooks_moved_since(&self.agent, since, notes::ACTS_MOST)
-            .await
-        {
-            Ok(acts) => acts,
+        let store = &self.door.store;
+        // The acts and the ended requests are read one past the bound, which
+        // says whether more moved.
+        let past = notes::ACTS_MOST + 1;
+        let read = async {
+            Ok::<_, anyhow::Error>((
+                store.hooks_moved_since(&self.agent, since, past).await?,
+                store
+                    .loop_tries(&self.agent, Some(since), notes::ACTS_MOST, false)
+                    .await?,
+                store
+                    .loop_requests_ended_since(&self.agent, since, past)
+                    .await?,
+            ))
+        };
+        let (mut acts, (tries, older), mut ended) = match read.await {
+            Ok(read) => read,
             Err(e) => {
                 tracing::error!("what moved for a hooks session could not be read: {e:#}");
                 return unavailable();
             }
         };
+        let most = usize::try_from(notes::ACTS_MOST).unwrap_or(0);
+        let more = older || acts.len() > most || ended.len() > most;
+        acts.truncate(most);
+        ended.truncate(most);
         // **A file that shuts out the service is said at each prompt** until
         // it is fixed, read from the last listing, so no listing runs here.
         let shut_out = match self.door.store.hooks_last_listing(&self.agent).await {
@@ -823,7 +835,14 @@ impl Asked {
                 false
             }
         };
-        if acts.is_empty() {
+        let moved = notes::Moved {
+            acts: &acts,
+            tries: &tries,
+            ended: &ended,
+            more,
+            shut_out,
+        };
+        if !moved.any() {
             return Answer::Changes {
                 text: if shut_out {
                     notes::SHUT_OUT.to_owned()
@@ -852,7 +871,7 @@ impl Asked {
         let load = crate::cycle::Reader::new(self.door.seams.windows.clone())
             .latest_load(self.agent.as_str());
         Answer::Changes {
-            text: notes::changes(&acts, load.as_ref(), laid.as_deref(), shut_out),
+            text: notes::changes(&moved, load.as_ref(), laid.as_deref()),
         }
     }
 

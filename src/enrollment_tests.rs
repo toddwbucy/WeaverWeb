@@ -305,6 +305,7 @@ async fn registered(s: &Store, r#box: &str, name: &str, authority: &Authority) -
         &"1".repeat(64),
         &"2".repeat(64),
         &authority.fingerprint(),
+        None,
     )
     .await
     .unwrap();

@@ -322,6 +322,7 @@ pub(crate) async fn paired(s: &Store, setup: &str) {
         &format!("a{hex:0>63}"),
         &format!("b{hex:0>63}"),
         &format!("c{hex:0>63}"),
+        None,
     )
     .await
     .unwrap();

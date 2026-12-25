@@ -354,6 +354,10 @@ struct LoopLane {
     /// as every link does.
     loops_href: String,
     channels_href: String,
+    /// **The staged requests' column** (Spec 2.17), and the count of the
+    /// agent's open requests its link says.
+    staged_href: String,
+    staged_open: usize,
     name: Option<String>,
     file: Option<String>,
     sha256: Option<String>,
@@ -489,6 +493,8 @@ struct CyclePage {
     opened: Opened,
     /// The loops' forms, where `loops` is opened (act d).
     loop_forms: Option<super::cycle_loops::LoopForms>,
+    /// The staged requests, where `staged` is opened (Spec 2.17).
+    staged: Option<super::cycle_loops::StagedColumn>,
     /// The loop's text, edited in place, where the loop is opened (act c).
     loop_editor: Option<super::cycle_loop::LoopEditor>,
     channels: Option<super::cycle_channels::ChannelsColumn>,
@@ -707,6 +713,10 @@ pub(crate) async fn page_said(
         Ok(read) => read,
         Err(e) => return fault(e),
     };
+    let staged_open = match store.open_loop_requests(&id).await {
+        Ok(open) => open.len(),
+        Err(e) => return fault(e),
+    };
     // The installed counts stand for the version laid only where the latest
     // install was judged against it.
     let installed = match (&installed, &laid) {
@@ -774,6 +784,8 @@ pub(crate) async fn page_said(
     let loop_lane = LoopLane {
         loops_href: href(&agent, shown, "loops"),
         channels_href: href(&agent, shown, "channels"),
+        staged_href: href(&agent, shown, "staged"),
+        staged_open,
         name: loop_name.clone(),
         file: loop_file.clone(),
         sha256: loop_sha.clone(),
@@ -928,6 +940,17 @@ pub(crate) async fn page_said(
     } else {
         None
     };
+    let staged = if open == "staged" {
+        let load = reader.latest_load(id.as_str());
+        match super::cycle_loops::staged(&store, &id, &granted, &session.person_id, load.as_ref())
+            .await
+        {
+            Ok(column) => Some(column),
+            Err(e) => return fault(e),
+        }
+    } else {
+        None
+    };
     let channels = if open == "channels" {
         match super::cycle_channels::column(&store, &reader, &id, &granted).await {
             Ok(column) => Some(column),
@@ -1009,6 +1032,14 @@ pub(crate) async fn page_said(
             list: super::cycle_tables::cleared_lines(reader.tables_run(id.as_str()).as_ref()),
             pre: None,
         }
+    } else if open == "staged" {
+        Opened {
+            crumb: "Staged",
+            title: "The requests staged for a person".to_owned(),
+            facts: Vec::new(),
+            list: Vec::new(),
+            pre: None,
+        }
     } else if open == "channels" {
         Opened {
             crumb: "The channels",
@@ -1072,6 +1103,7 @@ pub(crate) async fn page_said(
         band_unlit: BAND_UNLIT,
         opened,
         loop_forms,
+        staged,
         loop_editor,
         channels,
         tables,

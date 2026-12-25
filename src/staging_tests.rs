@@ -58,6 +58,13 @@ async fn nothing_asked(c: &mut Connector) {
     }
 }
 
+/// **Admin's answer to the staged install of `TEXT`**, in the shape the
+/// listener's landing reads.
+fn installed() -> serde_json::Value {
+    serde_json::json!({"kind": "loop_installed", "sha256": sha256_hex(TEXT.as_bytes()),
+        "bytes": TEXT.len(), "name": "triage", "max_decodes": 3})
+}
+
 fn answer(verb: &str, exit: i32, answer: serde_json::Value) -> VerbOutcome {
     VerbOutcome {
         verb: verb.into(),
@@ -464,11 +471,7 @@ async fn a_staged_install_is_installed_by_a_persons_click_and_ends_installed() {
     o.admin_con
         .send(FromClient::Verb {
             id,
-            outcome: Some(answer(
-                "install-loop",
-                0,
-                serde_json::json!({"kind": "loop_installed", "name": "triage", "max_decodes": 3}),
-            )),
+            outcome: Some(answer("install-loop", 0, installed())),
             error: None,
         })
         .await;
@@ -596,11 +599,7 @@ async fn an_install_answered_after_a_202_ends_its_request() {
     o.admin_con
         .send(FromClient::Verb {
             id,
-            outcome: Some(answer(
-                "install-loop",
-                0,
-                serde_json::json!({"kind": "loop_installed", "name": "triage", "max_decodes": 3}),
-            )),
+            outcome: Some(answer("install-loop", 0, installed())),
             error: None,
         })
         .await;
@@ -846,11 +845,7 @@ async fn a_try_whose_request_ended_runs_on_and_the_lane_says_so() {
     o.admin_con
         .send(FromClient::Verb {
             id,
-            outcome: Some(answer(
-                "install-loop",
-                0,
-                serde_json::json!({"kind": "loop_installed", "name": "triage", "max_decodes": 3}),
-            )),
+            outcome: Some(answer("install-loop", 0, installed())),
             error: None,
         })
         .await;
@@ -925,10 +920,9 @@ async fn the_requests_drop_at_a_switch_and_at_a_retirement() {
         .request_id;
     // An unrecorded write that would retire the agent is refused.
     let row = s.agent(&karl(&o)).await.unwrap().unwrap();
-    let refused = s
-        .revoke_credential(&row, Plane::Gate, None)
-        .await
-        .and(s.revoke_credential(&row, Plane::Admin, None).await);
+    s.revoke_credential(&row, Plane::Gate, None).await.unwrap();
+    let row = s.agent(&karl(&o)).await.unwrap().unwrap();
+    let refused = s.revoke_credential(&row, Plane::Admin, None).await;
     assert!(
         refused
             .as_ref()
@@ -1040,11 +1034,7 @@ async fn facts_names_the_installs_since_the_latest_load_and_the_open_requests() 
     o.admin_con
         .send(FromClient::Verb {
             id,
-            outcome: Some(answer(
-                "install-loop",
-                0,
-                serde_json::json!({"kind": "loop_installed", "name": "triage", "max_decodes": 3}),
-            )),
+            outcome: Some(answer("install-loop", 0, installed())),
             error: None,
         })
         .await;

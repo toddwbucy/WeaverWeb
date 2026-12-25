@@ -137,12 +137,11 @@ ALTER TABLE loop_install ADD COLUMN request_id loop_request_id REFERENCES loop_r
 ALTER TABLE laid_loop_removal
   ADD COLUMN request_id loop_request_id REFERENCES loop_request (request_id);
 
-CREATE FUNCTION a_try_asks_its_requests_fields() RETURNS trigger AS $$
+-- One function a table, since PL/pgSQL plans each expression against the
+-- row type of the table that fired it, and the removal's row has no version.
+CREATE FUNCTION an_install_asks_its_requests_fields() RETURNS trigger AS $$
 BEGIN
-  IF NEW.request_id IS NULL THEN
-    RETURN NEW;
-  END IF;
-  IF TG_TABLE_NAME = 'loop_install' AND NOT EXISTS (
+  IF NEW.request_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM loop_request
     WHERE request_id = NEW.request_id AND agent_id = NEW.agent_id AND kind = 'install'
       AND loop_id = NEW.loop_id AND name = NEW.name AND max_decodes = NEW.max_decodes
@@ -150,7 +149,13 @@ BEGIN
     RAISE EXCEPTION 'an install from request % asks its stored version, name and cap',
       NEW.request_id;
   END IF;
-  IF TG_TABLE_NAME = 'laid_loop_removal' AND NOT EXISTS (
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE FUNCTION a_removal_asks_its_requests_fields() RETURNS trigger AS $$
+BEGIN
+  IF NEW.request_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM loop_request
     WHERE request_id = NEW.request_id AND agent_id = NEW.agent_id AND kind = 'removal'
       AND name = NEW.name
@@ -163,11 +168,11 @@ $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER loop_install_asks_its_requests_fields
   BEFORE INSERT ON loop_install
-  FOR EACH ROW EXECUTE FUNCTION a_try_asks_its_requests_fields();
+  FOR EACH ROW EXECUTE FUNCTION an_install_asks_its_requests_fields();
 
 CREATE TRIGGER laid_loop_removal_asks_its_requests_fields
   BEFORE INSERT ON laid_loop_removal
-  FOR EACH ROW EXECUTE FUNCTION a_try_asks_its_requests_fields();
+  FOR EACH ROW EXECUTE FUNCTION a_removal_asks_its_requests_fields();
 
 CREATE INDEX loop_install_of_request ON loop_install (request_id) WHERE request_id IS NOT NULL;
 CREATE INDEX laid_loop_removal_of_request ON laid_loop_removal (request_id)

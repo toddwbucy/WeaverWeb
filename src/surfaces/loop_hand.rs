@@ -61,8 +61,8 @@ use crate::store::loop_object::{TestRun, check_step_name};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
 use crate::surfaces::claude_code::{Seams, asked_then};
+use crate::surfaces::cycle_loop::percent_decoded;
 use crate::surfaces::gate::Session;
-use crate::surfaces::loop_page::percent_decoded;
 use crate::surfaces::reading::{not_found, session_of};
 
 /// The draft page's path.

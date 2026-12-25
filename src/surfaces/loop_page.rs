@@ -1,8 +1,6 @@
 //! conforms: web-the-wire-file-is-empty-with-no-loop-saved
 //! conforms: web-the-prepare-address-answers-the-agents-loop-address
 //! conforms: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
-//! conforms: web-a-wire-file-is-refused-past-its-bound-empty-with-a-nul-or-not-utf8
-//! conforms: web-only-an-operator-holder-saves-a-loop
 //! conforms: web-a-reload-asks-load-only-after-unload-exits-0
 //!
 //! **The loop page** (Spec 6.3; the operator's words of 2026-11-25, "The
@@ -46,9 +44,10 @@ use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_assembly::assembled_said;
-use crate::store::loop_text::{LoopVersion, Saved, WIRE_FILE_MOST, action, digest};
+use crate::store::loop_text::LoopVersion;
 use crate::store::{AgentId, Store};
 use crate::surfaces::alerts::Step;
+use crate::surfaces::cycle_loop::{LOOP_FORM_MOST, first_and_save, landed_answer, ready};
 use crate::surfaces::reading::{
     NO_SUCH_AGENT, Seams, fault, live_ceiling, not_found, readable, refusal_status, session_of,
     when,
@@ -82,16 +81,6 @@ pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and i
 
 /// What the pane says where no version is saved.
 pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire file below, or build its first loop on the board.";
-
-/// **The bound the save's form is read under** (Spec 6.3): 2 MiB. The
-/// largest file the contract admits, in its longest form, is 262,144 line
-/// breaks, each one stored byte sent as `%0D%0A`: 1,572,864 bytes of value,
-/// with the field names and the largest version beside it. A body past
-/// the bound is the framework's 413.
-pub const LOOP_FORM_MOST: usize = 2 * 1024 * 1024;
-
-/// The most a version read may be: a Postgres `integer`.
-const VERSION_MOST: i64 = i32::MAX as i64;
 
 /// **Today's panes** (Spec 6.3): the wire file, the objects, Install,
 /// Read back and Reload, one plain link from the Loop page's grid, which
@@ -295,7 +284,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
                         }
                         // **The board** (Spec 6.3, act 2b) where the query
                         // opens it, until act 7; else the ring.
-                        if super::ring::board_open(query.as_deref()) {
+                        if super::loop_grid::board_open(query.as_deref()) {
                             return super::loop_grid::page(store, &seams, headers, agent, query)
                                 .await;
                         }
@@ -314,241 +303,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
             )
             .layer(DefaultBodyLimit::max(LOOP_FORM_MOST)),
         )
-}
-
-/// A number with its thousands grouped by commas, as the refusals say it.
-fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// One form value percent-decoded to its bytes, `+` a space; `None` where
-/// a `%` is not followed by two hex digits.
-pub(crate) fn percent_decoded(raw: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        match raw[i] {
-            b'+' => out.push(b' '),
-            b'%' => {
-                // **Two hex digits, each checked**: `from_str_radix` takes a
-                // leading sign, so `%+5` would decode as the byte 0x05.
-                let hex = raw.get(i + 1..i + 3)?;
-                if !hex.iter().all(u8::is_ascii_hexdigit) {
-                    return None;
-                }
-                let hex = std::str::from_utf8(hex).ok()?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
-                i += 2;
-            }
-            b => out.push(b),
-        }
-        i += 1;
-    }
-    Some(out)
-}
-
-/// What the form must hold, sent by any client.
-pub const NOT_THE_FORM: &str =
-    "The form is not the loop page's: it carries the text and the version once each.";
-/// A carriage return that is not part of a line break.
-pub const CARRIAGE_RETURN: &str =
-    "The file holds a carriage return that is not part of a line break.";
-/// The version's refusal.
-pub const NOT_A_VERSION: &str = "The version is not a whole number of at most 2,147,483,647.";
-
-/// **The save's form, parsed with no record** (Spec 6.3): from the raw
-/// bytes, each value percent-decoded and then read as UTF-8 strictly, never
-/// lossily; each CRLF stored as LF; the text refused empty, past 262,144
-/// bytes, holding a NUL or not UTF-8; the version a whole number of at
-/// most 2^31 - 1. Each refusal is one sentence.
-pub fn parse_save(body: &[u8]) -> Result<(String, i32), String> {
-    let (mut text, mut version) = (None, None);
-    for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
-        let (name, value) = match pair.iter().position(|b| *b == b'=') {
-            Some(at) => (&pair[..at], &pair[at + 1..]),
-            None => (pair, &pair[pair.len()..]),
-        };
-        let slot = match name {
-            b"text" => &mut text,
-            b"version" => &mut version,
-            _ => return Err(NOT_THE_FORM.to_owned()),
-        };
-        if slot.is_some() {
-            return Err(NOT_THE_FORM.to_owned());
-        }
-        *slot = Some(percent_decoded(value).ok_or_else(|| NOT_THE_FORM.to_owned())?);
-    }
-    let (Some(text), Some(version)) = (text, version) else {
-        return Err(NOT_THE_FORM.to_owned());
-    };
-    let version = version_of(&version)?;
-    Ok((judged(text)?, version))
-}
-
-/// **A version read**, as a form carries it: a whole number of at most
-/// 2^31 - 1, or the version's refusal.
-pub(crate) fn version_of(raw: &[u8]) -> Result<i32, String> {
-    std::str::from_utf8(raw)
-        .ok()
-        .filter(|v| !v.is_empty() && v.len() <= 10 && v.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|v| v.parse::<i64>().ok())
-        .filter(|v| *v <= VERSION_MOST)
-        .and_then(|v| i32::try_from(v).ok())
-        .ok_or_else(|| NOT_A_VERSION.to_owned())
-}
-
-/// **A wire file judged as a save judges it** (Spec 6.3, 7.4): read as
-/// UTF-8 strictly, never lossily; each CRLF stored as LF; refused empty,
-/// past 262,144 bytes, holding a NUL, or holding a carriage return left
-/// after the fold. A save's text and a draft of Claude Code's are judged
-/// here alike. Each refusal is one sentence.
-pub fn judged(raw: Vec<u8>) -> Result<String, String> {
-    judged_as(raw, WIRE_FILE_MOST, "a wire file")
-}
-
-/// **[`judged`], under another bound**: an object's test is judged as a
-/// wire file is, within a draft file's 1 MiB (Spec 6.3), its bound named
-/// as `kind`'s.
-pub fn judged_as(raw: Vec<u8>, most: usize, kind: &str) -> Result<String, String> {
-    let text = String::from_utf8(raw).map_err(|_| "The file is not UTF-8.".to_owned())?;
-    let text = text.replace("\r\n", "\n");
-    if text.is_empty() {
-        return Err("The file is empty.".to_owned());
-    }
-    if text.len() > most {
-        return Err(format!(
-            "The file is {} bytes; {kind} is at most {}.",
-            grouped(text.len()),
-            grouped(most)
-        ));
-    }
-    if text.contains('\0') {
-        return Err("The file holds a NUL byte.".to_owned());
-    }
-    // **A carriage return left after the fold is refused, never folded**
-    // (the Planner's decision of 2026-11-26): a browser's parser turns a
-    // lone one into a line feed in the textarea, so a save with no edit
-    // would change the digest.
-    if text.contains('\r') {
-        return Err(CARRIAGE_RETURN.to_owned());
-    }
-    Ok(text)
-}
-
-/// **A save, ready for its task**: every step before the first record
-/// passed (Spec 2.13, 6.3), for the board's wire file and the cycle page's
-/// loop editor alike (Spec 6.5, act c).
-pub(crate) struct Ready {
-    pub(crate) id: AgentId,
-    pub(crate) session: super::gate::Session,
-    pub(crate) loop_id: String,
-    pub(crate) text: String,
-    pub(crate) read: i32,
-}
-
-/// **A save's steps before its first record**, in the admin writes' one
-/// order (Spec 2.13): the identity's shape, then the form, parsed with no
-/// record, then the session, then the grant, each refusal one record, then
-/// the agent resolved. Each answer it refuses with is the request's.
-pub(crate) async fn ready(
-    store: &Store,
-    seams: &Seams,
-    headers: &HeaderMap,
-    agent: &str,
-    body: &[u8],
-) -> Result<Ready, Response> {
-    if !is_agent_id(agent) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "the agent asked for is not of its identity's shape",
-        )
-            .into_response());
-    }
-    let (text, read) = match parse_save(body) {
-        Ok(parsed) => parsed,
-        Err(why) => return Err((StatusCode::BAD_REQUEST, why).into_response()),
-    };
-    let id: AgentId = agent.parse().map_err(|e| fault(anyhow::Error::msg(e)))?;
-    let session = session_of(store, &seams.policy, headers).await?;
-    let loop_id = store.mint_key("lp").await.map_err(fault)?;
-    let said = action(&digest(&text), text.len());
-    let principal = Principal::Person {
-        person_id: &session.person_id,
-        method: PersonMethod::Session,
-    };
-    // **The grant, before the agent is resolved**: no grant answers as an
-    // unknown agent, a grant without `operator` is 403, each one refusal
-    // record, so the page is no oracle.
-    let roles = store
-        .roles_on(&session.person_id, &id)
-        .await
-        .map_err(fault)?;
-    let refused = if roles.is_empty() {
-        Some((StatusCode::NOT_FOUND, "no grant on the agent"))
-    } else if !roles.iter().any(|r| r == "operator") {
-        Some((
-            StatusCode::FORBIDDEN,
-            "only a person holding operator on the agent saves its loop",
-        ))
-    } else {
-        None
-    };
-    if let Some((status, why)) = refused {
-        return Err(
-            match store
-                .audit_refusal(principal, Target::Loop(&loop_id), &said, why)
-                .await
-            {
-                Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
-                Ok(_) => (status, why).into_response(),
-                Err(e) => fault(e.context("the refusal could not be recorded")),
-            },
-        );
-    }
-    match store.agent(&id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return Err(not_found()),
-        Err(e) => return Err(fault(e)),
-    }
-    Ok(Ready {
-        id,
-        session,
-        loop_id,
-        text,
-        read,
-    })
-}
-
-/// **A save's first record and its write**, the task's two steps: the
-/// first record written, then the version saved over the head read.
-pub(crate) async fn first_and_save(
-    store: &Store,
-    ready: &Ready,
-) -> Result<(String, anyhow::Result<Saved>), Response> {
-    let first = store
-        .loop_save_first(&ready.session.person_id, &ready.loop_id, &ready.text)
-        .await
-        .map_err(|e| fault(e.context("the first record could not be written")))?;
-    let landed = store
-        .save_loop(
-            ready.session.session_id,
-            &ready.session.person_id,
-            &ready.id,
-            ready.read,
-            &ready.loop_id,
-            &ready.text,
-            &first,
-        )
-        .await;
-    Ok((first, landed))
 }
 
 /// **A save**, in the admin writes' one order (Spec 2.13, 6.3).
@@ -576,48 +330,6 @@ async fn save(
         landed_answer(&store, &agent, &first, landed).await
     })
     .await
-}
-
-/// **A save's answer from how it landed**, for a save of the form and a
-/// draft's alike: the page again where it landed; a `failed` outcome and
-/// the refusal where the authority went or the head moved; and **no
-/// outcome where the commit's fate is unknown** (Spec 2.13).
-pub(crate) async fn landed_answer(
-    store: &Store,
-    agent: &str,
-    first: &str,
-    landed: anyhow::Result<Saved>,
-) -> Response {
-    let unknown = crate::store::commit::outcome_unknown(&landed);
-    match landed {
-        Ok(Saved::Done { .. }) => (
-            StatusCode::SEE_OTHER,
-            [(header::LOCATION, super::ring::board_href(agent))],
-        )
-            .into_response(),
-        Ok(Saved::AuthorityGone) => {
-            let _ = store.audit_outcome(first, false).await;
-            (
-                StatusCode::FORBIDDEN,
-                "your session or your operator grant ended before the save",
-            )
-                .into_response()
-        }
-        Ok(Saved::Stale) => {
-            let _ = store.audit_outcome(first, false).await;
-            (
-                StatusCode::CONFLICT,
-                "A newer version was saved since you read the loop; read it again. Nothing was saved.",
-            )
-                .into_response()
-        }
-        Err(e) => {
-            if !unknown {
-                let _ = store.audit_outcome(first, false).await;
-            }
-            fault(e)
-        }
-    }
 }
 
 #[derive(Template)]
@@ -992,7 +704,7 @@ struct ReloadPage {
 
 /// What admin answered, as a step says it: its answer, or its refusal in
 /// its words, its kind and each member as it came
-/// ([`super::loop_install::in_its_words`]), so a `load` refused
+/// ([`super::ask::in_its_words`]), so a `load` refused
 /// `ConfigInvalid` names what to fix.
 fn answer_said(outcome: &crate::link::frames::VerbOutcome) -> String {
     if outcome.exit_code == Some(0) {
@@ -1000,7 +712,7 @@ fn answer_said(outcome: &crate::link::frames::VerbOutcome) -> String {
     }
     format!(
         "admin's refusal, in its words: {}",
-        super::loop_install::in_its_words(outcome)
+        super::ask::in_its_words(outcome)
     )
 }
 

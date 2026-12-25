@@ -239,7 +239,7 @@ async fn memory_view(
     }
     let of_agent = agent.is_some();
     let back = match &agent {
-        Some(agent) => super::ring::board_href(agent),
+        Some(agent) => super::loop_grid::board_href(agent),
         None => super::claude_code_pages::PANEL.to_owned(),
     };
     let answer = super::claude_code::asked(
@@ -1486,7 +1486,7 @@ async fn post_turn(
     };
     let page = from.page;
     let back = match page {
-        TurnPage::Loop => format!("{}#strip", super::ring::board_href(&agent)),
+        TurnPage::Loop => format!("{}#strip", super::loop_grid::board_href(&agent)),
         TurnPage::Prepare => format!("{}#claude", super::prepare::database_href(&agent)),
     };
     let answer = asked_then_from(

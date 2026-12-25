@@ -18,9 +18,11 @@ use crate::loop_tests::{decoded, saved};
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
+use crate::surfaces::cycle_loops::{
+    GATE_NOT_ASKED_UNCONFIRMED, INSTALL_NOT_GRANTED, NO_SUCH_VERSION, NOT_CONFIRMED, NOTHING_SAVED,
+};
 use crate::surfaces::loop_install::{
-    GATE_NOT_ASKED_UNCONFIRMED, INSTALL_NOT_CEILING, INSTALL_NOT_GRANTED, NO_SUCH_VERSION,
-    NONE_LAID, NOT_CONFIRMED, NOT_CONNECTED, NOT_HERE_YET, NOT_THE_INSTALL_FORM, NOTHING_SAVED,
+    INSTALL_NOT_CEILING, NONE_LAID, NOT_CONNECTED, NOT_HERE_YET, NOT_THE_INSTALL_FORM,
     READ_NOT_CEILING, READ_NOT_GRANTED, views,
 };
 use crate::verbs_tests::{Operated, operated, operated_saying};

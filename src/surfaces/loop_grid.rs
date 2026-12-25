@@ -110,6 +110,26 @@ use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, 
 use crate::surfaces::setup::{RailStep, agent_rail};
 use crate::surfaces::step_contracts::{self, CodeAgainst, Laid, StepCard, WireCard};
 
+/// The query member that opens the board on the agent page.
+pub const BOARD_OPEN: &str = "board=open";
+
+/// The board's own query members, each of which opens the board.
+const BOARD_MEMBERS: [&str; 4] = ["object=", "part=", "wire=", "strip="];
+
+/// **The board's address** on the agent page.
+pub fn board_href(agent: &str) -> String {
+    format!("/agents/{agent}/loop?{BOARD_OPEN}")
+}
+
+/// **Whether the query opens the board**: `board=open`, or a member of the
+/// board's own (Spec 6.3, act 2b).
+pub fn board_open(query: Option<&str>) -> bool {
+    query.is_some_and(|q| {
+        q.split('&')
+            .any(|m| m == BOARD_OPEN || BOARD_MEMBERS.iter().any(|b| m.starts_with(b)))
+    })
+}
+
 /// Why Run end to end is drawn disabled.
 pub const RUN_NOT_YET: &str = "Run end to end comes to this page in a later act.";
 /// **The system prompt box's line** (Spec 6.3, 6.4, 7.5): the box and the
@@ -121,35 +141,6 @@ pub const PROMPT_IN_THE_BOX: &str =
     "read in the Prepare state page's System prompt box, from the agent";
 /// What Claude Code's tab says where the switch is off.
 pub const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
-/// Why Talk to the agent's tab holds no composer: the agent's gate-con is
-/// not made yet, in the agent page's words.
-pub const TALK_NO_GATE: &str = "No turn: gate-con is created at the loop's install.";
-/// Why: the person's grants on the agent carry no `turn`.
-pub const TALK_NOT_CARRIED: &str =
-    "Talk to the agent is for a person whose roles carry turn on this agent.";
-/// Why: gate-con is not connected.
-pub const TALK_NOT_CONNECTED: &str =
-    "No turn: gate-con is not connected, so the agent takes no turn now.";
-/// **The shared-conversation note** (Spec 2.13), where more than one
-/// enabled person holds `turn` on the agent, in the agent page's words.
-pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";
-
-/// **Why Talk to the agent's tab holds no composer**, or `None` where it
-/// holds one, in the agent page's order (Spec 2.13): an agent whose
-/// gate-con is not made yet, then grants carrying no `turn`, then gate-con
-/// not connected. Presentation alone: the turn's route checks everything
-/// again.
-pub(crate) fn talk_said(admin_alone: bool, carried: bool, connected: bool) -> Option<&'static str> {
-    if admin_alone {
-        Some(TALK_NO_GATE)
-    } else if !carried {
-        Some(TALK_NOT_CARRIED)
-    } else if !connected {
-        Some(TALK_NOT_CONNECTED)
-    } else {
-        None
-    }
-}
 
 /// What the page knows of the agent's turns, for Talk to the agent's tab.
 struct Turns {
@@ -218,8 +209,8 @@ pub fn short_why(reason: &'static str) -> &'static str {
     use super::loop_install as install;
     use super::loop_page as page;
     match reason {
-        r if r == install::INSTALL_NOT_GRANTED => "Your grants lack install-loop.",
-        r if r == install::NOTHING_SAVED => "No version is saved yet.",
+        r if r == super::cycle_loops::INSTALL_NOT_GRANTED => "Your grants lack install-loop.",
+        r if r == super::cycle_loops::NOTHING_SAVED => "No version is saved yet.",
         r if r == install::NOT_CONNECTED || r == page::RELOAD_NOT_CONNECTED => {
             "admin-con is not connected."
         }
@@ -715,17 +706,6 @@ struct WireRow {
     by: String,
 }
 
-/// **The maintenance mark**, from the register row's load state: an agent
-/// unloaded is in maintenance, where a loop may change; a loaded one is
-/// live; and a state never read is said so.
-pub fn mark_said(load_state: Option<&str>) -> (&'static str, String) {
-    match load_state {
-        Some("unloaded") => (" hold", "in maintenance: unloaded".to_owned()),
-        Some(state) => (" ok", format!("live: {state}")),
-        None => ("", "load state not read".to_owned()),
-    }
-}
-
 /// The first twelve of a digest, as a chip says it.
 fn short(sha256: &str) -> &str {
     sha256.get(..12).unwrap_or(sha256)
@@ -820,7 +800,7 @@ impl Strip {
     /// The strip for this page: `turns` what the page knows of the agent's
     /// turns, `query` the page's own.
     fn of(page: &str, query: Option<&str>, turns: &Turns) -> Strip {
-        let talk_said = talk_said(turns.admin_alone, turns.carried, turns.connected);
+        let talk_said = super::cycle::talk_said(turns.admin_alone, turns.carried, turns.connected);
         // The selection kept: a part where the query names one, else an
         // object.
         let kept = match part_of(query) {
@@ -832,7 +812,7 @@ impl Strip {
         };
         let claude_href = match &kept {
             Some(member) => format!("{page}?{member}#strip"),
-            None => format!("{page}?{}#strip", super::ring::BOARD_OPEN),
+            None => format!("{page}?{}#strip", BOARD_OPEN),
         };
         let talk_href = match &kept {
             Some(member) => format!("{page}?strip=talk&{member}#strip"),
@@ -842,7 +822,7 @@ impl Strip {
             talk: tab_of(query) == Some("talk"),
             claude_href,
             talk_href,
-            shared: (talk_said.is_none() && turns.shared).then_some(TALK_SHARED),
+            shared: (talk_said.is_none() && turns.shared).then_some(super::cycle::TALK_SHARED),
             talk_said,
             wait: turns.wait,
         }
@@ -1036,7 +1016,7 @@ pub(crate) async fn page(
     // **The board's own address** (Spec 6.3, act 2b): the ring holds the
     // loop's address, and the board's links carry `board=open` or a member
     // of its own; its forms post under `page_href` as before.
-    let board_href = super::ring::board_href(&agent);
+    let board_href = board_href(&agent);
     // **A platform part selected** (Todd's walk of 2026-12-04) stands in place
     // of any object: the query names one or the other, and a part wins.
     let part = part_of(query.as_deref());
@@ -1625,7 +1605,7 @@ pub(crate) async fn page(
             row.name
         ),
     };
-    let (mark_class, mark) = mark_said(row.load_state.as_deref());
+    let (mark_class, mark) = super::cycle::mark_said(row.load_state.as_deref());
     // **The turn's composer** where the person's grants carry `turn` and
     // gate-con is connected, and the shared-conversation note by the
     // grants page's own query, as the agent page reads them (Spec 2.13).
@@ -1789,10 +1769,29 @@ mod tests {
         );
     }
 
+    /// **The board's own members open the board** (Spec 6.3, act 2b), and
+    /// no other member does.
     #[test]
-    fn the_maintenance_mark_follows_the_load_state() {
-        assert_eq!(mark_said(Some("unloaded")).0, " hold");
-        assert_eq!(mark_said(Some("loaded")).1, "live: loaded");
-        assert_eq!(mark_said(None).1, "load state not read");
+    fn the_boards_members_open_the_board() {
+        for board in [
+            "board=open",
+            "object=ob-1",
+            "part=gate",
+            "wire=bw-1",
+            "strip=talk",
+            "step=a&strip=talk",
+        ] {
+            assert!(board_open(Some(board)), "{board}");
+        }
+        for ring in [
+            "",
+            "step=check",
+            "table=tools&links=all",
+            "database=open",
+            "boards=open",
+        ] {
+            assert!(!board_open(Some(ring)), "{ring}");
+        }
+        assert!(!board_open(None));
     }
 }

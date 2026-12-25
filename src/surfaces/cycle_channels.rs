@@ -29,8 +29,8 @@
 //! presses after an emptying (Q1), which sets each emptied channel again to
 //! its last kept conversation, read from the audit's records (Q2), one ask
 //! at a time, a refusal of one not stopping the next. Both are drawn where
-//! `set-conversation` is granted. The steps are the Loop tab's
-//! (`surfaces::loop_install`): identity and form (400, no record), session,
+//! `set-conversation` is granted. The steps are every ask's
+//! (`surfaces::ask`): identity and form (400, no record), session,
 //! admission, grant, then the asks in a task the request cannot cut,
 //! answered at the silence bound (202, naming each channel asked); 502
 //! where no set was answered and one was sent and not confirmed. Each
@@ -54,10 +54,9 @@ use crate::link::frames::VerbOutcome;
 use crate::link::listener::{Act, ConversationSet};
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
-use crate::surfaces::loop_install::{
-    Admitted, admitted, in_its_words, refused_answer, unconfirmed,
+use crate::surfaces::ask::{
+    Admitted, Came as Answer, Heads, admitted, in_its_words, refused_answer, unconfirmed,
 };
-use crate::surfaces::prompt_box::{Came as Answer, Heads};
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 
 /// A set's refusal records' action.

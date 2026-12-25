@@ -31,24 +31,26 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
-use crate::link::frames::VerbOutcome;
-use crate::link::listener::{Act, Asker, LoopBack, VerbError};
-use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::link::listener::{Act, LoopBack};
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
 // **Install signs gate-con's request** (Spec 8.2), so it stands where the
 // `enrollment` feature does: the server's build, never a connector's.
 #[cfg(feature = "enrollment")]
-use crate::link::gate_enrollment::{Console, Gate, Installed, Step};
+use crate::link::gate_enrollment::{Console, Gate, Installed};
 #[cfg(feature = "enrollment")]
 use crate::link::listener::LoopInstall;
 #[cfg(feature = "enrollment")]
-use crate::link::register::CredentialState;
-#[cfg(feature = "enrollment")]
 use crate::store::loop_text::LoopVersion;
-use crate::surfaces::reading::{
-    NO_SUCH_AGENT, Seams, fault, not_found, refusal_status, session_of,
+#[cfg(feature = "enrollment")]
+use crate::surfaces::ask::carried;
+use crate::surfaces::ask::{Admitted, admitted, in_its_words, refused_answer, unconfirmed};
+#[cfg(feature = "enrollment")]
+use crate::surfaces::cycle_loops::{
+    GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
 };
+use crate::surfaces::cycle_loops::{INSTALL_NOT_GRANTED, NOTHING_SAVED, is_loop_id};
+use crate::surfaces::reading::{Seams, fault, refusal_status};
 #[cfg(feature = "enrollment")]
 use axum::body::Bytes;
 
@@ -59,16 +61,9 @@ pub const READ_ACTION: &str = "loop read";
 /// The form's refusal.
 pub const NOT_THE_INSTALL_FORM: &str =
     "The form is not the loop page's install: it names one saved version, once.";
-/// A version not among the agent's.
-pub const NO_SUCH_VERSION: &str = "No saved version of this agent has that identity.";
 
-/// Why an ask is not offered: the person's grants.
-pub const INSTALL_NOT_GRANTED: &str = "Your grants on this agent do not carry install-loop.";
 /// Why a read is not offered: the person's grants.
 pub const READ_NOT_GRANTED: &str = "Your grants on this agent do not carry read-loop.";
-/// Why an install is not offered: nothing saved.
-pub const NOTHING_SAVED: &str =
-    "No version is saved for this agent; save one, and Install lays that version.";
 /// Why neither is offered: no admin-con.
 pub const NOT_CONNECTED: &str = "admin-con is not connected, so nothing can be asked.";
 /// **"Not here yet"** (Spec 7.4): admin-con's service speaks the operator
@@ -139,15 +134,6 @@ pub fn views(
     )
 }
 
-/// The `lp-` identity's shape: `lp-` and sixteen lowercase hex digits.
-pub(crate) fn is_loop_id(id: &str) -> bool {
-    id.len() == 19
-        && id.starts_with("lp-")
-        && id[3..]
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 /// **The install's form, parsed with no record**: one field, `loop`, once,
 /// an identity of the `lp-` shape. Nothing in it is percent-encoded.
 pub fn parse_install(body: &[u8]) -> Result<String, String> {
@@ -166,209 +152,6 @@ pub fn parse_install(body: &[u8]) -> Result<String, String> {
         .filter(|v| is_loop_id(v))
         .map(str::to_owned)
         .ok_or_else(|| NOT_THE_INSTALL_FORM.to_owned())
-}
-
-/// **The root program's answer in its words** (Spec 7.4): its `kind`,
-/// then each other member as it came, so no refusal is renamed here.
-pub fn in_its_words(outcome: &VerbOutcome) -> String {
-    let Some(answer) = outcome.answer.as_ref().and_then(|a| a.as_object()) else {
-        return format!("an answer naming nothing, exit {:?}", outcome.exit_code);
-    };
-    let kind = answer
-        .get("kind")
-        .and_then(|k| k.as_str())
-        .unwrap_or("unnamed");
-    let members: Vec<String> = answer
-        .iter()
-        .filter(|(name, _)| name.as_str() != "kind")
-        .map(|(name, value)| match value.as_str() {
-            Some(s) => format!("{name} {s}"),
-            None => format!("{name} {value}"),
-        })
-        .collect();
-    if members.is_empty() {
-        kind.to_owned()
-    } else {
-        format!("{kind} ({})", members.join(", "))
-    }
-}
-
-/// **An install sent and not answered**: admin may have laid the file.
-pub const NOT_CONFIRMED: &str = "The install was not confirmed: admin may have laid the file with no answer of it read here, so Read back shows what is laid";
-/// gate-con, where the install was not confirmed.
-pub const GATE_NOT_ASKED_UNCONFIRMED: &str =
-    "gate-con: nothing asked, since the install was not confirmed.";
-/// **gate-con, where another install held the agent's enrollment lock past
-/// this one's wait** (Spec 7.4, 8.2): a fixed sentence, since this install
-/// read no row and asked nothing, and so has nothing of its own to quote.
-pub const GATE_ANOTHER_ENROLLING: &str = "gate-con: not asked, since another install was enrolling this agent's gate-con and had not ended within this install's wait; this install asked nothing and wrote nothing, and a later install that lands enrolls it where that one left its credential none.";
-
-/// **Whether an ask's error leaves its outcome unknown**: sent and not
-/// answered; answered `unknown` by admin-con at its bound; `fault`, the
-/// verb having ended with no answer to read, so the next `show` holds what
-/// it did; or `not_landed`, admin having answered and the store not
-/// landing it. Every other error, `not_started` among them, is a refusal
-/// before the ask ran.
-pub fn unconfirmed(refused: &VerbError) -> bool {
-    use crate::link::frames::VerbFault;
-    match refused {
-        VerbError::Unanswered => true,
-        VerbError::Fault(fault) => [VerbFault::UNKNOWN, VerbFault::FAULT, VerbFault::NOT_LANDED]
-            .contains(&fault.kind.as_str()),
-        _ => false,
-    }
-}
-
-/// **What came of gate-con, said** (Spec 7.4, 8.2).
-#[cfg(feature = "enrollment")]
-pub fn gate_said(gate: &Gate) -> String {
-    match gate {
-        Gate::NotAsked => "gate-con: nothing asked, since the install did not land.".to_owned(),
-        Gate::AlreadyEnrolled(state) => format!(
-            "gate-con: enrolled already, its credential {}; nothing asked.",
-            match state {
-                CredentialState::Live => "live",
-                CredentialState::Revoked => "revoked",
-                CredentialState::None => "none",
-            }
-        ),
-        Gate::AnotherEnrolling => GATE_ANOTHER_ENROLLING.to_owned(),
-        Gate::NotFromHooks => "gate-con: not enrolled from the hooks, since a session mints no credential; a person's install on the agent page enrolls it.".to_owned(),
-        Gate::NotCarried => "gate-con: not enrolled here, since admin's service speaks an earlier version of the operator contract; a later install enrolls it.".to_owned(),
-        Gate::Enrolled {
-            fingerprint,
-            config_sha256,
-        } => format!(
-            "gate-con: enrolled, its certificate's fingerprint {fingerprint}; the box laid its config, sha256 {config_sha256}."
-        ),
-        Gate::Stopped { step, why } => match step {
-            Step::Adopt => format!(
-                "gate-con: its credential is live and the box did not lay its config ({why}); from now on the register's verbs alone move it."
-            ),
-            // **Nothing was written**: the row read `none` and the
-            // enrollment stopped before its write.
-            Step::Request | Step::Verify => format!(
-                "gate-con: not enrolled, stopped at {} ({why}); nothing was written, so its credential still reads none, and a later install that lands where admin-con states gate enrolls it.",
-                if matches!(step, Step::Request) {
-                    "its request"
-                } else {
-                    "the request's signature"
-                }
-            ),
-            // **Not confirmed**: the row was not read, or the write's
-            // outcome may be unknown, so the page promises nothing.
-            Step::Row | Step::Sign => format!(
-                "gate-con: not confirmed enrolled, stopped at {} ({why}); whether its credential moved is not confirmed here, so read it on the Register page: where it reads none, a later install that lands where admin-con states gate enrolls it.",
-                if matches!(step, Step::Row) {
-                    "the agent's row"
-                } else {
-                    "the signature and the register's write"
-                }
-            ),
-        },
-    }
-}
-
-/// The steps both asks share, up to the ask: the identity, the session,
-/// the admission, and any grant on the agent, with its refusal record.
-pub(super) struct Admitted {
-    pub(super) id: AgentId,
-    pub(super) asker: Asker,
-    pub(super) name: String,
-    pub(super) admission: crate::link::listener::Admission,
-}
-
-pub(super) async fn admitted(
-    store: &Store,
-    seams: &Seams,
-    headers: &HeaderMap,
-    agent: &str,
-    action: &str,
-) -> Result<Admitted, Response> {
-    let id: AgentId = agent
-        .parse()
-        .map_err(|e: String| fault(anyhow::Error::msg(e)))?;
-    let session = session_of(store, &seams.policy, headers).await?;
-    let Some(admission) = seams.asker.admit_ask(&session.person_id) else {
-        return Err((StatusCode::SERVICE_UNAVAILABLE, VerbError::Shed.to_string()).into_response());
-    };
-    let roles = store
-        .roles_on(&session.person_id, &id)
-        .await
-        .map_err(fault)?;
-    if roles.is_empty() {
-        let principal = Principal::Person {
-            person_id: &session.person_id,
-            method: PersonMethod::Session,
-        };
-        return Err(
-            match store
-                .audit_refusal(
-                    principal,
-                    Target::Agent(id.as_str()),
-                    action,
-                    "no grant on the agent",
-                )
-                .await
-            {
-                Ok(_) => not_found(),
-                Err(e) => fault(e.context("the refusal could not be recorded")),
-            },
-        );
-    }
-    Ok(Admitted {
-        id,
-        asker: Asker {
-            session_id: session.session_id,
-            person_id: session.person_id,
-            hooks: None,
-        },
-        name: session.name,
-        admission,
-    })
-}
-
-/// **The verb's grant before the form's facts** (Spec 2.13; CodeRabbit on
-/// #486): a person whose roles on the agent do not carry `verb` is refused
-/// with one record naming `action`, before the store's install is read, so
-/// a stale form or an install that cannot be made now is never said to
-/// them. Answers `why` where it refused, and the ask checks again.
-pub(super) async fn carried(
-    store: &Store,
-    asker: &Asker,
-    id: &AgentId,
-    verb: &str,
-    action: &str,
-    why: &'static str,
-) -> Result<Option<&'static str>, Response> {
-    let granted = store.verbs_on(&asker.person_id, id).await.map_err(fault)?;
-    if granted.contains(verb) {
-        return Ok(None);
-    }
-    match store
-        .audit_refusal(
-            asker.principal(),
-            Target::Agent(id.as_str()),
-            action,
-            "the roles held on the agent do not carry the verb",
-        )
-        .await
-    {
-        Ok(_) => Ok(Some(why)),
-        Err(e) => Err(fault(e.context("the refusal could not be recorded"))),
-    }
-}
-
-/// A refusal before anything was asked, at its own status: no grant as an
-/// unknown agent, and a server's refusal a fault.
-pub(super) fn refused_answer(refused: &VerbError) -> Option<Response> {
-    match refusal_status(refused) {
-        StatusCode::NOT_FOUND => Some((StatusCode::NOT_FOUND, NO_SUCH_AGENT).into_response()),
-        StatusCode::INTERNAL_SERVER_ERROR => Some(fault(anyhow::anyhow!(
-            "a loop's ask was not asked: {refused}"
-        ))),
-        _ => None,
-    }
 }
 
 #[cfg(feature = "enrollment")]
@@ -802,32 +585,6 @@ impl Digest {
 mod tests {
     use super::*;
 
-    /// **gate-con's words promise only what is known** (Spec 7.4): a stop
-    /// before the write says the credential still reads none; a stop at the
-    /// row or the write says nothing of the credential is confirmed.
-    ///
-    /// Perturbation: say a stop at the write as a stop before it, and its
-    /// words claim the credential still reads none.
-    #[cfg(feature = "enrollment")]
-    #[test]
-    fn gate_cons_words_promise_only_what_is_known() {
-        let said = |step| {
-            gate_said(&Gate::Stopped {
-                step,
-                why: "why".into(),
-            })
-        };
-        for step in [Step::Request, Step::Verify] {
-            let words = said(step);
-            assert!(words.contains("still reads none"), "{words}");
-        }
-        for step in [Step::Row, Step::Sign] {
-            let words = said(step);
-            assert!(!words.contains("still reads none"), "{words}");
-            assert!(words.contains("not confirmed"), "{words}");
-        }
-    }
-
     #[test]
     fn the_install_form_names_one_saved_version_once() {
         assert_eq!(
@@ -850,30 +607,5 @@ mod tests {
                 String::from_utf8_lossy(body)
             );
         }
-    }
-
-    #[test]
-    fn a_refusal_is_said_in_its_own_words() {
-        let outcome = |answer| VerbOutcome {
-            verb: "install-loop".into(),
-            agent: "karl".into(),
-            exit_code: Some(1),
-            answer: Some(answer),
-            raw_stdout: None,
-            stderr: None,
-            took: None,
-        };
-        assert_eq!(
-            in_its_words(&outcome(
-                serde_json::json!({"kind": "loop_refused", "cause": "digest"})
-            )),
-            "loop_refused (cause digest)"
-        );
-        assert_eq!(
-            in_its_words(&outcome(
-                serde_json::json!({"kind": "invocation_in_flight"})
-            )),
-            "invocation_in_flight"
-        );
     }
 }

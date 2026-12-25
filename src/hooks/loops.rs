@@ -75,7 +75,7 @@ impl Asked {
     /// An ask the listener refused `Stalled` past the door's deadline was
     /// never enqueued, and is said so.
     fn verb_refused(&self, e: &VerbError) -> Answer {
-        if crate::surfaces::loop_install::unconfirmed(e) {
+        if crate::surfaces::ask::unconfirmed(e) {
             self.fate_unknown();
         }
         if matches!(e, VerbError::Stalled) && tokio::time::Instant::now() >= self.until() {
@@ -193,7 +193,7 @@ impl Asked {
             }
             Err(unanswered) => return Answer::refused("unavailable", unanswered.to_string()),
         };
-        let text = match crate::surfaces::loop_page::judged(raw) {
+        let text = match crate::surfaces::cycle_loop::judged(raw) {
             Ok(text) => text,
             Err(why) => return Answer::refused("not_a_wire_file", why),
         };
@@ -431,10 +431,7 @@ impl Asked {
         let saved = match saved {
             Ok(Some(saved)) => saved,
             Ok(None) => {
-                return Answer::refused(
-                    "not_found",
-                    crate::surfaces::loop_install::NO_SUCH_VERSION,
-                );
+                return Answer::refused("not_found", crate::surfaces::cycle_loops::NO_SUCH_VERSION);
             }
             Err(e) => {
                 tracing::error!("a hooks install_loop's version could not be read: {e:#}");
@@ -487,7 +484,7 @@ impl Asked {
         .await;
         admin(
             &installed.outcome,
-            Some(crate::surfaces::loop_install::gate_said(&installed.gate)),
+            Some(crate::surfaces::cycle_loops::gate_said(&installed.gate)),
         )
     }
 

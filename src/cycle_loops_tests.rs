@@ -32,7 +32,7 @@ use crate::surfaces::cycle_loops::{
 fn heading(what: &str) -> String {
     format!("<h1>{what}</h1>")
 }
-use crate::surfaces::loop_install::{
+use crate::surfaces::cycle_loops::{
     GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
 };
 use crate::traceview::TraceEvent;
@@ -188,7 +188,7 @@ async fn the_loops_column_draws_each_form_where_its_grant_carries_it() {
         assert!(page.contains(&form(&o, path)), "{path}: {page}");
     }
     assert!(
-        page.contains(crate::surfaces::loop_install::NOTHING_SAVED),
+        page.contains(crate::surfaces::cycle_loops::NOTHING_SAVED),
         "{page}"
     );
     assert!(page.contains(LOOPS_NOTE), "{page}");
@@ -1021,7 +1021,7 @@ async fn the_grant_of_install_loop_is_judged_before_the_version() {
         crate::surfaces::assert_framed(&page);
         let page = decoded(&page);
         assert!(
-            page.contains(crate::surfaces::loop_install::INSTALL_NOT_GRANTED),
+            page.contains(crate::surfaces::cycle_loops::INSTALL_NOT_GRANTED),
             "{page}"
         );
         assert!(!page.contains(NO_SUCH_VERSION), "{page}");

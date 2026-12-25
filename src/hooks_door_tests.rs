@@ -1839,7 +1839,7 @@ async fn the_loops_asks_go_through_admin_con_as_the_persons_own() {
             // read or anything is asked of gate-con (Spec 2.17).
             assert_eq!(
                 gate,
-                crate::surfaces::loop_install::gate_said(
+                crate::surfaces::cycle_loops::gate_said(
                     &crate::link::gate_enrollment::Gate::NotFromHooks
                 )
             );
@@ -2047,7 +2047,7 @@ async fn a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it()
             ..
         } => assert_eq!(
             gate,
-            crate::surfaces::loop_install::gate_said(
+            crate::surfaces::cycle_loops::gate_said(
                 &crate::link::gate_enrollment::Gate::NotFromHooks
             )
         ),

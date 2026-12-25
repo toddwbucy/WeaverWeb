@@ -212,15 +212,16 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert!(page.contains("id=\"entries\""), "{page}");
     assert!(
         page.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\" class=\"here\" aria-current=\"page\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop?database=open\" class=\"here\" aria-current=\"page\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
             o.karl
         )),
         "{page}"
     );
     let (status, _, _) = plain(&o.rig.app, "GET", &database, None, &dee).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // **The loop shown** marks the other view, and draws no database; the
-    // loop is the ring since act 2b, and the board marks its own view.
+    // **The loop shown** draws no database and marks no view, the ring's
+    // link gone from the rail (Spec 6.5, act (e), R0); the loop is the ring
+    // since act 2b, and the board marks its own view.
     let (status, _, board) = plain(
         &o.rig.app,
         "GET",
@@ -232,7 +233,7 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert_eq!(status, StatusCode::OK, "{board}");
     assert!(
         board.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop\" class=\"here\" aria-current=\"page\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\">The board</a></span>",
             o.karl
         )),
         "{board}"
@@ -249,7 +250,7 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     assert_eq!(status, StatusCode::OK, "{board}");
     assert!(
         board.contains(&format!(
-            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop\">The loop</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\" class=\"here\" aria-current=\"page\">The board</a></span>",
+            "<span class=\"views\" id=\"agent-views\"><a href=\"/agents/{0}/cycle\">The data cycle</a><a href=\"/agents/{0}/loop?database=open\">The database</a><a href=\"/agents/{0}/loop?board=open\" class=\"here\" aria-current=\"page\">The board</a></span>",
             o.karl
         )),
         "{board}"

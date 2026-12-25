@@ -254,7 +254,8 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   default, with no off, and the start refuses either where it is not an absolute directory
   the server can write (`ServerConfig::storage`). Nothing reads, counts or asks about a backup
   (Spec 8.5). `trace_catch_agent_bytes` (64 MiB) and `trace_catch_total_bytes` (1 GiB) are the
-  catch's bounds in memory. The install makes the authority with
+  catch's bounds in memory. The server opens the catch before a door of the link accepts
+  (`Listener::start_catching`). The install makes the authority with
   `weaver-web-authority-init.service`, a oneshot started once by hand before the server's
   first start; the server never mints at its own start (Spec 8, 8.1). The daily dump
   (`weaver-web-dump.service` and `.timer`) needs a Postgres role named as the server's

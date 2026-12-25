@@ -1013,9 +1013,10 @@ pub(crate) async fn page(
     );
     let install_loop = head.as_ref().map(|h| h.loop_id.clone()).unwrap_or_default();
     let page_href = format!("/agents/{agent}/loop");
-    // **The board's own address** (Spec 6.3, act 2b): the ring holds the
-    // loop's address, and the board's links carry `board=open` or a member
-    // of its own; its forms post under `page_href` as before.
+    // **The board's own address** (Spec 6.3, act 2b): the board's links
+    // carry `board=open` or a member of its own, the loop's bare address
+    // answering 303 to the data cycle since R1 (Spec 6.5, act (e)); its
+    // forms post under `page_href` as before.
     let board_href = board_href(&agent);
     // **A platform part selected** (Todd's walk of 2026-12-04) stands in place
     // of any object: the query names one or the other, and a part wins.

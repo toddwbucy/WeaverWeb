@@ -1,7 +1,7 @@
-{#- **The agent's chat's body** (Spec 6.3, act 2c; 6.5): the held turn's
-    panel, the chat's sentences, its log and its composer, included by the
-    ring page and the data cycle alike. It reads `agent_id`, `held`,
-    `chat_said` and `chat`. -#}
+{#- **The agent's chat's body** (Spec 6.5; built by 6.3's act 2c): the held
+    turn's panel, the chat's sentences, its log and its composer, included
+    by the data cycle (the ring's far column included it too until R1). It
+    reads `agent_id`, `held`, `chat_said` and `chat`. -#}
   <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML" hx-sync="this:drop">{% include "held_panel.html" %}</div>
   <div class="answer" id="held-answer" aria-live="polite"></div>
   <p class="note read">{{ chat_said }}</p>

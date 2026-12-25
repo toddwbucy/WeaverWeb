@@ -10,7 +10,6 @@
 
 pub mod admin;
 pub mod admin_table;
-pub mod agent_columns;
 pub mod agent_path;
 pub mod agents;
 pub mod alerts;
@@ -63,8 +62,6 @@ pub mod prepare_schema;
 pub mod prompt_box;
 pub mod reading;
 pub mod record;
-pub mod ring;
-pub mod ring_fill;
 pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;
@@ -73,7 +70,6 @@ pub mod tables;
 pub mod tables_refused;
 pub mod theme;
 pub mod trace_settings;
-pub mod wide;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -320,10 +316,6 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/surfaces/chat.js", get(chat_module))
         .route(
-            "/assets/surfaces/agent_columns.js",
-            get(agent_columns_module),
-        )
-        .route(
             "/assets/surfaces/prepare_import.js",
             get(prepare_import_module),
         )
@@ -440,7 +432,7 @@ async fn prepare_module() -> impl IntoResponse {
     )
 }
 
-/// **The agent's chat module** (Spec 6.3, act 2c), one hand-written file
+/// **The agent's chat module** (Spec 6.5; 6.3's act 2c), one hand-written file
 /// vendored into the binary: the person's own words drawn in the chat's log
 /// as their turn leaves, as text, and the field cleared once answered. It
 /// sends nothing and keeps nothing.
@@ -449,18 +441,6 @@ async fn chat_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/chat.js"),
-    )
-}
-
-/// **The agent page's columns module** (Spec 6.3, act 3a), one
-/// hand-written file vendored into the binary: a side column moved by its
-/// title or its forms, its width by its separator, and its fold drawn at
-/// once, each kept by the one write through htmx.
-async fn agent_columns_module() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../../assets/surfaces/agent_columns.js"),
     )
 }
 
@@ -1315,15 +1295,12 @@ mod tests {
     /// 2026-12-07): each part and line of the Loop board is drawn in the
     /// Floorplan design's colour for its kind, as the brand book's table
     /// says, and no `n-` or `k-` colour reaches text, a fill of words or a
-    /// rule outside the board and its legend, or the ring and its key (Spec
-    /// 6.3, act 2b, the board's successor), so hue carries the kind and
-    /// nothing else.
+    /// rule outside the board and its legend, so hue carries the kind and
+    /// nothing else. The ring's kinds, which this test held beside the
+    /// board's from 2026-12-15, left with the ring (Spec 6.5, act (e), R1).
     ///
     /// Perturbation: draw the gate in `n-service`, and it fails; give the
-    /// board's labels `fill: var(--n-route)`, and it fails. On the ring
-    /// (measured 2026-12-15): draw its gate in `n-service`, give its `.t1`
-    /// words `fill: var(--n-route)`, or stroke its behaviour group in
-    /// `n-data`, and each fails.
+    /// board's labels `fill: var(--n-route)`, and it fails.
     #[test]
     fn the_boards_kinds_are_strokes_beside_their_words() {
         let css = css();
@@ -1336,20 +1313,6 @@ mod tests {
             ("svg.flow .leg", "k-rpc"),
             (".loop-piece.kind-service .part", "n-service"),
             (".loop-piece.kind-data .state", "n-data"),
-            // **The ring's kinds** (Spec 6.3, act 2b), as the board's.
-            ("svg.ring .k-gate rect.box", "n-route"),
-            ("svg.ring .k-model rect.box", "n-service"),
-            ("svg.ring .k-adapter rect.box", "n-service"),
-            ("svg.ring .k-state rect.box", "n-data"),
-            ("svg.ring .k-person rect.box", "n-external"),
-            ("svg.ring .db rect", "n-data"),
-            ("svg.ring .tile.beh rect", "n-data"),
-            ("svg.ring .tile.tool rect", "n-script"),
-            ("svg.ring-key .k-gate", "n-route"),
-            ("svg.ring-key .k-model", "n-service"),
-            ("svg.ring-key .k-adapter", "n-service"),
-            ("svg.ring-key .k-state", "n-data"),
-            ("svg.ring-key .k-tools", "n-script"),
         ] {
             assert_eq!(
                 last_value(&css, selector, "stroke").as_deref(),
@@ -1370,134 +1333,18 @@ mod tests {
                 );
                 for one in selectors.split(',') {
                     let one = one.trim();
-                    // **On the ring, a kind reaches a box's or a tile's
-                    // rect alone, and on its key a line of a kind** (act
-                    // 2b): never another of the ring's elements.
-                    let last = one.rsplit(' ').next().unwrap_or("");
-                    let ring_stroke = (one.starts_with("svg.ring ")
-                        && (last == "rect.box" || last == "rect"))
-                        || (one.starts_with("svg.ring-key ") && last.starts_with(".k-"));
                     assert!(
-                        one.starts_with("svg.flow ")
-                            || one.starts_with(".loop-piece.")
-                            || ring_stroke,
-                        "{one}: a kind's colour stays on the board and its legend, or the ring's boxes and its key"
+                        one.starts_with("svg.flow ") || one.starts_with(".loop-piece."),
+                        "{one}: a kind's colour stays on the board and its legend"
                     );
                     assert!(
                         !one.contains(".label") && !one.contains(".id") && !one.contains("text"),
                         "{one}: a kind's colour never reaches words"
                     );
-                    // The ring's words, each a class of its own.
-                    let classes: Vec<&str> = one
-                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
-                        .flat_map(|compound| compound.split('.').skip(1))
-                        .collect();
-                    for word in ["t1", "t2", "n", "c", "dbtitle", "glabel"] {
-                        assert!(
-                            !classes.contains(&word),
-                            "{one}: a kind's colour never reaches the ring's words, .{word}"
-                        );
-                    }
                 }
             }
         }
         assert!(read >= 7, "the kinds were read: {read}");
-    }
-
-    /// **The ring's selection is its widest line, and what it lights stays
-    /// under the board's selected width** (Spec 6.3, act 2b): a selected
-    /// step or tile is drawn in the ring at 3.5, wider than every other line
-    /// of the ring and its key; a lit step, a lit tile and a link are in the
-    /// ring too, each narrower than the board's selected line, so the two
-    /// drawings tell a selection the same way.
-    ///
-    /// Perturbations (measured 2026-12-15): set a selected step at 2.5, and
-    /// it fails; set a link at 3, and it fails.
-    #[test]
-    fn the_rings_selection_is_its_widest_line() {
-        let css = css();
-        let width = |v: Option<String>| -> f64 { v.and_then(|v| v.parse().ok()).unwrap_or(0.0) };
-        let ring_widest = rules(&css)
-            .into_iter()
-            .filter(|(_, s, _)| {
-                s.split(',').all(|one| one.trim().starts_with("svg.ring"))
-                    && !s.contains(".selected")
-            })
-            .flat_map(|(_, _, body)| declarations(&body))
-            .filter(|(p, _)| p == "stroke-width")
-            .filter_map(|(_, v)| v.parse::<f64>().ok())
-            .fold(0.0, f64::max);
-        for selector in [
-            "svg.ring .step.selected rect.box",
-            "svg.ring .tile.selected rect",
-        ] {
-            assert_eq!(
-                last_value(&css, selector, "stroke").as_deref(),
-                Some("var(--ring)"),
-                "{selector} takes the ring"
-            );
-            let w = width(last_value(&css, selector, "stroke-width"));
-            assert!(
-                w > ring_widest,
-                "{selector} at {w} is wider than every other line of the ring, {ring_widest}"
-            );
-        }
-        let board = width(last_value(
-            &css,
-            "svg.flow .object.selected .leg",
-            "stroke-width",
-        ));
-        for selector in [
-            "svg.ring .step.cover rect.box",
-            "svg.ring .tile.cover rect",
-            "svg.ring .link",
-        ] {
-            assert_eq!(
-                last_value(&css, selector, "stroke").as_deref(),
-                Some("var(--ring)"),
-                "{selector} is lit in the ring"
-            );
-            let w = width(last_value(&css, selector, "stroke-width"));
-            assert!(
-                w > 0.0 && w < board,
-                "{selector} at {w} stays under the board's selected line, {board}"
-            );
-        }
-    }
-
-    /// **The ring's links keep their focus outline** (CodeRabbit on #449):
-    /// a step, a tile and the database draw keyboard focus as the board
-    /// does, the ring's outline round the link, apart from the stroke a
-    /// selection or a light sets, so a selected or lit step still shows it.
-    ///
-    /// Perturbation (measured 2026-12-15): switch a step's focus outline
-    /// off, and it fails.
-    #[test]
-    fn the_rings_links_keep_their_focus_outline() {
-        let css = css();
-        for selector in [
-            "svg.ring .step:focus-visible",
-            "svg.ring .tile:focus-visible",
-            "svg.ring .db:focus-visible",
-        ] {
-            assert_eq!(
-                last_value(&css, selector, "outline").as_deref(),
-                Some("2px solid var(--ring)"),
-                "{selector}"
-            );
-        }
-        for (_, selectors, body) in rules(&css) {
-            for one in selectors.split(',').map(str::trim) {
-                if one.starts_with("svg.ring") && one.contains(":focus-visible") {
-                    for (property, value) in declarations(&body) {
-                        assert!(
-                            !(property == "outline" && value == "none"),
-                            "{one}: focus keeps its outline"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     /// **The selected state is the ring over every kind**, wider than any

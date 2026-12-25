@@ -888,9 +888,7 @@ async fn a_view_past_the_windows_ring_marks_the_loss_with_no_count() {
 }
 
 /// **The rail lists the data cycle, the database and the board** (Spec
-/// 6.5, act (e), R0): the ring's link is gone from the rail, and nothing
-/// else of the ring is: the loop's address still draws it, with no 303 to
-/// the cycle, and the agent's own page still links it.
+/// 6.5, act (e), R0): the ring's link is gone from the rail.
 ///
 /// Perturbation (measured 2026-12-24): put the ring's link back in the
 /// rail, and the rail's views are not the three.
@@ -913,22 +911,85 @@ async fn the_rail_lists_the_data_cycle_the_database_and_the_board() {
         ),
         "the rail's views are the data cycle, the database and the board"
     );
-    let (status, ring) = read(&rig, &format!("/agents/{karl}/loop"), &session).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "the loop's address answers itself: {ring}"
-    );
-    assert!(
-        ring.contains(r#"<svg class="ring""#),
-        "and draws the ring: {ring}"
-    );
+}
+
+/// **The ring is gone, and its address answers the data cycle** (Spec 6.5,
+/// act (e), R1): the loop's address, bare or carrying any member of the
+/// ring's selection, answers 303 to the agent's data cycle, reading
+/// nothing, the same for an agent the person holds no grant on and an
+/// unknown one, which the data cycle then answers 404 alike; an identity of
+/// another shape is 400. The database and the board keep their members.
+/// The agent's own page links the data cycle and not the loop's address,
+/// and the columns' kept layout and their module are served no more (the
+/// held banner's link to the data cycle's chat is `held_tests`').
+///
+/// Perturbation (measured 2026-12-24): link the agent's own page to the
+/// loop's address again, and its link to the data cycle is missing.
+#[tokio::test]
+async fn the_rings_address_answers_the_data_cycle_and_no_page_links_it() {
+    let Some((rig, karl, jane, _, session)) = granted().await else {
+        return;
+    };
+    let cycle = format!("/agents/{karl}/cycle");
+    for query in [
+        "",
+        "?step=model",
+        "?table=prompts",
+        "?links=all",
+        "?entries=open",
+        "?entry=new",
+        "?rows=routes&row=new",
+        "?wide=entries",
+        "?wide=rows&of=routes",
+    ] {
+        let uri = format!("/agents/{karl}/loop{query}");
+        let (status, headers, body) = send_as(&rig.app, "GET", &uri, None, &session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{uri}: {body}");
+        assert_eq!(
+            headers.get(header::LOCATION).and_then(|v| v.to_str().ok()),
+            Some(cycle.as_str()),
+            "{uri}"
+        );
+        assert!(!body.contains("ring"), "{uri}: {body}");
+    }
+    // Reading nothing: an agent without a grant and an unknown one are
+    // sent on alike, and the data cycle answers both 404.
+    for other in [jane.as_str(), UNKNOWN] {
+        let (status, headers, _) = send_as(
+            &rig.app,
+            "GET",
+            &format!("/agents/{other}/loop"),
+            None,
+            &session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{other}");
+        let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+        assert_eq!(to, format!("/agents/{other}/cycle"));
+        let (status, _) = read(&rig, &to, &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{to}");
+    }
+    let (status, _) = read(&rig, "/agents/karl/loop", &session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // The database and the board stand at their members.
+    for kept in ["?database=open", "?board=open"] {
+        let (status, page) = read(&rig, &format!("/agents/{karl}/loop{kept}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{kept}: {page}");
+    }
     let (status, own) = read(&rig, &format!("/agents/{karl}"), &session).await;
     assert_eq!(status, StatusCode::OK, "{own}");
     assert!(
         own.contains(&format!(
-            r#"<a href="/agents/{karl}/loop">its agent page</a>"#
+            r#"<a href="/agents/{karl}/cycle">its agent page</a>"#
         )),
-        "the agent's own page links the ring: {own}"
+        "the agent's own page links the data cycle: {own}"
     );
+    assert!(
+        !own.contains(&format!(r#"href="/agents/{karl}/loop""#)),
+        "and not the loop's address: {own}"
+    );
+    let (status, _) = read(&rig, "/agent-page/columns.css", &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the columns' stylesheet");
+    let (status, _) = read(&rig, "/assets/surfaces/agent_columns.js", &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the columns' module");
 }

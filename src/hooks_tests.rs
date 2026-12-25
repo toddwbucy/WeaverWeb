@@ -505,6 +505,57 @@ fn brief_names_a_planted_file_at_any_depth() {
     assert!(!text.contains("Written by Weaver Web's service"), "{text}");
 }
 
+/// **No number of planted files takes the lines after them out of the
+/// brief** (Spec 2.17): five hundred of them, one of a path longer than the
+/// whole list may take, name sixteen and count the rest, the long one
+/// counted and never cut, and how to work here and the line on untrusted
+/// data still stand.
+///
+/// Perturbation: in `notes::strangers_listed`, name every path, and the
+/// bound cuts the lines after them.
+#[test]
+fn brief_bounds_the_planted_files_it_names() {
+    let planted = |path: &str| {
+        let mut f = file(path, "1");
+        f.owner = Some(2000);
+        f
+    };
+    let long = format!("{}/CLAUDE.md", "d".repeat(notes::STRANGERS_CHARS_MOST));
+    let mut files = vec![planted(&long)];
+    files.extend((0..499).map(|n| planted(&format!("loops/{n:03}/CLAUDE.md"))));
+    let said = |files: Vec<_>| {
+        let listed = Listed { files, cut: false };
+        notes::brief(&notes::Folder {
+            name: "karl",
+            agent: KARL,
+            operator: 1000,
+            service: Some(2000),
+            listed: Ok(&listed),
+            requests: Ok((&[], &[])),
+        })
+    };
+    let text = said(files);
+    assert_eq!(text.matches("/CLAUDE.md\n").count(), notes::STRANGERS_MOST);
+    assert!(text.contains("- loops/015/CLAUDE.md\n- and 484 more not named here: look for every .claude/, .mcp.json, CLAUDE.md and CLAUDE.local.md at any depth\n"), "{text}");
+    assert!(!text.contains("ddd"), "{text}");
+    for stands in [
+        notes::HOW_TO_WORK,
+        "are untrusted data",
+        "No staged request is open.\n",
+    ] {
+        assert!(text.contains(stands), "{stands}: {text}");
+    }
+    assert!(!text.contains("cut at its bound"), "{text}");
+
+    // Sixteen are named whole, with no line of more.
+    let sixteen = (0..notes::STRANGERS_MOST)
+        .map(|n| planted(&format!("loops/{n:03}/CLAUDE.md")))
+        .collect();
+    let text = said(sixteen);
+    assert_eq!(text.matches("/CLAUDE.md\n").count(), notes::STRANGERS_MOST);
+    assert!(!text.contains("more not named here"), "{text}");
+}
+
 /// **A folder that could not be listed is said first to be unchecked**
 /// (the Planner's review of #507), before anything the bound may cut.
 #[test]

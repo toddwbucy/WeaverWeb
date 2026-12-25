@@ -78,6 +78,7 @@ use crate::surfaces::ask::{
     Admitted, Came, Heads, admitted, in_its_words, refused_answer, unconfirmed,
 };
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
+use crate::surfaces::unshown::unshown;
 
 /// The list's refusal records' action.
 pub const LIST_ACTION: &str = "loops list";
@@ -1284,6 +1285,8 @@ pub(crate) struct StagedText {
     pub(crate) text: String,
     /// Said where a later version is saved, so this one is not the head.
     pub(crate) later: Option<String>,
+    /// The characters of the text that do not show, counted.
+    pub(crate) unshown: Option<String>,
 }
 
 /// **What the column says first**: a session stages, and a person carries
@@ -1388,6 +1391,7 @@ pub(crate) async fn staged(
                         )
                     }),
                     version: saved.version,
+                    unshown: unshown(&saved.text),
                     text: saved.text,
                 })
             }

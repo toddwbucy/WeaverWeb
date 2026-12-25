@@ -1198,6 +1198,71 @@ pub(crate) async fn to_confirm(
     (setup, version + 1)
 }
 
+/// **A scale stored before the form refused it holds Confirm** (Spec 6.2):
+/// a pick at -2, as the older form took one, still loads on its pages, its
+/// Confirm names the scale's own member with why, a post of it is refused
+/// 409 and writes no tuple, and a new pick at a scale the appliance takes
+/// replaces it.
+///
+/// Perturbation: in `store::tuple`'s read of the members, drop the read of
+/// `scale_refused`, and the post writes a tuple the appliance refuses.
+///
+/// conforms: web-an-adapters-pick-carries-a-finite-scale
+#[tokio::test]
+async fn a_stored_scale_the_appliance_refuses_holds_confirm() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) = rig_boxed(true, reported.clone()).await else {
+        return;
+    };
+    let s = rig.store();
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
+    let (ada, _) = setup_of(&rig, "bob").await;
+    let (setup, version) = to_confirm(&rig, &reported, &ada, "karl", true, true).await;
+    sqlx::query("UPDATE agent_setup_model SET scale = -2 WHERE role = 'adapter' AND setup_id = $1")
+        .bind(&setup)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+
+    let why = "an adapter's scale is from 0 to 3.4028234663852886e38, the range the appliance takes, and -2.0 is outside it";
+    let shown = page(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    assert!(shown.replace("&#39;", "'").contains(why), "{shown}");
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "confirm",
+        &[("version", &version.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(count(s, "deployment_tuple").await, 0);
+
+    let adapter = page(&rig.app, &format!("/setup/{setup}/adapter"), &ada).await;
+    assert!(
+        adapter.contains(r#"<tr><th>Scale</th><td class="mono">-2</td></tr>"#),
+        "{adapter}"
+    );
+    let (status, body) = post_pick(
+        &rig,
+        &ada,
+        &setup,
+        pick(
+            &version.to_string(),
+            "adapter",
+            "org/adapter",
+            "adapter.gguf",
+            Some("0.5"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let shown = page(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    assert!(!shown.replace("&#39;", "'").contains(why), "{shown}");
+}
+
 /// **Confirm's post writes the tuple from the report alone**: the disks
 /// laid before pairing, the tuple's box members, and the cards its devices
 /// were checked against, are the report's, and a row kept under version

@@ -45,6 +45,7 @@ use crate::store::identity::is_agent_id;
 use crate::store::loop_text::{Saved, WIRE_FILE_MOST, action, digest};
 use crate::store::{AgentId, Store};
 use crate::surfaces::reading::{Seams, fault, not_found, session_of};
+use crate::surfaces::unshown::unshown;
 
 /// The save's path.
 pub const SAVE_PATH: &str = "/agents/{agent}/cycle/loop";
@@ -76,6 +77,8 @@ pub const GRAMMAR: &str = "The grammar is the agent's side's: one UTF-8 Python f
 pub struct Standing {
     pub said: String,
     pub text: String,
+    /// The characters of its text that do not show, counted.
+    pub unshown: Option<String>,
 }
 
 /// **The loop editor in the left column.**
@@ -84,6 +87,9 @@ pub struct LoopEditor {
     pub version: i32,
     /// The box's text: the head's, or the person's own over a moved head.
     pub text: String,
+    /// **The characters of the box's text that do not show**, counted as
+    /// the page is drawn.
+    pub unshown: Option<String>,
     /// The person holds `operator` on the agent: the box is a form.
     pub operator: bool,
     pub why: &'static str,
@@ -268,6 +274,7 @@ pub async fn editor(
             mine,
             Some(Standing {
                 said: head_said.clone(),
+                unshown: unshown(&h.text),
                 text: h.text,
             }),
         ),
@@ -277,6 +284,7 @@ pub async fn editor(
     };
     Ok(LoopEditor {
         version,
+        unshown: unshown(&text),
         text,
         operator,
         why: NOT_IN_ROLES,

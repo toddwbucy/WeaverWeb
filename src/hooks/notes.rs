@@ -97,6 +97,35 @@ pub(crate) fn planted(path: &str) -> bool {
     path.split('/').any(|part| PLANTED.contains(&part))
 }
 
+/// The most planted files `brief` names.
+pub const STRANGERS_MOST: usize = 16;
+/// The most characters their names take together.
+pub const STRANGERS_CHARS_MOST: usize = 1500;
+
+/// **The planted files, bounded** (Spec 2.17): at most [`STRANGERS_MOST`]
+/// names within [`STRANGERS_CHARS_MOST`] characters, then how many more
+/// stand, so that no number of them and no long path takes the lines after
+/// them out of `brief`. A path that does not fit is counted and never cut,
+/// since a cut path names another file.
+fn strangers_listed(out: &mut String, strangers: &[&str]) {
+    let (mut named, mut chars) = (0, 0);
+    for path in strangers {
+        let long = path.chars().count();
+        if named < STRANGERS_MOST && chars + long <= STRANGERS_CHARS_MOST {
+            let _ = writeln!(out, "- {path}");
+            named += 1;
+            chars += long;
+        }
+    }
+    let more = strangers.len() - named;
+    if more > 0 {
+        let _ = writeln!(
+            out,
+            "- and {more} more not named here: look for every .claude/, .mcp.json, CLAUDE.md and CLAUDE.local.md at any depth"
+        );
+    }
+}
+
 fn laid_by_the_server(path: &str) -> bool {
     let top = path.split('/').next().unwrap_or("");
     top == "reference" || top == "state"
@@ -129,9 +158,7 @@ pub fn brief(folder: &Folder<'_>) -> String {
             out.push_str(
                 "A file you did not write stands where Claude Code loads its settings: stop and remove it.\n",
             );
-            for path in strangers {
-                let _ = writeln!(out, "- {path}");
-            }
+            strangers_listed(&mut out, &strangers);
             out.push('\n');
         }
     }

@@ -30,7 +30,7 @@ use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::base_identity::KeptFileType;
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity;
-use crate::store::setup::MAX_TOKENS_PER_TURN;
+use crate::store::setup::{MAX_TOKENS_PER_TURN, scale_refused};
 
 /// **A part as the tuple names it**: its path under the models mount, in
 /// Hugging Face's layout, its blob, its SHA-256 and its bytes, from the
@@ -403,8 +403,10 @@ async fn members_on(
     let adapter_scale = match &adapter_row {
         Some(row) => row
             .scale
-            .map(Some)
-            .ok_or_else(|| "the adapter's pick holds no scale".to_owned()),
+            .ok_or_else(|| "the adapter's pick holds no scale".to_owned())
+            // **A pick saved before the form refused it** is held here, so
+            // the tuple never carries a scale the appliance refuses.
+            .and_then(|scale| scale_refused(scale).map_or(Ok(Some(scale)), Err)),
         None => Ok(None),
     };
     let base_blake3 = match &decoder_row {

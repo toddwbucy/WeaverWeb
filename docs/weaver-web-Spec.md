@@ -13435,10 +13435,20 @@ served quietly.
 **The catch is open before a door accepts** (`Listener::start_catching`). The server's start
 binds the link's doors, takes the store's lock and resets the link state, then opens the
 catch, which reads every feed's and run's file against the catalog, and only then accepts a
-connection. An admin-con that dials meanwhile waits at its door and is served its next line
-as its first, its deadlines counted from its accept, so a start over a large store leaves no
-agent an alert for a condition that lasted only the start. A catch that cannot open refuses
-the start, with nothing accepted. **A listener with no catch**, which only a test starts,
+connection. An admin-con that dials meanwhile waits at its door, and once accepted is
+served its next line as its first. **The server's deadlines for it count from its accept,
+and admin-con's own do not**: its bound on the dial, the handshake, the hello and its answer
+is 10 s from its dial (`HELLO_SECS`, `src/link/client.rs`). So where the catch takes longer
+than that to open, the attempt ends in admin-con's log as "no answer to the hello within
+10 s", and admin-con dials again under its reconnect policy (section 8), as it does while a
+server is down, until an attempt is accepted. Either way a start over a large store leaves
+no agent an alert that the catch is not open, a condition that lasted only the start.
+**The lock's monitor starts with the accepts, after the catch has opened**: where the
+session holding the store's lock drops during a long open, it is noticed only once the
+doors accept, at the monitor's first ping, which the first hello's admission asks for, and
+the listener halts then. Nothing is accepted in the meantime, and no hello is admitted
+before that ping has answered. A catch that cannot open refuses the start, with nothing
+accepted. **A listener with no catch**, which only a test starts,
 sends no `feed_next` to an admin-con that states `feed`, so no trace connection opens and
 the service holds the agent's lines; the operations log and the agent's alerts say the
 server's catch is not open, and the agent's page says the trace is not caught.
@@ -17510,7 +17520,7 @@ ran.
 | a number skipped is asked again once, at the first missing, the lines past it not kept until it comes; a skip that stands is said, and the server asks again from the first line it saw past it (section 7.11) | `a_number_skipped_is_asked_again_once_at_the_first_missing` in `src/link/catch_tests.rs`: leave the skip's `feed_from` unsent in `Catch::line`, and no ask comes (measured 2026-12-20); `a_skip_that_stands_is_said_and_the_catch_goes_on`: never let a skip stand in `Catch::idle`, and no ask from line 4 comes (measured 2026-12-20) |
 | the catch is bounded: while the trace store refuses, nothing is acknowledged and the alert says so; past the agent's bound a line is dropped unread with no break and the alert says the catch is full; when room returns, where both bounds have it or the agent's catch holds nothing, the server asks again from the first line dropped, and every line is kept once (section 7.11) | `a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns` in `src/link/catch_tests.rs`: drop the bound in `Catch::line`, and the full catch's alert is never raised; `a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing`: ask again only where both bounds have room in `Catch::stored`, and line 3 is never stored while another agent holds the total (each measured 2026-12-20) |
 | a listener whose catch is not open sends no `feed_next` and says the server's catch is not open; the trace store, named or its default, is checked at start (sections 7.11 and 8.5) | `a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so` in `src/link/catch_tests.rs`: answer a `feed_next` with no catch in the listener's `feed_next`, and the next line comes (measured 2026-12-20, as `a_server_with_no_trace_store_sends_no_next_line_and_says_so`); `the_trace_store_is_checked_at_start`, a relative path, a file and a shut directory refused |
-| the trace's catch is open before a link door accepts: an admin-con that dials while the start opens the catch waits at its door, is served its hello's answer and the feed's next line once the doors accept, and no alert says the catch is not open (section 7.11) | `an_admin_con_that_dials_while_the_catch_opens_is_served_its_next_line` in `src/link/catch_tests.rs`: in `Listener::start_opening`, run `before_accept` last, once the accepts and the lock's monitor are spawned, the order the start had, and the hello is answered with no next line after it (measured 2026-12-24) |
+| the trace's catch is open before a link door accepts: an admin-con that dials while the start opens the catch waits at its door, its hello unanswered for as long as the catch is held, is served its hello's answer and the feed's next line once the doors accept, and no alert says the catch is not open (section 7.11) | `an_admin_con_that_dials_while_the_catch_opens_is_served_its_next_line` in `src/link/catch_tests.rs`, the catch held on the test's own signal: in `Listener::start_opening`, run `before_accept` last, once the accepts and the lock's monitor are spawned, the order the start had, and it fails "the hello was answered while the catch was held, before a door should accept" (measured 2026-12-24) |
 | the trace store is `/var/lib/weaver/trace` where the config names none, and the path a config names where it names one (sections 7.11 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`, read through the config's own seam and touching nothing under `/var/lib`: point `DEFAULT_TRACE_STORE`, which `default_trace_store` returns, elsewhere, and the comparison fails naming `trace_store` (measured 2026-12-24) |
 | the authority is `/var/lib/weaver/state/authority` where the config names none, and the path a config names where it names one (sections 8 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_AUTHORITY_DIR` elsewhere, and the comparison fails naming `authority_dir` (measured 2026-12-24) |
 | the model cache is `/var/lib/weaver/models` where the config names none, and the path a config names where it names one (sections 2.15 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_MODEL_CACHE` elsewhere, and the comparison fails naming `model_cache` (measured 2026-12-24) |

@@ -14,10 +14,12 @@
 // check. **A schema form is kept the same way** (act c): a form marked
 // `data-keep` whose fields differ from what the server drew, which is
 // marked `data-unsaved` (a refused save, drawn again as typed), or which
-// holds the focus. The page is read from the lane's `data-page` where it
-// names one (a page drawn at a post's address), else from this address,
-// read once as the script starts. `#cycle-said`, outside what is replaced,
-// says one short line per turn drawn. A closed view says why.
+// holds the focus. **A details element left open keeps the column too**, as a
+// staged request's text a person is reading, until it is closed. The page is
+// read from the lane's `data-page` where it names one (a page drawn at a
+// post's address), else from this address, read once as the script starts.
+// `#cycle-said`, outside what is replaced, says one short line per turn
+// drawn. A closed view says why.
 
 // The regions a later turn replaces, by their selectors; never the chat.
 const REPLACED = ["#cycle-window", "nav.cycle-turns", "aside.cycle-open", "div.cycle-lanes"];
@@ -42,9 +44,10 @@ const changed = (field) => {
 };
 
 // Whether the opened column holds the loop's text box with text not saved,
-// or the focus, or a schema form holding what was typed or the focus, so a
-// turn drawn in place keeps it.
+// or the focus, or a schema form holding what was typed or the focus, or a
+// details element left open, so a turn drawn in place keeps it.
 const kept = (drawn) => {
+  if (drawn.querySelector("details[open]")) return true;
   const box = drawn.querySelector("textarea[name=text]:not([readonly])");
   if (
     box &&

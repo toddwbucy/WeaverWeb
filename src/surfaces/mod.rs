@@ -72,6 +72,7 @@ pub mod tables;
 pub mod tables_refused;
 pub mod theme;
 pub mod trace_settings;
+mod unshown;
 
 use axum::Router;
 use axum::extract::{Path, State};

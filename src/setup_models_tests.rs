@@ -990,7 +990,8 @@ async fn a_crafted_pick_is_refused_saving_nothing() {
 }
 
 /// **An adapter's pick carries a finite scale**: one without a scale, or
-/// with one that is not finite, is refused, saving nothing. A decoder's
+/// with one that is not finite, below zero or past what 32 bits hold, is
+/// refused, saving nothing. A decoder's
 /// pick of an adapter's file and an adapter's pick of a model's are
 /// refused by the header's type, saving nothing. An adapter's pick with a
 /// finite scale keeps it.
@@ -1001,7 +1002,16 @@ async fn an_adapters_pick_carries_a_finite_scale() {
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
-    for scale in [None, Some(""), Some("inf"), Some("NaN"), Some("1e400")] {
+    for scale in [
+        None,
+        Some(""),
+        Some("inf"),
+        Some("NaN"),
+        Some("1e400"),
+        // What the appliance's walk refuses.
+        Some("-0.5"),
+        Some("3.5e38"),
+    ] {
         let (status, body) = post_pick(
             &rig,
             &ada,

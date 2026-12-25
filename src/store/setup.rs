@@ -33,6 +33,19 @@ pub const NAME_MOST: usize = 16;
 /// the one place it is written, so a later per-agent value replaces it here.
 pub const MAX_TOKENS_PER_TURN: i64 = 4096;
 
+/// **Why the appliance refuses an adapter's scale**, where it does (Spec
+/// 6.2; the walk of `toddwbucy/WeaverAgent#907`): one below zero, or one
+/// past the largest finite number of 32 bits, which its loader reads the
+/// scale into. A negative zero is taken, as the appliance takes it. The
+/// bound is the setup's alone: a declaration made another way is judged by
+/// its own reader.
+pub fn scale_refused(scale: f64) -> Option<String> {
+    let most = f64::from(f32::MAX);
+    (scale < 0.0 || scale > most).then(|| {
+        format!("an adapter's scale is from 0 to {most:e}, the range the appliance takes, and {scale:?} is outside it")
+    })
+}
+
 /// **The names no agent takes, each with why**, which the character rule
 /// below admits, so they are refused by name: the two `weaver-admin-Spec`
 /// section 4 reserves whole, at WeaverAgent's `6b91747e`, every reserved

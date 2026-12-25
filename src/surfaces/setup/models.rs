@@ -63,7 +63,7 @@ use crate::store::admin::Refusal;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::base_identity::KeptFileType;
 use crate::store::identity::is_setup_id;
-use crate::store::setup::{Pick, Setup, SetupModel};
+use crate::store::setup::{Pick, Setup, SetupModel, scale_refused};
 use crate::store::tuple::FileType;
 use crate::surfaces::admin::{NOT_AN_ADMIN, fault, first_of, refused, settled, step_four, writer};
 use crate::surfaces::gate::{self, Session};
@@ -1393,7 +1393,10 @@ fn pick_ask(fields: &[(String, String)]) -> Result<PickAsk, String> {
             return Err("an adapter's pick carries its scale, and there is no default".into());
         }
         (Role::Adapter, Some(text)) => match text.parse::<f64>() {
-            Ok(scale) if scale.is_finite() => Some(scale),
+            Ok(scale) if scale.is_finite() => match scale_refused(scale) {
+                Some(why) => return Err(why),
+                None => Some(scale),
+            },
             _ => {
                 return Err(format!(
                     "an adapter's scale is a finite number, and {text:?} is not"
@@ -1783,7 +1786,12 @@ mod tests {
     }
 
     /// **A pick's form is parsed to its shape**: the decoder's without a
-    /// scale and the adapter's with a finite one are taken.
+    /// scale and the adapter's with a finite one are taken, and one the
+    /// appliance refuses, below zero or past what 32 bits hold, is refused
+    /// here in plain words.
+    ///
+    /// Perturbation: in `pick_ask`, drop the read of `scale_refused`, and
+    /// -2 is taken.
     #[test]
     fn a_picks_form_is_taken_in_its_shape() {
         let ask = pick_ask(&fields(&decoder())).unwrap();
@@ -1793,8 +1801,23 @@ mod tests {
         adapter[1] = ("role", "adapter");
         adapter.push(("scale", "0.75"));
         assert_eq!(pick_ask(&fields(&adapter)).unwrap().scale, Some(0.75));
-        adapter[5] = ("scale", "-2");
-        assert_eq!(pick_ask(&fields(&adapter)).unwrap().scale, Some(-2.0));
+        // The appliance's own range, its ends and a negative zero taken.
+        for (text, scale) in [
+            ("0", 0.0),
+            ("-0.0", -0.0),
+            ("3.4028234663852886e38", f64::from(f32::MAX)),
+        ] {
+            adapter[5] = ("scale", text);
+            assert_eq!(pick_ask(&fields(&adapter)).unwrap().scale, Some(scale));
+        }
+        for text in ["-2", "-1e-9", "3.402823466385289e38", "1e39"] {
+            adapter[5] = ("scale", text);
+            let why = pick_ask(&fields(&adapter)).expect_err(text);
+            assert!(
+                why.starts_with("an adapter's scale is from 0 to 3.4028234663852886e38, "),
+                "{why}"
+            );
+        }
     }
 
     /// **A crafted pick naming a second model, a second adapter role or the

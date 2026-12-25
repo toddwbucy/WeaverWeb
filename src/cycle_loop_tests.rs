@@ -248,6 +248,49 @@ async fn the_loop_editor_is_drawn_by_grant_and_saves_by_operator_alone() {
     assert!(s.loop_head(&karl).await.unwrap().is_none());
 }
 
+/// **The editor says the characters that do not show** (Spec 6.5): of the
+/// box's text, and at 409 of the head now standing too, each by its first
+/// one's line; a text whose every character shows says nothing, and the
+/// save takes the text as it was sent.
+///
+/// Perturbation: in `cycle_loop::editor`, count the box's text as empty, or
+/// the standing head's, and that line is missing.
+///
+/// conforms: web-a-loops-text-says-the-characters-that-do-not-show
+#[tokio::test]
+async fn the_editor_says_the_characters_that_do_not_show() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let said = "not show";
+    let head = "# one\nx\u{200b} = 1\n";
+    let (status, _, _) = save(&o, &o.bea_session, head.as_bytes(), "0").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(s.loop_head(&karl).await.unwrap().unwrap().text, head);
+    let one = "One character of this text does not show: U+200B, on line 2.";
+    let (_, page) = column(&o, &o.bea_session).await;
+    assert_eq!(page.matches(one).count(), 1, "{page}");
+
+    let mine = "\u{2066}\u{2069}y = 2\n";
+    let (status, _, page) = save(&o, &o.bea_session, mine.as_bytes(), "0").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    let (at, two) = (
+        page.find(one).expect("the head's"),
+        page.find("2 characters of this text do not show, the first of them U+2066, on line 1.")
+            .expect("the person's"),
+    );
+    let head_at = page.find("The head now standing").unwrap();
+    let box_at = page.find("<textarea name=\"text\"").unwrap();
+    assert!(head_at < at && at < two && two < box_at, "{page}");
+
+    let (status, _, _) = save(&o, &o.bea_session, ONE.as_bytes(), "1").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, page) = column(&o, &o.bea_session).await;
+    assert!(!page.contains(said), "{page}");
+}
+
 /// **A form not of the editor's shape is 400 with no record**, before the
 /// session or the grant is read (Spec 2.13): no text, no version, a value
 /// twice, a version that is not a number, and an agent's identity not of

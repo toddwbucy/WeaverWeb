@@ -1093,14 +1093,17 @@ async fn the_agents_list_counts_the_requests_a_person_may_carry_out() {
 ///
 /// Perturbation: read the head's text for the request, and the column holds
 /// the later version's; drop the line of a later version, and it is
-/// missing.
+/// missing; drop the line of what does not show, and it is missing; in
+/// `cycle.js`, drop the keep of an open details element, and the script
+/// does not hold it.
 ///
 /// conforms: web-a-staged-request-is-carried-out-by-a-persons-click-alone
+/// conforms: web-a-loops-text-says-the-characters-that-do-not-show
 #[tokio::test]
 async fn the_staged_column_holds_the_staged_versions_own_text() {
     let Some(o) = rig().await else { return };
     on_hooks(&o).await;
-    let staged_text = "# the staged one <b>&\nx = 1\n";
+    let staged_text = "# the staged one <b>&\nx = 1\ny\u{202e} = 2\u{200b}\n";
     let loop_id = version(&o, staged_text).await;
     let request = stage(&o, &o.bea, Kind::Install, "triage", Some((3, &loop_id)))
         .await
@@ -1124,6 +1127,17 @@ async fn the_staged_column_holds_the_staged_versions_own_text() {
     assert!(!page.contains("<b>&"), "escaped: {page}");
     assert!(decoded(&page).contains(staged_text), "{page}");
     assert!(!page.contains("is saved after it"), "{page}");
+    // What does not show is counted beside the text, before it is opened,
+    // and the Install stands as it did.
+    let unshown =
+        "2 characters of this text do not show, the first of them U+202E, on line 3.</p><details>";
+    assert!(page.contains(unshown), "{page}");
+    assert!(page.contains(">Install</button>"), "{page}");
+    // A turn drawn in place keeps the column while the text is open.
+    assert!(
+        include_str!("../assets/surfaces/cycle.js")
+            .contains("if (drawn.querySelector(\"details[open]\")) return true;")
+    );
 
     let later = version(&o, "# the later one\nx = 2\n").await;
     assert_ne!(later, loop_id);

@@ -99,6 +99,16 @@ impl Cache {
         })
     }
 
+    /// **A test's own cache**: `models` under `dir`, made where it does not
+    /// stand. A rig that needs no particular cache takes this one, since
+    /// the listener and the puller each hold a cache as a value.
+    #[cfg(test)]
+    pub(crate) fn under(dir: &Path) -> Cache {
+        let root = dir.join("models");
+        std::fs::create_dir_all(&root).expect("the test's cache is made");
+        Cache::at(&root).expect("a directory just made is a cache")
+    }
+
     /// **The same cache, its folders made 0755** (Spec 8.3): the transfer's,
     /// so the agent's account reads what admin-con's account wrote.
     pub fn with_modes(mut self) -> Cache {

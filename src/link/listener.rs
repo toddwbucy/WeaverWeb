@@ -15,6 +15,8 @@
 //! conforms: web-a-held-turn-is-read-from-the-trace-and-cleared-by-its-end
 //! conforms: web-a-busy-answer-to-a-held-turn-is-asked-again-until-the-hold-clears
 //! conforms: web-link-takes-the-feed-only-where-the-hello-states-it
+//! conforms: web-the-catch-is-open-before-a-door-accepts
+//! conforms: web-the-not-asked-alert-says-which-bound-passed
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -918,6 +920,13 @@ pub enum VerbError {
     /// The ask did not reach its enqueue within its bound, a store or a
     /// queue of asks too slow: the server's failure, and nothing was asked.
     Stalled,
+    /// **The ask did not reach its enqueue by its asker's deadline** (Spec
+    /// 2.17), the bound the hooks' door gives an act, where that came
+    /// before the listener's own silence bound: nothing was asked. Its own
+    /// refusal, so the alert and the log line say which bound passed and
+    /// do not read as a store or a queue the listener's bound found slow
+    /// (#517).
+    PastAskersDeadline,
     /// The server is taking no more asks now, or none more of this
     /// person's: nothing was asked and nothing recorded.
     Shed,
@@ -979,6 +988,10 @@ impl std::fmt::Display for VerbError {
             VerbError::Stalled => write!(
                 f,
                 "the ask was not made within its bound; nothing was asked"
+            ),
+            VerbError::PastAskersDeadline => write!(
+                f,
+                "the ask was not made by its asker's deadline, which came before the server's own bound; nothing was asked"
             ),
             VerbError::Shed => write!(
                 f,
@@ -2416,9 +2429,9 @@ struct Inner {
     /// completes, so its bound can be watched.
     #[cfg(test)]
     stall_next_setup: std::sync::atomic::AtomicBool,
-    /// **The model cache a pull is served from** (Spec 8.3), set once the
-    /// server has it; none, and every pull is refused `cache_fault`.
-    models: std::sync::RwLock<Option<crate::hugging_face::cache::Cache>>,
+    /// **The model cache a pull is served from** (Spec 8.3, 2.15): a
+    /// value, given at the start, since the server always holds one.
+    models: crate::hugging_face::cache::Cache,
     /// **The trace's catch** (Spec 7.11), where the server keeps a trace
     /// store.
     catch: std::sync::RwLock<Option<crate::link::catch::Catch>>,
@@ -2625,13 +2638,38 @@ impl Listener {
     /// recorded as connected, and only then accepts. The notification
     /// channel for revocations is subscribed before the first accept, so
     /// no revocation committed after this returns can be missed.
+    ///
+    /// **`models` is the model cache pulls are served from** (Spec 8.3),
+    /// at every start: the server's own, and a test's a directory of its
+    /// own. A value (Spec 2.15), so a listener with none is not built, and
+    /// the compiler says so:
+    ///
+    /// ```compile_fail,E0308
+    /// use weaver_web::link::{authority::Authority, listener::Listener};
+    /// # async fn f(store: weaver_web::store::Store, authority: &Authority) {
+    /// let silence = std::time::Duration::from_secs(60);
+    /// Listener::start(store, authority, "127.0.0.1:0", silence, None).await.unwrap();
+    /// # }
+    /// ```
+    ///
+    /// The same call with a cache compiles, which is the pin's other half:
+    ///
+    /// ```no_run
+    /// use weaver_web::hugging_face::cache::Cache;
+    /// use weaver_web::link::{authority::Authority, listener::Listener};
+    /// # async fn f(store: weaver_web::store::Store, authority: &Authority, models: Cache) {
+    /// let silence = std::time::Duration::from_secs(60);
+    /// Listener::start(store, authority, "127.0.0.1:0", silence, models).await.unwrap();
+    /// # }
+    /// ```
     pub async fn start(
         store: Store,
         authority: &Authority,
         listen: &str,
         silence: Duration,
+        models: crate::hugging_face::cache::Cache,
     ) -> anyhow::Result<Self> {
-        Self::start_with(store, authority, listen, silence, None).await
+        Self::start_with(store, authority, listen, silence, None, models).await
     }
 
     /// **Start, writing the operations log** (Spec 2.14) at the path the
@@ -2643,8 +2681,18 @@ impl Listener {
         listen: &str,
         silence: Duration,
         operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
     ) -> anyhow::Result<Self> {
-        Self::start_doors(store, authority, listen, None, silence, operations_log).await
+        Self::start_doors(
+            store,
+            authority,
+            listen,
+            None,
+            silence,
+            operations_log,
+            models,
+        )
+        .await
     }
 
     /// **Start with two doors** (Spec 8): `listen` is the management door,
@@ -2657,7 +2705,75 @@ impl Listener {
         data_door: Option<&str>,
         silence: Duration,
         operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
     ) -> anyhow::Result<Self> {
+        Self::start_opening(
+            store,
+            authority,
+            listen,
+            data_door,
+            silence,
+            operations_log,
+            models,
+            |_| async { Ok(()) },
+        )
+        .await
+    }
+
+    /// **Start with the trace's catch open before a door accepts** (Spec
+    /// 7.11): the server's own start. The catch reads every feed's and run's
+    /// file against the catalog, which takes its time on a large store, and
+    /// an admin-con admitted before it ended would be sent no next line and
+    /// leave the agent a stored alert for a condition of the start alone
+    /// (#515). So the doors are bound, the store's lock held and the link
+    /// state reset, then the catch opens, and only then is a connection
+    /// accepted: one dialed meanwhile waits at its door and is served its
+    /// next line as its first. A catch that cannot open is the start's
+    /// refusal, with nothing accepted.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_catching(
+        store: Store,
+        authority: &Authority,
+        listen: &str,
+        data_door: Option<&str>,
+        silence: Duration,
+        operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
+        catch: crate::link::catch::Config,
+    ) -> anyhow::Result<Self> {
+        Self::start_opening(
+            store,
+            authority,
+            listen,
+            data_door,
+            silence,
+            operations_log,
+            models,
+            |listener| async move { listener.catch_into(catch).await },
+        )
+        .await
+    }
+
+    /// **The start, with what must stand before a door accepts** (Spec 7.11,
+    /// 8): `before_accept` runs on the listener once its doors are bound,
+    /// its lock held and its state reset, and before the first accept, so
+    /// no connection is served ahead of what it lays. Where it fails the
+    /// start fails with its error, and nothing was accepted.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn start_opening<F, Opened>(
+        store: Store,
+        authority: &Authority,
+        listen: &str,
+        data_door: Option<&str>,
+        silence: Duration,
+        operations_log: Option<std::path::PathBuf>,
+        models: crate::hugging_face::cache::Cache,
+        before_accept: F,
+    ) -> anyhow::Result<Self>
+    where
+        F: FnOnce(Listener) -> Opened,
+        Opened: Future<Output = anyhow::Result<()>>,
+    {
         if silence.as_secs() < LEAST_SILENCE_SECS {
             anyhow::bail!(
                 "the silence bound is {silence:?}, under the {LEAST_SILENCE_SECS} s the cadence rule admits"
@@ -2808,7 +2924,7 @@ impl Listener {
                 stall_next_first: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 stall_next_setup: std::sync::atomic::AtomicBool::new(false),
-                models: std::sync::RwLock::new(None),
+                models,
                 catch: std::sync::RwLock::new(None),
                 trace_full_order: Mutex::new(HashMap::new()),
                 #[cfg(test)]
@@ -2847,6 +2963,14 @@ impl Listener {
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
             }),
         };
+        // **Before the first accept** (Spec 7.11): the doors are bound, so a
+        // connector that dials now waits at its door, and is accepted only
+        // once this has ended. The server's start opens the trace's catch
+        // here.
+        if let Err(e) = before_accept(listener.clone()).await {
+            listener.stop_now();
+            return Err(e);
+        }
         match data_address {
             Some(data) => tracing::info!(
                 "link listening under epoch {epoch}: the management door on {address}, the data door on {data}"
@@ -3080,18 +3204,13 @@ impl Listener {
         self.inner.address
     }
 
-    /// **Serve pulls from this model cache** (Spec 8.3): what `admin-con
-    /// setup pull` is served from. Unset, every pull is refused
-    /// `cache_fault`.
-    pub fn serve_models_from(&self, cache: Option<crate::hugging_face::cache::Cache>) {
-        *self.inner.models.write().unwrap() = cache;
-    }
-
     /// **The trace's catch over the trace store** (Spec 7.11): opened over
     /// the listener's store, alerts and window, each file cut back to its
     /// catalog and the lines synced past it taken again, then kept for
-    /// every feed connection after.
-    pub async fn catch_into(&self, cfg: crate::link::catch::Config) -> anyhow::Result<()> {
+    /// every feed connection after. The crate's own: the server opens its
+    /// catch through `start_catching` and no other way, before a door
+    /// accepts, and a test opens one on a listener it started with none.
+    pub(crate) async fn catch_into(&self, cfg: crate::link::catch::Config) -> anyhow::Result<()> {
         let catch = crate::link::catch::Catch::open(
             self.inner.store.clone(),
             cfg,
@@ -3993,9 +4112,10 @@ impl Listener {
     /// or by its own silence bound, whichever comes first, so a caller
     /// whose own wait is shorter than the listener's gets its answer within
     /// it and leaves no task behind that could enqueue later. Past `by`
-    /// before the enqueue the ask is refused `Stalled`, nothing asked; an
-    /// ask enqueued by `by` is the caller's to wait for, and its outcome is
-    /// written at admin's answer as any ask's.
+    /// before the enqueue the ask is refused `PastAskersDeadline`, nothing
+    /// asked, or `Stalled` where the listener's own bound was the earlier;
+    /// an ask enqueued by `by` is the caller's to wait for, and its outcome
+    /// is written at admin's answer as any ask's.
     pub async fn ask_under_by(
         &self,
         admission: Admission,
@@ -4052,12 +4172,27 @@ impl Listener {
                 Err(VerbError::NotConnected
                     | VerbError::Busy
                     | VerbError::Stalled
+                    | VerbError::PastAskersDeadline
                     | VerbError::Audit
                     | VerbError::Lost
                     | VerbError::OutsideCeiling { .. }
                     | VerbError::Server(_))
             );
         if raises && let Err(refused) = &asked {
+            // **Which bound passed** (Spec 2.14, 2.17): the asker's
+            // deadline is not the listener's silence bound, and the alert
+            // names it, with whose it was.
+            let detail = match refused {
+                VerbError::PastAskersDeadline => format!(
+                    "the bound that passed was the deadline the ask's asker gave, {}, and not the server's own silence bound of {:?}",
+                    match asker.hooks {
+                        Some(_) => "the hooks' door's for an act through admin-con",
+                        None => "its caller's",
+                    },
+                    self.inner.silence
+                ),
+                _ => String::new(),
+            };
             self.inner.alerts.raise(failure_of(
                 agent,
                 plane,
@@ -4067,7 +4202,7 @@ impl Listener {
                 Raised {
                     kind: AlertKind::Refused,
                     summary: format!("{subject} was not asked: {refused}"),
-                    detail: String::new(),
+                    detail,
                     reason: serde_json::json!({ "refusal": refused.to_string() }),
                     options: Vec::new(),
                     outcome: "refused",
@@ -5042,8 +5177,10 @@ impl Inner {
     /// by it, without judging the peer silent, and the deadline is the
     /// earlier of it and the silence bound's, so past it the ask is refused
     /// before its first record, or in the record step with its first
-    /// answered `failed`, and never enqueued. Without it, the ask runs as
-    /// before.
+    /// answered `failed`, and never enqueued. **Where it is the bound that
+    /// passed, the refusal is `PastAskersDeadline`** and the log line says
+    /// so (Spec 2.14); `Stalled` is the listener's own bound. Without it,
+    /// the ask runs as before.
     async fn ask_held(
         &self,
         asker: &Asker,
@@ -5075,8 +5212,11 @@ impl Inner {
         let beside = act.beside();
         let needs = act.needs();
         let by_passed = |what: &str| {
-            tracing::error!("{agent}: a person's {verb} was not asked: {what}");
-            VerbError::Stalled
+            tracing::error!(
+                "{agent}: a person's {verb} was not asked: {what}, a bound shorter than the listener's own {:?}",
+                self.silence
+            );
+            VerbError::PastAskersDeadline
         };
         let reserved = match by {
             None => self.reserve(agent, plane).await,
@@ -5108,11 +5248,23 @@ impl Inner {
         let own = start + self.silence;
         let deadline = by.map_or(own, |by| by.min(own));
         let within = deadline.saturating_duration_since(start);
+        // **Whose bound the deadline is** (Spec 2.14, 2.17): the asker's
+        // where it comes before the listener's own, and then the refusal
+        // and the log line name it.
+        let askers = by.is_some_and(|by| by < own);
         let stalled = |what: &str| {
-            tracing::error!(
-                "{agent}: a person's {verb} was not asked: {what} did not complete within {within:?}"
-            );
-            VerbError::Stalled
+            if askers {
+                tracing::error!(
+                    "{agent}: a person's {verb} was not asked: {what} did not complete within {within:?}, what its asker's deadline left it, a bound shorter than the listener's own {:?}",
+                    self.silence
+                );
+                VerbError::PastAskersDeadline
+            } else {
+                tracing::error!(
+                    "{agent}: a person's {verb} was not asked: {what} did not complete within {within:?}"
+                );
+                VerbError::Stalled
+            }
         };
         let server = |what: &str, e: anyhow::Error| {
             tracing::error!("{agent}: a person's {verb} was not asked: {what}: {e:#}");
@@ -5469,10 +5621,9 @@ impl Inner {
         // **Never enqueued past the caller's deadline**, though every await
         // before it was ready at its first poll: the caller has answered
         // that nothing was asked, and `Unsent` answers the first `failed`.
+        // The refusal names whichever bound came first, as `stalled` does.
         if by.is_some_and(|by| tokio::time::Instant::now() >= by) {
-            return Err(by_passed(
-                "the enqueue was not reached by its asker's deadline",
-            ));
+            return Err(stalled("the step to the enqueue"));
         }
         // **The enqueue, through the slot reserved before the hold**: no
         // wait, so nothing of the peer runs under the hold.
@@ -8371,15 +8522,7 @@ async fn serve_pull(
         refuse(tx, writer, refusal).await;
         return;
     };
-    let cache = inner.models.read().unwrap().clone();
-    let Some(cache) = cache else {
-        let refusal = refused(
-            Refusal::CacheFault,
-            "the server has no model cache configured".to_owned(),
-        );
-        refuse(tx, writer, refusal).await;
-        return;
-    };
+    let cache = inner.models.clone();
     let (repository, name, bytes) = (
         servable.repository.clone(),
         servable.blob.clone(),
@@ -11272,11 +11415,11 @@ impl Inner {
     }
 
     /// **The feed's next line, as the catch holds it** (Spec 7.11), none
-    /// where the server's catch is not open or the catalog cannot be read,
-    /// each said. The server always keeps a trace store (its default where
-    /// the config names none), and its catch opens just after the listener
-    /// starts, so a feed asked in that moment, or of a listener a test
-    /// starts with no catch, meets none.
+    /// where the listener's catch is not open or the catalog cannot be
+    /// read, each said. The server always keeps a trace store (its default
+    /// where the config names none), and its catch is open before its doors
+    /// accept (`start_catching`), so only a listener a test starts with no
+    /// catch meets none.
     async fn feed_next(&self, agent: &AgentId) -> Option<ToClient> {
         let Some(catch) = self.catch() else {
             let summary = "admin-con carries the trace's feed and the server's catch is not open: the agent's trace is not caught, and the agent's service holds its lines".to_owned();

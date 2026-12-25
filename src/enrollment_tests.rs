@@ -74,6 +74,7 @@ async fn rig() -> Option<Rig> {
         "127.0.0.1:0",
         SILENCE,
         Some(dir.path().join("operations.log")),
+        crate::hugging_face::cache::Cache::under(dir.path()),
     )
     .await
     .unwrap();
@@ -89,7 +90,7 @@ async fn rig() -> Option<Rig> {
     let puller = crate::hugging_face::pull::Puller::start(
         fresh.store.clone(),
         client.clone(),
-        None,
+        crate::hugging_face::cache::Cache::under(dir.path()),
         dir.path().join("authority"),
         crate::hugging_face::pull::Settings::default(),
     );
@@ -2477,7 +2478,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let s = rig.store();
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
@@ -2777,7 +2778,7 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_with_none() {
     let s = rig.store();
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;

@@ -104,7 +104,7 @@ impl Default for Settings {
 struct Inner {
     store: Store,
     client: Client,
-    cache: Option<Cache>,
+    cache: Cache,
     authority_dir: PathBuf,
     settings: Settings,
     wake: Notify,
@@ -189,10 +189,29 @@ enum Fetch {
 impl Puller {
     /// **The puller started**: its task reads the running pull first, so
     /// one the server's stop interrupted resumes here.
+    ///
+    /// **Its cache is a value** (Spec 2.15): the server always holds one,
+    /// so a puller with none is not built, and the compiler says so:
+    ///
+    /// ```compile_fail,E0308
+    /// use weaver_web::hugging_face::{Client, pull::{Puller, Settings}};
+    /// # fn f(store: weaver_web::store::Store, client: Client) {
+    /// Puller::start(store, client, None, "/authority".into(), Settings::default());
+    /// # }
+    /// ```
+    ///
+    /// The same call with a cache compiles, which is the pin's other half:
+    ///
+    /// ```no_run
+    /// use weaver_web::hugging_face::{Client, cache::Cache, pull::{Puller, Settings}};
+    /// # fn f(store: weaver_web::store::Store, client: Client, cache: Cache) {
+    /// Puller::start(store, client, cache, "/authority".into(), Settings::default());
+    /// # }
+    /// ```
     pub fn start(
         store: Store,
         client: Client,
-        cache: Option<Cache>,
+        cache: Cache,
         authority_dir: PathBuf,
         settings: Settings,
     ) -> Puller {
@@ -218,9 +237,11 @@ impl Puller {
         Puller { inner }
     }
 
-    /// The cache, where `model_cache` is set.
-    pub fn cache(&self) -> Option<&Cache> {
-        self.inner.cache.as_ref()
+    /// **The cache** (Spec 2.15): the directory `model_cache` names, or
+    /// its default. A value: the server always holds one, checked at its
+    /// start.
+    pub fn cache(&self) -> &Cache {
+        &self.inner.cache
     }
 
     /// **How many pulls download at once**, as the dispatcher bounds them.
@@ -281,8 +302,8 @@ impl Puller {
 
     /// **An admin's ask of a pull**, after its first record: the rows
     /// written in the admin's transaction with the `ok` outcome, then the
-    /// task woken. Refused where no cache is set, where a file's path is out
-    /// of its shape or no file is asked, and where the queue is full.
+    /// task woken. Refused where a file's path is out of its shape or no
+    /// file is asked, and where the queue is full.
     #[allow(clippy::too_many_arguments)]
     pub async fn ask(
         &self,
@@ -306,9 +327,8 @@ impl Puller {
     /// **An ask of a pull whose rows `write` lands**, after its first
     /// record: the setup's pick writes its pull with its role's row in one
     /// transaction (Spec 6.2), and the cache's page writes it alone.
-    /// Refused before `write` where no cache is set, where a file's path is
-    /// out of its shape or no file is asked, and by `write` where the queue
-    /// is full. Every answer of `write` wakes the puller. **A pull the
+    /// Refused before `write` where a file's path is out of its shape or no
+    /// file is asked, and by `write` where the queue is full. Every answer of `write` wakes the puller. **A pull the
     /// write replaced** is told of its cancel before the wake, so its task
     /// stops before the new pull is dispatched: where the write landed and
     /// the row reads `cancelled`, or the row could not be read back (#263's
@@ -330,9 +350,6 @@ impl Puller {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<Result<(), Refusal>>>,
     {
-        if self.inner.cache.is_none() {
-            return Ok(Err(Refusal::NoModelCache));
-        }
         if !is_commit(commit) {
             return Ok(Err(Refusal::Name(
                 "a pull names a 40-hex commit and never a branch".into(),
@@ -587,7 +604,8 @@ fn gigabytes(bytes: u64) -> String {
 ///   nothing running it is never held back here: its step 3 refuses it
 ///   with its reason where the disk is too small.
 async fn wants_space(inner: &Inner, pull: &Pull) -> anyhow::Result<Option<String>> {
-    let (Some(cache), Some(repo)) = (inner.cache.as_ref(), RepoId::parse(&pull.repository)) else {
+    let cache = &inner.cache;
+    let Some(repo) = RepoId::parse(&pull.repository) else {
         return Ok(None);
     };
     let mine = inner.store.pull_files(&pull.pull_id).await?;
@@ -697,9 +715,9 @@ async fn download_task(inner: Arc<Inner>, pull: Pull) {
         pull_id: pull.pull_id.clone(),
     };
     #[cfg(test)]
-    if let Some(cache) = &inner.cache {
+    {
         let mut panics = PANIC_NEXT_DOWNLOAD.lock().unwrap();
-        if let Some(at) = panics.iter().position(|root| root == cache.root()) {
+        if let Some(at) = panics.iter().position(|root| root == inner.cache.root()) {
             panics.remove(at);
             drop(panics);
             panic!("a test's panic in the pull {}'s download", pull.pull_id);
@@ -735,10 +753,7 @@ pub(crate) static PANIC_NEXT_DOWNLOAD: std::sync::Mutex<Vec<PathBuf>> =
 /// The cache and the repository a pull runs against, and its commit
 /// checked.
 fn prepared<'a>(inner: &'a Inner, pull: &Pull) -> Result<(&'a Cache, RepoId), Ended> {
-    let cache = inner
-        .cache
-        .as_ref()
-        .ok_or_else(|| failed("no model_cache is set, so the pull cannot run"))?;
+    let cache = &inner.cache;
     let repo = RepoId::parse(&pull.repository)
         .ok_or_else(|| failed("the pull's repository is not of its shape"))?;
     if !is_commit(&pull.commit) {

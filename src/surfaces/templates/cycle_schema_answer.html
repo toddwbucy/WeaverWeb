@@ -1,0 +1,12 @@
+{#- **A schema write's answer** (Spec 6.5, act c): drawn under the column's
+    forms, and on the page of its own where the column could not be drawn
+    again, so the two cannot drift. No inline script. -#}
+  <p class="crumb" id="schema-answer">{{ a.head }}: {{ a.source }}</p>
+  {%- if a.landed %}
+  <p class="found" role="status">{{ a.said }}</p>
+  {%- else %}
+  <p class="note read" role="alert">{{ a.said }}</p>
+  {%- endif %}
+  {%- if let Some(raw) = a.raw %}
+  <pre class="raw">{{ raw }}</pre>
+  {%- endif %}

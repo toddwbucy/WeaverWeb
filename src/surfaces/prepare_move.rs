@@ -418,7 +418,31 @@ pub(crate) async fn move_view(
     })
 }
 
-/// **Lay schema** (`POST`, Spec 6.4, 7.9): the form parsed (400); the
+/// **A lay refused before admin answered it.**
+pub(crate) enum LayRefused {
+    /// An answer drawn as it stands: an identity or a form not of its
+    /// shape, no session, no grant at all, the admission, a fault.
+    Answer(Response),
+    /// A refusal in a sentence, at its status, which each page draws its
+    /// own way: the grant of `lay-schema` (403), the lay the store holds
+    /// that cannot be made (422), or one that is not the page's (409).
+    Said(StatusCode, String),
+}
+
+/// **A lay asked**: what came of it, in the page's words, and admin's
+/// answer as it came where admin answered.
+pub(crate) struct LayAnswered {
+    pub(crate) status: StatusCode,
+    pub(crate) came: super::ask::Came,
+    pub(crate) said: String,
+    /// **admin's object, verbatim** (Spec 6.5, act c), where admin
+    /// answered: the object as the verb's own page draws it, or the text
+    /// admin sent where that was no object.
+    pub(crate) raw: Option<String>,
+}
+
+/// **Lay schema's steps and its ask** (Spec 6.4, 7.9), for the Schema tab
+/// and the data cycle alike: the form parsed (400); the
 /// session, the admission and any grant on the agent (none answered as an
 /// unknown agent, one refusal record naming [`LAY_ACTION`]); then the grant
 /// of `lay-schema` (403, one refusal record naming it, before the store's
@@ -428,38 +452,44 @@ pub(crate) async fn move_view(
 /// person's `lay_schema` through the held ask, whose grant, ceiling and
 /// capability are checked under its hold, and the answer kept beside the
 /// lay's record.
-pub async fn lay(
-    store: Store,
+pub(crate) async fn lay_asked(
+    store: &Store,
     seams: &Seams,
-    headers: HeaderMap,
-    agent: String,
-    body: axum::body::Bytes,
-) -> Response {
-    if !crate::store::identity::is_agent_id(&agent) {
-        return (
-            StatusCode::BAD_REQUEST,
-            "the agent asked for is not of its identity's shape",
-        )
-            .into_response();
+    headers: &HeaderMap,
+    agent: &str,
+    body: &[u8],
+) -> Result<LayAnswered, LayRefused> {
+    if !crate::store::identity::is_agent_id(agent) {
+        return Err(LayRefused::Answer(
+            (
+                StatusCode::BAD_REQUEST,
+                "the agent asked for is not of its identity's shape",
+            )
+                .into_response(),
+        ));
     }
-    let (read, digest) = match parse_move(&body, "staged", NOT_THE_LAY_FORM) {
+    let (read, digest) = match parse_move(body, "staged", NOT_THE_LAY_FORM) {
         Ok(read) => read,
-        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        Err(why) => {
+            return Err(LayRefused::Answer(
+                (StatusCode::BAD_REQUEST, why).into_response(),
+            ));
+        }
     };
     let Admitted {
         id,
         asker,
         admission,
         ..
-    } = match admitted(&store, seams, &headers, &agent, LAY_ACTION).await {
+    } = match admitted(store, seams, headers, agent, LAY_ACTION).await {
         Ok(a) => a,
-        Err(answer) => return answer,
+        Err(answer) => return Err(LayRefused::Answer(answer)),
     };
     // **The grant of `lay-schema` before any store fact** (#489): a person
     // holding some role on the agent but not the line learns nothing of
     // what the store holds; 403, one refusal record naming it.
     match super::ask::carried(
-        &store,
+        store,
         &asker,
         &id,
         "lay-schema",
@@ -469,22 +499,21 @@ pub async fn lay(
     .await
     {
         Ok(None) => {}
-        Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
-        Err(answer) => return answer,
+        Ok(Some(why)) => return Err(LayRefused::Said(StatusCode::FORBIDDEN, why.to_owned())),
+        Err(answer) => return Err(LayRefused::Answer(answer)),
     }
-    let (lay, named) = match lay_prepared(&store, &id).await {
+    let (lay, named) = match lay_prepared(store, &id).await {
         Ok(Ok(lay)) => lay,
         Ok(Err((why, detail))) => {
-            return (
+            return Err(LayRefused::Said(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 detail.unwrap_or_else(|| why.to_owned()),
-            )
-                .into_response();
+            ));
         }
-        Err(e) => return fault(e),
+        Err(e) => return Err(LayRefused::Answer(fault(e))),
     };
     if lay.version_id() != read || lay.sha256() != digest {
-        return (StatusCode::CONFLICT, LAY_STALE).into_response();
+        return Err(LayRefused::Said(StatusCode::CONFLICT, LAY_STALE.to_owned()));
     }
     let queries = lay.queries().to_vec();
     let (listener, task_store, task_asker, task_id) = (
@@ -524,7 +553,16 @@ pub async fn lay(
         answer
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
-    let (status, _, outcome) = match said_of(
+    // admin's object as it came, for the page that draws it verbatim.
+    let raw = match &asked {
+        Ok(Ok(Ok(outcome))) => outcome
+            .answer
+            .as_ref()
+            .map(|a| serde_json::to_string_pretty(a).unwrap_or_default())
+            .or_else(|| outcome.raw_stdout.clone()),
+        _ => None,
+    };
+    match said_of(
         asked,
         |outcome| {
             let again = outcome
@@ -548,10 +586,41 @@ pub async fn lay(
         LAY_NOT_CONFIRMED,
         WRITE_PENDING,
     ) {
-        Ok(said) => said,
-        Err(answer) => return *answer,
-    };
-    super::prepare_schema::move_answered(&store, seams, &headers, &agent, status, outcome).await
+        Ok((status, came, said)) => Ok(LayAnswered {
+            status,
+            came,
+            said,
+            raw,
+        }),
+        Err(answer) => Err(LayRefused::Answer(*answer)),
+    }
+}
+
+/// **Lay schema** (`POST`, Spec 6.4, 7.9), on the Schema tab:
+/// [`lay_asked`], a refusal before the ask answered in its sentence at its
+/// status, and what came of the ask said in the Move pane.
+pub async fn lay(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    match lay_asked(&store, seams, &headers, &agent, &body).await {
+        Ok(answered) => {
+            super::prepare_schema::move_answered(
+                &store,
+                seams,
+                &headers,
+                &agent,
+                answered.status,
+                answered.said,
+            )
+            .await
+        }
+        Err(LayRefused::Answer(answer)) => answer,
+        Err(LayRefused::Said(status, why)) => (status, why).into_response(),
+    }
 }
 
 /// A lay's answer this server could not keep (Spec 7.9).

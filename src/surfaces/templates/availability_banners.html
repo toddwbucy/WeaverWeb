@@ -3,7 +3,7 @@
     15 s, and its held turn where the page or the re-fetch read the
     listener's view. No other agent's. No inline script. -#}
 {%- if let Some(held) = chrome.held %}
-<p class="unavailable held" role="status"><a href="/agents/{{ held.agent_id }}/loop#chat">{{ held.label }}</a>: turn held, waiting for an answer</p>
+<p class="unavailable held" role="status"><a href="/agents/{{ held.agent_id }}/cycle#chat">{{ held.label }}</a>: turn held, waiting for an answer</p>
 {%- endif %}
 {%- for banner in chrome.banners %}
 <p class="unavailable" role="status"><a href="/agents/{{ banner.agent_id }}">{{ banner.label }}</a>: {{ banner.says }} ({{ banner.since }})</p>

@@ -126,6 +126,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         two_doors.then_some("127.0.0.1:0"),
         silence,
         Some(dir.path().join("operations.log")),
+        crate::hugging_face::cache::Cache::under(dir.path()),
     )
     .await
     .unwrap();
@@ -169,7 +170,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
     let puller = crate::hugging_face::pull::Puller::start(
         fresh.store.clone(),
         crate::hugging_face::Client::with_base("http://127.0.0.1:9/").unwrap(),
-        None,
+        crate::hugging_face::cache::Cache::under(dir.path()),
         dir.path().join("authority"),
         crate::hugging_face::pull::Settings::default(),
     );
@@ -232,6 +233,7 @@ impl Rig {
             "127.0.0.1:0",
             Duration::from_secs(60),
             Some(self.dir.path().join("operations.log")),
+            crate::hugging_face::cache::Cache::under(self.dir.path()),
         )
         .await
         .unwrap()

@@ -1,0 +1,27 @@
+{#- **A schema write's answer where its page could not be drawn again** (Spec
+    6.5, act c): the answer, what the person typed where it was not saved,
+    and the way back to the column. It reads nothing of the store. No inline
+    script. -#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The schema's answer - weaver-web</title>
+  <link rel="stylesheet" href="/assets/surfaces/instrument.css">
+</head>
+<body>
+<main class="workspace">
+{%- if let Some(a) = answer %}
+{% include "cycle_schema_answer.html" %}
+{%- endif %}
+  <p class="note read">The page could not be drawn again after this answer (its read answered {{ read }}). The answer above stands.</p>
+{%- if let Some(text) = typed %}
+  <p class="crumb">As typed, not saved</p>
+  <textarea class="mono" id="schema-typed" aria-label="as typed, not saved" rows="28" readonly>
+{{ text }}</textarea>
+{%- endif %}
+  <p><a href="{{ back }}">Back to the schema</a></p>
+</main>
+</body>
+</html>

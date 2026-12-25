@@ -276,7 +276,7 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_database()
     let s = rig.store();
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (_, ada) = crate::admin_tests::admin(
@@ -392,7 +392,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     let s = rig.store();
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (ada_id, ada) = crate::admin_tests::admin(
@@ -704,7 +704,7 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
     let s = rig.store();
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (_, ada) = crate::admin_tests::admin(
@@ -794,10 +794,9 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     let s = rig.store();
     use crate::enrollment_tests::Enrolling;
     let listener = rig.listener().clone();
-    listener.serve_models_from(rig.puller.cache().cloned());
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
@@ -1348,7 +1347,7 @@ async fn a_check_whose_row_fails_to_write_is_kept_on_a_later_try() {
     let s = rig.store();
     let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
         s.clone(),
-        rig.puller.cache().cloned(),
+        rig.puller.cache().clone(),
         rig.puller.verified(),
     );
     let (_, ada) = crate::admin_tests::admin(

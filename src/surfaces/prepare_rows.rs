@@ -210,32 +210,21 @@ pub struct RowForm {
     pub row: Option<String>,
     pub read: i64,
     pub fields: BTreeMap<String, String>,
-    /// Posted from the agent page's Details column (`back=loop`, act 3b):
-    /// answered there.
-    pub to_loop: bool,
-}
-
-/// **The one way back a form may name**, `back=loop`: the agent page's
-/// Details column (act 3b). Any other value refuses the form.
-fn to_loop(f: &mut BTreeMap<String, String>) -> Result<bool, &'static str> {
-    match f.remove("back").as_deref() {
-        None => Ok(false),
-        Some("loop") => Ok(true),
-        Some(_) => Err(NOT_THE_ROW_FORM),
-    }
 }
 
 /// **The row form**: `staged`, `row`, `read` and `c_<column>` per column,
-/// and `back=loop` where the agent page posted it, each once and nothing
-/// else, decoded strictly; a new row (`row` empty)
+/// each once and nothing else, decoded strictly; a new row (`row` empty)
 /// read at 0, a row named at 1 or more. A field's line breaks are taken
-/// back to LF, since a browser posts a textarea's as CR LF.
+/// back to LF, since a browser posts a textarea's as CR LF. **A `back`
+/// member is refused** like any other the form does not take: `back=loop`,
+/// the ring's Details column's way back, left with the ring (Spec 6.5, act
+/// (e), R1), and a form posted from a ring page drawn before then writes
+/// nothing.
 pub fn parse_row_form(body: &[u8]) -> Result<RowForm, &'static str> {
     let mut f = fields(body, |k| {
-        matches!(k, "staged" | "row" | "read" | "back") || column_field(k).is_some()
+        matches!(k, "staged" | "row" | "read") || column_field(k).is_some()
     })
     .ok_or(NOT_THE_ROW_FORM)?;
-    let to_loop = to_loop(&mut f)?;
     let staged = f
         .remove("staged")
         .filter(|v| is_version_id(v))
@@ -265,16 +254,13 @@ pub fn parse_row_form(body: &[u8]) -> Result<RowForm, &'static str> {
         row,
         read,
         fields,
-        to_loop,
     })
 }
 
-/// **The remove form**: `staged` and `read` (1 or more), and `back=loop`
-/// where the agent page posted it, each once.
-pub fn parse_remove_form(body: &[u8]) -> Result<(String, i64, bool), &'static str> {
-    let mut f =
-        fields(body, |k| matches!(k, "staged" | "read" | "back")).ok_or(NOT_THE_ROW_FORM)?;
-    let to_loop = to_loop(&mut f)?;
+/// **The remove form**: `staged` and `read` (1 or more), each once; a
+/// `back` member is refused, as the row form's is.
+pub fn parse_remove_form(body: &[u8]) -> Result<(String, i64), &'static str> {
+    let mut f = fields(body, |k| matches!(k, "staged" | "read")).ok_or(NOT_THE_ROW_FORM)?;
     let staged = f
         .remove("staged")
         .filter(|v| is_version_id(v))
@@ -285,7 +271,7 @@ pub fn parse_remove_form(body: &[u8]) -> Result<(String, i64, bool), &'static st
         .and_then(version_of)
         .filter(|r| *r >= 1)
         .ok_or(NOT_THE_ROW_FORM)?;
-    Ok((staged, read, to_loop))
+    Ok((staged, read))
 }
 
 /// **Every line break taken to LF**, a CR LF and a lone CR alike, as a
@@ -478,13 +464,6 @@ pub struct RowsView {
     pub versions: Vec<VersionLine>,
     pub versions_said: Option<String>,
     pub outcome: Option<String>,
-    /// **Drawn in the agent page's Details column** (act 3b): the form and
-    /// the versions alone, the list being the tables column's, each form
-    /// posting `back=loop`.
-    pub details: bool,
-    /// The version drawn is the one staged now; false on a refused write's
-    /// redraw of a version no longer staged, which the Details column says.
-    pub on_staged: bool,
     /// The notes over one of the nine tables (`schema_file::fixed_rows`):
     /// `routes`'s order, the approval's rule.
     pub notes: Vec<&'static str>,
@@ -497,18 +476,6 @@ pub struct RowsView {
     pub approve: Option<ApproveView>,
     /// The table's rows carry an approval, drawn as a column of the list.
     pub approves: bool,
-}
-
-impl RowsView {
-    /// **The pane scoped to the Details column**: no list, no clear, the
-    /// new row's link on the agent page.
-    pub fn in_details(&mut self, agent: &str) {
-        self.details = true;
-        self.lines.clear();
-        self.clear = None;
-        self.more_said = None;
-        self.new_href = format!("/agents/{agent}/loop?rows={}&row=new", self.table);
-    }
 }
 
 /// A row's value as its object, empty where it holds none.
@@ -832,8 +799,6 @@ impl RowsView {
             versions: lines_of_versions,
             versions_said,
             outcome: kept.map(|k| k.outcome.clone()),
-            details: false,
-            on_staged,
             notes,
             warnings,
             approve,
@@ -1172,21 +1137,12 @@ pub async fn save(
         outcome,
         clear_refused: false,
     };
-    let (store_r, headers_r, agent_r, staged_r, table_r) =
-        (&store, &headers, &agent, &form.staged, &table);
-    let to_loop = form.to_loop;
+    let (store_r, headers_r, agent_r, staged_r) = (&store, &headers, &agent, &form.staged);
     let redraw = move |status: StatusCode, kept: RowKept| async move {
-        if to_loop {
-            super::ring::row_answered(
-                store_r, seams, headers_r, agent_r, status, table_r, staged_r, place, kept,
-            )
-            .await
-        } else {
-            rows_answered(
-                store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
-            )
-            .await
-        }
+        rows_answered(
+            store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
+        )
+        .await
     };
     match moved(&store, &id, &form.staged).await {
         Ok(None) => {}
@@ -1244,9 +1200,6 @@ pub async fn save(
         Err(answer) => return answer,
     };
     match wrote {
-        RowWrote::Done(_) if form.to_loop => {
-            Redirect::to(&format!("/agents/{agent}/loop?rows={table}&row={row_id}")).into_response()
-        }
         RowWrote::Done(_) => {
             Redirect::to(&back(&agent, &form.staged, place, &row_id)).into_response()
         }
@@ -1320,7 +1273,7 @@ pub async fn remove(
         )
             .into_response();
     }
-    let (staged, read, to_loop) = match parse_remove_form(&body) {
+    let (staged, read) = match parse_remove_form(&body) {
         Ok(form) => form,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
@@ -1354,20 +1307,12 @@ pub async fn remove(
         outcome,
         clear_refused: false,
     };
-    let (store_r, headers_r, agent_r, staged_r, table_r) =
-        (&store, &headers, &agent, &staged, &table);
+    let (store_r, headers_r, agent_r, staged_r) = (&store, &headers, &agent, &staged);
     let redraw = move |status: StatusCode, kept: RowKept| async move {
-        if to_loop {
-            super::ring::row_answered(
-                store_r, seams, headers_r, agent_r, status, table_r, staged_r, place, kept,
-            )
-            .await
-        } else {
-            rows_answered(
-                store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
-            )
-            .await
-        }
+        rows_answered(
+            store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
+        )
+        .await
     };
     match moved(&store, &id, &staged).await {
         Ok(None) => {}
@@ -1404,9 +1349,6 @@ pub async fn remove(
         Err(answer) => return answer,
     };
     match wrote {
-        RowWrote::Done(_) if to_loop => {
-            Redirect::to(&format!("/agents/{agent}/loop?rows={table}")).into_response()
-        }
         RowWrote::Done(_) => Redirect::to(&back(&agent, &staged, place, &row)).into_response(),
         RowWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
         RowWrote::NoTable => (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),
@@ -1423,8 +1365,7 @@ pub async fn remove(
 /// values with `approved_by` the person's `pe-` identity and `approved_at`
 /// now, judged by the table, saved as the next version with the source
 /// `approve` (`Store::approve_state_row`, which reads the role again). The
-/// form is a removal's, `staged` and `read`, and `back=loop` where the agent
-/// page posted it, answered there as a save is.
+/// form is a removal's, `staged` and `read`.
 pub async fn approve(
     store: Store,
     seams: &Seams,
@@ -1441,7 +1382,7 @@ pub async fn approve(
         )
             .into_response();
     }
-    let (staged, read, to_loop) = match parse_remove_form(&body) {
+    let (staged, read) = match parse_remove_form(&body) {
         Ok(form) => form,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
@@ -1499,20 +1440,12 @@ pub async fn approve(
         outcome,
         clear_refused: false,
     };
-    let (store_r, headers_r, agent_r, staged_r, table_r) =
-        (&store, &headers, &agent, &staged, &table);
+    let (store_r, headers_r, agent_r, staged_r) = (&store, &headers, &agent, &staged);
     let redraw = move |status: StatusCode, kept: RowKept| async move {
-        if to_loop {
-            super::ring::row_answered(
-                store_r, seams, headers_r, agent_r, status, table_r, staged_r, place, kept,
-            )
-            .await
-        } else {
-            rows_answered(
-                store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
-            )
-            .await
-        }
+        rows_answered(
+            store_r, seams, headers_r, agent_r, status, staged_r, place, kept,
+        )
+        .await
     };
     match moved(&store, &id, &staged).await {
         Ok(None) => {}
@@ -1585,9 +1518,6 @@ pub async fn approve(
         Err(answer) => return answer,
     };
     match wrote {
-        RowWrote::Done(_) if to_loop => {
-            Redirect::to(&format!("/agents/{agent}/loop?rows={table}&row={row}")).into_response()
-        }
         RowWrote::Done(_) => Redirect::to(&back(&agent, &staged, place, &row)).into_response(),
         RowWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
         RowWrote::NoTable => (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response(),
@@ -1776,12 +1706,8 @@ required = false
                 row: None,
                 read: 0,
                 fields: typed(&[("done", ""), ("id", "7"), ("label", "a\nb")]),
-                to_loop: false,
             }
         );
-        let back =
-            parse_row_form(b"staged=sv-0000000000000001&row=&read=0&c_id=7&back=loop").unwrap();
-        assert!(back.to_loop, "the agent page's way back");
         let form =
             parse_row_form(b"staged=sv-0000000000000001&row=sr-00000000000000aa&read=3").unwrap();
         assert_eq!(form.row.as_deref(), Some("sr-00000000000000aa"));
@@ -1797,6 +1723,8 @@ required = false
             b"staged=sv-0000000000000001&row=&read=0&c_Bad=1",
             b"staged=sv-0000000000000001&row=&read=0&c_id=%FF",
             b"staged=sv-0000000000000001&row=&read=0&back=schema",
+            // The ring's way back left with it (Spec 6.5, act (e), R1).
+            b"staged=sv-0000000000000001&row=&read=0&c_id=7&back=loop",
             b"staged=sv-0000000000000001&row=&read=0&back=loop&back=loop",
         ] {
             assert_eq!(
@@ -1806,13 +1734,13 @@ required = false
             );
         }
         assert_eq!(
-            parse_remove_form(b"staged=sv-0000000000000001&read=2&back=loop")
-                .map(|(_, _, back)| back),
-            Ok(true)
+            parse_remove_form(b"staged=sv-0000000000000001&read=2&back=loop"),
+            Err(NOT_THE_ROW_FORM),
+            "the ring's way back left with it"
         );
         assert_eq!(
             parse_remove_form(b"staged=sv-0000000000000001&read=2"),
-            Ok(("sv-0000000000000001".into(), 2, false))
+            Ok(("sv-0000000000000001".into(), 2))
         );
         assert!(parse_remove_form(b"staged=sv-0000000000000001&read=0").is_err());
         assert!(parse_remove_form(b"staged=sv-0000000000000001&read=2&row=x").is_err());

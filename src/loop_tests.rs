@@ -179,12 +179,12 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     };
     let s = o.rig.store().clone();
     let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
-    let uri = format!("/agents/{}/loop", o.karl);
+    let uri = format!("/agents/{}/loop?board=open", o.karl);
     let (none, _, unheld) = send_as(&o.rig.app, "GET", &uri, None, &cay_session).await;
     let (unknown_status, _, unknown) = send_as(
         &o.rig.app,
         "GET",
-        "/agents/ag-0000000000000000/loop",
+        "/agents/ag-0000000000000000/loop?board=open",
         None,
         &cay_session,
     )
@@ -195,7 +195,14 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
         "no grant answers as an unknown agent"
     );
     assert_eq!(none, StatusCode::NOT_FOUND);
-    let (bad, _, _) = send_as(&o.rig.app, "GET", "/agents/karl/loop", None, &cay_session).await;
+    let (bad, _, _) = send_as(
+        &o.rig.app,
+        "GET",
+        "/agents/karl/loop?board=open",
+        None,
+        &cay_session,
+    )
+    .await;
     assert_eq!(bad, StatusCode::BAD_REQUEST);
     let granted = host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
@@ -272,8 +279,8 @@ async fn which_loop_ran_is_said_from_the_row() {
 }
 
 /// **The agent page links its loop page**, under the Declare pane, for
-/// every grant holder: the agent page drawing its loop, and its board,
-/// where the wire file is, until act 7 (Spec 6.3, act 2b).
+/// every grant holder: the agent page drawing its data cycle (Spec 6.5,
+/// act (e), R1), and its board, where the wire file is, until R2.
 #[tokio::test]
 async fn the_agent_page_links_its_loop_page() {
     let Some(o) = operated(&["show"]).await else {
@@ -291,7 +298,7 @@ async fn the_agent_page_links_its_loop_page() {
     let declare = page.find("id=\"declaration\"").expect("the Declare pane");
     let link = page
         .find(&format!(
-            "<a href=\"/agents/{}/loop\">its agent page</a>, and the wire file it runs is on <a href=\"/agents/{}/loop?board=open\">its board</a>",
+            "<a href=\"/agents/{}/cycle\">its agent page</a>, and the wire file it runs is on <a href=\"/agents/{}/loop?board=open\">its board</a>",
             o.karl, o.karl
         ))
         .expect("the link");

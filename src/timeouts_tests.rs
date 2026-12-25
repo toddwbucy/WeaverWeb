@@ -117,11 +117,12 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/exchange.rs", "run", Socket),      // the box's word, under the authority lock
     ("src/link/gate_con.rs", "serve", Channel),   // the turns declined at the grace
     ("src/link/gate_con.rs", "serve", Join),      // the turns in flight at the grace
+    ("src/link/gate_enrollment.rs", "within", Reads), // the agent's enrollment lock, a mutex in memory
     ("src/link/listener.rs", "write_transfer", Reads), // a read permit, a semaphore
     ("src/link/listener.rs", "write_transfer", Join), // a cache read, its thread not cancelled
     ("src/link/listener.rs", "write_transfer", Socket), // a chunk written, within the chunk's deadline
     ("src/link/listener.rs", "write_transfer", Socket), // the flush, within the last chunk's deadline
-    ("src/link/listener.rs", "start_doors", Reads),     // the lock's ping
+    ("src/link/listener.rs", "start_opening", Reads),   // the lock's ping
     ("src/link/listener.rs", "answer_hold", Join),      // a held turn's answer asked again, 202
     ("src/link/listener.rs", "record_ask", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "enqueue", Channel),
@@ -186,7 +187,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending
     ("src/surfaces/prepare/seed.rs", "seed", Join),    // the state's seed, 202 pending
-    ("src/surfaces/prepare_move.rs", "lay", Join),     // the schema's lay, 202 pending
+    ("src/surfaces/prepare_move.rs", "lay_asked", Join), // the schema's lay, 202 pending
     ("src/surfaces/prepare_move.rs", "install", Join), // the state's install, 202 pending
     ("src/surfaces/prompt_box.rs", "waited", Join), // each of the box's reads, said pending past the wait, its ask running on
     ("src/surfaces/prompt_box.rs", "in_place", Reads), // the box read again beside a refusal's words, the words and the text as typed answered past it

@@ -65,7 +65,9 @@ impl Rig {
 }
 
 /// A rig whose config names the link and the model cache given, its
-/// Hugging Face a port nothing answers on.
+/// Hugging Face a port nothing answers on. With no `model_cache` given the
+/// rig holds a temporary one of its own, under its directory, since a
+/// server always holds a cache (Spec 2.15).
 pub(crate) async fn rig_with(
     link_listen: &str,
     link_address: Option<&str>,
@@ -123,6 +125,12 @@ pub(crate) async fn rig_tuned(
 ) -> Option<Rig> {
     let fresh = fresh_store().await?;
     let dir = crate::test_dir::tempdir().unwrap();
+    // **The rig's model cache**: the one given, or a temporary one of its
+    // own, which the listener serves and the puller writes alike.
+    let cache = match &model_cache {
+        Some(root) => crate::hugging_face::cache::Cache::at(root).unwrap(),
+        None => crate::hugging_face::cache::Cache::under(dir.path()),
+    };
     let enrollment = match link {
         Some(_) => None,
         None => {
@@ -140,6 +148,7 @@ pub(crate) async fn rig_tuned(
                 "127.0.0.1:0",
                 Duration::from_secs(4),
                 Some(dir.path().join("operations.log")),
+                cache.clone(),
             )
             .await
             .unwrap();
@@ -157,12 +166,9 @@ pub(crate) async fn rig_tuned(
         cfg.link_listen = link_listen.to_owned();
         cfg.link_address = link_address.map(str::to_owned);
     }
-    if let Some(root) = &model_cache {
-        cfg.model_cache = root.clone();
-    }
+    cfg.model_cache = cache.root().to_owned();
     tune(&mut cfg);
     let client = crate::hugging_face::Client::with_base(hugging_face).unwrap();
-    let cache = model_cache.map(|root| crate::hugging_face::cache::Cache::at(&root).unwrap());
     let puller = crate::hugging_face::pull::Puller::start(
         fresh.store.clone(),
         client.clone(),

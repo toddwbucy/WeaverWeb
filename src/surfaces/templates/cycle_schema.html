@@ -1,0 +1,184 @@
+{#- **The schema, edited in place** (Spec 6.5, act c, item 2): the loaded
+    version, the staged one and the one laid, each with its source; on
+    `open=schema` the library with Load this version, a GET that changes
+    nothing, the version's parts as links, Stage this version and Lay the
+    schema; on a part, its form. Every form is a plain post that says
+    which of two acts it is, a save or an ask of the agent, and one that
+    does not apply is drawn disabled with its reason, never hidden. A save
+    form and the version picker are marked `data-keep`, and a save form
+    `data-unsaved` where it holds what a refused save typed, so a turn
+    drawn in place keeps it (cycle.js). The
+    answer of a write stands under the forms. Drawing the column asked
+    nothing. A textarea's text starts on the line after its tag, since a
+    browser drops one newline right after it. -#}
+  <p class="note read" id="schema-loaded">{{ s.loaded }}</p>
+  <p class="note read" id="schema-staged">{{ s.staged }}</p>
+  <p class="note read" id="schema-laid">{{ s.laid }}</p>
+  {%- if let Some(said) = s.unreadable %}
+  <p class="note read" role="alert">{{ said }}</p>
+  {%- endif %}
+  {%- if let Some(said) = s.missing %}
+  <p class="note read" role="alert">{{ said }}</p>
+  {%- endif %}
+  {%- if let Some(o) = s.overview %}
+  <p class="crumb">The library</p>
+  <ul class="schema-list" id="schema-library">
+    {%- for row in o.library %}
+    <li{% if row.loaded %} class="here"{% endif %}>
+      <span>{{ row.name }}</span> <span class="pill">v{{ row.newest }}</span>
+      <form method="get" action="/agents/{{ agent_id }}/cycle" class="schema-load" data-keep>
+        <input type="hidden" name="open" value="schema">
+        {%- if let Some(shown) = s.turn %}
+        <input type="hidden" name="turn" value="{{ shown }}">
+        {%- endif %}
+        <label>Version <select name="version">
+          {%- for v in row.versions %}<option value="{{ v.version_id }}"{% if v.selected %} selected{% endif %}>v{{ v.version }}</option>{% endfor %}
+        </select></label>
+        <button type="submit">Load this version</button>
+      </form>
+    </li>
+    {%- endfor %}
+  </ul>
+  <p class="crumb">Tables</p>
+  <ul class="schema-list" id="schema-tables">
+    {%- for part in o.tables %}
+    <li><a href="{{ part.href }}"><span class="mono">{{ part.name }}</span></a> <span class="note read">{{ part.said }}</span></li>
+    {%- endfor %}
+    <li><a href="{{ o.new_table_href }}">New table</a></li>
+  </ul>
+  <p class="crumb">Named queries</p>
+  <ul class="schema-list" id="schema-queries">
+    {%- for part in o.queries %}
+    <li><a href="{{ part.href }}"><span class="mono">{{ part.name }}</span></a>{% if let Some(why) = part.refused %} <span class="status fail">refused</span> <span class="note read">{{ why }}</span>{% else %} <span class="note read">{{ part.said }}</span>{% endif %}</li>
+    {%- endfor %}
+    {%- if o.queries.is_empty() %}
+    <li><span class="note read">No named query.</span></li>
+    {%- endif %}
+  </ul>
+  <p class="crumb">Named appends</p>
+  <ul class="schema-list" id="schema-appends">
+    {%- for part in o.appends %}
+    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span></li>
+    {%- endfor %}
+    {%- if o.appends.is_empty() %}
+    <li><span class="note read">No named append.</span></li>
+    {%- endif %}
+  </ul>
+  <p class="crumb">The election and the file</p>
+  <ul class="schema-list" id="schema-rest">
+    <li><span>The election</span> <span class="note read">{{ o.election_said }}</span></li>
+    <li><a href="{{ o.file_href }}">The whole file</a> <span class="note read">for what the forms do not reach</span></li>
+  </ul>
+  <p class="note">{{ s.rules_in_the_file }}</p>
+  <p class="crumb">Stage this version</p>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/stage" id="schema-stage-form">
+    <input type="hidden" name="version" value="{{ s.version_id }}">
+    <input type="hidden" name="read" value="{{ o.staged_read }}">
+    {%- if let Some(why) = o.stage_why %}
+    <button type="submit" class="verb" disabled aria-describedby="schema-stage-why">Stage {{ s.title }}</button><span class="why" id="schema-stage-why">{{ why }}</span>
+    {%- else %}
+    <button type="submit" class="verb">Stage {{ s.title }}</button>
+    {%- endif %}
+  </form>
+  <p class="note">{{ s.stage_act }}</p>
+  <p class="crumb">Lay the schema</p>
+  {%- if let Some(total) = o.lay.total %}
+  <p class="note read" id="schema-lay-total">{{ total }}</p>
+  {%- endif %}
+  {%- if let Some(detail) = o.lay.detail %}
+  <p class="note read" id="schema-lay-detail">{{ detail }}</p>
+  {%- endif %}
+  {%- if let Some(why) = o.lay.why %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/lay" id="schema-lay-form"><button type="submit" class="verb" disabled aria-describedby="schema-lay-why">Lay the schema</button><span class="why" id="schema-lay-why">{{ why }}</span></form>
+  {%- else %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/lay" id="schema-lay-form">
+    <input type="hidden" name="staged" value="{{ o.lay.staged }}">
+    <input type="hidden" name="digest" value="{{ o.lay.digest }}">
+    <button type="submit" class="verb">Lay the schema</button>
+  </form>
+  {%- endif %}
+  <p class="note">{{ s.lay_act }}</p>
+  {%- else %}
+  <p><a href="{{ s.overview_href }}">Back to the schema</a></p>
+  {%- endif %}
+  {%- if let Some(t) = s.table %}
+  <p class="crumb">{% if t.is_new %}A new table{% else %}The table {{ t.name }}{% endif %}</p>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/table" id="schema-table-form" data-keep{% if s.unsaved %} data-unsaved{% endif %}>
+    <input type="hidden" name="version" value="{{ s.version_id }}">
+    <input type="hidden" name="read" value="{{ s.read }}">
+    <input type="hidden" name="table" value="{{ t.table }}">
+    <label class="field">The table's name <input type="text" name="name" class="mono" value="{{ t.name }}" maxlength="63" spellcheck="false" autocomplete="off"></label>
+    <label class="field">What it holds <input type="text" name="about" value="{{ t.about }}"></label>
+    <table class="schema-columns">
+      <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Key</th><th scope="col">Second key</th><th scope="col">About</th><th scope="col">Remove</th></tr></thead>
+      <tbody>
+      {%- for c in t.rows %}
+      <tr>
+        <td><input type="text" name="c{{ c.n }}_name" class="mono" value="{{ c.name }}" aria-label="Column {{ c.n }}'s name" spellcheck="false" autocomplete="off"></td>
+        <td><select name="c{{ c.n }}_type" aria-label="Column {{ c.n }}'s type">{% for ty in s.types %}<option value="{{ ty }}"{% if *ty == c.column_type %} selected{% endif %}>{{ ty }}</option>{% endfor %}</select></td>
+        <td><input type="checkbox" name="c{{ c.n }}_required"{% if c.required %} checked{% endif %} aria-label="Column {{ c.n }} required"></td>
+        <td><input type="radio" name="key" value="{{ c.n }}"{% if c.key %} checked{% endif %} aria-label="Column {{ c.n }} is the key"></td>
+        <td><input type="radio" name="key2" value="{{ c.n }}"{% if c.key2 %} checked{% endif %} aria-label="Column {{ c.n }} is the key's second column"></td>
+        <td><input type="text" name="c{{ c.n }}_about" value="{{ c.about }}" aria-label="Column {{ c.n }}'s about"></td>
+        <td><input type="checkbox" name="c{{ c.n }}_remove" aria-label="Remove column {{ c.n }}"></td>
+      </tr>
+      {%- endfor %}
+      {%- if let Some(n) = t.add %}
+      <tr class="schema-add">
+        <td><input type="text" name="c{{ n }}_name" class="mono" value="" placeholder="Add column" aria-label="Add column: its name" spellcheck="false" autocomplete="off"></td>
+        <td><select name="c{{ n }}_type" aria-label="Add column: its type">{% for ty in s.types %}<option value="{{ ty }}"{% if loop.first %} selected{% endif %}>{{ ty }}</option>{% endfor %}</select></td>
+        <td><input type="checkbox" name="c{{ n }}_required" aria-label="Add column: required"></td>
+        <td><input type="radio" name="key" value="{{ n }}" aria-label="Add column: the key"></td>
+        <td><input type="radio" name="key2" value="{{ n }}" aria-label="Add column: the key's second column"></td>
+        <td><input type="text" name="c{{ n }}_about" value="" aria-label="Add column: its about"><input type="hidden" name="add" value="{{ n }}"></td>
+        <td></td>
+      </tr>
+      {%- endif %}
+      </tbody>
+    </table>
+    <label class="field"><input type="radio" name="key2" value=""{% if t.one_key %} checked{% endif %}> The key is one column. A key of two columns names a second, in that order.</label>
+{% include "cycle_schema_save.html" %}
+  </form>
+  <p class="note">{{ s.save_act }} {{ s.form_keeps }}</p>
+  {%- endif %}
+  {%- if let Some(q) = s.query %}
+  <p class="crumb">The named query {{ q.name }}</p>
+  {%- if !q.about.is_empty() %}
+  <p class="note read">{{ q.about }}</p>
+  {%- endif %}
+  {%- if !q.parameters.is_empty() %}
+  <p class="note read mono">{{ q.parameters }}</p>
+  {%- endif %}
+  {%- if q.translates %}
+  <p class="note read" id="schema-query-translates">{{ s.translates_said }}</p>
+  {%- endif %}
+  {%- match q.proof %}
+  {%- when Ok(said) %}
+  <p class="note read" id="schema-query-proof"><span class="status ok">proved</span> The saved query: {{ said }}.</p>
+  {%- when Err(why) %}
+  <p class="note read" id="schema-query-proof"><span class="status fail">refused</span> The saved query does not prove: {{ why }}.</p>
+  {%- endmatch %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/query" id="schema-query-form" data-keep{% if s.unsaved %} data-unsaved{% endif %}>
+    <input type="hidden" name="version" value="{{ s.version_id }}">
+    <input type="hidden" name="read" value="{{ s.read }}">
+    <input type="hidden" name="query" value="{{ q.name }}">
+    <label class="field">Its SQL <textarea name="sql" class="mono" rows="10" spellcheck="false" autocomplete="off">
+{{ q.sql }}</textarea></label>
+{% include "cycle_schema_save.html" %}
+  </form>
+  <p class="note">{{ s.save_act }} {{ s.query_reach }} {{ s.form_keeps }}</p>
+  {%- endif %}
+  {%- if let Some(text) = s.file %}
+  <p class="crumb">The whole file</p>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/file" id="schema-file-form" data-keep{% if s.unsaved %} data-unsaved{% endif %}>
+    <input type="hidden" name="version" value="{{ s.version_id }}">
+    <input type="hidden" name="read" value="{{ s.read }}">
+    <textarea name="text" class="mono" aria-label="the whole schema file" rows="28" spellcheck="false" autocomplete="off">
+{{ text }}</textarea>
+{% include "cycle_schema_save.html" %}
+  </form>
+  <p class="note">{{ s.save_act }} {{ s.file_keeps }}</p>
+  {%- endif %}
+  {%- if let Some(a) = s.answer %}
+{% include "cycle_schema_answer.html" %}
+  {%- endif %}

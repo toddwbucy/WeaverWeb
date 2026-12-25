@@ -3210,7 +3210,7 @@ async fn a_staging_writes_one_request_and_sends_nothing() {
         .await;
     assert_eq!(
         refused(&none),
-        ("not_found", crate::surfaces::loop_install::NO_SUCH_VERSION)
+        ("not_found", crate::surfaces::cycle_loops::NO_SUCH_VERSION)
     );
     assert_eq!(hooks_refusals(&store, "loop stage").await, ["not_found"]);
     assert_eq!(

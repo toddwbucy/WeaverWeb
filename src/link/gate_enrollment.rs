@@ -81,8 +81,9 @@ static ENROLLMENTS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>
 pub(crate) struct EnrollmentLock {
     agent: String,
     /// The agent's lock, which the map holds too while any enrollment of
-    /// the agent holds or waits for it.
-    lock: Arc<tokio::sync::Mutex<()>>,
+    /// the agent holds or waits for it. `None` only in this handle's drop,
+    /// which lets it go under the map's lock.
+    lock: Option<Arc<tokio::sync::Mutex<()>>>,
     held: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
@@ -105,12 +106,10 @@ impl EnrollmentLock {
         // enrollment holds or waits, the wait's end included.
         let mut enrollment = EnrollmentLock {
             agent: name,
-            lock,
+            lock: Some(lock.clone()),
             held: None,
         };
-        let held = tokio::time::timeout(wait, enrollment.lock.clone().lock_owned())
-            .await
-            .ok()?;
+        let held = tokio::time::timeout(wait, lock.lock_owned()).await.ok()?;
         enrollment.held = Some(held);
         Some(enrollment)
     }
@@ -128,17 +127,38 @@ impl EnrollmentLock {
 
 impl Drop for EnrollmentLock {
     fn drop(&mut self) {
-        // **Let go first**, so the count below reads handles alone: the
-        // map's, this one's, and one or more for each other enrollment of
-        // the agent that holds or waits. An enrollment's first handle is
-        // cloned from the map under the map's lock, which this drop holds,
-        // so a count of two here is final.
+        // **The held lock first**, so the next in line takes it and this
+        // enrollment's one handle left is its own.
         self.held = None;
         let mut locks = ENROLLMENTS.lock().unwrap_or_else(|e| e.into_inner());
-        if Arc::strong_count(&self.lock) == 2 {
+        // **Then its own handle, under the map's lock.** Every enrollment
+        // takes its handle and lets it go under that lock, so of two that
+        // end together the later reads the map's handle alone and takes the
+        // entry. Left to the field's own drop, which runs once this has
+        // returned and the map's lock is free, each could count the other
+        // and neither take it.
+        drop(self.lock.take());
+        if locks
+            .get(&self.agent)
+            .is_some_and(|kept| Arc::strong_count(kept) == 1)
+        {
             locks.remove(&self.agent);
         }
+        drop(locks);
+        #[cfg(test)]
+        if let Some(then) = AFTER_NEXT_DROP.with(|h| h.take()) {
+            then();
+        }
     }
+}
+
+// A test's lever on two enrollments that end together: it runs once, at
+// the end of the next lock's drop on the thread that set it, when the map's
+// lock is free and the handle's fields are not yet dropped.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFTER_NEXT_DROP: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 // A test's lever on the wait for the enrollment lock: the next enrollment

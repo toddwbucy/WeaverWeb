@@ -21,7 +21,9 @@
 //! showed the test failing with the guard removed, per Spec section 9.
 
 use super::frames::{FromClient, Plane, Principal, Refusal, ToClient, VerbFault, VerbOutcome};
-use super::gate_enrollment::{Console, EnrollmentLock, Gate, NEXT_LOCK_WAIT, Step};
+use super::gate_enrollment::{
+    AFTER_NEXT_DROP, Console, EnrollmentLock, Gate, NEXT_LOCK_WAIT, Step,
+};
 use super::key_config::{AdoptRefused, Adopting, AnswerFile};
 use super::listener::{Act, LoopInstall, VerbError};
 use super::register::{CredentialState, Enrolling, GateNotEnrolled};
@@ -31,6 +33,7 @@ use super::tests::{
 use crate::store::AgentId;
 use crate::store::audit::{PersonMethod, Principal as AuditPrincipal, Target};
 use crate::surfaces::cycle_loops::{GATE_ANOTHER_ENROLLING, gate_said};
+use futures::FutureExt;
 use serde_json::json;
 use std::time::Duration;
 
@@ -1279,6 +1282,47 @@ async fn an_enrollment_that_does_not_get_the_lock_in_its_wait_asks_nothing() {
         "a later install asks its request"
     );
     assert!(!EnrollmentLock::kept(&ada.id));
+}
+
+/// **Two enrollments of one agent that end together keep no lock** (Spec
+/// 8.2): the second waits for the first's lock, takes it and ends while the
+/// first's end is not yet over, its drop run and its fields not yet dropped.
+/// The entry leaves with the second. The order is forced on one thread, by
+/// a lever at the drop's end, with no store and no sleep.
+///
+/// Perturbation (measured 2026-12-25): leave the handle to the field's own
+/// drop and take the entry at a count of two, and both ends count three and
+/// the lock is kept.
+#[tokio::test]
+async fn two_enrollments_that_end_together_keep_no_lock() {
+    let agent: AgentId = "ag-0ec5e27d09a1b532".parse().unwrap();
+    let first = EnrollmentLock::within(&agent, SOON)
+        .await
+        .expect("the agent's lock is free");
+    let waiting = agent.clone();
+    let mut second = Box::pin(async move { EnrollmentLock::within(&waiting, SOON).await });
+    assert!(
+        futures::poll!(&mut second).is_pending(),
+        "the second waits for the first's lock"
+    );
+    let ended = std::rc::Rc::new(std::cell::Cell::new(false));
+    let said = ended.clone();
+    AFTER_NEXT_DROP.with(|h| {
+        h.set(Some(Box::new(move || {
+            let second = second
+                .now_or_never()
+                .flatten()
+                .expect("the first let its lock go");
+            drop(second);
+            said.set(true);
+        })))
+    });
+    drop(first);
+    assert!(ended.get(), "the second ended inside the first's end");
+    assert!(
+        !EnrollmentLock::kept(&agent),
+        "no lock is kept once both have ended"
+    );
 }
 
 /// **Two agents enroll side by side, neither waiting for the other** (Spec

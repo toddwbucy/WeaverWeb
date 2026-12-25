@@ -1040,18 +1040,24 @@ async fn a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so() {
 /// **The catch is open before a door accepts** (Spec 7.11): an admin-con
 /// that dials while the start is still opening the catch waits at its door,
 /// and once the doors accept it is served its hello's answer and the feed's
-/// next line, and no alert says the catch is not open. The start is held
-/// inside what it runs before the first accept, for a moment in which a
-/// connection the doors had accepted would have been answered.
+/// next line, and no alert says the catch is not open.
+///
+/// **The catch is held on the test's own signal**, inside what the start
+/// runs before its first accept, and stays held until the test has seen
+/// the hello go unanswered for the suite's bound on a frame that comes
+/// (`SOON`). So the two orders part while the catch is held, whatever the
+/// machine's load: doors that accept first answer the hello under the
+/// hold, by the bound every test of a frame's arrival stands on, and doors
+/// that accept after it cannot answer before the release, however long the
+/// hold lasts.
 ///
 /// Perturbation: in `Listener::start_opening`, run `before_accept` last,
 /// once the accepts and the lock's monitor are spawned, the order the
 /// server's start had. The connection is then admitted while the catch is
-/// not open, its hello is answered with no next line after it, and the
-/// assertion on the next line fails "the feed's next line, served as the
-/// doors accept: None" (measured 2026-12-24). Run only after the accepts
-/// and before the monitor, the test passes, since a hello's admission waits
-/// for the monitor's proof of the store's lock.
+/// held, and the test fails "the hello was answered while the catch was
+/// held, before a door should accept" (measured 2026-12-24). Run only after
+/// the accepts and before the monitor, the test passes, since a hello's
+/// admission waits for the monitor's proof of the store's lock.
 ///
 /// conforms: web-the-catch-is-open-before-a-door-accepts
 #[tokio::test]
@@ -1085,30 +1091,38 @@ async fn an_admin_con_that_dials_while_the_catch_opens_is_served_its_next_line()
     );
     let dialing = async {
         let address = at.await.unwrap();
-        let exchange = async {
+        let greeting = async {
             let mut fake = Fake::try_connect(address, lab.authority.certificate_pem(), &karl.admin)
                 .await
                 .expect("the handshake completes once the doors accept");
             fake.send(hello("karl")).await;
             let answer = fake.recv().await;
-            let next = fake.recv().await;
-            (answer, next, fake)
+            (answer, fake)
         };
-        tokio::pin!(exchange);
-        // The start stays held while the dial has half a second: doors
-        // that accepted it would have answered its hello by then.
-        let early = tokio::time::timeout(Duration::from_millis(500), &mut exchange).await;
+        tokio::pin!(greeting);
+        // **Held until the hello has gone unanswered for `SOON`**, the
+        // bound by which a frame that comes has come: doors that had
+        // accepted the dial answer its hello within it, and the release
+        // comes only after, on this signal and no clock of the start's.
+        let held = tokio::time::timeout(SOON, &mut greeting).await;
+        let answered_while_held = held.is_ok();
         open.send(()).unwrap();
-        match early {
-            Ok(done) => done,
-            Err(_) => exchange.await,
-        }
+        let (answer, mut fake) = match held {
+            Ok(greeted) => greeted,
+            Err(_) => greeting.await,
+        };
+        let next = fake.recv().await;
+        (answered_while_held, answer, next, fake)
     };
-    let (listener, (answer, next, _fake)) = tokio::join!(starting, dialing);
+    let (listener, (answered_while_held, answer, next, _fake)) = tokio::join!(starting, dialing);
     lab.listener = listener.expect("the listener starts with its catch open");
     assert!(
+        !answered_while_held,
+        "the hello was answered while the catch was held, before a door should accept: {answer:?}"
+    );
+    assert!(
         matches!(answer, Some(ToClient::HelloAnswer { .. })),
-        "the hello's answer: {answer:?}"
+        "the hello's answer, once the catch is open: {answer:?}"
     );
     assert!(
         matches!(

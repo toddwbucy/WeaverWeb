@@ -800,26 +800,31 @@ impl Asked {
             }
         };
         let store = &self.door.store;
+        // The acts and the ended requests are read one past the bound, which
+        // says whether more moved.
+        let past = notes::ACTS_MOST + 1;
         let read = async {
             Ok::<_, anyhow::Error>((
-                store
-                    .hooks_moved_since(&self.agent, since, notes::ACTS_MOST)
-                    .await?,
+                store.hooks_moved_since(&self.agent, since, past).await?,
                 store
                     .loop_tries(&self.agent, Some(since), notes::ACTS_MOST, false)
                     .await?,
                 store
-                    .loop_requests_ended_since(&self.agent, since, notes::ACTS_MOST)
+                    .loop_requests_ended_since(&self.agent, since, past)
                     .await?,
             ))
         };
-        let (acts, tries, ended) = match read.await {
+        let (mut acts, (tries, older), mut ended) = match read.await {
             Ok(read) => read,
             Err(e) => {
                 tracing::error!("what moved for a hooks session could not be read: {e:#}");
                 return unavailable();
             }
         };
+        let most = usize::try_from(notes::ACTS_MOST).unwrap_or(0);
+        let more = older || acts.len() > most || ended.len() > most;
+        acts.truncate(most);
+        ended.truncate(most);
         // **A file that shuts out the service is said at each prompt** until
         // it is fixed, read from the last listing, so no listing runs here.
         let shut_out = match self.door.store.hooks_last_listing(&self.agent).await {
@@ -836,6 +841,7 @@ impl Asked {
             acts: &acts,
             tries: &tries,
             ended: &ended,
+            more,
             shut_out,
         };
         if !moved.any() {

@@ -1271,6 +1271,19 @@ pub(crate) struct StagedRow {
     /// A removal request's form: the name.
     pub(crate) remove: Option<String>,
     pub(crate) dismiss: bool,
+    /// An open install request's saved version, to read before it is
+    /// carried out.
+    pub(crate) text: Option<StagedText>,
+}
+
+/// **The saved version an open install request names, its own text** (Spec
+/// 6.5; the Planner's review of #531): a person decides on what a session
+/// wrote, so the text stands beside the Install that lays it.
+pub(crate) struct StagedText {
+    pub(crate) version: i32,
+    pub(crate) text: String,
+    /// Said where a later version is saved, so this one is not the head.
+    pub(crate) later: Option<String>,
 }
 
 /// **What the column says first**: a session stages, and a person carries
@@ -1322,6 +1335,7 @@ pub(crate) async fn staged(
 ) -> anyhow::Result<StagedColumn> {
     let open = store.open_loop_requests(agent).await?;
     let ended = store.ended_loop_requests(agent, STAGED_ENDED_MOST).await?;
+    let head = store.loop_head(agent).await?.map_or(0, |h| h.version);
     let mut rows = Vec::new();
     for (request, is_open) in open
         .into_iter()
@@ -1359,6 +1373,27 @@ pub(crate) async fn staged(
                 )
             })
             .collect();
+        // **The text is the request's own version's, never the head's**: it
+        // is read by the identity the request stores, which is what an
+        // Install of it lays.
+        let text = match (is_open, request.loop_id.as_deref()) {
+            (true, Some(loop_id)) => {
+                let saved = store.loop_version(agent, loop_id).await?.ok_or_else(|| {
+                    anyhow::anyhow!("the staged version {loop_id} is no saved version")
+                })?;
+                Some(StagedText {
+                    later: (head > saved.version).then(|| {
+                        format!(
+                            "Version {head} is saved after it. This request installs version {}, whose text is here, and not the latest.",
+                            saved.version
+                        )
+                    }),
+                    version: saved.version,
+                    text: saved.text,
+                })
+            }
+            _ => None,
+        };
         let carries = granted.contains(request.kind.verb());
         let install =
             (is_open && carries && cfg!(feature = "enrollment") && request.kind == Kind::Install)
@@ -1391,6 +1426,7 @@ pub(crate) async fn staged(
                 install,
                 remove,
                 dismiss: is_open && (carries || request.person_id == person),
+                text,
                 request: request.request_id,
             },
         ));

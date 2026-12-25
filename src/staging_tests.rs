@@ -1012,6 +1012,138 @@ async fn the_agents_list_counts_the_requests_a_person_may_carry_out() {
     assert!(page.contains(crate::surfaces::reading::STRANDED), "{page}");
 }
 
+/// **A person reads what they are asked to install** (Spec 6.5; the
+/// Planner's review of #531): the column holds the staged version's own
+/// text, closed until it is opened and escaped, and where a later version
+/// is saved it says so and holds none of that one's text; a removal holds
+/// no text, and an ended request none.
+///
+/// Perturbation: read the head's text for the request, and the column holds
+/// the later version's; drop the line of a later version, and it is
+/// missing.
+///
+/// conforms: web-a-staged-request-is-carried-out-by-a-persons-click-alone
+#[tokio::test]
+async fn the_staged_column_holds_the_staged_versions_own_text() {
+    let Some(o) = rig().await else { return };
+    on_hooks(&o).await;
+    let staged_text = "# the staged one <b>&\nx = 1\n";
+    let loop_id = version(&o, staged_text).await;
+    let request = stage(&o, &o.bea, Kind::Install, "triage", Some((3, &loop_id)))
+        .await
+        .unwrap()
+        .request_id;
+    let raw = async || {
+        let (status, _, page) = send_as(
+            &o.rig.app,
+            "GET",
+            &format!("/agents/{}/cycle?open=staged", o.karl),
+            None,
+            &o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        page
+    };
+    let page = raw().await;
+    let shown = "<details><summary>Version 1's text</summary><pre class=\"raw\">\n";
+    assert!(page.contains(shown), "{page}");
+    assert!(!page.contains("<b>&"), "escaped: {page}");
+    assert!(decoded(&page).contains(staged_text), "{page}");
+    assert!(!page.contains("is saved after it"), "{page}");
+
+    let later = version(&o, "# the later one\nx = 2\n").await;
+    assert_ne!(later, loop_id);
+    let page = raw().await;
+    assert!(page.contains(shown), "{page}");
+    assert!(decoded(&page).contains(staged_text), "{page}");
+    assert!(!page.contains("# the later one"), "{page}");
+    assert!(
+        page.contains(
+            "Version 2 is saved after it. This request installs version 1, whose text is here, and not the latest."
+        ),
+        "{page}"
+    );
+
+    // A removal of the same name replaces it: no text of either stands.
+    let removal = stage(&o, &o.bea, Kind::Removal, "triage", None)
+        .await
+        .unwrap()
+        .request_id;
+    let page = raw().await;
+    assert!(page.contains(&request) && page.contains(&removal), "{page}");
+    assert!(!page.contains("'s text</summary>"), "{page}");
+    assert!(!page.contains("is saved after it"), "{page}");
+}
+
+/// **The facts name the newest installs, oldest first, and say that older
+/// ones are left out** (Spec 2.17; the Planner's review of #531): with no
+/// load in the window and one install past the bound, the first is left
+/// out, the newest is the last line, and one line says so; at the bound
+/// exactly, every one is named and nothing is said.
+///
+/// Perturbation: order the tries oldest first in `Store::loop_tries`, and
+/// the note names the first and leaves the newest out.
+#[tokio::test]
+async fn facts_names_the_newest_installs_and_says_older_ones_are_left_out() {
+    let Some(o) = rig().await else { return };
+    on_hooks(&o).await;
+    version(&o, TEXT).await;
+    let s = o.rig.store();
+    let head = s.loop_head(&karl(&o)).await.unwrap().unwrap();
+    let most = usize::try_from(crate::hooks::notes::TRIES_MOST).unwrap();
+    let install = async |n: usize| {
+        let first = s
+            .audit_first(
+                Principal::Person {
+                    person_id: &o.bea,
+                    method: PersonMethod::Session,
+                },
+                Target::Agent(&o.karl),
+                "install-loop",
+            )
+            .await
+            .unwrap();
+        s.record_named_loop_install(
+            &first,
+            &karl(&o),
+            &o.bea,
+            &head.loop_id,
+            &head.sha256,
+            TEXT.len(),
+            Some(&format!("loop-{n:03}")),
+            Some(3),
+        )
+        .await
+        .unwrap();
+        s.audit_outcome(&first, true).await.unwrap();
+    };
+    let named = async || {
+        let windows = o.rig.listener.windows().clone();
+        let note = crate::hooks::notes::facts(s, &windows, &karl(&o), "karl")
+            .await
+            .unwrap();
+        let names: Vec<String> = note
+            .lines()
+            .filter_map(|l| l.strip_prefix("- the install of the loop "))
+            .map(|l| l.split(',').next().unwrap().to_owned())
+            .collect();
+        (note, names)
+    };
+    let left_out = format!("These are the newest {most}; older ones are left out.");
+    for n in 0..most {
+        install(n).await;
+    }
+    let (note, names) = named().await;
+    let all: Vec<String> = (0..=most).map(|n| format!("loop-{n:03}")).collect();
+    assert_eq!(names, all[..most], "{note}");
+    assert!(!note.contains(&left_out), "{note}");
+    install(most).await;
+    let (note, names) = named().await;
+    assert_eq!(names, all[1..], "{note}");
+    assert!(note.contains(&left_out), "{note}");
+}
+
 /// **`facts` says what Weaver Web installed and removed, and what is
 /// staged** (Spec 2.17): with no load in the window, every install and
 /// removal recorded `ok`, by its loop's name, version and cap, and the

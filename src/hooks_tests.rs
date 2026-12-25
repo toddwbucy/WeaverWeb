@@ -265,17 +265,23 @@ fn every_text_the_door_says_stays_within_its_bound() {
         acts: &acts,
         tries: &[],
         ended: &[],
+        more: true,
         shut_out: true,
     };
     let changes = notes::changes(&moved, None, None);
     assert!(changes.chars().count() <= notes::CHANGES_MOST);
     // **A file that shuts the service out is said** (Spec 8.4).
     assert!(changes.contains(notes::SHUT_OUT), "{changes}");
+    // **More moved than is named is said before the acts**, so the bound
+    // never cuts it.
+    assert!(changes.contains(notes::MORE_MOVED), "{changes}");
     let one = notes::Moved {
         acts: &acts[..1],
+        more: false,
         shut_out: false,
         ..moved
     };
+    assert!(!notes::changes(&one, None, None).contains(notes::MORE_MOVED));
     assert!(!notes::changes(&one, None, None).contains(notes::SHUT_OUT));
     assert!(notes::column_line("karl").contains("Claude Code's column holds the agent karl"));
 }

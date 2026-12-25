@@ -137,6 +137,15 @@
     <dt>Staged</dt><dd>{{ r.staged }}</dd>
     <dt>Against the latest load</dt><dd>{{ r.status }}</dd>
   </dl>
+  {%- if let Some(x) = r.text %}
+  {%- if let Some(later) = x.later %}
+  <p class="note read">{{ later }}</p>
+  {%- endif %}
+  {#- The text starts on the line after its tag, since a browser drops one
+      newline right after it. -#}
+  <details><summary>Version {{ x.version }}'s text</summary><pre class="raw">
+{{ x.text }}</pre></details>
+  {%- endif %}
   {%- for t in r.tries %}
   <p class="note read">{{ t }}</p>
   {%- endfor %}

@@ -23,7 +23,8 @@ pub const BRIEF_MOST: usize = 8000;
 pub const CHANGES_MOST: usize = 4000;
 /// **`facts.md`'s bound** (Spec 2.17), in bytes.
 pub const FACTS_MOST: usize = 32 << 10;
-/// The most acts `changes` reads at once.
+/// The most `changes` names of each: acts, installs and removals, and ended
+/// requests; [`MORE_MOVED`] says where more moved.
 pub const ACTS_MOST: i64 = 64;
 /// The most saved loop versions the facts name.
 pub const LOOP_VERSIONS_MOST: i64 = 32;
@@ -241,6 +242,7 @@ pub fn changes(moved: &Moved<'_>, load: Option<&TraceEvent>, laid: Option<&str>)
         acts,
         tries,
         ended,
+        more,
         shut_out,
     } = *moved;
     let mut out = String::from("Weaver Web: since this session's last ask,\n");
@@ -255,6 +257,9 @@ pub fn changes(moved: &Moved<'_>, load: Option<&TraceEvent>, laid: Option<&str>)
         Some(why) => {
             let _ = writeln!(out, "reference/facts.md was not laid again: {why}");
         }
+    }
+    if more {
+        out.push_str(MORE_MOVED);
     }
     for act in acts
         .iter()
@@ -294,6 +299,12 @@ pub fn changes(moved: &Moved<'_>, load: Option<&TraceEvent>, laid: Option<&str>)
     bounded(out, CHANGES_MOST)
 }
 
+/// **What `changes` says where a list of what moved passed its bound** (the
+/// Planner's review of #531): the session's next ask starts after this one,
+/// so what the bound left out is said here or never.
+pub const MORE_MOVED: &str =
+    "More moved than is named below, where each list stops at its bound.\n";
+
 /// **The actions an install's or removal's try says instead**, by its
 /// name, version, cap and outcome.
 const SAID_BY_THE_TRIES: &[&str] = &["install-loop", "remove-loop"];
@@ -304,6 +315,9 @@ pub struct Moved<'a> {
     pub acts: &'a [Act],
     pub tries: &'a [Tried],
     pub ended: &'a [Request],
+    /// Whether a list above passed [`ACTS_MOST`], so more moved than it
+    /// names.
+    pub more: bool,
     /// Whether a file of the folder shuts the service out.
     pub shut_out: bool,
 }
@@ -479,9 +493,16 @@ pub async fn facts(
     } else {
         "\n## Installed and removed through Weaver Web\n\n"
     });
-    let tries = store.loop_tries(agent, since, TRIES_MOST, true).await?;
+    let (tries, older) = store.loop_tries(agent, since, TRIES_MOST, true).await?;
     if tries.is_empty() {
         out.push_str("None.\n");
+    }
+    if older {
+        let _ = writeln!(
+            out,
+            "These are the newest {TRIES_MOST}; older ones are left out."
+        );
+        out.push('\n');
     }
     for tried in &tries {
         let _ = writeln!(out, "- {} at {}", tried.said(), clock(tried.at));

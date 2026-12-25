@@ -633,8 +633,10 @@ impl Store {
     }
 
     /// **The installs and removals of the agent whose outcome was written
-    /// after `since`**, or every one where it is none, oldest first, at most
-    /// `most`, `ok` alone where `ok_only`: each its kind, loop name, version
+    /// after `since`**, or every one where it is none, `ok` alone where
+    /// `ok_only`: **the newest `most` of them, oldest first, and whether
+    /// older ones were left out**, since the newest are what is laid (the
+    /// Planner's review of #531). Each is its kind, loop name, version
     /// and cap (`default` at 8 where a row names neither, as every install
     /// before the contract's version 10 laid), outcome and time. A stored
     /// try, a hooks session's of before the staging among them, reads as it
@@ -645,28 +647,36 @@ impl Store {
         since: Option<DateTime<Utc>>,
         most: i64,
         ok_only: bool,
-    ) -> anyhow::Result<Vec<Tried>> {
+    ) -> anyhow::Result<(Vec<Tried>, bool)> {
         let rows = sqlx::query(
             "SELECT * FROM ( \
                SELECT 'install' AS kind, coalesce(i.name, 'default') AS name, l.version, \
-                 coalesce(i.max_decodes, 8) AS cap, o.outcome, o.at, i.request_id \
+                 coalesce(i.max_decodes, 8) AS cap, o.outcome, o.at, i.request_id, \
+                 i.first_record \
                FROM loop_install i JOIN audit o ON o.answers = i.first_record \
                LEFT JOIN agent_loop l ON l.loop_id = i.loop_id \
                WHERE i.agent_id = $1 \
                UNION ALL \
-               SELECT 'removal', r.name, NULL, NULL, o.outcome, o.at, r.request_id \
+               SELECT 'removal', r.name, NULL, NULL, o.outcome, o.at, r.request_id, \
+                 r.first_record \
                FROM laid_loop_removal r JOIN audit o ON o.answers = r.first_record \
                WHERE r.agent_id = $1) t \
              WHERE ($2::timestamptz IS NULL OR t.at > $2) AND (NOT $4 OR t.outcome = 'ok') \
-             ORDER BY t.at LIMIT $3",
+             ORDER BY t.at DESC, t.first_record DESC LIMIT $3",
         )
         .bind(agent.as_str())
         .bind(since)
-        .bind(most)
+        // One past the bound, which says whether older ones stand.
+        .bind(most.saturating_add(1))
         .bind(ok_only)
         .fetch_all(&self.pool)
         .await?;
-        rows.iter()
+        let most = usize::try_from(most).unwrap_or(0);
+        let older = rows.len() > most;
+        let tries = rows
+            .iter()
+            .take(most)
+            .rev()
             .map(|r| {
                 Ok(Tried {
                     kind: Kind::of(&r.get::<String, _>("kind"))?,
@@ -678,7 +688,8 @@ impl Store {
                     request: r.get("request_id"),
                 })
             })
-            .collect()
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok((tries, older))
     }
 }
 

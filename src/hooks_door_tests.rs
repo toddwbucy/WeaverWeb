@@ -3433,6 +3433,48 @@ async fn the_four_asks_are_no_asks_and_their_stored_records_read_as_saved() {
     }
 }
 
+/// **`changes` says where more moved than it names** (Spec 2.17; the
+/// Planner's review of #531): a session's next ask starts after this one,
+/// so what the bound left out is said in this answer. At the bound exactly
+/// nothing is said of more.
+///
+/// Perturbation: read the acts at the bound and not one past it, and the
+/// line is missing.
+#[tokio::test]
+async fn changes_says_where_more_moved_than_it_names() {
+    use crate::store::audit::{Principal, Target};
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store().clone();
+    let most = usize::try_from(notes::ACTS_MOST).unwrap();
+    // A baseline for `changes`.
+    assert_eq!(
+        rig.ask("changes").await,
+        Answer::Changes {
+            text: String::new()
+        }
+    );
+    for (acts, more) in [(most, false), (most + 1, true)] {
+        for _ in 0..acts {
+            let first = store
+                .audit_first(Principal::Server, Target::Agent(&rig.o.karl), "load")
+                .await
+                .unwrap();
+            store.audit_outcome(&first, true).await.unwrap();
+        }
+        tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+        match rig.ask("changes").await {
+            Answer::Changes { text } => {
+                assert!(text.contains("- the agent was loaded at "), "{text}");
+                assert_eq!(text.contains(notes::MORE_MOVED), more, "{acts}: {text}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
 /// **`brief` lists the open requests and the latest ended, and says to
 /// save and stage, and that a person installs** (Spec 2.17); **`changes`
 /// names each request that ended since the session's last ask**, with its

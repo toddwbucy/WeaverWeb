@@ -207,7 +207,7 @@ async fn a_ticket_admits_a_pull_beside_the_live_link_and_nothing_else_does() {
     assert_eq!(planned.len(), files.len());
 
     let (_, blob, _, size) = files[0].clone();
-    let whole = std::fs::read(rig.puller.cache().unwrap().blob(&split(), &blob).unwrap()).unwrap();
+    let whole = std::fs::read(rig.puller.cache().blob(&split(), &blob).unwrap()).unwrap();
     let body = served(
         ticketed(on_box.path(), &ticket, &blob).await,
         &blob,

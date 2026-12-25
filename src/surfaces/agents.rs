@@ -559,9 +559,18 @@ async fn register(store: Store, seams: &Seams, headers: HeaderMap, ask: Register
                 (Ok((id, _)), Some((gate, admin))) => Ok(Ok((id, gate, admin))),
                 (Ok(_), None) => anyhow::bail!("a register landed with no credentials minted"),
                 (Err(e), _) if e.is::<AuthorityGone>() => Ok(Err(Refusal::AuthorityGone)),
-                // A lost commit answer was read back by the act's own outcome
-                // record in the store (`store::commit`): an error here did not
-                // land.
+                // **An error here is one of two things** (`store::commit`).
+                // A write that did not land: its transaction failed, or its
+                // commit's answer was lost and the read-back found no
+                // outcome, and `settled` writes its `failed` outcome. Or
+                // **an unknown outcome** (`OutcomeUnknown`): the answer was
+                // lost and the read-back did not settle it, so the commit
+                // may have landed; `settled` writes no outcome for it, and
+                // the admin is answered a fault. The pair minted is dropped
+                // with the error in both, never handed over: where an
+                // unknown outcome did land, the row names credentials no
+                // config was handed for, and a rotation gives a pair that
+                // is.
                 (Err(e), _) => Err(e),
             }
         };
@@ -685,6 +694,11 @@ async fn rotate(store: Store, seams: &Seams, headers: HeaderMap, ask: RotateAsk)
                 (Err(e), _) if e.is::<AuthorityGone>() => Ok(Err(Refusal::AuthorityGone)),
                 (Err(e), _) if e.is::<Retired>() => Ok(Err(Refusal::Retired)),
                 (Err(e), _) if e.is::<NotEnrolled>() => Ok(Err(Refusal::NotEnrolled)),
+                // As the register's: a write that did not land, or an
+                // unknown outcome, which may have landed and takes no
+                // `failed` outcome. The pair is dropped in both; where an
+                // unknown outcome did land, the old pair is revoked and the
+                // new one was handed to no one, and the admin rotates again.
                 (Err(e), _) => Err(e),
             }
         };

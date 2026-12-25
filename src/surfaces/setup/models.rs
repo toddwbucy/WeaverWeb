@@ -457,7 +457,7 @@ struct CachedView {
 /// still stands in the cache**, but the one this setup has picked.
 async fn cached_view(
     store: &Store,
-    cache: Option<&Cache>,
+    cache: &Cache,
     rows: &[SetupModel],
 ) -> anyhow::Result<Vec<CachedView>> {
     let Some(decoder) = rows.iter().find(|r| r.role == "decoder") else {
@@ -549,12 +549,9 @@ fn role_view(role: Role, rows: &[SetupModel], setup: &Setup) -> RoleView {
     }
 }
 
-/// Why the page offers no pick, where it offers none: no cache, an account
-/// whose token cannot be opened, or a confirmed setup.
-fn no_pick(seams: &Seams, through: &Through, state: &str) -> Option<String> {
-    if seams.puller.cache().is_none() {
-        return Some(Refusal::NoModelCache.to_string());
-    }
+/// Why the page offers no pick, where it offers none: an account whose
+/// token cannot be opened, or a confirmed setup.
+fn no_pick(through: &Through, state: &str) -> Option<String> {
     if let Some(refusal) = through.shut() {
         return Some(refusal.to_string());
     }
@@ -635,7 +632,7 @@ async fn page(
             Some(listing(seams, setup_id, &through, &repo, &revision, here).await)
         }
     };
-    let no_pick = no_pick(seams, &through, &setup.state);
+    let no_pick = no_pick(&through, &setup.state);
     let decoder_line = rows
         .iter()
         .find(|r| r.role == "decoder")
@@ -922,7 +919,7 @@ async fn header(
                     Some(w) if w != role => Err(role.elsewhere()),
                     _ => Ok(role),
                 })
-                .and_then(|role| match no_pick(seams, &through, &setup.state) {
+                .and_then(|role| match no_pick(&through, &setup.state) {
                     Some(why) => Err(why),
                     None => Ok(role),
                 });
@@ -1019,8 +1016,8 @@ struct FileProgress {
 /// **Whether a file's blob stands in the cache at its size**, read from the
 /// file system's metadata alone, never its bytes: a found part shows at
 /// once, before its check (the operator's ruling of 2026-11-29).
-fn stands(cache: Option<&Cache>, repository: &str, file: &crate::hugging_face::RepoFile) -> bool {
-    let (Some(cache), Some(repo)) = (cache, RepoId::parse(repository)) else {
+fn stands(cache: &Cache, repository: &str, file: &crate::hugging_face::RepoFile) -> bool {
+    let Some(repo) = RepoId::parse(repository) else {
         return false;
     };
     cache
@@ -1082,7 +1079,7 @@ struct PullsFragment {
 
 async fn pulls_view(
     store: &Store,
-    cache: Option<&Cache>,
+    cache: &Cache,
     at_once: usize,
     setup_id: &str,
 ) -> anyhow::Result<PullsView> {
@@ -1583,9 +1580,6 @@ async fn pick(
         Ok(Some(_)) => {}
         Ok(None) => return refused(&Refusal::NoSuchSetup),
         Err(e) => return fault(e),
-    }
-    if seams.puller.cache().is_none() {
-        return refused(&Refusal::NoModelCache);
     }
     let through = match through(&store, seams).await {
         Ok(through) => through,

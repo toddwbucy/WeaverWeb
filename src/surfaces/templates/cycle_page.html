@@ -129,7 +129,7 @@
   {%- when Ok((laid, digest, total)) %}
   <form method="post" action="/agents/{{ agent_id }}/cycle/tables/install"><input type="hidden" name="laid" value="{{ laid }}"><input type="hidden" name="digest" value="{{ digest }}"><button type="submit" class="verb">Install the tables: {{ total }}</button></form>
   {%- when Err(why) %}
-  <form method="post" action="/agents/{{ agent_id }}/cycle/tables/install"><button type="submit" class="verb" disabled aria-describedby="tables-install-why">Install the tables</button></form><span class="why" id="tables-install-why">{{ why }}</span>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/tables/install"><button type="submit" class="verb" disabled aria-describedby="tables-install-why">Install the tables</button></form><span class="why" id="tables-install-why">{{ why }}</span>{% if let Some(there) = t.unload_there %} <a href="/agents/{{ agent_id }}">{{ there }}</a>{% endif %}
   {%- endmatch %}
   {%- endif %}
   {%- if let Some(c) = channels %}

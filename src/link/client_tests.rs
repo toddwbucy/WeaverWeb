@@ -492,6 +492,7 @@ async fn gate_con_reconnects_after_the_listener_restarts() {
             &lab.authority,
             &address.to_string(),
             SILENCE,
+            lab.models(),
         )
         .await
         {

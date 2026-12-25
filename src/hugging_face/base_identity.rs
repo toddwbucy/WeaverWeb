@@ -173,7 +173,7 @@ impl BaseIdentities {
     /// **The hasher started**: it reads the owed choices at once, so a
     /// verified pull with no row is hashed at every start, then each time
     /// `verified` wakes it.
-    pub fn start(store: Store, cache: Option<Cache>, verified: Arc<Notify>) -> BaseIdentities {
+    pub fn start(store: Store, cache: Cache, verified: Arc<Notify>) -> BaseIdentities {
         let stop = Arc::new(AtomicBool::new(false));
         let task = tokio::spawn(work(store, cache, verified, stop.clone()));
         BaseIdentities {
@@ -182,7 +182,7 @@ impl BaseIdentities {
     }
 }
 
-async fn work(store: Store, cache: Option<Cache>, verified: Arc<Notify>, stop: Arc<AtomicBool>) {
+async fn work(store: Store, cache: Cache, verified: Arc<Notify>, stop: Arc<AtomicBool>) {
     loop {
         // **The file type first**: one bounded read of a header, so a pass
         // keeps it before the identity's whole read of the parts, and a
@@ -190,7 +190,7 @@ async fn work(store: Store, cache: Option<Cache>, verified: Arc<Notify>, stop: A
         match store.base_file_types_owed().await {
             Ok(owed) => {
                 for one in &owed {
-                    if let Err(e) = read_file_type(&store, cache.as_ref(), one).await {
+                    if let Err(e) = read_file_type(&store, &cache, one).await {
                         tracing::warn!(
                             "the base file type of {} at {} ({}) was not read: {e:#}",
                             one.repository,
@@ -208,7 +208,7 @@ async fn work(store: Store, cache: Option<Cache>, verified: Arc<Notify>, stop: A
         match store.base_identities_owed().await {
             Ok(owed) => {
                 for one in &owed {
-                    if let Err(e) = hash(&store, cache.as_ref(), one, &stop).await {
+                    if let Err(e) = hash(&store, &cache, one, &stop).await {
                         tracing::warn!(
                             "the base identity of {} at {} ({}) was not computed: {e:#}",
                             one.repository,
@@ -232,13 +232,11 @@ async fn work(store: Store, cache: Option<Cache>, verified: Arc<Notify>, stop: A
 /// One owed choice hashed on a blocking thread and its row kept.
 async fn hash(
     store: &Store,
-    cache: Option<&Cache>,
+    cache: &Cache,
     owed: &Owed,
     stop: &Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
-    let cache = cache
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("no model_cache is set, so no part can be read"))?;
+    let cache = cache.clone();
     let repo = RepoId::parse(&owed.repository)
         .ok_or_else(|| anyhow::anyhow!("the repository is not of its shape"))?;
     // Each part opened by its blob's name, which `RepoFile::blob()` reads
@@ -256,10 +254,8 @@ async fn hash(
 }
 
 /// One owed choice's file type read on a blocking thread and its row kept.
-async fn read_file_type(store: &Store, cache: Option<&Cache>, owed: &Owed) -> anyhow::Result<()> {
-    let cache = cache
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("no model_cache is set, so no part can be read"))?;
+async fn read_file_type(store: &Store, cache: &Cache, owed: &Owed) -> anyhow::Result<()> {
+    let cache = cache.clone();
     let repo = RepoId::parse(&owed.repository)
         .ok_or_else(|| anyhow::anyhow!("the repository is not of its shape"))?;
     let files: Vec<RepoFile> = store

@@ -103,6 +103,112 @@ async fn a_persons_refusal_unrecorded_at_the_asks_deadline_was_never_sent() {
     );
 }
 
+/// A `refused` alert on the agent for `subject`, its summary and detail,
+/// waited for.
+async fn refused_alert(lab: &Lab, agent: &AgentId, subject: &str) -> (String, String) {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let alert: Option<(String, String)> = sqlx::query_as(
+            "SELECT summary, detail FROM alert WHERE agent_id = $1 AND subject = $2 \
+             AND kind = 'refused'",
+        )
+        .bind(agent.as_str())
+        .bind(subject)
+        .fetch_optional(&lab.store.pool)
+        .await
+        .unwrap();
+        if let Some(alert) = alert {
+            return alert;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no refused alert for {subject}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// **The not-asked alert says which bound passed** (Spec 2.14, 2.17): bea
+/// holds `operator` on karl, whose admin-con is not connected, so each of
+/// her asks is refused past the grant check, and its refusal's record is
+/// held to the ask's deadline. Her `load` carries an asker's deadline of
+/// one second, under the listener's bound of four: it answers
+/// `PastAskersDeadline`, and the agent's alert says the asker's deadline
+/// passed and names the listener's own bound as the one that did not. Her
+/// `unload` carries none: it answers `Stalled`, and its alert reads as
+/// before, with no word of an asker's deadline.
+///
+/// Perturbation: in `Inner::ask_held`, answer `Stalled` whichever bound
+/// the deadline was (drop the `askers` branch of `stalled`). The `load`
+/// then answers `Stalled`, and the first assertion fails "expected the
+/// asker's deadline" (measured 2026-12-24).
+///
+/// conforms: web-the-not-asked-alert-says-which-bound-passed
+#[tokio::test]
+async fn the_not_asked_alert_says_when_the_askers_deadline_was_the_bound_that_passed() {
+    let Some(lab) = Lab::open_with(BOUND).await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    let bea = operator(&lab.store, &karl.id).await;
+    {
+        let _held = hold::arm(Point::Refusal);
+        let admission = lab
+            .listener
+            .admit_ask(&bea.person_id)
+            .expect("within bea's share");
+        let by = tokio::time::Instant::now() + Duration::from_secs(1);
+        let (_, asked) = tokio::time::timeout(
+            BOUND,
+            lab.listener
+                .ask_under_by(admission, &bea, &karl.id, Act::Verb("load".into()), by),
+        )
+        .await
+        .expect("the ask answered by its asker's deadline, inside the listener's bound");
+        assert!(
+            matches!(asked, Err(VerbError::PastAskersDeadline)),
+            "expected the asker's deadline, got {:?}",
+            asked.err()
+        );
+    }
+    let (summary, detail) = refused_alert(&lab, &karl.id, "load").await;
+    assert!(
+        summary.starts_with("load was not asked: ")
+            && summary
+                .contains("by its asker's deadline, which came before the server's own bound"),
+        "{summary}"
+    );
+    assert_eq!(
+        detail,
+        "the bound that passed was the deadline the ask's asker gave, its caller's, and not the server's own silence bound of 4s"
+    );
+    {
+        let _held = hold::arm(Point::Refusal);
+        let admission = lab
+            .listener
+            .admit_ask(&bea.person_id)
+            .expect("within bea's share");
+        let asked = tokio::time::timeout(
+            BOUND + SOON,
+            lab.listener
+                .ask_as_person(admission, &bea, &karl.id, Act::Verb("unload".into())),
+        )
+        .await
+        .expect("the ask answered within its bound");
+        assert!(
+            matches!(asked, Err(VerbError::Stalled)),
+            "expected the listener's own bound, got {:?}",
+            asked.err()
+        );
+    }
+    let (summary, detail) = refused_alert(&lab, &karl.id, "unload").await;
+    assert_eq!(
+        summary,
+        "unload was not asked: the ask was not made within its bound; nothing was asked"
+    );
+    assert_eq!(detail, "", "the listener's own bound names no asker");
+}
+
 /// **The server's refusal not recorded by its deadline was never sent**
 /// (Spec 2.13, `Listener::verb`): the server's `load` is refused before any
 /// frame, its record held to the silence bound, and the verb answers the

@@ -360,7 +360,7 @@ async fn a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed() {
     // console's cache.
     let (_, blob, _, _) = decoder[0].clone();
     std::fs::remove_file(blob_at(models.path(), &blob)).unwrap();
-    let in_cache = rig.puller.cache().unwrap().blob(&split(), &blob).unwrap();
+    let in_cache = rig.puller.cache().blob(&split(), &blob).unwrap();
     let mut flipped = std::fs::read(&in_cache).unwrap();
     let at = flipped.len() - 1;
     flipped[at] ^= 0xff;

@@ -92,8 +92,6 @@ pub enum Refusal {
     NoSealKey,
     /// The stored token's seal does not open under the seal key (Spec 2.15).
     SealDoesNotOpen,
-    /// No `model_cache` is set, so no pull can run (Spec 2.15).
-    NoModelCache,
     /// The pulls' queue holds as many pulls as it takes, the count here
     /// (Spec 2.15).
     QueueFull(usize),
@@ -255,10 +253,6 @@ impl std::fmt::Display for Refusal {
             Refusal::SealDoesNotOpen => write!(
                 f,
                 "the stored token does not open under the console's seal key, which was replaced or lost; connect the account again"
-            ),
-            Refusal::NoModelCache => write!(
-                f,
-                "no model_cache is set, so the console has nowhere to keep a model, and the install sets it"
             ),
             Refusal::QueueFull(held) => write!(
                 f,

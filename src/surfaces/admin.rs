@@ -151,9 +151,7 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::TransferFailed(_) => StatusCode::CONFLICT,
         Refusal::AdminLinkDown => StatusCode::SERVICE_UNAVAILABLE,
         Refusal::TokenRefused => StatusCode::UNPROCESSABLE_ENTITY,
-        Refusal::HandoverFull | Refusal::NoSealKey | Refusal::NoModelCache => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+        Refusal::HandoverFull | Refusal::NoSealKey => StatusCode::SERVICE_UNAVAILABLE,
     };
     (status, refusal.to_string()).into_response()
 }

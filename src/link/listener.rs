@@ -5585,10 +5585,9 @@ impl Inner {
         // **Never enqueued past the caller's deadline**, though every await
         // before it was ready at its first poll: the caller has answered
         // that nothing was asked, and `Unsent` answers the first `failed`.
+        // The refusal names whichever bound came first, as `stalled` does.
         if by.is_some_and(|by| tokio::time::Instant::now() >= by) {
-            return Err(by_passed(
-                "the enqueue was not reached by its asker's deadline",
-            ));
+            return Err(stalled("the step to the enqueue"));
         }
         // **The enqueue, through the slot reserved before the hold**: no
         // wait, so nothing of the peer runs under the hold.

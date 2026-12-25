@@ -4886,10 +4886,10 @@ of 2026-12-24, **pending the operator's word**, and section 10 names each.
   election of 2026-12-24). The open and the ended are read at one moment, here and on the lane,
   so a request that ends as they are read is in one list alone. In `brief` the lines on
   untrusted data, on a file that shuts the service out and on a cut listing stand before the
-  requests, so its bound never cuts them. `changes` names each install and removal besides, by its kind, its
-  loop, an install's version and cap, and its outcome. Its acts, its installs and removals and
-  its ended requests stop at 64 each, and **one line says where more moved than it names**, since
-  the session's next ask starts after this one.
+  requests, so its bound never cuts them. `changes` names each install and removal besides, by
+  its kind, its loop, an install's version and cap, and its outcome. Its acts, its installs and
+  removals and its ended requests stop at 64 each, and **one line says where more moved than it
+  names**, since the session's next ask starts after this one.
 - **`loops` and `read_loop` left the door too** (the operator's ruling of 2026-12-25): a session
   reads nothing off the agent, and reads what Weaver Web recorded. The ruling follows the
   operator's line of 2026-12-24, "I don't think Claude Code even needs to touch the internals of
@@ -11606,8 +11606,11 @@ per agent and cleared at the first admission declaring a ceiling that is
 not empty. An admission whose hello stated no capability, admin-con with
 no agent laid, is never retried, since its ceiling is empty by its
 config. A retry that finds something outstanding waits its step again.
-Restarting the service after the agent's rules are laid stays the act's
-own, on the box's side.
+The appliance's setup walk does not start the management link again after
+it makes the agent (the operator's ruling of 2026-12-25; WeaverAgent's pull
+request #907): the agent's grants reach the row at the link's next hello,
+taken by the empty ceiling's retry or a person's press, and neither is
+taken across anything outstanding, a model's move among them.
 
 ```graph
 node: web-the-grants-are-read-again-at-the-next-hello
@@ -17351,7 +17354,7 @@ ran.
 | a write stalled past the silence bound drops the transfer and lets its slot go (section 8.3) | **owed**: a reader that stops reading sees the connection dropped within the silence bound, and its slot is let go; write with no bound, and the stalled transfer holds its slot |
 | at most four transfers run at once (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `at_most_four_transfers_run_at_once`: with three of the transfers' permits held, as three transfers in flight hold them, a pull is served, with four held it is refused `busy`, and once they are let go it is served; allow eight, and the pull beside four held is served (measured 2026-11-29). One box holds one setup connection at a time, so the bound binds across boxes |
 | a transfer ends with its connection: at the listener's halt it ends at once, and a connection task aborted takes its writer with it, so no transfer streams on with its permit past the credential's claim (section 8.3) | perturbations in `src/setup_pull_tests.rs`, with a box holding a 32 MiB transfer open and reading nothing: `a_halt_ends_a_transfer_in_flight_and_lets_its_permit_go`, under a transfer bound past the test's ten-second ceiling, the orderly stop returns within the ceiling with the permit free; wait for the writer whatever the halt, and the stop waits past the ceiling; `an_aborted_connection_takes_its_transfer_with_it`, every connection task aborted with no halt frees the permit; let the writer's handle go without aborting it, and the permit is held past the ceiling (each measured 2026-11-29; the bound since 2026-11-30) |
-| a pull beside a live admin connection of the same credential is refused `already_connected` (section 8.3) | perturbation in `src/enrollment_tests.rs`, `a_setup_ask_beside_a_standing_connection_is_refused_and_counts_for_nothing`: a pull beside the standing admin connection is refused `already_connected`, as `describe` and `report` are; drop the live connection from the setup's admission, and the pull is answered (measured 2026-11-29) |
+| a pull beside a live admin connection of the same credential is refused `already_connected` (section 8.3) | perturbation in `src/enrollment_tests.rs`, `a_setup_ask_beside_a_standing_connection_is_refused_but_a_describe_and_counts_for_nothing`: a pull beside the standing admin connection is refused `already_connected`, as a `report` is, while a `describe` there is answered (since 2026-12-12); drop the live connection from the setup's admission, and the pull is answered (measured 2026-11-29) |
 | a file crosses as raw bytes after one `serving` line, from the offset asked, with no frame inside them, and the box never reads them as frames (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_console_serves_a_verified_picks_blob_from_the_offset_asked`: a pull from byte five reads the cache file's bytes from it to its end, a transfer cut after seven bytes ends there, and a part whose bytes are frame lines, refusals among them, reads back whole as bytes; seek to the start whatever the offset, and the bytes differ (measured 2026-11-29) |
 | the box resumes from its partial's length, the partial hashed again, after a cut within a run and after an earlier run (section 8.3) | perturbations through the real listener in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a transfer the console cuts after seven bytes is retried from them, each byte counted once, and a partial an earlier run left sends only its rest; retry a cut from zero, and the bytes count twice; take a partial for nothing, and it sends its whole (each measured 2026-11-29) |
 | the box renames only on a SHA-256 match, and a mismatch removes the partial and exits `fault` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_cut_transfer_resumes_and_a_wrong_byte_is_never_placed`: a byte flipped in the console's cache file reads `mismatch`, leaves no blob and no partial, and exits `fault`; rename on the length alone, and the command exits 0 with the flipped blob standing (measured 2026-11-29) |

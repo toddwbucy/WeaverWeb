@@ -17,4 +17,5 @@ R1 of retiring the three old views of an agent (the operator's rulings of 2026-1
   assertion nodes and `conforms:` headers; 6.5's act (e) says R1 landed.
 - A test pins that the old address no longer serves the ring and that the agent page no
   longer links it, perturbed once.
-- A draft pull request whose base is R0's branch, with the full gates on a fresh database.
+- A draft pull request whose base is main, R0 having merged there first, with the full gates on a
+  fresh database.

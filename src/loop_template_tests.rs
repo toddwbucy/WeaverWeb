@@ -22,8 +22,15 @@ use crate::surfaces::loop_object::legs_of;
 use crate::surfaces::loop_template::{A_TEMPLATE, CLOSES, OPENS};
 use crate::verbs_tests::{Operated, operated};
 
-/// The Loop page at `query` for `session`, decoded.
+/// The board at `query` for `session`, decoded: an empty `query` opens it
+/// with nothing selected (`?board=open`), since the loop's bare address
+/// answers 303 to the data cycle (Spec 6.5, act (e), R1).
 async fn page(o: &Operated, session: &str, query: &str) -> String {
+    let query = if query.is_empty() {
+        "?board=open"
+    } else {
+        query
+    };
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",

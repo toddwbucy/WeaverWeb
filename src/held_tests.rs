@@ -98,12 +98,12 @@ async fn hold_sent(o: &mut Operated, offset: u64, payload: serde_json::Value) {
     }
 }
 
-/// The agent's page with its chat, as `session` reads it, decoded.
+/// The data cycle with its chat, as `session` reads it, decoded.
 async fn chat(o: &Operated, session: &str) -> String {
     let (status, _, page) = send_as(
         &o.rig.app,
         "GET",
-        &format!("/agents/{}/loop", o.karl),
+        &format!("/agents/{}/cycle", o.karl),
         None,
         session,
     )
@@ -133,14 +133,13 @@ fn button<'a>(panel: &'a str, text: &str) -> &'a str {
 /// 6.3): the English with its risky word marked and every text escaped,
 /// the STE beside it with the expected verb it lacks, the deadline as
 /// text, and Release and Refuse as two plain forms carrying the hold's run
-/// and turn, both drawn. The chat's door says "turn held", and the banner
-/// above the page names the hold and links to the chat. Its end clears
-/// the panel, the door and the banner.
+/// and turn, both drawn. The banner above the page names the hold and
+/// links to the data cycle's chat. Its end clears the panel and the
+/// banner.
 ///
 /// Perturbations (each measured 2026-12-16): draw the panel below the
-/// chat's own words, and the order check fails; give the chat's door no
-/// note, and the door's check fails; drop the refresher's sync, and the
-/// sync check fails.
+/// chat's own words, and the order check fails; drop the refresher's sync,
+/// and the sync check fails.
 #[tokio::test]
 async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
     let Some(mut o) = operated_holding(HOLD_CEILING, true).await else {
@@ -198,9 +197,8 @@ async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
     );
     assert_eq!(column.matches("hx-sync=\"#held:drop\"").count(), 2);
     assert!(column.contains(&format!("name=\"turn\" value=\"{TURN}\"")));
-    assert!(column.contains("Open the chat, turn held"), "{column}");
     assert!(
-        page.contains(&format!("<a href=\"/agents/{}/loop#chat\">", o.karl))
+        page.contains(&format!("<a href=\"/agents/{}/cycle#chat\">", o.karl))
             && page.contains("turn held, waiting for an answer"),
         "the banner"
     );
@@ -373,7 +371,7 @@ async fn the_panel_and_the_banner_are_re_fetched() {
     assert_eq!(panel.matches("hx-sync=\"#held:drop\"").count(), 2);
     let (_, _, said) = send_as(&o.rig.app, "GET", &banners, None, &o.bea_session).await;
     assert!(said.contains("turn held, waiting for an answer"), "{said}");
-    assert!(said.contains(&format!("/agents/{}/loop#chat", o.karl)));
+    assert!(said.contains(&format!("/agents/{}/cycle#chat", o.karl)));
 
     let s = o.rig.store().clone();
     let (_, dee_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "dee").await;

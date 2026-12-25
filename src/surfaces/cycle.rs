@@ -89,7 +89,7 @@ pub const NOT_IN_THIS_VERSION: [&str; 3] = [
 /// What the chat says of itself: what it holds and where a turn goes.
 pub const CHAT_SAID: &str = "Each turn goes through the gate and lands on the trace. This chat holds only the turns this page placed: a turn's text is never recorded, so a reload starts the chat empty.";
 
-/// **What the chat knows of the agent's turns** (Spec 6.3, act 2c), read
+/// **What the chat knows of the agent's turns** (Spec 6.5; 6.3's act 2c), read
 /// as the board's Talk to the agent tab reads them: why no composer
 /// stands, or the shared-conversation note and the page's wait.
 /// Presentation alone: the turn's route checks everything again.

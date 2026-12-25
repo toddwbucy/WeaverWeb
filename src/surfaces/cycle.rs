@@ -25,7 +25,9 @@
 //! stream is the live view's, re-checked as it is (`reading::live`).
 //!
 //! **What the left column opens** (`open=`): the loop, a query, an append, the
-//! election, a table, the entries or an event. Editing is act c; the caught mark, the
+//! election, a table, the entries or an event, and, edited in place (act
+//! c), the loop's text (`cycle_loop`) and the schema (`open=schema` and its
+//! parts, `cycle_schema`). The caught mark, the
 //! State lane's counts from the trace and the Filter lane's rules arrive
 //! with WeaverAgent's filter (act f), and the page says so in its "Not in
 //! this version" note.
@@ -78,9 +80,10 @@ pub const NO_ENTRY: &str = "the loop wrote no entry this turn";
 pub const BAND_UNLIT: &str = "The band from State back to the loop lights when the event shown is a query's read. The loop only reads state.";
 
 /// **What this version does not offer** (Spec 6.5).
-pub const NOT_IN_THIS_VERSION: [&str; 2] = [
+pub const NOT_IN_THIS_VERSION: [&str; 3] = [
     "No event is marked caught yet: the caught mark, the State lane's counts from the trace and the Filter lane's rules arrive with WeaverAgent's filter.",
-    "Only the loop's text is edited here yet: the schema, a table's rows, the prompt and the declared entries are edited on the Prepare state page until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
+    "The loop's text and the schema are edited here: a table's rows, the prompt and the declared entries are edited on the Prepare state page until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
+    "After Confirm, the appliance's setup makes the agent from the laying; until WeaverAgent's setup does it, that step is done on the appliance by hand.",
 ];
 
 /// What the chat says of itself: what it holds and where a turn goes.
@@ -148,6 +151,9 @@ const TURNS_MOST: usize = 12;
 pub struct CycleQuery {
     turn: Option<String>,
     open: Option<String>,
+    /// **The schema version the schema's column loads** (act c), read only
+    /// where `open` names the schema or one of its parts.
+    version: Option<String>,
 }
 
 impl CycleQuery {
@@ -157,6 +163,17 @@ impl CycleQuery {
         Self {
             turn: None,
             open: Some(open.to_owned()),
+            version: None,
+        }
+    }
+
+    /// The page with its left column opened on `open` of the schema
+    /// version `version`, following the latest turn.
+    pub fn opening_version(open: &str, version: Option<&str>) -> Self {
+        Self {
+            turn: None,
+            open: Some(open.to_owned()),
+            version: version.map(str::to_owned),
         }
     }
 }
@@ -175,8 +192,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let channels_seams = seams.clone();
     let tables_seams = seams.clone();
     let loop_seams = seams.clone();
+    let schema_seams = seams.clone();
     Router::new()
         .merge(super::cycle_loop::routes(loop_seams))
+        .merge(super::cycle_schema::routes(schema_seams))
         .merge(super::cycle_tables::routes(tables_seams))
         .merge(super::cycle_loops::routes(loops_seams))
         .merge(super::cycle_channels::routes(channels_seams))
@@ -378,6 +397,8 @@ struct StateLane {
     /// shown as every link does.
     tables_href: String,
     clear_href: String,
+    /// The schema's column's link (act c).
+    schema_href: String,
 }
 
 /// **One entry on the entries card.**
@@ -472,7 +493,14 @@ struct CyclePage {
     loop_editor: Option<super::cycle_loop::LoopEditor>,
     channels: Option<super::cycle_channels::ChannelsColumn>,
     tables: Option<super::cycle_tables::TablesForm>,
-    not_in_version: [&'static str; 2],
+    /// The schema, edited in place, where it or one of its parts is opened
+    /// (act c).
+    schema: Option<super::cycle_schema::SchemaColumn>,
+    /// **The column's own address**, named where the page is drawn at a
+    /// post's address holding what was typed, so a turn drawn in place
+    /// reads the page from it (cycle.js).
+    data_page: Option<String>,
+    not_in_version: [&'static str; 3],
     chat: Chat,
     chat_said: &'static str,
     held: Option<super::held::HeldPanel>,
@@ -632,6 +660,21 @@ pub(crate) async fn page_with(
     agent: String,
     query: CycleQuery,
     mine: Option<String>,
+) -> Response {
+    page_said(store, seams, headers, agent, query, mine, None).await
+}
+
+/// **The page, its schema column holding what a refused write kept**
+/// (Spec 6.5, act c): the form as typed, the number it read and its
+/// answer.
+pub(crate) async fn page_said(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: CycleQuery,
+    mine: Option<String>,
+    schema_kept: Option<super::cycle_schema::Kept>,
 ) -> Response {
     let (session, id, roles) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
@@ -834,6 +877,7 @@ pub(crate) async fn page_with(
         entries: entries_view(&agent, shown, &held, turn.events.is_empty() || turn.started),
         tables_href: href(&agent, shown, "tables"),
         clear_href: href(&agent, shown, "clear"),
+        schema_href: href(&agent, shown, "schema"),
     };
 
     // The band, and what is opened.
@@ -902,7 +946,50 @@ pub(crate) async fn page_with(
     } else {
         None
     };
-    let opened = if open == "tables" {
+    // **The schema's column** (act c), where `open` names it or one of its
+    // parts; drawing it asks nothing and writes nothing.
+    let schema = match super::cycle_schema::Item::of(open) {
+        Some(item) => {
+            let around = super::cycle_schema::Around {
+                agent: &agent,
+                turn: query.turn.as_deref(),
+                granted: &granted,
+                row: &row,
+            };
+            match super::cycle_schema::column(
+                &store,
+                seams,
+                &id,
+                around,
+                &item,
+                query.version.as_deref(),
+                schema_kept.unwrap_or_default(),
+            )
+            .await
+            {
+                Ok(Ok(column)) => Some(column),
+                Ok(Err(answer)) => return answer,
+                Err(e) => return fault(e),
+            }
+        }
+        None => None,
+    };
+    let data_page = match (&loop_editor, &schema) {
+        (Some(e), _) if e.standing.is_some() => Some(format!("/agents/{agent}/cycle?open=loop")),
+        // A page a post drew, a refused save or staging or a lay's answer,
+        // names the column's own address: the post's answers no `GET`.
+        (_, Some(s)) if s.posted => Some(s.address.clone()),
+        _ => None,
+    };
+    let opened = if let Some(s) = &schema {
+        Opened {
+            crumb: s.crumb,
+            title: s.title.clone(),
+            facts: Vec::new(),
+            list: Vec::new(),
+            pre: None,
+        }
+    } else if open == "tables" {
         Opened {
             crumb: "The tables",
             title: "Install the tables".to_owned(),
@@ -988,6 +1075,8 @@ pub(crate) async fn page_with(
         loop_editor,
         channels,
         tables,
+        schema,
+        data_page,
         not_in_version: NOT_IN_THIS_VERSION,
         chat: Chat {
             said: chat_why,

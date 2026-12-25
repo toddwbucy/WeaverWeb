@@ -11,8 +11,11 @@
 // kept** where it holds text not saved (typed in, or the person's text kept
 // at 409, marked `data-unsaved`) or the focus: the column stays as drawn,
 // with the version it was read over, so a Save still meets the stale-head
-// check. The page is read from the lane's `data-page` where it names one
-// (the 409 page, drawn at the post's address), else from this address,
+// check. **A schema form is kept the same way** (act c): a form marked
+// `data-keep` whose fields differ from what the server drew, which is
+// marked `data-unsaved` (a refused save, drawn again as typed), or which
+// holds the focus. The page is read from the lane's `data-page` where it
+// names one (a page drawn at a post's address), else from this address,
 // read once as the script starts. `#cycle-said`, outside what is replaced,
 // says one short line per turn drawn. A closed view says why.
 
@@ -28,16 +31,33 @@ const parsed = (html) => {
 
 let stream = null;
 
+// Whether a field holds what the server did not draw: typed in, ticked or
+// chosen since. A hidden field and a button hold nothing typed.
+const changed = (field) => {
+  if (field.tagName === "SELECT") return [...field.options].some((o) => o.selected !== o.defaultSelected);
+  if (field.tagName !== "INPUT" && field.tagName !== "TEXTAREA") return false;
+  if (field.type === "hidden") return false;
+  if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
+  return field.value !== field.defaultValue;
+};
+
 // Whether the opened column holds the loop's text box with text not saved,
-// or the focus, so a turn drawn in place keeps it.
+// or the focus, or a schema form holding what was typed or the focus, so a
+// turn drawn in place keeps it.
 const kept = (drawn) => {
   const box = drawn.querySelector("textarea[name=text]:not([readonly])");
-  if (!box) return false;
-  return (
-    box.value !== box.defaultValue ||
-    box.hasAttribute("data-unsaved") ||
-    drawn.contains(document.activeElement)
-  );
+  if (
+    box &&
+    (box.value !== box.defaultValue ||
+      box.hasAttribute("data-unsaved") ||
+      drawn.contains(document.activeElement))
+  )
+    return true;
+  for (const form of drawn.querySelectorAll("form[data-keep]")) {
+    if (form.hasAttribute("data-unsaved") || form.contains(document.activeElement)) return true;
+    if ([...form.elements].some(changed)) return true;
+  }
+  return false;
 };
 
 // The page's own address, read once: a later turn's lane, drawn from it,

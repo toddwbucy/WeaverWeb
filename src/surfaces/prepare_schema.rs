@@ -31,8 +31,12 @@
 //! record), the content judged (422, no record), then the first record, the
 //! write and its outcome; a landed write answers 303 to the page showing
 //! what it made.
-
-use std::collections::BTreeMap;
+//!
+//! **The steps are shared** (`surfaces::schema_edit`): the forms' parsing,
+//! the grant, the first record and the save, and the staging, which the
+//! data cycle's left column writes through too (Spec 6.5, act c), so a
+//! version saved or staged from either page is judged by one rule. This
+//! module keeps the page, its routes and its words.
 
 use askama::Template;
 use axum::Router;
@@ -42,20 +46,25 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use crate::schema_file::{
-    self, COLUMNS_BOUND, Column, ColumnType, FILE_BOUND, QUERIES_BOUND, SchemaFile, TABLES_BOUND,
-    Table, TableKey,
-};
-use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::schema_file::{self, FILE_BOUND, QUERIES_BOUND, SchemaFile, TABLES_BOUND};
+use crate::store::Store;
+use crate::store::audit::Target;
 use crate::store::claude_conversation::TurnPage;
 use crate::store::schema::{
-    NEW, SAVE, STAGE, SchemaVersion, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, Template as Kept,
+    NEW, SchemaVersion, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, Template as Kept,
     VersionSource, WRITE_LINE, name_fits,
 };
-use crate::store::{AgentId, Store};
 use crate::surfaces::claude_conversation::{ClaudePanel, ConversationView, conversation_of};
-use crate::surfaces::prompt_box::{strict, version_of};
 use crate::surfaces::reading::{Seams, fault, not_found, readable, session_of};
+pub use crate::surfaces::schema_edit::{
+    ColumnForm, FileForm, Fixed, GONE, MISFITS_NAMED, NOT_GRANTED, NOT_THE_FORM, StructureForm,
+    TableAt, fixed_tables, is_version_id, misfits_said, parse_file, parse_fixed, parse_new,
+    parse_stage, parse_structure, table_of,
+};
+use crate::surfaces::schema_edit::{
+    StructureView, agent_of, closed, granted, not_an_agent, ready, refused_at, save_next,
+    save_said, schema_name, stage_asked, stage_said, structure_view, with_table,
+};
 use crate::surfaces::setup::{RailStep, agent_rail};
 
 /// The page's address.
@@ -73,8 +82,6 @@ pub const FIXED_PATH: &str = "/agents/{agent}/prepare/schema/fixed";
 /// **Beside the Add buttons**: what they write, and what a lay needs.
 pub const FIXED_SAID: &str = "Every laid schema declares routes, and the eight vocabulary tables come together or not at all. Adding them saves the next version, written whole like a Structure save, each table in the one shape every agent holds.";
 
-/// The form posted is not one of this page's, or names a field twice.
-pub const NOT_THE_FORM: &str = "The form is not one of the schema page's forms.";
 /// Under both panes: what a save does.
 pub const SAVE_SAID: &str =
     "Saving never changes the version shown; it makes the next one, based on it.";
@@ -89,11 +96,6 @@ pub const CLONE_LATER: &str = "Cloning another agent's state comes in a later st
 pub const NONE_STAGED: &str = "No schema staged";
 /// What an observer reads beside the forms.
 pub const OBSERVER_SAID: &str = "A person whose grant on this agent carries seed saves versions, makes templates and stages a version.";
-/// The grant lacks `seed`.
-pub const NOT_GRANTED: &str = "Your grants lack seed.";
-/// The session or the grant ended before the write.
-pub const GONE: &str =
-    "Your session or the grant carrying seed ended before the write, so nothing was written.";
 /// The library holds no template (never after the migration).
 pub const NO_TEMPLATE: &str = "The library holds no template.";
 /// A file whose queries the page cannot prove, where the build carries no
@@ -206,355 +208,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
         )
 }
 
-// ---------------------------------------------------------------- forms
-
-/// **A form's fields**, each decoded strictly and given at most once, every
-/// name admitted by `admit`; else none.
-fn fields(body: &[u8], admit: impl Fn(&str) -> bool) -> Option<BTreeMap<String, String>> {
-    let mut found = BTreeMap::new();
-    for pair in body.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
-        let (key, value) = match pair.iter().position(|b| *b == b'=') {
-            Some(at) => (&pair[..at], &pair[at + 1..]),
-            None => (pair, &b""[..]),
-        };
-        let key = strict(key)?;
-        if !admit(&key) || found.contains_key(&key) {
-            return None;
-        }
-        found.insert(key, strict(value)?);
-    }
-    Some(found)
-}
-
-/// Whether `id` is of a version's identity's shape, `sv-` and 16 hex
-/// digits.
-pub fn is_version_id(id: &str) -> bool {
-    id.len() == 19
-        && id.starts_with("sv-")
-        && id[3..]
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// **A textarea's text as the person saw it**: a browser sends a
-/// textarea's line breaks as CR LF whatever the field held, so they are
-/// read back as the line feeds the field showed.
-fn as_shown(text: &str) -> String {
-    text.replace("\r\n", "\n")
-}
-
-/// **The File pane's form**: `version` (the version shown), `read` (the
-/// template's newest number the page read) and `text`, each once.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileForm {
-    pub version: String,
-    pub read: i64,
-    pub text: String,
-}
-
-pub fn parse_file(body: &[u8]) -> Result<FileForm, &'static str> {
-    let mut f = fields(body, |k| matches!(k, "version" | "read" | "text")).ok_or(NOT_THE_FORM)?;
-    let version = f
-        .remove("version")
-        .filter(|v| is_version_id(v))
-        .ok_or(NOT_THE_FORM)?;
-    let read = f
-        .remove("read")
-        .as_deref()
-        .and_then(version_of)
-        .filter(|r| *r >= 1)
-        .ok_or(NOT_THE_FORM)?;
-    let text = as_shown(&f.remove("text").ok_or(NOT_THE_FORM)?);
-    Ok(FileForm {
-        version,
-        read,
-        text,
-    })
-}
-
-/// Which table the Structure form edits: one of the file's, or a new one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TableAt {
-    Index(usize),
-    New,
-}
-
-impl TableAt {
-    fn of(raw: &str) -> Option<TableAt> {
-        if raw == "new" {
-            return Some(TableAt::New);
-        }
-        (!raw.is_empty() && raw.len() <= 3 && raw.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| raw.parse().ok().map(TableAt::Index))
-            .flatten()
-    }
-
-    fn word(self) -> String {
-        match self {
-            TableAt::Index(n) => n.to_string(),
-            TableAt::New => "new".to_owned(),
-        }
-    }
-}
-
-/// **One column as the Structure form posts it.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ColumnForm {
-    pub name: String,
-    pub column_type: String,
-    pub required: bool,
-    pub about: String,
-    pub remove: bool,
-}
-
-/// **The Structure pane's form**: `version`, `read`, `table`, the table's
-/// `name`, `about`, `key` (a column's number) and `key2` (a second key
-/// column's number, empty for none), and for each column `n`
-/// from 0, `cN_name`, `cN_type`, `cN_about`, and where checked
-/// `cN_required` and `cN_remove`; the last numbered column is the empty row
-/// Add column offers, taken where its name is filled.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StructureForm {
-    pub version: String,
-    pub read: i64,
-    pub table: TableAt,
-    pub name: String,
-    pub about: String,
-    pub key: Option<usize>,
-    /// **The key's second column**, where the key has two.
-    pub key2: Option<usize>,
-    pub columns: Vec<ColumnForm>,
-    /// **The Add column row's number**, which the form names (`add`), so
-    /// that only that row is left out when it is left empty, and a column
-    /// whose name was cleared is judged, never dropped (CodeRabbit on #443).
-    pub add: Option<usize>,
-}
-
-impl StructureForm {
-    /// Whether column `n` is the Add column row, left empty.
-    fn untouched_add(&self, n: usize) -> bool {
-        self.add == Some(n)
-            && self
-                .columns
-                .get(n)
-                .is_some_and(|c| c.name.trim().is_empty() && c.about.trim().is_empty())
-    }
-}
-
-/// A column member's name, `cN_member`, as its number and member.
-fn column_member(key: &str) -> Option<(usize, &str)> {
-    let rest = key.strip_prefix('c')?;
-    let (n, member) = rest.split_once('_')?;
-    let n: usize = (!n.is_empty() && n.len() <= 2 && n.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| n.parse().ok())
-        .flatten()?;
-    (n <= COLUMNS_BOUND && matches!(member, "name" | "type" | "about" | "required" | "remove"))
-        .then_some((n, member))
-}
-
-pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
-    let mut f = fields(body, |k| {
-        matches!(
-            k,
-            "version" | "read" | "table" | "name" | "about" | "key" | "key2" | "add"
-        ) || column_member(k).is_some()
-    })
-    .ok_or(NOT_THE_FORM)?;
-    let version = f
-        .remove("version")
-        .filter(|v| is_version_id(v))
-        .ok_or(NOT_THE_FORM)?;
-    let read = f
-        .remove("read")
-        .as_deref()
-        .and_then(version_of)
-        .filter(|r| *r >= 1)
-        .ok_or(NOT_THE_FORM)?;
-    let table = f
-        .remove("table")
-        .as_deref()
-        .and_then(TableAt::of)
-        .ok_or(NOT_THE_FORM)?;
-    let name = f.remove("name").ok_or(NOT_THE_FORM)?;
-    let about = f.remove("about").unwrap_or_default();
-    let key = match f.remove("key") {
-        None => None,
-        Some(k) => Some(
-            version_of(&k)
-                .and_then(|k| usize::try_from(k).ok())
-                .ok_or(NOT_THE_FORM)?,
-        ),
-    };
-    let key2 = match f.remove("key2") {
-        None => None,
-        Some(k) if k.is_empty() => None,
-        Some(k) => Some(
-            version_of(&k)
-                .and_then(|k| usize::try_from(k).ok())
-                .ok_or(NOT_THE_FORM)?,
-        ),
-    };
-    let add = match f.remove("add") {
-        None => None,
-        Some(a) => Some(
-            version_of(&a)
-                .and_then(|a| usize::try_from(a).ok())
-                .ok_or(NOT_THE_FORM)?,
-        ),
-    };
-    let mut columns = Vec::new();
-    for n in 0..=COLUMNS_BOUND {
-        let Some(name) = f.remove(&format!("c{n}_name")) else {
-            break;
-        };
-        let column_type = f.remove(&format!("c{n}_type")).ok_or(NOT_THE_FORM)?;
-        let flag = |f: &mut BTreeMap<String, String>, member: &str| {
-            f.remove(&format!("c{n}_{member}"))
-                .map(|v| v == "on")
-                .unwrap_or(false)
-        };
-        let required = flag(&mut f, "required");
-        let remove = flag(&mut f, "remove");
-        let about = f.remove(&format!("c{n}_about")).unwrap_or_default();
-        columns.push(ColumnForm {
-            name,
-            column_type,
-            required,
-            about,
-            remove,
-        });
-    }
-    // A member of a column past the first gap is not the form's.
-    if !f.is_empty() {
-        return Err(NOT_THE_FORM);
-    }
-    Ok(StructureForm {
-        version,
-        read,
-        table,
-        name,
-        about,
-        key,
-        key2,
-        columns,
-        add,
-    })
-}
-
-/// **The table the Structure form describes**: each column kept unless
-/// removed, the Add column row left out where it is left empty, the key the
-/// column of its number (empty where none is marked, which the parse
-/// refuses with its words), and two columns where a second is marked, in
-/// that order (one column twice where both marks name it, which the parse
-/// refuses). A column whose name was cleared is kept with
-/// its empty name, which the parse refuses: clearing a name never removes
-/// a column; Remove does.
-pub fn table_of(form: &StructureForm) -> Result<Table, &'static str> {
-    let name_at = |k: Option<usize>| {
-        k.and_then(|k| form.columns.get(k))
-            .map(|c| c.name.trim().to_owned())
-            .unwrap_or_default()
-    };
-    let key = match form.key2 {
-        None => TableKey::One(name_at(form.key)),
-        Some(_) => TableKey::Two([name_at(form.key), name_at(form.key2)]),
-    };
-    let mut columns = Vec::new();
-    for (n, c) in form.columns.iter().enumerate() {
-        if c.remove || form.untouched_add(n) {
-            continue;
-        }
-        columns.push(Column {
-            name: c.name.trim().to_owned(),
-            column_type: ColumnType::parse(&c.column_type).ok_or(NOT_THE_FORM)?,
-            required: c.required,
-            about: (!c.about.is_empty()).then(|| c.about.clone()),
-        });
-    }
-    Ok(Table {
-        name: form.name.trim().to_owned(),
-        about: (!form.about.is_empty()).then(|| form.about.clone()),
-        key,
-        columns,
-    })
-}
-
-/// **The Stage form**: `version`, the version to stage, and `read`, the
-/// version staged as the page showed it (empty for none).
-pub fn parse_stage(body: &[u8]) -> Result<(String, Option<String>), &'static str> {
-    let mut f = fields(body, |k| matches!(k, "version" | "read")).ok_or(NOT_THE_FORM)?;
-    let version = f
-        .remove("version")
-        .filter(|v| is_version_id(v))
-        .ok_or(NOT_THE_FORM)?;
-    let read = match f.remove("read").ok_or(NOT_THE_FORM)? {
-        r if r.is_empty() => None,
-        r if is_version_id(&r) => Some(r),
-        _ => return Err(NOT_THE_FORM),
-    };
-    Ok((version, read))
-}
-
-/// **The New template form**: `name` and `from`, the version it starts
-/// from.
-pub fn parse_new(body: &[u8]) -> Result<(String, String), &'static str> {
-    let mut f = fields(body, |k| matches!(k, "name" | "from")).ok_or(NOT_THE_FORM)?;
-    let name = f.remove("name").ok_or(NOT_THE_FORM)?;
-    let from = f
-        .remove("from")
-        .filter(|v| is_version_id(v))
-        .ok_or(NOT_THE_FORM)?;
-    Ok((name, from))
-}
-
-/// **Which fixed tables an Add writes**: `routes`, or the eight
-/// vocabulary tables, each the one not yet declared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fixed {
-    Routes,
-    Vocabulary,
-}
-
-/// **The Add form**: `version`, the version shown, `read`, the newest
-/// read, and `which`, `routes` or `vocabulary`.
-pub fn parse_fixed(body: &[u8]) -> Result<(String, i64, Fixed), &'static str> {
-    let mut f = fields(body, |k| matches!(k, "version" | "read" | "which")).ok_or(NOT_THE_FORM)?;
-    let version = f
-        .remove("version")
-        .filter(|v| is_version_id(v))
-        .ok_or(NOT_THE_FORM)?;
-    let read = f
-        .remove("read")
-        .as_deref()
-        .and_then(version_of)
-        .ok_or(NOT_THE_FORM)?;
-    let which = match f.remove("which").as_deref() {
-        Some("routes") => Fixed::Routes,
-        Some("vocabulary") => Fixed::Vocabulary,
-        _ => return Err(NOT_THE_FORM),
-    };
-    Ok((version, read, which))
-}
-
-/// **The tables an Add writes into `file`**: `routes` with each column
-/// said, as template 1's second version says it, or each of the eight not
-/// declared yet; none where the file declares them already.
-pub fn fixed_tables(file: &SchemaFile, which: Fixed) -> Vec<Table> {
-    match which {
-        Fixed::Routes if file.declares_routes() => Vec::new(),
-        Fixed::Routes => schema_file::parse(schema_file::TEMPLATE_1_V2.as_bytes())
-            .ok()
-            .and_then(|t| t.table(schema_file::fixed::ROUTES).cloned())
-            .into_iter()
-            .collect(),
-        Fixed::Vocabulary => schema_file::fixed::vocabulary_tables()
-            .iter()
-            .filter(|shape| file.table(shape.name).is_none())
-            .map(schema_file::fixed::Shape::table)
-            .collect(),
-    }
-}
-
 // ---------------------------------------------------------------- views
 
 /// **The page's query**: `version`, the version loaded, `table`, the
@@ -646,31 +299,6 @@ struct AppendRow {
     table: String,
     /// Each bound column and its input, in the file's order.
     binding: String,
-}
-
-/// One column row of the Structure form.
-struct ColumnRow {
-    n: usize,
-    name: String,
-    column_type: String,
-    required: bool,
-    key: bool,
-    /// Whether the column is the key's second.
-    key2: bool,
-    about: String,
-}
-
-/// **The Structure pane**: the selected table as its form draws it.
-struct StructureView {
-    table: String,
-    is_new: bool,
-    name: String,
-    about: String,
-    rows: Vec<ColumnRow>,
-    /// The empty row Add column offers, its number; none past the bound.
-    add: Option<usize>,
-    /// Whether no column is marked the key's second.
-    one_key: bool,
 }
 
 /// **Whether a file's queries prove**, in words, and whether all do.
@@ -856,80 +484,6 @@ fn election_said(file: &SchemaFile) -> Option<String> {
         said.push_str(&format!("; {}: {paths}", key.kind));
     }
     Some(said)
-}
-
-/// **The Structure pane** for `selected`, or the form as typed where a
-/// save was refused.
-fn structure_view(
-    file: &SchemaFile,
-    selected: TableAt,
-    kept: Option<&StructureForm>,
-) -> StructureView {
-    let (table, name, about, rows) = match kept {
-        Some(form) => {
-            let rows: Vec<ColumnRow> = form
-                .columns
-                .iter()
-                .enumerate()
-                // Kept as typed, an incomplete row among them; only a
-                // removed column and the Add column row left empty go.
-                .filter(|(n, c)| !c.remove && !form.untouched_add(*n))
-                .map(|(n, c)| ColumnRow {
-                    n,
-                    name: c.name.clone(),
-                    column_type: c.column_type.clone(),
-                    required: c.required,
-                    key: form.key == Some(n),
-                    key2: form.key2 == Some(n),
-                    about: c.about.clone(),
-                })
-                .collect();
-            (form.table, form.name.clone(), form.about.clone(), rows)
-        }
-        None => match selected {
-            TableAt::Index(i) if i < file.tables.len() => {
-                let t = &file.tables[i];
-                let rows = t
-                    .columns
-                    .iter()
-                    .map(|c| ColumnRow {
-                        n: 0,
-                        name: c.name.clone(),
-                        column_type: c.column_type.as_str().to_owned(),
-                        required: c.required,
-                        key: t.key.columns().first() == Some(&c.name),
-                        key2: t.key.columns().get(1) == Some(&c.name),
-                        about: c.about.clone().unwrap_or_default(),
-                    })
-                    .collect();
-                (
-                    selected,
-                    t.name.clone(),
-                    t.about.clone().unwrap_or_default(),
-                    rows,
-                )
-            }
-            _ => (TableAt::New, String::new(), String::new(), Vec::new()),
-        },
-    };
-    // The rows numbered again from 0, so the form posts them without a
-    // gap.
-    let rows: Vec<ColumnRow> = rows
-        .into_iter()
-        .enumerate()
-        .map(|(n, row)| ColumnRow { n, ..row })
-        .collect();
-    let add = (rows.len() < COLUMNS_BOUND).then_some(rows.len());
-    let one_key = !rows.iter().any(|r| r.key2);
-    StructureView {
-        table: table.word(),
-        is_new: table == TableAt::New,
-        name,
-        about,
-        rows,
-        add,
-        one_key,
-    }
 }
 
 /// **The version loaded**: its parts, its proof and its two panes, `said`
@@ -1437,132 +991,8 @@ pub(crate) async fn move_answered(
 
 // ---------------------------------------------------------------- writes
 
-/// **The grant on a write, before any reference is resolved**: none answers
-/// as an unknown agent, one not carrying `seed` is refused, each with one
-/// refusal record naming the write's target.
-async fn granted(
-    store: &Store,
-    person: &str,
-    id: &AgentId,
-    target: Target<'_>,
-    action: &str,
-) -> Result<(), Response> {
-    let verbs = store.verbs_on(person, id).await.map_err(fault)?;
-    let (status, why) = if verbs.is_empty() {
-        (StatusCode::NOT_FOUND, "no grant on the agent")
-    } else if !verbs.contains(WRITE_LINE) {
-        (StatusCode::FORBIDDEN, NOT_GRANTED)
-    } else {
-        return Ok(());
-    };
-    let principal = Principal::Person {
-        person_id: person,
-        method: PersonMethod::Session,
-    };
-    Err(
-        match store.audit_refusal(principal, target, action, why).await {
-            Ok(_) if status == StatusCode::NOT_FOUND => not_found(),
-            Ok(_) => (status, why).into_response(),
-            Err(e) => fault(e.context("the refusal could not be recorded")),
-        },
-    )
-}
-
-/// **A write's answer, its first record closed**: a write that did not
-/// land answers its first record as failed; an error whose commit is in
-/// doubt leaves it for the sweep, as every write's does.
-async fn closed<W>(
-    store: &Store,
-    first: &str,
-    wrote: anyhow::Result<W>,
-    landed: impl Fn(&W) -> bool,
-) -> Result<W, Response> {
-    let unknown = crate::store::commit::outcome_unknown(&wrote);
-    match wrote {
-        Ok(w) => {
-            if !landed(&w) {
-                let _ = store.audit_outcome(first, false).await;
-            }
-            Ok(w)
-        }
-        Err(e) => {
-            if !unknown {
-                let _ = store.audit_outcome(first, false).await;
-            }
-            Err(fault(e))
-        }
-    }
-}
-
-/// The agent's identity, parsed once its shape is checked.
-fn agent_of(agent: &str) -> Option<AgentId> {
-    crate::store::identity::is_agent_id(agent)
-        .then(|| agent.parse().ok())
-        .flatten()
-}
-
-/// An agent asked for that is not of its identity's shape.
-fn not_an_agent() -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        "the agent asked for is not of its identity's shape",
-    )
-        .into_response()
-}
-
-/// **What a save's write answered**, in the page's words: the status, the
-/// sentence, and where it landed the version's identity and number.
-fn save_said(wrote: &SchemaWrote, version_id: &str, name: &str) -> (StatusCode, String) {
-    match wrote {
-        SchemaWrote::Done(n) => (
-            StatusCode::SEE_OTHER,
-            format!("Saved {name} v{n} ({version_id})."),
-        ),
-        SchemaWrote::Refused(r) => (StatusCode::UNPROCESSABLE_ENTITY, format!("Refused: {r}.")),
-        SchemaWrote::Stale(n) => (
-            StatusCode::CONFLICT,
-            format!(
-                "{name} has a newer version since the page was read: v{n} is the newest now. Load it, or read the page again, to save over it."
-            ),
-        ),
-        SchemaWrote::Unchanged => (
-            StatusCode::CONFLICT,
-            format!("Nothing changed: the text is {name}'s newest version's, byte for byte."),
-        ),
-        SchemaWrote::BadName => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "A template's name is one line of 1 to 100 bytes.".to_owned(),
-        ),
-        SchemaWrote::NameTaken => (
-            StatusCode::CONFLICT,
-            "Another template has that name, without regard to case.".to_owned(),
-        ),
-        SchemaWrote::Unknown => (
-            StatusCode::NOT_FOUND,
-            "The version shown is no longer known, so nothing was written.".to_owned(),
-        ),
-        SchemaWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE.to_owned()),
-    }
-}
-
-/// **A refusal of a file, with its line**: the parse's words, and the line
-/// of `text` holding the field it names.
-fn refused_at(text: &str, r: &schema_file::Refused) -> String {
-    let line = schema_file::lines::line_of(text, &r.field);
-    if r.field.is_empty() {
-        format!("Refused at line {line}: {}: {}.", r.word.as_str(), r.why)
-    } else {
-        format!(
-            "Refused at line {line} ({}): {}: {}.",
-            r.field,
-            r.word.as_str(),
-            r.why
-        )
-    }
-}
-
 /// **Save the next version from the whole file** (`POST`): the form (400),
-/// the session, the grant ([`SAVE`], target the new version), the version
+/// the session, the grant ([`crate::store::schema::SAVE`], target the new version), the version
 /// shown resolved (unknown 404), the text judged by the parse (422 naming
 /// the line, kept in the pane), then the first record and the save over
 /// the newest number the page read (stale 409, unchanged 409); landed, 303
@@ -1595,29 +1025,9 @@ pub async fn save_file(
         read: Some(read),
         ..Said::default()
     };
-    let session = match session_of(&store, &seams.policy, &headers).await {
-        Ok(session) => session,
+    let ready = match ready(&store, seams, &headers, id, &form.version).await {
+        Ok(ready) => ready,
         Err(answer) => return answer,
-    };
-    let version_id = match store.mint_key("sv").await {
-        Ok(v) => v,
-        Err(e) => return fault(e),
-    };
-    if let Err(answer) = granted(
-        &store,
-        &session.person_id,
-        &id,
-        Target::SchemaVersion(&version_id),
-        SAVE,
-    )
-    .await
-    {
-        return answer;
-    }
-    let shown = match store.schema_version(&form.version).await {
-        Ok(Some(shown)) => shown,
-        Ok(None) => return not_found(),
-        Err(e) => return fault(e),
     };
     if let Err(r) = schema_file::parse(form.text.as_bytes()) {
         let said = kept(refused_at(&form.text, &r), form.text);
@@ -1632,41 +1042,21 @@ pub async fn save_file(
         )
         .await;
     }
-    let name = schema_name(&store, &shown.schema_id).await;
-    let step_store = store.clone();
-    let (step_version, text) = (version_id.clone(), form.text.clone());
-    let read = form.read;
-    let stepped = super::admin::step_four_with(&seams.policy, async move {
-        let store = step_store;
-        let first = store
-            .state_first(
-                &session.person_id,
-                Target::SchemaVersion(&step_version),
-                SAVE,
-            )
-            .await
-            .map_err(|e| fault(e.context("the first record could not be written")))?;
-        let wrote = store
-            .save_schema_version(
-                session.session_id,
-                &session.person_id,
-                &id,
-                &shown.schema_id,
-                &step_version,
-                &text,
-                VersionSource::File,
-                &shown.version_id,
-                read,
-                &first,
-            )
-            .await;
-        closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
-    })
-    .await;
-    let wrote = match stepped {
+    let name = schema_name(&store, &ready.shown.schema_id).await;
+    let wrote = match save_next(
+        &store,
+        seams,
+        &ready,
+        &form.text,
+        VersionSource::File,
+        form.read,
+    )
+    .await
+    {
         Ok(wrote) => wrote,
         Err(answer) => return answer,
     };
+    let version_id = ready.version_id;
     match wrote {
         SchemaWrote::Done(_) => Redirect::to(&page_href(&agent, &version_id, None)).into_response(),
         SchemaWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
@@ -1700,19 +1090,8 @@ pub async fn save_file(
     }
 }
 
-/// A template's name, or its identity where it cannot be read.
-async fn schema_name(store: &Store, schema_id: &str) -> String {
-    match store.schema_templates().await {
-        Ok(templates) => templates
-            .into_iter()
-            .find(|t| t.schema_id == schema_id)
-            .map_or_else(|| schema_id.to_owned(), |t| t.name),
-        Err(_) => schema_id.to_owned(),
-    }
-}
-
 /// **Save the next version from the Structure form** (`POST`): the form
-/// (400), the session, the grant ([`SAVE`]), the version shown resolved
+/// (400), the session, the grant ([`crate::store::schema::SAVE`]), the version shown resolved
 /// (unknown 404) and the table it names (400), the file made from the
 /// version shown with the table edited ([`crate::schema_file::write`]) and
 /// judged (422, the form kept as typed), then the first record and the
@@ -1741,48 +1120,14 @@ pub async fn save_structure(
         row: None,
         open_move: None,
     };
-    let session = match session_of(&store, &seams.policy, &headers).await {
-        Ok(session) => session,
+    let ready = match ready(&store, seams, &headers, id, &form.version).await {
+        Ok(ready) => ready,
         Err(answer) => return answer,
     };
-    let version_id = match store.mint_key("sv").await {
-        Ok(v) => v,
-        Err(e) => return fault(e),
+    let (at, text) = match with_table(&ready.shown, form.table, edited) {
+        Ok(made) => made,
+        Err(answer) => return *answer,
     };
-    if let Err(answer) = granted(
-        &store,
-        &session.person_id,
-        &id,
-        Target::SchemaVersion(&version_id),
-        SAVE,
-    )
-    .await
-    {
-        return answer;
-    }
-    let shown = match store.schema_version(&form.version).await {
-        Ok(Some(shown)) => shown,
-        Ok(None) => return not_found(),
-        Err(e) => return fault(e),
-    };
-    let Ok(mut file) = schema_file::parse_saved(shown.text.as_bytes()) else {
-        return fault(anyhow::anyhow!(
-            "a saved schema version does not parse: {}",
-            shown.version_id
-        ));
-    };
-    let at = match form.table {
-        TableAt::Index(n) if n < file.tables.len() => {
-            file.tables[n] = edited;
-            n
-        }
-        TableAt::Index(_) => return (StatusCode::BAD_REQUEST, NOT_THE_FORM).into_response(),
-        TableAt::New => {
-            file.tables.push(edited);
-            file.tables.len() - 1
-        }
-    };
-    let text = schema_file::write::write(&file);
     let kept = |outcome: String, form: StructureForm| Said {
         outcome: Some(outcome),
         pane: Pane::Structure,
@@ -1802,41 +1147,13 @@ pub async fn save_structure(
         )
         .await;
     }
-    let name = schema_name(&store, &shown.schema_id).await;
-    let step_store = store.clone();
-    let step_version = version_id.clone();
-    let read = form.read;
-    let stepped = super::admin::step_four_with(&seams.policy, async move {
-        let store = step_store;
-        let first = store
-            .state_first(
-                &session.person_id,
-                Target::SchemaVersion(&step_version),
-                SAVE,
-            )
-            .await
-            .map_err(|e| fault(e.context("the first record could not be written")))?;
-        let wrote = store
-            .save_schema_version(
-                session.session_id,
-                &session.person_id,
-                &id,
-                &shown.schema_id,
-                &step_version,
-                &text,
-                VersionSource::Form,
-                &shown.version_id,
-                read,
-                &first,
-            )
-            .await;
-        closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
-    })
-    .await;
-    let wrote = match stepped {
+    let name = schema_name(&store, &ready.shown.schema_id).await;
+    let wrote = match save_next(&store, seams, &ready, &text, VersionSource::Form, form.read).await
+    {
         Ok(wrote) => wrote,
         Err(answer) => return answer,
     };
+    let version_id = ready.version_id;
     match wrote {
         SchemaWrote::Done(_) => {
             Redirect::to(&page_href(&agent, &version_id, Some(TableAt::Index(at)))).into_response()
@@ -1860,7 +1177,7 @@ pub async fn save_structure(
 }
 
 /// **Add the fixed tables** (`POST`): the form (400), the session, the
-/// grant ([`SAVE`], target the new version), the version shown resolved
+/// grant ([`crate::store::schema::SAVE`], target the new version), the version shown resolved
 /// (unknown 404), then `routes` or the eight vocabulary tables not yet
 /// declared appended in their fixed shapes and the whole file written
 /// afresh, as a Structure save writes it; none to add, or a file today's
@@ -1887,30 +1204,11 @@ pub async fn save_fixed(
         row: None,
         open_move: None,
     };
-    let session = match session_of(&store, &seams.policy, &headers).await {
-        Ok(session) => session,
+    let ready = match ready(&store, seams, &headers, id, &shown_id).await {
+        Ok(ready) => ready,
         Err(answer) => return answer,
     };
-    let version_id = match store.mint_key("sv").await {
-        Ok(v) => v,
-        Err(e) => return fault(e),
-    };
-    if let Err(answer) = granted(
-        &store,
-        &session.person_id,
-        &id,
-        Target::SchemaVersion(&version_id),
-        SAVE,
-    )
-    .await
-    {
-        return answer;
-    }
-    let shown = match store.schema_version(&shown_id).await {
-        Ok(Some(shown)) => shown,
-        Ok(None) => return not_found(),
-        Err(e) => return fault(e),
-    };
+    let shown = &ready.shown;
     let refused = |outcome: String| Said {
         outcome: Some(outcome),
         pane: Pane::Structure,
@@ -1959,39 +1257,11 @@ pub async fn save_fixed(
         .await;
     }
     let name = schema_name(&store, &shown.schema_id).await;
-    let step_store = store.clone();
-    let step_version = version_id.clone();
-    let stepped = super::admin::step_four_with(&seams.policy, async move {
-        let store = step_store;
-        let first = store
-            .state_first(
-                &session.person_id,
-                Target::SchemaVersion(&step_version),
-                SAVE,
-            )
-            .await
-            .map_err(|e| fault(e.context("the first record could not be written")))?;
-        let wrote = store
-            .save_schema_version(
-                session.session_id,
-                &session.person_id,
-                &id,
-                &shown.schema_id,
-                &step_version,
-                &text,
-                VersionSource::Form,
-                &shown.version_id,
-                read,
-                &first,
-            )
-            .await;
-        closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
-    })
-    .await;
-    let wrote = match stepped {
+    let wrote = match save_next(&store, seams, &ready, &text, VersionSource::Form, read).await {
         Ok(wrote) => wrote,
         Err(answer) => return answer,
     };
+    let version_id = ready.version_id;
     match wrote {
         SchemaWrote::Done(_) => {
             Redirect::to(&page_href(&agent, &version_id, Some(TableAt::Index(at)))).into_response()
@@ -2015,7 +1285,7 @@ pub async fn save_fixed(
 }
 
 /// **Stage a version for the agent** (`POST`): the form (400), the
-/// session, the grant ([`STAGE`], target the agent), the version resolved
+/// session, the grant ([`crate::store::schema::STAGE`], target the agent), the version resolved
 /// (unknown 404), then the first record and the staging over the staged
 /// version the page showed (moved 409, the one staged already 409, another
 /// version once a lay is answered 409); staged, 303 to the page showing it.
@@ -2034,48 +1304,7 @@ pub async fn stage(
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
     let staged_read_posted = read.clone().unwrap_or_default();
-    let session = match session_of(&store, &seams.policy, &headers).await {
-        Ok(session) => session,
-        Err(answer) => return answer,
-    };
-    if let Err(answer) = granted(
-        &store,
-        &session.person_id,
-        &id,
-        Target::Agent(id.as_str()),
-        STAGE,
-    )
-    .await
-    {
-        return answer;
-    }
-    match store.schema_version(&version).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return not_found(),
-        Err(e) => return fault(e),
-    }
-    let step_store = store.clone();
-    let (step_id, step_version, step_read) = (id.clone(), version.clone(), read.clone());
-    let stepped = super::admin::step_four_with(&seams.policy, async move {
-        let store = step_store;
-        let first = store
-            .state_first(&session.person_id, Target::Agent(step_id.as_str()), STAGE)
-            .await
-            .map_err(|e| fault(e.context("the first record could not be written")))?;
-        let wrote = store
-            .stage_schema(
-                session.session_id,
-                &session.person_id,
-                &step_id,
-                &step_version,
-                step_read.as_deref(),
-                &first,
-            )
-            .await;
-        closed(&store, &first, wrote, |w| matches!(w, StageWrote::Done(_))).await
-    })
-    .await;
-    let wrote = match stepped {
+    let wrote = match stage_asked(&store, seams, &headers, &id, &version, read.as_deref()).await {
         Ok(wrote) => wrote,
         Err(answer) => return answer,
     };
@@ -2091,34 +1320,10 @@ pub async fn stage(
         }
         StageWrote::AuthorityGone => return (StatusCode::FORBIDDEN, GONE).into_response(),
         StageWrote::Unknown => return not_found(),
-        StageWrote::Stale(now) => {
-            let now = match now {
-                Some(v) => match store.staged_schema(&id).await {
-                    Ok(Some(s)) if s.version.version_id == v => {
-                        format!("{} v{} is staged now", s.schema_name, s.version.version)
-                    }
-                    _ => format!("{v} is staged now"),
-                },
-                None => "none is staged now".to_owned(),
-            };
-            (
-                StatusCode::CONFLICT,
-                format!(
-                    "The staged version moved since the page was read: {now}. Read the page again to stage over it."
-                ),
-            )
-        }
-        StageWrote::Unchanged => (
-            StatusCode::CONFLICT,
-            "That version is the one staged already.".to_owned(),
-        ),
-        StageWrote::Misfits(misfits) => (StatusCode::CONFLICT, misfits_said(&misfits)),
-        StageWrote::Laid(laid) => (
-            StatusCode::CONFLICT,
-            format!(
-                "{laid} is laid on the agent, so no other version is staged: a changed schema is a new agent."
-            ),
-        ),
+        other => match stage_said(&store, &id, &other).await {
+            Some(said) => said,
+            None => return not_found(),
+        },
     };
     let said = Said {
         outcome: Some(outcome),
@@ -2127,69 +1332,6 @@ pub async fn stage(
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, query, said).await
-}
-
-/// The most misfits a refused staging names; the rest are counted.
-pub const MISFITS_NAMED: usize = 10;
-
-/// The most characters of a row's key a misfit shows.
-const KEY_SHOWN: usize = 64;
-
-/// **A staging refused for rows the version does not take**, in words: a
-/// table refused whole (its key column changed while it holds rows) said
-/// as a table to empty, apart from the rows the version refuses one by one
-/// (CodeRabbit on #443); the first [`MISFITS_NAMED`] of each said by table
-/// and key, and how many more.
-pub fn misfits_said(misfits: &[crate::store::state_row::Misfit]) -> String {
-    let (tables, rows): (Vec<_>, Vec<_>) = misfits.iter().partition(|m| m.key.is_none());
-    let mut said =
-        "This version does not fit what the agent holds, so nothing is staged.".to_owned();
-    if !tables.is_empty() {
-        said.push_str(&format!(
-            " {} its key column while {} rows: empty {} first, or keep the key column as it is.",
-            match tables.len() {
-                1 => "One table changes".to_owned(),
-                n => format!("{n} tables change"),
-            },
-            if tables.len() == 1 {
-                "it holds"
-            } else {
-                "they hold"
-            },
-            if tables.len() == 1 { "it" } else { "them" },
-        ));
-        for m in tables.iter().take(MISFITS_NAMED) {
-            said.push_str(&format!(" Table {}: {}.", m.table, m.why));
-        }
-        if tables.len() > MISFITS_NAMED {
-            said.push_str(&format!(
-                " And {} more tables.",
-                tables.len() - MISFITS_NAMED
-            ));
-        }
-    }
-    if !rows.is_empty() {
-        said.push_str(&format!(
-            " {} the version refuses: remove {} or import {} again, or stage a version that takes {}.",
-            match rows.len() {
-                1 => "One row held is a row".to_owned(),
-                n => format!("{n} rows held are rows"),
-            },
-            if rows.len() == 1 { "it" } else { "them" },
-            if rows.len() == 1 { "it" } else { "them" },
-            if rows.len() == 1 { "it" } else { "them" },
-        ));
-        for m in rows.iter().take(MISFITS_NAMED) {
-            let key = m.key.as_deref().unwrap_or_default();
-            let shown: String = key.chars().take(KEY_SHOWN).collect();
-            let cut = if shown.len() < key.len() { "..." } else { "" };
-            said.push_str(&format!(" Table {}, key {shown}{cut}: {}.", m.table, m.why));
-        }
-        if rows.len() > MISFITS_NAMED {
-            said.push_str(&format!(" And {} more rows.", rows.len() - MISFITS_NAMED));
-        }
-    }
-    said
 }
 
 /// **Make a template from the version loaded** (`POST`): the form (400),

@@ -86,7 +86,7 @@ impl Asked {
             }
             Err(unanswered) => return Answer::refused("unavailable", unanswered.to_string()),
         };
-        let text = match crate::surfaces::loop_page::judged(raw) {
+        let text = match crate::surfaces::cycle_loop::judged(raw) {
             Ok(text) => text,
             Err(why) => return Answer::refused("not_a_wire_file", why),
         };
@@ -230,7 +230,7 @@ impl Asked {
             Refused::AgentGone => Answer::refused("not_paired", super::NOT_PAIRED),
             Refused::NotHooks => Answer::refused("not_this_path", super::notes::COLUMN_HOLDS),
             Refused::NoSuchVersion => {
-                Answer::refused("not_found", crate::surfaces::loop_install::NO_SUCH_VERSION)
+                Answer::refused("not_found", crate::surfaces::cycle_loops::NO_SUCH_VERSION)
             }
             Refused::NotFound | Refused::Ended(_) => Answer::refused("not_found", NONE_OPEN),
             Refused::NotYours => Answer::refused("not_yours", NOT_YOURS),
@@ -272,7 +272,7 @@ impl Asked {
                     .refused_once(
                         STAGE_ACTION,
                         "not_found",
-                        crate::surfaces::loop_install::NO_SUCH_VERSION,
+                        crate::surfaces::cycle_loops::NO_SUCH_VERSION,
                     )
                     .await;
             }

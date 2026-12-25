@@ -347,7 +347,7 @@ impl Request {
                 if !is_loop_path(path) {
                     return Err(malformed(LOOP_PATH_RULE));
                 }
-                if expected != ABSENT && !crate::surfaces::loop_install::is_loop_id(expected) {
+                if expected != ABSENT && !crate::surfaces::cycle_loops::is_loop_id(expected) {
                     return Err(malformed(
                         "expected is the head's lp- identity, or absent where none is saved",
                     ));
@@ -362,7 +362,7 @@ impl Request {
                 if !crate::link::admin_service::MAX_DECODES.contains(cap) {
                     return Err(malformed("the cap is a whole number from 1 to 63"));
                 }
-                if !crate::surfaces::loop_install::is_loop_id(version) {
+                if !crate::surfaces::cycle_loops::is_loop_id(version) {
                     return Err(malformed("the version is a saved version's lp- identity"));
                 }
                 Ok(())

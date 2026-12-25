@@ -41,9 +41,9 @@ use crate::store::loop_sketch::SketchSaved;
 use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
+use crate::surfaces::cycle_loop::{landed_answer, percent_decoded, version_of};
 use crate::surfaces::gate::Session;
 use crate::surfaces::loop_object::legs_of;
-use crate::surfaces::loop_page::{landed_answer, percent_decoded, version_of};
 use crate::surfaces::reading::{Seams, not_found, session_of};
 
 /// The path a drawn card is saved through.

@@ -439,7 +439,7 @@ async fn the_largest_file_crosses_the_requests_bound() {
     assert_eq!(head.text, "\n".repeat(262_144));
     let past = format!(
         "text={}&version=1",
-        "a".repeat(crate::surfaces::loop_page::LOOP_FORM_MOST)
+        "a".repeat(crate::surfaces::cycle_loop::LOOP_FORM_MOST)
     );
     let (status, _, _) = send_as(&o.rig.app, "POST", &uri, Some(past), &o.bea_session).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);

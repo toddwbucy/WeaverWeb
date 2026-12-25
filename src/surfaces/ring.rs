@@ -38,26 +38,6 @@ use crate::store::Store;
 use crate::surfaces::reading::{PlaneView, Seams, fault, not_found, readable};
 use crate::surfaces::setup::{RailStep, agent_rail};
 
-/// The query member that opens the board on the agent page.
-pub const BOARD_OPEN: &str = "board=open";
-
-/// The board's own query members, each of which opens the board.
-const BOARD_MEMBERS: [&str; 4] = ["object=", "part=", "wire=", "strip="];
-
-/// **The board's address** on the agent page.
-pub fn board_href(agent: &str) -> String {
-    format!("/agents/{agent}/loop?{BOARD_OPEN}")
-}
-
-/// **Whether the query opens the board**: `board=open`, or a member of the
-/// board's own (Spec 6.3, act 2b).
-pub fn board_open(query: Option<&str>) -> bool {
-    query.is_some_and(|q| {
-        q.split('&')
-            .any(|m| m == BOARD_OPEN || BOARD_MEMBERS.iter().any(|b| m.starts_with(b)))
-    })
-}
-
 /// What the column says of a table the agent does not define.
 pub const NOT_DEFINED: &str = "The agent defines no such table yet.";
 
@@ -475,19 +455,6 @@ pub enum Selected {
 /// **The agent's chat**, the far column (Spec 6.3, act 2c): the Person
 /// step's link reads it.
 pub const CHAT_HREF: &str = "#chat";
-/// What the chat says of itself: what it holds and where a turn goes.
-pub const CHAT_SAID: &str = "Each turn goes through the gate and lands on the trace. This chat holds only the turns this page placed: a turn's text is never recorded, so a reload starts the chat empty.";
-
-/// **What the chat knows of the agent's turns** (Spec 6.3, act 2c), read
-/// as the board's Talk to the agent tab reads them: why no composer
-/// stands, or the shared-conversation note and the page's wait.
-/// Presentation alone: the turn's route checks everything again.
-pub(crate) struct Chat {
-    pub(crate) said: Option<&'static str>,
-    pub(crate) shared: Option<&'static str>,
-    /// The page's wait for an answer, the silence bound, in seconds.
-    pub(crate) wait: u64,
-}
 
 /// The value of the query's member `name`, if any: its first, whatever it
 /// holds, so a member named twice is read at its first (an invalid first
@@ -1043,7 +1010,7 @@ struct RingPage {
     links_said: &'static str,
     all: bool,
     covers_none: &'static str,
-    chat: Chat,
+    chat: super::cycle::Chat,
     chat_said: &'static str,
     /// **The agent's held turn's panel** (Spec 6.3, s107c), above the
     /// composer, where a hold stands in the server's view.
@@ -1240,8 +1207,8 @@ async fn drawn(
         Selected::Table(t) => Some(format!("table={}", t.id)),
         Selected::Nothing => None,
     };
-    let (mark_class, mark) = super::loop_grid::mark_said(row.load_state.as_deref());
-    let chat_why = super::loop_grid::talk_said(
+    let (mark_class, mark) = super::cycle::mark_said(row.load_state.as_deref());
+    let chat_why = super::cycle::talk_said(
         row.admin_alone(),
         granted.contains("turn"),
         row.gate.connected,
@@ -1252,9 +1219,9 @@ async fn drawn(
     if held.is_some() {
         cols.chat.note = Some("turn held");
     }
-    let chat = Chat {
+    let chat = super::cycle::Chat {
         said: chat_why,
-        shared: (chat_why.is_none() && shared).then_some(super::loop_grid::TALK_SHARED),
+        shared: (chat_why.is_none() && shared).then_some(super::cycle::TALK_SHARED),
         wait: seams.asker.silence().as_secs(),
     };
     let page = RingPage {
@@ -1282,7 +1249,7 @@ async fn drawn(
         all,
         covers_none: COVERS_NONE,
         chat,
-        chat_said: CHAT_SAID,
+        chat_said: super::cycle::CHAT_SAID,
         held,
         cols,
         wide_links,
@@ -1395,25 +1362,5 @@ mod tests {
         assert!(!all_links(Some("links=some&links=all")));
         assert!(all_links(Some("step=check&links=all")));
         assert!(!all_links(Some("links=some")));
-        for board in [
-            "board=open",
-            "object=ob-1",
-            "part=gate",
-            "wire=bw-1",
-            "strip=talk",
-            "step=a&strip=talk",
-        ] {
-            assert!(board_open(Some(board)), "{board}");
-        }
-        for ring in [
-            "",
-            "step=check",
-            "table=tools&links=all",
-            "database=open",
-            "boards=open",
-        ] {
-            assert!(!board_open(Some(ring)), "{ring}");
-        }
-        assert!(!board_open(None));
     }
 }

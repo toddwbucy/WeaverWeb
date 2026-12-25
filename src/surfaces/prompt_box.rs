@@ -57,12 +57,8 @@ use crate::link::prompt_box::{
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::system_prompt::{SaveOutcome, Saved, shipped_default};
 use crate::store::{AgentId, Store};
-use crate::surfaces::loop_install::{
-    Admitted, admitted, in_its_words, refused_answer, unconfirmed,
-};
-use crate::surfaces::reading::{
-    Seams, fault, live_ceiling, not_found, readable, refusal_status, session_of,
-};
+use crate::surfaces::ask::{Admitted, admitted, in_its_words, written};
+use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, session_of};
 
 /// The box's address: its read (`GET`) and Install prompt (`POST`).
 pub const PROMPT_PATH: &str = "/agents/{agent}/prepare/prompt";
@@ -1192,79 +1188,6 @@ async fn redrawn(
     }
 }
 
-/// **What came of an ask, by class**, for its page's heading (#486's
-/// review: a heading never says the ask happened where the answer does
-/// not).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Came {
-    /// admin answered exit 0.
-    Landed,
-    /// admin answered otherwise: refused, or not known.
-    Answered,
-    /// Sent and not confirmed (502), or past the server's wait (202).
-    Unanswered,
-    /// Refused here before any ask reached admin-con.
-    NotAsked,
-}
-
-/// **The four headings of one ask**, by what came of it.
-pub(crate) struct Heads {
-    pub(crate) landed: &'static str,
-    pub(crate) answered: &'static str,
-    pub(crate) unanswered: &'static str,
-    pub(crate) not_asked: &'static str,
-}
-
-impl Heads {
-    pub(crate) fn of(&self, came: Came) -> &'static str {
-        match came {
-            Came::Landed => self.landed,
-            Came::Answered => self.answered,
-            Came::Unanswered => self.unanswered,
-            Came::NotAsked => self.not_asked,
-        }
-    }
-}
-
-/// **What came of a write, said**, at its status: `Ok(words)` to draw,
-/// `Err(answer)` for a refusal answered at its own status alone. A write
-/// sent and not answered may have run, so it is said not confirmed before
-/// any refusal's mapping.
-pub(crate) fn written(
-    asked: Result<
-        Result<Result<VerbOutcome, VerbError>, tokio::task::JoinError>,
-        tokio::time::error::Elapsed,
-    >,
-    landed: impl Fn(&VerbOutcome) -> String,
-    refused_said: impl Fn(&VerbOutcome) -> String,
-    not_confirmed: &str,
-    pending: &str,
-) -> Result<(StatusCode, Came, String), Box<Response>> {
-    match asked {
-        Ok(Ok(Ok(outcome))) if outcome.exit_code == Some(0) => {
-            Ok((StatusCode::OK, Came::Landed, landed(&outcome)))
-        }
-        Ok(Ok(Ok(outcome))) => Ok((StatusCode::OK, Came::Answered, refused_said(&outcome))),
-        Ok(Ok(Err(refused))) if unconfirmed(&refused) => Ok((
-            StatusCode::BAD_GATEWAY,
-            Came::Unanswered,
-            format!("{not_confirmed} ({refused})"),
-        )),
-        Ok(Ok(Err(refused))) => match refused_answer(&refused) {
-            Some(answer) => Err(Box::new(answer)),
-            None => Ok((
-                refusal_status(&refused),
-                Came::NotAsked,
-                format!("Not asked: {refused}"),
-            )),
-        },
-        Ok(Err(e)) => Err(Box::new(fault(anyhow::anyhow!(
-            "the ask's task ended: {e}"
-        )))),
-        Err(_) => Ok((StatusCode::ACCEPTED, Came::Unanswered, pending.to_owned())),
-    }
-}
-
 /// A write of the box's past the server's wait.
 pub const WRITE_PENDING: &str =
     "The ask runs on past the server's wait; read the box again for its outcome.";
@@ -1288,7 +1211,7 @@ fn member(outcome: &VerbOutcome, name: &str) -> String {
 }
 
 /// **Install prompt** (`POST`, Spec 7.5): the form parsed (400), the
-/// session, the admission and any grant (`loop_install::admitted`, a
+/// session, the admission and any grant (`ask::admitted`, a
 /// refusal record naming [`SEED_ACTION`] for no grant), then the grant of
 /// `seed` (403, one refusal record naming it, before any saved version is
 /// read), then the saved version the form names resolved, no record where none is saved (422)
@@ -1338,7 +1261,7 @@ async fn install_asked(
     // **The grant of `seed` before any store fact** (#489): a person
     // holding some role on the agent but not the line learns nothing of
     // what the store holds; 403, one refusal record naming it.
-    match super::loop_install::carried(
+    match super::ask::carried(
         &store,
         &asker,
         &id,

@@ -1291,7 +1291,7 @@ pub(crate) struct StagedText {
 pub const STAGED_NOTE: &str = "A Claude Code session through the hooks stages an install or a removal; a person carries it out here, under their own session, or dismisses it. One request of a loop's name is open at a time, the latest staging replacing the one before.";
 
 /// **A try that ran on after its request ended**, said beside it (Spec
-/// 2.17).
+/// 2.17) where its outcome was written after the end.
 pub const RAN_ON: &str = "ran on after its request ended, and ended nothing";
 
 /// **A removal request said against the latest load**: whether that load
@@ -1333,8 +1333,7 @@ pub(crate) async fn staged(
     person: &str,
     load: Option<&crate::traceview::TraceEvent>,
 ) -> anyhow::Result<StagedColumn> {
-    let open = store.open_loop_requests(agent).await?;
-    let ended = store.ended_loop_requests(agent, STAGED_ENDED_MOST).await?;
+    let (open, ended) = store.loop_requests_listed(agent, STAGED_ENDED_MOST).await?;
     let head = store.loop_head(agent).await?.map_or(0, |h| h.version);
     let mut rows = Vec::new();
     for (request, is_open) in open
@@ -1352,11 +1351,11 @@ pub(crate) async fn staged(
             .iter()
             .map(|t| {
                 let came = t.outcome.as_deref().unwrap_or("no outcome yet");
-                let ran_on = match (ended_at, t.outcome_at) {
-                    (Some(end), Some(at)) => at > end,
-                    (Some(_), None) => true,
-                    _ => false,
-                };
+                // **Only an outcome written after the end says the try ran
+                // on** (CodeRabbit's review of #531): one with no outcome
+                // may have ended with its connection before the request
+                // did, so it is said as having none, and no more.
+                let ran_on = matches!((ended_at, t.outcome_at), (Some(end), Some(at)) if at > end);
                 format!(
                     "{} by {} at {}{}: {came}",
                     match request.kind {

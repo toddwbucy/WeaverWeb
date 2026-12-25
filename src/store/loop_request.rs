@@ -345,21 +345,32 @@ impl Store {
         rows.iter().map(request_of).collect()
     }
 
-    /// **The agent's `most` latest ended requests**, the latest first.
-    pub async fn ended_loop_requests(
+    /// **The agent's requests as a person or a session is shown them**: the
+    /// open ones, oldest first, then the `most` latest ended, the latest
+    /// first. **Both come of one statement**, so of one moment: a request
+    /// that ends as they are read is in one list and never in both, and
+    /// none reads the ended ones apart (CodeRabbit's review of #531).
+    pub async fn loop_requests_listed(
         &self,
         agent: &AgentId,
         most: i64,
-    ) -> anyhow::Result<Vec<Request>> {
+    ) -> anyhow::Result<(Vec<Request>, Vec<Request>)> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "{SELECT} WHERE r.agent_id = $1 AND r.ended IS NOT NULL \
-             ORDER BY r.ended_at DESC, r.request_id LIMIT $2"
+            "{SELECT} WHERE r.agent_id = $1 AND (r.ended IS NULL OR r.request_id IN ( \
+               SELECT e.request_id FROM loop_request e \
+               WHERE e.agent_id = $1 AND e.ended IS NOT NULL \
+               ORDER BY e.ended_at DESC, e.request_id LIMIT $2)) \
+             ORDER BY r.ended_at DESC NULLS FIRST, r.staged_at, r.request_id"
         )))
         .bind(agent.as_str())
         .bind(most)
         .fetch_all(&self.pool)
         .await?;
-        rows.iter().map(request_of).collect()
+        let all = rows
+            .iter()
+            .map(request_of)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(all.into_iter().partition(|r| r.end.is_none()))
     }
 
     /// **The agent's requests that ended after `since`**, in the order they

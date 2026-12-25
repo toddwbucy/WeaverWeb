@@ -737,14 +737,12 @@ impl Asked {
         // **The agent's requests, listed** (Spec 2.17): a read that fails is
         // said in the brief, which fails in part.
         let store = &self.door.store;
-        let requests = match (
-            store.open_loop_requests(&self.agent).await,
-            store
-                .ended_loop_requests(&self.agent, notes::ENDED_MOST)
-                .await,
-        ) {
-            (Ok(open), Ok(ended)) => Ok((open, ended)),
-            (Err(e), _) | (_, Err(e)) => {
+        let requests = match store
+            .loop_requests_listed(&self.agent, notes::ENDED_MOST)
+            .await
+        {
+            Ok(listed) => Ok(listed),
+            Err(e) => {
                 tracing::error!("a hooks brief's requests were not read: {e:#}");
                 self.failed_in_part();
                 Err("the store did not answer".to_owned())

@@ -819,10 +819,80 @@ async fn a_dismiss_is_a_persons_audited_write() {
     nothing_asked(&mut o.admin_con).await;
 }
 
+/// **A request is listed once, whatever ends as it is read** (Spec 2.17;
+/// CodeRabbit's review of #531): forty requests ended one after another
+/// while the lists are read again and again, and every read holds each of
+/// the forty in one list alone, open or ended. `brief` and the staged
+/// column both read them here.
+///
+/// Perturbation: read the open and the ended by a statement each in
+/// `Store::loop_requests_listed`, and a read holds one in both.
+#[tokio::test]
+async fn a_request_that_ends_as_the_lists_are_read_is_in_one_alone() {
+    const MANY: usize = 40;
+    let Some(o) = rig().await else { return };
+    on_hooks(&o).await;
+    let (s, agent) = (o.rig.store(), karl(&o));
+    let name = |n: usize| format!("gone-{n:02}");
+    for n in 0..MANY {
+        stage(&o, &o.bea, Kind::Removal, &name(n), None)
+            .await
+            .unwrap();
+    }
+    let done = std::cell::Cell::new(false);
+    let ends = async {
+        for n in 0..MANY {
+            let first = s
+                .audit_first(
+                    Principal::Hooks {
+                        person_id: &o.bea,
+                        session: SESSION,
+                    },
+                    Target::Agent(&o.karl),
+                    "loop withdraw",
+                )
+                .await
+                .unwrap();
+            s.withdraw_loop_request(&agent, &o.bea, &name(n), &first)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        done.set(true);
+    };
+    let reads = async {
+        let mut between = 0;
+        while !done.get() {
+            let (open, ended) = s
+                .loop_requests_listed(&agent, i64::try_from(MANY).unwrap())
+                .await
+                .unwrap();
+            assert!(open.iter().all(|r| r.end.is_none()));
+            assert!(ended.iter().all(|r| r.end.is_some()));
+            let ids: std::collections::BTreeSet<&str> = open
+                .iter()
+                .chain(&ended)
+                .map(|r| r.request_id.as_str())
+                .collect();
+            assert_eq!(open.len() + ended.len(), ids.len(), "one in both lists");
+            assert_eq!(ids.len(), MANY, "one in neither list");
+            between += usize::from(!open.is_empty() && !ended.is_empty());
+        }
+        between
+    };
+    let ((), between) = tokio::join!(ends, reads);
+    assert!(between > 0, "no read fell among the ends");
+}
+
 /// **A try in flight when its request ends runs on, and the lane says so**
 /// (Spec 2.17): an install asked from a request a Dismiss ends before
 /// admin answers lands `ok`, ends nothing, and the ended request on the
-/// column says its try ran on.
+/// column says its try ran on. **Before that outcome the column says the
+/// try has none, and no more** (CodeRabbit's review of #531), since nothing
+/// recorded says it outlived the request.
+///
+/// Perturbations: say a try with no outcome ran on, and the column says so
+/// before the answer; say it of no try, and the line is missing after it.
 #[tokio::test]
 async fn a_try_whose_request_ended_runs_on_and_the_lane_says_so() {
     let Some(mut o) = rig().await else { return };
@@ -842,6 +912,9 @@ async fn a_try_whose_request_ended_runs_on_and_the_lane_says_so() {
         .await
         .unwrap();
     assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    let (_, page) = staged_column(&o, &o.bea_session).await;
+    assert!(page.contains("UTC: no outcome yet"), "{page}");
+    assert!(!page.contains(RAN_ON), "{page}");
     o.admin_con
         .send(FromClient::Verb {
             id,

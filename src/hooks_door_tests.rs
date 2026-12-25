@@ -1789,13 +1789,8 @@ async fn a_waiting_switch_goes_before_a_hooks_act_queued_ahead_of_it() {
     let answer = queued.await.unwrap();
     assert_eq!(refused(&answer).0, "busy", "{answer:?}");
     assert!(store.open_loop_requests(&karl).await.unwrap().is_empty());
-    assert!(
-        store
-            .ended_loop_requests(&karl, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let (open, ended) = store.loop_requests_listed(&karl, 10).await.unwrap();
+    assert!(open.is_empty() && ended.is_empty());
 }
 
 /// **A hooks save whose commit's fate is unknown takes no outcome on

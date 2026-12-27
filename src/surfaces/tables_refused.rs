@@ -23,6 +23,9 @@
 //!   names the query and the two forms the reading refuses though the
 //!   engine's proof, Weaver Web's at the save and the agent's at its first
 //!   load, admits them.
+//! - **An install refused `prompt_refused` naming `entries`** carries that
+//!   cause alone: the sentence naming the entry and the table is on the run
+//!   line's standard error, so the page says that sentence where it came.
 
 use std::collections::BTreeMap;
 
@@ -218,7 +221,7 @@ pub fn lay_said(answer: &Value, queries: &[String]) -> Option<String> {
                 |name| format!("the query {name}"),
             );
             Some(format!(
-                "admin refused the schema: {named} reads a table a named append names, and admin's reading of its text finds no origin of that table in its first select list, so nothing was laid. {QUERY_FORMS}"
+                "admin refused the schema: {named} reads a table a named append or a rule names, and admin's reading of its text finds no origin of that table in its first select list, so nothing was laid. {QUERY_FORMS}"
             ))
         }
         _ => None,
@@ -239,13 +242,43 @@ pub fn lay_refusal_said(outcome: &VerbOutcome, queries: &[String]) -> String {
         .unwrap_or_else(|| crate::surfaces::prompt_box::refusal_said(outcome))
 }
 
-/// **An install's answer, said** as [`install_said`] says it, else as a
+/// **An install refused naming `entries`, said** with admin's own sentence
+/// from the run line's standard error, its last line; none where no
+/// sentence came, or for any other answer. Install state sends no table a
+/// rule fills, so an entry refused for one is a schema laid past this
+/// server's record.
+fn entries_said(outcome: &VerbOutcome) -> Option<String> {
+    let answer = outcome.answer.as_ref()?;
+    if answer.get("kind").and_then(Value::as_str) != Some("prompt_refused")
+        || answer.get("cause").and_then(Value::as_str) != Some("entries")
+    {
+        return None;
+    }
+    let line = outcome
+        .stderr
+        .as_deref()?
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())?;
+    let line: String = line.chars().take(ENTRIES_SENTENCE).collect();
+    Some(format!(
+        "admin refused the install: an entry is out of its rules, which hold a table's rows to the schema laid, a named append's table to its origin, and a rule's table to the rule alone. Nothing was installed, and state is as it was. In admin's words: {line}"
+    ))
+}
+
+/// The most characters of admin's sentence shown: a key and a table's name,
+/// each quoted, and its reason.
+const ENTRIES_SENTENCE: usize = 400;
+
+/// **An install's answer, said** as [`install_said`] says it, with admin's
+/// sentence where an entry is refused ([`entries_said`]), else as a
 /// seed's.
 pub fn install_refusal_said(outcome: &VerbOutcome, keys: &BTreeMap<String, Vec<String>>) -> String {
     outcome
         .answer
         .as_ref()
         .and_then(|a| install_said(a, keys))
+        .or_else(|| entries_said(outcome))
         .unwrap_or_else(|| crate::surfaces::prepare::seed_refusal_said(outcome))
 }
 
@@ -412,6 +445,61 @@ mod tests {
         assert_eq!(
             lay_said(&json!({"kind":"schema_refused","cause":"laid"}), &queries),
             None
+        );
+    }
+
+    /// **An install refused naming `entries` is said with admin's own
+    /// sentence** from standard error, its last line; without one, and for
+    /// any other cause, as before.
+    ///
+    /// Perturbation: drop [`entries_said`] from [`install_refusal_said`],
+    /// and the sentence is gone from the page.
+    #[test]
+    fn an_entry_refused_is_said_with_admins_sentence() {
+        let outcome = |cause: &str, stderr: Option<&str>| VerbOutcome {
+            verb: "install-state".to_owned(),
+            agent: "karl".to_owned(),
+            exit_code: Some(1),
+            answer: Some(json!({"kind": "prompt_refused", "cause": cause})),
+            raw_stdout: None,
+            stderr: stderr.map(str::to_owned),
+            took: None,
+        };
+        let sentence = "weaver-admin: install-state: the entry \"seen\" is not the rows of the table it names: a rule fills \"seen\", which no install does";
+        let said = install_refusal_said(
+            &outcome("entries", Some(&format!("a line before\n{sentence}\n"))),
+            &keys(),
+        );
+        assert!(
+            said.ends_with(&format!("In admin's words: {sentence}")),
+            "{said}"
+        );
+        assert!(!said.contains("a line before"), "{said}");
+        for (cause, stderr) in [
+            ("entries", None),
+            ("entries", Some(" \n")),
+            ("digest", Some(sentence)),
+        ] {
+            let of = outcome(cause, stderr);
+            assert_eq!(
+                install_refusal_said(&of, &keys()),
+                crate::surfaces::prepare::seed_refusal_said(&of)
+            );
+        }
+    }
+
+    /// **A query refused by its reading names both** a named append's table
+    /// and a rule's.
+    #[test]
+    fn a_query_refused_names_an_append_or_a_rule() {
+        let said = lay_said(
+            &json!({"kind": "schema_refused", "cause": "grammar", "field": "query.0"}),
+            &["find_docs".to_owned()],
+        )
+        .unwrap();
+        assert!(
+            said.contains("find_docs reads a table a named append or a rule names"),
+            "{said}"
         );
     }
 }

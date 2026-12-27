@@ -64,6 +64,14 @@
     <li><span class="note read">No named append.</span></li>
     {%- endif %}
   </ul>
+  {%- if !o.rules.is_empty() %}
+  <p class="crumb">Rules</p>
+  <ul class="schema-list" id="schema-rules">
+    {%- for part in o.rules %}
+    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
   <p class="crumb">The election and the file</p>
   <ul class="schema-list" id="schema-rest">
     <li><span>The election</span> <span class="note read">{{ o.election_said }}</span></li>
@@ -137,6 +145,9 @@
       </tbody>
     </table>
     <label class="field"><input type="radio" name="key2" value=""{% if t.one_key %} checked{% endif %}> The key is one column. A key of two columns names a second, in that order.</label>
+    {%- if let Some(search) = t.search %}
+    <p class="note read" id="schema-table-search">The table is {{ search }}. {{ crate::surfaces::schema_edit::SEARCH_KEPT }}</p>
+    {%- endif %}
 {% include "cycle_schema_save.html" %}
   </form>
   <p class="note">{{ s.save_act }} {{ s.form_keeps }}</p>

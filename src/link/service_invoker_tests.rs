@@ -1837,3 +1837,74 @@ async fn the_fake_mirrors_the_layings_refusals_at_every_version() {
         )
     );
 }
+
+/// **An install of a schema holding a rule passes with the rule's table
+/// left out, and an entry of it refuses** (Spec 7.9;
+/// `weaver-admin-operator-contract` section 8.16 at WeaverAgent's
+/// `3d54fb6d`): the frame `StateInstall` builds from the version laid is
+/// `state_seeded`; the same frame with an empty array for the rule's table
+/// is `prompt_refused` naming `entries`, the sentence naming the table on
+/// standard error, which the page says.
+///
+/// Perturbation: send every table of the version laid from
+/// `StateInstall::new`, and the first install is refused.
+#[tokio::test]
+async fn an_install_leaves_out_a_rules_table_and_an_entry_of_it_refuses() {
+    let sha = |b: &[u8]| super::admin_service::sha256_hex(b);
+    let fake = FakeService::start(&["lay-schema", "install-state", "seed"], "unloaded");
+    fake.with(|s| s.speaks = 9);
+    let (invoker, _) = invoker(&fake, SOON);
+    invoker.grants().await.unwrap();
+    let mut file =
+        crate::schema_file::parse(crate::schema_file::filter_tests::RULE.as_bytes()).unwrap();
+    file.tables
+        .push(crate::schema_file::fixed::shape("routes").unwrap().table());
+    let schema = crate::schema_file::write::write(&file).into_bytes();
+    let done = tokio::time::timeout(
+        SOON,
+        invoker.lay_schema(AGENT, &sha(&schema), 1, "file", &schema, &person()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+    let install = |bytes: Vec<u8>| {
+        let invoker = invoker.clone();
+        async move {
+            tokio::time::timeout(
+                SOON,
+                invoker.install_state(AGENT, &sha(&bytes), &bytes, &person()),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        }
+    };
+
+    let routes = std::collections::BTreeMap::from([(
+        "routes".to_owned(),
+        vec![super::state_install::tests::approved_route(&file, 1, 1)],
+    )]);
+    let built =
+        super::state_install::StateInstall::new("sv-0000000000000001", &file, 1, "p", &[], &routes)
+            .unwrap_or_else(|e| panic!("built: {e:?}"));
+    let done = install(built.bytes.clone()).await;
+    assert_eq!(done.exit_code, Some(0), "{done:?}");
+
+    for key in ["seen", "seen.2"] {
+        let done = install(
+            format!(r#"{{"prompt":"p","entries":[{{"key":"{key}","value":[]}}]}}"#).into_bytes(),
+        )
+        .await;
+        assert_eq!(
+            done.answer,
+            Some(json!({"kind": "prompt_refused", "cause": "entries"})),
+            "{done:?}"
+        );
+        let said = crate::surfaces::tables_refused::install_refusal_said(&done, built.row_keys());
+        assert!(
+            said.ends_with("a rule fills \"seen\", which no install does"),
+            "{said}"
+        );
+    }
+}

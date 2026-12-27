@@ -9,14 +9,19 @@
 //! **What a Structure save does not keep**: the original's comments, its
 //! spacing, its key order and its string spellings. The file is written in
 //! one fixed layout: the file's `about`, each `[[table]]` with its
-//! `[[table.column]]` entries, `[election]`, each `[[query]]`, then each
-//! `[[append]]`. A query's `translate-returns` is written only where it is
+//! `[[table.column]]` entries and its `[table.search]`, `[election]`, each
+//! `[[query]]`, each `[[append]]`, then each `[[rule]]`. No form edits a
+//! search index or a rule, so what keeps them through a form's save is this
+//! writer, and a file holding one is never written without it. A query's
+//! `translate-returns` is written only where it is
 //! true, so a file that never states it keeps its bytes. The
 //! whole-file editor keeps the bytes as written, so a person who wants a
 //! comment kept saves from the file.
 
 use std::fmt::Write as _;
 
+use super::rule::{Equals, Rule};
+use super::search::Search;
 use super::{Append, Column, Query, SchemaFile, Table, TableKey};
 use crate::declaration::state_election::StateElection;
 
@@ -37,6 +42,9 @@ pub fn write(file: &SchemaFile) -> String {
     }
     for append in &file.appends {
         append_text(&mut out, append);
+    }
+    for rule in &file.rules {
+        rule_text(&mut out, rule);
     }
     out
 }
@@ -62,6 +70,21 @@ fn table_text(out: &mut String, table: &Table) {
     let _ = writeln!(out, "key = {key}");
     for column in &table.columns {
         column_text(out, column);
+    }
+    if let Some(search) = &table.search {
+        search_text(out, search);
+    }
+}
+
+/// `[table.search]`, after the table's columns; the tokenizer where the
+/// file states it.
+fn search_text(out: &mut String, search: &Search) {
+    out.push_str("\n[table.search]\n");
+    let _ = writeln!(out, "name = {}", quoted(&search.name));
+    let columns: Vec<String> = search.columns.iter().map(|c| quoted(c)).collect();
+    let _ = writeln!(out, "columns = [{}]", columns.join(", "));
+    if let Some(tokenizer) = search.tokenizer {
+        let _ = writeln!(out, "tokenizer = {}", quoted(tokenizer.as_str()));
     }
 }
 
@@ -147,6 +170,47 @@ fn append_text(out: &mut String, append: &Append) {
             "  {{ column = {}, input = {} }},",
             quoted(&b.column),
             quoted(b.input.as_str())
+        );
+    }
+    out.push_str("]\n");
+}
+
+fn rule_text(out: &mut String, rule: &Rule) {
+    gap(out);
+    out.push_str("[[rule]]\n");
+    let _ = writeln!(out, "name = {}", quoted(&rule.name));
+    if let Some(about) = &rule.about {
+        let _ = writeln!(out, "about = {}", quoted(about));
+    }
+    let _ = writeln!(out, "kind = {}", quoted(&rule.kind));
+    let _ = writeln!(out, "table = {}", quoted(&rule.table));
+    if !rule.conditions.is_empty() {
+        out.push_str("match = [\n");
+        for c in &rule.conditions {
+            let equals = match &c.equals {
+                Equals::Text(text) => quoted(text),
+                Equals::Integer(n) => n.to_string(),
+                Equals::Boolean(flag) => flag.to_string(),
+            };
+            let _ = writeln!(
+                out,
+                "  {{ path = {}, equals = {equals} }},",
+                quoted(&c.path)
+            );
+        }
+        out.push_str("]\n");
+    }
+    if rule.copies.is_empty() {
+        out.push_str("copy = []\n");
+        return;
+    }
+    out.push_str("copy = [\n");
+    for c in &rule.copies {
+        let _ = writeln!(
+            out,
+            "  {{ column = {}, path = {} }},",
+            quoted(&c.column),
+            quoted(&c.path)
         );
     }
     out.push_str("]\n");

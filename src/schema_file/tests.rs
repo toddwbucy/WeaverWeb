@@ -3,7 +3,7 @@
 use super::*;
 
 /// The passage as read, from its heading on.
-const COPY: &str = include_str!("schema-file-9fcf159f.md");
+const COPY: &str = include_str!("schema-file-3d54fb6d.md");
 
 /// The passage's text with its line breaks as spaces, so a phrase the copy
 /// wraps is found whole.
@@ -479,6 +479,7 @@ fn each_refusal_of_an_append_names_its_member() {
                         election: None,
                         queries: vec![],
                         appends: vec![],
+                        rules: vec![],
                     }))
                     .unwrap(),
                 a("routes", "{ column = \"loop\", input = \"received\" }")
@@ -721,6 +722,7 @@ fn shaped(names: &[&str]) -> String {
         election: None,
         queries: vec![],
         appends: vec![],
+        rules: vec![],
     })
 }
 

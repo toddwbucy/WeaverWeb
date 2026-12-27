@@ -62,8 +62,9 @@ pub use crate::surfaces::schema_edit::{
     parse_stage, parse_structure, table_of,
 };
 use crate::surfaces::schema_edit::{
-    StructureView, agent_of, closed, granted, not_an_agent, ready, refused_at, save_next,
-    save_said, schema_name, stage_asked, stage_said, structure_view, with_table,
+    StructureView, agent_of, closed, granted, not_an_agent, ready, refused_at, rule_said,
+    save_next, save_said, schema_name, searched_by, stage_asked, stage_said, structure_view,
+    with_table,
 };
 use crate::surfaces::setup::{RailStep, agent_rail};
 
@@ -279,6 +280,8 @@ struct TableLink {
     href: String,
     name: String,
     columns: usize,
+    /// Its search index, said, where it carries one.
+    search: Option<String>,
     selected: bool,
 }
 
@@ -324,6 +327,8 @@ struct Loaded {
     new_selected: bool,
     queries: Vec<QueryRow>,
     appends: Vec<AppendRow>,
+    /// Each trace filter rule: its name, its about and what it does, said.
+    rules: Vec<(String, String, String)>,
     election: Option<String>,
     structure: StructureView,
     proof: Proof,
@@ -511,6 +516,7 @@ async fn loaded_view(
         election: None,
         queries: Vec::new(),
         appends: Vec::new(),
+        rules: Vec::new(),
     });
     let adds_routes = read_whole && !fixed_tables(&file, Fixed::Routes).is_empty();
     let adds_vocabulary = read_whole && !fixed_tables(&file, Fixed::Vocabulary).is_empty();
@@ -553,6 +559,17 @@ async fn loaded_view(
                 .join(", "),
         })
         .collect();
+    let rules = file
+        .rules
+        .iter()
+        .map(|r| {
+            (
+                r.name.clone(),
+                r.about.clone().unwrap_or_default(),
+                rule_said(r),
+            )
+        })
+        .collect();
     let tables = file
         .tables
         .iter()
@@ -561,6 +578,7 @@ async fn loaded_view(
             href: page_href(agent, &version.version_id, Some(TableAt::Index(n))),
             name: t.name.clone(),
             columns: t.columns.len(),
+            search: searched_by(t),
             selected: selected == TableAt::Index(n),
         })
         .collect();
@@ -598,6 +616,7 @@ async fn loaded_view(
         tables,
         queries,
         appends,
+        rules,
         election: election_said(&file),
         structure,
         proof,

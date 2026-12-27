@@ -71,7 +71,7 @@
   <h3>Tables</h3>
   <ul class="schema-list" id="tables">
     {%- for t in l.tables %}
-    <li{% if t.selected %} class="here"{% endif %}><a href="{{ t.href }}"{% if t.selected %} aria-current="true"{% endif %}><span class="mono">{{ t.name }}</span></a> <span class="note read">{{ t.columns }} columns</span></li>
+    <li{% if t.selected %} class="here"{% endif %}><a href="{{ t.href }}"{% if t.selected %} aria-current="true"{% endif %}><span class="mono">{{ t.name }}</span></a> <span class="note read">{{ t.columns }} columns{% if let Some(search) = t.search %}, {{ search }}{% endif %}</span></li>
     {%- endfor %}
     <li{% if l.new_selected %} class="here"{% endif %}><a href="{{ l.new_table_href }}">New table</a></li>
   </ul>
@@ -95,7 +95,7 @@
   {%- endif %}
   {%- endif %}
   <h3>Named queries</h3>
-  {%- if !l.appends.is_empty() %}
+  {%- if !l.appends.is_empty() || !l.rules.is_empty() %}
   <p class="note read" id="query-forms">{{ query_forms }}</p>
   {%- endif %}
   {%- if l.queries.is_empty() %}
@@ -119,6 +119,15 @@
       {%- if !a.about.is_empty() %}<br><span class="note read">{{ a.about }}</span>{% endif %}</li>
     {%- endfor %}
   </ul>
+  {%- if !l.rules.is_empty() %}
+  <h3>Rules</h3>
+  <ul class="schema-list" id="rules">
+    {%- for (name, about, said) in l.rules %}
+    <li><span class="mono">{{ name }}</span> <span class="note read">{{ said }}</span>
+      {%- if !about.is_empty() %}<br><span class="note read">{{ about }}</span>{% endif %}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
   <h3>Election: what the tee keeps</h3>
   {%- if let Some(e) = l.election %}
   <p class="note read" id="election">{{ e }}</p>
@@ -172,6 +181,9 @@
       </tbody>
     </table>
     <label class="field"><input type="radio" name="key2" value=""{% if l.structure.one_key %} checked{% endif %}> The key is one column. A key of two columns names a second, in that order.</label>
+    {%- if let Some(search) = l.structure.search %}
+    <p class="note read" id="structure-search">The table is {{ search }}. {{ crate::surfaces::schema_edit::SEARCH_KEPT }}</p>
+    {%- endif %}
     {%- if may_write %}
     <button type="submit" class="verb">Save as the next version</button>
     {%- endif %}

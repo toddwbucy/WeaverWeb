@@ -403,6 +403,9 @@ pub const ROUTES_ORDER_SAID: &str = "Rules are read in order of position, and th
 /// The note over a table some named append names.
 pub const ORIGIN_SAID: &str = "A named append adds rows to this table, and each row Install state lays holds origin operator: the agent refuses any other. A new row's origin reads operator, and a save holding any other is refused.";
 
+/// The note over a table a trace filter rule names.
+pub const RULE_SAID: &str = "A rule fills this table from the trace, and the agent takes no installed row of it, so Install state leaves the table out. A row kept here is not sent.";
+
 /// The note over a table whose rows carry an approval.
 pub const APPROVAL_SAID: &str = "Each row is approved by Approve, by a person holding the operator role on the agent. An edit saves the row without its approval, and Install state sends no row that is not approved.";
 
@@ -585,14 +588,12 @@ impl RowsView {
         let approves = fixed && schema_file::fixed_rows::approves(&table.name);
         // **Whether some named append names the table**, read from the
         // version drawn, whose rows hold `origin` `operator` (Spec 6.4).
-        let appended = appended_in(
-            store
-                .schema_version(staged)
-                .await?
-                .as_ref()
-                .map(|v| v.text.as_bytes()),
-            &table.name,
-        );
+        let version = store.schema_version(staged).await?;
+        let text = version.as_ref().map(|v| v.text.as_bytes());
+        let appended = appended_in(text, &table.name);
+        // **Or some rule**, whose table Install state leaves out.
+        let ruled = text
+            .is_some_and(|t| schema_file::parse_saved(t).is_ok_and(|file| file.ruled(&table.name)));
         let lines = listed
             .iter()
             .take(ROWS_SHOWN)
@@ -618,6 +619,9 @@ impl RowsView {
         }
         if appended {
             notes.push(ORIGIN_SAID);
+        }
+        if ruled {
+            notes.push(RULE_SAID);
         }
         let warnings = if fixed || appended {
             warnings_of(store, id, &table.name, appended, listed).await?

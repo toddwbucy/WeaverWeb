@@ -483,11 +483,29 @@ pub(crate) struct State {
 /// naming its column, the tables in the file's order, and then a 17th
 /// `group` row of `routes` refuses check `group_routes`. Every other check
 /// is a script's. The fake sends no parts, so a row's place is its index.
-/// At every connection version, as the root program judges them.
-fn laying_refused(s: &State, frame: &crate::state_value::SeedFrame) -> Option<serde_json::Value> {
+/// At every connection version, as the root program judges them. **First,
+/// an entry of a table a rule names refuses `prompt_refused` naming
+/// `entries`**, an empty array included, its sentence on standard error.
+fn laying_refused(
+    s: &State,
+    frame: &crate::state_value::SeedFrame,
+) -> Option<(serde_json::Value, String)> {
     use crate::schema_file::fixed_rows;
     let (bytes, ..) = s.schema.as_ref()?;
     let file = crate::schema_file::parse(bytes).ok()?;
+    if let Some((key, table)) = frame.entries.iter().find_map(|(key, _)| {
+        let ruled = |t: &&crate::schema_file::Table| {
+            file.ruled(&t.name) && crate::link::state_install::names_a_table(key, [t.name.as_str()])
+        };
+        file.tables.iter().find(ruled).map(|t| (key, &t.name))
+    }) {
+        return Some((
+            serde_json::json!({"kind": "prompt_refused", "cause": "entries"}),
+            format!(
+                "weaver-admin: install-state: the entry \"{key}\" is not the rows of the table it names: a rule fills \"{table}\", which no install does\n"
+            ),
+        ));
+    }
     let rows = |table: &str| -> Vec<serde_json::Map<String, serde_json::Value>> {
         frame
             .entries
@@ -507,7 +525,7 @@ fn laying_refused(s: &State, frame: &crate::state_value::SeedFrame) -> Option<se
         if let Some(column) = column {
             object["column"] = column.into();
         }
-        object
+        (object, String::new())
     };
     for table in file.tables.iter().filter(|t| file.appended(&t.name)) {
         if let Some(row) = rows(&table.name)
@@ -2402,6 +2420,7 @@ async fn run(
                 let digest = admin_service::sha256_hex(&bytes);
                 let frame = admin_service::check_seed(&bytes);
                 let laying = frame.as_ref().ok().and_then(|f| laying_refused(&s, f));
+                let mut stderr = String::new();
                 let (exit_code, answer) = match (frame, laying) {
                     _ if digest != sha256 => (
                         1,
@@ -2411,7 +2430,10 @@ async fn run(
                         1,
                         serde_json::json!({"kind": "prompt_refused", "cause": "entries"}),
                     ),
-                    (Ok(_), Some(refused)) => (1, refused),
+                    (Ok(_), Some((refused, said))) => {
+                        stderr = said;
+                        (1, refused)
+                    }
                     (Ok(frame), None) => {
                         let save_point =
                             format!("{:04}-seed.save-point", s.prompts.len() + s.seeds.len());
@@ -2446,7 +2468,7 @@ async fn run(
                     elapsed_ms: None,
                     exit_code,
                     answer,
-                    stderr: String::new(),
+                    stderr,
                     stderr_cut: false,
                 })
             }

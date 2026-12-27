@@ -1975,7 +1975,7 @@ async fn the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first() {
         ),
         (
             json!({"kind": "schema_refused", "cause": "grammar", "field": "query.0"}),
-            "admin refused the schema: the query by_label reads a table a named append names"
+            "admin refused the schema: the query by_label reads a table a named append or a rule names"
                 .to_owned(),
         ),
     ] {
@@ -2157,4 +2157,49 @@ async fn the_grant_of_lay_schema_is_judged_before_the_lay() {
         assert_eq!(records(&o).await, before + 1, "one refusal record");
     }
     nothing_asked(&mut o.admin_con).await;
+}
+
+/// **A table a rule fills is said where the State is read** (Spec 6.4, 6.5
+/// and 7.9): with a version holding the agent's rule fixture laid, a stored
+/// row under the rule's table does not stop Install state, which is offered
+/// saying the table is left out, and the cycle's State lane says a rule
+/// fills it.
+///
+/// Perturbations: send every table from `StateInstall::new`, and the stored
+/// row refuses the install; drop `ruled` from the lane's source, and the
+/// lane says no rows were sent.
+#[tokio::test]
+async fn a_rules_table_is_left_out_of_the_install_and_said() {
+    let Some(o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let on = o.rig.with_install_state();
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let text = format!("{MOVED}\n{}", crate::schema_file::filter_tests::RULE);
+    let version = template(&s, &bea, &karl, "Ruled", &text).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &version, None).await;
+    laid(&o, &version).await;
+    approved_route(&o, &version).await;
+    row(&o, &version, "seen", "1", r#"{"id":1,"stale":true}"#).await;
+    let page = page_on(&o, &on).await;
+    assert!(
+        page.contains("Left out, since the trace's rules fill them: seen."),
+        "{page}"
+    );
+    assert!(
+        page.contains("<button type=\"submit\" class=\"verb\">Install state</button>"),
+        "{page}"
+    );
+    let lane = read_as(&o, &on, &format!("/agents/{}/cycle", o.karl)).await;
+    assert!(
+        lane.contains(">seen</a>: <span class=\"absent\">absent</span>, filled by a rule from the trace, never at install"),
+        "{lane}"
+    );
+    assert!(
+        lane.contains(">notes</a>: <span class=\"absent\">absent</span>, no rows sent at install"),
+        "{lane}"
+    );
 }

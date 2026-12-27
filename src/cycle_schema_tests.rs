@@ -1626,3 +1626,119 @@ async fn the_schema_tab_and_the_column_save_through_one_module() {
         ]
     );
 }
+
+/// The fixture with a table searched by an index and the agent's own rule
+/// fixture beside it: table 3 is `docs`, table 4 the rule's `seen`.
+fn searched_and_ruled() -> String {
+    format!(
+        "{}\n{}\n{}",
+        fixture(),
+        schema_file::filter_tests::SEARCH,
+        schema_file::filter_tests::RULE
+    )
+}
+
+/// **A form's save keeps the file's search index and its rules** (Spec
+/// 6.4, 6.5): the column says both; a save of the searched table through
+/// its form, of the rule's table, and of a query each lands with the index
+/// and the rule as saved; a save that removes a searched column is refused
+/// naming the index's entry, nothing saved.
+///
+/// Perturbations: in `schema_edit::with_table`, leave the index where it
+/// was, and the saved table carries none; in `schema_file::write::write`,
+/// leave the rules or the index out, and each save drops it.
+///
+/// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[tokio::test]
+async fn a_forms_save_keeps_the_search_index_and_the_rules() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let r = rigged_as(o, &searched_and_ruled()).await;
+    let s = r.o.rig.store().clone();
+    let bea = r.o.bea_session.clone();
+    let before = schema_file::parse(searched_and_ruled().as_bytes()).unwrap();
+    assert_eq!(before.tables[3].name, "docs");
+    let kept = |file: &schema_file::SchemaFile| {
+        assert_eq!(file.rules, before.rules);
+        assert_eq!(file.table("docs").unwrap().search, before.tables[3].search);
+    };
+
+    let (status, _, page) = plain(&r, "GET", &column(&r, "schema", &r.v1), None, &bea).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for said in [
+        "searched by docs_search over title, body",
+        "each turn.started whose loop is \"chat\" fills seen: request from request",
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+    let opened = column(&r, "schema-table:3", &r.v1);
+    let (_, _, page) = plain(&r, "GET", &opened, None, &bea).await;
+    assert!(page.contains("id=\"schema-table-search\""), "{page}");
+
+    // The searched table, by its form, with one more column.
+    let docs = |version: &str, read: i64, columns: &str| {
+        format!(
+            "version={version}&read={read}&table=3&name=docs&about=&key=0&key2=\
+             &c0_name=id&c0_type=integer&c0_required=on&c0_about={columns}"
+        )
+    };
+    let form = docs(
+        &r.v1,
+        1,
+        "&c1_name=title&c1_type=text&c1_required=on&c1_about=\
+         &c2_name=body&c2_type=text&c2_required=on&c2_about=\
+         &c3_name=page&c3_type=integer&c3_about=&add=3",
+    );
+    let (status, headers, body) = plain(&r, "POST", &at(&r, TABLE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let v2 = led_to(&headers);
+    let read = |id: String| {
+        let s = s.clone();
+        async move {
+            let saved = s.schema_version(&id).await.unwrap().unwrap();
+            schema_file::parse(saved.text.as_bytes()).unwrap()
+        }
+    };
+    let file = read(v2.clone()).await;
+    assert_eq!(file.tables[3].columns.len(), 4);
+    kept(&file);
+
+    // A searched column removed: refused at the index's entry.
+    let form = docs(
+        &v2,
+        2,
+        "&c1_name=title&c1_type=text&c1_required=on&c1_about=",
+    );
+    let count = versions(&s).await;
+    let (status, _, page) = plain(&r, "POST", &at(&r, TABLE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(page.contains("table.3.search.columns.1"), "{page}");
+    assert_eq!(versions(&s).await, count);
+
+    // Another table, then a query.
+    let (status, headers, body) = plain(
+        &r,
+        "POST",
+        &at(&r, TABLE_PATH),
+        Some(table_form(&v2, 2, "weight")),
+        &bea,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let v3 = led_to(&headers);
+    kept(&read(v3.clone()).await);
+    let sql = "SELECT d.title FROM docs_search JOIN docs d ON d.id = docs_search.rowid WHERE docs_search MATCH :q";
+    let (status, headers, body) = plain(
+        &r,
+        "POST",
+        &at(&r, QUERY_PATH),
+        Some(query_form(&v3, 3, "find_docs", sql)),
+        &bea,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let file = read(led_to(&headers)).await;
+    assert!(file.queries.iter().any(|q| q.sql == sql));
+    kept(&file);
+}

@@ -258,7 +258,7 @@ async fn the_loops_are_laid_read_listed_and_removed_by_name() {
     let again = install(&invoker, "default", Some(5)).await.unwrap();
     assert_eq!(again.exit_code, Some(0), "a laid name is replaced");
     // A list's members beside the principal are not read, as the service
-    // reads none.
+    // reads none: a raw line, checking the fake alone.
     let answer = raw_until(
         &fake,
         10,
@@ -276,6 +276,8 @@ async fn the_loops_are_laid_read_listed_and_removed_by_name() {
 /// `ask_malformed` as the service does. Below version 10 the fake reads
 /// neither member, as the service does: an install naming `triage` and a
 /// cap lays `default` at 8, and a read naming `triage` answers `default`.
+/// **The invoker's half is the client's own code; the raw lines after it
+/// check the fake alone.**
 ///
 /// Perturbation (measured 2026-12-18): drop the invoker's name check from
 /// the removal, and the fake is asked and refuses `wires` `ask_malformed`;
@@ -583,6 +585,8 @@ async fn a_channels_conversation_is_carried_as_sent() {
 /// the four loop asks at version 10, the fake refuses it `ask_malformed`
 /// and takes nothing, so `{"name":"evil","name":"triage"}` never reads as
 /// `triage`; the same line with each member once is taken.
+///
+/// **This checks the fake alone**: raw lines the client's types cannot say.
 ///
 /// Perturbation (measured 2026-12-18): drop the fake's repeated-member
 /// test, and the removal naming `evil` then `triage` is taken.

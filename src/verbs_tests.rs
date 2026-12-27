@@ -1313,14 +1313,16 @@ type Evidence = (
     Option<&'static str>,
 );
 
-/// **Only the gate contract's evidence writes a turn's outcome**: `stopped`
-/// and `refused` closes and the faults of a turn that never reached the
+/// **Only the gate contract's evidence writes a turn's outcome**: an `ended`
+/// close, clean and with no answer, writes `ok` and raises no alert;
+/// `stopped` and `refused` closes and the faults of a turn that never reached the
 /// gate (`busy`, `not_started`) write `failed`; `delivery_lost`, a close of
 /// a kind on no list, and a link that ends with the turn in flight write
 /// none.
 ///
-/// Perturbations: write `ok` for any close, and the stopped turn reads
-/// `ok`; write `failed` for `delivery_lost`, and an unknown outcome reads
+/// Perturbations: leave `ended` off the clean closes, and it writes no
+/// outcome and raises an unknown one (measured 2026-12-27); write `ok` for any close, and the
+/// stopped turn reads `ok`; write `failed` for `delivery_lost`, and an unknown outcome reads
 /// `failed`.
 #[tokio::test]
 async fn each_close_and_fault_writes_only_its_evidence() {
@@ -1335,6 +1337,12 @@ async fn each_close_and_fault_writes_only_its_evidence() {
         message: "a fault".into(),
     };
     let cases: Vec<Evidence> = vec![
+        (
+            "ended",
+            Some(close("ended", None, None, None)),
+            None,
+            Some("ok"),
+        ),
         (
             "stopped",
             Some(close("stopped", None, Some("a hole"), None)),
@@ -1383,6 +1391,14 @@ async fn each_close_and_fault_writes_only_its_evidence() {
             .unwrap()
             .clone();
         assert_eq!(outcome_of(&records, &first), owed, "{case}: {records:#?}");
+        // The clean close goes first, so an alert here is its own.
+        if case == "ended" {
+            let alerts: i64 = sqlx::query_scalar("SELECT count(*) FROM alert")
+                .fetch_one(&o.rig.store().pool)
+                .await
+                .unwrap();
+            assert_eq!(alerts, 0, "a clean close raises nothing");
+        }
     }
     // A link that ends with the turn in flight.
     let (listener, agent) = (o.rig.listener.clone(), id.clone());
@@ -2037,6 +2053,68 @@ async fn a_turn_placed_through_htmx_is_answered_in_its_pane() {
         body.contains("the agent stopped the turn") && body.contains("the gate is lowered"),
         "{body}"
     );
+}
+
+/// **An answer cut because the agent's context filled is said cut**
+/// (`weaver-gate-world-contract` section 3): `finish` `capacity`, with the
+/// text that was generated and in words apart from the token limit's.
+///
+/// Perturbation (measured 2026-12-27): read `length` alone, and the cut
+/// answer is drawn as a whole one.
+#[tokio::test]
+async fn an_answer_cut_at_capacity_is_said_cut() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let mut gate = dial_gate(&o).await;
+    let placed = place_hx(&o.rig, &o.bea_session, &o.karl, SAID);
+    let (id, _) = take_turn(&mut gate).await;
+    gate.send(FromClient::Turn {
+        id,
+        close: Some(close("answered", Some("and then"), None, Some("capacity"))),
+        error: None,
+    })
+    .await;
+    let (status, _, body) = placed.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_fragment(&body);
+    assert!(
+        body.contains("answer, cut because the agent&#39;s context filled")
+            && body.contains("and then"),
+        "{body}"
+    );
+    assert!(!body.contains("token limit"), "{body}");
+}
+
+/// **A turn that ended with no answer is said so**
+/// (`weaver-gate-world-contract` section 3): kind `ended`, a clean close
+/// whose loop chose to give none, never a stop, a refusal or a kind the
+/// page does not know.
+///
+/// Perturbation (measured 2026-12-27): drop the kind's arm, and the page
+/// says "a close of kind ended".
+#[tokio::test]
+async fn a_turn_ended_with_no_answer_is_said_so() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let mut gate = dial_gate(&o).await;
+    let placed = place_hx(&o.rig, &o.bea_session, &o.karl, SAID);
+    let (id, _) = take_turn(&mut gate).await;
+    gate.send(FromClient::Turn {
+        id,
+        close: Some(close("ended", None, None, None)),
+        error: None,
+    })
+    .await;
+    let (status, _, body) = placed.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_fragment(&body);
+    assert!(
+        body.contains("the turn closed clean: the agent&#39;s loop chose to give no answer"),
+        "{body}"
+    );
+    assert!(!body.contains("a close of kind"), "{body}");
 }
 
 /// **A refusal of an htmx ask is drawn in its pane at its own status**

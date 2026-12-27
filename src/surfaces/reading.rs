@@ -2131,20 +2131,29 @@ async fn held_answer(
 }
 
 /// **The gate's close of a turn, as the page shows it**, escaped: an
-/// answered close's text, marked truncated where `finish` is `length`; a
-/// stopped or refused close's reason; gate-con's fault; or the connection
-/// ended with the turn in flight.
+/// answered close's text, marked truncated where `finish` names what cut
+/// it, `length` the turn's token limit and `capacity` the agent's full
+/// context; an ended close, whose loop chose to give no answer; a stopped or
+/// refused close's reason; gate-con's fault; or the connection ended with
+/// the turn in flight. The four kinds and the two finishes are the
+/// contract's (`weaver-gate-world-contract` section 3).
 async fn turn_shown(bound: Duration, enqueued: Enqueued) -> Shown {
     let at = enqueued.at;
     match tokio::time::timeout(bound, enqueued.close()).await {
         Ok(Ok(close)) => match close.kind.as_str() {
             "answered" => Shown::bare(
-                if close.finish.as_deref() == Some("length") {
-                    "the agent's answer, truncated at the turn's token limit"
-                } else {
-                    "the agent's answer"
+                match close.finish.as_deref() {
+                    Some("length") => "the agent's answer, truncated at the turn's token limit",
+                    Some("capacity") => {
+                        "the agent's answer, cut because the agent's context filled"
+                    }
+                    _ => "the agent's answer",
                 },
                 close.text.unwrap_or_default(),
+            ),
+            "ended" => Shown::bare(
+                "the turn closed clean: the agent's loop chose to give no answer",
+                String::new(),
             ),
             kind @ ("stopped" | "refused") => Shown::bare(
                 format!("the agent {kind} the turn"),

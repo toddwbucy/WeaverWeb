@@ -7263,15 +7263,17 @@ impl TurnAnswer {
     /// **What the answer says of the turn**, for its outcome record, and
     /// **only the contract's evidence writes one**, by allow-lists:
     /// `weaver-gate-world-contract`'s close kind decides a close, `answered`
-    /// `ok`, and `stopped` or `refused` `failed`, the gate's own word that
-    /// the turn ended without its answer. A fault's kind decides a fault:
-    /// `failed` where it proves the turn never reached the gate (`busy` and
+    /// and `ended` `ok`, each a clean close, the second's loop having chosen
+    /// to give no answer, and `stopped` or `refused` `failed`, the gate's own
+    /// word that the turn ended without its answer. A fault's kind decides a
+    /// fault: `failed` where it proves the turn never reached the gate (`busy` and
     /// `not_started`, gate-con's own; `unloaded`, no gate to reach;
     /// `line_too_long`, never sent). **Everything else writes no outcome**:
     /// `delivery_lost`, `bad_close`, `close_too_long`, which cannot say
     /// whether the agent answered, any kind on no list, and, at the
     /// connection, a link that ends with the turn in flight.
     fn audited(&self) -> Option<bool> {
+        const CLOSED_CLEAN: [&str; 2] = ["answered", "ended"];
         const ENDED_UNANSWERED: [&str; 2] = ["stopped", "refused"];
         const NEVER_REACHED: [&str; 4] = [
             "busy",
@@ -7280,7 +7282,7 @@ impl TurnAnswer {
             "line_too_long",
         ];
         match self {
-            TurnAnswer::Close(close) if close.kind == "answered" => Some(true),
+            TurnAnswer::Close(close) if CLOSED_CLEAN.contains(&close.kind.as_str()) => Some(true),
             TurnAnswer::Close(close) if ENDED_UNANSWERED.contains(&close.kind.as_str()) => {
                 Some(false)
             }
@@ -7853,14 +7855,14 @@ impl Answer {
 }
 
 impl TurnAnswer {
-    /// **What the gate's answer raises** (Spec 2.14): nothing for an
-    /// `answered` close; a failure for a `stopped` or `refused` close, with
-    /// the agent's reason, and for a fault proving the turn never reached
+    /// **What the gate's answer raises** (Spec 2.14): nothing for a clean
+    /// close, `answered` or `ended`; a failure for a `stopped` or `refused`
+    /// close, with the agent's reason, and for a fault proving the turn never reached
     /// the gate; an unknown outcome otherwise. Never the turn's text, which
     /// no answer carries.
     fn raised(&self) -> Option<Raised> {
         match self {
-            TurnAnswer::Close(close) if close.kind == "answered" => None,
+            TurnAnswer::Close(_) if self.audited() == Some(true) => None,
             TurnAnswer::Close(close) => {
                 let reason_text = close.reason.clone().unwrap_or_default();
                 let reason = serde_json::json!({ "close": close.kind, "reason": reason_text });

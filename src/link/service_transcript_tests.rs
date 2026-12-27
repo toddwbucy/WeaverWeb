@@ -2,35 +2,47 @@
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
 //! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
-//! own transcript of its service, versions 1 to 10, carried byte for byte
-//! from its main at `1d869a61`, where `toddwbucy/WeaverAgent#821` and
-//! `#834` left it, and pinned here by SHA-256. admin-con speaks version 10,
-//! as the transcript does: its one opening refused `version_unknown` asks
-//! 11 and names 1 to 10. Each line is one JSON object: the `case`, who sent
-//! the line (`connector` or `service`), and the `line` itself.
+//! own transcript of its service, versions 1 to 11, carried byte for byte
+//! from its main at `3d54fb6d`, and pinned here by SHA-256. admin-con speaks
+//! version 11, as the transcript does: its one opening refused
+//! `version_unknown` asks 12 and names 1 to 11. Each line is one JSON
+//! object: the `case`, who sent the line (`connector`, `service`, or, for
+//! the one intake, `root` and `worker`), and the `line` itself.
 //!
-//! It is read three ways: every line a connector sends that this
+//! It is read four ways: every line a connector sends that this
 //! repository's types can say is said byte for byte; every line the service
 //! sends parses to this repository's type for it, version 5's answers to the
 //! model's check read as the check's outcomes, version 6's to the seed as
 //! the seed's, version 7's final lines with the run's time, version 8's
 //! as the schema's lay and the state's install, version 9's as a held
-//! turn's answer, the tables' install and a channel's conversation, and
-//! version 10's as the loops by name, listed and removed; and admin-con's own
-//! invoker, asking a verb at version 7, asking the model's check, the
-//! state's seed, version 4's three reads and a restore, and at version 8 the
-//! schema's lay, the state's install and the seed on its alias, at version
-//! 9 a held turn's answer, the tables' install and a channel's
-//! conversation, and at version 10 a loop installed, read, listed and
-//! removed by name, of a server that answers from the transcript alone,
+//! turn's answer, the tables' install and a channel's conversation,
+//! version 10's as the loops by name, listed and removed, and version 11's
+//! as the trace's settings; admin-con's own invoker, asking a verb at
+//! version 7, asking the model's check, the state's seed, version 4's three
+//! reads and a restore, and at version 8 the schema's lay, the state's
+//! install and the seed on its alias, at version 9 a held turn's answer, the
+//! tables' install and a channel's conversation, at version 10 a loop
+//! installed, read, listed and removed by name, and at version 11 the
+//! trace's settings, of a server that answers from the transcript alone,
 //! sends exactly the transcript's lines and the frames of the digests its
-//! lines name.
+//! lines name; and admin-con's own client of the feed, of the same server,
+//! sends the transcript's `from` and `taken` and reads its feed whole. The
+//! listener's catch keeps the same feed in `catch_tests`.
+//!
+//! **The transcript's service is WeaverAgent's under test**, whose buffer
+//! runs from 32768 to 65536 bytes, below the contract's least of 33554432
+//! (section 8.5.2), so its `trace_full` answer is one this repository reads
+//! and does not take.
 
-use super::admin_con::Invoker;
+use super::admin_con::{Invoker, TraceFullBack};
 use super::admin_service::{
-    self, Ask, ControlLine, OpeningAnswer, OpeningLine, PromptAnswer, to_line,
+    self, Ask, ControlLine, OnFull, OpeningAnswer, OpeningLine, PromptAnswer, TraceFull, to_line,
+    word,
 };
-use super::frames::{Principal, VerbFault};
+use super::fake_feed::Served;
+use super::fake_service::FakeService;
+use super::feed::{self, Dial, Got, Untaken};
+use super::frames::{Principal, TraceFullRefused, VerbFault};
 use super::service_invoker::{LoopRead, LoopsRead, PromptRead, ServiceInvoker};
 use super::tests::SOON;
 use std::sync::{Arc, Mutex};
@@ -43,7 +55,7 @@ const TRANSCRIPT: &[u8] = include_bytes!("../../tests/fixtures/service-transcrip
 /// **The transcript's SHA-256**, compared with WeaverAgent's at every push
 /// word. A change on WeaverAgent's side moves it in a commit of its own.
 pub(crate) const TRANSCRIPT_SHA256: &str =
-    "90fa3fa18fd52afb013162db4e835e365631fc195c0bf5f1ffbb2796e27f1990";
+    "e151b42a35c953644eef317b651c1a1859feca8f518f3b5e3e1d952264f8da3b";
 
 /// The connector's lines no type of this repository can say, in the
 /// transcript's order: the contract's deliberate refusals (a purpose it does
@@ -63,6 +75,15 @@ const UNSAYABLE: [&str; 10] = [
     "held turn malformed",
 ];
 
+/// The connector's lines on the feed's connection, in the transcript's
+/// order. They are no control ask: the feed's own client says them, driven
+/// in [`the_feeds_client_speaks_the_transcripts_feed`], but the last, a
+/// `taken` above the highest line sent, which the client never writes.
+const FEED_ASKS: [&str; 4] = ["feed", "feed taken", "feed again", "feed taken malformed"];
+
+/// The instance the transcript's service names.
+pub(crate) const INSTANCE: &str = "0123456789abcdef";
+
 /// One line of the transcript.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,8 +101,34 @@ fn said() -> Vec<Said> {
         .collect()
 }
 
-/// **The transcript is its pin**, 201 lines, each from the connector or the
-/// service.
+/// **The feed's connection of the transcript**: what the service sent after
+/// `open`, in order, and its `open` first.
+fn feed_lines() -> Vec<Said> {
+    let said = said();
+    let from = said
+        .iter()
+        .position(|s| s.case == "feed")
+        .expect("the feed's opening");
+    said[from..]
+        .iter()
+        .filter(|s| s.from == "service")
+        .cloned()
+        .collect()
+}
+
+/// **The numbered lines of the transcript's feed**, 1 to 4, as the service
+/// sent them: `feed`, `run`, `event` and `end`.
+pub(crate) fn numbered() -> Vec<Vec<u8>> {
+    feed_lines()
+        .iter()
+        .filter(|s| s.case != "feed again" && s.line.starts_with("{\"n\":"))
+        .map(|s| s.line.clone().into_bytes())
+        .collect()
+}
+
+/// **The transcript is its pin**, 228 lines, each from the connector or the
+/// service, but the intake's two, admin's opening and the worker's line,
+/// which are no connector's.
 ///
 /// Perturbation (measured 2026-12-05): one byte of the fixture changed, and
 /// the pin fails.
@@ -89,11 +136,13 @@ fn said() -> Vec<Said> {
 fn the_transcript_is_its_pin() {
     assert_eq!(admin_service::sha256_hex(TRANSCRIPT), TRANSCRIPT_SHA256);
     let said = said();
-    assert_eq!(said.len(), 201);
-    assert!(
-        said.iter()
-            .all(|s| s.from == "connector" || s.from == "service")
-    );
+    assert_eq!(said.len(), 228);
+    let others: Vec<(&str, &str)> = said
+        .iter()
+        .filter(|s| s.from != "connector" && s.from != "service")
+        .map(|s| (s.case.as_str(), s.from.as_str()))
+        .collect();
+    assert_eq!(others, [("intake", "root"), ("intake", "worker")]);
 }
 
 /// **Every connector line this repository's types can say is said byte for
@@ -104,8 +153,9 @@ fn the_transcript_is_its_pin() {
 /// `install_prompt`, `prompt`, `save_points`, `restore_named`,
 /// `check_model`, `seed_state`, `lay_schema` and `install_state` among them,
 /// are the service's, and so are those of version 9's `held_turn`,
-/// `install_tables` and `set_conversation` and version 10's `install_loop`
-/// and `loop` by name, `loops` and `remove_loop`.
+/// `install_tables` and `set_conversation`, version 10's `install_loop`
+/// and `loop` by name, `loops` and `remove_loop`, and version 11's
+/// `trace_full`. The feed's own lines are no control ask and are listed.
 ///
 /// Perturbation (measured 2026-12-05): order `restore_named`'s members
 /// principal first, and its line is named. Perturbation (measured
@@ -115,7 +165,16 @@ fn the_transcript_is_its_pin() {
 fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
     let mut unsaid = Vec::new();
     let mut asks = Vec::new();
+    let mut fed = Vec::new();
+    let mut feed = false;
     for s in said().into_iter().filter(|s| s.from == "connector") {
+        if let Ok(opening) = serde_json::from_str::<OpeningLine>(&s.line) {
+            feed = opening.weaver_admin.purpose == admin_service::Purpose::Trace
+                && opening.weaver_admin.version == admin_service::FEED_VERSION;
+        } else if feed {
+            fed.push(s.case);
+            continue;
+        }
         let want = format!("{}\n", s.line);
         let again = if let Ok(opening) = serde_json::from_str::<OpeningLine>(&s.line) {
             Some(to_line(&opening))
@@ -131,6 +190,7 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
     }
     unsaid.dedup();
     assert_eq!(unsaid, UNSAYABLE.to_vec());
+    assert_eq!(fed, FEED_ASKS.to_vec());
     for (name, found) in [
         (
             "install_prompt",
@@ -192,6 +252,10 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
             "remove_loop",
             asks.iter().any(|a| matches!(a, Ask::RemoveLoop { .. })),
         ),
+        (
+            "trace_full",
+            asks.iter().any(|a| matches!(a, Ask::TraceFull { .. })),
+        ),
     ] {
         assert!(found, "the transcript's {name} was said");
     }
@@ -206,7 +270,9 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
 /// version 5's: the grants within the sixteen, the model's check a `ran` of
 /// `check-model` read as the check's outcome (checked, a mismatch and an
 /// unread base, its reason one of the contract's words), and the check
-/// asked at version 4 refused as an ask unknown.
+/// asked at version 4 refused as an ask unknown; and version 11's: what
+/// stands for the agent and the two refusals of `trace_full`. The feed's
+/// lines are its client's to read, below.
 ///
 /// Perturbation (measured 2026-12-05): spell `ControlLine::Prompt` under
 /// another tag, and the prompt's none fails to parse.
@@ -214,12 +280,23 @@ fn every_connector_line_our_types_can_say_is_said_byte_for_byte() {
 fn every_service_line_parses() {
     let mut opening = false;
     let mut log = false;
+    let mut feed = false;
     let mut by_case: Vec<(String, ControlLine)> = Vec::new();
     for s in said() {
+        // **The intake is admin's and the worker's**, no connector's: its
+        // `open` is the same answer.
+        if s.from == "root" {
+            opening = true;
+            continue;
+        }
+        if s.from == "worker" {
+            continue;
+        }
         if s.from == "connector" {
             if let Ok(line) = serde_json::from_str::<OpeningLine>(&s.line) {
                 opening = true;
                 log = line.weaver_admin.purpose == admin_service::Purpose::Log;
+                feed = line.weaver_admin.purpose == admin_service::Purpose::Trace;
             } else {
                 log = false;
             }
@@ -229,21 +306,23 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 10 service**, so a refusal
-            // here names 10, the loops by name, as the highest, the one
-            // opening refused asked 11; admin-con asks 11, the feed's
-            // version, and steps down to 10 on control.
+            // **The transcript is of a version 11 service**, so the one
+            // opening refused, which asked 12, names 11 as the highest, the
+            // version admin-con asks.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert_eq!(versions.iter().max(), Some(&10), "{versions:?}");
-                assert_eq!(admin_service::VERSION, 11);
+                assert_eq!(versions.iter().max(), Some(&admin_service::VERSION));
+                assert_eq!(*versions, (1..=11).collect::<Vec<u64>>());
             }
             continue;
         }
         if log {
             admin_service::log_line(s.line.as_bytes())
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
+            continue;
+        }
+        if feed {
             continue;
         }
         let line: ControlLine =
@@ -616,6 +695,35 @@ fn every_service_line_parses() {
             ref other => panic!("{case}: {other:?}"),
         }
     }
+    // **Version 11's control lines read as the trace's settings** (section
+    // 8.5.4): what stands, whose sizes are the test service's own and so
+    // outside the contract's shape; a size refused, naming the ceiling; and
+    // an agent with no entry.
+    match of("trace_full read")[..] {
+        [ControlLine::TraceFull(answer)] => {
+            assert_eq!(
+                *answer,
+                TraceFull {
+                    on_full: OnFull::Hold,
+                    buffer: 65536,
+                    ceiling: 65536
+                }
+            );
+            assert!(!answer.holds(), "below the contract's least buffer");
+        }
+        ref other => panic!("{other:?}"),
+    }
+    for (case, want, ceiling) in [
+        ("trace_full refused", word::BUFFER_REFUSED, Some(65536)),
+        ("trace_full of no agent", word::AGENT_UNKNOWN, None),
+    ] {
+        match of(case)[..] {
+            [ControlLine::Refused(r)] => {
+                assert_eq!((r.word.as_str(), r.ceiling), (want, ceiling), "{case}")
+            }
+            ref other => panic!("{case}: {other:?}"),
+        }
+    }
     // **The seed's line names the example's frame**: its length and digest
     // are those of the frame this server writes for the example.
     let line = said()
@@ -808,6 +916,10 @@ fn replay_server() -> (
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stream);
                 let mut opened = 0;
+                // **A line asked twice of one connection** is answered in
+                // the transcript's order: the search starts past the last
+                // line found, and from the first where none follows.
+                let mut past = 0;
                 loop {
                     let Ok(Some(line)) = admin_service::read_line(&mut reader, 4096).await else {
                         return;
@@ -836,14 +948,21 @@ fn replay_server() -> (
                             return;
                         }
                     }
-                    let found = table
-                        .iter()
-                        .find(|(v, l, _)| *v == opened && *l == line)
-                        .or_else(|| table.iter().find(|(_, l, _)| *l == line));
-                    let Some((_, _, answers)) = found else {
+                    let at = |from: usize, version: Option<u64>| {
+                        table[from..]
+                            .iter()
+                            .position(|(v, l, _)| version.is_none_or(|w| *v == w) && *l == line)
+                            .map(|i| from + i)
+                    };
+                    let found = at(past, Some(opened))
+                        .or_else(|| at(0, Some(opened)))
+                        .or_else(|| at(0, None));
+                    let Some(found) = found else {
                         strays.lock().unwrap().push(line);
                         return;
                     };
+                    past = found + 1;
+                    let answers = &table[found].2;
                     for answer in answers {
                         let stream = reader.get_mut();
                         let _ = stream.write_all(format!("{answer}\n").as_bytes()).await;
@@ -976,8 +1095,8 @@ async fn the_invoker_speaks_the_transcripts_lines() {
 /// four lines the transcript grants at 9, releases a held turn
 /// (`turn_released` naming the run and turn sent), installs the tables
 /// (`tables_installed`, its frame of the digest its line names) and sets
-/// channel 0's conversation (`conversation_kept` at `next_load`); then, at
-/// version 10 with nothing set, it installs the loop `triage` with no cap
+/// channel 0's conversation (`conversation_kept` at `next_load`); then,
+/// opened at 10 as below a service of version 10, it installs the loop `triage` with no cap
 /// (`loop_installed` naming its cap of 8), reads it back by name (its
 /// bytes), reads a loop not laid (none), lists the laid loops (two, in name
 /// order), and removes `triage` (`loop_removed`) and a loop not laid
@@ -1052,6 +1171,7 @@ async fn the_invoker_speaks_version_9_and_10s_lines() {
     );
 
     let at10 = ServiceInvoker::new(&socket, "a1", SOON);
+    at10.opens_below(INSTANCE, 10);
     let installed = tokio::time::timeout(
         SOON,
         at10.install_named_loop(
@@ -1114,4 +1234,137 @@ async fn the_invoker_speaks_version_9_and_10s_lines() {
         "{:?}",
         strays.lock().unwrap()
     );
+}
+
+/// **admin-con's invoker speaks version 11's settings**: against the same
+/// server, opened at admin-con's own version, a read is answered
+/// `unknown`, since the transcript's service is one under test whose sizes
+/// are below the contract's least and the answer is not taken; a size it
+/// refuses comes back `buffer_refused` naming the ceiling; an agent it holds
+/// no entry for comes back `agent_unknown`; and every line sent is one of
+/// the transcript's.
+///
+/// Perturbation (measured 2026-12-27): write an unset `buffer` as null, and
+/// the server holds no such line and the stray is named.
+#[tokio::test]
+async fn the_invoker_speaks_version_11s_settings() {
+    let (_dir, socket, strays) = replay_server();
+    let a1 = ServiceInvoker::new(&socket, "a1", SOON);
+    let read = tokio::time::timeout(SOON, a1.trace_full(None, None))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(a1.version(), Some(admin_service::VERSION));
+    assert_eq!(read.kind, VerbFault::UNKNOWN, "{read:?}");
+    assert!(read.message.contains("buffer: 65536"), "{read:?}");
+    let refused = tokio::time::timeout(SOON, a1.trace_full(None, Some(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        refused,
+        TraceFullBack::Refused(TraceFullRefused {
+            word: word::BUFFER_REFUSED.into(),
+            ceiling: Some(65536),
+        })
+    );
+    let nobody = ServiceInvoker::new(&socket, "nobody", SOON);
+    let unknown = tokio::time::timeout(SOON, nobody.trace_full(Some(OnFull::MarkGap), None))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        unknown,
+        TraceFullBack::Refused(TraceFullRefused {
+            word: word::AGENT_UNKNOWN.into(),
+            ceiling: None,
+        })
+    );
+    assert!(
+        strays.lock().unwrap().is_empty(),
+        "{:?}",
+        strays.lock().unwrap()
+    );
+}
+
+/// **admin-con's client of the feed speaks the transcript's feed**: of the
+/// same server it opens the trace at version 11, asks from line 1, reads
+/// lines 1 to 3 as their bytes, each naming the digest of the line before
+/// it, reports line 3 taken, reads the `idle` and line 4, the run's end, and
+/// asking from line 1 again reads `gone` from line 4 and line 4 again; a
+/// `taken` above the highest line sent, which the transcript's service
+/// refuses, is never written; and every line sent is one of the
+/// transcript's. The refusal itself, served whole with the lines before it,
+/// is read as the service's word.
+///
+/// Perturbation (measured 2026-12-27): spell the client's `taken` ask `took`,
+/// and the server holds no such line and the stray is named.
+#[tokio::test]
+async fn the_feeds_client_speaks_the_transcripts_feed() {
+    async fn next(client: &mut feed::Feed) -> Got {
+        tokio::time::timeout(SOON, client.next())
+            .await
+            .expect("a line of the transcript")
+    }
+    async fn line(client: &mut feed::Feed, at: u64, want: &[u8]) {
+        match next(client).await {
+            Got::Line { n, bytes, .. } => assert_eq!((n, bytes.as_slice()), (at, want)),
+            other => panic!("line {at}: {other:?}"),
+        }
+    }
+    let lines = numbered();
+    assert_eq!(lines.len(), 4);
+    let mut before = super::catch::ZEROS.to_owned();
+    for line in &lines {
+        let value: serde_json::Value = serde_json::from_slice(line).unwrap();
+        assert_eq!(value["prev"], before);
+        before = admin_service::sha256_hex(line);
+    }
+
+    let (_dir, socket, strays) = replay_server();
+    let Dial::Open(mut client) = feed::dial(&socket, "a1").await else {
+        panic!("the trace's opening was not answered open");
+    };
+    assert_eq!(client.instance, INSTANCE);
+    client.from(1).await.unwrap();
+    for (i, want) in lines[..3].iter().enumerate() {
+        line(&mut client, i as u64 + 1, want).await;
+    }
+    client.taken(3).await.unwrap();
+    assert!(matches!(next(&mut client).await, Got::Idle { next: 4 }));
+    line(&mut client, 4, &lines[3]).await;
+    client.from(1).await.unwrap();
+    assert!(matches!(next(&mut client).await, Got::Gone { oldest: 4 }));
+    line(&mut client, 4, &lines[3]).await;
+    assert_eq!(client.taken(9).await, Err(Untaken::NotCarried));
+    assert!(
+        strays.lock().unwrap().is_empty(),
+        "{:?}",
+        strays.lock().unwrap()
+    );
+
+    let mut whole = feed_lines()
+        .into_iter()
+        .map(|s| format!("{}\n", s.line).into_bytes());
+    let fake = FakeService::start(&["show"], "idle");
+    fake.with(|s| {
+        s.speaks = admin_service::FEED_VERSION;
+        s.feeds.push_back(Served {
+            open: whole.next().unwrap(),
+            lines: whole.collect(),
+            closes: true,
+        });
+    });
+    let Dial::Open(mut client) = feed::dial(&fake.socket, "a1").await else {
+        panic!("the trace's opening was not answered open");
+    };
+    client.from(1).await.unwrap();
+    let refused = loop {
+        match next(&mut client).await {
+            Got::Refused { word, .. } => break word,
+            Got::Ended(why) => panic!("ended before the refusal: {why}"),
+            _ => {}
+        }
+    };
+    assert_eq!(refused, word::ASK_MALFORMED);
 }

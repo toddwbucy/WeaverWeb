@@ -54,6 +54,10 @@ fn judged(line: &[u8]) -> serde_json::Value {
 /// asks are not sent. A new instance is the service's restart, every agent
 /// at `hold` with the ceiling again.
 ///
+/// **This checks the fake alone**: recorded lines over a raw socket. The
+/// client's codec is the next test's, and the invoker over the service's
+/// own transcript is `service_transcript_tests`'.
+///
 /// Perturbation: in the fake's `trace_full`, apply `on_full` before the
 /// size is judged. T05's reads after a refused size then answer
 /// `mark_gap`, and the test fails at its first read. And in the fake's

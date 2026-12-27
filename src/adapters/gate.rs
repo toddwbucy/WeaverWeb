@@ -95,10 +95,13 @@ pub fn request_line(text: &str) -> Result<String, GateError> {
 /// stored verbatim. `text` is the response body when the close carries
 /// one under that member; `raw` always holds the whole close for
 /// faithful rendering until the close's field list is verified against
-/// a live agent. **`finish` is the contract's section 3 member**, `"length"`
-/// on an answered close whose generation was cut at the turn's token
-/// limit and absent otherwise, so a surface renders a truncated answer as
-/// truncated. **`reason` is what a `stopped` or `refused` close carries in
+/// a live agent. **`kind` is one of the contract's four** (section 3):
+/// `answered` with its `text`, `ended`, a clean close whose loop chose to
+/// give no answer, and `stopped` and `refused` with their `reason`.
+/// **`finish` is an answered close's**, `"length"` where the generation was
+/// cut at the turn's token limit, `"capacity"` where it was cut because the
+/// agent's context filled, and absent otherwise, so a surface renders a cut
+/// answer as cut. **`reason` is what a `stopped` or `refused` close carries in
 /// place of `text`** (`toddwbucy/WeaverAgent#59`, item 3), the agent's own
 /// account of why no answer came. A `stopped` close may name no turn: the
 /// agent stops that way when its working structure holds a hole, and it is

@@ -13,7 +13,10 @@
 //!   the system prompt, every live keyed entry's head in the order first
 //!   declared, then each table of the laid version in the file's order, its
 //!   live rows in the order of their keys as one entry under the table's
-//!   name. **Every row is judged against the version laid before anything
+//!   name. **A table a rule names is left out, empty or not**
+//!   (`SchemaFile::ruled`): only the rules write it, and the root program
+//!   refuses any entry of it, an empty one included. **Every row is judged
+//!   against the version laid before anything
 //!   is sent** (`schema_file::row::judge_row`, the rule the root program
 //!   judges again): only the table's columns, the key and every required
 //!   column present, an `integer` within -2^63 to 2^63 - 1, and no key held
@@ -156,6 +159,8 @@ pub struct StateInstall {
     prompt_sha256: String,
     prompt_bytes: i32,
     entries: Vec<InstallEntry>,
+    /// The tables left out since a rule fills them, in the file's order.
+    left_out: Vec<String>,
     /// Each table's rows sent, by key, in their places.
     row_keys: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -333,9 +338,10 @@ fn judge_tables<'a>(
 
 impl StateInstall {
     /// **The install of the prompt `prompt`, saved as `prompt_version`,
-    /// each keyed entry with its head, and each table of `laid` with its
-    /// live rows** (`rows`, by table name; a table absent holds none), or
-    /// why it may not be sent.
+    /// each keyed entry with its head, and each table of `laid` no rule
+    /// fills with its live rows** (`rows`, by table name; a table absent
+    /// holds none), or why it may not be sent. A keyed entry named as any
+    /// table of `laid`, a rule's among them, is refused.
     pub fn new(
         laid_version_id: &str,
         laid: &SchemaFile,
@@ -351,7 +357,9 @@ impl StateInstall {
         {
             return Err(InstallUnfit::EntryNamesTable(entry.key.clone()));
         }
-        let count = heads.len() + laid.tables.len();
+        let (ruled, which): (Vec<_>, Vec<_>) =
+            laid.tables.iter().partition(|t| laid.ruled(&t.name));
+        let count = heads.len() + which.len();
         if count > ENTRIES_MOST {
             return Err(InstallUnfit::TooMany(count));
         }
@@ -359,7 +367,7 @@ impl StateInstall {
             tables,
             sent,
             row_keys,
-        } = judge_tables(laid, laid.tables.iter(), rows)?;
+        } = judge_tables(laid, which.into_iter(), rows)?;
         let bytes = seed_frame_bytes(
             prompt,
             heads
@@ -422,6 +430,7 @@ impl StateInstall {
             prompt_sha256: admin_service::sha256_hex(prompt.as_bytes()),
             prompt_bytes,
             entries,
+            left_out: ruled.iter().map(|t| t.name.clone()).collect(),
             row_keys,
         })
     }
@@ -456,6 +465,11 @@ impl StateInstall {
     /// Each entry sent, in the order sent.
     pub fn entries(&self) -> &[InstallEntry] {
         &self.entries
+    }
+
+    /// The tables left out since a rule fills them, in the file's order.
+    pub fn left_out(&self) -> &[String] {
+        &self.left_out
     }
 }
 
@@ -610,4 +624,4 @@ impl std::fmt::Debug for TablesInstall {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

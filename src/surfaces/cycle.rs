@@ -873,7 +873,9 @@ pub(crate) async fn page_said(
                     .map(|t| TableView {
                         name: t.name.clone(),
                         count: counts.get(t.name.as_str()).copied(),
-                        source: if counts.contains_key(t.name.as_str()) {
+                        source: if l.file.ruled(&t.name) {
+                            "filled by a rule from the trace, never at install"
+                        } else if counts.contains_key(t.name.as_str()) {
                             "laid at install"
                         } else {
                             "no rows sent at install"

@@ -1,10 +1,11 @@
 //! conforms: web-a-schema-file-is-the-agents-grammar-as-read
 //!
 //! **The schema file** (Spec 6.4; WeaverAgent's `weaver-types-Spec`
-//! section 2.1, held beside this module as read, `schema-file-9fcf159f.md`):
-//! `schema.toml`, the tables, the election, the named queries and the named
-//! appends an agent's state stands under. Weaver Web writes the file, keeps every version of it,
-//! and hands its bytes over at the move; admin lays it and the state member
+//! section 2.1, held beside this module as read, `schema-file-3d54fb6d.md`):
+//! `schema.toml`, the tables with their search indexes, the election, the
+//! named queries, the named appends and the trace filter rules an agent's
+//! state stands under. Weaver Web writes the file, keeps every version of
+//! it, and hands its bytes over at the move; admin lays it and the state member
 //! stands it. **No canonical form**: the file is its bytes as written, and
 //! its digest is the SHA-256 of those bytes, so nothing here reformats it.
 //!
@@ -17,7 +18,7 @@
 //!
 //! This crate links no crate of the agent (Spec 1). The passage is held as
 //! read, and a test fails where the reserved names, the bounds, the nine
-//! tables' shapes or template 1 here and in the copy differ.
+//! tables' shapes, a rule's kinds or template 1 here and in the copy differ.
 
 pub mod csv;
 pub mod fixed;
@@ -26,13 +27,15 @@ pub mod lines;
 #[cfg(feature = "schema")]
 pub mod prove;
 pub mod row;
+pub mod rule;
+pub mod search;
 pub mod write;
 
 use serde_json::{Map, Value};
 use toml::Value as Toml;
 
 /// **The WeaverAgent commit the schema file's grammar was read at.**
-pub const SCHEMA_FILE_READ_AT: &str = "9fcf159fabd457f208b49c36f75433b8eeb37c2a";
+pub const SCHEMA_FILE_READ_AT: &str = "3d54fb6d0675735ac14ca38f3be41702b24bf8fd";
 
 /// The most bytes a schema file holds.
 pub const FILE_BOUND: usize = 65_536;
@@ -404,9 +407,17 @@ pub struct Table {
     pub about: Option<String>,
     pub key: TableKey,
     pub columns: Vec<Column>,
+    /// The search index the table carries, if any ([`search`]).
+    pub search: Option<search::Search>,
 }
 
 impl Table {
+    /// Whether `name` is the table's, or its search index's: the two stand
+    /// in one namespace.
+    fn holds_name(&self, name: &str) -> bool {
+        self.name == name || self.search.as_ref().is_some_and(|s| s.name == name)
+    }
+
     /// The column of `name`, where the table has one.
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns.iter().find(|c| c.name == name)
@@ -496,6 +507,8 @@ pub struct SchemaFile {
     pub election: Option<crate::declaration::state_election::StateElection>,
     pub queries: Vec<Query>,
     pub appends: Vec<Append>,
+    /// The trace filter rules ([`rule`]).
+    pub rules: Vec<rule::Rule>,
 }
 
 impl SchemaFile {
@@ -515,6 +528,13 @@ impl SchemaFile {
     /// ([`fixed_rows::judge_saved`]).
     pub fn appended(&self, name: &str) -> bool {
         self.appends.iter().any(|a| a.table == name)
+    }
+
+    /// **Whether some rule fills the table `name`**, whose rows are the
+    /// rules' alone: Install state leaves it out, empty or not, since the
+    /// agent refuses any entry of it.
+    pub fn ruled(&self, name: &str) -> bool {
+        self.rules.iter().any(|r| r.table == name)
     }
 }
 
@@ -581,7 +601,11 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
         .map_err(|_| refused(Word::Malformed, "", "a schema file is UTF-8"))?;
     let top: toml::Table = toml::from_str(text)
         .map_err(|e| refused(Word::Malformed, "", format!("not TOML: {}", e.message())))?;
-    only(&top, "", &["about", "table", "election", "query", "append"])?;
+    only(
+        &top,
+        "",
+        &["about", "table", "election", "query", "append", "rule"],
+    )?;
     let about = about_of(&top, "about")?;
 
     let mut tables: Vec<Table> = Vec::new();
@@ -596,13 +620,14 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
     for (n, value) in table_list.iter().enumerate() {
         let at = format!("table.{n}");
         let table = table_of(value, &at, rules, &|name| {
-            tables.iter().any(|t| t.name == name)
+            tables.iter().any(|t| t.holds_name(name))
         })?;
         if rules == Rules::Today {
             fixed::judge(&table, &at)?;
         }
         tables.push(table);
     }
+    search::judge_shadows(&tables)?;
     if rules == Rules::Today {
         fixed::judge_together(&tables)?;
     }
@@ -644,12 +669,40 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
         appends.push(append);
     }
 
+    let mut filter: Vec<rule::Rule> = Vec::new();
+    for (n, entry) in rule::tables_in(&top, "", "rule", false, rule::RULES_BOUND)?
+        .into_iter()
+        .enumerate()
+    {
+        let rule = rule::rule_of(entry, &format!("rule.{n}"), &tables, &appends, &|name| {
+            queries.iter().any(|q| q.name == name)
+                || appends.iter().any(|a| a.name == name)
+                || filter.iter().any(|r| r.name == name)
+        })?;
+        filter.push(rule);
+    }
+    // **The election with what the rules read stays within its bound**,
+    // judged where the file lays a rule and nowhere else, as the agent's is.
+    if !filter.is_empty() {
+        let rendered = carried_rendering(election.as_ref(), &filter).len();
+        if rendered > ELECTION_BOUND {
+            return Err(refused(
+                Word::BadValue,
+                "rule",
+                format!(
+                    "renders, with the election, at most {ELECTION_BOUND} bytes of the compact JSON the agent's enter carries, and these render {rendered}"
+                ),
+            ));
+        }
+    }
+
     Ok(SchemaFile {
         about,
         tables,
         election,
         queries,
         appends,
+        rules: filter,
     })
 }
 
@@ -726,7 +779,7 @@ fn table_of(
     taken: &dyn Fn(&str) -> bool,
 ) -> Result<Table, Refused> {
     let t = table_at(value, at)?;
-    only(t, at, &["name", "about", "key", "column"])?;
+    only(t, at, &["name", "about", "key", "column", "search"])?;
     let name = name_of(t, at)?;
     if is_reserved(&name) && !(rules == Rules::OfItsDay && reserved_since_saved(&name)) {
         return Err(refused(
@@ -739,7 +792,7 @@ fn table_of(
         return Err(refused(
             Word::BadValue,
             join(at, "name"),
-            "names a table an earlier one names",
+            "names a table or a search index an earlier table names",
         ));
     }
     let about = about_of(t, &join(at, "about"))?;
@@ -858,11 +911,22 @@ fn table_of(
             }
         }
     }
+    let search = match t.get("search") {
+        None => None,
+        Some(value) => Some(search::search_of(
+            value,
+            &join(at, "search"),
+            &key,
+            &columns,
+            &|n| n == name || taken(n),
+        )?),
+    };
     Ok(Table {
         name,
         about,
         key,
         columns,
+        search,
     })
 }
 
@@ -997,6 +1061,16 @@ fn append_of(
             Word::BadValue,
             table_at_,
             "names none of the nine tables: a running agent never changes its own vocabulary, rules, tools, settings or routes",
+        ));
+    }
+    if let Some(search) = &table.search {
+        return Err(refused(
+            Word::BadValue,
+            table_at_,
+            format!(
+                "names a table with no search index, and {} carries {}",
+                table.name, search.name
+            ),
         ));
     }
     // The key is one integer column, which the store assigns; so a binding
@@ -1152,5 +1226,25 @@ pub fn election_rendering(election: &crate::declaration::state_election::StateEl
     election.to_value().to_string()
 }
 
+/// **The rendering with the rules' part beside it**, which the enter of an
+/// agent laid with a rule carries: the election, the default where the file
+/// states none, and `carried` ([`rule::carried`]).
+fn carried_rendering(
+    election: Option<&crate::declaration::state_election::StateElection>,
+    rules: &[rule::Rule],
+) -> String {
+    let mut value = election
+        .cloned()
+        .unwrap_or_else(crate::declaration::state_election::StateElection::agents_default)
+        .to_value();
+    value["carried"] = rule::carried(rules)
+        .into_iter()
+        .map(|e| serde_json::json!({"kind": e.kind, "paths": e.paths}))
+        .collect();
+    value.to_string()
+}
+
+#[cfg(test)]
+pub(crate) mod filter_tests;
 #[cfg(test)]
 mod tests;

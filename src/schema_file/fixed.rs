@@ -54,6 +54,7 @@ impl Shape {
                     about: None,
                 })
                 .collect(),
+            search: None,
         }
     }
 }
@@ -173,13 +174,23 @@ pub fn shape(name: &str) -> Option<&'static Shape> {
 }
 
 /// **A declared table held to its fixed shape**, where it is one of the
-/// nine: each column of the shape's, of its type and flag, then none of
+/// nine: no search index, each column of the shape's, of its type and flag, then none of
 /// the shape's missing, then the key. `at` is the table's place,
 /// `table.<n>`.
 pub fn judge(table: &Table, at: &str) -> Result<(), Refused> {
     let Some(shape) = shape(&table.name) else {
         return Ok(());
     };
+    if table.search.is_some() {
+        return Err(refused(
+            Word::BadValue,
+            format!("{at}.search"),
+            format!(
+                "is not a member of {}: none of the nine tables carries a search index",
+                shape.name
+            ),
+        ));
+    }
     for (m, column) in table.columns.iter().enumerate() {
         let column_at = format!("{at}.column.{m}");
         let Some((_, column_type, required)) = shape

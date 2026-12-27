@@ -985,3 +985,83 @@ async fn no_grant_is_unknown_and_an_observer_cannot_write() {
     let karl: AgentId = o.karl.parse().unwrap();
     assert!(o.rig.store().staged_schema(&karl).await.unwrap().is_none());
 }
+
+/// **The Schema tab keeps and says a search index and a rule** (Spec 6.4):
+/// the parts name both and say the query forms beside a rule; Add routes
+/// and a Structure save each land with both as saved; the rows pane of the
+/// staged version's rule table says Install state leaves the table out, and
+/// no other table's does.
+///
+/// Perturbations: in `schema_file::write::write`, leave out the rules or
+/// the index, and Add routes drops it; in `rows_pane`, drop the note, and
+/// the rule's table says nothing.
+#[tokio::test]
+async fn a_search_index_and_a_rule_are_said_and_kept() {
+    use crate::schema_file::filter_tests::{RULE, SEARCH};
+    use crate::surfaces::prepare_rows::RULE_SAID;
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let text = format!("{SEARCH}\n{RULE}");
+    let before = schema_file::parse(text.as_bytes()).unwrap();
+    let v1 = crate::prepare_move_tests::template(&s, &o.bea, &karl, "Filter", &text).await;
+    let at = |v: &str, table: usize| format!("{}?version={v}&table={table}", page_of(&o.karl));
+    let (status, _, page) = plain(app, "GET", &at(&v1, 0), None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for said in [
+        "3 columns, searched by docs_search over title, body",
+        "each turn.started whose loop is \"chat\" fills seen: request from request",
+        "id=\"structure-search\"",
+        "id=\"query-forms\"",
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+
+    let (status, headers, body) = plain(
+        app,
+        "POST",
+        &format!("{}/fixed", page_of(&o.karl)),
+        Some(format!("version={v1}&read=1&which=routes")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let v2 = led_to(&headers);
+    let saved = s.schema_version(&v2).await.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    assert!(file.declares_routes());
+    assert_eq!(file.rules, before.rules);
+    assert_eq!(file.tables[..3], before.tables[..]);
+
+    let form = format!(
+        "version={v2}&read=2&table=0&name=papers&about=&key=0&c0_name=id&c0_type=integer\
+         &c0_required=on&c1_name=title&c1_type=text&c1_required=on\
+         &c2_name=body&c2_type=text&c2_required=on"
+    );
+    let (status, headers, body) = plain(
+        app,
+        "POST",
+        &format!("{}/structure", page_of(&o.karl)),
+        Some(form),
+        &o.bea_session,
+    )
+    .await;
+    // The query names the table by its old name, which the parse does not
+    // read: the save lands and the page says the query does not prove.
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let v3 = led_to(&headers);
+    let saved = s.schema_version(&v3).await.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    assert_eq!(file.tables[0].name, "papers");
+    assert_eq!(file.tables[0].search, before.tables[0].search);
+    assert_eq!(file.rules, before.rules);
+
+    crate::prepare_rows_tests::stage(&s, &o.bea, &karl, &v2, None).await;
+    for (table, ruled) in [(0, false), (1, true), (2, false)] {
+        let (_, _, page) = plain(app, "GET", &at(&v2, table), None, &o.bea_session).await;
+        assert_eq!(page.contains(RULE_SAID), ruled, "table {table}: {page}");
+    }
+}

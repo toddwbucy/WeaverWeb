@@ -546,6 +546,8 @@ async fn a_name_outside_the_rule_is_refused_opening_no_setup() {
     for (name, why) in [
         ("Karl", "begins with a lowercase letter"),
         ("ka-rl", "lowercase letters and digits alone"),
+        ("TestAgent", "begins with a lowercase letter"),
+        ("my-agent", "lowercase letters and digits alone"),
         ("ka_rl", "lowercase letters and digits alone"),
         ("1karl", "begins with a lowercase letter"),
         ("k", "2 characters at least"),
@@ -1624,7 +1626,10 @@ async fn an_unknown_setup_is_not_found_and_a_malformed_one_refused() {
 /// script lays the agent's account and its folder under the name (the
 /// operator's ruling of 2026-11-26).
 ///
-/// Perturbations: drop the number from the name's rule; close the form
+/// The name's rule is said beside its field, the names it refuses among it.
+///
+/// Perturbations: say the rule without the names it refuses (measured
+/// 2026-12-27); drop the number from the name's rule; close the form
 /// before the name's pane, so the name and the code stand outside it (each
 /// measured 2026-11-25); the name's pane's old sentence put back, "Once
 /// paired, the agent's Pair page shows ..." (measured 2026-11-26).
@@ -1669,7 +1674,7 @@ async fn new_agent_holds_what_an_agent_needs_the_steps_and_one_form() {
         "The script asks for a name for the appliance, then dials Weaver Web.",
         "No appliance is waiting. Run the setup script on the appliance; it is listed here once it dials.",
         r#"<p><a href="/pair">Refresh the list</a></p>"#,
-        "A lowercase letter, then lowercase letters and digits, 2 to 16 characters in all.",
+        "A lowercase letter, then lowercase letters and digits, 2 to 16 characters in all. No agent is named gatecon or stack, and no agent&#39;s name begins with admin: the appliance keeps those for its own accounts and folders.",
         "Once paired, the appliance's setup script lays the agent's account and its folder under this name, and the agent's Pair page shows the appliance's report and leads on to its declaration.",
     ] {
         let at = new[from..]

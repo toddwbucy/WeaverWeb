@@ -362,6 +362,8 @@ struct ReadPage {
     digests: Vec<Digest>,
     /// The laid file's text where it is UTF-8, drawn read only.
     text: Option<String>,
+    /// The characters of that text that do not show, counted (Spec 6.5).
+    unshown: Option<String>,
 }
 
 /// **A read back** (Spec 7.4).
@@ -479,6 +481,7 @@ pub async fn read(store: Store, seams: &Seams, headers: HeaderMap, agent: String
         pending,
         found,
         digests,
+        unshown: text.as_deref().and_then(super::unshown::unshown),
         text,
     })
     .render()

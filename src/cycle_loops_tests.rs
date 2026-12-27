@@ -346,14 +346,20 @@ async fn the_list_says_each_loops_status_against_the_load() {
 
 /// **A read by name draws its text and status** (Spec 6.5, act d): the
 /// frame names the loop, the page draws the file, its digest, cap and
-/// status; a read admin answers `none` says no such loop is laid.
+/// status, and counts the characters of the file that do not show; a read
+/// admin answers `none` says no such loop is laid.
+///
+/// Perturbation (measured 2026-12-27): draw the page without the count, and
+/// its line is missing.
+///
+/// conforms: web-a-loops-text-says-the-characters-that-do-not-show
 ///
 /// Perturbation (measured 2026-12-18): ask the read of `default` whatever
 /// the form names, and the frame names no loop.
 #[tokio::test]
 async fn a_read_by_name_draws_its_text_and_status() {
     let Some(mut o) = rig().await else { return };
-    let bytes = b"triage = 1\n";
+    let bytes = "triage = 1\n# a\u{200b}b\n".as_bytes();
     let session = o.bea_session.clone();
     let asked = posted(&o, &session, "read", Some("name=triage".into()));
     let id = match next_frame(&mut o.admin_con).await {
@@ -384,6 +390,10 @@ async fn a_read_by_name_draws_its_text_and_status() {
     crate::surfaces::assert_framed(&page);
     let page = decoded(&page);
     assert!(page.contains("triage = 1"), "{page}");
+    assert!(
+        page.contains("One character of this text does not show: U+200B, on line 2."),
+        "{page}"
+    );
     assert!(
         page.contains(&format!(
             "<td>triage</td><td>3</td><td class=\"mono\">{}</td><td>{}</td><td>{LAID}</td><td>{LOOP_NO_LOAD}</td>",

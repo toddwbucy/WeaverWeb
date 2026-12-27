@@ -443,9 +443,15 @@ async fn an_install_names_a_saved_version_of_the_agents_alone() {
 /// **Read back sets what is laid beside the saved head and what ran**
 /// (Spec 7.4): the laid file's digest names the saved version it is, the
 /// head and the ran digests are marked against it, the laid text is drawn
-/// read only; a read finding none says a serving load is refused; admin's
+/// read only under the count of its characters that do not show; a read
+/// finding none says a serving load is refused; admin's
 /// refusal is drawn in its words, and what is laid is then said unknown,
 /// never none.
+///
+/// Perturbation (measured 2026-12-27): draw the page without the count, and
+/// its line is missing.
+///
+/// conforms: web-a-loops-text-says-the-characters-that-do-not-show
 ///
 /// Perturbations: mark the head against itself, and a head that differs
 /// from what is laid reads "the same as laid"; draw a refused read's laid
@@ -457,7 +463,7 @@ async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let laid = "# MARKER laid\nloop = 1\n";
+    let laid = "# MARKER laid\u{202e}\nloop = 1\n";
     saved(&s, &o.bea, &karl, 0, laid).await;
     saved(&s, &o.bea, &karl, 1, "loop = 2\n").await;
     sqlx::query("UPDATE agent SET loop_ran = $1, loop_ran_at = now() WHERE agent_id = $2")
@@ -528,7 +534,11 @@ async fn read_back_sets_what_is_laid_beside_the_saved_head_and_what_ran() {
         assert!(page.contains(&expected), "{expected}\n{page}");
     }
     assert!(
-        page.contains("# MARKER laid\nloop = 1\n</textarea>"),
+        page.contains("# MARKER laid\u{202e}\nloop = 1\n</textarea>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("One character of this text does not show: U+202E, on line 1."),
         "{page}"
     );
 

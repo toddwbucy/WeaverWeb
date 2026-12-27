@@ -80,9 +80,40 @@ const ACCOUNT: &str = "that name names one of a box's own accounts, so no agent 
 const FOLDER: &str =
     "that name names a folder the appliance keeps beside each agent's own, so no agent takes it";
 
+/// **The names the rule refuses past its letters and its length, said
+/// beside the name's field** (Spec 6.2): every one of [`RESERVED`] and the
+/// beginning [`ADMIN`], made from both, so the page cannot leave one out. A
+/// reserved name that begins so is said by the beginning.
+pub fn reserved_said() -> String {
+    format!(
+        "No agent is named {}, and no agent's name begins with {ADMIN}: the appliance keeps those for its own accounts and folders.",
+        reserved_past_admin().join(" or ")
+    )
+}
+
+/// The reserved names the beginning [`ADMIN`] does not say already.
+fn reserved_past_admin() -> Vec<&'static str> {
+    RESERVED
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| !name.starts_with(ADMIN))
+        .collect()
+}
+
+/// **The same rule, said on the Register page** (Spec 2.13), which takes
+/// the register's wider grammar and refuses none of these: a name out of
+/// the rule is one the appliance's agent-creation script refuses later.
+pub fn appliance_rule_said() -> String {
+    format!(
+        "This form takes more names than an appliance does. For an agent the appliance's own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to {NAME_MOST} characters in all, never {}, and never one that begins with {ADMIN}.",
+        reserved_past_admin().join(" or ")
+    )
+}
+
 /// **The start page's rule** (Spec 6.2): the name as given, or why it is
 /// refused. A lowercase letter, then lowercase letters and digits, 2 to 16
-/// characters in all, which is `create-agent.sh`'s rule and refuses every
+/// characters in all, which is `create-agent.sh`'s rule, read again at
+/// WeaverAgent's `3d54fb6d` on 2026-12-27 and the same, and refuses every
 /// character admin's name rule refuses, and neither name admin's rule
 /// reserves whole. A name either rule refuses could not stand on a box. The
 /// store's CHECK holds the same rule, so a page that took a refused name

@@ -320,6 +320,8 @@ pub fn table_of(form: &StructureForm) -> Result<Table, &'static str> {
         about: (!form.about.is_empty()).then(|| form.about.clone()),
         key,
         columns,
+        // The form holds no search index: `with_table` keeps the saved one.
+        search: None,
     })
 }
 
@@ -424,6 +426,43 @@ pub(crate) struct StructureView {
     pub(crate) add: Option<usize>,
     /// Whether no column is marked the key's second.
     pub(crate) one_key: bool,
+    /// The table's search index as saved, said, where it carries one.
+    pub(crate) search: Option<String>,
+}
+
+/// **What the Structure form keeps of a table's search index.**
+pub(crate) const SEARCH_KEPT: &str =
+    "This form keeps the search index as saved; the whole file changes it.";
+
+/// **A table's search index, said** on the parts' lists and the form: its
+/// name and its columns.
+pub(crate) fn searched_by(table: &Table) -> Option<String> {
+    table
+        .search
+        .as_ref()
+        .map(|s| format!("searched by {} over {}", s.name, s.columns.join(", ")))
+}
+
+/// **A trace filter rule, said** on the parts' lists: the kind it catches,
+/// the conditions, the table it fills and each member it copies.
+pub(crate) fn rule_said(rule: &schema_file::rule::Rule) -> String {
+    use schema_file::rule::Equals;
+    let mut said = format!("each {}", rule.kind);
+    for (n, c) in rule.conditions.iter().enumerate() {
+        let equals = match &c.equals {
+            Equals::Text(text) => schema_file::write::quoted(text),
+            Equals::Integer(n) => n.to_string(),
+            Equals::Boolean(flag) => flag.to_string(),
+        };
+        said.push_str(if n == 0 { " whose " } else { " and " });
+        said.push_str(&format!("{} is {equals}", c.path));
+    }
+    said.push_str(&format!(" fills {}", rule.table));
+    for (n, c) in rule.copies.iter().enumerate() {
+        said.push_str(if n == 0 { ": " } else { ", " });
+        said.push_str(&format!("{} from {}", c.column, c.path));
+    }
+    said
 }
 
 /// **The Structure pane** for `selected`, or the form as typed where a
@@ -489,6 +528,10 @@ pub(crate) fn structure_view(
         .collect();
     let add = (rows.len() < COLUMNS_BOUND).then_some(rows.len());
     let one_key = !rows.iter().any(|r| r.key2);
+    let search = match table {
+        TableAt::Index(n) => file.tables.get(n).and_then(searched_by),
+        TableAt::New => None,
+    };
     StructureView {
         table: table.word(),
         is_new: table == TableAt::New,
@@ -497,6 +540,7 @@ pub(crate) fn structure_view(
         rows,
         add,
         one_key,
+        search,
     }
 }
 
@@ -761,16 +805,20 @@ pub(crate) fn saved_file(shown: &SchemaVersion) -> Result<SchemaFile, Box<Respon
 
 /// **The version shown with one table edited, written afresh**
 /// ([`schema_file::write`]): the table at `at` replaced by `edited`, or
-/// `edited` appended as a new table; its place and the file's text. A
+/// `edited` appended as a new table; its place and the file's text. **The
+/// form holds no search index, so the table's saved one is kept**; an edit
+/// it no longer fits, a searched column removed for one, is refused by the
+/// parse naming it. A
 /// place the version does not hold is not the form's (400).
 pub(crate) fn with_table(
     shown: &SchemaVersion,
     at: TableAt,
-    edited: Table,
+    mut edited: Table,
 ) -> Result<(usize, String), Box<Response>> {
     let mut file = saved_file(shown)?;
     let at = match at {
         TableAt::Index(n) if n < file.tables.len() => {
+            edited.search = file.tables[n].search.take();
             file.tables[n] = edited;
             n
         }

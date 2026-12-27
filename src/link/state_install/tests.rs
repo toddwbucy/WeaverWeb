@@ -23,6 +23,7 @@ fn nine() -> SchemaFile {
         election: None,
         queries: Vec::new(),
         appends: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -48,7 +49,7 @@ fn row(file: &SchemaFile, table: &str, n: u8, value: Value, source: RowSource) -
     }
 }
 
-fn approved_route(file: &SchemaFile, n: u8, position: i64) -> StateRow {
+pub(crate) fn approved_route(file: &SchemaFile, n: u8, position: i64) -> StateRow {
     row(
         file,
         "routes",
@@ -297,4 +298,42 @@ fn the_tables_install_judges_its_rows_as_install_state_does() {
         TablesInstall::new("sv-0000000000000001", &bare, &BTreeMap::new()).err(),
         Some(InstallUnfit::Frame(TABLES_NEED_ROUTES.into()))
     );
+}
+
+/// **A table a rule names is left out of Install state, empty or not**, and
+/// named among those left out; the others are sent as before, and a keyed
+/// entry named as the rule's table is refused still.
+///
+/// Perturbation: send every table of the version laid, and the entry `seen`
+/// stands among those sent.
+#[test]
+fn a_table_a_rule_fills_is_left_out() {
+    let mut file = nine();
+    let ruled = crate::schema_file::parse(crate::schema_file::filter_tests::RULE.as_bytes())
+        .expect("the agent's fixture");
+    file.tables.extend(ruled.tables);
+    file.rules = ruled.rules;
+    let mut rows = BTreeMap::from([("routes".to_owned(), vec![approved_route(&file, 1, 1)])]);
+    let sent = |rows: &BTreeMap<String, Vec<StateRow>>| {
+        let install = StateInstall::new("sv-0000000000000001", &file, 1, "p", &[], rows)
+            .unwrap_or_else(|e| panic!("sent: {e:?}"));
+        assert_eq!(install.left_out(), ["seen"]);
+        install
+            .entries()
+            .iter()
+            .map(|e| e.key.clone())
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<String> = NINE
+        .iter()
+        .map(|s| s.name.to_owned())
+        .chain(["notes".to_owned()])
+        .collect();
+    assert_eq!(sent(&rows), expected);
+    let seen = json!({"id": 1, "event_run": "r", "event_sequence": "1", "origin": "filter"});
+    rows.insert(
+        "seen".to_owned(),
+        vec![row(&file, "seen", 2, seen, RowSource::Typed)],
+    );
+    assert_eq!(sent(&rows), expected);
 }

@@ -373,7 +373,7 @@ pub(crate) async fn move_view(
             offered: false,
             why: "",
             total: Some(format!(
-                "Install state sends the system prompt's version {} and {} {}, {} of {} bytes.",
+                "Install state sends the system prompt's version {} and {} {}, {} of {} bytes.{}",
                 install.prompt().0,
                 install.entries().len(),
                 if install.entries().len() == 1 {
@@ -382,7 +382,14 @@ pub(crate) async fn move_view(
                     "entries"
                 },
                 thousands(install.size()),
-                thousands(SEED_FRAME_BOUND)
+                thousands(SEED_FRAME_BOUND),
+                match install.left_out() {
+                    [] => String::new(),
+                    tables => format!(
+                        " Left out, since the trace's rules fill them: {}.",
+                        tables.join(", ")
+                    ),
+                }
             )),
             detail: None,
             read: install.laid_version_id().to_owned(),

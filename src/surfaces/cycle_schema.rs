@@ -59,8 +59,8 @@ use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found};
 use crate::surfaces::schema_edit::{
     GONE, NOT_THE_FORM, Ready, StructureForm, StructureView, TableAt, agent_of, as_shown, fields,
     is_version_id, not_an_agent, parse_file, parse_stage, parse_structure, ready, refused_at,
-    save_next, save_said, saved_file, schema_name, stage_asked, stage_said, structure_view,
-    table_of, with_table,
+    rule_said, save_next, save_said, saved_file, schema_name, searched_by, stage_asked, stage_said,
+    structure_view, table_of, with_table,
 };
 use crate::surfaces::tables::thousands;
 
@@ -101,8 +101,9 @@ pub const NONE_LAID: &str =
     "No schema is laid on this agent, as this server's record of its lays says.";
 /// **What the query form reaches.**
 pub const QUERY_REACH: &str = "This form saves the query's SQL, proved before it is saved. Its name, its parameters, translate-returns, a new query and a removal are edited in the whole file.";
-/// **What the forms do not reach yet**: a named append and the election.
-pub const RULES_IN_THE_FILE: &str = "A rule today is a named append and the behaviour rows naming it. A named append and the election are edited in the whole file; their own forms are not in this version.";
+/// **What the forms do not reach yet**: a rule, a search index, a named
+/// append and the election. A form's save keeps each as saved.
+pub const RULES_IN_THE_FILE: &str = "A rule fills its table from the trace, and a named append adds a row when a behaviour row names it. A rule, a table's search index, a named append and the election are edited in the whole file; their own forms are not in this version.";
 /// **A query that states `translate-returns`**, said on its form, which
 /// keeps it as saved (the Schema tab's words for it, and where it changes).
 pub const TRANSLATES: &str = "This query states translate-returns: its answer is put into STE before a lookup reads it. This form keeps that as saved; the whole file changes it.";
@@ -355,6 +356,7 @@ pub(crate) struct Overview {
     pub(crate) new_table_href: String,
     pub(crate) queries: Vec<PartLink>,
     pub(crate) appends: Vec<PartLink>,
+    pub(crate) rules: Vec<PartLink>,
     pub(crate) election_said: String,
     pub(crate) file_href: String,
     /// The staged version's identity as the stage form carries it, empty
@@ -632,6 +634,7 @@ pub(crate) async fn column(
         election: None,
         queries: Vec::new(),
         appends: Vec::new(),
+        rules: Vec::new(),
     });
     let may_write = granted.contains(WRITE_LINE);
     let staged_said = match &staged {
@@ -805,7 +808,12 @@ pub(crate) async fn column(
                     .map(|(n, t)| PartLink {
                         href: at(&Item::Table(TableAt::Index(n))),
                         name: t.name.clone(),
-                        said: format!("{} columns, key {}", t.columns.len(), t.key),
+                        said: match searched_by(t) {
+                            Some(search) => {
+                                format!("{} columns, key {}, {search}", t.columns.len(), t.key)
+                            }
+                            None => format!("{} columns, key {}", t.columns.len(), t.key),
+                        },
                         refused: None,
                     })
                     .collect(),
@@ -841,6 +849,16 @@ pub(crate) async fn column(
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         ),
+                        refused: None,
+                    })
+                    .collect(),
+                rules: file
+                    .rules
+                    .iter()
+                    .map(|r| PartLink {
+                        href: String::new(),
+                        name: r.name.clone(),
+                        said: rule_said(r),
                         refused: None,
                     })
                     .collect(),

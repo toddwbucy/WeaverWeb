@@ -163,7 +163,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let (on_full_seams, buffer_seams, store_seams) = (seams.clone(), seams.clone(), seams.clone());
     let drop_seams = seams.clone();
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
-    let cycle_seams = seams.clone();
+    let (cycle_seams, talk_seams) = (seams.clone(), seams.clone());
     let import_seams = seams.clone();
     let rows_seams = seams.clone();
     let schema_seams = seams.clone();
@@ -172,6 +172,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     Router::new()
         .merge(super::cycle::routes(cycle_seams))
         .merge(super::loop_page::routes(loop_seams))
+        .merge(super::talk::routes(talk_seams))
         .merge(super::prepare::routes(prepare_seams))
         .merge(super::prepare_import::routes(import_seams))
         .merge(super::prepare_rows::routes(rows_seams))
@@ -190,7 +191,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       headers: HeaderMap,
                       Query(page): Query<BannersOf>| {
                     let seams = banner_seams.clone();
-                    async move { availability(store, &seams, headers, page.agent).await }
+                    async move { availability(store, &seams, headers, page).await }
                 },
             ),
         )
@@ -445,6 +446,8 @@ pub(super) async fn readable(
 /// by name, with one plain word for where it stands and the way to it.
 struct ListRow {
     label: String,
+    /// The Workbench's Talk, on an agent the person holds a grant on.
+    talk: Option<String>,
     /// **Beside a retired agent's label, that it is retired and its
     /// identity**, since a name retired and registered again is two rows of
     /// the same box and name, and this tells them apart.
@@ -625,6 +628,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                 (a.name.clone(), a.r#box.clone(), retired, id.to_owned()),
                 ListRow {
                     label: format!("{}/{}", a.r#box, a.name),
+                    talk: (granted && !retired).then(|| format!("/workbench/talk/{id}")),
                     note: retired.then(|| format!("retired, {id}")),
                     href,
                     state: state_word(Some(a), setup, granted),
@@ -648,6 +652,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                 ),
                 ListRow {
                     label: setup.name.clone(),
+                    talk: None,
                     note: None,
                     href: super::setup::declaration_href(setup),
                     state: state_word(None, Some((setup, *declared)), false),
@@ -1090,6 +1095,9 @@ async fn background_session(
 struct BannersOf {
     #[serde(default)]
     agent: Option<String>,
+    /// A Workbench page of the agent being made ([`super::Chrome::making`]).
+    #[serde(default)]
+    making: bool,
 }
 
 /// **The banners, re-fetched every 15 s by the page itself** (Spec 2.14):
@@ -1101,7 +1109,7 @@ async fn availability(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
-    agent: Option<String>,
+    BannersOf { agent, making }: BannersOf,
 ) -> Response {
     if agent.as_deref().is_some_and(|a| !is_agent_id(a)) {
         return (
@@ -1126,7 +1134,10 @@ async fn availability(
         None => super::Chrome::of(&store, &session.person_id).await,
     };
     match chrome {
-        Ok(chrome) => fragment(BannersFragment { chrome }.render()),
+        Ok(chrome) => {
+            let chrome = if making { chrome.making() } else { chrome };
+            fragment(BannersFragment { chrome }.render())
+        }
         Err(e) => fault(e),
     }
 }
@@ -1460,9 +1471,19 @@ struct TurnAsk {
 }
 
 /// What the page asks: a verb, or a turn's text.
-enum Asking {
+pub(super) enum Asking {
     Verb(String),
     Turn(String),
+}
+
+/// **An ask answered, before any page draws it** ([`asked`]).
+pub(super) struct Placed {
+    pub(super) row: Agent,
+    pub(super) person_id: String,
+    name: String,
+    /// The first record's identity.
+    first: String,
+    pub(super) shown: Shown,
 }
 
 /// **A lifecycle verb**: the roles' vocabulary without `turn`, which is a
@@ -1660,17 +1681,19 @@ impl Said {
 }
 
 /// admin's or the gate's answer to an ask as its pane shows it.
-struct Shown {
-    status: StatusCode,
+pub(super) struct Shown {
+    pub(super) status: StatusCode,
     mark: Option<&'static str>,
-    kind: String,
-    detail: String,
-    exit: Option<i32>,
+    pub(super) kind: String,
+    pub(super) detail: String,
+    pub(super) exit: Option<i32>,
     took: Option<String>,
     missed: Option<String>,
     stderr: Option<Said>,
     /// admin's answer itself, where it came, for what the page says of it.
-    outcome: Option<crate::link::frames::VerbOutcome>,
+    pub(super) outcome: Option<crate::link::frames::VerbOutcome>,
+    /// The gate's close of a turn, where it came.
+    pub(super) close: Option<crate::adapters::gate::GateClose>,
 }
 
 /// **A run's time as the answer says it**: how long it took and when its
@@ -1700,6 +1723,7 @@ impl Shown {
             missed: None,
             stderr: None,
             outcome: None,
+            close: None,
         }
     }
 
@@ -1731,42 +1755,116 @@ async fn act(
     asking: Asking,
 ) -> Response {
     let htmx = in_place(&headers);
+    let verb = match &asking {
+        Asking::Verb(verb) => verb.clone(),
+        Asking::Turn(_) => "turn".to_owned(),
+    };
+    let Placed {
+        row,
+        person_id,
+        name,
+        first,
+        shown,
+    } = match asked(&store, seams, &headers, &agent, asking).await {
+        Ok(placed) => placed,
+        Err(refused) => return refused,
+    };
+    let feed_said = match &shown.outcome {
+        Some(outcome) => {
+            super::trace_settings::load_refusal_said(&store, &row.agent_id, &verb, outcome).await
+        }
+        None => None,
+    };
+    let answer = Answer {
+        agent_id: row.agent_id.as_str().to_owned(),
+        label: format!("{}/{}", row.r#box, row.name),
+        verb,
+        first,
+        mark: shown.mark,
+        kind: shown.kind,
+        detail: shown.detail,
+        exit: shown.exit,
+        took: shown.took,
+        missed: shown.missed,
+        stderr: shown.stderr,
+        feed_said,
+    };
+    if htmx {
+        return answered_in_place(shown.status, answer);
+    }
+    let (admin, chrome) = match (
+        store.is_admin(&person_id).await,
+        super::Chrome::for_agent(&store, &person_id, row.agent_id.as_str()).await,
+    ) {
+        (Ok(admin), Ok(chrome)) => (admin, chrome),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    let page = VerbPage {
+        here: "agents",
+        who: name,
+        admin,
+        chrome,
+        answer,
+    };
+    match page.render() {
+        Ok(html) => (shown.status, Html(html)).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// **The ask itself, as [`act`] and the Workbench's Talk place it** (Spec
+/// 2.13, 6.6): every check, the record and the answer, or the refusal drawn
+/// for the pane that asked.
+pub(super) async fn asked(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    asking: Asking,
+) -> Result<Placed, Response> {
+    let htmx = in_place(headers);
     let (asked, turn) = match &asking {
         Asking::Verb(verb) => (verb.clone(), false),
         Asking::Turn(_) => ("turn".to_owned(), true),
     };
-    let refused = |status: StatusCode, words: String| refuse(htmx, status, &asked, words);
-    if !is_agent_id(&agent) {
-        return refused(
+    let refusal_of = |status: StatusCode, words: String| refuse(htmx, status, &asked, words);
+    if !is_agent_id(agent) {
+        return Err(refusal_of(
             StatusCode::BAD_REQUEST,
             "the agent asked for is not of its identity's shape".to_owned(),
-        );
+        ));
     }
     // **The payload parsed first**: a turn's text is checked against the
     // gate's own line bound here, so a `line_too_long` is the ask's fault
     // and never reaches gate-con. Nothing of the text is answered back.
     match &asking {
         Asking::Verb(verb) if !lifecycle(verb) => {
-            return refused(StatusCode::BAD_REQUEST, "not a lifecycle verb".to_owned());
+            return Err(refusal_of(
+                StatusCode::BAD_REQUEST,
+                "not a lifecycle verb".to_owned(),
+            ));
         }
         Asking::Turn(text) if text.trim().is_empty() => {
-            return refused(StatusCode::BAD_REQUEST, "a turn needs its text".to_owned());
+            return Err(refusal_of(
+                StatusCode::BAD_REQUEST,
+                "a turn needs its text".to_owned(),
+            ));
         }
         Asking::Turn(text) if request_line(text).is_err() => {
-            return refused(
+            return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "the turn is longer than the gate's line bound".to_owned(),
-            );
+            ));
         }
         _ => {}
     }
     let id: AgentId = match agent.parse() {
         Ok(id) => id,
-        Err(e) => return fault(anyhow::Error::msg(e)),
+        Err(e) => return Err(fault(anyhow::Error::msg(e))),
     };
-    let session = match session_of(&store, &seams.policy, &headers).await {
+    let session = match session_of(store, &seams.policy, headers).await {
         Ok(session) => session,
-        Err(answer) => return answer,
+        Err(answer) => return Err(answer),
     };
     // **Admitted before anything is resolved**: past the server's bound on
     // outstanding asks, or the person's share of it, the request is not
@@ -1774,14 +1872,17 @@ async fn act(
     // recorded, as for a malformed one; a record per shed request would
     // rebuild the growth the bound prevents.
     let Some(admission) = seams.asker.admit_ask(&session.person_id) else {
-        return refused(StatusCode::SERVICE_UNAVAILABLE, VerbError::Shed.to_string());
+        return Err(refusal_of(
+            StatusCode::SERVICE_UNAVAILABLE,
+            VerbError::Shed.to_string(),
+        ));
     };
     // **Resolved before any record**: an agent the register does not hold
     // is unknown, and nothing is recorded of it.
     let row = match store.agent(&id).await {
         Ok(Some(row)) => row,
-        Ok(None) => return refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned()),
-        Err(e) => return fault(e),
+        Ok(None) => return Err(refusal_of(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned())),
+        Err(e) => return Err(fault(e)),
     };
     let asker = Asker {
         session_id: session.session_id,
@@ -1798,9 +1899,11 @@ async fn act(
             return match refusal_status(&refusal) {
                 // **No grant answers as an unknown agent**, so the page is
                 // no oracle for agent identities.
-                StatusCode::NOT_FOUND => refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned()),
-                StatusCode::INTERNAL_SERVER_ERROR => fault(anyhow::Error::new(refusal)),
-                status => refused(status, refusal_words(&refusal, turn)),
+                StatusCode::NOT_FOUND => {
+                    Err(refusal_of(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned()))
+                }
+                StatusCode::INTERNAL_SERVER_ERROR => Err(fault(anyhow::Error::new(refusal))),
+                status => Err(refusal_of(status, refusal_words(&refusal, turn))),
             };
         }
     };
@@ -1813,47 +1916,13 @@ async fn act(
     } else {
         verb_shown(bound, &asked, enqueued).await
     };
-    let feed_said = match &shown.outcome {
-        Some(outcome) => {
-            super::trace_settings::load_refusal_said(&store, &id, &asked, outcome).await
-        }
-        None => None,
-    };
-    let answer = Answer {
-        agent_id: row.agent_id.as_str().to_owned(),
-        label: format!("{}/{}", row.r#box, row.name),
-        verb: asked.clone(),
+    Ok(Placed {
+        row,
+        person_id: session.person_id,
+        name: session.name,
         first,
-        mark: shown.mark,
-        kind: shown.kind,
-        detail: shown.detail,
-        exit: shown.exit,
-        took: shown.took,
-        missed: shown.missed,
-        stderr: shown.stderr,
-        feed_said,
-    };
-    if htmx {
-        return answered_in_place(shown.status, answer);
-    }
-    let (admin, chrome) = match (
-        store.is_admin(&session.person_id).await,
-        super::Chrome::for_agent(&store, &session.person_id, row.agent_id.as_str()).await,
-    ) {
-        (Ok(admin), Ok(chrome)) => (admin, chrome),
-        (Err(e), _) | (_, Err(e)) => return fault(e),
-    };
-    let page = VerbPage {
-        here: "agents",
-        who: session.name,
-        admin,
-        chrome,
-        answer,
-    };
-    match page.render() {
-        Ok(html) => (shown.status, Html(html)).into_response(),
-        Err(e) => fault(e),
-    }
+        shown,
+    })
 }
 
 /// admin's answer to a verb, as the page shows it, with its exit status
@@ -1909,6 +1978,7 @@ fn outcome_shown(
         missed: crate::link::listener::stopped_at_save_point(verb, outcome).map(str::to_owned),
         stderr: Said::of(outcome.stderr.as_deref()),
         outcome: Some(outcome.clone()),
+        close: None,
     }
 }
 
@@ -2140,30 +2210,37 @@ async fn held_answer(
 async fn turn_shown(bound: Duration, enqueued: Enqueued) -> Shown {
     let at = enqueued.at;
     match tokio::time::timeout(bound, enqueued.close()).await {
-        Ok(Ok(close)) => match close.kind.as_str() {
-            "answered" => Shown::bare(
-                match close.finish.as_deref() {
-                    Some("length") => "the agent's answer, truncated at the turn's token limit",
-                    Some("capacity") => {
-                        "the agent's answer, cut because the agent's context filled"
-                    }
-                    _ => "the agent's answer",
-                },
-                close.text.unwrap_or_default(),
-            ),
-            "ended" => Shown::bare(
-                "the turn closed clean: the agent's loop chose to give no answer",
-                String::new(),
-            ),
-            kind @ ("stopped" | "refused") => Shown::bare(
-                format!("the agent {kind} the turn"),
-                close.reason.unwrap_or_default(),
-            ),
-            other => Shown::bare(
-                format!("a close of kind {other}"),
-                close.text.or(close.reason).unwrap_or_default(),
-            ),
-        },
+        Ok(Ok(close)) => {
+            let whole = close.clone();
+            let shown = match close.kind.as_str() {
+                "answered" => Shown::bare(
+                    match close.finish.as_deref() {
+                        Some("length") => "the agent's answer, truncated at the turn's token limit",
+                        Some("capacity") => {
+                            "the agent's answer, cut because the agent's context filled"
+                        }
+                        _ => "the agent's answer",
+                    },
+                    close.text.unwrap_or_default(),
+                ),
+                "ended" => Shown::bare(
+                    "the turn closed clean: the agent's loop chose to give no answer",
+                    String::new(),
+                ),
+                kind @ ("stopped" | "refused") => Shown::bare(
+                    format!("the agent {kind} the turn"),
+                    close.reason.unwrap_or_default(),
+                ),
+                other => Shown::bare(
+                    format!("a close of kind {other}"),
+                    close.text.or(close.reason).unwrap_or_default(),
+                ),
+            };
+            Shown {
+                close: Some(whole),
+                ..shown
+            }
+        }
         Ok(Err(TurnError::Gate(fault))) => Shown::bare(
             "gate-con's fault",
             format!("{}: {}", fault.kind, fault.message),

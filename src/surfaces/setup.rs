@@ -74,7 +74,7 @@ mod pair;
 mod placement;
 mod refusal;
 mod report;
-mod workbench;
+pub(in crate::surfaces) mod workbench;
 
 pub use workbench::build::Builds;
 

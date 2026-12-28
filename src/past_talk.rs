@@ -1,0 +1,494 @@
+//! **The past talk** (Spec 6.6, "The past talk is read from the trace
+//! Weaver Web keeps"): an agent's latest turns, across its runs, read from
+//! the run files the catch keeps under the trace store (Spec 7.11).
+//!
+//! The newest run is read first and each file from its end, until
+//! [`TURNS`] turns are found or [`MOST`] bytes are read over them all, so
+//! there is no index and no migration. A run's file is read only as far as
+//! its row says it is committed: later bytes may be a half written line.
+//!
+//! **A turn's text enters no record of this server's**: no log line and no
+//! error here holds it, and no type that holds it derives `Debug`. An error
+//! names a run by its number.
+//!
+//! The check of who may read this is the caller's (Spec 2.13): this module
+//! reads for whoever calls it.
+
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+
+use crate::cycle::closed_words;
+use crate::link::catch::run_file;
+use crate::store::{AgentId, Store};
+
+/// The turns a page opens on.
+pub const TURNS: usize = 20;
+/// The most bytes one read takes over all the files together.
+pub const MOST: u64 = 8 * 1024 * 1024;
+
+/// The bytes one step back through a file takes.
+const CHUNK: u64 = 64 * 1024;
+/// The runs one question of the catalog answers.
+const PAGE: i64 = 32;
+
+/// **A turn by its run and its own name**, since each run counts its turns
+/// from the first again.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct TurnKey {
+    pub run: String,
+    pub turn: String,
+}
+
+impl TurnKey {
+    /// Whether `event` is one of this turn's.
+    fn names(&self, event: &Value) -> bool {
+        let member = |name| event.get(name).and_then(Value::as_str).unwrap_or("");
+        member("turn") == self.turn && member("run") == self.run
+    }
+}
+
+/// What a turn answered.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// The reply its close names or, where it names none, the text of its
+    /// last assistant message that holds text.
+    Said(String),
+    /// What had arrived of a turn that did not close clean, and how it
+    /// closed, in words: a stopped turn among them.
+    Cut { said: String, closed: String },
+    /// No assistant message: how it closed, in words.
+    Closed(String),
+    /// What had arrived of a turn with no `turn.closed` read.
+    Part(String),
+    /// Nothing arrived and no `turn.closed` read.
+    Open,
+}
+
+/// One turn of the past talk.
+pub struct PastTurn {
+    pub key: TurnKey,
+    /// The person's own line: its start's request or, in a record that names
+    /// none, the text of its first user message.
+    pub asked: Option<String>,
+    pub answer: Answer,
+    /// When it started, by the trace's own clock.
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// One run's turns, oldest first.
+pub struct PastRun {
+    pub began: Option<DateTime<Utc>>,
+    pub turns: Vec<PastTurn>,
+}
+
+/// What a read found.
+pub struct Past {
+    /// Oldest first, a run with no turn left out.
+    pub runs: Vec<PastRun>,
+    /// Turns or bytes before what was read stand in the trace.
+    pub earlier: bool,
+    /// A file its row says it holds could not be read.
+    pub unread: bool,
+}
+
+/// How far one read goes, so a test can reach each edge with little data.
+#[derive(Clone, Copy)]
+pub(crate) struct Bounds {
+    pub turns: usize,
+    pub most: u64,
+    pub chunk: u64,
+    pub page: i64,
+}
+
+const BOUNDS: Bounds = Bounds {
+    turns: TURNS,
+    most: MOST,
+    chunk: CHUNK,
+    page: PAGE,
+};
+
+/// **The agent's latest [`TURNS`] turns**, from the trace store at `dir`.
+pub async fn read(store: &Store, dir: &Path, agent: &AgentId) -> anyhow::Result<Past> {
+    read_within(store, dir, agent, BOUNDS).await
+}
+
+/// [`read`] within `bounds`.
+pub(crate) async fn read_within(
+    store: &Store,
+    dir: &Path,
+    agent: &AgentId,
+    bounds: Bounds,
+) -> anyhow::Result<Past> {
+    let mut past = Past {
+        runs: Vec::new(),
+        earlier: false,
+        unread: false,
+    };
+    let mut wanted = bounds.turns;
+    let mut left = bounds.most;
+    let mut after = None;
+    'runs: loop {
+        let page = store.runs_newest(agent, after, bounds.page).await?;
+        if page.is_empty() {
+            break;
+        }
+        for (place, run) in page {
+            after = Some((place, run.run_n));
+            if run.file_bytes == 0 {
+                continue;
+            }
+            if wanted == 0 || left == 0 {
+                past.earlier = true;
+                break 'runs;
+            }
+            let path = run_file(dir, agent.as_str(), &run.feed_id, run.run_n);
+            let (committed, run_n) = (run.file_bytes, run.run_n);
+            // The join's own error is dropped: it could carry a panic's
+            // message, and that message could carry a line's text.
+            let found = tokio::task::spawn_blocking(move || {
+                read_run(path, run_n, committed, wanted, left, bounds.chunk)
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("the read of run {run_n}'s file did not finish"))?;
+            wanted -= found.turns.len();
+            left -= found.bytes;
+            past.earlier |= found.cut;
+            past.unread |= found.unread;
+            if !found.turns.is_empty() {
+                past.runs.push(PastRun {
+                    began: run
+                        .started
+                        .as_deref()
+                        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                        .map(|t| t.with_timezone(&Utc)),
+                    turns: found.turns,
+                });
+            }
+        }
+    }
+    past.runs.reverse();
+    Ok(past)
+}
+
+/// What one run's file gave.
+#[derive(Default)]
+struct OfRun {
+    /// Oldest first.
+    turns: Vec<PastTurn>,
+    /// The bytes taken from the file.
+    bytes: u64,
+    /// A turn, or bytes of this run, were left out.
+    cut: bool,
+    unread: bool,
+}
+
+/// **One run's file from the end of what is committed**, at most `wanted`
+/// turns and `left` bytes. A file that is missing, short or failing is
+/// `unread`; what a short one still holds is read.
+fn read_run(
+    path: PathBuf,
+    run_n: u64,
+    committed: u64,
+    wanted: usize,
+    left: u64,
+    chunk: u64,
+) -> OfRun {
+    let mut backwards = Backwards {
+        wanted,
+        open: HashMap::new(),
+        out: OfRun::default(),
+    };
+    if let Err(e) = backwards.file(&path, committed, left, chunk) {
+        // The kind alone: a number and a word, never a path or a line.
+        tracing::warn!(run = run_n, kind = ?e.kind(), "a run's file could not be read");
+        backwards.out.unread = true;
+    }
+    // A turn met whose start was not.
+    backwards.out.cut |= !backwards.open.is_empty();
+    backwards.out.turns.reverse();
+    backwards.out
+}
+
+/// A turn whose start the read has not reached yet.
+#[derive(Default)]
+struct Open {
+    asked: Option<String>,
+    /// Each decode's text, the last decode's first, empty where it holds none.
+    said: Vec<String>,
+    closed: Option<String>,
+    /// Whether it closed clean.
+    clean: bool,
+    reply: Reply,
+}
+
+/// **The reply a clean close names** (`weaver-trace-Spec` section 3).
+#[derive(Default)]
+enum Reply {
+    /// The close names none: a record from before the member stood.
+    #[default]
+    Unnamed,
+    /// The text of the turn's nth decode, counted from 1.
+    Decode(usize),
+    /// The loop's own words, or why they are not drawn.
+    Own(Result<String, &'static str>),
+    /// The loop ended the turn with no reply.
+    Nothing,
+}
+
+impl Reply {
+    fn of(payload: Option<&Value>) -> Reply {
+        match payload.and_then(|p| p.get("reply")) {
+            None => Reply::Unnamed,
+            Some(Value::Null) => Reply::Nothing,
+            Some(reply) => match reply.get("decode").and_then(Value::as_u64) {
+                Some(n) => Reply::Decode(n as usize),
+                None => Reply::Own(own_words(reply, payload.and_then(|p| p.get("reply_text")))),
+            },
+        }
+    }
+}
+
+/// **The loop's own words, drawn only where they are the digest's**
+/// (`weaver-trace-Spec` section 3): a longer text's close holds the digest
+/// alone, and so does a record from before the member stood.
+fn own_words(reply: &Value, text: Option<&Value>) -> Result<String, &'static str> {
+    let Some(text) = text.and_then(Value::as_str) else {
+        return Err(OWN);
+    };
+    let named = reply.get("text_sha256").and_then(Value::as_str);
+    if named == Some(crate::link::admin_service::sha256_hex(text.as_bytes()).as_str()) {
+        Ok(text.to_owned())
+    } else {
+        Err(MISMATCH)
+    }
+}
+
+/// Where the reply was the loop's own words and the record holds none.
+const OWN: &str = "The loop answered in words of its own, and the trace keeps only their digest.";
+/// Where the words the record holds are not the ones its digest names.
+const MISMATCH: &str = "The loop answered in words of its own. The words the trace holds do not match their digest, so they are not shown.";
+/// Where the loop ended the turn with no reply.
+const NOTHING: &str = "The agent chose to give no answer.";
+
+impl Open {
+    /// The turn made of what was gathered, `whole` where its start was met,
+    /// without which its decodes cannot be counted.
+    fn turn(mut self, key: TurnKey, at: Option<DateTime<Utc>>, whole: bool) -> PastTurn {
+        let named = match self.reply {
+            Reply::Decode(n) if whole => self.said.len().checked_sub(n).filter(|_| n > 0),
+            _ => None,
+        };
+        let said = match named {
+            Some(place) => Some(self.said.swap_remove(place)),
+            None => self.said.into_iter().find(|text| !text.is_empty()),
+        };
+        let said = said.filter(|text| !text.is_empty());
+        let nothing = matches!(self.reply, Reply::Nothing);
+        let own = match self.reply {
+            Reply::Own(own) => Some(own),
+            _ => None,
+        };
+        PastTurn {
+            key,
+            asked: self.asked,
+            answer: match (own, said, self.closed) {
+                (Some(Ok(words)), _, Some(_)) => Answer::Said(words),
+                (Some(Err(why)), _, Some(_)) => Answer::Closed(why.to_owned()),
+                (None, _, Some(_)) if nothing => Answer::Closed(NOTHING.to_owned()),
+                (_, Some(said), Some(closed)) if !self.clean => Answer::Cut { said, closed },
+                (_, Some(said), Some(_)) => Answer::Said(said),
+                (_, Some(said), None) => Answer::Part(said),
+                (_, None, Some(closed)) => Answer::Closed(closed),
+                (_, None, None) => Answer::Open,
+            },
+            at,
+        }
+    }
+}
+
+/// **One turn as `events` hold it**, an agent's live window among them: with
+/// what they still hold of it where its start has left. None where they
+/// hold nothing of it.
+pub fn turn_of<'a>(
+    events: impl DoubleEndedIterator<Item = &'a Value>,
+    key: &TurnKey,
+) -> Option<PastTurn> {
+    let mut backwards = Backwards {
+        wanted: 1,
+        open: HashMap::new(),
+        out: OfRun::default(),
+    };
+    for event in events.rev().filter(|event| key.names(event)) {
+        backwards.event(event);
+    }
+    let started = backwards.out.turns.pop();
+    // Without its start its user message may hold more than the person's line.
+    started.or_else(|| {
+        let mut held = backwards.open.remove(&key.turn)?;
+        held.asked = None;
+        Some(held.turn(key.clone(), None, false))
+    })
+}
+
+/// **A run's lines, met last first.** A turn gathers what it holds until
+/// its `turn.started` is met, which makes it one of the past talk's.
+struct Backwards {
+    wanted: usize,
+    open: HashMap<String, Open>,
+    out: OfRun,
+}
+
+impl Backwards {
+    /// Step back through the file a chunk at a time. The pieces of a line
+    /// that crosses chunks are held until its start is met, so a line is
+    /// parsed whole, and what is held never passes `left` and one chunk.
+    fn file(&mut self, path: &Path, committed: u64, left: u64, chunk: u64) -> std::io::Result<()> {
+        let mut file = std::fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        self.out.unread |= length < committed;
+        let mut at = committed.min(length);
+        // The line whose start is not met, its pieces last first.
+        let mut pending: Vec<Vec<u8>> = Vec::new();
+        while at > 0 {
+            let take = chunk.min(at).min(left - self.out.bytes);
+            if take == 0 {
+                self.out.cut = true;
+                return Ok(());
+            }
+            at -= take;
+            let mut bytes = vec![0; take as usize];
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(&mut bytes)?;
+            self.out.bytes += take;
+            let mut parts = bytes.split(|b| *b == b'\n').rev();
+            let tail = parts.next().unwrap_or_default().to_vec();
+            pending.push(tail);
+            for part in parts {
+                self.line(&joined(&mut pending));
+                pending.push(part.to_vec());
+            }
+            // The turns wanted are in hand and one more stands before them.
+            // Until one is met the file may hold only a run's first lines.
+            if self.out.cut && self.out.turns.len() >= self.wanted {
+                return Ok(());
+            }
+        }
+        self.line(&joined(&mut pending));
+        Ok(())
+    }
+
+    /// One line, the next one back. A line that is not an event of a turn
+    /// says nothing, and no line, however odd, is an error.
+    fn line(&mut self, line: &[u8]) {
+        if self.out.turns.len() >= self.wanted && self.out.cut {
+            return;
+        }
+        let Ok(line) = serde_json::from_slice::<Value>(line) else {
+            return;
+        };
+        if let Some(event) = line.get("event") {
+            self.event(event);
+        }
+    }
+
+    /// One event, the next one back.
+    fn event(&mut self, event: &Value) {
+        let (Some(turn), Some(kind)) = (
+            event.get("turn").and_then(Value::as_str),
+            event.get("kind").and_then(Value::as_str),
+        ) else {
+            return;
+        };
+        // Past the turns wanted, the lines in hand are only asked whether
+        // one more turn stands among them.
+        if self.out.turns.len() >= self.wanted {
+            self.out.cut |= kind == "turn.started";
+            return;
+        }
+        let payload = event.get("payload");
+        match kind {
+            "turn.started" => {
+                let at = event
+                    .get("wall_ms")
+                    .and_then(Value::as_i64)
+                    .and_then(DateTime::from_timestamp_millis);
+                let mut held = self.open.remove(turn).unwrap_or_default();
+                // **The person's own line is the turn's request**, the text as
+                // the loop was handed it. The message of the user the loop
+                // then made may hold more, what a search found among it, and
+                // stands in only for a record that names no request.
+                let request = payload
+                    .and_then(|p| p.get("request"))
+                    .and_then(Value::as_str);
+                if let Some(request) = request.filter(|r| !r.is_empty()) {
+                    held.asked = Some(request.to_owned());
+                }
+                let run = event.get("run").and_then(Value::as_str).unwrap_or("");
+                let key = TurnKey {
+                    run: run.to_owned(),
+                    turn: turn.to_owned(),
+                };
+                self.out.turns.push(held.turn(key, at, true));
+            }
+            // Met last first, so the one that stays is the first in the file.
+            "message.user" => self.held(turn).asked = text_of(payload),
+            "message.assistant" => {
+                let said = text_of(payload).unwrap_or_default();
+                self.held(turn).said.push(said);
+            }
+            "turn.closed" => {
+                let word = |name| {
+                    payload
+                        .and_then(|p| p.get(name))
+                        .filter(|v| !v.is_null())
+                        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                };
+                let close = word("close");
+                let closed = closed_words(close.as_deref(), word("reason").as_deref());
+                let held = self.held(turn);
+                if held.closed.is_none() {
+                    held.closed = Some(closed);
+                    held.clean = close.as_deref() == Some("clean");
+                    if held.clean {
+                        held.reply = Reply::of(payload);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn held(&mut self, turn: &str) -> &mut Open {
+        self.open.entry(turn.to_owned()).or_default()
+    }
+}
+
+/// The line its pieces make, the pieces taken.
+fn joined(pending: &mut Vec<Vec<u8>>) -> Vec<u8> {
+    let mut line = Vec::with_capacity(pending.iter().map(Vec::len).sum());
+    for piece in pending.drain(..).rev() {
+        line.extend_from_slice(&piece);
+    }
+    line
+}
+
+/// **A message's text**: its `content` where that is a string, else the
+/// `text` of its parts of type `text`, joined by a newline. Other parts, a
+/// tool's call among them, are left out. None where no text stands.
+fn text_of(payload: Option<&Value>) -> Option<String> {
+    let text = match payload?.get("content")? {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|p| p.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}

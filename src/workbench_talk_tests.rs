@@ -1,0 +1,546 @@
+//! conforms: web-talk-stops-the-turn-in-flight-and-keeps-what-arrived
+//! conforms: web-talk-opens-on-the-past-for-every-grant-holder
+//!
+//! The Workbench's Talk (Spec 6.6), against the real listener, a fake
+//! gate-con and a fake admin-con. No test reaches an agent.
+
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+use crate::admin_tests::{form, send_as, signed_in};
+use crate::agents_tests::Connector;
+use crate::link::frames::FromClient;
+use crate::loop_tests::decoded;
+use crate::passkeys_tests::authenticator;
+use crate::traceview::parse_line;
+use crate::verbs_tests::{
+    Operated, SAID, answer, assert_fragment, close, dial_gate, no_frame, operated, operated_with,
+    send_hx, take_turn, take_verb,
+};
+use crate::workbench_tests::drawn;
+
+type Answered = (StatusCode, axum::http::HeaderMap, String);
+
+/// An event of karl's trace, in his window as the listener lands it.
+fn landed(o: &Operated, seq: u64, turn: &str, kind: &str, payload: Value) {
+    landed_in(o, "run-1", seq, Some(turn), kind, payload);
+}
+
+/// One of the run `run`, naming a turn or none.
+fn landed_in(o: &Operated, run: &str, seq: u64, turn: Option<&str>, kind: &str, payload: Value) {
+    let line = json!({"session": "s", "run": run, "turn": turn, "sequence": seq.to_string(),
+                      "kind": kind, "wall_ms": 1_798_480_800_000_i64, "payload": payload});
+    let event = parse_line(seq, &line.to_string());
+    o.rig.listener.windows().ingest(&o.karl, event);
+}
+
+fn text(words: &str) -> Value {
+    json!({"content": [{"type": "text", "text": words}]})
+}
+
+/// karl's load state, as an opening's `show` would have left it.
+async fn state_is(o: &Operated, state: &str) {
+    sqlx::query("UPDATE agent SET load_state = $2 WHERE agent_id = $1")
+        .bind(&o.karl)
+        .bind(state)
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+}
+
+async fn talk(o: &Operated, session: &str) -> String {
+    decoded(&drawn(&o.rig.app, &format!("/workbench/talk/{}", o.karl), session).await)
+}
+
+fn posted(o: &Operated, to: &str, fields: String) -> tokio::task::JoinHandle<Answered> {
+    let (app, session) = (o.rig.app.clone(), o.bea_session.clone());
+    let uri = format!("/workbench/talk/{}/{to}", o.karl);
+    tokio::spawn(async move { send_hx(&app, "POST", &uri, Some(fields), &session).await })
+}
+
+/// An ask's answer past the page's wait, `cons` kept alive meanwhile: a
+/// connector as quiet as the wait is long is dropped as a silent peer.
+async fn outlasts(
+    mut asked: tokio::task::JoinHandle<Answered>,
+    cons: &mut [&mut Connector],
+) -> Answered {
+    loop {
+        tokio::select! {
+            done = &mut asked => return done.unwrap(),
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                for con in cons.iter_mut() {
+                    con.send(FromClient::Heartbeat).await;
+                }
+            }
+        }
+    }
+}
+
+/// The foot read again, by the address the foot itself holds.
+async fn again(o: &Operated, page: &str, session: &str) -> (StatusCode, String) {
+    let at = page.find(r#"id="talk-now""#).expect("the foot's part");
+    let rest = &page[at..];
+    let uri = &rest[rest.find("hx-get=\"").unwrap() + 8..];
+    let uri = &uri[..uri.find('"').unwrap()];
+    let (status, _, body) = send_hx(&o.rig.app, "GET", uri, None, session).await;
+    (status, decoded(&body))
+}
+
+fn has_stop(page: &str) -> bool {
+    page.contains(">Stop this answer</button>")
+}
+
+/// **Talk stops the turn in flight and keeps what arrived of it** (Spec
+/// 6.6), with the connection busy. No Stop stands while nothing runs. A turn
+/// that never ends has one, on the page that placed it and on a page loaded
+/// in its middle, which draws the turn and what had arrived; a read that
+/// finds nothing new is 204, so a press is never swapped away. The press is
+/// one `stop` of the person's own, behind another verb still waiting, and
+/// "stopped" is said only once the appliance says it; the turn's own answer
+/// then keeps what arrived, marked, and the page loaded in the middle draws
+/// it in its place with no Stop. A stop that finds nothing running says so.
+///
+/// Perturbations (each measured 2026-12-28): read the turn in flight from
+/// the page's own post alone, and the page loaded in the middle holds no
+/// Stop; answer the read again whole when nothing changed, and it is 200;
+/// draw the main button at every read, and Send is offered on its way;
+/// say "stopped" on any answer, and the refused stop says so; draw the
+/// gate's close alone, and what arrived is gone; offer the forced unload
+/// whatever the grants, and a person who may only stop is offered it.
+#[tokio::test]
+async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
+    let Some(mut o) = operated(&["show", "stop", "load", "force-unload"]).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!has_stop(&page), "{page}");
+    assert!(
+        page.contains(r#"form="bench-form" class="primary">Send</button>"#),
+        "{page}"
+    );
+    // The chat's own module draws the person's words as they leave.
+    assert!(page.contains("/assets/surfaces/chat.js"), "{page}");
+    let (status, body) = again(&o, &page, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    // **A turn that never ends**, with part of its answer on the trace.
+    let placed = posted(&o, "turn", form(&[("text", SAID)]));
+    let (turn, _) = take_turn(&mut gate).await;
+    landed(&o, 1, "t-1", "turn.started", json!({"request": SAID}));
+    landed(&o, 2, "t-1", "message.user", text("[found] and more"));
+    landed(&o, 3, "t-1", "message.assistant", text("the first half"));
+    let (status, body) = again(&o, &page, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_fragment(&body);
+    assert!(has_stop(&body), "{body}");
+    // Send, disabled while its message is on its way, is not drawn anew.
+    assert!(!body.contains("bench-go"), "{body}");
+    let (status, _) = again(&o, &body, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // **A page loaded in its middle.**
+    let middle = talk(&o, &o.bea_session).await;
+    assert!(has_stop(&middle), "{middle}");
+    assert!(middle.contains(r#"id="talk-drawn""#), "{middle}");
+    assert!(middle.contains(SAID), "{middle}");
+    assert!(!middle.contains("[found]"), "{middle}");
+    assert!(middle.contains("the first half"), "{middle}");
+    assert!(middle.contains("has not answered yet"), "{middle}");
+
+    // **A second verb waits**, and the stop is asked all the same.
+    let waits = crate::verbs_tests::ask_hx(&o.rig, &o.bea_session, &o.karl, "load");
+    let (load, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "load");
+    let pressed = posted(&o, "stop", String::new());
+    let (stop, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "stop");
+    let busy = answer("stop", json!({"kind": "invocation_in_flight"}), 1);
+    say(&mut o, stop, busy).await;
+    let (status, _, body) = pressed.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_fragment(&body);
+    assert!(body.contains("busy with another command"), "{body}");
+    assert!(!body.contains("hx-swap-oob"), "{body}");
+    assert!(body.contains(r#"value="force-unload""#), "{body}");
+    assert!(!body.contains("Stopped."), "{body}");
+    let refused = answer("load", json!({"kind": "agent_running"}), 1);
+    say(&mut o, load, refused).await;
+    waits.await.unwrap();
+
+    let pressed = posted(&o, "stop", String::new());
+    let (stop, _, _) = take_verb(&mut o.admin_con).await;
+    landed(
+        &o,
+        4,
+        "t-1",
+        "turn.closed",
+        json!({"close": "stopped", "reason": "directive"}),
+    );
+    let stopped = close("stopped", None, Some("directive"), None);
+    gate.send(FromClient::Turn {
+        id: turn,
+        close: Some(stopped),
+        error: None,
+    })
+    .await;
+    let done = answer("stop", json!({"kind": "turn_aborted", "turn": "t-1"}), 0);
+    say(&mut o, stop, done).await;
+    let (_, _, body) = pressed.await.unwrap();
+    assert!(
+        body.contains("This answer is stopped. What had arrived"),
+        "{body}"
+    );
+    assert!(!body.contains("force-unload"), "{body}");
+    let (status, _, body) = placed.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_fragment(&body);
+    assert!(body.contains("the first half"), "{body}");
+    assert!(body.contains("Stopped: directive."), "{body}");
+    assert!(!body.contains(SAID), "the words are never answered back");
+
+    let (status, body) = again(&o, &middle, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!has_stop(&body), "{body}");
+    assert!(
+        body.contains(r##"hx-swap-oob="outerHTML:#talk-drawn""##),
+        "{body}"
+    );
+    assert!(body.contains("the first half"), "{body}");
+    assert!(body.contains("The turn stopped: directive."), "{body}");
+    // What the failed stop said and offered goes with the turn.
+    let cleared = r#"<div id="talk-not-stopped" hx-swap-oob="true"></div>"#;
+    assert!(body.contains(cleared), "{body}");
+    let (status, _) = again(&o, &body, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "drawn once");
+
+    let pressed = posted(&o, "stop", String::new());
+    let (stop, _, _) = take_verb(&mut o.admin_con).await;
+    say(&mut o, stop, answer("stop", json!({"kind": "at_rest"}), 0)).await;
+    let (_, _, body) = pressed.await.unwrap();
+    assert!(body.contains("Nothing was running."), "{body}");
+
+    // **The forced unload is one `force-unload` of the person's own**, its
+    // answer in plain words, a refusal's code last.
+    for (exit, kind, words) in [
+        (
+            1,
+            "save_point_not_taken",
+            "The appliance's words: save_point_not_taken.",
+        ),
+        (0, "unloaded", "Load it again before you talk."),
+    ] {
+        let pressed = posted(&o, "force", String::new());
+        let (force, verb, _) = take_verb(&mut o.admin_con).await;
+        assert_eq!(verb, "force-unload");
+        let done = answer("force-unload", json!({"kind": kind}), exit);
+        say(&mut o, force, done).await;
+        let (status, _, body) = pressed.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_fragment(&body);
+        assert!(decoded(&body).contains(words), "{body}");
+        assert_eq!(body.contains("status ok"), exit == 0, "{body}");
+    }
+
+    // One who may stop and not force is not offered the force.
+    let s = o.rig.store().clone();
+    sqlx::query("UPDATE role SET verbs = '{show,turn,stop}' WHERE name = 'observer'")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = crate::host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let uri = format!("/workbench/talk/{}/stop", o.karl);
+    landed(&o, 5, "t-2", "turn.started", json!({}));
+    let app = o.rig.app.clone();
+    let pressed = tokio::spawn(async move {
+        send_hx(&app, "POST", &uri, Some(String::new()), &cara_session).await
+    });
+    let (stop, _, _) = take_verb(&mut o.admin_con).await;
+    let refused = answer("stop", json!({"kind": "unanswered"}), 1);
+    say(&mut o, stop, refused).await;
+    let (_, _, body) = pressed.await.unwrap();
+    assert!(
+        body.contains("not stopped</span> The answer may still run."),
+        "{body}"
+    );
+    assert!(!body.contains("force-unload"), "{body}");
+}
+
+async fn say(o: &mut Operated, id: u64, outcome: crate::link::frames::VerbOutcome) {
+    let frame = FromClient::Verb {
+        id,
+        outcome: Some(outcome),
+        error: None,
+    };
+    o.admin_con.send(frame).await;
+}
+
+/// **A stop not answered in the page's wait says so and offers the forced
+/// unload in words** (Spec 6.6), and a person whose roles carry no `stop`
+/// is told so where the Stop would stand, with their press refused.
+#[tokio::test]
+async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said() {
+    let ceiling = ["show", "stop", "force-unload"];
+    let Some(mut o) = operated_with(&ceiling, Duration::from_secs(4)).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    state_is(&o, "active").await;
+    landed(&o, 1, "t-1", "turn.started", json!({}));
+    let pressed = posted(&o, "stop", String::new());
+    let (_, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "stop");
+    let (status, _, body) = outlasts(pressed, &mut [&mut o.admin_con]).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(body.contains("The answer may still run."), "{body}");
+    assert!(body.contains("must be loaded again"), "{body}");
+    assert!(body.contains(r#"value="force-unload""#), "{body}");
+
+    sqlx::query("UPDATE role SET verbs = '{show,turn}' WHERE name = 'observer'")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = crate::host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    state_is(&o, "unloaded").await;
+    let page = talk(&o, &cara_session).await;
+    assert!(!page.contains("Load it again"), "{page}");
+    assert!(page.contains("A person who may load it must"), "{page}");
+    assert!(page.contains("The agent is not running."), "{page}");
+    state_is(&o, "active").await;
+    let page = talk(&o, &cara_session).await;
+    assert!(!has_stop(&page), "{page}");
+    assert!(page.contains("do not let you stop it"), "{page}");
+    let uri = format!("/workbench/talk/{}/stop", o.karl);
+    let (status, _, body) = send_as(&o.rig.app, "POST", &uri, None, &cara_session).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    no_frame(&mut o.admin_con).await;
+}
+
+/// **A turn that outlasts the page's wait keeps its place** (Spec 6.6): its
+/// answer says so where it stands and names it to the foot, and once it is
+/// stopped what had arrived takes that place, the person's words, which the
+/// page drew itself, not said again. Where another person's turn is the one
+/// in flight, the foot names none.
+///
+/// Perturbation (each measured 2026-12-28): name no turn to the foot, and
+/// what had arrived is never drawn; name the turn in flight whatever its
+/// words, and another person's stands in this one's place.
+#[tokio::test]
+async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
+    let Some(mut o) = operated_with(&["show", "stop"], Duration::from_secs(4)).await else {
+        return;
+    };
+    state_is(&o, "active").await;
+    let mut gate = dial_gate(&o).await;
+    let begun = |o: &Operated, seq, turn: &str, words: &str| {
+        landed(o, seq, turn, "turn.started", json!({"request": words}));
+        landed(o, seq + 1, turn, "message.user", text("[found] and more"));
+    };
+    let placed = posted(&o, "turn", form(&[("text", SAID)]));
+    take_turn(&mut gate).await;
+    begun(&o, 1, "t-1", "another person's words");
+    let (status, _, body) = outlasts(placed, &mut [&mut gate, &mut o.admin_con]).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(!body.contains("talk-drawn"), "{body}");
+    assert!(body.contains("Load this page again later"), "{body}");
+    landed(&o, 3, "t-1", "turn.closed", json!({"close": "clean"}));
+
+    let placed = posted(&o, "turn", form(&[("text", SAID)]));
+    take_turn(&mut gate).await;
+    begun(&o, 4, "t-2", SAID);
+    landed(&o, 6, "t-2", "message.assistant", text("round and round"));
+    let (status, _, body) = outlasts(placed, &mut [&mut gate, &mut o.admin_con]).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_fragment(&body);
+    let body = decoded(&body);
+    assert!(body.contains(r#"id="talk-drawn""#), "{body}");
+    assert!(body.contains(r#"hx-swap-oob="true""#), "the foot: {body}");
+    assert!(has_stop(&body), "{body}");
+    let (status, _) = again(&o, &body, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let stopped = json!({"close": "stopped", "reason": "directive"});
+    landed(&o, 7, "t-2", "turn.closed", stopped);
+    let (status, body) = again(&o, &body, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("round and round"), "{body}");
+    assert!(body.contains("The turn stopped: directive."), "{body}");
+    assert!(!body.contains(SAID), "the page drew the words: {body}");
+    assert!(!has_stop(&body), "{body}");
+
+    // **The gate's close before the trace's**: the foot names the turn too,
+    // so what arrives after the gate's close is still drawn.
+    let placed = posted(&o, "turn", form(&[("text", SAID)]));
+    let (turn, _) = take_turn(&mut gate).await;
+    begun(&o, 8, "t-3", SAID);
+    let closed = crate::adapters::gate::GateClose {
+        turn: Some("t-3".to_owned()),
+        ..close("stopped", None, Some("directive"), None)
+    };
+    gate.send(FromClient::Turn {
+        id: turn,
+        close: Some(closed),
+        error: None,
+    })
+    .await;
+    let (_, _, body) = placed.await.unwrap();
+    assert!(body.contains("Stopped: directive."), "{body}");
+    landed(&o, 10, "t-3", "message.assistant", text("late words"));
+    let stopped = json!({"close": "stopped", "reason": "directive"});
+    landed(&o, 11, "t-3", "turn.closed", stopped);
+    let (_, body) = again(&o, &decoded(&body), &o.bea_session).await;
+    assert!(body.contains("late words"), "{body}");
+}
+
+/// **A turn is known by its run and its name** (Spec 6.6): a closed turn has
+/// no Stop once the server's own mark or a new run's `load` follows it, and
+/// a turn of the new run that bears an old one's name is drawn after it,
+/// under a conversation of its own, and takes its own answer.
+///
+/// Perturbations (each measured 2026-12-28): walk the window from its end
+/// whatever run stands there, and the closed turn has a Stop; know a turn by
+/// its name alone, and the new run's is not drawn.
+#[tokio::test]
+async fn a_turn_is_known_by_its_run_and_its_name() {
+    let Some(o) = operated(&["show", "stop"]).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    crate::past_talk_tests::two_runs(o.rig.store(), &o.rig.trace_store(), &o.karl).await;
+    let in_last = |seq, kind: &str, payload| {
+        landed_in(&o, "r-last", seq, Some("t"), kind, payload);
+    };
+    in_last(1, "turn.started", json!({}));
+    in_last(2, "turn.closed", json!({"close": "clean"}));
+    o.rig.listener.windows().mark(&o.karl, "the link came back");
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!has_stop(&page), "{page}");
+    landed_in(&o, "r-last", 3, Some("u"), "turn.started", json!({}));
+    landed_in(&o, "r-new", 1, None, "load", json!({}));
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!has_stop(&page), "the new run has no turn: {page}");
+
+    let begun = json!({"request": "asked in the new run"});
+    landed_in(&o, "r-new", 2, Some("t"), "turn.started", begun);
+    let page = talk(&o, &o.bea_session).await;
+    assert!(has_stop(&page), "{page}");
+    assert_eq!(
+        page.matches("A new conversation began").count(),
+        3,
+        "{page}"
+    );
+    assert_eq!(page.matches(r#"id="talk-drawn""#).count(), 1, "{page}");
+    let old = page.find("what was answered last").expect("the old turn");
+    let new = page.find("asked in the new run").expect("the new turn");
+    let drawn = page.find(r#"id="talk-drawn""#).unwrap();
+    assert!(old < drawn && drawn < new, "{page}");
+    let clean = json!({"close": "clean"});
+    landed_in(&o, "r-new", 3, Some("t"), "message.assistant", text("anew"));
+    landed_in(&o, "r-new", 4, Some("t"), "turn.closed", clean);
+    let (_, body) = again(&o, &page, &o.bea_session).await;
+    assert!(body.contains("anew"), "{body}");
+    assert!(!has_stop(&body), "{body}");
+
+    // **An agent that went down in the middle of a turn has neither Stop
+    // nor Send**: the page says it does not run, and its main button leads
+    // to Load, on the page already open too.
+    landed_in(&o, "r-new", 5, Some("u"), "turn.started", json!({}));
+    let before = talk(&o, &o.bea_session).await;
+    assert!(has_stop(&before) && before.contains(">Send<"), "{before}");
+    state_is(&o, "unloaded").await;
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!has_stop(&page), "{page}");
+    let load = format!(
+        r#"<a class="btn primary" href="/agents/{}">Load it again</a>"#,
+        o.karl
+    );
+    let (_, foot) = again(&o, &before, &o.bea_session).await;
+    for drawn in [&page, &foot] {
+        assert!(drawn.contains("The agent is not running."), "{drawn}");
+        assert!(
+            drawn.contains(&load) && !drawn.contains(">Send<"),
+            "{drawn}"
+        );
+        assert!(!has_stop(drawn), "{drawn}");
+    }
+    // Made on the Workbench, it leads an admin to the Load step.
+    let s = o.rig.store().clone();
+    let granted = crate::host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let setup = crate::workbench_build_tests::built(&o).await;
+    let made = format!(r#"href="/workbench/make/{setup}?step=load">Load it again</a>"#);
+    let theirs = talk(&o, &o.ada_session).await;
+    assert!(theirs.contains(&made), "{theirs}");
+    assert!(talk(&o, &o.bea_session).await.contains(&load));
+}
+
+/// **Talk opens on the past for every person with a grant** (Spec 6.6): an
+/// observer, whose roles carry no `turn`, reads the agent's past turns
+/// across its runs, a line where each began, and finds Send held with its
+/// reason; the Agents list and the agent's page link it. A person without a
+/// grant is answered 404 at the page, the foot, the turn, the stop and the force, as
+/// for an unknown agent. An agent whose trace was never caught says so.
+///
+/// Perturbation (measured 2026-12-28): read the past only where `turn` is
+/// carried, and the observer's page holds none.
+#[tokio::test]
+async fn talk_opens_on_the_past_for_every_person_with_a_grant() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = crate::host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = talk(&o, &cara_session).await;
+    assert!(
+        page.contains("has not sent Weaver Web a trace yet"),
+        "{page}"
+    );
+
+    let store = &o.rig.trace_store();
+    crate::past_talk_tests::two_runs(&s, store, &o.karl).await;
+    let page = talk(&o, &cara_session).await;
+    let order = [
+        "A new conversation began",
+        "what was asked first",
+        "what was answered first",
+        "A new conversation began",
+        "what was asked last",
+        "what was answered last",
+        r#"id="chat-log""#,
+    ];
+    let mut at = 0;
+    for words in order {
+        let next = page[at..].find(words);
+        at += next.unwrap_or_else(|| panic!("{words:?}: {page}")) + words.len();
+    }
+    assert!(page.contains("may not remember these turns"), "{page}");
+    assert!(page.contains("whose roles carry turn"), "{page}");
+    let link = format!(r#"href="/workbench/talk/{}""#, o.karl);
+    for uri in ["/agents".to_owned(), format!("/agents/{}", o.karl)] {
+        let page = drawn(&o.rig.app, &uri, &cara_session).await;
+        assert!(page.contains(&link), "{uri}: {page}");
+    }
+
+    let (_, dora) = signed_in(&o.rig.app, &s, &mut authenticator(), "dora").await;
+    for (method, to) in [
+        ("GET", ""),
+        ("GET", "/now"),
+        ("POST", "/turn"),
+        ("POST", "/stop"),
+        ("POST", "/force"),
+    ] {
+        let uri = format!("/workbench/talk/{}{to}", o.karl);
+        let fields = (method == "POST").then(|| form(&[("text", "hello")]));
+        let (status, _, body) = send_as(&o.rig.app, method, &uri, fields, &dora).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
+        assert!(!body.contains("what was asked"), "{body}");
+    }
+}

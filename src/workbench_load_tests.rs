@@ -332,6 +332,11 @@ async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
 
     let page = decoded(&drawn(&app, &page_at, &ada).await);
     assert_eq!(open_step(&page), "Load", "{page}");
+    // Its gate-con never connected: Load says so, and no banner does, nor
+    // the banner's own read (Spec 2.14).
+    assert!(!page.contains("turns unavailable"), "{page}");
+    let quiet = format!(r#"hx-get="/availability?agent={}&making=true""#, o.karl);
+    assert!(page.contains(&quiet), "{page}");
     assert_eq!(parts(&page), ["waits", "waits", "waits"], "{page}");
     assert!(
         page.contains(r#"class="primary">Validate and load</button>"#),

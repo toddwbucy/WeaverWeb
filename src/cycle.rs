@@ -513,15 +513,21 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
                 member(raw, "reason", "reason"),
                 member(raw, "cause", "cause"),
             ];
-            let line = match m[0].1.as_deref() {
-                Some("clean") => "the turn closed clean".to_owned(),
-                Some("stopped") => format!("the turn stopped: {}", or_absent(&m[1])),
-                _ => format!("the turn closed: {}", or_absent(&m[0])),
-            };
+            let line = closed_words(m[0].1.as_deref(), m[1].1.as_deref());
             (line, m, trace_only)
         }
         "" => ("an event naming no kind".to_owned(), Vec::new(), trace_only),
         other => (other.to_owned(), Vec::new(), trace_only),
+    }
+}
+
+/// **How a turn closed, in words**: from its `close` word and, where it
+/// stopped, its reason. The past talk says the same (`past_talk`).
+pub(crate) fn closed_words(close: Option<&str>, reason: Option<&str>) -> String {
+    match close {
+        Some("clean") => "the turn closed clean".to_owned(),
+        Some("stopped") => format!("the turn stopped: {}", reason.unwrap_or("absent")),
+        other => format!("the turn closed: {}", other.unwrap_or("absent")),
     }
 }
 

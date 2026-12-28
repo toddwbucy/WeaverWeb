@@ -85,7 +85,7 @@
   {%- endif %}
   {%- if !who.is_empty() %}
   {%- if let Some(agent) = chrome.agent %}
-  <div id="availability" hx-get="/availability?agent={{ agent }}" hx-trigger="every 15s" hx-swap="innerHTML">{% include "availability_banners.html" %}</div>
+  <div id="availability" hx-get="/availability?agent={{ agent }}{% if chrome.making %}&amp;making=true{% endif %}" hx-trigger="every 15s" hx-swap="innerHTML">{% include "availability_banners.html" %}</div>
   {%- endif %}
   {%- endif %}
   {#- The stage rail, between the masthead and the workspace, on a page

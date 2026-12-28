@@ -3322,6 +3322,10 @@ listener is read: by the banners' re-fetch every 15 s on each of those
 pages, and as the agent page and its Loop page are drawn. The agent's other
 pages draw the plane banners from the store at once and the hold's at the
 first re-fetch, within 15 s. A page about no one agent draws none.
+**On the Workbench's pages of an agent being made** (section 6.6) the
+banner of its gate-con is not drawn while that gate-con has never connected,
+since the Load step says it is awaited; once it has connected, or for any
+other plane, the banner stands there as elsewhere.
 **Another agent's planes are never a banner** (the operator's walk of
 2026-12-10, which found a switched-off appliance's banner on a setup page
 of a different agent): **an agent's status stands on its own rows**
@@ -11376,8 +11380,9 @@ height, the stage takes what the others leave, and a text or a list longer than 
 scrolls in a box of its own, one at a time. It is drawn for a window of 1366 by 768 first.
 **From 2000 pixels a side panel stands beside the stage**, "The agent so far": the
 declaration's members as they are fixed, each from the row that holds it, a member not yet
-fixed said so. Below that width a link in the foot opens the same facts in the stage. The
-panel names no file of the appliance's, since nothing reports one to Weaver Web.
+fixed said so. Below that width a button in the foot, "The agent so far", opens the same
+panel over the stage, and Escape or a click beside it closes it. The panel names no file of
+the appliance's, since nothing reports one to Weaver Web.
 
 **The steps are links, left to right**: a step done carries its result in a few words and
 opens it again; the one open is marked as the current step; one not yet reached is named and
@@ -11495,30 +11500,75 @@ a minute after the answer and says so where the row never moves. The step then w
 gate-con's connection, which opens Talk. A refusal is drawn no more once the agent was loaded.
 
 **Talk** is the agent's chat of section 6.5 in the page's shape: the same form, the same turn
-route, the same held turns. **It opens on the agent's past talk**, below.
+route, the same held turns. **It opens on the agent's past talk**, below. **While the agent
+does not run the page says so, and the main button is "Load it again"** for a person who may
+load it: to the Workbench's Load step for an admin where a confirmed setup made the agent, else
+to the agent's page. For anyone else Send is held, with its reason.
+
+**A turn in flight can be stopped from Talk**, on the operator's word of 2026-12-28. The Stop,
+"Stop this answer", stands where the reply is awaited, while a turn is in flight, and is gone
+once it closes. One click asks the person's own `stop` (section 2.13), with no confirmation and
+its own record. **It stops the answer and never the agent**, on the operator's word of the same
+day, and no words on the page say otherwise. A loop that never answers does not hear a stop
+today, and the harness then ends the run: the row is made true by the `show` at the run's `end`
+(section 7.11), and the page says that the agent does not run and leads to Load.
+
+- **Whether a turn is in flight is read from the listener's window**, never from the page that
+  placed it: the latest turn named in the agent's latest run, where no `turn.closed` ends it
+  and the agent is loaded. An agent serves one turn at a time, so an earlier one is over. **A
+  turn is known by its run and its name**, since each run counts its turns from the first
+  again. So a page loaded in the middle of a turn, and another person's, draw the Stop too. The
+  foot is read again every 2 seconds (`GET /workbench/talk/{agent}/now`), without refreshing
+  the session's last use, and answers 204 where nothing changed, so a Stop is never swapped
+  away as it is pressed. The main button is drawn again only where it changed, since it is
+  disabled while a message is on its way.
+- **"Stopped" is said only once the appliance answers so**, `turn_aborted` at exit 0; `at_rest`
+  is "Nothing was running." What had arrived of the reply is read from the window and stays,
+  marked with how the turn closed, and what arrives after the gate's own close is drawn with
+  it. **A turn that outlasts the page's wait keeps its place in the talk**, and what came of
+  it, a stop included, is drawn there once it closes. Where it still waits behind another
+  person's message the page says so, and that loading the page again later shows the answer.
+- **Where the stop did not end the turn the page says so**, by its cause: the appliance busy
+  with another command, its refusal in its words, or no answer within the page's wait, after
+  which the turn may still run. While the turn still runs it then offers `force-unload` in
+  words, that it ends the answer and the agent's program now and that the agent must be loaded
+  again, where the person's grants and the ceiling carry it. Both are taken away once no turn
+  runs. The press is the person's own `force-unload`, one record, answered in plain words with
+  the appliance's own last.
+- **A person who may talk and not stop is told so where the Stop would stand.** No seeded
+  role makes one: `operator` carries `turn` and `stop` both (section 2.13), so only an
+  admin's edit of a role does.
 
 **The past talk is read from the trace Weaver Web keeps** (section 7.11), on the operator's
 answer of 2026-12-28 that everyone with a grant on an agent may read it, as they may watch
 the live trace. It replaces the operator's pick of 2026-12-15, that a chat holds only the
 turns its page placed.
 
-- **What is drawn**: the agent's latest 20 turns, across its runs, each its message, its
-  answer and its time, oldest first. The message is the turn's `message.user` and the answer
-  its last `message.assistant` or, where none stands, how the turn closed. **A line stands
-  where a run begins**, "A new conversation began", with its date, since each load starts a
-  run and the turns before it are still the agent's.
+- **What is drawn**: the agent's latest 20 turns, across its runs, each its message, its answer
+  and its time, oldest first. **The message is the person's own line**, the `request` of the
+  turn's `turn.started`, the text as the loop was handed it. The turn's `message.user` may hold
+  more, what a loop's search found among it, and is drawn only for a record whose start names
+  no request. The answer is the reply the turn's close names: a decode's text, the loop's own
+  words (`reply_text`, drawn only where they are the text its digest names), or the word that
+  the trace holds their digest alone, that they do not match it, or that the loop gave no
+  answer. Where the close names no reply the answer is the last `message.assistant` or, where
+  none stands, how the turn closed. **A line stands where a run begins**, "A new conversation
+  began", with its date, since each load starts a run and the turns before it are still the
+  agent's.
 - **The read** is the runs' files, the newest run first and each from its end, until 20 turns
   are found or 8 MiB is read over them all, so no index and no migration is needed. A turn
   whose start lies before what was read is left out, and a line says that earlier turns are
   kept in the trace.
 - **Its check** is the live view's (section 2.13): the session and a live grant, at each
   read. A read is not audited.
-- **It names no person**, since the trace holds none for a turn.
+- **It names no person**, since the trace holds none for a turn: a past message is "a person",
+  and "you" is only what this page sent.
 - **It stands beside what the agent remembers and says so**: "The agent may not remember
   these turns: its loop decides what it keeps."
 - **A turn's text still enters no record of this server's**: no row, no log line and no
   error holds it. It stands in the trace, where the agent wrote it.
-- An agent whose trace is not caught draws none and says why.
+- An agent whose trace was never caught draws none and says why. A turn no close ends says so
+  beside what had arrived of it.
 
 **The theme.** The Workbench is drawn light where the person's browser holds no choice of
 theme (section 2.8), and in the chosen one otherwise. In the dark theme, on every page, the
@@ -11612,6 +11662,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-workbench-loads-only-what-validated
+```
+
+```graph
+node: web-talk-stops-the-turn-in-flight-and-keeps-what-arrived
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-talk-stops-the-turn-in-flight-and-keeps-what-arrived
+```
+
+```graph
+node: web-talk-opens-on-the-past-for-every-grant-holder
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-talk-opens-on-the-past-for-every-grant-holder
 ```
 
 ## 7. The seams
@@ -13624,6 +13694,14 @@ run no root line, and `seed`'s removal moves to a later version, not yet named (
 contract's sections 8.3 and 8.16 as merged on WeaverAgent's `main` at
 b2e38060c3145c5d6f8b51eb1044351d632f8bc2), so the ceiling admin-con derives and the
 listener's bound are version 10's. Below version 11 the hello and the door are section 7.2's.
+
+**A run's `end` asks `show`.** One trace connection spans every run of the agent, so a run's
+end closes no door, and section 7.2's rule, that a run's end is read by `show` however it came,
+is held here at the feed's `end` line: where the row does not read `unloaded` once that line is
+taken, no `unload` having landed before it, the server asks `show`, under the conditions of a
+door's close and with its re-asks. A run whose worker died, or that the harness ended, writes
+no `unload`, and without this the row would read as loaded until the next connection (measured
+on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`).
 
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored
@@ -17558,7 +17636,7 @@ ran.
 | an authorization refusal raises no alert, and no alert is raised on behalf of a person holding no grant on the agent | perturbation in `src/alerts_tests.rs`: raise a `refused` alert for no grant or a grant without the verb, past the authorization's gate as well (either guard alone holds), and a refused person's ask raises one; raise a system refusal whether or not the authorization stood, and a person holding no grant whose ask stalls before the check raises a `refused` alert and an operations-log line on the agent |
 | the server's own `show` in flight at a teardown raises no `unknown` | perturbation in `src/alerts_tests.rs`: keep it among the in-flight unknowns, and a cut with the server's `show` in flight raises an `unknown` beside the lost contact |
 | choosing a prompt's option without a grant answers as an unknown agent | perturbation in `src/alerts_tests.rs`: resolve the alert before the grant check, and a person holding no grant tells a real prompt from an unknown one |
-| a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, offline, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "offline" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time |
+| a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, offline, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "offline" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time; on the Workbench's pages of the agent being made: draw the never-connected gate-con's banner, and `/availability` with `making` carries it; draw no banner there at all, and jane's admin-con is not said; leave the Load step's page out, and `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come` in `src/workbench_load_tests.rs` finds the banner (each measured 2026-12-28) |
 | a fragment's re-fetch leaves the session's last use as it was | perturbation in `src/alerts_tests.rs`, `a_poll_leaves_the_sessions_last_use_as_it_was`, over the banners, the connectors and Run's panes: refresh the last use at a background read, or read Run's panes through the page's session read, and a poll moves it, so an open tab holds an idle session open |
 | the agent page's load state and verbs are one fragment, re-fetched every 15 s through the grant scoping | perturbation, in `src/transition_tests.rs`, `the_run_panes_re_read_by_themselves`, against the real listener and a fake admin-con: the page wraps both panes in the fragment's trigger; the fragment is the page's own panes, kept from every cache; a state written between two fetches shows at the second, its warnings with it; a person holding no grant reads 404, a malformed identity 400, an ended session 401; drop the trigger from the page, drop the grant check, or render the fragment from another view, and the case fails |
 | an answer refused at the door leaves its act's outcome unknown, and raises its alert | perturbation in `src/alerts_tests.rs`: leave the refused answer's ask out of the teardown's drain, on the admin plane or on the gate plane, and a `load` answered naming another verb, or a turn answered with both a close and a fault, raises only the lost contact |
@@ -18086,6 +18164,9 @@ ran.
 | the Workbench's State step stages the schema picked and then lays it, one of the list alone: one press stages the version over the one staged when the page was read and asks one lay, as the person; a version outside the list, or a staging that moved since, asks none; admin's refusal is drawn on the step, and the next press stages nothing again; laid, the step is done and Loop opens (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `state_stages_the_schema_picked_and_then_lays_it`: drop the staging, and the lay is refused as stale; drop the list's check, and a version outside it is staged; ask the lay whatever the staging answered, and the moved staging's press sends it (each measured 2026-12-28) |
 | the Workbench's Loop step installs the text it showed: the picked loop's whole text and its digest stand beside the one button; the press names that digest, and one that is no longer the text's asks nothing; a library loop is saved as the agent's next version unless the head holds it already, and that version is installed as `default` at the cap shown; a text pasted is saved and drawn back, and installed by a second press alone; a press not granted saves nothing; admin's refusal is drawn on the step (sections 6.6, 7.4) | perturbation in `src/workbench_load_tests.rs`, `the_loop_step_installs_the_text_it_showed`: drop the digest's comparison, and the moved text's press saves a version; save whatever the head holds, and the second press writes a second one; answer a paste's save as an install's end, and the text is not drawn back; save before the grant is checked, and the press not granted leaves a version (each measured 2026-12-28) |
 | the Workbench loads only what validated and draws an answer only once it has come: one press asks `validate` and then, only where it exits 0, `load`; while an ask is unanswered its part reads now and the next waits; a refusal stands on its own part and the load is not asked; a second press while the two run is refused; Talk opens once the agent reads loaded and gate-con is connected (section 6.6) | perturbation in `src/workbench_load_tests.rs`, `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come`: go on whatever `validate` answered, and the refused one asks a load; give the place up at the load's answer, and the press is offered over it; draw Load done once `validate` ended, and its part reads so with no answer; lead on without the gate, and Talk opens early; keep a failure over a loaded agent, and it is drawn again after the unload (each measured 2026-12-28) |
+| Talk stops the turn in flight and keeps what arrived of it: the Stop stands while the listener's window holds a turn no close ends, on a page loaded in its middle too, and is one `stop` of the person's own; an unchanged read of the foot is 204; "stopped" is said only on `turn_aborted`; what had arrived stays, marked; a stop that did not end the turn says why and offers `force-unload` in words where the person may ask it; a person whose roles carry no `stop` is told so; where the agent does not run the main button leads to Load, held for a person who may not load it (section 6.6) | perturbation in `src/workbench_talk_tests.rs`, `talk_stops_the_turn_in_flight_and_keeps_what_arrived`: read the turn in flight from the page's own post alone, and the page loaded in the middle holds no Stop; draw the main button at every read, and Send is offered while its message is on its way; answer the unchanged read whole, and it is 200; say "stopped" on any answer, and the refused stop says so; draw the gate's close alone, and what arrived is gone; offer the forced unload whatever the grants, and a person who may only stop is offered it; `a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived`: name no turn to the foot, and what had arrived is never drawn; name the turn in flight whatever its words, and another person's stands in its place; `a_turn_is_known_by_its_run_and_its_name`: walk the window from its end whatever run stands there, and a closed turn has a Stop; know a turn by its name alone, and the new run's is not drawn; offer Send whatever the row reads, and an agent that went down is offered a message; `a_stopped_turn_keeps_what_had_arrived` and `a_turn_is_drawn_by_its_request_and_the_reply_its_close_names` in `src/past_talk_tests.rs` (each measured 2026-12-28) |
+| a run's `end` on the feed with no `unload` landed before it asks `show`, once, of an admin-con that states `close_show`, and a clean unload's `end` asks nothing (section 7.11) | `a_run_that_ends_with_no_unload_is_read_by_show` in `src/link/catch_tests.rs`: ask nothing at an `end`, and the row reads `active` of an agent that is gone; ask at every `end`, and a clean unload is asked after; ask whatever the hello stated, and the older admin-con is asked (each measured 2026-12-28) |
+| Talk opens on the past for every person with a live grant, one whose roles carry no `turn` included: the agent's latest 20 turns across its runs, a line where each run began, from the committed bytes of the runs' files within 8 MiB; the Agents list and the agent's page link it; a person without a grant is answered as for an unknown agent at each of its addresses (section 6.6) | perturbation in `src/workbench_talk_tests.rs`, `talk_opens_on_the_past_for_every_person_with_a_grant`: read the past only where `turn` is carried, and the observer's page holds none; and the read's own in `src/past_talk_tests.rs` (each measured 2026-12-28) |
 | a library loop is WeaverAgent's file unchanged: its text in the binary has the digest its entry names, its commit is a whole one, and it holds no character that does not show (section 7.4) | perturbation in `src/loop_library.rs`, `a_library_loop_is_the_agent_repositorys_file_unchanged`: change one character of the file, and its digest is not the entry's (measured 2026-12-28) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

@@ -9696,7 +9696,47 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 .line(&agent.agent_id, &line.instance, line.n, line.bytes)
                                 .await
                             {
-                                Ok(outs) => inner.carry_catch(&agent.agent_id, &tx, outs).await,
+                                // **A run's `end` with no `unload` landed
+                                // before it asks `show`** (Spec 7.11): the
+                                // feed's door outlives the run, so no close
+                                // of it does. As a close's: the server's own
+                                // ask, holding nothing.
+                                Ok(outs) => {
+                                    let ended = inner.carry_catch(&agent.agent_id, &tx, outs).await
+                                        && close_shows
+                                        && !matches!(
+                                            bounded(
+                                                inner.reads_unloaded(&agent.agent_id),
+                                                inner.silence,
+                                                &mut close_rx,
+                                            )
+                                            .await,
+                                            Bounded::Done(true)
+                                        );
+                                    if ended {
+                                        match ask_show(
+                                            &inner,
+                                            &agent.agent_id,
+                                            &tx,
+                                            &asks,
+                                            &mut close_rx,
+                                        )
+                                        .await
+                                        {
+                                            Ok(id) => {
+                                                close_show = Some(CloseShow {
+                                                    id,
+                                                    reasks: 0,
+                                                    due: None,
+                                                })
+                                            }
+                                            Err(why) => {
+                                                reason = why;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
                                 Err(e) => tracing::error!(
                                     "link from {peer}: {} (admin) relayed line {} the catch could not take, not acknowledged: {e:#}",
                                     agent.agent_id,
@@ -9764,7 +9804,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             _ => Ok(Vec::new()),
                         };
                         match taken {
-                            Ok(outs) => inner.carry_catch(id, &tx, outs).await,
+                            // A report carries no line, so no run's end.
+                            Ok(outs) => {
+                                inner.carry_catch(id, &tx, outs).await;
+                            }
                             Err(e) => tracing::error!(
                                 "link from {peer}: {id} (admin) sent a feed report the catch could not take: {e:#}"
                             ),
@@ -11413,13 +11456,15 @@ impl Inner {
     /// **What the catch answers for a line or a report** (Spec 7.11): an
     /// event taken as the relay's are, and a frame for admin-con. The
     /// catch holds the line already, and no replay brings it again, so an
-    /// event whose landing failed still enters the window.
+    /// event whose landing failed still enters the window. Whether a run's
+    /// `end` was among them.
     async fn carry_catch(
         &self,
         agent: &AgentId,
         tx: &mpsc::Sender<ToClient>,
         outs: Vec<crate::link::catch::Out>,
-    ) {
+    ) -> bool {
+        let mut ended = false;
         for out in outs {
             match out {
                 crate::link::catch::Out::Event(event) => {
@@ -11431,8 +11476,17 @@ impl Inner {
                     }
                 }
                 crate::link::catch::Out::Send(frame) => send(tx, frame).await,
+                crate::link::catch::Out::Ended => ended = true,
             }
         }
+        ended
+    }
+
+    /// Whether the row reads `unloaded` already; one the store cannot read
+    /// now does not, so its `show` is asked.
+    async fn reads_unloaded(&self, agent: &AgentId) -> bool {
+        matches!(self.store.agent(agent).await,
+            Ok(Some(row)) if row.load_state.as_deref() == Some("unloaded"))
     }
 
     /// The catch, where the server keeps one.

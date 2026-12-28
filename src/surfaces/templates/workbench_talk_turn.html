@@ -1,0 +1,12 @@
+{#- One turn of the talk (Spec 6.6): what was asked, what came back, and how
+    it closed where that was not whole. The trace names no person, so no turn
+    here is called the reader's own. `t` is a TurnView. -#}
+<div class="talk-turn"{% if t.drawn %}{% if t.swapped %} hx-swap-oob="outerHTML:#talk-drawn"{% else %} id="talk-drawn"{% endif %}{% endif %}>
+  {%- if let Some(asked) = t.asked %}
+  <p class="chat-turn"><b>a person</b> <span>{{ asked }}</span></p>
+  {%- endif %}
+  {%- if let Some(said) = t.said %}
+  <p class="talk-said">{{ said }}</p>
+  {%- endif %}
+  <p class="talk-note">{% if let Some(note) = t.note %}{{ note }} {% endif %}{% if let Some(at) = t.at %}<time>{{ at }}</time>{% endif %}</p>
+</div>

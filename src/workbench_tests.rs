@@ -556,6 +556,8 @@ mod pairing {
     /// button, swapped out of band. A read naming what it lists answers
     /// 204. No session and no admin grant are refused.
     ///
+    /// The form around the read hands it none of its attributes.
+    ///
     /// Perturbation: in `waiting`, drop the comparison with `seen`, and an
     /// unchanged list answers 200.
     #[tokio::test]
@@ -581,7 +583,14 @@ mod pairing {
             listed.contains(r#"<div id="bench-go" class="bench-go" hx-swap-oob="true">"#),
             "{listed}"
         );
-        super::one_main_button(&drawn(rig.app(), "/workbench/make", &ada).await, "Pair");
+        let page = drawn(rig.app(), "/workbench/make", &ada).await;
+        super::one_main_button(&page, "Pair");
+        // **The read stands inside the form and inherits nothing of it**:
+        // the form's target would draw the list in the refusal's place.
+        let form = page.split(r#"<form id="bench-form""#).nth(1);
+        let form = form.and_then(|f| f.split_once('>')).expect("the form").0;
+        assert!(form.contains(r##"hx-target="#refusal""##), "{form}");
+        assert!(form.contains(r#"hx-disinherit="*""#), "{form}");
 
         let (status, _, body) = send_as(rig.app(), "GET", &read(&handle), None, &ada).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");

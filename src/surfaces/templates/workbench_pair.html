@@ -1,6 +1,8 @@
 {#- Pair (Spec 6.6, 8.2): what to do at the appliance, and New agent's one
     form beside it. The list of appliances is read again every 3 seconds in
-    its own region, so the fields are never touched. -#}
+    its own region, so the fields are never touched, and the form hands it
+    none of its own hx attributes: its target would draw the list in the
+    refusal's place. -#}
 {%- let first = pair.first.as_ref() %}
 <div class="bench-two">
   <div class="bench-box">
@@ -31,7 +33,7 @@
     </ul>
     {%- endif %}
   </div>
-  <form id="bench-form" class="bench-box" method="post" action="/workbench/make" hx-post="/workbench/make" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+  <form id="bench-form" class="bench-box" method="post" action="/workbench/make" hx-post="/workbench/make" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button" hx-disinherit="*">
     <fieldset>
       <legend>Appliances waiting</legend>
       <div id="waiting" hx-get="/workbench/waiting" hx-trigger="every 3s" hx-include="#waiting" hx-sync="closest form:abort" hx-swap="innerHTML">{% include "workbench_waiting_list.html" %}</div>

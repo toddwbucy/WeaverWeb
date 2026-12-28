@@ -74,6 +74,7 @@ mod pair;
 mod placement;
 mod refusal;
 mod report;
+mod workbench;
 
 use refusal::{Here, on_the_page};
 
@@ -360,6 +361,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .merge(models::routes(&seams))
         .merge(placement::routes(&seams))
         .merge(confirm::routes(&seams))
+        .merge(workbench::routes(&seams))
 }
 
 fn when(at: chrono::DateTime<chrono::Utc>) -> String {
@@ -589,6 +591,18 @@ struct FirstWaiting {
     chosen: bool,
 }
 
+/// **Which page New agent's one entry answers on** (Spec 6.6, 8.2): New
+/// agent's own, or the Workbench's Pair, whose htmx post takes the refusal
+/// alone, so its fields stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Face {
+    NewAgent,
+    #[cfg(feature = "enrollment")]
+    Workbench {
+        htmx: bool,
+    },
+}
+
 /// **An open setup whose box is not paired, as New agent lists it**: begun
 /// the old way, it holds its name, and its own Pair page is the one way to
 /// pair it (the review of pull request 214, findings 5 and 6).
@@ -629,6 +643,9 @@ struct FirstPage {
     live: bool,
     fingerprint: Vec<String>,
     waiting: Vec<FirstWaiting>,
+    /// **The appliance chosen waits no longer** (Spec 6.6): the Workbench
+    /// then chooses none in its place and clears what was typed for it.
+    lost: bool,
     /// An appliance listed dialed from a loopback address.
     any_loopback: bool,
     name_most: usize,
@@ -654,7 +671,7 @@ async fn first_view(
     // **The management door's address** (Spec 8): the script dials it for
     // the pairing and admin-con, never the data door's.
     let link = link_of(seams.cfg.link_address());
-    let (live, fingerprint, waiting) = match seams.enrollment.as_ref() {
+    let (live, fingerprint, waiting): (_, _, Vec<FirstWaiting>) = match seams.enrollment.as_ref() {
         Some(enrollment) => (
             cfg!(feature = "enrollment"),
             pair::fingerprint_rows(&enrollment.authority.fingerprint()),
@@ -699,6 +716,7 @@ async fn first_view(
         live,
         fingerprint,
         any_loopback: waiting.iter().any(|w| w.loopback),
+        lost: !kept.appliance.is_empty() && !waiting.iter().any(|w| w.chosen),
         waiting,
         name_most: crate::store::setup::NAME_MOST,
         reserved: crate::store::setup::reserved_said(),
@@ -720,7 +738,15 @@ async fn first_page(store: Store, seams: &Seams, headers: HeaderMap) -> Response
         Ok(Err(_)) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
         Err(answer) => return answer,
     };
-    first_answer(&store, seams, &session, StatusCode::OK, Kept::default()).await
+    first_answer(
+        &store,
+        seams,
+        &session,
+        StatusCode::OK,
+        Kept::default(),
+        Face::NewAgent,
+    )
+    .await
 }
 
 /// New agent drawn at `status`, with what a post kept: the answer to every
@@ -731,7 +757,13 @@ async fn first_answer(
     session: &Session,
     status: StatusCode,
     kept: Kept,
+    face: Face,
 ) -> Response {
+    #[cfg(feature = "enrollment")]
+    if let Face::Workbench { htmx } = face {
+        return workbench::pair_answer(store, seams, session, status, kept, htmx).await;
+    }
+    let _ = face;
     match first_view(store, seams, session, kept)
         .await
         .map(|p| p.render())
@@ -745,6 +777,11 @@ async fn first_answer(
 /// Back to the setup's page, the write landed.
 fn landed(written: anyhow::Result<Result<(), Refusal>>, setup_id: &str, page: Page) -> Response {
     landed_at(written, &format!("/setup/{setup_id}/{}", page.slug()))
+}
+
+/// The Workbench's first step, which its pages link.
+pub(crate) fn workbench_start() -> &'static str {
+    workbench::MAKE
 }
 
 /// Back to the page at `location`, the write landed.

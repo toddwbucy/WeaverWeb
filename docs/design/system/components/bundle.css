@@ -828,3 +828,92 @@ input[type=file] { font: var(--type-control); }
 @container cycle (max-width: 640px) {
   .cycle-lanes { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- the Workbench (Spec 6.6): one page, its steps left to right ---- */
+/* The page fills the window and never scrolls: the masthead, the job, the steps and the foot take
+   their height, the stage the rest, and a box too long for the stage scrolls on its own. Text is
+   the prose size. A window under 900px wide or 560px high scrolls as any page does, so nothing is
+   cut there or at a high zoom. */
+body:has(> .bench) { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.workspace.bench { flex: 1; min-height: 0; width: 100%; max-width: none; margin: 0; padding: 0; display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto; font: var(--type-prose); }
+.bench-head { display: flex; align-items: baseline; gap: var(--space-4); padding: var(--space-3) var(--gutter) 0; }
+.bench-head h1 { margin: 0; font: var(--type-pane-title); font-size: 22px; }
+.bench-head a { margin-left: auto; font: var(--type-nav); color: var(--dim); }
+.bench-steps { padding: var(--space-2) var(--gutter); }
+.bench-steps ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.bench-steps li > * { display: block; height: 100%; min-height: 56px; padding: var(--space-1) var(--space-3); border-bottom: 4px solid var(--line); border-radius: var(--r-ctl) var(--r-ctl) 0 0;
+  color: var(--dim); text-decoration: none; }
+.bench-steps b, .bench-steps small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bench-steps b { font: var(--type-nav); font-size: 17px; }
+.bench-steps small { font: var(--type-caption); }
+.bench-steps a { color: var(--fg); }
+.bench-steps li.done > * { border-bottom-color: var(--ok); }
+.bench-steps a:hover { background: var(--raise); }
+.bench-steps li.here > * { border-bottom-color: var(--on); background: var(--panel); color: var(--fg); }
+.bench-steps li.here b { font-weight: 600; }
+.bench-stage { min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-1) var(--gutter) var(--space-3); background: var(--bg); }
+.bench-stage > h2 { margin: 0; font: var(--type-title); font-size: 26px; }
+.bench-stage > #refusal > .note { margin: 0; color: var(--fg); font-size: 17px; }
+.bench-box { min-width: 0; min-height: 0; margin: 0; padding: var(--space-4) var(--space-5); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.bench-box > :first-child { margin-top: 0; }
+.bench-box > :last-child { margin-bottom: 0; }
+.bench-box h3 { margin: var(--space-4) 0 var(--space-1); font: var(--type-pane-title); }
+.bench-box ol, .bench-box ul { margin: 0; padding-left: var(--space-5); }
+.bench-box fieldset { margin: 0 0 var(--space-3); padding: 0; border: 0; min-width: 0; }
+.bench-box legend, fieldset.bench-box > legend { padding: 0; font: var(--type-pane-title); color: var(--fg); }
+fieldset.bench-box > legend { float: left; width: 100%; margin-bottom: var(--space-2); }
+fieldset.bench-box > legend + * { clear: both; }
+.bench-two { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); }
+.bench-two.wide { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.bench-pick { display: flex; align-items: flex-start; gap: var(--space-3); margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-ctl); color: var(--fg); font: var(--type-prose); }
+label.bench-pick { cursor: pointer; }
+label.bench-pick:hover { background: var(--surface-hover); }
+.bench-pick:has(input:checked) { border-color: var(--on); box-shadow: inset 0 0 0 1px var(--on); }
+.bench-pick input, .bench-check input { flex: none; width: 20px; height: 20px; margin: 4px 0 0; accent-color: var(--on); }
+.bench-pick b { display: block; font-weight: 600; }
+.bench-pick small { display: block; font: var(--type-cell); color: var(--dim); }
+.bench-check { display: flex; align-items: flex-start; gap: var(--space-3); font: var(--type-prose); color: var(--fg); }
+.bench-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.bench-fields.stacked { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.bench-fields label { color: var(--fg); font: var(--type-label); }
+.bench-fields input { display: block; width: 100%; height: 44px; margin-top: var(--space-1); font: var(--type-prose); }
+.bench-row { display: flex; align-items: flex-end; gap: var(--space-3); }
+.bench-row label { flex: 1; min-width: 0; }
+.bench-row button { height: 44px; white-space: nowrap; }
+.bench-compare { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-5); align-items: center; margin-top: var(--space-2); }
+.bench-compare p { margin: 0; line-height: 1.4; }
+.bench-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-5); margin: 0; }
+.bench-facts dt { color: var(--dim); }
+.bench-facts dd { margin: 0; }
+.bench-foot { display: flex; align-items: center; gap: var(--space-4); min-height: 68px; padding: var(--space-2) var(--gutter); border-top: 1px solid var(--line); background: var(--panel); color: var(--dim); }
+.bench-foot .btn { height: 44px; font-size: 17px; }
+.bench-go { display: flex; align-items: center; gap: var(--space-4); margin-left: auto; text-align: right; }
+.bench-go button, .bench-go .btn { height: 48px; min-width: 200px; padding: 0 var(--space-6); font-size: 19px; }
+/* A wide window reads larger and keeps its lines short: a box is as tall as what it holds, and no
+   column is drawn out past what a line of text can use. */
+@media (min-width: 2000px) {
+  .workspace.bench { font-size: 23px; }
+  .bench-head h1 { font-size: 28px; }
+  .bench-steps b { font-size: 22px; }
+  .bench-steps small { font-size: 18px; }
+  .bench-stage > h2 { font-size: 34px; }
+  .bench-two { grid-template-columns: repeat(2, minmax(0, 1180px)); align-content: start; align-items: start; grid-auto-rows: minmax(0, max-content); gap: var(--space-6); }
+  .bench-two.wide { grid-template-columns: minmax(0, 1440px) minmax(0, 920px); }
+  .bench-two > * { max-height: 100%; }
+  .bench-stage > .bench-box { max-width: 1440px; }
+  .bench-box { padding: var(--space-6) var(--space-8); }
+  .bench-box h3, .bench-box legend, fieldset.bench-box > legend { font-size: 25px; }
+  .bench-pick, .bench-check { font-size: 23px; }
+  .bench-pick small, .bench-box .note, .bench-box .mono, .bench-box code, .bench-fields label { font-size: 20px; }
+  .bench-fields input { height: 54px; font-size: 23px; }
+  .bench-box button { font-size: 20px; height: 48px; }
+  .bench-foot { min-height: 84px; }
+  .bench-foot .btn { height: 54px; font-size: 21px; }
+  .bench-go button, .bench-go .btn { height: 60px; min-width: 260px; font-size: 24px; }
+}
+@media (max-width: 900px), (max-height: 560px) {
+  body:has(> .bench) { height: auto; overflow: visible; }
+  .bench-steps ol { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) { .bench-two, .bench-two.wide, .bench-fields { grid-template-columns: minmax(0, 1fr); } }

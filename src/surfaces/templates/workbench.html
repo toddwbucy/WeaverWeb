@@ -1,0 +1,71 @@
+{% extends "instrument.html" %}
+{% block title %}Workbench - weaver-web{% endblock %}
+{% block root %} data-theme="light"{% endblock %}
+{% block head %}
+  {#- The slide between steps, this page's own: the browser's view
+      transition of two of its pages, and the module that says which way. -#}
+  <link rel="stylesheet" href="/assets/surfaces/workbench.css">
+  <link rel="expect" href="#bench-foot" blocking="render">
+  <script src="/assets/surfaces/workbench.js"></script>
+{% endblock %}
+{% block mainclass %} bench{% endblock %}
+{% block body %}
+{#- The Workbench (Spec 6.6): the job's name, the steps left to right, the
+    stage, and the foot with the one main button. The page never scrolls; a
+    box too long for the stage does. The main button submits the stage's one
+    form, bench-form, or is a link. -#}
+<div class="bench-head">
+  <h1>Make an agent</h1>
+  {%- if !agent.is_empty() %}
+  <span class="mono">{{ agent }}</span>
+  <a href="{{ crate::surfaces::setup::workbench_start() }}">Make another</a>
+  {%- else %}
+  <a href="/pair">The older New agent page</a>
+  {%- endif %}
+</div>
+<nav class="bench-steps" aria-label="Steps">
+  <ol>
+    {%- for t in tabs %}
+    <li{% if t.here %} class="here"{% else if t.done %} class="done"{% endif %}>
+      {%- if t.here %}<span aria-current="step"><b>{{ t.number }} {{ t.name }}</b>
+      {%- else if let Some(href) = t.href %}<a href="{{ href }}"><b>{{ t.number }} {{ t.name }}</b>
+      {%- else %}<span><b>{{ t.number }} {{ t.name }}</b>
+      {%- endif %}
+      {%- if let Some(result) = t.result %}<small>{{ result }}</small>{% endif %}
+      {%- if t.href.is_some() && !t.here %}</a>{% else %}</span>{% endif %}</li>
+    {%- endfor %}
+  </ol>
+</nav>
+<section class="bench-stage" aria-labelledby="bench-step" data-step="{{ number }}">
+  <h2 id="bench-step">{{ step.heading() }}</h2>
+  {%- if refused.is_empty() %}
+  <div id="refusal" class="refusal" aria-live="polite"></div>
+  {%- else %}
+  <div id="refusal" class="refusal" aria-live="polite">{{ refused|safe }}</div>
+  {%- endif %}
+  {%- match stage %}
+  {%- when Stage::Pair with (pair) %}{% include "workbench_pair.html" %}
+  {%- when Stage::Model with (model) %}{% include "workbench_model.html" %}
+  {%- when Stage::Place with (place) %}{% include "workbench_place.html" %}
+  {%- when Stage::Build %}
+  <div class="bench-box">
+    <p>The parts are chosen. This version builds the agent on the older pages: Confirm copies the model, checks it, and leads on to the agent.</p>
+  </div>
+  {%- when Stage::Kept with (facts) %}
+  <div class="bench-box">
+    <dl class="bench-facts">
+      {%- for (name, value) in facts %}
+      <dt>{{ name }}</dt><dd>{{ value }}</dd>
+      {%- endfor %}
+    </dl>
+  </div>
+  {%- endmatch %}
+</section>
+<div class="bench-foot" id="bench-foot">
+  {%- if let Some(href) = back %}
+  <a class="btn" href="{{ href }}">Back</a>
+  {%- endif %}
+  <span>Step {{ number }} of {{ tabs.len() }}</span>
+  {% include "workbench_go.html" %}
+</div>
+{% endblock %}

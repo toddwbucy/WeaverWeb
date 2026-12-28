@@ -97,8 +97,10 @@ pub fn chosen(headers: &HeaderMap) -> Option<&'static str> {
 pub fn apply(page: &str, theme: Option<&str>) -> String {
     const ROOT: &str = r#"<html lang="en">"#;
     const SELECT: &str = r#"<select name="theme""#;
+    // The Workbench's root, light where nothing is chosen (Spec 6.6).
+    const LIGHT: &str = r#"<html lang="en" data-theme="light">"#;
     let mut out = match theme {
-        Some(theme) => page.replacen(
+        Some(theme) => page.replacen(LIGHT, ROOT, 1).replacen(
             ROOT,
             &format!(r#"<html lang="en" data-theme="{theme}">"#),
             1,
@@ -292,5 +294,31 @@ mod tests {
 
         let fragment = "<p>no root and no drop-down</p>";
         assert_eq!(apply(fragment, Some("light")), fragment);
+    }
+
+    /// **A root drawn light stays light with no choice, and takes the
+    /// choice where there is one** (Spec 6.6, the Workbench's root), with
+    /// one `data-theme` in the result.
+    ///
+    /// Perturbation: drop the replacement of the light root by the bare one,
+    /// and a dark choice leaves the page light.
+    #[test]
+    fn a_root_drawn_light_keeps_light_until_another_theme_is_chosen() {
+        let light = PAGE.replace(
+            r#"<html lang="en">"#,
+            r#"<html lang="en" data-theme="light">"#,
+        );
+        for (choice, want) in [
+            (None, "light"),
+            (Some("light"), "light"),
+            (Some("dark"), "dark"),
+        ] {
+            let page = apply(&light, choice);
+            assert!(
+                page.contains(&format!(r#"<html lang="en" data-theme="{want}">"#)),
+                "{choice:?}: {page}"
+            );
+            assert_eq!(page.matches("data-theme").count(), 1, "{choice:?}: {page}");
+        }
     }
 }

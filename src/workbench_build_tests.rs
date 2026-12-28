@@ -25,7 +25,7 @@ use crate::verbs_tests::{Operated, operated_saying};
 use crate::workbench_tests::{drawn, open_step, reporting_rig};
 
 /// The Build step of `setup`, once it reads `words`, within ten seconds.
-async fn until(app: &axum::Router, setup: &str, session: &str, words: &str) -> String {
+pub(crate) async fn until(app: &axum::Router, setup: &str, session: &str, words: &str) -> String {
     let mut page = String::new();
     for _ in 0..200 {
         page = decoded(&drawn(app, &format!("/workbench/make/{setup}"), session).await);
@@ -51,7 +51,7 @@ async fn copies_asked(rig: &crate::setup_tests::Rig, n: usize) {
 }
 
 /// The parts of Build as the page draws them, each its state's word.
-fn parts(page: &str) -> Vec<String> {
+pub(crate) fn parts(page: &str) -> Vec<String> {
     let list = &page[page.find(r#"class="bench-parts""#).expect("the parts")..];
     let list = &list[..list.find("</ol>").expect("their end")];
     list.split("<li>")
@@ -65,12 +65,13 @@ fn parts(page: &str) -> Vec<String> {
 }
 
 /// The step's read again, and where it leads if it leads anywhere.
-async fn read_again(
+pub(crate) async fn read_again(
     app: &axum::Router,
     setup: &str,
     session: &str,
+    step: &str,
 ) -> (StatusCode, Option<String>, String) {
-    let uri = format!("/workbench/make/{setup}/now?step=build");
+    let uri = format!("/workbench/make/{setup}/now?step={step}");
     let (status, headers, body) = send_as(app, "GET", &uri, None, session).await;
     let to = headers
         .get("hx-redirect")
@@ -166,7 +167,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     let page = until(app, &karl, &ada, "The appliance reads the copy").await;
     assert_eq!(parts(&page), ["done", "done", "done", "now"], "{page}");
     assert_eq!(looked(), 0, "and no longer once it is made");
-    let (status, to, body) = read_again(app, &karl, &ada).await;
+    let (status, to, body) = read_again(app, &karl, &ada, "build").await;
     assert_eq!((status, to), (StatusCode::OK, None), "{body}");
     assert!(!body.contains("<html"), "{body}");
     assert_eq!(parts(&body), ["done", "done", "done", "now"], "{body}");
@@ -175,7 +176,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     rig.checks.release();
     let page = until(app, &karl, &ada, "Lay this schema").await;
     assert_eq!(open_step(&page), "State");
-    let (_, to, body) = read_again(app, &karl, &ada).await;
+    let (_, to, body) = read_again(app, &karl, &ada, "build").await;
     assert_eq!(to, Some(format!("/workbench/make/{karl}")), "{body}");
     assert_eq!((asked(), rig.transfers.asked()), (1, 1));
 
@@ -230,7 +231,8 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     rig.checks.takes_as(Some(true));
     assert_eq!(asked(), 1);
 
-    // **A check that does not pass** is asked once, and again on a press.
+    // **A check that does not pass** is asked once, and again on a press. It
+    // is said in a plain sentence first, the appliance's own words last.
     rig.checks.carries_as(true);
     rig.checks.answer(Answering::Outcome(
         1,
@@ -241,8 +243,27 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let page = until(app, &lena, &ada, "no such file").await;
     assert_eq!(parts(&page), ["done", "done", "done", "stopped"], "{page}");
+    assert!(
+        page.contains("<p>The appliance could not read the model's copy. Press Check the model")
+            && page.contains("words: model_unread (no such file).</p>"),
+        "{page}"
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(asked(), 2);
+    rig.checks.answer(Answering::Outcome(
+        1,
+        json!({"kind": "model_mismatch", "check": "file-type", "declared": "bf16",
+               "found": "absent", "path": "m-00001-of-00002.gguf"}),
+    ));
+    let (status, body) = press(app, &lena, &ada, &held).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let page = until(app, &lena, &ada, "is not the one you picked").await;
+    assert!(
+        page.contains("<p>The model's copy on the appliance is not the one you picked")
+            && page.contains("make another agent")
+            && page.contains("words: model_mismatch (file-type).</p>"),
+        "{page}"
+    );
     rig.checks.answer(Answering::Outcome(
         0,
         json!({"kind": "model_checked", "file_type": "bf16", "files": 2, "artifact": "m"}),
@@ -250,13 +271,16 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     until(app, &lena, &ada, "Lay this schema").await;
-    assert_eq!(asked(), 3);
+    assert_eq!(asked(), 4);
 
     // The reads and the press hold to the page's gates.
     let (_, bea) =
         crate::admin_tests::signed_in(app, s, &mut crate::passkeys_tests::authenticator(), "bea")
             .await;
-    assert_eq!(read_again(app, &lena, &bea).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        read_again(app, &lena, &bea, "build").await.0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         press(app, &lena, &bea, &held).await.0,
         StatusCode::FORBIDDEN
@@ -272,7 +296,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     .await
     .unwrap();
     assert_eq!(refused, ["schema lay", "setup confirm"]);
-    let (status, _, _) = read_again(app, &lena, "no-session").await;
+    let (status, _, _) = read_again(app, &lena, "no-session", "build").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -361,6 +385,30 @@ fn state_fields(page: &str) -> (String, String) {
         rest[..rest.find('"').unwrap()].to_owned()
     };
     (value(r#"name="staged""#), value(r#"name="schema""#))
+}
+
+/// **Basic laid on karl** by State's own press, for a test of a later step.
+pub(crate) async fn lay_basic(o: &mut Operated, setup: &str) {
+    let (app, ada) = (o.rig.app.clone(), o.ada_session.clone());
+    let at = format!("/workbench/make/{setup}");
+    let (staged, schema) = state_fields(&decoded(&drawn(&app, &at, &ada).await));
+    let fields = form(&[("staged", staged.as_str()), ("schema", schema.as_str())]);
+    let pressed = tokio::spawn(async move {
+        send_as(&app, "POST", &format!("{at}/state"), Some(fields), &ada).await
+    });
+    let (id, origin, sha256) = lay_asked(o).await;
+    let version = o
+        .rig
+        .store()
+        .schema_version(&origin)
+        .await
+        .unwrap()
+        .unwrap();
+    let laid = json!({"kind": "schema_laid", "sha256": sha256, "bytes": version.text.len(),
+                      "version": version.version, "origin": origin, "again": false});
+    o.admin_con.send(answer(id, laid, 0)).await;
+    let (status, _, body) = pressed.await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
 }
 
 /// **State stages the schema picked and then lays it** (Spec 6.6, 6.4,

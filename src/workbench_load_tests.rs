@@ -1,0 +1,399 @@
+//! conforms: web-the-workbenchs-loop-step-installs-the-text-it-showed
+//! conforms: web-the-workbench-loads-only-what-validated
+//!
+//! The Workbench's Loop and Load (Spec 6.6), against the real listener and
+//! a fake admin-con. No test reaches an agent.
+
+use axum::http::{StatusCode, header};
+use serde_json::json;
+
+use crate::admin_tests::{form, send_as};
+use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::loop_library::LOOPS;
+use crate::loop_tests::decoded;
+use crate::store::AgentId;
+use crate::store::loop_text::digest;
+use crate::verbs_tests::{Operated, dial_gate, operated_saying, take_verb};
+use crate::workbench_build_tests::{built, lay_basic, parts, read_again, until};
+use crate::workbench_tests::{drawn, open_step};
+
+const CEILING: [&str; 5] = ["show", "lay-schema", "install-loop", "validate", "load"];
+
+/// karl built with Basic laid, ada his operator: the setup, and his id.
+async fn laid(o: &mut Operated) -> (String, AgentId) {
+    let s = o.rig.store().clone();
+    let granted = crate::host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let setup = built(o).await;
+    state_is(o, "unloaded").await;
+    lay_basic(o, &setup).await;
+    (setup, o.karl.parse().unwrap())
+}
+
+async fn state_is(o: &Operated, state: &str) {
+    sqlx::query("UPDATE agent SET load_state = $2 WHERE agent_id = $1")
+        .bind(&o.karl)
+        .bind(state)
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+}
+
+fn said(id: u64, verb: &str, answer: serde_json::Value, exit: i32) -> FromClient {
+    FromClient::Verb {
+        id,
+        outcome: Some(VerbOutcome {
+            verb: verb.into(),
+            agent: "karl".into(),
+            exit_code: Some(exit),
+            answer: Some(answer),
+            raw_stdout: None,
+            stderr: None,
+            took: None,
+        }),
+        error: None,
+    }
+}
+
+/// No frame but an acknowledgement reaches admin-con within the receive
+/// bound: neither an install nor a verb.
+async fn nothing_asked(o: &mut Operated) {
+    while let Some(frame) = o.admin_con.recv().await {
+        assert!(matches!(frame, ToClient::Ack { .. }), "{frame:?}");
+    }
+}
+
+/// The value of the step's hidden field `name`.
+fn field(page: &str, name: &str) -> String {
+    let after = format!(r#"name="{name}" value=""#);
+    let at = page
+        .find(&after)
+        .unwrap_or_else(|| panic!("{name}: {page}"));
+    let rest = &page[at + after.len()..];
+    rest[..rest.find('"').unwrap()].to_owned()
+}
+
+fn posted(
+    o: &Operated,
+    uri: String,
+    fields: String,
+) -> tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, String)> {
+    let (app, session) = (o.rig.app.clone(), o.ada_session.clone());
+    tokio::spawn(async move { send_as(&app, "POST", &uri, Some(fields), &session).await })
+}
+
+/// **The Loop step installs the text it showed** (Spec 6.6, 7.4): the first
+/// library loop stands read, whole and with its digest, its button beside
+/// it; one press saves it as the agent's version and asks one install of
+/// it, as `default` at the cap shown; admin's refusal is drawn on the step,
+/// and the next press saves nothing again; installed, the step is done and
+/// Load opens. A press naming another digest than the library's, and a cap
+/// out of its range, ask nothing and save nothing, and neither does one of a
+/// person whose grants carry no install. A text pasted is saved and drawn
+/// back, its characters that do not show named, and installs nothing until
+/// a second press names it. An agent loaded from elsewhere with no loop of
+/// this server's leads to its own page.
+///
+/// Perturbations (each measured 2026-12-28): in `loops::version_of`, drop
+/// the digest's comparison, and the moved text's press saves a version;
+/// save whatever the head holds, and the second press writes a second one;
+/// in `press`, answer a paste's save as an install's end, and the text is
+/// not drawn back; in `install`, save before the grant is checked, and the
+/// press not granted leaves a version.
+#[tokio::test]
+async fn the_loop_step_installs_the_text_it_showed() {
+    let Some(mut o) = operated_saying(
+        &CEILING,
+        &[capability::LOOP, capability::NAMED, capability::MOVE],
+    )
+    .await
+    else {
+        return;
+    };
+    let (setup, karl) = laid(&mut o).await;
+    let s = o.rig.store().clone();
+    let (app, ada) = (o.rig.app.clone(), o.ada_session.clone());
+    let page_at = format!("/workbench/make/{setup}");
+    let post_at = format!("{page_at}/loop");
+    let bare = &LOOPS[0];
+
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert_eq!(open_step(&page), "Loop", "{page}");
+    assert!(
+        page.contains(bare.text.trim_end()),
+        "the whole text: {page}"
+    );
+    assert!(page.contains(bare.sha256), "{page}");
+    assert!(
+        page.contains(r#"class="primary">Install this loop</button>"#),
+        "{page}"
+    );
+    let fields = |sha256: &str, head: &str, cap: &str| {
+        form(&[
+            ("loop", bare.key),
+            ("sha256", sha256),
+            ("head", head),
+            ("cap", cap),
+        ])
+    };
+    for (sha256, cap, want) in [
+        (digest("another"), "8", StatusCode::CONFLICT),
+        (bare.sha256.to_owned(), "0", StatusCode::BAD_REQUEST),
+        (bare.sha256.to_owned(), "64", StatusCode::BAD_REQUEST),
+        (bare.sha256.to_owned(), "many", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _, body) = send_as(
+            &app,
+            "POST",
+            &post_at,
+            Some(fields(&sha256, "0", cap)),
+            &ada,
+        )
+        .await;
+        assert_eq!(status, want, "{body}");
+        assert_eq!(open_step(&body), "Loop");
+    }
+    let role = |sql: &'static str| {
+        let pool = s.pool.clone();
+        async move { sqlx::query(sql).execute(&pool).await.unwrap() }
+    };
+    role("UPDATE role SET verbs = array_remove(verbs, 'install-loop') WHERE name = 'operator'")
+        .await;
+    let held = decoded(&drawn(&app, &page_at, &ada).await);
+    assert!(
+        held.contains(r#"disabled aria-describedby="bench-why""#),
+        "{held}"
+    );
+    let ungranted = fields(bare.sha256, "0", "8");
+    let (status, _, body) = send_as(&app, "POST", &post_at, Some(ungranted), &ada).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    role("UPDATE role SET verbs = verbs || '{install-loop}' WHERE name = 'operator'").await;
+    assert!(s.loop_head(&karl).await.unwrap().is_none(), "nothing saved");
+
+    state_is(&o, "idle").await;
+    let loaded = decoded(&drawn(&app, &page_at, &ada).await);
+    assert_eq!(open_step(&loaded), "Loop", "{loaded}");
+    assert!(
+        loaded.contains(&format!(r#"href="/agents/{}""#, o.karl)),
+        "{loaded}"
+    );
+    assert!(loaded.contains("Unload the agent on its page"), "{loaded}");
+    state_is(&o, "unloaded").await;
+    nothing_asked(&mut o).await;
+
+    let pressed = posted(
+        &o,
+        post_at.clone(),
+        fields(&field(&page, "sha256"), &field(&page, "head"), "5"),
+    );
+    let id = install_asked(&mut o, bare.text, 5).await;
+    let refusal = json!({"kind": "loop_refused", "cause": "digest"});
+    o.admin_con.send(said(id, "install-loop", refusal, 1)).await;
+    let (status, _, body) = pressed.await.unwrap();
+    let body = decoded(&body);
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(open_step(&body), "Loop");
+    assert!(
+        body.contains("The appliance's words: loop_refused (cause digest)."),
+        "{body}"
+    );
+
+    let pressed = posted(
+        &o,
+        post_at.clone(),
+        fields(bare.sha256, &field(&body, "head"), "8"),
+    );
+    let id = install_asked(&mut o, bare.text, 8).await;
+    let done = json!({"kind": "loop_installed", "sha256": bare.sha256, "bytes": bare.text.len(),
+                      "name": "default", "max_decodes": 8});
+    o.admin_con.send(said(id, "install-loop", done, 0)).await;
+    let (status, headers, body) = pressed.await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(headers[header::LOCATION], page_at.as_str());
+    assert_eq!(s.loop_head(&karl).await.unwrap().unwrap().version, 1);
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert_eq!(open_step(&page), "Load", "{page}");
+    assert!(page.contains(&format!("{}, cap 8", bare.name)), "{page}");
+
+    // **A pasted text**: saved, drawn back and not installed.
+    let paste = decoded(&drawn(&app, &format!("{page_at}?step=loop&loop=paste"), &ada).await);
+    assert!(
+        paste.contains(r#"class="primary">Show this text</button>"#),
+        "{paste}"
+    );
+    let own = "# mine\u{200b}\nloop = 1\n";
+    let fields = form(&[("text", own), ("head", &field(&paste, "head"))]);
+    let (status, headers, body) = send_as(&app, "POST", &post_at, Some(fields), &ada).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        headers[header::LOCATION],
+        format!("{page_at}?step=loop").as_str()
+    );
+    nothing_asked(&mut o).await;
+    let head = s.loop_head(&karl).await.unwrap().unwrap();
+    assert_eq!((head.version, head.text.as_str()), (2, own));
+    let page = decoded(&drawn(&app, &format!("{page_at}?step=loop"), &ada).await);
+    assert!(page.contains(&digest(own)), "{page}");
+    assert!(
+        page.contains(r#"<span class="status fail">hidden</span>"#),
+        "{page}"
+    );
+    assert_eq!(field(&page, "loop"), head.loop_id);
+
+    // **The second press installs the version it names.**
+    let second = form(&[
+        ("loop", head.loop_id.as_str()),
+        ("sha256", &field(&page, "sha256")),
+        ("head", &field(&page, "head")),
+        ("cap", "3"),
+    ]);
+    let pressed = posted(&o, post_at.clone(), second);
+    let id = install_asked(&mut o, own, 3).await;
+    let done = json!({"kind": "loop_installed", "sha256": digest(own), "bytes": own.len(),
+                      "name": "default", "max_decodes": 3});
+    o.admin_con.send(said(id, "install-loop", done, 0)).await;
+    let (status, _, body) = pressed.await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(s.loop_head(&karl).await.unwrap().unwrap().version, 2);
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert!(page.contains("my own, cap 3"), "{page}");
+}
+
+/// The next install admin-con is asked, whole.
+async fn install_asked(o: &mut Operated, text: &str, cap: u64) -> u64 {
+    loop {
+        match o.admin_con.recv().await {
+            Some(ToClient::Ack { .. }) => {}
+            Some(ToClient::InstallLoop {
+                id,
+                sha256,
+                bytes,
+                name,
+                max_decodes,
+                ..
+            }) => {
+                assert_eq!(sha256, digest(text));
+                assert_eq!(bytes.decode().unwrap(), text.as_bytes());
+                assert_eq!((name.as_deref(), max_decodes), (Some("default"), Some(cap)));
+                return id;
+            }
+            other => panic!("expected the install, got {other:?}"),
+        }
+    }
+}
+
+/// **Load asks `load` only of what validated, and draws an answer only once
+/// it has come** (Spec 6.6): one press asks `validate` alone; while it is
+/// unanswered its part reads now and Load's waits, and a second press is
+/// refused; a `validate` admin refuses asks no load, its words on its part;
+/// validated, one `load` is asked, and the step's part reads done only
+/// after the agent's row reads loaded: between its answer and that the part
+/// reads now still and no press is offered. Talk opens once gate-con is
+/// connected too. A refusal is not drawn again after a load from elsewhere.
+///
+/// Perturbations (each measured 2026-12-28): in `load::validate_then_load`,
+/// go on whatever `validate` answered, and the refused one asks a load; give
+/// the place up at the load's answer, and the press is offered over it; in
+/// `loading`, draw Load done once `validate` ended, and its part reads so
+/// with no answer; lead on without the gate, and Talk opens early; keep a
+/// failure over a loaded agent, and it is drawn again after the unload.
+#[tokio::test]
+async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
+    let Some(mut o) = operated_saying(
+        &CEILING,
+        &[capability::LOOP, capability::NAMED, capability::MOVE],
+    )
+    .await
+    else {
+        return;
+    };
+    let (setup, _) = laid(&mut o).await;
+    let at = format!("/workbench/make/{setup}/loop");
+    let bare = &LOOPS[0];
+    let fields = [
+        ("loop", bare.key),
+        ("sha256", bare.sha256),
+        ("head", "0"),
+        ("cap", "8"),
+    ];
+    let pressed = posted(&o, at, form(&fields));
+    let id = install_asked(&mut o, bare.text, 8).await;
+    let done = json!({"kind": "loop_installed", "sha256": bare.sha256, "bytes": bare.text.len(),
+                      "name": "default", "max_decodes": 8});
+    o.admin_con.send(said(id, "install-loop", done, 0)).await;
+    assert_eq!(pressed.await.unwrap().0, StatusCode::SEE_OTHER);
+    let (app, ada) = (o.rig.app.clone(), o.ada_session.clone());
+    let page_at = format!("/workbench/make/{setup}");
+    let post_at = format!("{page_at}/load");
+    let press = || {
+        let (app, uri, ada) = (app.clone(), post_at.clone(), ada.clone());
+        async move { send_as(&app, "POST", &uri, Some(String::new()), &ada).await }
+    };
+
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert_eq!(open_step(&page), "Load", "{page}");
+    assert_eq!(parts(&page), ["waits", "waits", "waits"], "{page}");
+    assert!(
+        page.contains(r#"class="primary">Validate and load</button>"#),
+        "{page}"
+    );
+
+    let (status, _, body) = press().await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "validate");
+    let page = until(&app, &setup, &ada, "starts nothing").await;
+    assert_eq!(parts(&page), ["now", "waits", "waits"], "{page}");
+    let (status, _, body) = press().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let refusal = json!({"kind": "invalid", "member": "model"});
+    o.admin_con.send(said(id, "validate", refusal, 1)).await;
+    let page = until(&app, &setup, &ada, "did not pass the agent's parts").await;
+    assert_eq!(parts(&page), ["stopped", "waits", "waits"], "{page}");
+    assert!(page.contains("invalid (member model)"), "{page}");
+    assert!(
+        page.contains("Put right what it names, then press Validate and load again."),
+        "{page}"
+    );
+    nothing_asked(&mut o).await;
+    state_is(&o, "idle").await;
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert_eq!(parts(&page), ["done", "done", "now"], "{page}");
+    state_is(&o, "unloaded").await;
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert_eq!(parts(&page), ["waits", "waits", "waits"], "{page}");
+
+    let (status, _, body) = press().await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "validate");
+    let done = json!({"kind": "validated"});
+    o.admin_con.send(said(id, "validate", done, 0)).await;
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "load");
+    let page = until(&app, &setup, &ada, "moves into the cards").await;
+    assert_eq!(parts(&page), ["done", "now", "waits"], "{page}");
+
+    let state = json!({"kind": "state", "state": "idle"});
+    o.admin_con.send(said(id, "load", state, 0)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert_eq!(parts(&page), ["done", "now", "waits"], "{page}");
+    let (status, _, body) = press().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    state_is(&o, "idle").await;
+    let page = until(&app, &setup, &ada, "It connects by itself").await;
+    assert_eq!(open_step(&page), "Load");
+    assert_eq!(parts(&page), ["done", "done", "now"], "{page}");
+
+    let _gate = dial_gate(&o).await;
+    let mut to = None;
+    for _ in 0..100 {
+        (_, to, _) = read_again(&app, &setup, &ada, "load").await;
+        if to.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(to, Some(page_at.clone()));
+}

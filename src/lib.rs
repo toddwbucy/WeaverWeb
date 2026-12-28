@@ -107,6 +107,7 @@ mod loop_grid_tests;
 mod loop_hand_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_install_tests;
+pub mod loop_library;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -222,5 +223,7 @@ mod verbs_tests;
 mod wire_test_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod workbench_build_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod workbench_load_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod workbench_tests;

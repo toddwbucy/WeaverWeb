@@ -1,0 +1,6 @@
+{#- Load (Spec 6.6): the parts in order, each as it stands, its answer
+    drawn once it has come. -#}
+<form id="bench-form" method="post" action="/workbench/make/{{ setup_id }}/load" hx-post="/workbench/make/{{ setup_id }}/load" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button"></form>
+<div class="bench-box" aria-live="polite">
+  {% include "workbench_now.html" %}
+</div>

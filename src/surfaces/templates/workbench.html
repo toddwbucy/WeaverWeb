@@ -49,6 +49,8 @@
   {%- when Stage::Place with (place) %}{% include "workbench_place.html" %}
   {%- when Stage::Build with (parts) %}{% let parts = Some(parts) %}{% include "workbench_build.html" %}
   {%- when Stage::State with (state) %}{% include "workbench_state.html" %}
+  {%- when Stage::Loop with (loops) %}{% include "workbench_loop.html" %}
+  {%- when Stage::Load with (parts) %}{% let parts = Some(parts) %}{% include "workbench_load.html" %}
   {%- when Stage::Later with (said) %}
   <div class="bench-box">
     <p>{{ said }}</p>

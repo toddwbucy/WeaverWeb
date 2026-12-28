@@ -11461,7 +11461,9 @@ copy alone: once the setup is confirmed, the check is asked whatever version the
 row written after a build stopped is drawn in place of its words, and a copy begun on the older
 page holds the button while it runs. **The step is read again every 3 seconds while its button
 is held**, without refreshing the session's last use (`GET /workbench/make/{su}/now`), and
-leads on once another step comes next.
+leads on once another step comes next. **A failure on a step opens with a plain sentence and
+what to do**, and the appliance's own words, a refusal's `kind` among them, stand last, so none
+is renamed and none is read first.
 
 **State lays the schema, "Lay this schema"**: the list holds one entry, **Basic**, the version of
 Template 1 that Weaver Web's own migration made (section 6.4), so a person's later save of that
@@ -11473,19 +11475,24 @@ person's grants, the connection or the agent's state do not carry the lay. The s
 the button that a schema is laid once, and that another later means a new agent.
 
 **Loop is picked from a list and read before it is installed**, "Install this loop" (section
-7.4's loop library). The list holds the library's loops and "Paste my own". The picked
-loop's whole text stands in its own scrolling box, with its SHA-256 and the count of its
-characters that do not show, and **the button stands with the text on the same screen**,
-since an install is a person's click alone (section 2.17). A pasted text is first saved and
-drawn back, and installed by a second press. The post saves the text as the agent's next
-loop version, unless the head already holds it, and then installs that version as `default`
-at the cap shown, 8 unless changed, with gate-con enrolled after it (section 8.2).
+7.4's loop library). The list holds the library's loops and "Paste my own". The picked loop's
+whole text stands in its own scrolling box, with its SHA-256 and the count of its characters
+that do not show, and **the button stands with the text on the same screen**, since an install
+is a person's click alone (section 2.17). A pasted text is first saved and drawn back, and
+installed by a second press. The post saves the text as the agent's next loop version, unless
+the head already holds it, and then installs that version as `default` at the cap shown, 8
+unless changed, with gate-con enrolled after it (section 8.2). The admission and the grant come
+before the save, so a press refused there leaves no version. **An agent loaded with no loop of
+this server's to talk through** leads to its own page, since an agent is unloaded there before
+a loop is installed.
 
-**Load is one click, "Validate and load"**: the person's `validate`, then their `load`
-**only where `validate` exits 0**, as two of the person's own asks under one admission, as
-the reload of section 6.3 runs its two. Each has its own record and its answer is drawn
-**once it has come and never before**, a refusal in its words. The step then waits for
-gate-con's connection, which opens Talk.
+**Load is one click, "Validate and load"**: the person's `validate`, then their `load` **only
+where `validate` exits 0**, as two of the person's own asks under one admission, as the reload
+of section 6.3 runs its two. Each has its own record and its answer is drawn **once it has come
+and never before**, a refusal in its words. **Load reads done once the agent's row reads
+loaded**, which the trace moves and the answer does not, so the step holds its place for up to
+a minute after the answer and says so where the row never moves. The step then waits for
+gate-con's connection, which opens Talk. A refusal is drawn no more once the agent was loaded.
 
 **Talk** is the agent's chat of section 6.5 in the page's shape: the same form, the same turn
 route, the same held turns. **It opens on the agent's past talk**, below.
@@ -11575,6 +11582,36 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-workbenchs-state-step-stages-and-then-lays-one-schema
+```
+
+```graph
+node: web-the-workbenchs-loop-step-installs-the-text-it-showed
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-workbenchs-loop-step-installs-the-text-it-showed
+```
+
+```graph
+node: web-a-library-loop-is-the-agent-repositorys-file-unchanged
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-library-loop-is-the-agent-repositorys-file-unchanged
+```
+
+```graph
+node: web-the-workbench-loads-only-what-validated
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-workbench-loads-only-what-validated
 ```
 
 ## 7. The seams
@@ -18047,6 +18084,9 @@ ran.
 | every Workbench step has one main button at its foot: one primary element on the page, inside the foot, and one step marked open (section 6.6) | perturbation in `src/workbench_tests.rs`, `every_workbench_step_has_one_main_button_at_its_foot`: give Model's look-up button the class `primary`, and the page holds two (measured 2026-12-28); `the_list_of_appliances_is_read_again_and_an_unchanged_one_is_204` for Pair with an appliance waiting |
 | a build runs its parts in order and stops at the first failure: one press begins the copy, waits for the agent to be made and its grants read, and then asks the one check; a part that fails or does not pass ends the build, said on the step with what to do next, and nothing after it is asked; a second press while one runs begins nothing (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `a_build_runs_its_parts_in_order_and_stops_at_the_first_failure`: ask the check before the agent is made, and it is asked early; let the wait's end answer as made, and a check of no agent is asked; ask again where one did not pass, and it is asked twice; take the place whatever holds it, and a second press begins another; hold a confirmed setup to the page's version, and the press after a stop is refused; and in `src/grants_again_tests.rs`, `an_empty_ceiling_is_read_again_soon_while_a_build_waits`: leave the waiting build unread by the retry, and the ceiling is not read within the bound (each measured 2026-12-28) |
 | the Workbench's State step stages the schema picked and then lays it, one of the list alone: one press stages the version over the one staged when the page was read and asks one lay, as the person; a version outside the list, or a staging that moved since, asks none; admin's refusal is drawn on the step, and the next press stages nothing again; laid, the step is done and Loop opens (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `state_stages_the_schema_picked_and_then_lays_it`: drop the staging, and the lay is refused as stale; drop the list's check, and a version outside it is staged; ask the lay whatever the staging answered, and the moved staging's press sends it (each measured 2026-12-28) |
+| the Workbench's Loop step installs the text it showed: the picked loop's whole text and its digest stand beside the one button; the press names that digest, and one that is no longer the text's asks nothing; a library loop is saved as the agent's next version unless the head holds it already, and that version is installed as `default` at the cap shown; a text pasted is saved and drawn back, and installed by a second press alone; a press not granted saves nothing; admin's refusal is drawn on the step (sections 6.6, 7.4) | perturbation in `src/workbench_load_tests.rs`, `the_loop_step_installs_the_text_it_showed`: drop the digest's comparison, and the moved text's press saves a version; save whatever the head holds, and the second press writes a second one; answer a paste's save as an install's end, and the text is not drawn back; save before the grant is checked, and the press not granted leaves a version (each measured 2026-12-28) |
+| the Workbench loads only what validated and draws an answer only once it has come: one press asks `validate` and then, only where it exits 0, `load`; while an ask is unanswered its part reads now and the next waits; a refusal stands on its own part and the load is not asked; a second press while the two run is refused; Talk opens once the agent reads loaded and gate-con is connected (section 6.6) | perturbation in `src/workbench_load_tests.rs`, `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come`: go on whatever `validate` answered, and the refused one asks a load; give the place up at the load's answer, and the press is offered over it; draw Load done once `validate` ended, and its part reads so with no answer; lead on without the gate, and Talk opens early; keep a failure over a loaded agent, and it is drawn again after the unload (each measured 2026-12-28) |
+| a library loop is WeaverAgent's file unchanged: its text in the binary has the digest its entry names, its commit is a whole one, and it holds no character that does not show (section 7.4) | perturbation in `src/loop_library.rs`, `a_library_loop_is_the_agent_repositorys_file_unchanged`: change one character of the file, and its digest is not the entry's (measured 2026-12-28) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

@@ -333,6 +333,9 @@ pub(super) struct Look {
     pub(super) repository: Option<String>,
     #[serde(default)]
     pub(super) revision: Option<String>,
+    /// The Workbench's Loop entry (Spec 6.6), never this page's.
+    #[serde(skip)]
+    pub(super) pick: Option<String>,
 }
 
 /// What the page's form asked, parsed before the gate.
@@ -679,11 +682,7 @@ pub(super) async fn drawn(
     setup_id: &str,
     here: Page,
 ) -> Response {
-    let look = Look {
-        repository: None,
-        revision: None,
-    };
-    page(store, seams, headers, setup_id, look, here).await
+    page(store, seams, headers, setup_id, Look::default(), here).await
 }
 
 /// **The page a pick was posted from**: an adapter's from the Adapter

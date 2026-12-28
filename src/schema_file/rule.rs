@@ -228,7 +228,7 @@ pub(super) fn rule_of(
         return Err(bad_table("names a table the file declares".into()));
     };
     if fixed::shape(&table.name).is_some() {
-        return Err(bad_table("names none of the nine tables".into()));
+        return Err(bad_table("names no fixed table".into()));
     }
     if let Some(search) = &table.search {
         return Err(bad_table(format!(

@@ -72,7 +72,7 @@ pub const REMOVED_NOT_APPROVED: &str =
     "The row was removed since the page was read, so it is not approved. Nothing was written.";
 /// The refusal of an Approve on a table whose rows carry no approval.
 pub const NO_APPROVAL_HERE: &str =
-    "This table's rows carry no approval: only routes, supervisory and tools do.";
+    "This table's rows carry no approval: only routes, supervisory, tools and queries do.";
 pub const CLEAR_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/clear";
 
 /// **The most rows the pane lists**; a line says how many more the table
@@ -340,7 +340,7 @@ pub fn object_of(
 }
 
 /// **The row the fields spell, judged** by the table's column rules, then
-/// by its table's checks where it is one of the nine, a typed approval
+/// by its table's checks where it is a fixed one, a typed approval
 /// refused, and `origin` `operator` where some named append names the
 /// table (`appended`; `schema_file::fixed_rows`).
 pub fn judged(
@@ -467,7 +467,7 @@ pub struct RowsView {
     pub versions: Vec<VersionLine>,
     pub versions_said: Option<String>,
     pub outcome: Option<String>,
-    /// The notes over one of the nine tables (`schema_file::fixed_rows`):
+    /// The notes over one of the fixed tables (`schema_file::fixed_rows`):
     /// `routes`'s order, the approval's rule.
     pub notes: Vec<&'static str>,
     /// What the table's checks say of its rows as stored: each row a value
@@ -811,10 +811,11 @@ impl RowsView {
     }
 }
 
-/// **What one of the nine tables' checks say of its live rows**, each a
+/// **What one of the fixed tables' checks say of its live rows**, each a
 /// sentence naming the row by its key: a value its table's check refuses,
 /// a chained pair no `state_output` row holds, the rows not approved, an
-/// empty `routes` and a 17th `group` route; and of a table some named
+/// empty `routes`, a 17th `group` route and a query out of its place
+/// ([`schema_file::fixed_rows::query_misplaced`]); and of a table some named
 /// append names (`appended`), the rows whose `origin` is not `operator`.
 /// The same checks refuse Install state (`link::state_install`); here they
 /// warn of rows stored before a rule, and no save is refused for them.
@@ -854,6 +855,17 @@ pub async fn warnings_of(
             "The row whose key is {} {}; Install state refuses until the table holds 16 or fewer.",
             objects[at].0,
             fixed_rows::GROUP_ROUTES_SAID
+        ));
+    }
+    if table == schema_file::fixed::QUERIES
+        && let Some(staged) = store.staged_schema(id).await?
+        && let Ok(file) = schema_file::parse_saved(staged.version.text.as_bytes())
+        && let Some((at, r)) =
+            fixed_rows::query_misplaced(objects.iter().map(|(_, o)| o), &file.queries)
+    {
+        said.push(format!(
+            "The row whose key is {}: {r}. Install state refuses while it stands.",
+            objects[at].0
         ));
     }
     if fixed_rows::approves(table) {
@@ -1363,7 +1375,7 @@ pub async fn remove(
     }
 }
 
-/// **Approve a row** (`POST`) of `routes`, `supervisory` or `tools`, over
+/// **Approve a row** (`POST`) of `routes`, `supervisory`, `tools` or `queries`, over
 /// the version read (Spec 6.4): the order of a row write, then the person's
 /// `operator` role on the agent, refused 403 with one record; the head's
 /// values with `approved_by` the person's `pe-` identity and `approved_at`

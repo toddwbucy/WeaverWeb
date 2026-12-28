@@ -1,7 +1,7 @@
 //! conforms: web-a-library-loop-is-the-agent-repositorys-file-unchanged
 //!
 //! **The loop library** (Spec 7.4): the loops Weaver Web offers in a list,
-//! each a file of WeaverAgent's `loop-runner/library/`, copied byte for byte
+//! each a file of WeaverAgent's, copied byte for byte
 //! with the commit it was read at and carried in the binary. A loop enters
 //! by its file and one entry of [`LOOPS`]. It is installed as any other: a
 //! person reads its text, and the press saves it as the agent's own version
@@ -19,7 +19,10 @@ pub struct LibraryLoop {
     /// The schema it needs laid first; none where it reads and writes no
     /// state.
     pub schema: Option<&'static str>,
-    /// Its file's name in WeaverAgent's `loop-runner/library/`.
+    /// The name it is laid under, which a route names, and its cap.
+    pub laid_as: &'static str,
+    pub cap: u64,
+    /// Its file in WeaverAgent's repository.
     pub file: &'static str,
     /// WeaverAgent's commit the file was read at.
     pub commit: &'static str,
@@ -30,16 +33,37 @@ pub struct LibraryLoop {
 }
 
 /// **The list**, in the order it is offered.
-pub const LOOPS: [LibraryLoop; 1] = [LibraryLoop {
-    key: "bare",
-    name: "Bare",
-    said: "Answers each message by itself. It keeps nothing from one message to the next.",
-    schema: None,
-    file: "bare.py",
-    commit: "3d54fb6d0675735ac14ca38f3be41702b24bf8fd",
-    sha256: "9e0e49f4793fb4be898edf47d2214cf9cc2867f731c7c08ef5d4fb10d4b9197f",
-    text: include_str!("loop_library/bare.py"),
-}];
+pub const LOOPS: [LibraryLoop; 2] = [
+    LibraryLoop {
+        key: "bare",
+        name: "Bare",
+        said: "Answers each message by itself. It keeps nothing from one message to the next.",
+        schema: None,
+        laid_as: crate::link::admin_service::DEFAULT_LOOP,
+        cap: 8,
+        file: "loop-runner/library/bare.py",
+        commit: "3d54fb6d0675735ac14ca38f3be41702b24bf8fd",
+        sha256: "9e0e49f4793fb4be898edf47d2214cf9cc2867f731c7c08ef5d4fb10d4b9197f",
+        text: include_str!("loop_library/bare.py"),
+    },
+    LibraryLoop {
+        key: "chat",
+        name: "Chat",
+        said: "Keeps the conversation. Searches its memory after /remember.",
+        schema: Some(crate::template_library::TEMPLATES[0].version_id),
+        laid_as: "chat",
+        cap: 8,
+        file: "templates/chat/1/loop.py",
+        commit: crate::template_library::TEMPLATES[0].commit,
+        sha256: crate::template_library::TEMPLATES[0].loop_sha256,
+        text: crate::template_library::TEMPLATES[0].loop_text,
+    },
+];
+
+/// The loop whose text has the digest `sha256`.
+pub fn of_digest(sha256: &str) -> Option<&'static LibraryLoop> {
+    LOOPS.iter().find(|l| l.sha256 == sha256)
+}
 
 /// The loop a post or an address names.
 pub fn named(key: &str) -> Option<&'static LibraryLoop> {

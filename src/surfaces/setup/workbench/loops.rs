@@ -23,7 +23,7 @@ use crate::surfaces::reading::Seams as Reading;
 pub(super) const INSTALL: &str = "Install this loop";
 pub(super) const SHOW: &str = "Show this text";
 /// The cap a loop is installed at unless the person changes it.
-pub(super) const CAP: u64 = 8;
+const CAP: u64 = 8;
 /// The list's entry for a text of the person's own.
 const PASTE: &str = "paste";
 /// The list's entry for the version saved last.
@@ -66,29 +66,64 @@ pub(super) struct ToRead {
     pub(super) sha256: String,
     pub(super) lines: usize,
     pub(super) unshown: Option<String>,
-    /// The schema it needs laid that is not.
+    /// The schema it needs laid that is not, by its name.
     pub(super) needs: Option<&'static str>,
 }
 
-/// **The loop installed last, as the strip says it**: its name and cap.
-/// None where none landed, or its gate is not enrolled.
+/// **The name the agent's talk is routed to** (Spec 6.6), once its state
+/// stands installed: the one loop its routes lead to. None before that,
+/// when the route is still to be written, and where its routes lead to more
+/// than one.
+async fn routed(store: &Store, agent: &AgentId) -> anyhow::Result<Option<String>> {
+    let Some(laid) = store.schema_laid(agent).await? else {
+        return Ok(None);
+    };
+    if !store.state_stands(agent, &laid.version_id).await? {
+        return Ok(None);
+    }
+    let rows = store
+        .state_rows(agent, crate::schema_file::fixed::ROUTES)
+        .await?;
+    let mut names: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| {
+            super::start::unapproved(row)?
+                .get("loop")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    Ok(names.pop_first().filter(|_| names.is_empty()))
+}
+
+/// **The loop the agent's talk goes through**: its name, digest and cap, the
+/// one laid last under the name its route leads to, or the one laid last
+/// before a route stands.
+pub(super) async fn talks(
+    store: &Store,
+    agent: &AgentId,
+) -> anyhow::Result<Option<(String, String, i32)>> {
+    let routed = routed(store, agent).await?;
+    store.loop_installed(agent, routed.as_deref()).await
+}
+
+/// **The loop the talk goes through, as the strip says it**: its name and
+/// cap. None where none landed, or its gate is not enrolled.
 pub(super) async fn installed(store: &Store, agent: &AgentId) -> anyhow::Result<Option<String>> {
     let live = store
         .agent(agent)
         .await?
         .is_some_and(|row| row.gate.state == crate::link::register::CredentialState::Live);
-    let Some((sha256, cap)) = store.loop_installed(agent).await?.filter(|_| live) else {
+    let Some((_, sha256, cap)) = talks(store, agent).await?.filter(|_| live) else {
         return Ok(None);
     };
-    let name = LOOPS
-        .iter()
-        .find(|l| l.sha256 == sha256)
-        .map_or("my own", |l| l.name);
+    let name = loop_library::of_digest(&sha256).map_or("my own", |l| l.name);
     Ok(Some(format!("{name}, cap {cap}")))
 }
 
 /// **The step read**: `picked` is the entry the address names; with none,
-/// the version saved last, or the library's first.
+/// the version saved last, or the loop made for the schema laid, or the
+/// library's first.
 pub(super) async fn stage(
     store: &Store,
     reading: Option<&Reading>,
@@ -104,7 +139,12 @@ pub(super) async fn stage(
     // The head's own entry where the library holds its text.
     let first = head
         .as_ref()
-        .and_then(|h| LOOPS.iter().find(|l| l.sha256 == h.sha256))
+        .and_then(|h| loop_library::of_digest(&h.sha256))
+        .or_else(|| {
+            LOOPS
+                .iter()
+                .find(|l| l.schema.is_some() && l.schema == laid)
+        })
         .unwrap_or(&LOOPS[0]);
     let key = match picked {
         Some(PASTE) => PASTE,
@@ -161,7 +201,9 @@ pub(super) async fn stage(
                 l.name.to_owned(),
                 l.text.to_owned(),
                 l.sha256.to_owned(),
-                l.schema.filter(|needed| laid != Some(*needed)),
+                l.schema
+                    .filter(|needed| laid != Some(*needed))
+                    .map(|needed| super::state::choice_name(needed).unwrap_or(needed)),
             )
         }),
     };
@@ -195,7 +237,10 @@ pub(super) async fn stage(
             entries,
             read,
             head: head.map_or(0, |h| h.version),
-            cap: CAP,
+            cap: match key {
+                SAVED | PASTE => CAP,
+                key => loop_library::named(key).map_or(CAP, |l| l.cap),
+            },
         },
         go,
     ))
@@ -323,8 +368,10 @@ async fn version_of(
     }
 }
 
-/// **The version installed as `default` at `cap`, gate-con enrolled after
-/// it** (Spec 7.4, 8.2), in the loops' own order: the admission and the
+/// **The version installed at `cap`, gate-con enrolled after it** (Spec 7.4,
+/// 8.2), under the name the agent's route leads to ([`routed`]), or before
+/// one stands the library's name for a text of the library's and `default`
+/// for any other, in the loops' own order: the admission and the
 /// grant before anything is saved or read, so a press shed or not granted
 /// leaves no version, and the ask in a task the request cannot cut.
 #[cfg(feature = "enrollment")]
@@ -371,8 +418,17 @@ async fn install(
         Ok(None) => return Some((StatusCode::NOT_FOUND, NO_SUCH_VERSION).into_response()),
         Err(e) => return Some(fault(e)),
     };
+    // **Once a route stands the loop is laid where it leads**, so the loop
+    // installed is the one that answers.
+    let laid_as = match routed(store, &a.id).await {
+        Ok(Some(name)) => name,
+        Ok(None) => loop_library::of_digest(&version.sha256)
+            .map_or(crate::link::admin_service::DEFAULT_LOOP, |l| l.laid_as)
+            .to_owned(),
+        Err(e) => return Some(fault(e)),
+    };
     let install = LoopInstall::new(&version.loop_id, &version.sha256, version.text.into_bytes())
-        .and_then(|i| i.named(crate::link::admin_service::DEFAULT_LOOP, Some(press.cap)));
+        .and_then(|i| i.named(&laid_as, Some(press.cap)));
     let install = match install {
         Ok(install) => install,
         Err(why) => {

@@ -3,7 +3,7 @@
 use super::*;
 
 /// The passage as read, from its heading on.
-const COPY: &str = include_str!("schema-file-3d54fb6d.md");
+const COPY: &str = include_str!("schema-file-e2398e3f.md");
 
 /// The passage's text with its line breaks as spaces, so a phrase the copy
 /// wraps is found whole.
@@ -462,7 +462,7 @@ fn each_refusal_of_an_append_names_its_member() {
         format!("[[append]]\nname = \"keep\"\ntable = \"{table}\"\nbinding = [{binding}]\n")
     };
     let cases: Vec<(String, Word, &str)> = vec![
-        // The table: undeclared, one of the nine, keyed other than by one
+        // The table: undeclared, a fixed one, keyed other than by one
         // integer column.
         (
             noted(&a("nothing", GOOD_BINDING)),
@@ -650,14 +650,15 @@ fn the_appends_are_bounded() {
     assert_eq!((r.word, r.field.as_str()), (Word::BadValue, "append"));
 }
 
-/// **The nine shapes are the copy's**: each row of the copy's table, its
+/// **The fixed shapes are the copy's**: each row of the copy's table, its
 /// key and each column's name, type and flag (`?` optional), against
-/// [`fixed::NINE`], in the copy's order; the row naming three tables
-/// gives each the one shape.
+/// [`fixed::FIXED`], in the copy's order; the row naming three tables
+/// gives each the one shape. The copy states `queries` in a sentence of its
+/// own, not in the table, so it is read from there.
 ///
-/// Perturbation: change any column's type in `NINE`, and this fails.
+/// Perturbation: change any column's type in `FIXED`, and this fails.
 #[test]
-fn the_nine_shapes_are_the_agents_as_read() {
+fn the_fixed_shapes_are_the_agents_as_read() {
     /// A table as the copy's row names it: name, key, and each column's
     /// name, type and whether it is required.
     type Read = (String, Vec<String>, Vec<(String, String, bool)>);
@@ -695,7 +696,7 @@ fn the_nine_shapes_are_the_agents_as_read() {
             read.push((name, key.clone(), columns.clone()));
         }
     }
-    let ours: Vec<Read> = fixed::NINE
+    let ours: Vec<Read> = fixed::FIXED
         .iter()
         .map(|s| {
             (
@@ -708,7 +709,33 @@ fn the_nine_shapes_are_the_agents_as_read() {
             )
         })
         .collect();
-    assert_eq!(read, ours);
+    assert_eq!(read, ours[..9]);
+    // `queries`: "the key `name`, then `purpose` text, ... every one
+    // required but `frame`".
+    let start = COPY.find("**`queries` stands beside the nine").unwrap();
+    let said = COPY[start..].replace('\n', " ");
+    let said = &said[said.find("the key `name`").unwrap()..];
+    let said = &said[..said.find("every one required but `frame`").unwrap()];
+    let words: Vec<&str> = said.split('`').collect();
+    let named: Vec<(String, String, bool)> = words[1..]
+        .chunks(2)
+        .filter(|c| c.len() == 2)
+        .map(|c| {
+            let typed = c[1]
+                .split([' ', ','])
+                .find(|w| !w.is_empty() && *w != "then");
+            let typed = if c[0] == "name" {
+                "text"
+            } else {
+                typed.unwrap()
+            };
+            (c[0].to_owned(), typed.to_owned(), c[0] != "frame")
+        })
+        .collect();
+    assert_eq!(
+        ours[9],
+        ("queries".to_owned(), vec!["name".to_owned()], named)
+    );
 }
 
 /// The file of the shapes given, written whole.
@@ -726,16 +753,16 @@ fn shaped(names: &[&str]) -> String {
     })
 }
 
-/// **The nine together parse, and so does `routes` alone**; the eight come
+/// **All the fixed tables parse together, and so does `routes` alone**; the eight come
 /// together or not at all, a file lacking one naming the first missing;
 /// `declares_routes` says whether the lay will take the file.
 ///
 /// Perturbation: drop the together rule, and seven of the eight parse.
 #[test]
 fn the_eight_come_together_and_routes_alone() {
-    let all: Vec<&str> = fixed::NINE.iter().map(|s| s.name).collect();
+    let all: Vec<&str> = fixed::FIXED.iter().map(|s| s.name).collect();
     let file = parse(shaped(&all).as_bytes()).unwrap();
-    assert_eq!(file.tables.len(), 9);
+    assert_eq!(file.tables.len(), 10);
     assert!(file.declares_routes());
     assert!(
         parse(shaped(&["routes"]).as_bytes())
@@ -763,7 +790,7 @@ fn a_fixed_table_keeps_its_shape() {
         1,
     ) + "\n[[table.column]]\nname = \"position\"\ntype = \"integer\"\nrequired = true\n";
     assert!(parse(moved.as_bytes()).is_ok(), "{moved}");
-    let risky = shaped(&fixed::NINE[..8].iter().map(|s| s.name).collect::<Vec<_>>());
+    let risky = shaped(&fixed::FIXED[..8].iter().map(|s| s.name).collect::<Vec<_>>());
     let cases: Vec<(String, &str)> = vec![
         (
             routes.replace(

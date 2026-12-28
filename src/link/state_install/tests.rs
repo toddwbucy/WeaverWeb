@@ -1,5 +1,5 @@
-//! **Install state and the nine tables' rows** (Spec 6.4 and 7.9): an
-//! install of a schema declaring the nine refuses a row its table's check
+//! **Install state and the fixed tables' rows** (Spec 6.4 and 7.9): an
+//! install of a schema declaring them refuses a row its table's check
 //! refuses, a row of `routes`, `supervisory` or `tools` not approved, an
 //! empty `routes` and a chained pair no `state_output` row holds; an
 //! install that sends keeps each row by its place in its table.
@@ -10,16 +10,16 @@ use chrono::Utc;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::schema_file::fixed::NINE;
+use crate::schema_file::fixed::FIXED;
 use crate::schema_file::row::judge_object;
 use crate::store::state_row::RowSource;
 
 const BEA: &str = "pe-00000000000000b0";
 
-fn nine() -> SchemaFile {
+fn ten() -> SchemaFile {
     SchemaFile {
         about: None,
-        tables: NINE.iter().map(|s| s.table()).collect(),
+        tables: FIXED.iter().map(|s| s.table()).collect(),
         election: None,
         queries: Vec::new(),
         appends: Vec::new(),
@@ -73,8 +73,8 @@ fn install(
 }
 
 #[test]
-fn install_judges_the_nine_tables_rows() {
-    let file = nine();
+fn install_judges_the_fixed_tables_rows() {
+    let file = ten();
     let mut rows = BTreeMap::new();
     assert_eq!(install(&file, &rows).err(), Some(InstallUnfit::RoutesEmpty));
 
@@ -194,19 +194,19 @@ fn group_rows_are_counted_in_routes_alone() {
     assert_eq!(sent.row_keys()["routes"].len(), 1);
 }
 
-/// **The tables' install sends each of the nine the laid schema declares,
+/// **The tables' install sends each of the ten the laid schema declares,
 /// and nothing else** (Spec 7.12; the contract's section 8.18; the
 /// operator's ruling of 2026-12-18, Q3): one JSON object of one member,
-/// `entries`, each of the nine under its name in the schema's order, its
+/// `entries`, each of the ten under its name in the schema's order, its
 /// rows as Install state spells them and an empty array for a table with
-/// none; a table outside the nine is left out; the digest is over the
+/// none; a table outside the ten is left out; the digest is over the
 /// bytes sent, and each table's own digest and length are kept beside.
 ///
-/// Perturbation (measured 2026-12-18): drop the filter to the nine, and
+/// Perturbation (measured 2026-12-18): drop the filter to the ten, and
 /// `notes` is sent.
 #[test]
-fn the_tables_install_sends_the_nine_and_nothing_else() {
-    let mut file = nine();
+fn the_tables_install_sends_the_fixed_tables_and_nothing_else() {
+    let mut file = ten();
     let mut notes = file.tables[0].clone();
     notes.name = "notes".into();
     file.tables.push(notes);
@@ -226,11 +226,8 @@ fn the_tables_install_sends_the_nine_and_nothing_else() {
     assert_eq!(object.len(), 1, "{frame}");
     let entries = object["entries"].as_array().unwrap();
     let names: Vec<&str> = entries.iter().map(|e| e["key"].as_str().unwrap()).collect();
-    let nine: Vec<&str> = NINE.iter().map(|s| s.name).collect();
-    assert_eq!(
-        names, nine,
-        "the nine in the schema's order, notes left out"
-    );
+    let ten: Vec<&str> = FIXED.iter().map(|s| s.name).collect();
+    assert_eq!(names, ten, "the ten in the schema's order, notes left out");
     for entry in entries {
         let value = entry["value"].as_array().expect("an array");
         if entry["key"] == "routes" {
@@ -240,7 +237,7 @@ fn the_tables_install_sends_the_nine_and_nothing_else() {
         }
     }
 
-    assert_eq!(sent.entries().len(), 9);
+    assert_eq!(sent.entries().len(), 10);
     let text = std::str::from_utf8(&sent.bytes).unwrap();
     for (entry, json) in sent.entries().iter().zip(entries) {
         assert_eq!(json["key"], entry.table.as_str());
@@ -274,7 +271,7 @@ fn the_tables_install_sends_the_nine_and_nothing_else() {
 /// schema without it is sent.
 #[test]
 fn the_tables_install_judges_its_rows_as_install_state_does() {
-    let file = nine();
+    let file = ten();
     let mut rows = BTreeMap::new();
     assert_eq!(
         TablesInstall::new("sv-0000000000000001", &file, &rows).err(),
@@ -292,7 +289,7 @@ fn the_tables_install_judges_its_rows_as_install_state_does() {
         })
     );
 
-    let mut bare = nine();
+    let mut bare = ten();
     bare.tables.retain(|t| t.name != "routes");
     assert_eq!(
         TablesInstall::new("sv-0000000000000001", &bare, &BTreeMap::new()).err(),
@@ -308,7 +305,7 @@ fn the_tables_install_judges_its_rows_as_install_state_does() {
 /// stands among those sent.
 #[test]
 fn a_table_a_rule_fills_is_left_out() {
-    let mut file = nine();
+    let mut file = ten();
     let ruled = crate::schema_file::parse(crate::schema_file::filter_tests::RULE.as_bytes())
         .expect("the agent's fixture");
     file.tables.extend(ruled.tables);
@@ -324,7 +321,7 @@ fn a_table_a_rule_fills_is_left_out() {
             .map(|e| e.key.clone())
             .collect::<Vec<_>>()
     };
-    let expected: Vec<String> = NINE
+    let expected: Vec<String> = FIXED
         .iter()
         .map(|s| s.name.to_owned())
         .chain(["notes".to_owned()])
@@ -336,4 +333,140 @@ fn a_table_a_rule_fills_is_left_out() {
         vec![row(&file, "seen", 2, seen, RowSource::Typed)],
     );
     assert_eq!(sent(&rows), expected);
+}
+
+/// The state's own bytes as WeaverAgent's `tools/template-install/frame.py`
+/// writes them at `e2398e3f` for the Chat template, the uid 4242, this
+/// person and this time.
+const CHAT_FRAME: &str = include_str!("chat-1-install.json");
+
+/// **The install a template makes is the one WeaverAgent's own tool makes**
+/// (Spec 6.6, 7.9): the prompt and each fixed table's rows, byte for byte in
+/// its order. Ours names the schema's other tables too, each empty, which
+/// the tool leaves out, and the store hands the queries over by name, whose
+/// order says nothing. The tables' install carries the ten.
+///
+/// Perturbation (measured 2026-12-28): leave `frame` out of the shape of
+/// `queries`, and the template's schema is refused.
+#[test]
+fn a_templates_install_is_the_agents_own_tools() {
+    let t = &crate::template_library::TEMPLATES[0];
+    let file = crate::schema_file::parse(t.schema.as_bytes()).expect("the schema parses");
+    let approved = |table: &str, n: u8, object: Value| {
+        let Value::Object(mut object) = object else {
+            unreachable!("an object")
+        };
+        object.insert("approved_by".into(), json!(BEA));
+        object.insert("approved_at".into(), json!("2026-12-28T00:00:00Z"));
+        row(&file, table, n, object.into(), RowSource::Approve)
+    };
+    let route = json!({"position": 1, "caller_kind": "uid", "caller": 4242, "loop": "chat"});
+    let queries = (1..).zip(t.rows().unwrap());
+    let rows = BTreeMap::from([
+        ("routes".to_owned(), vec![approved("routes", 0, route)]),
+        (
+            "queries".to_owned(),
+            queries
+                .map(|(n, q)| approved("queries", n, q.into()))
+                .collect(),
+        ),
+    ]);
+    let sent = StateInstall::new(t.version_id, &file, 1, t.prompt, &[], &rows).expect("installs");
+    let mut kept = String::from_utf8(sent.bytes.clone()).unwrap();
+    let is_fixed = |name: &str| crate::schema_file::fixed::shape(name).is_some();
+    for table in file.tables.iter().filter(|t| !is_fixed(&t.name)) {
+        let empty = format!("{{\"key\":\"{}\",\"value\":[]}}", table.name);
+        assert!(kept.contains(&empty), "{}", table.name);
+        kept = kept
+            .replace(&format!("{empty},"), "")
+            .replace(&format!(",{empty}"), "");
+    }
+    assert_eq!(kept, CHAT_FRAME);
+
+    let tables = TablesInstall::new(t.version_id, &file, &rows).expect("its tables install");
+    let names: Vec<&str> = tables.entries().iter().map(|e| e.table.as_str()).collect();
+    let declared = file.tables.iter().map(|t| t.name.as_str());
+    assert_eq!(names, declared.filter(|n| is_fixed(n)).collect::<Vec<_>>());
+    assert_eq!(names.len(), 10);
+}
+
+/// **A query held as a row is judged, and its place is** (Spec 6.4): each
+/// value the agent refuses, the name of a query the schema declares, and
+/// the 65th row, each refused naming the row, with nothing sent.
+///
+/// Perturbations (each measured 2026-12-28): in `judge_tables`, drop
+/// `query_misplaced`, and the taken name and the 65th row are sent; in
+/// `fixed_rows::judge_values`, drop the arm of `queries`, and every value
+/// below is sent.
+#[test]
+fn a_query_held_as_a_row_is_judged_before_it_is_sent() {
+    let t = &crate::template_library::TEMPLATES[0];
+    let file = crate::schema_file::parse(t.schema.as_bytes()).unwrap();
+    let query = |n: u8, change: &[(&str, Value)]| {
+        let mut object = t.rows().unwrap()[0].clone();
+        object.insert("name".into(), json!(format!("q{n}")));
+        // Short, so that 64 rows stay under a table's own bound.
+        object.insert("sql".into(), json!("SELECT 1"));
+        object.insert("purpose".into(), json!("One."));
+        object.insert("approved_by".into(), json!(BEA));
+        object.insert("approved_at".into(), json!("2026-12-28T00:00:00Z"));
+        for (column, value) in change {
+            object.insert((*column).to_owned(), value.clone());
+        }
+        row(&file, "queries", n, object.into(), RowSource::Approve)
+    };
+    let sent = |queries: Vec<StateRow>| {
+        let rows = BTreeMap::from([
+            ("routes".to_owned(), vec![approved_route(&file, 1, 0)]),
+            ("queries".to_owned(), queries),
+        ]);
+        StateInstall::new(t.version_id, &file, 1, t.prompt, &[], &rows)
+    };
+    assert_eq!(sent((1..=64).map(|n| query(n, &[])).collect()).err(), None);
+    assert!(sent(vec![query(1, &[("frame", Value::Null)])]).is_ok());
+    let long = "x".repeat(1024);
+    assert!(sent(vec![query(1, &[("frame", json!(long))])]).is_ok());
+
+    let bad: [(&str, Value); 13] = [
+        ("name", json!("Not One")),
+        ("words", json!("note")),
+        ("words", json!(["note", 1])),
+        ("statement", json!("DELETE")),
+        ("parameters", json!([{"name": "a", "type": "real"}])),
+        (
+            "parameters",
+            json!([{"name": "a", "type": "text", "more": 1}]),
+        ),
+        (
+            "parameters",
+            json!([{"name": "a", "type": "text"}, {"name": "a", "type": "text"}]),
+        ),
+        ("most_rows", json!(0)),
+        ("sql", json!("")),
+        ("sql", json!("x".repeat(8193))),
+        ("frame", json!("")),
+        ("frame", json!("x".repeat(1025))),
+        ("frame", json!("a\u{1}b")),
+    ];
+    for (column, value) in bad {
+        let refused = sent(vec![query(1, &[(column, value.clone())])]).err();
+        assert!(
+            matches!(&refused, Some(InstallUnfit::Row { table, why, .. })
+                if table == "queries" && why.starts_with(&format!("{column}:"))),
+            "{column} {value}: {refused:?}"
+        );
+    }
+    let taken = file.queries[0].name.clone();
+    let refused = sent(vec![query(1, &[]), query(2, &[("name", json!(taken))])]).err();
+    assert!(
+        matches!(&refused, Some(InstallUnfit::Row { key, why, .. })
+            if key.contains(&taken) && why.contains("the schema declares")),
+        "{refused:?}"
+    );
+    let refused = sent((1..=65).map(|n| query(n, &[])).collect()).err();
+    assert!(
+        matches!(&refused, Some(InstallUnfit::Row { key, why, .. })
+            if key.contains("q65") && why.contains("past the 64 rows")),
+        "{refused:?}"
+    );
 }

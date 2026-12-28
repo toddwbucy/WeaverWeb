@@ -505,7 +505,7 @@ async fn loaded_view(
     let schema_name = template.map_or_else(|| version.schema_id.clone(), |t| t.name.clone());
     let newest = template.map_or(version.version, |t| t.newest);
     // A version parsed when it was saved, under the rules of its day; one a
-    // later rule refuses (a table named `turn`, one of the nine tables in
+    // later rule refuses (a table named `turn`, one of the fixed tables in
     // another shape) shows its bytes and no structure, and stays to be read
     // or discarded.
     let parsed = schema_file::parse_saved(version.text.as_bytes());

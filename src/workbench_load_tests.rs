@@ -9,24 +9,30 @@ use serde_json::json;
 
 use crate::admin_tests::{form, send_as};
 use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
-use crate::loop_library::LOOPS;
+use crate::loop_library::{LOOPS, LibraryLoop};
 use crate::loop_tests::decoded;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
+use crate::store::schema::TEMPLATE_1_V2_VERSION;
 use crate::verbs_tests::{Operated, dial_gate, operated_saying, take_verb};
-use crate::workbench_build_tests::{built, lay_basic, parts, read_again, until};
+use crate::workbench_build_tests::{built, lay_picked, parts, read_again, until};
 use crate::workbench_tests::{drawn, open_step};
 
 const CEILING: [&str; 5] = ["show", "lay-schema", "install-loop", "validate", "load"];
 
 /// karl built with Basic laid, ada his operator: the setup, and his id.
 pub(crate) async fn laid(o: &mut Operated) -> (String, AgentId) {
+    laid_from(o, TEMPLATE_1_V2_VERSION).await
+}
+
+/// karl built with the saved version `picked` laid, ada his operator.
+pub(crate) async fn laid_from(o: &mut Operated, picked: &str) -> (String, AgentId) {
     let s = o.rig.store().clone();
     let granted = crate::host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
     let setup = built(o).await;
     state_is(o, "unloaded").await;
-    lay_basic(o, &setup).await;
+    lay_picked(o, &setup, picked).await;
     (setup, o.karl.parse().unwrap())
 }
 
@@ -261,25 +267,32 @@ async fn the_loop_step_installs_the_text_it_showed() {
 
 /// The library's first loop installed on karl by the Loop step's press.
 pub(crate) async fn looped(o: &mut Operated, setup: &str) {
+    looped_with(o, setup, &LOOPS[0], "default").await;
+}
+
+/// A loop of the library's installed on karl by the Loop step's press, laid
+/// under `name`.
+pub(crate) async fn looped_with(o: &mut Operated, setup: &str, bare: &LibraryLoop, name: &str) {
     let at = format!("/workbench/make/{setup}/loop");
-    let bare = &LOOPS[0];
+    let head = o.rig.store().loop_head(&o.karl.parse().unwrap()).await;
+    let head = head.unwrap().map_or(0, |h| h.version).to_string();
     let fields = [
         ("loop", bare.key),
         ("sha256", bare.sha256),
-        ("head", "0"),
+        ("head", head.as_str()),
         ("cap", "8"),
     ];
     let pressed = posted(o, at, form(&fields));
-    let id = install_asked(o, bare.text, 8).await;
+    let id = install_asked_as(o, bare.text, name, 8).await;
     let done = json!({"kind": "loop_installed", "sha256": bare.sha256, "bytes": bare.text.len(),
-                      "name": "default", "max_decodes": 8});
+                      "name": name, "max_decodes": 8});
     o.admin_con.send(said(id, "install-loop", done, 0)).await;
     assert_eq!(pressed.await.unwrap().0, StatusCode::SEE_OTHER);
 }
 
 /// karl's state installed, by its record alone (Spec 7.9): what Load's
 /// first screen waits for, whose own tests press it.
-async fn started(o: &Operated, karl: &AgentId) {
+pub(crate) async fn started(o: &Operated, karl: &AgentId) {
     use crate::store::audit::{PersonMethod, Principal, Target};
     let s = o.rig.store();
     let laid = s.schema_laid(karl).await.unwrap().unwrap().version_id;
@@ -298,8 +311,13 @@ async fn started(o: &Operated, karl: &AgentId) {
     s.audit_outcome(&first, true).await.unwrap();
 }
 
-/// The next install admin-con is asked, whole.
+/// The next install admin-con is asked, whole, as `default`.
 async fn install_asked(o: &mut Operated, text: &str, cap: u64) -> u64 {
+    install_asked_as(o, text, "default", cap).await
+}
+
+/// The next install admin-con is asked, whole, laid under `laid_as`.
+async fn install_asked_as(o: &mut Operated, text: &str, laid_as: &str, cap: u64) -> u64 {
     loop {
         match o.admin_con.recv().await {
             Some(ToClient::Ack { .. }) => {}
@@ -313,7 +331,7 @@ async fn install_asked(o: &mut Operated, text: &str, cap: u64) -> u64 {
             }) => {
                 assert_eq!(sha256, digest(text));
                 assert_eq!(bytes.decode().unwrap(), text.as_bytes());
-                assert_eq!((name.as_deref(), max_decodes), (Some("default"), Some(cap)));
+                assert_eq!((name.as_deref(), max_decodes), (Some(laid_as), Some(cap)));
                 return id;
             }
             other => panic!("expected the install, got {other:?}"),

@@ -573,8 +573,10 @@ async fn the_fixed_tables_are_added_in_their_shape() {
     let saved = o.rig.store().schema_version(&v4).await.unwrap().unwrap();
     let file = schema_file::parse(saved.text.as_bytes()).unwrap();
     assert_eq!(file.tables.len(), 10);
-    for shape in schema_file::fixed::NINE {
-        assert!(file.table(shape.name).is_some(), "{}", shape.name);
+    // `queries` is a template's to declare, and the pane adds it to none.
+    for shape in schema_file::fixed::FIXED {
+        let added = shape.name != schema_file::fixed::QUERIES;
+        assert_eq!(file.table(shape.name).is_some(), added, "{}", shape.name);
     }
     let (_, _, page) = plain(app, "GET", &at(&v4), None, &o.bea_session).await;
     assert!(!page.contains("Add routes</button>"), "{page}");

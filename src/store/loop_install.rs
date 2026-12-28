@@ -128,26 +128,31 @@ impl Store {
             .collect()
     }
 
-    /// **The digest and the cap of the loop laid last as `default`** (Spec
-    /// 6.6), by the installs admin answered: none where none landed, and
-    /// where a removal of it landed after.
-    pub async fn loop_installed(&self, agent: &AgentId) -> anyhow::Result<Option<(String, i32)>> {
+    /// **The name, the digest and the cap of the loop laid last** (Spec
+    /// 6.6), by the installs admin answered, one whose name's removal landed
+    /// after it left out: none where none landed or every one was removed.
+    /// `under` asks of the one name alone.
+    pub async fn loop_installed(
+        &self,
+        agent: &AgentId,
+        under: Option<&str>,
+    ) -> anyhow::Result<Option<(String, String, i32)>> {
         Ok(sqlx::query_as(
-            "SELECT sha256, cap FROM ( \
-               SELECT i.sha256, coalesce(i.max_decodes, 8) AS cap, o.at, i.first_record \
+            "SELECT t.name, t.sha256, t.cap FROM ( \
+               SELECT coalesce(i.name, 'default') AS name, i.sha256, \
+                      coalesce(i.max_decodes, 8) AS cap, o.at, i.first_record \
                FROM loop_install i JOIN audit o ON o.answers = i.first_record \
-               WHERE i.agent_id = $1 AND o.outcome = 'ok' \
-                 AND coalesce(i.name, 'default') = 'default' \
-               UNION ALL \
-               SELECT NULL, NULL, o.at, r.first_record \
-               FROM laid_loop_removal r JOIN audit o ON o.answers = r.first_record \
-               WHERE r.agent_id = $1 AND o.outcome = 'ok' AND r.name = 'default') t \
+               WHERE i.agent_id = $1 AND o.outcome = 'ok') t \
+             WHERE ($2::text IS NULL OR t.name = $2) AND NOT EXISTS ( \
+               SELECT 1 FROM laid_loop_removal r JOIN audit o ON o.answers = r.first_record \
+               WHERE r.agent_id = $1 AND o.outcome = 'ok' AND r.name = t.name \
+                 AND (o.at, r.first_record) > (t.at, t.first_record)) \
              ORDER BY t.at DESC, t.first_record DESC LIMIT 1",
         )
         .bind(agent.as_str())
+        .bind(under)
         .fetch_optional(&self.pool)
-        .await?
-        .and_then(|(sha256, cap): (Option<String>, Option<i32>)| Some((sha256?, cap?))))
+        .await?)
     }
 
     /// The install records an agent holds, oldest first.

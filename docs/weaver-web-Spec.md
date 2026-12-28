@@ -11359,7 +11359,9 @@ new here, and every check a handler makes it makes for the Workbench too.
   stored facts say comes next, and `step=<name>` opens a step already done. A `step` not yet
   reached opens the one that comes next, and a name that is no step's is 400.
 - `GET /workbench/talk/{agent}` is Talk, for every person holding a live grant on the agent.
-  An agent without one answers 404, as an unknown one (section 2.13).
+  An agent without one answers 404, as an unknown one (section 2.13). **A person who is no
+  admin reaches it by a Talk link** on the agent's row in the Agents list and on the agent's
+  page, both drawn for an agent they hold a live grant on.
 - Each step's writes are posts under its own address, listed with the step.
 
 Make an agent is an admin's, as the setup pages are (section 6.2), since a setup comes
@@ -11473,12 +11475,15 @@ answer of 2026-12-28 that everyone with a grant on an agent may read it, as they
 the live trace. It replaces the operator's pick of 2026-12-15, that a chat holds only the
 turns its page placed.
 
-- **What is drawn**: the latest 20 turns of the agent's latest run, each its message, its
+- **What is drawn**: the agent's latest 20 turns, across its runs, each its message, its
   answer and its time, oldest first. The message is the turn's `message.user` and the answer
-  its last `message.assistant` or, where none stands, how the turn closed.
-- **The read** is the run's file from its end, at most 8 MiB of it, so no index and no
-  migration is needed. A turn whose start lies before what was read is left out, and a line
-  says that earlier turns are kept in the trace.
+  its last `message.assistant` or, where none stands, how the turn closed. **A line stands
+  where a run begins**, "A new conversation began", with its date, since each load starts a
+  run and the turns before it are still the agent's.
+- **The read** is the runs' files, the newest run first and each from its end, until 20 turns
+  are found or 8 MiB is read over them all, so no index and no migration is needed. A turn
+  whose start lies before what was read is left out, and a line says that earlier turns are
+  kept in the trace.
 - **Its check** is the live view's (section 2.13): the session and a live grant, at each
   read. A read is not audited.
 - **It names no person**, since the trace holds none for a turn.

@@ -2463,6 +2463,9 @@ struct Inner {
     /// read the grants again** (Spec 7.2), the retry's step: cleared by an
     /// admission whose hello declared a ceiling that is not empty.
     regrants: Mutex<HashMap<AgentId, u32>>,
+    /// **The agents a build waits on** (Spec 6.6): their empty ceiling is
+    /// read again at the first step, whatever step the retry stands at.
+    soon: super::checks::Soon,
     /// A test's bound on a Confirm transfer in milliseconds, none where 0.
     #[cfg(test)]
     confirm_bound_ms: AtomicU64,
@@ -2934,6 +2937,7 @@ impl Listener {
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
                 regrants: Mutex::new(HashMap::new()),
+                soon: super::checks::Soon::default(),
                 #[cfg(test)]
                 confirm_bound_ms: AtomicU64::new(0),
                 #[cfg(test)]
@@ -3390,6 +3394,12 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.prompts)
+    }
+
+    /// **The agent's empty ceiling read again soon while the answer is
+    /// held** (Spec 6.6): a build waits on it.
+    pub(crate) fn look_soon_at(&self, agent: &AgentId) -> super::checks::LookSoon {
+        super::checks::LookSoon::of(&self.inner.soon, agent)
     }
 
     /// **Whether the agent's admin connection takes the model's check**
@@ -3885,6 +3895,13 @@ impl Listener {
     #[cfg(test)]
     pub fn opens_free(&self) -> usize {
         self.inner.opens.available_permits()
+    }
+
+    /// A test's lever: how many closes in a row the retry has counted.
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn set_regrants(&self, agent: &AgentId, tries: u32) {
+        let mut regrants = self.inner.regrants.lock().unwrap();
+        regrants.insert(agent.clone(), tries);
     }
 
     /// A test's lever: the empty ceiling's first wait, shortened from
@@ -7364,8 +7381,10 @@ impl std::fmt::Display for GrantsAgain {
 /// **An empty ceiling read again** (Spec 7.2): waits the retry's step for
 /// the agent, [`GRANTS_AGAIN`] doubled for each close before it in a row and
 /// at most [`GRANTS_AGAIN_MOST`], then closes the connection of
-/// `incarnation`. Never across an outstanding ask: the wait is taken again.
-/// Ends with the connection.
+/// `incarnation`. **While a build waits on the agent the step is
+/// [`GRANTS_AGAIN`]** (Spec 6.6), a longer wait already begun included.
+/// Never across an outstanding ask: the wait is taken again. Ends with the
+/// connection.
 async fn read_grants_again_later(
     inner: Arc<Inner>,
     agent: AgentId,
@@ -7391,20 +7410,25 @@ async fn read_grants_again_later(
     let wait = first
         .saturating_mul(1u32 << tries.min(10))
         .min(GRANTS_AGAIN_MOST.max(first));
+    let mut began = tokio::time::Instant::now();
     loop {
         tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
+            _ = tokio::time::sleep(first) => {}
             _ = closed.changed() => return,
         }
         if *closed.borrow() {
             return;
+        }
+        let soon = inner.soon.lock().unwrap().contains_key(&agent);
+        if !soon && began.elapsed() < wait {
+            continue;
         }
         match inner.close_to_read_grants(&agent, incarnation) {
             Ok(()) => {
                 *inner.regrants.lock().unwrap().entry(agent).or_insert(0) += 1;
                 return;
             }
-            Err(GrantsAgain::Busy) => continue,
+            Err(GrantsAgain::Busy) => began = tokio::time::Instant::now(),
             Err(_) => return,
         }
     }

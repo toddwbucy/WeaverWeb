@@ -11411,15 +11411,17 @@ drawn on the step it was posted from, in the handler's own words, with what to d
 the fields stand as they were. With no script the step is drawn whole again from what is
 stored, so there what was typed is typed again. A lost session says so and links to sign in.
 
-**Pair** draws New agent's one form (section 6.2): the appliances waiting, the fingerprint
-to compare, the agent's name with its rule, and the code. The list of appliances waiting is
-read again every 3 seconds, so no link refreshes it, and the read leaves the fields as they
-stand: it answers 204 while the same appliances wait, and none is made while the pairing is
-asked. One appliance alone is chosen already, its fingerprint and code still the person's to
-compare and type. **Where the appliance chosen waits no longer, none is chosen in its place**:
-the list says so, and the code and the comparison are cleared, since both were that one's.
-Setups paired and not yet built are listed beside it, each opening on its own step: an open
-one, and a confirmed one whose model's check has not passed and which has no schema laid.
+**Pair** draws New agent's one form (section 6.2): the appliances waiting, the fingerprint to
+compare, the agent's name with its rule in one line, and the code. The list of appliances
+waiting is read again every 3 seconds, so no link refreshes it, and the read leaves the fields
+as they stand: it answers 204 while the same appliances wait, and none is made while the
+pairing is asked. One appliance alone is chosen already, its fingerprint and code still the
+person's to compare and type. **With two appliances waiting the fingerprint and its tick stand
+in view** at 1366 by 768, so the names the appliance keeps are said by the refusal alone.
+**Where the appliance chosen waits no longer, none is chosen in its place**: the list says so,
+and the code and the comparison are cleared, since both were that one's. Setups paired and not
+yet built are listed beside it, each opening on its own step: an open one, and a confirmed one
+whose model's check has not passed and which has no schema laid.
 
 **Model** lists the decoders picked before whose every file stands in this server's cache, and
 the models of a repository looked up by its name and branch, through section 6.2's models
@@ -11448,19 +11450,25 @@ and the step draws each as it ends:
    session and grants as any ask does, so where the session ended meanwhile nothing is
    asked and the step says so.
 
-**A build stops at its first failure and never tries it again** (section 2.14's first
-ruling). The step names what failed, in the handler's words, and what to do, and the button
-then asks what is left: Confirm where no tuple stands, the check where one does. **A wait for
-the agent ends after an hour**, saying to look at the appliance's console. The build is held
-in the server's memory, so a restart ends it: the rows then say what is done, and the button
-asks the rest.
+**A build stops at its first failure and never tries it again** (section 2.14's first ruling).
+The step names what failed, in the handler's words, and what to do, and the button then asks
+what is left: Confirm where no tuple stands, the check where one does. **A wait for the agent
+ends after an hour**, saying to look at the appliance's console, and at once for what no wait
+can bring: a service older than the model's check, or a registration that ended. The build is
+held in the server's memory, so a restart ends it: the rows then say what is done, and the
+button asks the rest. A row written after a build stopped is drawn in place of its words, and a
+copy begun on the older page holds the button while it runs. **The step is read again every 3
+seconds while its button is held**, without refreshing the session's last use (`GET
+/workbench/make/{su}/now`), and leads on once another step comes next.
 
-**State lays the schema, "Lay this schema"**: the list holds one entry, **Basic**, Template
-1's newest version (section 6.4). A second enters the list by an entry of one table
-(`workbench::state::CHOICES`). The post names the version and the digest the page showed,
-stages that version where it is not the one staged, and then asks `lay-schema`, both as
-section 7.9 holds them; a refusal of the first asks no second. The step says beside the
-button that a schema is laid once, and that another later means a new agent.
+**State lays the schema, "Lay this schema"**: the list holds one entry, **Basic**, the version of
+Template 1 that Weaver Web's own migration made (section 6.4), so a person's later save of that
+template never changes what the name lays. A second enters the list by an entry of one table
+(`workbench::state::CHOICES`). The post names the version and the digest the page showed, stages
+that version where it is not the one staged, and then asks `lay-schema`, both as section 7.9
+holds them; a refusal of the first asks no second. The button is held, with its reason, where the
+person's grants, the connection or the agent's state do not carry the lay. The step says beside
+the button that a schema is laid once, and that another later means a new agent.
 
 **Loop is picked from a list and read before it is installed**, "Install this loop" (section
 7.4's loop library). The list holds the library's loops and "Paste my own". The picked
@@ -11545,6 +11553,26 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-every-workbench-step-has-one-main-button-at-its-foot
+```
+
+```graph
+node: web-a-build-runs-its-parts-in-order-and-stops-at-the-first-failure
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-build-runs-its-parts-in-order-and-stops-at-the-first-failure
+```
+
+```graph
+node: web-the-workbenchs-state-step-stages-and-then-lays-one-schema
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-workbenchs-state-step-stages-and-then-lays-one-schema
 ```
 
 ## 7. The seams
@@ -18015,6 +18043,8 @@ ran.
 | the Workbench opens on the step the stored facts say comes next: `/workbench` leads to Make an agent, an unpaired setup to its Pair page, a setup with no model opens Model whatever step is asked past it, a picked decoder Place, a saved placement Build, and a step done opens again with what it kept (section 6.6) | perturbation in `src/workbench_tests.rs`, `the_workbench_opens_on_the_step_the_stored_facts_say_comes_next`: answer Build for a decoder with no placement, and the page after the pick opens Build (measured 2026-12-28) |
 | a Workbench step's answer stays on the Workbench: a post that lands leads to the setup's address with no step named, a refusal is drawn on the step it was posted from, whole to a plain post and alone to htmx, with nothing written, and the pick that is made already goes on with nothing written (section 6.6) | perturbation in `src/workbench_tests.rs`, `a_workbench_steps_answer_stays_on_the_workbench`: pass the older handler's redirect through, and a pick that landed leads to the older page; read a queued download as no pick, and the second press writes a second version; `a_pairing_from_the_workbench_leads_to_its_model_step`: fails on the first of the two as well (each measured 2026-12-28) |
 | every Workbench step has one main button at its foot: one primary element on the page, inside the foot, and one step marked open (section 6.6) | perturbation in `src/workbench_tests.rs`, `every_workbench_step_has_one_main_button_at_its_foot`: give Model's look-up button the class `primary`, and the page holds two (measured 2026-12-28); `the_list_of_appliances_is_read_again_and_an_unchanged_one_is_204` for Pair with an appliance waiting |
+| a build runs its parts in order and stops at the first failure: one press begins the copy, waits for the agent to be made and its grants read, and then asks the one check; a part that fails or does not pass ends the build, said on the step with what to do next, and nothing after it is asked; a second press while one runs begins nothing (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `a_build_runs_its_parts_in_order_and_stops_at_the_first_failure`: ask the check before the agent is made, and it is asked early; let the wait's end answer as made, and a check of no agent is asked; ask again where one did not pass, and it is asked twice; take the place whatever holds it, and a second press begins another; and in `src/grants_again_tests.rs`, `an_empty_ceiling_is_read_again_soon_while_a_build_waits`: leave the waiting build unread by the retry, and the ceiling is not read within the bound (each measured 2026-12-28) |
+| the Workbench's State step stages the schema picked and then lays it, one of the list alone: one press stages the version over the one staged when the page was read and asks one lay, as the person; a version outside the list, or a staging that moved since, asks none; admin's refusal is drawn on the step, and the next press stages nothing again; laid, the step is done and Loop opens (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `state_stages_the_schema_picked_and_then_lays_it`: drop the staging, and the lay is refused as stale; drop the list's check, and a version outside it is staged; ask the lay whatever the staging answered, and the moved staging's press sends it (each measured 2026-12-28) |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

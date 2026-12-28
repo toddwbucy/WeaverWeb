@@ -1,0 +1,21 @@
+{#- What moves by itself on a step (Spec 6.6), read again every 3 seconds
+    while it can move: Build's parts, and nothing on a step whose button
+    alone waits. -#}
+<div id="bench-now"{% if polls %} hx-get="/workbench/make/{{ setup_id }}/now?step={{ step.slug() }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  {%- if let Some(parts) = parts %}
+  <ol class="bench-parts">
+    {%- for part in parts %}
+    <li>
+      <b>{{ part.name }}</b> <span class="status {{ part.state.hue() }}">{{ part.state.word() }}</span>
+      {%- if !part.said.is_empty() %}
+      <p>{{ part.said }}</p>
+      {%- endif %}
+      {%- if let Some(bar) = part.progress %}
+      <progress max="{{ bar.max }}" value="{{ bar.value }}" aria-label="{{ part.name }}"></progress>
+      <small>{{ bar.done }} of {{ bar.size }}, {{ bar.percent }}%</small>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ol>
+  {%- endif %}
+</div>

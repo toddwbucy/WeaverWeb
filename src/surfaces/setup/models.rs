@@ -327,7 +327,7 @@ fn facts(header: &Header) -> FactsView {
 
 // ---- the page ----
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub(super) struct Look {
     #[serde(default)]
     pub(super) repository: Option<String>,
@@ -1181,6 +1181,58 @@ pub(super) const POLL_STOPS: u16 = 286;
 /// carries panics a debug build or wraps a release one.
 fn bytes_in_all(counts: impl IntoIterator<Item = u64>) -> u64 {
     counts.into_iter().fold(0, u64::saturating_add)
+}
+
+/// **The models' downloads in one part** (Spec 6.6): how far they are and
+/// what they wait for, or why one ended without its file.
+pub(super) struct Downloads {
+    pub(super) said: String,
+    pub(super) progress: Option<Progress>,
+    pub(super) failed: Option<String>,
+}
+
+pub(super) async fn downloads(
+    store: &Store,
+    seams: &Seams,
+    setup_id: &str,
+) -> anyhow::Result<Downloads> {
+    let view = pulls_view(
+        store,
+        seams.puller.cache(),
+        seams.puller.at_once(),
+        setup_id,
+    )
+    .await?;
+    let failed = view
+        .pulls
+        .iter()
+        .find(|p| matches!(p.state.as_str(), "failed" | "cancelled"))
+        .map(|p| {
+            let why = p
+                .reason
+                .clone()
+                .map_or_else(String::new, |r| format!(": {r}"));
+            format!(
+                "The {}'s download {}{why}. Go back to Model and pick it again.",
+                p.role, p.state
+            )
+        });
+    let running = view.pulls.iter().any(|p| p.state != "verified");
+    let bar = running
+        && !view
+            .pulls
+            .iter()
+            .all(|p| p.checking || p.state == "verified");
+    Ok(Downloads {
+        said: view
+            .pulls
+            .iter()
+            .filter_map(|p| p.note.clone())
+            .collect::<Vec<_>>()
+            .join("; "),
+        progress: (failed.is_none() && bar).then_some(view.total),
+        failed,
+    })
 }
 
 #[derive(Template)]

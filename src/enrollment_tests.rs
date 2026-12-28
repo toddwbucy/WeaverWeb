@@ -110,6 +110,8 @@ pub(crate) async fn rig() -> Option<Rig> {
             transfers: crate::confirm_transfer_tests::Stand::new(&fresh.store, None),
             checks: crate::confirm_check_tests::CheckStand::new(),
             checking: crate::link::checks::Checking::new(),
+            builds: crate::surfaces::setup::Builds::new(),
+            reading: None,
         }))
         // The register page, for its label.
         .merge(crate::surfaces::script_policy(

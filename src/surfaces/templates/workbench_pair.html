@@ -42,7 +42,7 @@
       <label>Name the agent <input type="text" name="name" value="{{ first.name }}" maxlength="{{ first.name_most }}" autocomplete="off" spellcheck="false" required aria-describedby="name-rule"></label>
       <label>Code on the console {% include "workbench_code.html" %}</label>
     </div>
-    <p class="note" id="name-rule">A lowercase letter, then lowercase letters and digits, 2 to {{ first.name_most }} characters. {{ first.reserved }}</p>
+    <p class="note" id="name-rule">2 to {{ first.name_most }} lowercase letters and digits, a letter first.</p>
     {%- if first.live %}
     <div class="bench-compare">
       <p class="mono">{% for row in first.fingerprint %}{% if !loop.first %}<br>{% endif %}{{ row }}{% endfor %}</p>

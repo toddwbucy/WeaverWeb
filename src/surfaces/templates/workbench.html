@@ -47,9 +47,11 @@
   {%- when Stage::Pair with (pair) %}{% include "workbench_pair.html" %}
   {%- when Stage::Model with (model) %}{% include "workbench_model.html" %}
   {%- when Stage::Place with (place) %}{% include "workbench_place.html" %}
-  {%- when Stage::Build %}
+  {%- when Stage::Build with (parts) %}{% let parts = Some(parts) %}{% include "workbench_build.html" %}
+  {%- when Stage::State with (state) %}{% include "workbench_state.html" %}
+  {%- when Stage::Later with (said) %}
   <div class="bench-box">
-    <p>The parts are chosen. This version builds the agent on the older pages: Confirm copies the model, checks it, and leads on to the agent.</p>
+    <p>{{ said }}</p>
   </div>
   {%- when Stage::Kept with (facts) %}
   <div class="bench-box">
@@ -60,6 +62,9 @@
     </dl>
   </div>
   {%- endmatch %}
+  {%- if polls && !step.has_parts() %}
+  <div id="bench-now" hx-get="/workbench/make/{{ setup_id }}/now?step={{ step.slug() }}" hx-trigger="every 3s" hx-swap="outerHTML"></div>
+  {%- endif %}
 </section>
 <div class="bench-foot" id="bench-foot">
   {%- if let Some(href) = back %}

@@ -1,0 +1,18 @@
+{#- State (Spec 6.6): the schemas offered, the first chosen, and what
+    laying one means. -#}
+<form id="bench-form" class="bench-two" method="post" action="/workbench/make/{{ setup_id }}/state" hx-post="/workbench/make/{{ setup_id }}/state" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+  <input type="hidden" name="staged" value="{{ state.staged }}">
+  <fieldset class="bench-box">
+    <legend>What the agent keeps</legend>
+    {%- for offer in state.offers %}
+    <label class="bench-pick"><input type="radio" name="schema" value="{{ offer.value }}" required{% if offer.chosen %} checked{% endif %}> <span><b>{{ offer.name }}</b><small>{{ offer.said }}</small></span></label>
+    {%- endfor %}
+  </fieldset>
+  <div class="bench-box">
+    <h3>Laid once</h3>
+    <p>The schema is the shape of what this agent can keep. It is laid on the agent once and is not changed after. A different one later means a new agent.</p>
+    {%- for offer in state.offers %}
+    <p class="note">{{ offer.name }}, SHA-256 <code>{{ offer.digest }}</code></p>
+    {%- endfor %}
+  </div>
+</form>

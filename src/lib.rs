@@ -221,4 +221,6 @@ mod verbs_tests;
 #[cfg(test)]
 mod wire_test_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod workbench_build_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod workbench_tests;

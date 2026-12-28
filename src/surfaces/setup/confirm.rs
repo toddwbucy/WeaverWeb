@@ -68,7 +68,7 @@ use crate::surfaces::admin::{NOT_AN_ADMIN, fault, first_of, refused, settled, st
 use crate::surfaces::gate::Session;
 
 /// Confirm's action, as its audit records name it.
-const ACTION: &str = "setup confirm";
+pub(super) const ACTION: &str = "setup confirm";
 
 pub(super) fn routes(seams: &Seams) -> Router<Store> {
     let page_seams = seams.clone();
@@ -510,6 +510,28 @@ struct TransferRow {
     reason: Option<String>,
 }
 
+/// **How far a running copy is, every file in one bar** (Spec 6.6), as
+/// admin-con last sent it; none before its first word.
+pub(super) fn copied(
+    seams: &Seams,
+    setup: &crate::store::setup::Setup,
+    t: &crate::store::transfer::Transfer,
+) -> Option<super::models::Progress> {
+    let agent = setup.paired.as_ref()?.0.parse::<AgentId>().ok()?;
+    let (_, files) = seams
+        .transfers
+        .progress(&agent)
+        .filter(|(transfer, _)| *transfer == t.transfer_id && t.state == "running")?;
+    let sum = |of: fn(&(u64, u64)) -> u64, all: &[(u64, u64)]| {
+        all.iter().map(of).fold(0u64, u64::saturating_add)
+    };
+    let all: Vec<(u64, u64)> = files.iter().map(|f| (f.done, f.bytes)).collect();
+    Some(super::models::Progress::of(
+        sum(|f| f.0.min(f.1), &all),
+        sum(|f| f.1, &all),
+    ))
+}
+
 /// **How long a `done` transfer of an open setup is re-fetched**, for the
 /// tuple's write that follows it: past this, the pane stops and says to
 /// Confirm again.
@@ -806,7 +828,7 @@ fn confirm_ask(fields: &[(String, String)]) -> Result<i64, String> {
     }
 }
 
-async fn confirm(
+pub(super) async fn confirm(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
@@ -1200,6 +1222,24 @@ impl CheckRow {
     }
 }
 
+/// **A check that did not pass, in one text** (Spec 6.6): what it found,
+/// and what to do.
+pub(super) fn check_said(check: &crate::store::model_check::ModelCheck) -> String {
+    use crate::store::model_check::CheckOutcome;
+    let row = CheckRow::of(check);
+    let facts: String = row
+        .rows
+        .iter()
+        .map(|(name, value)| format!(" {name}: {value}."))
+        .collect();
+    let next = if matches!(check.outcome, CheckOutcome::Mismatch { .. }) {
+        "Checking again reads the same file: make another agent, so the model is copied again."
+    } else {
+        "Press Check the model to ask again."
+    };
+    format!("{}.{facts} {next}", row.headline)
+}
+
 /// The check's view of a confirmed setup, for `person`.
 async fn check_view(
     store: &Store,
@@ -1295,7 +1335,12 @@ const KEEP_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 /// with nothing asked; the answer is awaited in a task the request cannot
 /// cut, which keeps its row and then gives the place up. The post answers
 /// at once, to the Confirm page, whose pane draws the check running.
-async fn check(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) -> Response {
+pub(super) async fn check(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+) -> Response {
     if !is_setup_id(setup_id) {
         return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
     }

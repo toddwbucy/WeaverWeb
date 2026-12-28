@@ -76,6 +76,8 @@ mod refusal;
 mod report;
 mod workbench;
 
+pub use workbench::build::Builds;
+
 use refusal::{Here, on_the_page};
 
 pub use pair::Enrollment;
@@ -107,6 +109,11 @@ pub struct Seams {
     /// tests stand a fake in.
     pub checks: Arc<dyn crate::link::checks::CheckAsk>,
     pub checking: Arc<crate::link::checks::Checking>,
+    /// **The builds the Workbench runs** (Spec 6.6), in memory alone.
+    pub builds: Arc<Builds>,
+    /// **The agent pages' seams** (Spec 6.6): the Workbench's State step
+    /// stages and lays through them. None draws the step held.
+    pub reading: Option<super::reading::Seams>,
 }
 
 /// The answer to a setup's identity of the wrong shape.

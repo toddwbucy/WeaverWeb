@@ -86,6 +86,11 @@ impl Stand {
         self.asked.load(Ordering::SeqCst)
     }
 
+    /// Whether a transfer asked for is held.
+    pub(crate) fn holds(&self) -> bool {
+        self.held.lock().unwrap().is_some()
+    }
+
     /// The held transfer's progress, as admin-con would send it: `done`
     /// bytes of every file of its plan.
     pub(crate) fn report_progress(&self, done: u64) {

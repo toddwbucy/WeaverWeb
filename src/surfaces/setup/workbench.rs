@@ -10,8 +10,12 @@
 //! stored at each request, so a reload or a second window opens on the same
 //! one.
 //!
-//! **This act's second child**: the page with Pair, Model and Place. Build
-//! links the older Confirm page until its child lands.
+//! **This act's second and third children**: the page with Pair, Model and
+//! Place, then Build and State ([`build`], [`state`]). Loop links the older
+//! Loop page until its child lands.
+
+pub(super) mod build;
+mod state;
 
 use askama::Template;
 use axum::Router;
@@ -26,8 +30,8 @@ use super::models::{Decoders, Look};
 use super::placement::Placing;
 use super::refusal::{Here, on_the_page};
 use super::{FirstPage, Kept, Seams, first_view};
-use crate::store::Store;
 use crate::store::setup::{Setup, SetupModel};
+use crate::store::{AgentId, Store};
 use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault};
 use crate::surfaces::gate::Session;
 
@@ -97,6 +101,11 @@ impl Step {
         }
     }
 
+    /// Whether the step's own stage holds what moves on it.
+    fn has_parts(self) -> bool {
+        self == Step::Build
+    }
+
     fn named(slug: &str) -> Option<Step> {
         Step::ALL.into_iter().find(|s| s.slug() == slug)
     }
@@ -122,6 +131,7 @@ const NO_SUCH_STEP: &str =
 const NO_PICK: &str = "Pick a model from the list first.";
 
 pub(super) fn routes(seams: &Seams) -> Router<Store> {
+    let (reads, builds, lays) = (seams.clone(), seams.clone(), seams.clone());
     let (start, waits, made, picks, places) = (
         seams.clone(),
         seams.clone(),
@@ -218,6 +228,72 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                             Err(rejected) => rejected.into_response(),
                         };
                         answered(store, &seams, headers, &setup, Step::Place, answer).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/workbench/make/{setup}/now",
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(setup): Path<String>,
+                      Query(ask): Query<StepAsk>| {
+                    let seams = reads.clone();
+                    async move { now(store, &seams, headers, &setup, ask).await }
+                },
+            ),
+        )
+        .route(
+            "/workbench/make/{setup}/build",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(setup): Path<String>,
+                      fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
+                    let seams = builds.clone();
+                    async move {
+                        let answer = match fields {
+                            Ok(Form(fields)) => {
+                                build_pressed(
+                                    store.clone(),
+                                    &seams,
+                                    headers.clone(),
+                                    &setup,
+                                    &fields,
+                                )
+                                .await
+                            }
+                            Err(rejected) => rejected.into_response(),
+                        };
+                        answered(store, &seams, headers, &setup, Step::Build, answer).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/workbench/make/{setup}/state",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(setup): Path<String>,
+                      fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
+                    let seams = lays.clone();
+                    async move {
+                        let answer = match fields {
+                            Ok(Form(fields)) => {
+                                state_pressed(
+                                    store.clone(),
+                                    &seams,
+                                    headers.clone(),
+                                    &setup,
+                                    &fields,
+                                )
+                                .await
+                            }
+                            Err(rejected) => rejected.into_response(),
+                        };
+                        answered(store, &seams, headers, &setup, Step::State, answer).await
                     }
                 },
             ),
@@ -403,7 +479,10 @@ enum Stage {
     Pair(PairStage),
     Model(ModelStage),
     Place(Placing),
-    Build,
+    Build(Vec<Part>),
+    State(state::StateStage),
+    /// The step's child has not landed: the older page does its work.
+    Later(&'static str),
     /// A step done whose setup is confirmed and never changes: its facts.
     Kept(Vec<(&'static str, String)>),
 }
@@ -428,6 +507,9 @@ struct Bench {
     swapped: bool,
     /// A refused Finalize, drawn, to a plain post; empty otherwise.
     refused: String,
+    /// Whether the step is read again every 3 seconds: something it waits
+    /// for can move with no press.
+    polls: bool,
     stage: Stage,
 }
 
@@ -548,6 +630,7 @@ async fn pair_page(
         go: pair_go(&first),
         swapped: false,
         refused,
+        polls: false,
         stage: Stage::Pair(PairStage { first, unbuilt }),
     };
     match bench.render() {
@@ -676,11 +759,47 @@ pub(super) struct StepAsk {
     revision: Option<String>,
 }
 
+/// **What is stored past the declaration**: the model's check, and the
+/// schema laid by its name.
+#[derive(Default)]
+struct Past {
+    checked: Option<crate::store::model_check::ModelCheck>,
+    laid: Option<String>,
+}
+
+impl Past {
+    async fn read(store: &Store, setup: &Setup, agent: Option<&AgentId>) -> anyhow::Result<Past> {
+        if setup.state == "open" {
+            return Ok(Past::default());
+        }
+        Ok(Past {
+            checked: match store.deployment_tuple(&setup.setup_id).await? {
+                Some(c) => store.latest_model_check(&c.tuple_id).await?,
+                None => None,
+            },
+            laid: match agent {
+                Some(agent) => state::laid_name(store, agent).await?,
+                None => None,
+            },
+        })
+    }
+
+    fn passed(&self) -> bool {
+        self.checked.as_ref().is_some_and(|c| c.passed())
+    }
+}
+
 /// **The step that comes next, by the stored facts alone** (Spec 6.6). A
-/// setup read here is paired. The steps past Build are read by their own
+/// setup read here is paired. The steps past State are read by their own
 /// children.
-fn next_step(setup: &Setup, models: &[SetupModel], placed: bool) -> Step {
-    if setup.state != "open" {
+fn next_step(setup: &Setup, models: &[SetupModel], placed: bool, past: &Past) -> Step {
+    if past.passed() {
+        if past.laid.is_some() {
+            Step::Loop
+        } else {
+            Step::State
+        }
+    } else if setup.state != "open" {
         Step::Build
     } else if !models.iter().any(|m| m.role == "decoder") {
         Step::Model
@@ -775,12 +894,14 @@ async fn bench(
     let chrome = crate::surfaces::Chrome::for_setup(store, &session.person_id, setup).await?;
     let models = store.setup_models(&setup.setup_id).await?;
     let placing = super::placement::placing(store, seams, setup, &models).await?;
-    let appliance = match setup.paired.as_ref().map(|(agent, _)| agent.parse()) {
-        Some(Ok(id)) => store.agent(&id).await?.map(|row| row.r#box),
-        _ => None,
+    let agent = agent_of(setup);
+    let appliance = match &agent {
+        Some(id) => store.agent(id).await?.map(|row| row.r#box),
+        None => None,
     }
     .unwrap_or_default();
-    let next = next_step(setup, &models, placing.stands);
+    let past = Past::read(store, setup, agent.as_ref()).await?;
+    let next = next_step(setup, &models, placing.stands, &past);
     let step = asked.filter(|s| *s <= next).unwrap_or(next);
     let decoder = models.iter().find(|m| m.role == "decoder");
     let result = |step: Step| match step {
@@ -790,6 +911,8 @@ async fn bench(
             let cards = setup.devices.as_deref().unwrap_or_default();
             format!("{}, {n} tokens", cards_said(cards))
         }),
+        Step::Build => Some("model checked".to_owned()),
+        Step::State => past.laid.clone(),
         _ => None,
     };
     let tabs = tabs(&setup.setup_id, next, step, result);
@@ -863,15 +986,39 @@ async fn bench(
             ]),
             onward(),
         ),
+        Step::Build => {
+            let (parts, go) = building(store, seams, setup, &past).await?;
+            (Stage::Build(parts), go.unwrap_or_else(onward))
+        }
+        Step::State if past.laid.is_some() => (
+            Stage::Kept(vec![("Schema", past.laid.clone().unwrap_or_default())]),
+            onward(),
+        ),
+        Step::State => {
+            let agent = agent.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("the setup {} names no paired agent", setup.setup_id)
+            })?;
+            let (stage, go) =
+                state::stage(store, seams.reading.as_ref(), &session.person_id, agent).await?;
+            (Stage::State(stage), go)
+        }
         // No later step is reached until its child lands.
         _ => (
-            Stage::Build,
+            Stage::Later(
+                "The agent is built and its schema is laid. This version installs the loop on the older Loop page, which leads on to the load and the talk.",
+            ),
             Go::Link {
-                words: "Open Confirm",
-                href: format!("/setup/{}/confirm", setup.setup_id),
+                words: "Open the Loop page",
+                href: format!(
+                    "/agents/{}/loop",
+                    agent.as_ref().map_or("", AgentId::as_str)
+                ),
             },
         ),
     };
+    // **A held button waits on something no press here moves**, and so does
+    // a running build: the step is read again until it can be taken.
+    let polls = step == next && matches!(go, Go::Held { .. }) && step > Step::Model;
     let number = Step::ALL.iter().position(|s| *s == step).unwrap_or(0);
     Ok(Bench {
         here: "workbench",
@@ -890,8 +1037,364 @@ async fn bench(
         go,
         swapped: false,
         refused: String::new(),
+        polls,
         stage,
     })
+}
+
+/// The agent a paired setup names.
+fn agent_of(setup: &Setup) -> Option<AgentId> {
+    setup
+        .paired
+        .as_ref()
+        .and_then(|(agent, _)| agent.parse().ok())
+}
+
+/// **One part of Build as it draws.**
+struct Part {
+    name: &'static str,
+    state: PartState,
+    /// What it waits for, what it found, or why it stopped.
+    said: String,
+    progress: Option<super::models::Progress>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartState {
+    Done,
+    Now,
+    Waits,
+    Failed,
+}
+
+impl PartState {
+    fn word(self) -> &'static str {
+        match self {
+            PartState::Done => "done",
+            PartState::Now => "now",
+            PartState::Waits => "waits",
+            PartState::Failed => "stopped",
+        }
+    }
+
+    fn hue(self) -> &'static str {
+        match self {
+            PartState::Done => "ok",
+            PartState::Now => "hold flight",
+            PartState::Waits => "",
+            PartState::Failed => "fail",
+        }
+    }
+}
+
+const BUILD: &str = "Build it";
+const CHECK: &str = "Check the model";
+
+/// **Build's four parts and its button** (Spec 6.6), read from the rows, and
+/// from memory what runs now. No button where every part is done.
+async fn building(
+    store: &Store,
+    seams: &Seams,
+    setup: &Setup,
+    past: &Past,
+) -> anyhow::Result<(Vec<Part>, Option<Go>)> {
+    use build::Part as At;
+    let standing = seams.builds.standing(&setup.setup_id);
+    let running = standing.as_ref().filter(|s| s.failed.is_none());
+    let stopped = standing.as_ref().and_then(|s| {
+        let (why, at) = s.failed.clone()?;
+        Some((s.part, why, at))
+    });
+    // **A row written after the build stopped says more than its words**, one
+    // the older pages wrote among them.
+    let later = |at: chrono::DateTime<chrono::Utc>| stopped.as_ref().is_none_or(|(.., t)| at > *t);
+    let stopped_at = |part: At| {
+        stopped
+            .as_ref()
+            .filter(|(at, ..)| *at == part)
+            .map(|(_, why, _)| why.clone())
+    };
+    let open = setup.state == "open";
+    // One part's state by where the build is, with a failure's words.
+    let part = |name, at: At, done: bool, said: &str| {
+        let (state, said) = if done {
+            (PartState::Done, String::new())
+        } else if let Some(why) = stopped_at(at) {
+            (PartState::Failed, why)
+        } else if running.is_some_and(|s| s.part == at) {
+            (PartState::Now, said.to_owned())
+        } else {
+            (PartState::Waits, String::new())
+        };
+        Part {
+            name,
+            state,
+            said,
+            progress: None,
+        }
+    };
+    let mut ready = Part {
+        name: "The model is ready on this server",
+        state: PartState::Done,
+        said: String::new(),
+        progress: None,
+    };
+    let mut held = None;
+    if open {
+        let downloads = super::models::downloads(store, seams, &setup.setup_id).await?;
+        let unread = store
+            .members(setup, seams.boxes.as_ref())
+            .await?
+            .tuple()
+            .err();
+        if let Some(why) = downloads.failed {
+            ready.state = PartState::Failed;
+            ready.said = why;
+            held = Some("The model is not on this server.");
+        } else if let Some(unread) = unread {
+            ready.state = PartState::Now;
+            if downloads.progress.is_some() || !downloads.said.is_empty() {
+                ready.said = downloads.said;
+                ready.progress = downloads.progress;
+                held = Some("The button opens when the model is ready.");
+            } else {
+                ready.name = "What the agent needs is known";
+                ready.said = format!(
+                    "Still to come: {}. If it does not come, look at the appliance's console.",
+                    unread.join("; ")
+                );
+                held = Some("The button opens when nothing is still to come.");
+            }
+        }
+    }
+    let mut copied = part(
+        "The model is copied to the appliance",
+        At::Copy,
+        !open,
+        "The appliance copies each file and checks its digest.",
+    );
+    if open
+        && let Some(t) = store.transfer_of(&setup.setup_id).await?
+        && (copied.state != PartState::Failed || later(t.asked_at))
+    {
+        if t.state == "running" {
+            copied.progress = super::confirm::copied(seams, setup, &t);
+            if copied.state != PartState::Now {
+                copied.state = PartState::Now;
+                copied.said = "A copy begun on the older page runs.".to_owned();
+                held = Some("The button opens when the copy that runs has ended.");
+            }
+        } else if copied.state == PartState::Now {
+        } else if matches!(t.state.as_str(), "failed" | "ended") {
+            // A build this server no longer remembers: its row says why.
+            copied.state = PartState::Failed;
+            copied.said = build::copy_failed(&t);
+        } else if let Some(why) = t.tuple_refused {
+            copied.state = PartState::Failed;
+            copied.said = build::copy_stopped(&why);
+        }
+    }
+    let agent = agent_of(setup);
+    let made = past.passed()
+        || (!open && agent.as_ref().and_then(|a| seams.checks.carries(a)) == Some(true));
+    let mut checked = part(
+        "The model is checked there",
+        At::Check,
+        past.passed(),
+        "The appliance reads the copy and compares it with what was picked.",
+    );
+    if !open
+        && running.is_none()
+        && let Some(check) = past.checked.as_ref().filter(|c| !c.passed())
+        && (checked.state == PartState::Waits || later(check.answered_at))
+    {
+        checked.state = PartState::Failed;
+        checked.said = super::confirm::check_said(check);
+    }
+    let parts = vec![
+        ready,
+        copied,
+        part(
+            "The appliance makes the agent",
+            At::Made,
+            made,
+            "Its console shows each part of it. This takes some minutes.",
+        ),
+        checked,
+    ];
+    let words = if open { BUILD } else { CHECK };
+    let go = if past.passed() {
+        None
+    } else if running.is_some() {
+        Some(Go::Held {
+            words,
+            why: "The build runs by itself. You can leave this page.".to_owned(),
+        })
+    } else if let Some(why) = held {
+        Some(Go::Held {
+            words,
+            why: why.to_owned(),
+        })
+    } else {
+        Some(Go::Submit(words))
+    };
+    Ok((parts, go))
+}
+
+/// **A step read again while it waits** (Spec 6.6), without refreshing the
+/// session's last use. Where another step comes next now, the page goes
+/// there; where Place's bounds came, it is drawn whole again; else what
+/// moves and the button.
+async fn now(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+    ask: StepAsk,
+) -> Response {
+    let session =
+        match crate::surfaces::gate::session_in_background(&store, &seams.policy, &headers).await {
+            Ok(Some(session)) => session,
+            Ok(None) => return crate::surfaces::record::NoSession.into_response(),
+            Err(e) => return fault(e),
+        };
+    match store.is_admin(&session.person_id).await {
+        Ok(true) => {}
+        Ok(false) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
+        Err(e) => return fault(e),
+    }
+    if !crate::store::identity::is_setup_id(setup_id) {
+        return (StatusCode::BAD_REQUEST, super::MALFORMED_SETUP).into_response();
+    }
+    let Some(step) = ask.step.as_deref().and_then(Step::named) else {
+        return (StatusCode::BAD_REQUEST, NO_SUCH_STEP).into_response();
+    };
+    let setup = match store.setup(setup_id).await {
+        Ok(Some(setup)) if setup.paired.is_some() => setup,
+        Ok(_) => return super::refused(&super::Refusal::NoSuchSetup),
+        Err(e) => return fault(e),
+    };
+    let read = bench(&store, seams, &session, &setup, None, &Look::default()).await;
+    let bench = match read {
+        Ok(bench) => bench,
+        Err(e) => return fault(e),
+    };
+    if bench.step != step || (step == Step::Place && !bench.polls) {
+        let to = format!("{MAKE}/{setup_id}");
+        return (StatusCode::OK, [("HX-Redirect", to)]).into_response();
+    }
+    let parts = match bench.stage {
+        Stage::Build(parts) => Some(parts),
+        _ => None,
+    };
+    match (NowFragment {
+        setup_id: bench.setup_id,
+        step,
+        polls: bench.polls,
+        parts,
+        go: bench.go,
+        swapped: true,
+    })
+    .render()
+    {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
+/// What moves on a step, and its button beside it, out of band.
+#[derive(Template)]
+#[template(path = "workbench_now_alone.html")]
+struct NowFragment {
+    setup_id: String,
+    step: Step,
+    polls: bool,
+    parts: Option<Vec<Part>>,
+    go: Go,
+    swapped: bool,
+}
+
+/// **A press's first gate** (Spec 2.13), as the older handlers': the setup's
+/// shape, then the admin gate with its one refusal record.
+async fn writes(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    setup_id: &str,
+    action: &str,
+) -> Result<(), Response> {
+    if !crate::store::identity::is_setup_id(setup_id) {
+        return Err((StatusCode::BAD_REQUEST, super::MALFORMED_SETUP).into_response());
+    }
+    let target = crate::store::audit::Target::Setup(setup_id);
+    crate::surfaces::admin::writer(store, &seams.policy, headers, target, action)
+        .await
+        .map(|_| ())
+}
+
+/// **The press of Build** (Spec 6.6): the version the page read, then the
+/// build begun in its own task, or refused where one runs. Each part keeps
+/// its own handler's checks.
+async fn build_pressed(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+    fields: &[(String, String)],
+) -> Response {
+    if let Err(answer) = writes(&store, seams, &headers, setup_id, super::confirm::ACTION).await {
+        return answer;
+    }
+    let (_, setup) = match super::declaration_read(&store, seams, &headers, setup_id).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let version = match fields {
+        [(name, value)] if name == "version" => value.parse::<i64>().ok(),
+        _ => None,
+    };
+    // **The version guards the copy alone**: Confirm moves it, and the step
+    // redraws its parts and its button and not its form, so once the setup
+    // is confirmed a press asks the check whatever version the form holds.
+    if version.is_none() || (setup.state == "open" && version != Some(setup.version)) {
+        return super::refused(&super::Refusal::Stale);
+    }
+    match build::begin(store, seams, headers, &setup, setup.version) {
+        Ok(()) => onward(setup_id),
+        Err(why) => (StatusCode::CONFLICT, why).into_response(),
+    }
+}
+
+/// **The press of State** (Spec 6.6).
+async fn state_pressed(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+    fields: &[(String, String)],
+) -> Response {
+    if let Err(answer) = writes(
+        &store,
+        seams,
+        &headers,
+        setup_id,
+        crate::surfaces::prepare_move::LAY_ACTION,
+    )
+    .await
+    {
+        return answer;
+    }
+    let (_, setup) = match super::declaration_read(&store, seams, &headers, setup_id).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let (Some(agent), Some(reading)) = (agent_of(&setup), seams.reading.as_ref()) else {
+        return super::refused(&super::Refusal::SetupUnpaired);
+    };
+    match state::lay(&store, reading, &headers, &agent, fields).await {
+        None => onward(setup_id),
+        Some(refusal) => refusal,
+    }
 }
 
 const USE_MODEL: &str = "Use this model";

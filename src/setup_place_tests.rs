@@ -111,7 +111,7 @@ pub(crate) fn laid_pairing_report() -> String {
 }
 
 /// The box's members the laid report gives.
-fn box_members() -> BoxMembers {
+pub(crate) fn box_members() -> BoxMembers {
     Reports::of(&[("pairing".into(), laid_pairing_report(), chrono::Utc::now())])
         .members()
         .unwrap()

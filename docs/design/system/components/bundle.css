@@ -883,6 +883,11 @@ label.bench-pick:hover { background: var(--surface-hover); }
 .bench-row button { height: 44px; white-space: nowrap; }
 .bench-compare { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-5); align-items: center; margin-top: var(--space-2); }
 .bench-compare p { margin: 0; line-height: 1.4; }
+.bench-parts { display: grid; gap: var(--space-4); margin: 0; padding: 0 0 0 var(--space-6); font: var(--type-prose); }
+.bench-parts b { font-weight: 600; }
+.bench-parts p { margin: var(--space-1) 0 0; color: var(--dim); }
+.bench-parts progress { display: block; width: min(100%, 520px); height: 10px; margin: var(--space-2) 0 var(--space-1); accent-color: var(--on); }
+.bench-parts small { font: var(--type-cell); color: var(--dim); }
 .bench-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-5); margin: 0; }
 .bench-facts dt { color: var(--dim); }
 .bench-facts dd { margin: 0; }
@@ -904,7 +909,8 @@ label.bench-pick:hover { background: var(--surface-hover); }
   .bench-stage > .bench-box { max-width: 1440px; }
   .bench-box { padding: var(--space-6) var(--space-8); }
   .bench-box h3, .bench-box legend, fieldset.bench-box > legend { font-size: 25px; }
-  .bench-pick, .bench-check { font-size: 23px; }
+  .bench-pick, .bench-check, .bench-parts { font-size: 23px; }
+  .bench-parts small { font-size: 20px; }
   .bench-pick small, .bench-box .note, .bench-box .mono, .bench-box code, .bench-fields label { font-size: 20px; }
   .bench-fields input { height: 54px; font-size: 23px; }
   .bench-box button { font-size: 20px; height: 48px; }

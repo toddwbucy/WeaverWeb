@@ -201,6 +201,16 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
                 transfers: crate::confirm_transfer_tests::Stand::new(&fresh.store, None),
                 checks: crate::confirm_check_tests::CheckStand::new(),
                 checking: crate::link::checks::Checking::new(),
+                builds: crate::surfaces::setup::Builds::new(),
+                // The Workbench's State, on this rig's listener (Spec 6.6).
+                reading: Some(crate::surfaces::reading::Seams {
+                    policy: policy.clone(),
+                    windows: listener.windows().clone(),
+                    recheck: TEST_RECHECK,
+                    asker: listener.clone(),
+                    authority: authority.clone(),
+                    cfg: cfg.clone(),
+                }),
             },
         ))
         .with_state(fresh.store.clone()),

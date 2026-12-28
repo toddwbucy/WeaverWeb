@@ -30,7 +30,7 @@ fn pick_value() -> String {
 
 /// A rig over the fake Hugging Face, the appliance having reported its
 /// cards.
-async fn reporting_rig() -> Option<(Rig, Arc<Reported>, tempfile::TempDir)> {
+pub(crate) async fn reporting_rig() -> Option<(Rig, Arc<Reported>, tempfile::TempDir)> {
     let reported = Arc::new(Reported::default());
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     let (rig, _fake, _, cache) = rig_boxed(true, reported.clone()).await?;
@@ -38,7 +38,7 @@ async fn reporting_rig() -> Option<(Rig, Arc<Reported>, tempfile::TempDir)> {
 }
 
 /// A page answered 200 under a session.
-async fn drawn(app: &axum::Router, uri: &str, session: &str) -> String {
+pub(crate) async fn drawn(app: &axum::Router, uri: &str, session: &str) -> String {
     let (status, _, body) = send_as(app, "GET", uri, None, session).await;
     assert_eq!(status, StatusCode::OK, "{uri}: {body}");
     body
@@ -55,7 +55,7 @@ async fn led(app: &axum::Router, uri: &str, session: &str) -> (StatusCode, Optio
 }
 
 /// The name of the step the strip marks as open.
-fn open_step(page: &str) -> String {
+pub(crate) fn open_step(page: &str) -> String {
     const MARK: &str = r#"<span aria-current="step"><b>"#;
     let at = page
         .find(MARK)
@@ -185,7 +185,7 @@ async fn the_workbench_opens_on_the_step_the_stored_facts_say_comes_next() {
     .unwrap();
     let pair = drawn(&rig.app, "/workbench/make", &ada).await;
     assert!(!listed(&pair, &setup), "{pair}");
-    assert_eq!(open_step(&drawn(&rig.app, &uri, &ada).await), "Build");
+    assert_eq!(open_step(&drawn(&rig.app, &uri, &ada).await), "State");
     let kept = drawn(&rig.app, &format!("{uri}?step=model"), &ada).await;
     assert_eq!(open_step(&kept), "Model");
     assert!(kept.contains(&format!("<dd>{FILE}</dd>")), "{kept}");

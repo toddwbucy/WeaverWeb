@@ -1,0 +1,150 @@
+# The gates of CLAUDE.md, on every pull request and on main. The names of the
+# jobs, `lint` and `test`, are what main requires: a new name is a new rule.
+#
+# The tests run against a PostgreSQL of the job's own. A test that cannot run
+# prints a line beginning `skipped:` and passes, so the test job reads the
+# suite's output and fails on any such line.
+#
+# Every test marked `#[ignore]`, with its reason:
+# - `journal::tests`, the colour probe: it runs only in the child process that
+#   `the_journal_alone_turns_colour_off` starts, and so runs within the suite.
+# - `real_server_starts_on_current_schema` (tests/startup.rs): it needs a
+#   database never migrated, so it is a step of its own, on a second one.
+# No test is left out.
+#
+# The test job runs on ubuntu-22.04, not 24.04: the runner of drafts' tests
+# makes user, network, mount and process namespaces as an ordinary account,
+# which the 24.04 image refuses. The 22.04 image is retired on 2027-04-17,
+# and this job has to move before then.
+name: ci
+
+on:
+  # Any base, so that a stack of pull requests is checked too.
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request ends its older run. A run of main is let end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  # A runner's disk does not hold a build with full debug information.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The one that rust-toolchain.toml names.
+      - name: toolchain
+        run: |
+          rustup set profile minimal
+          rustup toolchain install
+          rustc --version
+      - name: format
+        run: cargo fmt --all -- --check
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: lint-ubuntu-24.04-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: clippy without the default features
+        run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
+
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    services:
+      # Thrown away with the job, reachable from the runner alone, so it asks
+      # for no password.
+      postgres:
+        # The tag 18.3-trixie, pinned by its digest.
+        image: postgres@sha256:7e32e9833a6fb1c92c32552794cb6ed569d51b445a54907d35fc112ef39684db
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What the tests start. A missing one fails here, by name.
+      - name: the programs the tests start
+        run: |
+          for program in curl git ldd python3 systemd-analyze unshare; do
+            command -v "$program" || { echo "::error::$program is not installed"; exit 1; }
+          done
+          pkg-config --exists openssl
+          unshare --user --map-root-user --net --mount --pid --fork true
+      # The tests' role may create databases and is no superuser. Each test of
+      # a store-wide rule makes its own database, with a pool of its own, and
+      # eight at once come near the default of 100 connections.
+      - name: database
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          sql() { docker exec "$PG" psql -U postgres -v ON_ERROR_STOP=1 -c "$1"; }
+          sql "ALTER SYSTEM SET max_connections = 300"
+          sql "CREATE ROLE ci LOGIN CREATEDB"
+          sql "CREATE DATABASE weaver_web OWNER ci"
+          sql "CREATE DATABASE weaver_startup OWNER ci"
+          docker restart "$PG"
+          for attempt in $(seq 60); do
+            docker exec "$PG" pg_isready -h 127.0.0.1 -U postgres && exit 0
+            sleep 1
+          done
+          echo "::error::PostgreSQL did not come back"
+          exit 1
+      # The one that rust-toolchain.toml names.
+      - name: toolchain
+        run: |
+          rustup set profile minimal
+          rustup toolchain install
+          rustc --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-ubuntu-22.04-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
+      # Every platform's crates, since a test reads the graph offline.
+      - name: fetch
+        run: cargo fetch --locked
+      - name: build
+        run: cargo build --locked
+      - name: test
+        shell: bash
+        env:
+          DATABASE_URL: postgres://127.0.0.1:5432/weaver_web
+          PGUSER: ci
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/test.log"
+          cargo test --locked --no-fail-fast -- --test-threads=8 --show-output 2>&1 | tee "$log"
+          if grep '^skipped:' "$log"; then
+            echo "::error::a test was skipped: the lines above say why"
+            exit 1
+          fi
+      - name: startup acceptance
+        env:
+          DATABASE_URL: postgres://127.0.0.1:5432/weaver_startup
+          PGUSER: ci
+        run: cargo test --locked --test startup -- --ignored --show-output

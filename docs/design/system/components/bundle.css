@@ -907,6 +907,7 @@ label.bench-pick:hover, a.bench-pick:hover { background: var(--surface-hover); }
 .bench-read .bench-row label { display: flex; flex: none; align-items: center; gap: var(--space-2); font: var(--type-label); }
 .bench-read .bench-row input { width: 64px; height: 40px; font: var(--type-prose); }
 .bench-text { flex: 1; min-height: 160px; margin: 0; padding: var(--space-3); overflow: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--bg); color: var(--fg); font: var(--type-id); font-size: 15px; white-space: pre; resize: none; }
+.bench-text.bench-prose { font: var(--type-prose); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bench-read .note { margin: 0; }
 .bench-compare { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-5); align-items: center; margin-top: var(--space-2); }
 .bench-compare p { margin: 0; line-height: 1.4; }
@@ -941,6 +942,7 @@ label.bench-pick:hover, a.bench-pick:hover { background: var(--surface-hover); }
   .bench-pick, .bench-check, .bench-parts { font-size: 23px; }
   .bench-parts small { font-size: 20px; }
   .bench-text { font-size: 19px; }
+  .bench-text.bench-prose { font-size: 22px; min-height: 480px; }
   .bench-pick small, .bench-box .note, .bench-box .mono, .bench-box code, .bench-fields label { font-size: 20px; }
   .bench-fields input { height: 54px; font-size: 23px; }
   .bench-box button { font-size: 20px; height: 48px; }

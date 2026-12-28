@@ -973,6 +973,7 @@ async fn a_server_line_past_the_bound_ends_the_connection() {
                 ceiling: None,
                 door: None,
                 no_transfer: None,
+                uid: None,
                 capabilities: None,
             })
             .await
@@ -1290,6 +1291,10 @@ async fn heartbeats_keep_an_idle_link_up() {
     let status = con.status();
     assert!(status.admitted, "{status:?}");
     assert_eq!(status.admissions, 1, "one admission throughout: {status:?}");
+    // Its hello said the uid it runs as, which the agent's first route
+    // names (Spec 6.6, 8).
+    let own = unsafe { libc::geteuid() };
+    assert_eq!(lab.listener.gate_uid(&id), Some(Some(own)));
     let close = turn(&lab.listener, &id, "still up").await.unwrap();
     assert_eq!(close.text.as_deref(), Some("still up"));
     con.stop().await;
@@ -1504,6 +1509,7 @@ async fn a_hello_answer_naming_an_absurd_cadence_is_a_protocol_fault() {
             ceiling: None,
             door: None,
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
     );
@@ -1631,6 +1637,7 @@ async fn a_connector_dials_from_its_local_address() {
                 ceiling: None,
                 door: None,
                 no_transfer: None,
+                uid: None,
                 capabilities: None,
             })
             .await

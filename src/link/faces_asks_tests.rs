@@ -66,6 +66,7 @@ async fn admitted_stating(
         door: Some(true),
         capabilities: Some(capabilities),
         no_transfer: None,
+        uid: None,
     })
     .await;
     match fake.recv().await {

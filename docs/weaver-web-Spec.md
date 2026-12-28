@@ -10310,7 +10310,9 @@ another `laid`.
     whole where `row` is absent, and the column where `column` stands; a table's, a
     check's and a column's name, as a key, cut at 60 characters. The checks
     run at every connection version, so an install on any connection can meet them.
-  - **An approval is given by Approve alone** (`POST .../rows/{row}/approve`), for a row of
+  - **An approval is given by a person's press alone**: Approve
+    (`POST .../rows/{row}/approve`), or the Workbench's press over the first route it shows
+    (section 6.6), held to the same rule and recorded the same. It is given for a row of
     `routes`, `supervisory` or `tools`, by a person holding `operator` on the agent (whose
     grant carries `seed`): the head's values with `approved_by` the person's `pe-` identity
     and `approved_at` the time, saved over the version read as the row's next version with
@@ -11407,7 +11409,7 @@ window or a second person opens on the same step:
 | Build | the setup is confirmed and its tuple's latest check is `model_checked` | the model's check |
 | State | this server's record of the lays names a schema laid on the agent | the schema's name |
 | Loop | an install of the agent's is recorded `loop_installed`, and its gate is enrolled | the loop's name and cap |
-| Load | the register's row reads the agent loaded | the load state |
+| Load | the register's row reads the agent loaded, its state installed before it | the load state |
 | Talk | never: it is the last | |
 
 **A step's answer stays on the Workbench.** Each post runs the older page's handler and
@@ -11491,7 +11493,37 @@ before the save, so a press refused there leaves no version. **An agent loaded w
 this server's to talk through** leads to its own page, since an agent is unloaded there before
 a loop is installed.
 
-**Load is one click, "Validate and load"**: the person's `validate`, then their `load` **only
+**Load opens on what the agent starts with**, until an install of its state stands recorded, on
+the operator's word of 2026-12-28. An agent refuses to load while its `routes` holds no row, since
+its gate would admit no one, and no step before this one writes one. The screen holds:
+
+- **the starting prompt**, open to change: the newest saved version, else the shipped default;
+- **who may talk to the agent, in words**: Weaver Web alone, by the account gate-con runs as with
+  its number, through the loop installed. **The number is the one gate-con states in its hello**
+  (section 8). A gate-con built before it states none, and the person then types it. While
+  gate-con is not connected the button is held, saying so.
+
+**"Approve and install" is one press for the prompt, the first route, its approval and the
+install.** It saves the prompt where the newest version does not hold it, writes the route at
+position 1 (`uid`, the number shown, the loop `default`) where it is not so already, approves it
+where its approval does not stand, and then asks `install-state`, each by the older pages' own
+steps with its own record (sections 6.4 and 7.9). A press refused at a later part leaves the
+earlier ones saved, and the next writes none of them twice. The prompt is written over the
+person's own newer version and never over another person's.
+
+**The press is the approval**: the row is in plain sight, the person must hold `operator` on the
+agent, and the approval is recorded as Approve records it. A number other than the one gate-con
+states now is refused (409), and so is an agent whose `routes` holds another row, which leads to
+Prepare state, and one whose staged schema is not the one laid, since a row is saved under the
+one staged.
+
+**The screen stands before the agent's first state alone.** It is not drawn once an install
+judged against the schema laid was answered `ok`, or once the agent has loaded, as the register's
+row records its first load (section 6.2). A press after either is refused (409), since an install
+replaces all the agent remembers: a page left open from before asks nothing. The switch of
+section 7.9 is the schema page's own and does not hold this press.
+
+**Load is then one click, "Validate and load"**: the person's `validate`, then their `load` **only
 where `validate` exits 0**, as two of the person's own asks under one admission, as the reload
 of section 6.3 runs its two. Each has its own record and its answer is drawn **once it has come
 and never before**, a refusal in its words. **Load reads done once the agent's row reads
@@ -11652,6 +11684,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-library-loop-is-the-agent-repositorys-file-unchanged
+```
+
+```graph
+node: web-the-workbench-starts-an-agent-with-a-route-a-person-approved
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-workbench-starts-an-agent-with-a-route-a-person-approved
 ```
 
 ```graph
@@ -14795,6 +14837,12 @@ and `install_tables` frames of section 7.10, and states it only where its servic
 at version 9. The server holds
 the answers with the live connection, fixed for its life, as it holds the
 ceiling.
+
+**On the gate plane the hello states `uid`**, optional: the effective uid gate-con runs as,
+which is what the agent's gate reads of its caller. The server holds it with the live
+connection, keeps it in no row and authorizes nothing by it. The Workbench shows it for the
+agent's first route (section 6.6). A gate-con built before it states none, and the member on
+the admin plane is ignored.
 
 **The server reports a `show` it asked landed, in a `landed` frame naming
 the ask's id**, at an admission and at every opening, sent only once the
@@ -18163,6 +18211,7 @@ ran.
 | a build runs its parts in order and stops at the first failure: one press begins the copy, waits for the agent to be made and its grants read, and then asks the one check; a part that fails or does not pass ends the build, said on the step with what to do next, and nothing after it is asked; a second press while one runs begins nothing (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `a_build_runs_its_parts_in_order_and_stops_at_the_first_failure`: ask the check before the agent is made, and it is asked early; let the wait's end answer as made, and a check of no agent is asked; ask again where one did not pass, and it is asked twice; take the place whatever holds it, and a second press begins another; hold a confirmed setup to the page's version, and the press after a stop is refused; and in `src/grants_again_tests.rs`, `an_empty_ceiling_is_read_again_soon_while_a_build_waits`: leave the waiting build unread by the retry, and the ceiling is not read within the bound (each measured 2026-12-28) |
 | the Workbench's State step stages the schema picked and then lays it, one of the list alone: one press stages the version over the one staged when the page was read and asks one lay, as the person; a version outside the list, or a staging that moved since, asks none; admin's refusal is drawn on the step, and the next press stages nothing again; laid, the step is done and Loop opens (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `state_stages_the_schema_picked_and_then_lays_it`: drop the staging, and the lay is refused as stale; drop the list's check, and a version outside it is staged; ask the lay whatever the staging answered, and the moved staging's press sends it (each measured 2026-12-28) |
 | the Workbench's Loop step installs the text it showed: the picked loop's whole text and its digest stand beside the one button; the press names that digest, and one that is no longer the text's asks nothing; a library loop is saved as the agent's next version unless the head holds it already, and that version is installed as `default` at the cap shown; a text pasted is saved and drawn back, and installed by a second press alone; a press not granted saves nothing; admin's refusal is drawn on the step (sections 6.6, 7.4) | perturbation in `src/workbench_load_tests.rs`, `the_loop_step_installs_the_text_it_showed`: drop the digest's comparison, and the moved text's press saves a version; save whatever the head holds, and the second press writes a second one; answer a paste's save as an install's end, and the text is not drawn back; save before the grant is checked, and the press not granted leaves a version (each measured 2026-12-28) |
+| the Workbench starts an agent with a route a person approved: Load opens on the starting prompt and who may talk, until an install judged against the schema laid was answered `ok` or the agent has loaded once; its button is held until gate-con is connected; the number is the one gate-con states in its hello, else typed, and a press naming another than the one stated is refused with nothing written, as is one of a person who holds no `operator`; one press saves the prompt, writes the route, approves it as Approve does and asks one install carrying them, each with its own record; a press after a refused install writes nothing twice; a press over a state that stands asks nothing; the prompt is never written over a newer one of another person; an agent whose staged schema is not the one laid writes nothing, and one whose `routes` holds another row is led to Prepare state (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `a_new_agent_starts_with_a_route_a_person_approved`: drop the stated number's check, and the other number is written; drop the role's check, and the refusal leaves no record; leave the approval out, and the install is refused before it is asked; drop the reuse of an approved route, and the second press writes more versions; drop the check of a state that stands, and the page left open asks a second install; take the state as standing, and Load opens with no route written; drop the wait for gate-con, and the button is offered with no number; `the_number_an_older_gate_con_does_not_state_is_typed`: take a word that is no number as 0, and it is written; hold any approved route as the one shown, and the first number stays; drop the other routes' check, and the press goes on; `a_press_over_what_moved_since_writes_nothing`: read any newer prompt as the person's own, and the other person's is written over; drop the staged schema's check, and the prompt is saved before the row is refused; read the install's record alone, and an agent that has loaded is offered the screen again; `heartbeats_keep_an_idle_link_up` in `src/link/client_tests.rs`: state no uid in gate-con's hello, and the server reads none |
 | the Workbench loads only what validated and draws an answer only once it has come: one press asks `validate` and then, only where it exits 0, `load`; while an ask is unanswered its part reads now and the next waits; a refusal stands on its own part and the load is not asked; a second press while the two run is refused; Talk opens once the agent reads loaded and gate-con is connected (section 6.6) | perturbation in `src/workbench_load_tests.rs`, `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come`: go on whatever `validate` answered, and the refused one asks a load; give the place up at the load's answer, and the press is offered over it; draw Load done once `validate` ended, and its part reads so with no answer; lead on without the gate, and Talk opens early; keep a failure over a loaded agent, and it is drawn again after the unload (each measured 2026-12-28) |
 | Talk stops the turn in flight and keeps what arrived of it: the Stop stands while the listener's window holds a turn no close ends, on a page loaded in its middle too, and is one `stop` of the person's own; an unchanged read of the foot is 204; "stopped" is said only on `turn_aborted`; what had arrived stays, marked; a stop that did not end the turn says why and offers `force-unload` in words where the person may ask it; a person whose roles carry no `stop` is told so; where the agent does not run the main button leads to Load, held for a person who may not load it (section 6.6) | perturbation in `src/workbench_talk_tests.rs`, `talk_stops_the_turn_in_flight_and_keeps_what_arrived`: read the turn in flight from the page's own post alone, and the page loaded in the middle holds no Stop; draw the main button at every read, and Send is offered while its message is on its way; answer the unchanged read whole, and it is 200; say "stopped" on any answer, and the refused stop says so; draw the gate's close alone, and what arrived is gone; offer the forced unload whatever the grants, and a person who may only stop is offered it; `a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived`: name no turn to the foot, and what had arrived is never drawn; name the turn in flight whatever its words, and another person's stands in its place; `a_turn_is_known_by_its_run_and_its_name`: walk the window from its end whatever run stands there, and a closed turn has a Stop; know a turn by its name alone, and the new run's is not drawn; offer Send whatever the row reads, and an agent that went down is offered a message; `a_stopped_turn_keeps_what_had_arrived` and `a_turn_is_drawn_by_its_request_and_the_reply_its_close_names` in `src/past_talk_tests.rs` (each measured 2026-12-28) |
 | a run's `end` on the feed with no `unload` landed before it asks `show`, once, of an admin-con that states `close_show`, and a clean unload's `end` asks nothing (section 7.11) | `a_run_that_ends_with_no_unload_is_read_by_show` in `src/link/catch_tests.rs`: ask nothing at an `end`, and the row reads `active` of an agent that is gone; ask at every `end`, and a clean unload is asked after; ask whatever the hello stated, and the older admin-con is asked (each measured 2026-12-28) |

@@ -26,7 +26,7 @@
 {% include "workbench_steps.html" %}
 <div class="bench-stage-row">
 <section class="bench-stage" aria-labelledby="bench-step" data-step="{{ number }}">
-  <h2 id="bench-step">{{ step.heading() }}</h2>
+  <h2 id="bench-step">{% if let Stage::Start(_) = stage %}Say what it starts with{% else %}{{ step.heading() }}{% endif %}</h2>
   {%- if refused.is_empty() %}
   <div id="refusal" class="refusal" aria-live="polite"></div>
   {%- else %}
@@ -39,6 +39,7 @@
   {%- when Stage::Build with (parts) %}{% let parts = Some(parts) %}{% include "workbench_build.html" %}
   {%- when Stage::State with (state) %}{% include "workbench_state.html" %}
   {%- when Stage::Loop with (loops) %}{% include "workbench_loop.html" %}
+  {%- when Stage::Start with (start) %}{% include "workbench_start.html" %}
   {%- when Stage::Load with (parts) %}{% let parts = Some(parts) %}{% include "workbench_load.html" %}
   {%- when Stage::Later with (said) %}
   <div class="bench-box">

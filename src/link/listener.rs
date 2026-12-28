@@ -615,6 +615,9 @@ struct LiveConnection {
     /// **Why it takes none**, the hello's `no_transfer` word where it gave
     /// one of [`no_transfer::ALL`].
     no_transfer: Option<String>,
+    /// **The uid gate-con runs as** (Spec 6.6, 8): its hello's `uid`, on the
+    /// gate plane alone; none from a gate-con built before it.
+    uid: Option<u32>,
     /// **Set under the live map's lock when the teardown begins** (Spec
     /// 8.3), before the transfer's loss is taken: a transfer is never asked
     /// of a connection whose teardown has begun, so no transfer can be
@@ -3433,6 +3436,16 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.moves)
+    }
+
+    /// **The uid the agent's gate-con runs as** (Spec 6.6, 8): `None` where
+    /// no admitted gate connection stands, and `Some(None)` where one does
+    /// whose hello stated none.
+    pub fn gate_uid(&self, agent: &AgentId) -> Option<Option<u32>> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Gate))
+            .filter(|c| c.ready)
+            .map(|c| c.uid)
     }
 
     /// **Whether the agent's admin connection takes a held turn's answer**
@@ -9034,7 +9047,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             return;
         }
     };
-    let (name, said_plane, tail, ceiling, door, capabilities, no_transfer) = match hello {
+    let (name, said_plane, tail, ceiling, door, capabilities, no_transfer, uid) = match hello {
         Ok(Line::Frame(line)) => match serde_json::from_str::<FromClient>(&line) {
             Ok(FromClient::Hello {
                 agent,
@@ -9044,7 +9057,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 door,
                 capabilities,
                 no_transfer,
-            }) => (agent, plane, tail, ceiling, door, capabilities, no_transfer),
+                uid,
+            }) => (
+                agent,
+                plane,
+                tail,
+                ceiling,
+                door,
+                capabilities,
+                no_transfer,
+                uid,
+            ),
             Ok(FromClient::Setup {
                 agent: name,
                 plane: said_plane,
@@ -9299,6 +9322,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         feeds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
+                        uid: uid.filter(|_| plane == Plane::Gate),
                         torn: false,
                         asks: asks.clone(),
                         claims: Arc::new(Mutex::new(HashMap::new())),

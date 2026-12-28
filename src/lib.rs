@@ -229,6 +229,8 @@ mod workbench_build_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod workbench_load_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod workbench_start_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod workbench_talk_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod workbench_tests;

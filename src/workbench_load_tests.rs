@@ -20,7 +20,7 @@ use crate::workbench_tests::{drawn, open_step};
 const CEILING: [&str; 5] = ["show", "lay-schema", "install-loop", "validate", "load"];
 
 /// karl built with Basic laid, ada his operator: the setup, and his id.
-async fn laid(o: &mut Operated) -> (String, AgentId) {
+pub(crate) async fn laid(o: &mut Operated) -> (String, AgentId) {
     let s = o.rig.store().clone();
     let granted = crate::host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
@@ -39,7 +39,7 @@ async fn state_is(o: &Operated, state: &str) {
         .unwrap();
 }
 
-fn said(id: u64, verb: &str, answer: serde_json::Value, exit: i32) -> FromClient {
+pub(crate) fn said(id: u64, verb: &str, answer: serde_json::Value, exit: i32) -> FromClient {
     FromClient::Verb {
         id,
         outcome: Some(VerbOutcome {
@@ -57,14 +57,14 @@ fn said(id: u64, verb: &str, answer: serde_json::Value, exit: i32) -> FromClient
 
 /// No frame but an acknowledgement reaches admin-con within the receive
 /// bound: neither an install nor a verb.
-async fn nothing_asked(o: &mut Operated) {
+pub(crate) async fn nothing_asked(o: &mut Operated) {
     while let Some(frame) = o.admin_con.recv().await {
         assert!(matches!(frame, ToClient::Ack { .. }), "{frame:?}");
     }
 }
 
 /// The value of the step's hidden field `name`.
-fn field(page: &str, name: &str) -> String {
+pub(crate) fn field(page: &str, name: &str) -> String {
     let after = format!(r#"name="{name}" value=""#);
     let at = page
         .find(&after)
@@ -73,7 +73,7 @@ fn field(page: &str, name: &str) -> String {
     rest[..rest.find('"').unwrap()].to_owned()
 }
 
-fn posted(
+pub(crate) fn posted(
     o: &Operated,
     uri: String,
     fields: String,
@@ -259,6 +259,45 @@ async fn the_loop_step_installs_the_text_it_showed() {
     assert!(page.contains("my own, cap 3"), "{page}");
 }
 
+/// The library's first loop installed on karl by the Loop step's press.
+pub(crate) async fn looped(o: &mut Operated, setup: &str) {
+    let at = format!("/workbench/make/{setup}/loop");
+    let bare = &LOOPS[0];
+    let fields = [
+        ("loop", bare.key),
+        ("sha256", bare.sha256),
+        ("head", "0"),
+        ("cap", "8"),
+    ];
+    let pressed = posted(o, at, form(&fields));
+    let id = install_asked(o, bare.text, 8).await;
+    let done = json!({"kind": "loop_installed", "sha256": bare.sha256, "bytes": bare.text.len(),
+                      "name": "default", "max_decodes": 8});
+    o.admin_con.send(said(id, "install-loop", done, 0)).await;
+    assert_eq!(pressed.await.unwrap().0, StatusCode::SEE_OTHER);
+}
+
+/// karl's state installed, by its record alone (Spec 7.9): what Load's
+/// first screen waits for, whose own tests press it.
+async fn started(o: &Operated, karl: &AgentId) {
+    use crate::store::audit::{PersonMethod, Principal, Target};
+    let s = o.rig.store();
+    let laid = s.schema_laid(karl).await.unwrap().unwrap().version_id;
+    let person = Principal::Person {
+        person_id: &o.ada,
+        method: PersonMethod::Session,
+    };
+    let action = crate::surfaces::prepare_move::INSTALL_ACTION;
+    let first = s
+        .audit_first(person, Target::Agent(karl.as_str()), action)
+        .await
+        .unwrap();
+    s.state_install_record(&first, karl, &o.ada, &laid, (1, &digest("p"), 1), &[])
+        .await
+        .unwrap();
+    s.audit_outcome(&first, true).await.unwrap();
+}
+
 /// The next install admin-con is asked, whole.
 async fn install_asked(o: &mut Operated, text: &str, cap: u64) -> u64 {
     loop {
@@ -307,21 +346,9 @@ async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
     else {
         return;
     };
-    let (setup, _) = laid(&mut o).await;
-    let at = format!("/workbench/make/{setup}/loop");
-    let bare = &LOOPS[0];
-    let fields = [
-        ("loop", bare.key),
-        ("sha256", bare.sha256),
-        ("head", "0"),
-        ("cap", "8"),
-    ];
-    let pressed = posted(&o, at, form(&fields));
-    let id = install_asked(&mut o, bare.text, 8).await;
-    let done = json!({"kind": "loop_installed", "sha256": bare.sha256, "bytes": bare.text.len(),
-                      "name": "default", "max_decodes": 8});
-    o.admin_con.send(said(id, "install-loop", done, 0)).await;
-    assert_eq!(pressed.await.unwrap().0, StatusCode::SEE_OTHER);
+    let (setup, karl) = laid(&mut o).await;
+    looped(&mut o, &setup).await;
+    started(&o, &karl).await;
     let (app, ada) = (o.rig.app.clone(), o.ada_session.clone());
     let page_at = format!("/workbench/make/{setup}");
     let post_at = format!("{page_at}/load");

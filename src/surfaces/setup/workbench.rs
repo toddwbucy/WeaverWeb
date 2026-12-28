@@ -17,6 +17,7 @@
 pub(super) mod build;
 mod load;
 mod loops;
+mod start;
 mod state;
 
 use askama::Template;
@@ -279,9 +280,13 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
         .fold(router, |router, step| {
             router.route(
                 &format!("/workbench/make/{{setup}}/{}", step.slug()),
-                agent_route(lays.clone(), step),
+                agent_route(lays.clone(), step, false),
             )
-        });
+        })
+        .route(
+            &format!("/workbench/make/{{setup}}/{START_SLUG}"),
+            agent_route(lays.clone(), Step::Load, true),
+        );
     #[cfg(feature = "enrollment")]
     let router = router.route(MAKE, pair_route(seams.clone()));
     router
@@ -473,6 +478,8 @@ enum Stage {
     Build(Vec<Part>),
     State(state::StateStage),
     Loop(LoopStage),
+    /// Load's first screen: what the agent starts with.
+    Start(start::StartStage),
     Load(Vec<Part>),
     /// The step's child has not landed: the older page does its work.
     Later(&'static str),
@@ -767,6 +774,8 @@ struct Past {
     checked: Option<crate::store::model_check::ModelCheck>,
     laid: Option<String>,
     installed: Option<String>,
+    /// Whether the agent's state stands installed, its first route in it.
+    started: bool,
     loaded: bool,
     talks: bool,
 }
@@ -785,7 +794,15 @@ impl Past {
             Some(agent) => store.agent(agent).await?,
             None => None,
         };
+        let started = match agent {
+            Some(agent) => match store.schema_laid(agent).await? {
+                Some(laid) => store.state_stands(agent, &laid.version_id).await?,
+                None => false,
+            },
+            None => false,
+        };
         Ok(Past {
+            started,
             installed: match agent {
                 Some(agent) => loops::installed(store, agent).await?,
                 None => None,
@@ -1190,9 +1207,15 @@ async fn bench(
             let agent = agent.as_ref().ok_or_else(|| {
                 anyhow::anyhow!("the setup {} names no paired agent", setup.setup_id)
             })?;
+            if !past.started && !past.loaded {
+                let (stage, go) =
+                    start::stage(store, seams.reading.as_ref(), &session.person_id, agent).await?;
+                (Stage::Start(stage), go)
+            } else {
             let (parts, go) =
                 loading(store, seams, &session.person_id, setup, agent, past).await?;
             (Stage::Load(parts), go.unwrap_or_else(onward))
+            }
         }
         // The address of Make an agent leads to Talk's own; this is the
         // strip's link followed from a step before it.
@@ -1548,7 +1571,13 @@ async fn now(
     if !crate::store::identity::is_setup_id(setup_id) {
         return (StatusCode::BAD_REQUEST, super::MALFORMED_SETUP).into_response();
     }
-    let Some(step) = ask.step.as_deref().and_then(Step::named) else {
+    let reads_start = ask.step.as_deref() == Some(START_SLUG);
+    let step = if reads_start {
+        Some(Step::Load)
+    } else {
+        ask.step.as_deref().and_then(Step::named)
+    };
+    let Some(step) = step else {
         return (StatusCode::BAD_REQUEST, NO_SUCH_STEP).into_response();
     };
     let setup = match store.setup(setup_id).await {
@@ -1561,9 +1590,27 @@ async fn now(
         Ok(bench) => bench,
         Err(e) => return fault(e),
     };
-    if bench.step != step || (step == Step::Place && !bench.polls) {
+    // Load's first screen is read again as `start`, so that it is drawn whole
+    // once gate-con has said which account it runs as, and left once done.
+    let starting = matches!(bench.stage, Stage::Start(_));
+    if bench.step != step
+        || starting != reads_start
+        || ((starting || step == Step::Place) && !bench.polls)
+    {
         let to = format!("{MAKE}/{setup_id}");
         return (StatusCode::OK, [("HX-Redirect", to)]).into_response();
+    }
+    if starting {
+        return match (StartNow {
+            setup_id: bench.setup_id,
+            go: bench.go,
+            swapped: true,
+        })
+        .render()
+        {
+            Ok(html) => Html(html).into_response(),
+            Err(e) => fault(e),
+        };
     }
     let parts = match bench.stage {
         Stage::Build(parts) | Stage::Load(parts) => Some(parts),
@@ -1582,6 +1629,15 @@ async fn now(
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
     }
+}
+
+/// Load's first screen read again while its button is held.
+#[derive(Template)]
+#[template(path = "workbench_start_now.html")]
+struct StartNow {
+    setup_id: String,
+    go: Go,
+    swapped: bool,
 }
 
 /// What moves on a step, and its button beside it, out of band.
@@ -1647,8 +1703,12 @@ async fn build_pressed(
     }
 }
 
-/// The post of a step whose act is the agent's: State, Loop or Load.
-fn agent_route(seams: Seams, step: Step) -> axum::routing::MethodRouter<Store> {
+/// Load's first screen in an address: its post and its read again.
+const START_SLUG: &str = "start";
+
+/// The post of a step whose act is the agent's: State, Loop or Load, whose
+/// first screen's is its own (`starts`).
+fn agent_route(seams: Seams, step: Step, starts: bool) -> axum::routing::MethodRouter<Store> {
     post(
         move |State(store): State<Store>,
               headers: HeaderMap,
@@ -1659,7 +1719,7 @@ fn agent_route(seams: Seams, step: Step) -> axum::routing::MethodRouter<Store> {
                 let answer = match fields {
                     Ok(Form(fields)) => {
                         let (store, headers) = (store.clone(), headers.clone());
-                        agent_pressed(store, &seams, headers, &setup, step, &fields).await
+                        agent_pressed(store, &seams, headers, &setup, (step, starts), &fields).await
                     }
                     Err(rejected) => rejected.into_response(),
                 };
@@ -1675,10 +1735,11 @@ async fn agent_pressed(
     seams: &Seams,
     headers: HeaderMap,
     setup_id: &str,
-    step: Step,
+    (step, starts): (Step, bool),
     fields: &[(String, String)],
 ) -> Response {
     let action = match step {
+        Step::Load if starts => crate::surfaces::prepare_move::INSTALL_ACTION,
         Step::Loop => crate::surfaces::cycle_loops::INSTALL_ACTION,
         Step::Load => "load",
         _ => crate::surfaces::prepare_move::LAY_ACTION,
@@ -1695,6 +1756,7 @@ async fn agent_pressed(
     };
     let answer = match step {
         Step::Loop => loops::press(&store, reading, &headers, setup_id, &agent, fields).await,
+        Step::Load if starts => start::press(&store, reading, &headers, &agent, fields).await,
         Step::Load => {
             let builds = &seams.builds;
             load::press(&store, reading, builds, &headers, setup_id, &agent).await

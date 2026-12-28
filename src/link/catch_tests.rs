@@ -68,6 +68,7 @@ fn hello(agent: &str) -> FromClient {
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
+        uid: None,
         capabilities: Some(vec![capability::FEED.into()]),
     }
 }
@@ -3075,6 +3076,15 @@ async fn the_transcripts_feed_is_caught_whole() {
     assert!(breaks.is_empty(), "{breaks:?}");
 }
 
+/// admin-con dials again: **the one before is gone first**, since a second
+/// live connection of one credential is refused (Spec 8).
+async fn dialled_again(r: &mut Rig) {
+    r.fake = r.lab.connect(&r.karl.admin).await;
+    r.lab
+        .wait_for(&r.karl.id, "gone", |a| !a.admin.connected)
+        .await;
+}
+
 /// The next `show` the server asks, its ask's id.
 async fn shown_asked(r: &mut Rig) -> u64 {
     loop {
@@ -3143,12 +3153,13 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
             ceiling: Some(vec!["show".into()]),
             door: Some(false),
             no_transfer: None,
+            uid: None,
             capabilities: Some(capabilities.iter().map(|c| c.to_string()).collect()),
         }
     };
     // An older admin-con, granted `show` and stating no `close_show`, is
     // asked its admission's `show` alone.
-    r.fake = r.lab.connect(&r.karl.admin).await;
+    dialled_again(&mut r).await;
     r.fake.send(said(&[capability::FEED])).await;
     let id = shown_asked(&mut r).await;
     said_state(&mut r, id, "idle").await;
@@ -3165,7 +3176,7 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     r.lab.wait_for(&r.karl.id, "active", row("active")).await;
 
     // One that states it: a new connection, the feed where it was.
-    r.fake = r.lab.connect(&r.karl.admin).await;
+    dialled_again(&mut r).await;
     r.fake
         .send(said(&[capability::FEED, capability::CLOSE_SHOW]))
         .await;

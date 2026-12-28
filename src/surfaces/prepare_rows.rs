@@ -940,7 +940,7 @@ async fn granted(
 /// **A write's answer, its first record closed**: a write that did not
 /// land answers its first record as failed; an error whose commit is in
 /// doubt leaves it for the sweep, as every write's does.
-async fn closed(
+pub(crate) async fn closed(
     store: &Store,
     first: &str,
     wrote: anyhow::Result<RowWrote>,

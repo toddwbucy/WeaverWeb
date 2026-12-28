@@ -131,7 +131,7 @@ pub(super) async fn stage(
 }
 
 /// Why the button is held where the lay is carried and the staging is not.
-const NO_STAGING: &str = "Your roles on this agent do not carry seed, which staging a schema takes. An admin can add it on the Grants page.";
+const NO_STAGING: &str = "Your roles on this agent do not carry seed, which staging a schema takes. Another admin can add it on the Grants page.";
 
 /// The answer to a post that is not the step's form.
 const NOT_THE_FORM: &str = "Pick a schema from the list first.";

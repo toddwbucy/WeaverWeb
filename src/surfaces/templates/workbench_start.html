@@ -1,0 +1,35 @@
+{#- What the agent starts with (Spec 6.6), Load's first screen: its prompt,
+    and who may talk to it, in words, which the press approves. -#}
+<form id="bench-form" class="bench-two" method="post" action="/workbench/make/{{ setup_id }}/start" hx-post="/workbench/make/{{ setup_id }}/start" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+  <input type="hidden" name="laid" value="{{ start.laid }}">
+  <input type="hidden" name="read" value="{{ start.read }}">
+  <div class="bench-box bench-read">
+    <h3 id="start-prompt-name">The prompt it starts with</h3>
+    <p class="note">Every conversation opens with these words. {% if polls %}You can change them once the button is ready.{% else %}You can change them now.{% endif %}</p>
+    <textarea class="bench-text bench-prose" aria-labelledby="start-prompt-name" name="prompt" maxlength="32768" required{% if polls %} readonly{% endif %} spellcheck="false">
+{{ start.prompt }}</textarea>
+  </div>
+  <div class="bench-box">
+    <h3>Who may talk to it</h3>
+    <p>Weaver Web, through the loop you installed. Nobody else may, and the agent does not start until one line says so. Your press approves this line, under your name.</p>
+    {%- if let Some(uid) = start.uid %}
+    <input type="hidden" name="uid" value="{{ uid }}">
+    <dl class="bench-facts">
+      <dt>Account</dt><dd>gate-con's own, number <b class="mono">{{ uid }}</b></dd>
+      <dt>Loop</dt><dd><span class="mono">{{ crate::link::admin_service::DEFAULT_LOOP }}</span>, the one installed</dd>
+    </dl>
+    {%- else if start.types %}
+    <div class="bench-fields"><label>The number of the account gate-con runs as <input id="start-uid" name="uid" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]+" maxlength="10" required></label></div>
+    <p class="note">This gate-con is an older one and does not say its number. On the appliance's console, <code>id -u</code> with the name of gate-con's account shows it.</p>
+    {%- endif %}
+    {%- if let Some(at) = &start.prepare %}
+    <p><a href="{{ at }}">Open its Prepare state page</a></p>
+    {%- endif %}
+    {%- if start.beside > 0 %}
+    <p class="note">{{ start.beside }} {% if start.beside == 1 %}row or entry{% else %}rows and entries{% endif %} saved for this agent on its Prepare state page go with it.</p>
+    {%- endif %}
+  </div>
+</form>
+{%- if polls %}
+<div id="bench-now" hx-get="/workbench/make/{{ setup_id }}/now?step=start" hx-trigger="every 3s" hx-swap="outerHTML"></div>
+{%- endif %}

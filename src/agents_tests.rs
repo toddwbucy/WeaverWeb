@@ -548,7 +548,7 @@ impl Connector {
     /// 7.11, 8): its hello states `feed` beside `close_show`, its door
     /// closed and no position, since the feed is the trace's way.
     pub(crate) async fn dial_feeding(config: &str, ceiling: &[&str]) -> Self {
-        Self::dial_hello(config, ceiling, true, None, None).await
+        Self::dial_hello(config, ceiling, true, None, None, None).await
     }
 
     /// **Dial with the hello's capabilities and `no_transfer` as given**, an
@@ -559,7 +559,12 @@ impl Connector {
         capabilities: Option<Vec<String>>,
         no_transfer: Option<String>,
     ) -> Self {
-        Self::dial_hello(config, ceiling, false, capabilities, no_transfer).await
+        Self::dial_hello(config, ceiling, false, capabilities, no_transfer, None).await
+    }
+
+    /// **Dial as a gate-con that states the uid it runs as** (Spec 6.6, 8).
+    pub(crate) async fn dial_gate_as(config: &str, uid: u32) -> Self {
+        Self::dial_hello(config, &[], false, None, None, Some(uid)).await
     }
 
     async fn dial_hello(
@@ -568,6 +573,7 @@ impl Connector {
         feeding: bool,
         capabilities: Option<Vec<String>>,
         no_transfer: Option<String>,
+        uid: Option<u32>,
     ) -> Self {
         let table: toml::Table = config.parse().expect("a client config is TOML");
         let field = |key: &str| table[key].as_str().unwrap().to_owned();
@@ -605,6 +611,7 @@ impl Connector {
                     .then(|| ceiling.iter().map(|v| (*v).to_owned()).collect()),
                 door: (plane == Plane::Admin).then_some(!feeding),
                 no_transfer: no_transfer.filter(|_| plane == Plane::Admin),
+                uid,
                 capabilities: if feeding {
                     Some(vec![
                         capability::CLOSE_SHOW.to_owned(),

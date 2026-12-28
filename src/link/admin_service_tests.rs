@@ -99,11 +99,19 @@ async fn every_opening_word_is_read_at_each_purpose_it_answers() {
     assert_eq!(read, want);
 }
 
-/// **The eighteen words are spelled as the contract's section 8.2 writes
+/// **The twenty-one words are spelled as the contract's section 8.2 writes
 /// them**, each constant checked once against the literal, so the fake and
-/// the client cannot agree on a misspelling.
+/// the client cannot agree on a misspelling. They are every word a
+/// connector can be refused with at version 11. The section's table holds
+/// two more: `stopping`, which answers an `intake` opening alone, admin's
+/// own, and `buffer_short`, which answers an ask of version 12 or an
+/// `intake` opening. The count is of the constants the module declares, so
+/// a word added there is spelled here.
+///
+/// Perturbation (measured 2026-12-27): spell `AGENT_UNKNOWN` as
+/// `unknown_agent`, and its row fails.
 #[test]
-fn the_eighteen_words_are_spelled_as_the_contract_writes_them() {
+fn the_twenty_one_words_are_spelled_as_the_contract_writes_them() {
     let spelled = [
         (word::OPENING_MALFORMED, "opening_malformed"),
         (word::OPENING_LATE, "opening_late"),
@@ -123,7 +131,18 @@ fn the_eighteen_words_are_spelled_as_the_contract_writes_them() {
         (word::BUSY, "busy"),
         (word::NOT_STARTED, "not_started"),
         (word::LOG_BEHIND, "log_behind"),
+        (word::AGENT_UNKNOWN, "agent_unknown"),
+        (word::BUFFER_REFUSED, "buffer_refused"),
+        (word::BUFFER_FULL, "buffer_full"),
     ];
+    let source = include_str!("admin_service.rs");
+    let (_, module) = source.split_once("pub mod word {").unwrap();
+    let (module, _) = module.split_once("\n}\n").unwrap();
+    assert_eq!(
+        module.matches("    pub const ").count() - 1,
+        spelled.len(),
+        "every word declared, the opening's list aside"
+    );
     for (constant, literal) in spelled {
         assert_eq!(constant, literal);
     }
@@ -199,6 +218,8 @@ async fn a_read_dropped_mid_line_is_taken_up_where_it_stood() {
 /// **The fake judges an opening line as the contract's table does**: a line
 /// that does not parse, a version above its own naming `versions`, an
 /// unknown purpose naming `purposes`, a refused name, and no line in time.
+///
+/// **This checks the fake alone**: raw lines, and none of the client's code.
 #[tokio::test]
 async fn the_fake_judges_an_opening_by_the_table() {
     let fake = FakeService::start(&["show"], "idle");
@@ -784,6 +805,8 @@ async fn a_cut_after_the_start_leaves_the_run_standing() {
 }
 
 /// **Dropping the fake closes every connection that stands.**
+///
+/// **This checks the fake alone**: the client only opens and reads the end.
 #[tokio::test]
 async fn dropping_the_fake_closes_every_connection() {
     let fake = FakeService::start(&["show"], "idle");
@@ -805,6 +828,9 @@ async fn dropping_the_fake_closes_every_connection() {
 /// case, is `ask_malformed`; the grant is read before a scripted refusal,
 /// so a verb not granted is `not_granted` whatever is scripted; and it
 /// serves the one agent its first opening named.
+///
+/// **This checks the fake alone**: what the client does with a refusal is
+/// `service_invoker_tests`'.
 #[tokio::test]
 async fn the_fake_judges_the_principal_the_grant_and_the_agent_as_a_service() {
     let fake = FakeService::start(&["show"], "idle");

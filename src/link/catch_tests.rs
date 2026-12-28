@@ -3029,3 +3029,48 @@ async fn at_start_a_feed_at_both_places_refuses_the_start_naming_both() {
         b"another copy\n"
     );
 }
+
+/// **The catch keeps the feed of the service's own transcript** (Spec
+/// 7.11): its four numbered lines are acknowledged and kept byte for byte,
+/// the feed's own line in its file and the run's three in the run's, the
+/// run's row reading its `run` line's setting and size and its `end`'s
+/// reason, and nothing said broken.
+///
+/// Perturbation (measured 2026-12-27): judge each line's `prev` against the
+/// line's own digest in place of the last one's, and the chain reads broken.
+#[tokio::test]
+async fn the_transcripts_feed_is_caught_whole() {
+    let Some(mut rig) = rig().await else { return };
+    let instance = super::service_transcript_tests::INSTANCE;
+    let lines = super::service_transcript_tests::numbered();
+    rig.instance(instance).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(instance, i as u64 + 1, bytes).await;
+    }
+    rig.stored(instance, 4).await;
+    let row = rig.feed().await;
+    assert_eq!((row.last_n, row.last_body.as_deref()), (4, Some("end")));
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "feed.ndjson")).unwrap(),
+        with_newlines(&lines[..1])
+    );
+    assert_eq!(
+        std::fs::read(rig.file(&row.feed_id, "run-2.ndjson")).unwrap(),
+        with_newlines(&lines[1..])
+    );
+    let runs = rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap();
+    let read: Vec<_> = runs
+        .iter()
+        .map(|r| {
+            (
+                r.run_n,
+                r.on_full.as_deref(),
+                r.buffer,
+                r.end_reason.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(read, [(2, Some("hold"), Some(65536), Some("closed"))]);
+    let breaks = rig.breaks(&row.feed_id).await;
+    assert!(breaks.is_empty(), "{breaks:?}");
+}

@@ -586,6 +586,20 @@ mod at {
         Ok((st.st_dev, st.st_ino))
     }
 
+    /// An entry of the directory held as it stands, following no symlink and
+    /// reading nothing: while the descriptor lives its inode is not reused.
+    pub fn hold(dir: &OwnedFd, name: &str) -> io::Result<OwnedFd> {
+        let name = c(name)?;
+        let flags = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        // SAFETY: a valid descriptor and a NUL-terminated name.
+        let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor this call just opened and nothing else owns.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
     /// The device and inode of an entry in the directory, following no
     /// symlink.
     pub fn identity_at(dir: &OwnedFd, name: &str) -> io::Result<(u64, u64)> {
@@ -754,14 +768,14 @@ thread_local! {
 
 /// Write one staged config under the directory's descriptor: **created new,
 /// following no symlink**, mode 0600, fully written and synced, answering
-/// the device and inode of the file written so the publish can check it
-/// renames that file. An existing entry of any kind at the staging name
+/// the file written, still open, so the publish can check it renames that
+/// file. An existing entry of any kind at the staging name
 /// refuses, since a symlink there would let a privileged register write a
 /// minted key where another owner can read it; a staging file a crashed
 /// run left behind is moved aside by the operator. A write or sync that
 /// fails after the create unlinks the entry, so the partial file does not
 /// refuse every retry as an entry that already exists.
-fn stage_file(dir: &ConfigDir, entry: &str, content: &str) -> anyhow::Result<(u64, u64)> {
+fn stage_file(dir: &ConfigDir, entry: &str, content: &str) -> anyhow::Result<std::os::fd::OwnedFd> {
     use std::io::Write;
     let mut file = at::create_new(&dir.fd, entry).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
@@ -773,16 +787,15 @@ fn stage_file(dir: &ConfigDir, entry: &str, content: &str) -> anyhow::Result<(u6
             describe(&dir.path(entry), e)
         }
     })?;
-    let written = (|| -> std::io::Result<(u64, u64)> {
+    let written = (|| -> std::io::Result<()> {
         #[cfg(test)]
         if FAIL_STAGE_WRITE.with(|f| f.replace(false)) {
             return Err(std::io::Error::other("a test fault made the write fail"));
         }
         file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        at::identity(&file)
+        file.sync_all()
     })();
-    written.map_err(|e| {
+    written.map(|()| file.into()).map_err(|e| {
         let _ = at::unlink(&dir.fd, entry);
         anyhow::anyhow!(
             "writing {}: {e}; the partial file is removed",
@@ -800,14 +813,17 @@ fn stage_file(dir: &ConfigDir, entry: &str, content: &str) -> anyhow::Result<(u6
 /// inode it staged**: the entry is read without following immediately
 /// before each rename and refused where its device and inode are not the
 /// staged file's, a tripwire behind the directory check for an entry
-/// swapped in between the staging and the publish.
+/// swapped in between the staging and the publish. **Each staged file is held
+/// open until then**, since a file system may give a removed file's inode
+/// number to the next one made, and the swapped entry would pass for it
+/// (measured 2026-12-28 on the first run on another file system).
 pub(super) struct Staged {
     dir: ConfigDir,
     /// The gate config's staging path and final path, for the answers.
     gate: (PathBuf, PathBuf),
     admin: (PathBuf, PathBuf),
-    /// The device and inode of each staged file, in `ENTRIES`' order.
-    identities: [(u64, u64); 4],
+    /// Each staged file, held, in `ENTRIES`' order.
+    held: Vec<std::os::fd::OwnedFd>,
 }
 
 /// Where a published pair stands: the two configs and the two keys.
@@ -825,9 +841,10 @@ impl Staged {
     }
 
     /// The entry at the staging name is still the file staged.
-    fn still_staged(&self, staging: &str, staged: (u64, u64)) -> anyhow::Result<()> {
-        let found = at::identity_at(&self.dir.fd, staging)
-            .map_err(|e| anyhow::anyhow!("reading {}: {e}", self.dir.path(staging).display()))?;
+    fn still_staged(&self, staging: &str, held: &std::os::fd::OwnedFd) -> anyhow::Result<()> {
+        let unread = |e| anyhow::anyhow!("reading {}: {e}", self.dir.path(staging).display());
+        let staged = at::identity(held).map_err(unread)?;
+        let found = at::identity_at(&self.dir.fd, staging).map_err(unread)?;
         if found != staged {
             anyhow::bail!(
                 "{} is not the file this run staged (device {} inode {} found, device {} inode {} staged); it is not published",
@@ -862,7 +879,7 @@ impl Staged {
         };
         for (i, entry) in ENTRIES.iter().enumerate() {
             let from = staging(entry);
-            self.still_staged(&from, self.identities[i])
+            self.still_staged(&from, &self.held[i])
                 .map_err(|e| anyhow::anyhow!("{e}; {}", standing(i)))?;
             at::rename(&self.dir.fd, &from, entry, replace).map_err(|e| {
                 anyhow::anyhow!(
@@ -1008,16 +1025,18 @@ fn discard_staged(dir: &ConfigDir, why: &str) {
 
 /// The retained pair under the directory, as a `Staged` to publish.
 fn adopt(dir: ConfigDir) -> anyhow::Result<Staged> {
-    let mut identities = [(0, 0); 4];
-    for (i, entry) in ENTRIES.iter().enumerate() {
+    let mut held = Vec::with_capacity(ENTRIES.len());
+    for entry in ENTRIES {
         let entry = staging(entry);
-        identities[i] = at::identity_at(&dir.fd, &entry)
-            .map_err(|e| anyhow::anyhow!("reading {}: {e}", dir.path(&entry).display()))?;
+        held.push(
+            at::hold(&dir.fd, &entry)
+                .map_err(|e| anyhow::anyhow!("reading {}: {e}", dir.path(&entry).display()))?,
+        );
     }
     Ok(Staged {
         gate: (dir.path(&staging(GATE_CONFIG)), dir.path(GATE_CONFIG)),
         admin: (dir.path(&staging(ADMIN_CONFIG)), dir.path(ADMIN_CONFIG)),
-        identities,
+        held,
         dir,
     })
 }
@@ -1095,10 +1114,10 @@ pub(super) fn stage_pair(
         admin.key_pem.clone(),
         client_config(cfg, authority, agent_id, name, Plane::Admin, admin),
     ];
-    let mut identities = [(0, 0); 4];
+    let mut held = Vec::with_capacity(ENTRIES.len());
     for (i, entry) in ENTRIES.iter().enumerate() {
         match stage_file(&dir, &staging(entry), &contents[i]) {
-            Ok(identity) => identities[i] = identity,
+            Ok(file) => held.push(file),
             // A failure staging one leaves no minted key behind in those
             // staged before it.
             Err(e) => {
@@ -1122,7 +1141,7 @@ pub(super) fn stage_pair(
     Ok(Staged {
         gate: (dir.path(&staging(GATE_CONFIG)), dir.path(GATE_CONFIG)),
         admin: (dir.path(&staging(ADMIN_CONFIG)), dir.path(ADMIN_CONFIG)),
-        identities,
+        held,
         dir,
     })
 }

@@ -34,17 +34,17 @@
   <form id="bench-form" class="bench-box" method="post" action="/workbench/make" hx-post="/workbench/make" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
     <fieldset>
       <legend>Appliances waiting</legend>
-      <div id="waiting" hx-get="/workbench/waiting" hx-trigger="every 3s" hx-include="#waiting" hx-swap="innerHTML">{% include "workbench_waiting_list.html" %}</div>
+      <div id="waiting" hx-get="/workbench/waiting" hx-trigger="every 3s" hx-include="#waiting" hx-sync="closest form:abort" hx-swap="innerHTML">{% include "workbench_waiting_list.html" %}</div>
     </fieldset>
     <div class="bench-fields">
       <label>Name the agent <input type="text" name="name" value="{{ first.name }}" maxlength="{{ first.name_most }}" autocomplete="off" spellcheck="false" required aria-describedby="name-rule"></label>
-      <label>Code on the console <input type="text" name="code" autocomplete="off" spellcheck="false" maxlength="16" required></label>
+      <label>Code on the console {% include "workbench_code.html" %}</label>
     </div>
     <p class="note" id="name-rule">A lowercase letter, then lowercase letters and digits, 2 to {{ first.name_most }} characters. {{ first.reserved }}</p>
     {%- if first.live %}
     <div class="bench-compare">
       <p class="mono">{% for row in first.fingerprint %}{% if !loop.first %}<br>{% endif %}{{ row }}{% endfor %}</p>
-      <label class="bench-check"><input type="checkbox" name="compared" value="on" required> <span>The console shows this same fingerprint, group for group.</span></label>
+      <label class="bench-check">{% include "workbench_compared.html" %} <span>The console shows this same fingerprint, group for group.</span></label>
     </div>
     {%- endif %}
   </form>

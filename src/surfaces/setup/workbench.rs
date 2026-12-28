@@ -289,9 +289,9 @@ fn pick_fields(fields: Vec<(String, String)>) -> Option<Vec<(String, String)>> {
 }
 
 /// **Whether an admin's pick names the decoder this open setup holds**, its
-/// download queued, running or done: going on from the step then writes nothing and
-/// starts no download again. Anything unread answers no, and the handler
-/// judges the pick.
+/// download queued, running, or done with every file still in the cache:
+/// going on from the step then writes nothing and starts no download again.
+/// Anything unread answers no, and the handler judges the pick.
 async fn picked_already(
     store: &Store,
     seams: &Seams,
@@ -306,15 +306,24 @@ async fn picked_already(
         return false;
     };
     let is = |name: &str, value: &str| fields.iter().any(|(n, v)| n == name && v == value);
-    setup.state == "open"
-        && is("version", &setup.version.to_string())
-        && models.iter().any(|m| {
-            m.role == "decoder"
-                && matches!(m.pull_state.as_str(), "queued" | "running" | "verified")
-                && is("repository", &m.repository)
-                && is("commit", &m.commit)
-                && is("choice", &m.choice)
-        })
+    let held = models.iter().find(|m| {
+        m.role == "decoder"
+            && is("repository", &m.repository)
+            && is("commit", &m.commit)
+            && is("choice", &m.choice)
+    });
+    let Some(held) =
+        held.filter(|_| setup.state == "open" && is("version", &setup.version.to_string()))
+    else {
+        return false;
+    };
+    match held.pull_state.as_str() {
+        "queued" | "running" => true,
+        "verified" => super::models::pulled_stands(store, seams, held)
+            .await
+            .unwrap_or(false),
+        _ => false,
+    }
 }
 
 /// The value of a pick's radio, which [`pick_fields`] reads.
@@ -509,10 +518,9 @@ async fn pair_page(
     let read = async {
         let first = Box::new(first_view(store, seams, session, kept).await?);
         let unbuilt = store
-            .open_setups()
+            .unbuilt_setups()
             .await?
             .into_iter()
-            .filter(|s| s.paired.is_some())
             .map(|s| Unbuilt {
                 href: format!("{MAKE}/{}", s.setup_id),
                 name: s.name,
@@ -609,9 +617,11 @@ fn pair_route(seams: Seams) -> axum::routing::MethodRouter<Store> {
 
 #[derive(Deserialize)]
 pub(super) struct WaitingAsk {
-    /// The handles the page holds, so an unchanged list is left alone.
+    /// The handles the page holds, so an unchanged list is left alone; none
+    /// where the page holds no list, as after a sign-in's words took its
+    /// place.
     #[serde(default)]
-    seen: String,
+    seen: Option<String>,
     /// The appliance chosen on the page, kept chosen.
     #[serde(default)]
     appliance: String,
@@ -640,7 +650,7 @@ async fn waiting(store: Store, seams: &Seams, headers: HeaderMap, ask: WaitingAs
         Ok(first) => Box::new(first),
         Err(e) => return fault(e),
     };
-    if seen(&first) == ask.seen {
+    if ask.seen.as_deref() == Some(seen(&first).as_str()) {
         return StatusCode::NO_CONTENT.into_response();
     }
     let go = pair_go(&first);
@@ -775,7 +785,7 @@ async fn bench(
     let decoder = models.iter().find(|m| m.role == "decoder");
     let result = |step: Step| match step {
         Step::Pair => Some(appliance.clone()),
-        Step::Model => decoder.map(|d| file_name(&d.choice).to_owned()),
+        Step::Model => decoder.map(model_said),
         Step::Place => setup.context_length.map(|n| {
             let cards = setup.devices.as_deref().unwrap_or_default();
             format!("{}, {n} tokens", cards_said(cards))
@@ -824,6 +834,10 @@ async fn bench(
                         words: USE_PLACE,
                         why: "The step waits on the appliance's report, which names its cards."
                             .to_owned(),
+                    },
+                    (_, Some(cards)) if cards.is_empty() => Go::Held {
+                        words: USE_PLACE,
+                        why: "The appliance reported no card.".to_owned(),
                     },
                     _ => Go::Submit(USE_PLACE),
                 };
@@ -886,6 +900,17 @@ const USE_PLACE: &str = "Use this placement";
 /// A path's last part, as a person knows a model's file.
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+/// **The model and its precision, for the strip**: its file's name without
+/// the ending, and the precision after it where the name does not say it.
+fn model_said(decoder: &SetupModel) -> String {
+    let name = file_name(&decoder.choice);
+    let name = name.strip_suffix(".gguf").unwrap_or(name);
+    match super::models::precision_of(decoder) {
+        Some(p) if !name.to_lowercase().contains(&p.to_lowercase()) => format!("{name}, {p}"),
+        _ => name.to_owned(),
+    }
 }
 
 /// `card 0`, or `cards 0, 1`.

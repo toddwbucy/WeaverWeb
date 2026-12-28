@@ -223,6 +223,30 @@ impl Store {
         Ok(rows.iter().map(setup_of).collect())
     }
 
+    /// **The setups paired and not yet built** (Spec 6.6), the oldest first:
+    /// an open one, or a confirmed one whose tuple's latest check did not
+    /// pass, or none was made, with no schema laid. An agent set up before
+    /// the check was one is past Build once its schema is laid, and a
+    /// retired one is built no more.
+    pub async fn unbuilt_setups(&self) -> anyhow::Result<Vec<Setup>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{SELECT} JOIN agent a ON a.agent_id = s.agent_id \
+             WHERE (a.gate_state = 'live' OR a.admin_state = 'live') \
+             AND (s.state = 'open' OR ( \
+               'model_checked' IS DISTINCT FROM ( \
+                 SELECT c.kind FROM deployment_tuple t JOIN model_check c USING (tuple_id) \
+                 WHERE t.setup_id = s.setup_id \
+                 ORDER BY c.answered_at DESC, c.first_record DESC LIMIT 1) \
+               AND NOT EXISTS (SELECT 1 FROM schema_lay l \
+                 JOIN schema_lay_answer w USING (first_record) \
+                 WHERE l.agent_id = s.agent_id))) \
+             ORDER BY s.begun_at, s.setup_id"
+        )))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(setup_of).collect())
+    }
+
     /// **The setups the Agents list names** (Spec 2.8): every open setup,
     /// and every confirmed one its pairing linked to a register row, the
     /// oldest first, each with whether any of its declaration is kept (a

@@ -76,6 +76,21 @@ async fn verified(s: &Store, setup: &str) {
     );
 }
 
+/// A confirmed setup's model as its appliance checked it.
+pub(crate) async fn checked(s: &Store, setup: &str) {
+    sqlx::query(
+        "INSERT INTO model_check (first_record, tuple_id, agent_id, person_id, asked_at, \
+         exit_code, kind, file_type, files, artifact) \
+         SELECT 'au-' || right(t.tuple_id, 16), t.tuple_id, a.agent_id, t.confirmed_by, now(), \
+         0, 'model_checked', 'f16', 1, 'm' \
+         FROM deployment_tuple t JOIN agent_setup a USING (setup_id) WHERE t.setup_id = $1",
+    )
+    .bind(setup)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+}
+
 /// A placement saved on the older page: card 0 and 4096 tokens.
 async fn placed(rig: &Rig, session: &str, setup: &str, version: &str) {
     let (status, body, _) = post(
@@ -148,8 +163,28 @@ async fn the_workbench_opens_on_the_step_the_stored_facts_say_comes_next() {
         "the kept decoder is checked: {again}"
     );
 
+    // **Pair lists what is paired and not yet built**: an open setup, and
+    // a confirmed one until its model's check passed. A retired one is
+    // built no more.
     let done = confirmed(&rig, &reported, &ada, "lena", false).await;
     let uri = format!("/workbench/make/{done}");
+    let listed = |page: &str, setup: &str| page.contains(&format!("/workbench/make/{setup}\""));
+    let pair = drawn(&rig.app, "/workbench/make", &ada).await;
+    assert!(listed(&pair, &setup) && listed(&pair, &done), "{pair}");
+    assert!(!listed(&pair, &unpaired), "{pair}");
+    checked(s, &done).await;
+    let pair = drawn(&rig.app, "/workbench/make", &ada).await;
+    assert!(listed(&pair, &setup) && !listed(&pair, &done), "{pair}");
+    sqlx::query(
+        "UPDATE agent SET gate_state = 'revoked', admin_state = 'revoked' \
+         WHERE agent_id = (SELECT agent_id FROM agent_setup WHERE setup_id = $1)",
+    )
+    .bind(&setup)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let pair = drawn(&rig.app, "/workbench/make", &ada).await;
+    assert!(!listed(&pair, &setup), "{pair}");
     assert_eq!(open_step(&drawn(&rig.app, &uri, &ada).await), "Build");
     let kept = drawn(&rig.app, &format!("{uri}?step=model"), &ada).await;
     assert_eq!(open_step(&kept), "Model");
@@ -168,8 +203,8 @@ async fn the_workbench_opens_on_the_step_the_stored_facts_say_comes_next() {
     }
 }
 
-/// A refused post, both ways: a plain post draws the Workbench again at the
-/// refusal's status, and htmx takes the notice alone.
+/// A refused post, both ways: a plain post draws the step it was posted
+/// from again at the refusal's status, and htmx takes the notice alone.
 async fn refused_on_the_workbench(
     rig: &Rig,
     session: &str,
@@ -186,6 +221,8 @@ async fn refused_on_the_workbench(
         r#"id="bench-form""#,
         words,
     );
+    let step = open_step(&body).to_lowercase();
+    assert!(uri.ends_with(&format!("/{step}")), "{uri} drew {step}");
     let (status, headers, body) = send_htmx(&rig.app, uri, form(fields), session).await;
     in_place(status, &headers, &body, words);
 }
@@ -548,6 +585,26 @@ mod pairing {
 
         let (status, _, body) = send_as(rig.app(), "GET", &read(&handle), None, &ada).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+        // **A page that holds no list is always answered one**, and one
+        // alone is chosen already.
+        let alone = drawn(rig.app(), "/workbench/waiting", &ada).await;
+        assert!(
+            alone.contains(&format!(r#"value="{handle}" required checked>"#)),
+            "{alone}"
+        );
+        // **The appliance chosen waits no longer**: the one left is not
+        // chosen in its place, and what was typed is cleared.
+        let gone = drawn(rig.app(), "/workbench/waiting?appliance=0000", &ada).await;
+        for (page, lost) in [(&gone, true), (&alone, false)] {
+            assert_eq!(page.contains("waits no longer"), lost, "{page}");
+            assert_eq!(page.contains(r#"id="bench-code""#), lost, "{page}");
+            assert_eq!(page.contains(r#"id="bench-compared""#), lost, "{page}");
+        }
+        assert!(
+            gone.contains(&format!(r#"value="{handle}" required>"#)),
+            "{gone}"
+        );
 
         // A second appliance changes the list, and the one chosen stays so.
         let other = box_keys("box-b");

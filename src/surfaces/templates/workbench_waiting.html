@@ -2,3 +2,9 @@
     the first appliance's arrival frees it (Spec 6.6). -#}
 {% include "workbench_waiting_list.html" %}
 {% include "workbench_go.html" %}
+{#- What was typed and ticked for an appliance that is gone is no word on
+    the next one, so both are cleared with the list. -#}
+{%- if first.lost %}
+{% include "workbench_code.html" %}
+{% include "workbench_compared.html" %}
+{%- endif %}

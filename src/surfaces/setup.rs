@@ -643,6 +643,9 @@ struct FirstPage {
     live: bool,
     fingerprint: Vec<String>,
     waiting: Vec<FirstWaiting>,
+    /// **The appliance chosen waits no longer** (Spec 6.6): the Workbench
+    /// then chooses none in its place and clears what was typed for it.
+    lost: bool,
     /// An appliance listed dialed from a loopback address.
     any_loopback: bool,
     name_most: usize,
@@ -668,7 +671,7 @@ async fn first_view(
     // **The management door's address** (Spec 8): the script dials it for
     // the pairing and admin-con, never the data door's.
     let link = link_of(seams.cfg.link_address());
-    let (live, fingerprint, waiting) = match seams.enrollment.as_ref() {
+    let (live, fingerprint, waiting): (_, _, Vec<FirstWaiting>) = match seams.enrollment.as_ref() {
         Some(enrollment) => (
             cfg!(feature = "enrollment"),
             pair::fingerprint_rows(&enrollment.authority.fingerprint()),
@@ -713,6 +716,7 @@ async fn first_view(
         live,
         fingerprint,
         any_loopback: waiting.iter().any(|w| w.loopback),
+        lost: !kept.appliance.is_empty() && !waiting.iter().any(|w| w.chosen),
         waiting,
         name_most: crate::store::setup::NAME_MOST,
         reserved: crate::store::setup::reserved_said(),

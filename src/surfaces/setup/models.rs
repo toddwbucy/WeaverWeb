@@ -583,6 +583,20 @@ pub(super) async fn decoders(
     })
 }
 
+/// **Whether every file of a decoder's pull stands in the cache** (Spec
+/// 6.6), as the held list reads it.
+pub(super) async fn pulled_stands(
+    store: &Store,
+    seams: &Seams,
+    row: &SetupModel,
+) -> anyhow::Result<bool> {
+    let files = store.pull_files(&row.pull_id).await?;
+    Ok(!files.is_empty()
+        && files
+            .iter()
+            .all(|f| stands(seams.puller.cache(), &row.repository, &f.file)))
+}
+
 /// **A picked decoder's precision**, as its header says it.
 pub(super) fn precision_of(row: &SetupModel) -> Option<String> {
     serde_json::from_value::<Header>(row.header.clone())

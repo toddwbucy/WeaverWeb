@@ -3550,7 +3550,7 @@ async fn a_miss_compared_as_its_connection_ends_still_leaves_its_record() {
 /// drawn, since a row this write makes may land a moment later. The commit
 /// then completes on its own. With no earlier row of the name, the page
 /// says the register held none when it was drawn, that the write may still
-/// land, and to load New agent again before dialing anew (the Planner's
+/// land, and to load the page again before dialing anew (the Planner's
 /// second round of 2026-11-26, point 1).
 ///
 /// Perturbations: draw no rows on the unknown outcome, and the row and its
@@ -3642,7 +3642,7 @@ async fn on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_na
     crate::store::commit::READ_BACK_BOUND_FOR_TEST.with(|b| b.set(None));
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert!(
-        body.contains("The register held no live row named otto when this page was drawn. The write may still land: load New agent again before dialing anew."),
+        body.contains("The register held no live row named otto when this page was drawn. The write may still land: load this page again before dialing anew."),
         "{body}"
     );
     assert!(!body.contains("The register holds no live row"), "{body}");

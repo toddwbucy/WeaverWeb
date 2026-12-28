@@ -138,6 +138,9 @@ mod navigation_tests;
 pub mod passkeys;
 #[cfg(all(test, feature = "passkeys"))]
 mod passkeys_tests;
+pub mod past_talk;
+#[cfg(test)]
+mod past_talk_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_console_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -225,5 +228,7 @@ mod wire_test_tests;
 mod workbench_build_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod workbench_load_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod workbench_talk_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod workbench_tests;

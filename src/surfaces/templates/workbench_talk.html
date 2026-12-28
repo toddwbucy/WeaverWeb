@@ -1,0 +1,58 @@
+{% extends "instrument.html" %}
+{% block title %}Talk to {{ agent }} - weaver-web{% endblock %}
+{% block root %} data-theme="light"{% endblock %}
+{% block head %}
+  {#- The Workbench's slide, as Make an agent's page has it, and the chat's
+      own module. -#}
+  <link rel="stylesheet" href="/assets/surfaces/workbench.css">
+  <link rel="expect" href="#bench-foot" blocking="render">
+  <script src="/assets/surfaces/workbench.js"></script>
+{% endblock %}
+{% block mainclass %} bench{% endblock %}
+{% block body %}
+{#- Talk (Spec 6.6): the agent's past turns, the turns placed here after
+    them, the composer, and in the foot the Stop and the one main button. -#}
+<div class="bench-head">
+  <h1>Talk</h1>
+  <span class="mono">{{ agent }}</span>
+  <a href="/agents/{{ agent_id }}">The agent's page</a>
+</div>
+{%- if !tabs.is_empty() %}
+{% include "workbench_steps.html" %}
+{%- endif %}
+<div class="bench-stage-row">
+<section class="bench-stage" aria-labelledby="bench-step" data-step="8">
+  <h2 id="bench-step">Talk to {{ agent }}</h2>
+  <div class="bench-box bench-talk" tabindex="0" aria-label="The talk" data-end>
+    {%- for said in past_said %}
+    <p class="note">{{ said }}</p>
+    {%- endfor %}
+    {%- for run in runs %}
+    <p class="talk-run">A new conversation began{% if let Some(began) = run.began %} <time>{{ began }}</time>{% endif %}</p>
+    {%- for t in run.turns %}
+    {% include "workbench_talk_turn.html" %}
+    {%- endfor %}
+    {%- endfor %}
+    <div class="chat-log" id="chat-log" aria-live="polite"></div>
+  </div>
+  <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML" hx-sync="this:drop">{% include "held_panel.html" %}</div>
+  <div id="held-answer" aria-live="polite"></div>
+  <div id="talk-said" aria-live="polite"><div id="talk-not-stopped"></div></div>
+  <div id="talk-forced" aria-live="polite"></div>
+  <form id="bench-form" class="chat-compose" method="post" action="/agents/{{ agent_id }}/turn" hx-post="/workbench/talk/{{ agent_id }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="#bench-go button">
+    <textarea name="text" rows="2" required autocomplete="off" aria-label="Your message to the agent" placeholder="Write to {{ agent }}"></textarea>
+    {%- if shared %}
+    <p class="note">Others talk with this agent too, in the same conversation.</p>
+    {%- endif %}
+  </form>
+</section>
+{% include "workbench_side.html" %}
+</div>
+<div class="bench-foot" id="bench-foot">
+  <button type="button" class="bench-more" popovertarget="bench-side">The agent so far</button>
+  <span>An answer is waited for {{ wait }} s here, and the agent goes on past that.</span>
+  {% include "workbench_talk_foot.html" %}
+  {% include "workbench_go.html" %}
+</div>
+<script type="module" src="/assets/surfaces/chat.js"></script>
+{% endblock %}

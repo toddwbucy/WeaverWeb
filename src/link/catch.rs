@@ -113,11 +113,13 @@ impl Config {
 }
 
 /// What the listener does for a line or a report: an event for the window
-/// (through the listener's landing), or a frame for admin-con.
+/// (through the listener's landing), a frame for admin-con, or, at a run's
+/// `end`, the server's `show` where no `unload` was landed before it.
 #[derive(Debug)]
 pub enum Out {
     Event(TraceEvent),
     Send(ToClient),
+    Ended,
 }
 
 /// **The catch's standing for one agent**, as the agent's page says it.
@@ -321,6 +323,12 @@ fn path_of(dir: &Path, agent_id: &str, feed_id: &str, file: File) -> PathBuf {
         File::Feed => folder(dir, agent_id, feed_id).join("feed.ndjson"),
         File::Run(n) => folder(dir, agent_id, feed_id).join(format!("run-{n}.ndjson")),
     }
+}
+
+/// **A run's file**, for a reader of the trace's files outside the catch
+/// (`past_talk`): the one place the layout is stated stays [`path_of`].
+pub(crate) fn run_file(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) -> PathBuf {
+    path_of(dir, agent_id, feed_id, File::Run(run_n))
 }
 
 /// A string member of `v`, none where absent or not a string.
@@ -1118,6 +1126,7 @@ impl Catch {
         };
         if body == "end" {
             f.run = None;
+            out.push(Out::Ended);
         }
         match f.segments.last_mut() {
             Some((_, last, seg)) if *seg == file => *last = n,

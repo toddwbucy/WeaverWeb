@@ -3074,3 +3074,135 @@ async fn the_transcripts_feed_is_caught_whole() {
     let breaks = rig.breaks(&row.feed_id).await;
     assert!(breaks.is_empty(), "{breaks:?}");
 }
+
+/// The next `show` the server asks, its ask's id.
+async fn shown_asked(r: &mut Rig) -> u64 {
+    loop {
+        match r.recv().await {
+            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => return id,
+            Some(_) => {}
+            None => panic!("no show was asked"),
+        }
+    }
+}
+
+/// Every frame until the connection answers a `feed_ask`: it reads one
+/// frame at a time, so whatever the lines before it asked was asked.
+async fn taken_all(r: &mut Rig) -> Vec<ToClient> {
+    let mut seen = Vec::new();
+    r.fake.send(FromClient::FeedAsk).await;
+    loop {
+        match r.recv().await {
+            Some(ToClient::FeedNext { .. }) => return seen,
+            Some(frame) => seen.push(frame),
+            None => panic!("the connection closed"),
+        }
+    }
+}
+
+async fn said_state(r: &mut Rig, id: u64, state: &str) {
+    let outcome = Some(super::tests::show_answer("karl", state, None));
+    let error = None;
+    r.fake.send(FromClient::Verb { id, outcome, error }).await;
+}
+
+/// **A run that ends with no `unload` landed is read by `show`** (Spec
+/// 7.11): the feed's door outlives the run, so the run's `end` line asks,
+/// once, as a door's close asks below version 11, and the row reads what
+/// admin says. After an `unload` event the row is true already and nothing
+/// is asked, nor of an admin-con that states no `close_show`.
+///
+/// Perturbations (each measured 2026-12-28): ask nothing at an `end`, and
+/// the row reads `active` of an agent that is gone; ask at every `end`, and
+/// a clean unload is asked after; ask whatever the hello stated, and the
+/// older admin-con is asked.
+#[tokio::test]
+async fn a_run_that_ends_with_no_unload_is_read_by_show() {
+    let Some(mut r) = rig().await else { return };
+    let row = |state: &'static str| {
+        move |a: &super::register::Agent| a.load_state.as_deref() == Some(state)
+    };
+    let told = |seq: u64, run: &str, kind: &str| {
+        let (turn, now) = (r#""turn":"t-1","#, 1_798_480_800_000_u64 + seq);
+        format!(
+            r#""event":{{"kind":"{kind}","run":"{run}",{turn}"sequence":{seq},"wall_ms":{now},"payload":{{}}}}"#
+        )
+    };
+    let shows = |seen: &[ToClient]| {
+        let asked = |f: &&ToClient| matches!(f, ToClient::Verb { verb, .. } if verb == "show");
+        seen.iter().filter(asked).count()
+    };
+    let said = |capabilities: &[&str]| {
+        let FromClient::Hello { agent, plane, .. } = hello("karl") else {
+            unreachable!()
+        };
+        FromClient::Hello {
+            agent,
+            plane,
+            tail: None,
+            ceiling: Some(vec!["show".into()]),
+            door: Some(false),
+            no_transfer: None,
+            capabilities: Some(capabilities.iter().map(|c| c.to_string()).collect()),
+        }
+    };
+    // An older admin-con, granted `show` and stating no `close_show`, is
+    // asked its admission's `show` alone.
+    r.fake = r.lab.connect(&r.karl.admin).await;
+    r.fake.send(said(&[capability::FEED])).await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "idle").await;
+    let mut bodies = vec![feed(I01), RUN.to_owned(), told(1, "r1", "turn.started")];
+    bodies.push(END.to_owned());
+    let lines = chain(1, ZEROS, &bodies);
+    r.instance(I01).await;
+    for (n, bytes) in (1..).zip(&lines) {
+        r.send(I01, n, bytes).await;
+    }
+    let mut seen = r.stored(I01, 4).await;
+    seen.extend(taken_all(&mut r).await);
+    assert_eq!(shows(&seen), 0, "{seen:?}");
+    r.lab.wait_for(&r.karl.id, "active", row("active")).await;
+
+    // One that states it: a new connection, the feed where it was.
+    r.fake = r.lab.connect(&r.karl.admin).await;
+    r.fake
+        .send(said(&[capability::FEED, capability::CLOSE_SHOW]))
+        .await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "active").await;
+    r.instance(I01).await;
+    let last = sha256_hex(&lines[3]);
+    // The run dies in a turn: its `end` comes with no `unload`.
+    let died = [
+        HOLD_RUN.to_owned(),
+        told(1, "r2", "turn.started"),
+        END.to_owned(),
+    ];
+    let died = chain(5, &last, &died);
+    for (n, bytes) in (5..).zip(&died) {
+        r.send(I01, n, bytes).await;
+    }
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "unloaded").await;
+    r.lab
+        .wait_for(&r.karl.id, "unloaded", row("unloaded"))
+        .await;
+
+    // A clean unload lands its event, and its `end` asks nothing.
+    let clean = [
+        RUN.to_owned(),
+        told(1, "r3", "load"),
+        told(2, "r3", "unload"),
+        END.to_owned(),
+    ];
+    let clean = chain(8, &sha256_hex(&died[2]), &clean);
+    for (n, bytes) in (8..).zip(&clean) {
+        r.send(I01, n, bytes).await;
+    }
+    seen = r.stored(I01, 11).await;
+    seen.extend(taken_all(&mut r).await);
+    assert_eq!(shows(&seen), 0, "{seen:?}");
+    let agent = r.lab.agent(&r.karl.id).await;
+    assert_eq!(agent.state_source.as_deref(), Some("event"), "{agent:?}");
+}

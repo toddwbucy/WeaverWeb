@@ -23,19 +23,8 @@
   <a href="/pair">The older New agent page</a>
   {%- endif %}
 </div>
-<nav class="bench-steps" aria-label="Steps">
-  <ol>
-    {%- for t in tabs %}
-    <li{% if t.here %} class="here"{% else if t.done %} class="done"{% endif %}>
-      {%- if t.here %}<span aria-current="step"><b>{{ t.number }} {{ t.name }}</b>
-      {%- else if let Some(href) = t.href %}<a href="{{ href }}"><b>{{ t.number }} {{ t.name }}</b>
-      {%- else %}<span><b>{{ t.number }} {{ t.name }}</b>
-      {%- endif %}
-      {%- if let Some(result) = t.result %}<small>{{ result }}</small>{% endif %}
-      {%- if t.href.is_some() && !t.here %}</a>{% else %}</span>{% endif %}</li>
-    {%- endfor %}
-  </ol>
-</nav>
+{% include "workbench_steps.html" %}
+<div class="bench-stage-row">
 <section class="bench-stage" aria-labelledby="bench-step" data-step="{{ number }}">
   <h2 id="bench-step">{{ step.heading() }}</h2>
   {%- if refused.is_empty() %}
@@ -68,11 +57,18 @@
   <div id="bench-now" hx-get="/workbench/make/{{ setup_id }}/now?step={{ step.slug() }}" hx-trigger="every 3s" hx-swap="outerHTML"></div>
   {%- endif %}
 </section>
+{%- if !side.is_empty() %}
+{% include "workbench_side.html" %}
+{%- endif %}
+</div>
 <div class="bench-foot" id="bench-foot">
   {%- if let Some(href) = back %}
   <a class="btn" href="{{ href }}">Back</a>
   {%- endif %}
   <span>Step {{ number }} of {{ tabs.len() }}</span>
+  {%- if !side.is_empty() %}
+  <button type="button" class="bench-more" popovertarget="bench-side">The agent so far</button>
+  {%- endif %}
   {% include "workbench_go.html" %}
 </div>
 {% endblock %}

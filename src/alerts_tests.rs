@@ -1162,6 +1162,16 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
     let (status, _, _) = send_as(&app, "GET", "/availability?agent=karl", None, &bea).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // On a Workbench page of the agent being made a gate-con never yet
+    // connected draws none (the Load step says it), and only that one.
+    let making = format!("{banners}&making=true");
+    let (_, _, quiet) = send_as(&app, "GET", &making, None, &bea).await;
+    assert!(!quiet.contains("unavailable"), "{quiet}");
+    let janes = format!("/availability?agent={jane}&making=true");
+    let (_, _, quiet) = send_as(&app, "GET", &janes, None, &bea).await;
+    assert!(quiet.contains("admin-con down"), "{quiet}");
+    assert!(!quiet.contains("gate-con down"), "{quiet}");
+
     let gate = dial_gate(&o).await;
     wait_body(&app, &bea, &banners, "the gate banner gone", |b| {
         !b.contains("gate-con down")
@@ -1191,6 +1201,10 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
     assert_eq!(status, StatusCode::OK);
     assert!(!theirs.contains("unavailable"), "{theirs}");
     drop(gate);
+    wait_body(&app, &bea, &making, "a gate-con that had connected", |b| {
+        b.contains("gate-con down")
+    })
+    .await;
     wait_body(&app, &bea, "/agents", "karl offline", |b| {
         row(b, "offline", "hold")
     })

@@ -70,6 +70,7 @@ pub mod sign_in;
 pub mod step_contracts;
 pub mod tables;
 pub mod tables_refused;
+pub mod talk;
 pub mod theme;
 pub mod trace_settings;
 mod unshown;
@@ -102,6 +103,10 @@ pub(crate) struct Chrome {
     /// the page or its re-fetch reads the listener's view
     /// ([`Chrome::with_hold`]).
     pub(crate) held: Option<HeldBanner>,
+    /// **A Workbench page of the agent being made** (Spec 2.14): the banner
+    /// of a gate-con that never connected is not drawn there, nor by its
+    /// re-fetch, since the Load step says it.
+    pub(crate) making: bool,
 }
 
 /// **A held turn's banner** (Spec 2.14): the agent, by box and name, and
@@ -184,6 +189,8 @@ pub(crate) struct Banner {
     pub(crate) label: String,
     pub(crate) says: &'static str,
     pub(crate) since: String,
+    /// A gate-con that has not connected since the agent was registered.
+    awaited: bool,
 }
 
 impl Chrome {
@@ -229,6 +236,7 @@ impl Chrome {
                 agent: None,
                 banners: Vec::new(),
                 held: None,
+                making: false,
             });
         };
         let banners = store
@@ -246,6 +254,7 @@ impl Chrome {
                     .since
                     .map(|at| format!("since {}", at.format("%Y-%m-%d %H:%M:%S UTC")))
                     .unwrap_or_else(|| "never connected".to_owned()),
+                awaited: u.plane == "gate" && u.since.is_none(),
                 agent_id: u.agent_id,
                 label: u.label,
             })
@@ -255,7 +264,16 @@ impl Chrome {
             agent: Some(agent.to_owned()),
             banners,
             held: None,
+            making: false,
         })
+    }
+
+    /// The chrome of a Workbench page that makes its agent, without the
+    /// banner of a gate-con still awaited; every other stands.
+    pub(crate) fn making(mut self) -> Self {
+        self.banners.retain(|b| !b.awaited);
+        self.making = true;
+        self
     }
 
     /// **The page's agent's held turn as a banner** (Spec 2.14, 6.3):

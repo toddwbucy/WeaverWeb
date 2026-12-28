@@ -124,7 +124,7 @@ impl Step {
 }
 
 /// Make an agent's address, its first step for an agent not yet made.
-pub(super) const MAKE: &str = "/workbench/make";
+pub(in crate::surfaces) const MAKE: &str = "/workbench/make";
 
 /// The answer to a `step` that is no step's name.
 const NO_SUCH_STEP: &str =
@@ -402,19 +402,19 @@ fn pick_value(repository: &str, commit: &str, choice: &str) -> String {
 
 /// **A step as the strip draws it**: done with its result and a link, the
 /// one open, or not yet reached and no link.
-struct Tab {
-    number: usize,
-    name: &'static str,
-    here: bool,
+pub(in crate::surfaces) struct Tab {
+    pub(in crate::surfaces) number: usize,
+    pub(in crate::surfaces) name: &'static str,
+    pub(in crate::surfaces) here: bool,
     /// Whether it stands before the next step; that one is open and not done.
-    done: bool,
+    pub(in crate::surfaces) done: bool,
     /// Its result in a few words, where it is done.
-    result: Option<String>,
-    href: Option<String>,
+    pub(in crate::surfaces) result: Option<String>,
+    pub(in crate::surfaces) href: Option<String>,
 }
 
 /// **The one main button** (Spec 6.6), at the foot's right in every step.
-enum Go {
+pub(in crate::surfaces) enum Go {
     /// The submit of the step's one form.
     Submit(&'static str),
     Link {
@@ -503,6 +503,9 @@ struct Bench {
     /// Whether the step is read again every 3 seconds: something it waits
     /// for can move with no press.
     polls: bool,
+    /// The agent so far, drawn beside the stage in a wide window; empty
+    /// where nothing is paired.
+    side: Vec<(&'static str, Option<String>)>,
     stage: Stage,
 }
 
@@ -624,6 +627,7 @@ async fn pair_page(
         swapped: false,
         refused,
         polls: false,
+        side: Vec::new(),
         stage: Stage::Pair(PairStage { first, unbuilt }),
     };
     match bench.render() {
@@ -894,12 +898,148 @@ async fn make(
         Err(answer) => return answer,
     };
     match bench(&store, seams, &session, &setup, asked, &look).await {
+        // **The last step is Talk**, at an address every grant holder opens.
+        Ok(bench) if bench.step == Step::Talk => {
+            Redirect::to(&talk_href(agent_of(&setup).as_ref())).into_response()
+        }
         Ok(bench) => match bench.render() {
             Ok(html) => Html(html).into_response(),
             Err(e) => fault(e),
         },
         Err(e) => fault(e),
     }
+}
+
+/// **What the stored rows say of a paired setup** (Spec 6.6), read once for
+/// a page: the strip's results, the step that comes next, and the panel.
+struct Stored {
+    models: Vec<SetupModel>,
+    appliance: String,
+    past: Past,
+    /// The setup's last word on where it stands.
+    next: Step,
+}
+
+impl Stored {
+    async fn read(
+        store: &Store,
+        setup: &Setup,
+        models: Vec<SetupModel>,
+        placed: bool,
+    ) -> anyhow::Result<Stored> {
+        let agent = agent_of(setup);
+        let appliance = match &agent {
+            Some(id) => store.agent(id).await?.map(|row| row.r#box),
+            None => None,
+        }
+        .unwrap_or_default();
+        let past = Past::read(store, setup, agent.as_ref()).await?;
+        let next = next_step(setup, &models, placed, &past);
+        Ok(Stored {
+            models,
+            appliance,
+            past,
+            next,
+        })
+    }
+
+    /// The step's result in a few words, where the rows hold one.
+    fn result(&self, setup: &Setup, step: Step) -> Option<String> {
+        match step {
+            Step::Pair => Some(self.appliance.clone()),
+            Step::Model => self
+                .models
+                .iter()
+                .find(|m| m.role == "decoder")
+                .map(model_said),
+            Step::Place => setup.context_length.map(|n| {
+                let cards = setup.devices.as_deref().unwrap_or_default();
+                format!("{}, {n} tokens", cards_said(cards))
+            }),
+            Step::Build => Some("model checked".to_owned()),
+            Step::State => self.past.laid.clone(),
+            Step::Loop => self.past.installed.clone(),
+            Step::Load => Some("loaded".to_owned()),
+            Step::Talk => None,
+        }
+    }
+
+    /// **The agent so far**: each member of the declaration, none where it
+    /// is not fixed yet.
+    fn side(&self, setup: &Setup) -> Vec<(&'static str, Option<String>)> {
+        let model = |role: &str| self.models.iter().find(|m| m.role == role);
+        vec![
+            ("Agent", Some(setup.name.clone())),
+            ("Appliance", Some(self.appliance.clone())),
+            ("Model", model("decoder").map(model_said)),
+            (
+                "Adapter",
+                match (model("adapter"), model("decoder")) {
+                    (Some(adapter), _) => Some(file_name(&adapter.choice).to_owned()),
+                    (None, Some(_)) => Some("none".to_owned()),
+                    (None, None) => None,
+                },
+            ),
+            (
+                "Cards",
+                setup
+                    .devices
+                    .as_deref()
+                    .filter(|d| !d.is_empty())
+                    .map(cards_said),
+            ),
+            (
+                "Context length",
+                setup.context_length.map(|n| format!("{n} tokens")),
+            ),
+            (
+                "Between turns",
+                setup.context_length.and(setup.turn_context.clone()),
+            ),
+            (
+                "Model check",
+                self.past.passed().then(|| "passed".to_owned()),
+            ),
+            ("Schema", self.past.laid.clone()),
+            ("Loop", self.past.installed.clone()),
+            ("Load", self.past.loaded.then(|| "loaded".to_owned())),
+        ]
+    }
+}
+
+/// **The panel's facts for Talk**, which every person with a grant opens:
+/// the setup's where one stands, else what the agent's row holds.
+pub(in crate::surfaces) async fn side_facts(
+    store: &Store,
+    setup: Option<&Setup>,
+    row: &crate::link::register::Agent,
+) -> anyhow::Result<Vec<(&'static str, Option<String>)>> {
+    match setup.filter(|s| s.state != "open") {
+        Some(setup) => {
+            let models = store.setup_models(&setup.setup_id).await?;
+            Ok(Stored::read(store, setup, models, true).await?.side(setup))
+        }
+        None => Ok(vec![
+            ("Agent", Some(row.name.clone())),
+            ("Appliance", Some(row.r#box.clone())),
+            ("Load", row.load_state.clone()),
+        ]),
+    }
+}
+
+/// The strip over Talk, for an admin and an agent whose setup is built.
+pub(in crate::surfaces) async fn talk_tabs(
+    store: &Store,
+    setup: &Setup,
+) -> anyhow::Result<Vec<Tab>> {
+    if setup.state == "open" {
+        return Ok(Vec::new());
+    }
+    let models = store.setup_models(&setup.setup_id).await?;
+    let stored = Stored::read(store, setup, models, true).await?;
+    Ok(tabs(&setup.setup_id, stored.next, Step::Talk, |step| {
+        stored.result(setup, step)
+    }))
 }
 
 async fn bench(
@@ -910,33 +1050,24 @@ async fn bench(
     asked: Option<Step>,
     look: &Look,
 ) -> anyhow::Result<Bench> {
-    let chrome = crate::surfaces::Chrome::for_setup(store, &session.person_id, setup).await?;
+    let chrome = crate::surfaces::Chrome::for_setup(store, &session.person_id, setup)
+        .await?
+        .making();
     let models = store.setup_models(&setup.setup_id).await?;
     let placing = super::placement::placing(store, seams, setup, &models).await?;
     let agent = agent_of(setup);
-    let appliance = match &agent {
-        Some(id) => store.agent(id).await?.map(|row| row.r#box),
-        None => None,
-    }
-    .unwrap_or_default();
-    let past = Past::read(store, setup, agent.as_ref()).await?;
-    let next = next_step(setup, &models, placing.stands, &past);
+    let stored = Stored::read(store, setup, models, placing.stands).await?;
+    let next = stored.next;
     let step = asked.filter(|s| *s <= next).unwrap_or(next);
-    let decoder = models.iter().find(|m| m.role == "decoder");
-    let result = |step: Step| match step {
-        Step::Pair => Some(appliance.clone()),
-        Step::Model => decoder.map(model_said),
-        Step::Place => setup.context_length.map(|n| {
-            let cards = setup.devices.as_deref().unwrap_or_default();
-            format!("{}, {n} tokens", cards_said(cards))
-        }),
-        Step::Build => Some("model checked".to_owned()),
-        Step::State => past.laid.clone(),
-        Step::Loop => past.installed.clone(),
-        Step::Load => Some("loaded".to_owned()),
-        _ => None,
-    };
+    let side = stored.side(setup);
+    let result = |step: Step| stored.result(setup, step);
     let tabs = tabs(&setup.setup_id, next, step, result);
+    let Stored {
+        models,
+        appliance,
+        past,
+        ..
+    } = &stored;
     let open = setup.state == "open";
     let onward = || Go::Link {
         words: "Go on",
@@ -952,7 +1083,7 @@ async fn bench(
         ),
         Step::Model if open => {
             let decoders = super::models::decoders(store, seams, setup, look).await?;
-            let go = match (&decoders.no_pick, offers_any(&decoders, &models)) {
+            let go = match (&decoders.no_pick, offers_any(&decoders, models)) {
                 (Some(why), _) => Go::Held {
                     words: USE_MODEL,
                     why: why.clone(),
@@ -963,7 +1094,7 @@ async fn bench(
                 },
                 (None, true) => Go::Submit(USE_MODEL),
             };
-            (Stage::Model(model_stage(decoders, &models, look)), go)
+            (Stage::Model(model_stage(decoders, models, look)), go)
         }
         Step::Place if open => {
             let go =
@@ -987,7 +1118,7 @@ async fn bench(
                 };
             (Stage::Place(placing), go)
         }
-        Step::Model => (Stage::Kept(model_kept(&models)), onward()),
+        Step::Model => (Stage::Kept(model_kept(models)), onward()),
         Step::Place => (
             Stage::Kept(vec![
                 (
@@ -1008,7 +1139,7 @@ async fn bench(
             onward(),
         ),
         Step::Build => {
-            let (parts, go) = building(store, seams, setup, &past).await?;
+            let (parts, go) = building(store, seams, setup, past).await?;
             (Stage::Build(parts), go.unwrap_or_else(onward))
         }
         Step::State if past.laid.is_some() => (
@@ -1028,8 +1159,8 @@ async fn bench(
             onward(),
         ),
         // **Loaded from elsewhere with no loop of this server's to talk
-        // through**: an install meets a loaded agent's refusal, so the way
-        // on is its page.
+        // through**: an install would change no running agent (Spec 7.4), so
+        // the way on is its page, where it is unloaded.
         Step::Loop if past.loaded => (
             Stage::Kept(vec![(
                 "Loop",
@@ -1060,18 +1191,16 @@ async fn bench(
                 anyhow::anyhow!("the setup {} names no paired agent", setup.setup_id)
             })?;
             let (parts, go) =
-                loading(store, seams, &session.person_id, setup, agent, &past).await?;
+                loading(store, seams, &session.person_id, setup, agent, past).await?;
             (Stage::Load(parts), go.unwrap_or_else(onward))
         }
-        // Talk's child has not landed.
+        // The address of Make an agent leads to Talk's own; this is the
+        // strip's link followed from a step before it.
         Step::Talk => (
             Stage::Later("The agent is loaded, and its line for talk is open."),
             Go::Link {
                 words: "Talk",
-                href: format!(
-                    "/agents/{}/cycle#chat",
-                    agent.as_ref().map_or("", AgentId::as_str)
-                ),
+                href: talk_href(agent.as_ref()),
             },
         ),
     };
@@ -1097,8 +1226,14 @@ async fn bench(
         swapped: false,
         refused: String::new(),
         polls,
+        side,
         stage,
     })
+}
+
+/// Talk's address for the agent.
+fn talk_href(agent: Option<&AgentId>) -> String {
+    format!("/workbench/talk/{}", agent.map_or("", AgentId::as_str))
 }
 
 /// The agent a paired setup names.

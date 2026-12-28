@@ -355,6 +355,34 @@ impl Store {
         Ok(out)
     }
 
+    /// **The agent's runs that still have a file, newest first**: by their
+    /// feed's place, then their `run` line, both descending, at most
+    /// `limit` of them after the run `after` names, each with its feed's
+    /// place to name it by. A dropped run is left out: it has no file.
+    pub async fn runs_newest(
+        &self,
+        agent: &AgentId,
+        after: Option<(i32, u64)>,
+        limit: i64,
+    ) -> anyhow::Result<Vec<(i32, RunRow)>> {
+        let rows = sqlx::query(
+            "SELECT r.*, f.place FROM trace_run r JOIN trace_feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.dropped_at IS NULL \
+             AND ($2::integer IS NULL OR (f.place, r.run_n) < ($2, $3::bigint)) \
+             ORDER BY f.place DESC, r.run_n DESC LIMIT $4",
+        )
+        .bind(agent.as_str())
+        .bind(after.map(|a| a.0))
+        .bind(after.map(|a| i64::try_from(a.1)).transpose()?)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|row| (row.get::<i32, _>("place"), run_of(row)))
+            .collect())
+    }
+
     /// Every feed, for the start's cut back.
     pub async fn every_feed(&self) -> anyhow::Result<Vec<FeedRow>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(

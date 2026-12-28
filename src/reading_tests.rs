@@ -135,6 +135,40 @@ async fn the_page_shows_the_rows_facts_and_the_persons_roles() {
     }
 }
 
+/// **An agent named before the appliance's rule still opens** (Spec 6.2):
+/// a row whose name holds a dash or a capital, which the register's own
+/// grammar takes and New agent refuses, is listed and its page drawn. No
+/// stored name is judged again. **The Register page still takes such a
+/// name** and says the appliance's rule beside its field (the Planner's
+/// note of 2026-12-27).
+///
+/// Perturbations (each measured 2026-12-27): judge the row's name by New
+/// agent's rule in the page, and the agent answers as an unknown one; drop
+/// the rule from the Register page, and it is missing.
+#[tokio::test]
+async fn an_agent_whose_name_new_agent_refuses_still_opens() {
+    let Some((rig, admin_session, _, _, bea, session)) = granted().await else {
+        return;
+    };
+    let (_, _, register) = send_as(&rig.app, "GET", "/admin/agents", None, &admin_session).await;
+    assert!(
+        register.contains("For an agent the appliance&#39;s own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to 16 characters in all, never gatecon or stack, and never one that begins with admin."),
+        "{register}"
+    );
+    for name in ["my-agent", "TestAgent"] {
+        assert!(crate::store::setup::agent_name(name).is_err(), "{name}");
+        let (id, _) = rig.register(&admin_session, "box-c", name).await;
+        let granted = host::grant_add(rig.store(), &bea, "observer", Some(&id), None).await;
+        assert!(granted.ok, "{}", granted.value);
+        let (_, _, list) = send_as(&rig.app, "GET", "/agents", None, &session).await;
+        assert!(list.contains(&format!("box-c/{name}")), "{list}");
+        let (status, _, page) =
+            send_as(&rig.app, "GET", &format!("/agents/{id}"), None, &session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains(&format!("box-c/{name}")), "{page}");
+    }
+}
+
 /// The stage rail's marks in the page's order, each with whether it is the
 /// current one: the numeral and the name of every `.step`, a span or a
 /// link.

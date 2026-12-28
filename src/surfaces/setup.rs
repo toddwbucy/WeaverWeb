@@ -632,6 +632,8 @@ struct FirstPage {
     /// An appliance listed dialed from a loopback address.
     any_loopback: bool,
     name_most: usize,
+    /// The names the rule refuses past its letters and its length.
+    reserved: String,
     name: String,
     entered: Option<pair::Entered>,
     /// On an unknown outcome, the register's live rows holding the name.
@@ -699,6 +701,7 @@ async fn first_view(
         any_loopback: waiting.iter().any(|w| w.loopback),
         waiting,
         name_most: crate::store::setup::NAME_MOST,
+        reserved: crate::store::setup::reserved_said(),
         name: kept.name,
         entered: kept.entered,
         rows: kept.rows,

@@ -4,8 +4,9 @@
 //! a loop's text on the page before they save it or install it, and a
 //! character the browser draws nothing for is one they cannot read there.
 //! The text is never changed and nothing is refused for it: one line counts
-//! them and names the first and its line. A staged request's text and the
-//! loop editor say it by this one function.
+//! them and names the first and its line. A staged request's text, the loop
+//! editor and the two pages that answer a read of a laid loop say it by this
+//! one function.
 
 /// **Whether the browser draws nothing for `c`**: a control character other
 /// than tab, line feed and carriage return, or one of Unicode's default

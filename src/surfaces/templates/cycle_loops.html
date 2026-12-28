@@ -43,6 +43,9 @@
   {%- endif %}
   {%- if let Some(text) = text %}
   <div class="body">
+  {%- if let Some(u) = unshown %}
+  <p class="note read">{{ u }}</p>
+  {%- endif %}
   <textarea id="loop-text" aria-label="the loop's file laid" rows="30" cols="100" spellcheck="false" autocomplete="off" readonly>
 {{ text }}</textarea>
   </div>

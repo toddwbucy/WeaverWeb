@@ -19,8 +19,8 @@ use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
 use crate::loop_tests::decoded;
 use crate::setup_models_tests::setup_of;
 use crate::setup_place_tests::to_confirm;
+use crate::store::AgentId;
 use crate::store::schema::{TEMPLATE_1_V2_VERSION, TEMPLATE_1_VERSION};
-use crate::store::{AgentId, Store};
 use crate::verbs_tests::{Operated, operated_saying};
 use crate::workbench_tests::{drawn, open_step, reporting_rig};
 
@@ -78,12 +78,25 @@ async fn read_again(
     (status, to, decoded(&body))
 }
 
-async fn press(app: &axum::Router, s: &Store, setup: &str, session: &str) -> (StatusCode, String) {
-    let version = s.setup(setup).await.unwrap().unwrap().version.to_string();
+/// The button pressed with the version the form holds, which is the one its
+/// page was drawn with: the step's own reads redraw no form.
+async fn press(
+    app: &axum::Router,
+    setup: &str,
+    session: &str,
+    version: &str,
+) -> (StatusCode, String) {
     let uri = format!("/workbench/make/{setup}/build");
-    let fields = form(&[("version", &version)]);
+    let fields = form(&[("version", version)]);
     let (status, _, body) = send_as(app, "POST", &uri, Some(fields), session).await;
     (status, decoded(&body))
+}
+
+/// The version the step's form holds.
+fn version_held(page: &str) -> String {
+    let after = r#"name="version" value=""#;
+    let rest = &page[page.find(after).expect("the form's version") + after.len()..];
+    rest[..rest.find('"').unwrap()].to_owned()
 }
 
 /// **A build runs its parts in order and stops at its first failure** (Spec
@@ -92,13 +105,16 @@ async fn press(app: &axum::Router, s: &Store, setup: &str, session: &str) -> (St
 /// a second press meanwhile is refused and asks nothing. Once the check
 /// passed the step leads on. A copy that fails, an agent not made in the
 /// wait and a check that does not pass each stop the build in their own
-/// words, ask nothing after, and leave the button to ask what is left.
+/// words, ask nothing after, and leave the button to ask what is left, with
+/// the version the page was first drawn with.
 ///
 /// Perturbations (each measured 2026-12-28): in `run`, ask the check before
 /// the agent is made, and the check is asked early; in `made`, answer once
 /// the wait is over, and a check of no agent is asked; in `check`, ask
 /// again where one did not pass, and it is asked twice; in `Builds::start`,
-/// take the place whatever holds it, and the second press begins another.
+/// take the place whatever holds it, and the second press begins another;
+/// in `build_pressed`, hold a confirmed setup to the page's version, and the
+/// press after a stop is refused.
 #[tokio::test]
 async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     let Some((rig, reported, _cache)) = reporting_rig().await else {
@@ -124,13 +140,17 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     rig.transfers.set(Mode::Held);
     rig.checks.carries_as(false);
     rig.checks.hold();
-    let (status, body) = press(app, s, &karl, &ada).await;
+    let held = version_held(&page);
+    let (status, body) = press(app, &karl, &ada, "0").await;
+    assert_eq!(status, StatusCode::CONFLICT, "another version's: {body}");
+    assert_eq!(rig.transfers.asked(), 0);
+    let (status, body) = press(app, &karl, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let page = until(app, &karl, &ada, "The appliance copies each file").await;
     assert_eq!(parts(&page), ["done", "now", "waits", "waits"], "{page}");
     assert!(page.contains("/now?step=build"), "{page}");
     assert!(page.contains("disabled"), "{page}");
-    let (status, body) = press(app, s, &karl, &ada).await;
+    let (status, body) = press(app, &karl, &ada, &held).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("This agent's build runs already"), "{body}");
     copies_asked(&rig, 1).await;
@@ -161,7 +181,8 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
 
     // **A copy that fails** asks for no agent and no check.
     let (lena, _) = to_confirm(&rig, &reported, &ada, "lena", false, true).await;
-    let (status, body) = press(app, s, &lena, &ada).await;
+    let held = version_held(&drawn(app, &format!("/workbench/make/{lena}"), &ada).await);
+    let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     until(app, &lena, &ada, "The appliance copies each file").await;
     copies_asked(&rig, 2).await;
@@ -190,7 +211,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     rig.transfers.set(Mode::Instant);
     rig.checks.carries_as(false);
     rig.builds.wait_for_the_agent(Duration::from_millis(200));
-    let (status, body) = press(app, s, &lena, &ada).await;
+    let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let page = until(app, &lena, &ada, "The appliance has not made the agent").await;
     assert_eq!(parts(&page), ["done", "done", "stopped", "waits"], "{page}");
@@ -203,7 +224,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     // **What no wait can bring** ends the build at once.
     rig.builds.wait_for_the_agent(Duration::from_secs(60));
     rig.checks.takes_as(Some(false));
-    let (status, body) = press(app, s, &lena, &ada).await;
+    let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     until(app, &lena, &ada, "Update the appliance").await;
     rig.checks.takes_as(Some(true));
@@ -216,7 +237,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
         json!({"kind": "model_unread", "path": "m-00002-of-00002.gguf",
                "reason": "no such file"}),
     ));
-    let (status, body) = press(app, s, &lena, &ada).await;
+    let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let page = until(app, &lena, &ada, "no such file").await;
     assert_eq!(parts(&page), ["done", "done", "done", "stopped"], "{page}");
@@ -226,7 +247,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
         0,
         json!({"kind": "model_checked", "file_type": "bf16", "files": 2, "artifact": "m"}),
     ));
-    let (status, body) = press(app, s, &lena, &ada).await;
+    let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     until(app, &lena, &ada, "Lay this schema").await;
     assert_eq!(asked(), 3);
@@ -236,7 +257,10 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
         crate::admin_tests::signed_in(app, s, &mut crate::passkeys_tests::authenticator(), "bea")
             .await;
     assert_eq!(read_again(app, &lena, &bea).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(press(app, s, &lena, &bea).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        press(app, &lena, &bea, &held).await.0,
+        StatusCode::FORBIDDEN
+    );
     let uri = format!("/workbench/make/{lena}/state");
     let (status, _, _) = send_as(app, "POST", &uri, Some(String::new()), &bea).await;
     assert_eq!(status, StatusCode::FORBIDDEN);

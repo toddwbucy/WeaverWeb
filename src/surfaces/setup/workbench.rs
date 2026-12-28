@@ -1353,7 +1353,10 @@ async fn build_pressed(
         [(name, value)] if name == "version" => value.parse::<i64>().ok(),
         _ => None,
     };
-    if version != Some(setup.version) {
+    // **The version guards the copy alone**: Confirm moves it, and the step
+    // redraws its parts and its button and not its form, so once the setup
+    // is confirmed a press asks the check whatever version the form holds.
+    if version.is_none() || (setup.state == "open" && version != Some(setup.version)) {
         return super::refused(&super::Refusal::Stale);
     }
     match build::begin(store, seams, headers, &setup, setup.version) {

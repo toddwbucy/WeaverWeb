@@ -1,0 +1,10 @@
+{#- The appliances waiting, each a radio by the name typed in its setup
+    script, and the handles listed, which the next read compares. -#}
+<input type="hidden" name="seen" value="{{ crate::surfaces::setup::workbench::seen(first) }}">
+{%- if first.waiting.is_empty() %}
+<p>None yet. An appliance is listed here by itself once its setup script dials.</p>
+{%- else %}
+{%- for w in first.waiting %}
+<label class="bench-pick"><input type="radio" id="w-{{ w.handle }}" name="appliance" value="{{ w.handle }}" required{% if w.chosen || first.waiting.len() == 1 %} checked{% endif %}> <span><b class="mono">{{ w.claim }}</b><small>dialed from {{ w.peer }}{% if w.loopback %}, Weaver Web's own machine, which a VM is not{% endif %}</small></span></label>
+{%- endfor %}
+{%- endif %}

@@ -1,0 +1,41 @@
+{#- Model (Spec 6.6): the decoders this server holds, then a repository
+    looked up by name, every choice one radio of the one form. -#}
+<div class="bench-two wide">
+  <form id="bench-form" class="bench-box" method="post" action="/workbench/make/{{ setup_id }}/model" hx-post="/workbench/make/{{ setup_id }}/model" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+    <input type="hidden" name="version" value="{{ version }}">
+    {%- if let Some(looked) = model.looked %}
+    <fieldset>
+      <legend>{{ looked.title }}</legend>
+      {%- if let Some(why) = looked.trouble %}
+      <p><span class="status fail">not listed</span> {{ why }}</p>
+      {%- else if let Some((accept, again)) = looked.accept %}
+      <p>This repository is gated. Accept its terms on <a href="{{ accept }}" rel="noopener noreferrer">its page on Hugging Face</a>, then <a href="{{ again }}">check again</a>.</p>
+      {%- else if looked.offers.is_empty() %}
+      <p>It holds no .gguf file, the kind an agent loads.</p>
+      {%- endif %}
+      {%- for o in looked.offers %}{% include "workbench_offer.html" %}{% endfor %}
+    </fieldset>
+    {%- endif %}
+    <fieldset>
+      <legend>Already on this server</legend>
+      {%- if model.held.is_empty() %}
+      <p>None yet. A model picked once is kept here for the next agent.</p>
+      {%- endif %}
+      {%- for o in model.held %}{% include "workbench_offer.html" %}{% endfor %}
+    </fieldset>
+  </form>
+  <div class="bench-box">
+    <h3>Look one up on Hugging Face</h3>
+    <form method="get" action="/workbench/make/{{ setup_id }}" class="bench-fields stacked">
+      <input type="hidden" name="step" value="model">
+      <label>Repository <input type="text" name="repository" placeholder="owner/name" value="{{ model.repository }}" autocomplete="off" spellcheck="false" required></label>
+      <div class="bench-row">
+        <label>Branch <input type="text" name="revision" value="{{ model.revision }}" autocomplete="off" spellcheck="false" required></label>
+        <button type="submit">List its models</button>
+      </div>
+    </form>
+    <p class="note">The download starts when you pick, and the next step opens at once.</p>
+    <h3>An adapter is optional</h3>
+    <p>{% if let Some(adapter) = model.adapter %}Picked: <span class="mono">{{ adapter }}</span>. {% else %}With none, the agent loads its model alone. {% endif %}<a href="/setup/{{ setup_id }}/adapter">The Adapter page</a></p>
+  </div>
+</div>

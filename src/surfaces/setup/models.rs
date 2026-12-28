@@ -330,9 +330,9 @@ fn facts(header: &Header) -> FactsView {
 #[derive(Deserialize)]
 pub(super) struct Look {
     #[serde(default)]
-    repository: Option<String>,
+    pub(super) repository: Option<String>,
     #[serde(default)]
-    revision: Option<String>,
+    pub(super) revision: Option<String>,
 }
 
 /// What the page's form asked, parsed before the gate.
@@ -357,32 +357,32 @@ fn wanted(look: &Look) -> Wanted {
     Wanted::Repository(repo, revision.to_owned())
 }
 
-struct ChoiceView {
-    name: String,
-    parts: usize,
-    size: String,
+pub(super) struct ChoiceView {
+    pub(super) name: String,
+    pub(super) parts: usize,
+    pub(super) size: String,
     /// Each part's path and size, shown once the choice is opened.
-    files: Vec<(String, String)>,
+    pub(super) files: Vec<(String, String)>,
     /// Why no pick is offered, where a part does not stand.
-    missing: Option<String>,
+    pub(super) missing: Option<String>,
     /// The header fragment's address, for a choice whose header is read.
-    header_href: Option<String>,
+    pub(super) header_href: Option<String>,
 }
 
-struct GatedView {
-    accept: String,
-    again: String,
+pub(super) struct GatedView {
+    pub(super) accept: String,
+    pub(super) again: String,
 }
 
 /// The repository's pane: what was asked and what Hugging Face answered.
-struct ListingView {
-    repository: String,
-    revision: String,
-    commit: Option<String>,
+pub(super) struct ListingView {
+    pub(super) repository: String,
+    pub(super) revision: String,
+    pub(super) commit: Option<String>,
     /// Why nothing is listed, where nothing is.
-    trouble: Option<String>,
-    gated: Option<GatedView>,
-    choices: Vec<ChoiceView>,
+    pub(super) trouble: Option<String>,
+    pub(super) gated: Option<GatedView>,
+    pub(super) choices: Vec<ChoiceView>,
 }
 
 struct PickedView {
@@ -490,6 +490,104 @@ async fn cached_view(
         });
     }
     Ok(views)
+}
+
+/// **A decoder the Workbench offers from this server's cache** (Spec 6.6).
+pub(super) struct HeldDecoder {
+    pub(super) repository: String,
+    pub(super) commit: String,
+    pub(super) choice: String,
+    pub(super) size: String,
+    pub(super) precision: String,
+    pub(super) most: String,
+}
+
+/// **What the Workbench's Model step offers** (Spec 6.6): the decoders
+/// picked before whose every file stands in the cache, the repository
+/// looked up where one was asked, and why no pick is offered, where none
+/// is.
+pub(super) struct Decoders {
+    pub(super) held: Vec<HeldDecoder>,
+    pub(super) listing: Option<ListingView>,
+    pub(super) no_pick: Option<String>,
+}
+
+pub(super) async fn decoders(
+    store: &Store,
+    seams: &Seams,
+    setup: &Setup,
+    look: &Look,
+) -> anyhow::Result<Decoders> {
+    let through = through(store, seams).await?;
+    let mut held = Vec::new();
+    for (d, header) in store.cached_decoders().await? {
+        let files = store.pull_files(&d.pull_id).await?;
+        if files.is_empty()
+            || !files
+                .iter()
+                .all(|f| stands(seams.puller.cache(), &d.repository, &f.file))
+        {
+            continue;
+        }
+        let read = serde_json::from_value::<Header>(header)
+            .ok()
+            .map(|h| facts(&h));
+        let (precision, most) = read.map_or_else(
+            || (NOT_READ.to_owned(), NOT_READ.to_owned()),
+            |f| (f.precision, f.context),
+        );
+        held.push(HeldDecoder {
+            size: bytes(bytes_in_all(files.iter().map(|f| f.file.size))),
+            repository: d.repository,
+            commit: d.commit,
+            choice: d.choice,
+            precision,
+            most,
+        });
+    }
+    let listing = match wanted(look) {
+        Wanted::Nothing => None,
+        Wanted::Bad(why) => Some(ListingView {
+            repository: look.repository.clone().unwrap_or_default(),
+            revision: look.revision.clone().unwrap_or_default(),
+            commit: None,
+            trouble: Some(why),
+            gated: None,
+            choices: Vec::new(),
+        }),
+        Wanted::Repository(repo, revision) => {
+            let mut view = listing(
+                seams,
+                &setup.setup_id,
+                &through,
+                &repo,
+                &revision,
+                Page::Models,
+            )
+            .await;
+            if let Some(gated) = &mut view.gated {
+                gated.again = format!(
+                    "/workbench/make/{}?step=model&repository={}&revision={}",
+                    setup.setup_id,
+                    query(&repo.to_string()),
+                    query(&revision)
+                );
+            }
+            Some(view)
+        }
+    };
+    Ok(Decoders {
+        held,
+        listing,
+        no_pick: no_pick(&through, &setup.state),
+    })
+}
+
+/// **A picked decoder's precision**, as its header says it.
+pub(super) fn precision_of(row: &SetupModel) -> Option<String> {
+    serde_json::from_value::<Header>(row.header.clone())
+        .ok()
+        .and_then(|h| h.file_type.map(gguf::precision))
 }
 
 /// The models directory as the report shows it, judged against `need`,
@@ -1552,7 +1650,7 @@ async fn resolve(
     Ok(Resolved { choice, header })
 }
 
-async fn pick(
+pub(super) async fn pick(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,

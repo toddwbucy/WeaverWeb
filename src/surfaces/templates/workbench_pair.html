@@ -1,0 +1,51 @@
+{#- Pair (Spec 6.6, 8.2): what to do at the appliance, and New agent's one
+    form beside it. The list of appliances is read again every 3 seconds in
+    its own region, so the fields are never touched. -#}
+{%- let first = pair.first.as_ref() %}
+<div class="bench-two">
+  <div class="bench-box">
+    <h3>At the appliance</h3>
+    <ol>
+      <li>Start the appliance with its two disks attached, and sign in at its console as {{ first.starting_user }}.</li>
+      <li>Run <code>{{ first.command }}</code> with root's authority. It prepares the disks and the cards.</li>
+      <li>Give it Weaver Web's address: <span class="mono">{{ first.link.address }}</span>, port <span class="mono">{% match first.link.port %}{% when Some with (port) %}{{ port }}{% when None %}none named{% endmatch %}</span>.</li>
+      <li>It then shows a fingerprint and a code. Keep the console in view.</li>
+    </ol>
+    {%- if first.loopback_warning || first.unspecified_warning %}
+    <p><span class="status fail">address</span> An appliance cannot reach this address. Set <code>link_address</code> in Weaver Web's config to one it reaches.</p>
+    {%- endif %}
+    {%- if !pair.unbuilt.is_empty() %}
+    <h3>Paired and not yet built</h3>
+    <ul>
+      {%- for u in pair.unbuilt %}
+      <li><a href="{{ u.href }}">{{ u.name }}</a></li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- if !first.unpaired.is_empty() %}
+    <h3>Begun before and not paired</h3>
+    <ul>
+      {%- for u in first.unpaired %}
+      <li><a href="{{ u.href }}">{{ u.name }}</a></li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </div>
+  <form id="bench-form" class="bench-box" method="post" action="/workbench/make" hx-post="/workbench/make" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+    <fieldset>
+      <legend>Appliances waiting</legend>
+      <div id="waiting" hx-get="/workbench/waiting" hx-trigger="every 3s" hx-include="#waiting" hx-swap="innerHTML">{% include "workbench_waiting_list.html" %}</div>
+    </fieldset>
+    <div class="bench-fields">
+      <label>Name the agent <input type="text" name="name" value="{{ first.name }}" maxlength="{{ first.name_most }}" autocomplete="off" spellcheck="false" required aria-describedby="name-rule"></label>
+      <label>Code on the console <input type="text" name="code" autocomplete="off" spellcheck="false" maxlength="16" required></label>
+    </div>
+    <p class="note" id="name-rule">A lowercase letter, then lowercase letters and digits, 2 to {{ first.name_most }} characters. {{ first.reserved }}</p>
+    {%- if first.live %}
+    <div class="bench-compare">
+      <p class="mono">{% for row in first.fingerprint %}{% if !loop.first %}<br>{% endif %}{{ row }}{% endfor %}</p>
+      <label class="bench-check"><input type="checkbox" name="compared" value="on" required> <span>The console shows this same fingerprint, group for group.</span></label>
+    </div>
+    {%- endif %}
+  </form>
+</div>

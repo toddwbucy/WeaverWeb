@@ -450,6 +450,9 @@ pub struct Pick<'a> {
     pub parts: &'a [RepoFile],
 }
 
+/// **A decoder picked before**, with the pull that verified its files.
+pub type CachedDecoder = CachedAdapter;
+
 /// **An adapter picked before for a base**, as a setup's row or a
 /// confirmed tuple holds it, with the pull that verified its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -503,6 +506,36 @@ impl Store {
                 commit: r.get("commit_id"),
                 choice: r.get("choice"),
                 pull_id: r.get("pull_id"),
+            })
+            .collect())
+    }
+
+    /// **The decoders picked before** (Spec 6.6), in any setup, each choice
+    /// once with its header's facts, its pull verified. Whether its files
+    /// still stand in the cache is the caller's to read.
+    pub async fn cached_decoders(&self) -> anyhow::Result<Vec<(CachedDecoder, serde_json::Value)>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT ON (m.repository, m.commit_id, m.choice) \
+             m.repository, m.commit_id, m.choice, m.pull_id, m.header \
+             FROM agent_setup_model m \
+             JOIN model_pull p ON p.pull_id = m.pull_id AND p.state = 'verified' \
+             WHERE m.role = 'decoder' \
+             ORDER BY m.repository, m.commit_id, m.choice, m.picked_at DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                (
+                    CachedDecoder {
+                        repository: r.get("repository"),
+                        commit: r.get("commit_id"),
+                        choice: r.get("choice"),
+                        pull_id: r.get("pull_id"),
+                    },
+                    r.get("header"),
+                )
             })
             .collect())
     }

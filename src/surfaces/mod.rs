@@ -122,7 +122,7 @@ pub(crate) struct HeldBanner {
 /// of no tab, the sign-in and enrollment pages, has none.
 pub(crate) fn tab_of(here: &str) -> &'static str {
     match here {
-        "declarations" | "pair" | "agents" => "agents",
+        "declarations" | "pair" | "agents" | "workbench" => "agents",
         "record" => "operations",
         "admin" | "grants" | "register" | "hugging-face" | "claude-code" | "passkeys" => "iam",
         _ => "",
@@ -318,6 +318,8 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/board.js", get(board_module))
         .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/surfaces/chat.js", get(chat_module))
+        .route("/assets/surfaces/workbench.js", get(workbench_module))
+        .route("/assets/surfaces/workbench.css", get(workbench_motion))
         .route(
             "/assets/surfaces/prepare_import.js",
             get(prepare_import_module),
@@ -409,6 +411,26 @@ async fn trace_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/trace.js"),
+    )
+}
+
+/// **The Workbench's browser module** (Spec 6.6), one hand-written file
+/// vendored into the binary: it says which way the steps slide.
+async fn workbench_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/workbench.js"),
+    )
+}
+
+/// **The Workbench's motion** (Spec 6.6), apart from the shared stylesheet
+/// since its view transition would otherwise run on every page.
+async fn workbench_motion() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../../assets/surfaces/workbench.css"),
     )
 }
 

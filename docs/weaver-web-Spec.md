@@ -5794,8 +5794,10 @@ destinations are the charter's section 3 and are not restated.
 **The surfaces serve their own assets from `/assets/surfaces/`**: the
 stylesheet `instrument.css`, the vendored htmx, the passkey module, the
 trace module of section 2.13's live view, the board module of section 6.3
-with the five modules it imports, and the columns module of section 6.3,
-eleven assets; and from `/assets/fonts/` the four font files the
+with the five modules it imports, the columns module of section 6.3, the
+modules of the data cycle and its chat (section 6.5) and of the schema pages
+and their file picker (section 6.4), and the Workbench's module and its
+motion's stylesheet (section 6.6), seventeen assets; and from `/assets/fonts/` the four font files the
 stylesheet's `@font-face` rules name, Atkinson Hyperlegible Next and Mono in
 their Latin and Latin Extended ranges (the unified design of 2026-12-04), so
 no page fetches a font from the web. The
@@ -11409,15 +11411,18 @@ the fields stand as they were. A lost session says so and links to sign in.
 **Pair** draws New agent's one form (section 6.2): the appliances waiting, the fingerprint
 to compare, the agent's name with its rule, and the code. The list of appliances waiting is
 read again every 3 seconds, so no link refreshes it, and the read leaves the fields as they
-stand. Setups paired and not yet built are listed beside it, each opening on its own step.
+stand: it answers 204 while the same appliances wait. One appliance alone is chosen already,
+its fingerprint and code still the person's to compare and type. Setups paired and not yet built are listed beside it, each opening on its own step.
 
-**Model** lists first the decoders already in this server's cache, then a search by name,
-through section 6.2's models handlers. An adapter is optional: with none the agent loads its
+**Model** lists the decoders picked before whose every file stands in this server's cache, and
+the models of a repository looked up by its name and branch, through section 6.2's models
+handlers. An adapter is optional: with none the agent loads its
 base alone, and the step links the older Adapter page. A pick begins its pull, and the next
 step opens at once; the pull's progress is Build's to show.
 
 **Place** draws the appliance's cards and the context length, with section 6.2's bounds and
-refusals. The turn context stands at `continuous`, with `independent` beside it.
+refusals. Where the appliance reports one card alone it is checked already, since there is
+nothing to choose. The turn context stands at `continuous`, with `independent` beside it.
 
 **Build is one click, "Build it"**, on the operator's answer of 2026-12-28 that it covers the
 copy and the model's check. The press runs these in order, in a task the request cannot cut,
@@ -11489,8 +11494,9 @@ turns its page placed.
 - An agent whose trace is not caught draws none and says why.
 
 **The theme.** The Workbench is drawn light where the person's browser holds no choice of
-theme (section 2.8), and in the chosen one otherwise. The dark theme's faintest text is raised
-to 4.5:1 on every surface it stands on, in `docs/design/system/tokens.json`.
+theme (section 2.8), and in the chosen one otherwise. In the dark theme, on every page, the
+faint text stands at 5.4:1 or more on every surface, 4.2:1 before, and the borders are drawn
+clearer (`text-3`, `hair` and `hair-2` in `docs/design/system/tokens.json`).
 
 **The older pages stand unchanged until 2027-01-18 at the earliest**, each at its address. The
 Agents list's New agent button opens the Workbench once Make an agent runs from Pair to
@@ -11500,6 +11506,36 @@ is its own act's.
 **This section lands in five children**: this text; the page with Pair, Model and Place; Build
 and State; Loop and Load; Talk with its past and the side panel. A step whose child has not
 landed links the older page that does its work.
+
+```graph
+node: web-the-workbench-opens-on-the-step-the-stored-facts-say-comes-next
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-workbench-opens-on-the-step-the-stored-facts-say-comes-next
+```
+
+```graph
+node: web-a-workbench-steps-answer-stays-on-the-workbench
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-workbench-steps-answer-stays-on-the-workbench
+```
+
+```graph
+node: web-every-workbench-step-has-one-main-button-at-its-foot
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-every-workbench-step-has-one-main-button-at-its-foot
+```
 
 ## 7. The seams
 
@@ -17966,6 +18002,9 @@ ran.
 | the requests are dropped when the agent leaves the hooks or is retired: a switch to `column` ends every open request of the agent, of either kind, `dropped` in its version's write; a retirement, the host's and the web's, ends them `dropped` in its own write, a write that would retire the agent naming no record refused while one stands open; a switch refused drops none, and a force-close, which leaves the path `hooks` and marked, drops none; a try in flight when its request ends runs on, and the lane says so once its outcome is written after the end, a try with none said to have none (section 2.17) | perturbation in `src/staging_tests.rs`, `the_requests_drop_at_a_switch_and_at_a_retirement`: drop nothing at the switch, and its request stays open; drop nothing in the register's trigger, and `a_web_retirement_drops_the_open_requests` finds the request open after the web's retirement (measured 2026-12-25); the unrecorded retirement refused by statement; `a_try_whose_request_ended_runs_on_and_the_lane_says_so`: say a try with no outcome ran on, and the lane says so before the answer (measured 2026-12-25); in `src/hooks_door_tests.rs`, `a_switch_to_the_column_drops_the_requests_and_a_force_close_none`: drop the requests at a force-close, and the request ends (measured 2026-12-25) |
 | what came of a staging is told: the Loop lane draws the agent's open requests of both kinds to every grant holder, with each try and what came of it, its link counting them; the Agents list counts beside the agent's word the requests the person may carry out, install requests under `install-loop` and removal requests under `remove-loop`, and says to every admin where an open request stands that no enabled person can carry out; `changes` names each request that ended since the session's last ask, by its kind, loop, version, cap and end; `brief` lists the open requests and the ten latest ended, and says to save and stage and that a person installs and removes, the lines a session must act on standing before the requests; a request that ends as the open and the ended are read is in one list alone (sections 2.8, 2.17 and 6.5) | perturbation in `src/staging_tests.rs`, `the_agents_list_counts_the_requests_a_person_may_carry_out`: count every open request whatever the grants, and the observer is counted one (measured 2026-12-25); `a_staged_removal_is_removed_by_a_persons_click_and_ends_removed` for the lane drawn to an observer; `a_request_that_ends_as_the_lists_are_read_is_in_one_alone`: read the open and the ended by a statement each, and a read holds one in both; in `src/hooks_tests.rs`, `a_brief_of_many_requests_keeps_what_the_session_must_act_on`: list the requests first, and the bound cuts the line on untrusted data (each measured 2026-12-25); in `src/hooks_door_tests.rs`, `brief_and_changes_tell_the_session_what_came_of_its_stagings` |
 | `facts` and `changes` say what is laid without a read of the agent: `facts` names the installs and removals recorded `ok` since the latest load the window holds, by that load's own clock, or all where it holds none or names no time, each by its loop's name, version and cap, and the agent's open requests, the newest installs and removals kept at the bound and the older said left out; `changes` names each install's and removal's name, version, kind and outcome, and the requests replaced or dropped, and says where more moved than it names (section 2.17) | perturbation in `src/staging_tests.rs`, `facts_names_the_installs_since_the_latest_load_and_the_open_requests`: read every install whatever the load, and the note after a later load names it; `facts_names_the_newest_installs_and_says_older_ones_are_left_out`: order the tries oldest first, and the note names the first and leaves the newest out; in `src/hooks_door_tests.rs`, `changes_says_where_more_moved_than_it_names`: read the acts at the bound and not one past it, and the line is missing (each measured 2026-12-25); `the_four_asks_are_no_asks_and_their_stored_records_read_as_saved` for `changes` |
+| the Workbench opens on the step the stored facts say comes next: `/workbench` leads to Make an agent, an unpaired setup to its Pair page, a setup with no model opens Model whatever step is asked past it, a picked decoder Place, a saved placement Build, and a step done opens again with what it kept (section 6.6) | perturbation in `src/workbench_tests.rs`, `the_workbench_opens_on_the_step_the_stored_facts_say_comes_next`: answer Build for a decoder with no placement, and the page after the pick opens Build (measured 2026-12-28) |
+| a Workbench step's answer stays on the Workbench: a post that lands leads to the setup's address with no step named, a refusal is drawn on the step it was posted from, whole to a plain post and alone to htmx, with nothing written, and the pick that is made already goes on with nothing written (section 6.6) | perturbation in `src/workbench_tests.rs`, `a_workbench_steps_answer_stays_on_the_workbench`: pass the older handler's redirect through, and a pick that landed leads to the older page; read a queued download as no pick, and the second press writes a second version; `a_pairing_from_the_workbench_leads_to_its_model_step`: fails on the first of the two as well (each measured 2026-12-28) |
+| every Workbench step has one main button at its foot: one primary element on the page, inside the foot, and one step marked open (section 6.6) | perturbation in `src/workbench_tests.rs`, `every_workbench_step_has_one_main_button_at_its_foot`: give Model's look-up button the class `primary`, and the page holds two (measured 2026-12-28); `the_list_of_appliances_is_read_again_and_an_unchanged_one_is_204` for Pair with an appliance waiting |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

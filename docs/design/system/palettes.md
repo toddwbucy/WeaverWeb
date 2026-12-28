@@ -18,11 +18,11 @@ the grammar draws, with Weaver Web's role names as aliases. The rules are in the
 | `bg` | `bg` | `#0f0f0f` | `#f3f3f1` |
 | `panel` | `surface` | `#191919` | `#ffffff` |
 | `inset` | `raise` | `#232323` | `#ebebe8` |
-| `line` | `hair-2` | `rgba(255, 255, 255, .1)` | `rgba(0, 0, 0, .15)` |
-| `line-soft` | `hair` | `rgba(255, 255, 255, .06)` | `rgba(0, 0, 0, .09)` |
+| `line` | `hair-2` | `rgba(255, 255, 255, .18)` | `rgba(0, 0, 0, .15)` |
+| `line-soft` | `hair` | `rgba(255, 255, 255, .1)` | `rgba(0, 0, 0, .09)` |
 | `fg` | `text` | `#ececec` | `#161616` |
 | `dim` | `text-2` | `#b4b4b4` | `#3f3f3f` |
-| `faint` | `text-3` | `#8b8b8b` | `#595959` |
+| `faint` | `text-3` | `#a0a0a0` | `#595959` |
 | `accent` | `ring` | `rgba(255, 255, 255, .88)` | `rgba(0, 0, 0, .85)` |
 | `accent-soft` | `focus` | `rgba(255, 255, 255, .16)` | `rgba(0, 0, 0, .14)` |
 | `ok` | `ok` | `#6fd7a8` | `#1a8a5b` |
@@ -47,7 +47,7 @@ holds every pair below to its floor.
 | --- | --- | --- | --- |
 | text on surface | 4.5 | 14.9 | 18.1 |
 | text-2 on surface | 4.5 | 8.5 | 10.5 |
-| text-3 on surface | 4.5 | 5.2 | 7.0 |
+| text-3 on surface | 4.5 | 6.7 | 7.0 |
 | ok word on surface | 4.5 | 10.0 | 7.6 |
 | hold word on surface | 4.5 | 10.7 | 8.5 |
 | fail word on surface | 4.5 | 7.4 | 6.6 |

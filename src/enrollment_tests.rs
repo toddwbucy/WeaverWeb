@@ -43,7 +43,7 @@ use crate::surfaces::setup::{Enrollment, Seams, routes};
 const SILENCE: Duration = Duration::from_secs(4);
 const SOON: Duration = Duration::from_secs(15);
 
-struct Rig {
+pub(crate) struct Rig {
     fresh: Fresh,
     _dir: tempfile::TempDir,
     listener: Listener,
@@ -58,12 +58,12 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn store(&self) -> &Store {
+    pub(crate) fn store(&self) -> &Store {
         &self.fresh.store
     }
 }
 
-async fn rig() -> Option<Rig> {
+pub(crate) async fn rig() -> Option<Rig> {
     let fresh = fresh_store().await?;
     let dir = crate::test_dir::tempdir().unwrap();
     let authority =
@@ -137,9 +137,9 @@ async fn rig() -> Option<Rig> {
 }
 
 /// A box's two keys, made inside it, and its claim with their requests.
-struct BoxKeys {
+pub(crate) struct BoxKeys {
     admin: KeyPair,
-    claim: Claim,
+    pub(crate) claim: Claim,
 }
 
 /// A `pairing` stage report naming the box, which no page draws before
@@ -158,7 +158,7 @@ fn request_of(key: &KeyPair) -> String {
         .unwrap()
 }
 
-fn box_keys(r#box: &str) -> BoxKeys {
+pub(crate) fn box_keys(r#box: &str) -> BoxKeys {
     let admin = KeyPair::generate().unwrap();
     let claim = Claim {
         r#box: r#box.into(),
@@ -171,7 +171,7 @@ fn box_keys(r#box: &str) -> BoxKeys {
     BoxKeys { admin, claim }
 }
 
-async fn dial(rig: &Rig, claim: &Claim) -> Dialed {
+pub(crate) async fn dial(rig: &Rig, claim: &Claim) -> Dialed {
     pair_client::dial(&rig.listener.address().to_string(), claim)
         .await
         .unwrap()
@@ -246,7 +246,7 @@ async fn enter(
 /// **What the box does with the answer**: the box's word, then the last
 /// word, or, for the tests of a lost word and an unknown, less.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Box {
+pub(crate) enum Box {
     /// Send the word and read the last word.
     Whole,
     /// Close before the word.
@@ -257,7 +257,7 @@ enum Box {
 
 /// The box's side of one exchange, run beside the entry: what it heard,
 /// and the last word where it read one.
-async fn the_box(mut dialed: Dialed, does: Box) -> (Heard, Option<LastWord>) {
+pub(crate) async fn the_box(mut dialed: Dialed, does: Box) -> (Heard, Option<LastWord>) {
     let heard = tokio::time::timeout(SOON, dialed.next())
         .await
         .expect("the box heard the console");
@@ -3218,7 +3218,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
 
 /// New agent's post as its form sends it: the agent's name, the appliance
 /// chosen by its handle and the code, the comparison confirmed.
-async fn finalize(
+pub(crate) async fn finalize(
     rig: &impl Enrolling,
     session: &str,
     name: &str,
@@ -3241,7 +3241,7 @@ async fn finalize(
 }
 
 /// The handle of the waiting appliance claiming `box`, once it is listed.
-async fn handle_of(rig: &impl Enrolling, r#box: &str) -> String {
+pub(crate) async fn handle_of(rig: &impl Enrolling, r#box: &str) -> String {
     let until = tokio::time::Instant::now() + SOON;
     loop {
         if let Some(w) = rig

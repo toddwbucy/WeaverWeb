@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en"{% block root %}{% endblock %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -60,7 +60,10 @@
   </nav>
   {%- if tab == "agents" %}
   <nav class="masthead tabs" aria-label="Agents">
-    <a href="/agents" class="here">Agents</a>
+    <a href="/agents"{% if here != "workbench" %} class="here"{% endif %}>Agents</a>
+    {%- if admin %}
+    <a href="/workbench"{% if here == "workbench" %} class="here"{% endif %}>Workbench</a>
+    {%- endif %}
   </nav>
   {%- else if tab == "operations" %}
   <nav class="masthead tabs" aria-label="Agent Operations">

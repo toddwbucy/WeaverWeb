@@ -1067,9 +1067,10 @@ sign in. **The bar stands in two rows** (the operator's words of
 2026-11-13; `docs/design/system/components/Masthead`). The top row holds
 three tabs, in this order:
 
-- **Agents**, the agents' work, and one sub-tab, **Agents**, the Agents
-  list below. Every page the list opens marks it: New agent and its Pair
-  pages, the declaration's pages and the agent's page.
+- **Agents**, the agents' work, and two sub-tabs: **Agents**, the Agents
+  list below, which every page the list opens marks, New agent and its Pair
+  pages, the declaration's pages and the agent's page; and **Workbench**
+  (section 6.6), for an admin.
 - **Agent Operations**, holding The Record, the record of the whole
   lifecycle and no stage's own. The operator's word of 2026-11-13 places
   experiments, the conversation with an agent, multi-agent workflow
@@ -6505,6 +6506,9 @@ admin as principal by `session`. Reads are not audited.
 - `POST /setup/{su}/placement`: the context length, the turn context and the devices
 - `POST /setup/{su}/confirm`: Confirm
 
+**The Workbench (section 6.6) runs these pages' handlers from one page**, the pairing to
+Confirm and the model's check, and answers on its own; the pages here stand beside it.
+
 The Agents list (section 2.8) opens New agent by its one button and each agent's
 declaration by its row, and Register stands under IAM. The declaration screen of section 6.1
 retired on 2026-11-28, its rows untouched, and no page links it. **Once the box is
@@ -7089,7 +7093,8 @@ lays from `laying` once the tuple stands, so it cannot run inside Confirm. Once 
 is confirmed, Confirm's pane draws the Check the model step in its own place, so no
 separate link is clicked to reach it, and the step leads to the agent page:
 
-1. **One post asks the check** as the person's own `check-model` verb, through the held ask a
+1. **One post asks the check**, or the Workbench's "Build it" once the agent stands made
+   (section 6.6), as the person's own `check-model` verb, through the held ask a
    person's verb takes (section 2.13): admitted, the session and the grants checked under
    the shared hold, `check-model` in the person's grants on the agent and in the
    connection's ceiling, the connection having stated `check` (section 8), the first
@@ -10752,7 +10757,8 @@ loop's reads alone.
 R1 of act (e) below; its text moved here with R1): a person places a turn through the gate
 (section 7.1), reads its answer and where it went on the trace, opens the row it hit, changes
 it, saves, pushes and tries again. The chat holds only the turns the open page placed (the
-operator's pick of 2026-12-15): a turn's text is never recorded, so a reload starts it empty.
+operator's pick of 2026-12-15): this server records no turn's text, so a reload starts it
+empty. The Workbench's Talk opens on the past turns, read from the trace (section 6.6).
 Since act 2c the composer is drawn where the person's grants carry `turn` and gate-con is
 connected, and otherwise the chat says why in the words of the board's Talk to the agent tab,
 which stands with the board; its form posts to the agent's turn route (section 2.13) and each
@@ -11335,6 +11341,171 @@ from: weaver-web
 to: web-the-chat-places-a-turn-and-records-no-text
 ```
 
+### 6.6 The Workbench
+
+**The Workbench is one page where parts are put together for a job**, on the operator's
+approval of 2026-12-28 of the plan of that day, after the first full walk: "That whole
+workflow should have been on the same page, it feels like, and it should have been moving
+left to right." The brief is `docs/project/brief-2026-12-28-the-workbench.md`. Its jobs are
+**Make an agent** and **Talk**; Look at a turn follows in an act of its own. It is new
+screens over the handlers the older pages use: no frame, no verb and no connector's rule is
+new here, and every check a handler makes it makes for the Workbench too.
+
+**The addresses.**
+
+- `GET /workbench` leads to Make an agent (303).
+- `GET /workbench/make` is Make an agent's first step, Pair, for an agent not yet made.
+- `GET /workbench/make/{su}` is Make an agent for the setup `{su}`. It opens on the step the
+  stored facts say comes next, and `step=<name>` opens a step already done. A `step` not yet
+  reached opens the one that comes next, and a name that is no step's is 400.
+- `GET /workbench/talk/{agent}` is Talk, for every person holding a live grant on the agent.
+  An agent without one answers 404, as an unknown one (section 2.13). **A person who is no
+  admin reaches it by a Talk link** on the agent's row in the Agents list and on the agent's
+  page, both drawn for an agent they hold a live grant on.
+- Each step's writes are posts under its own address, listed with the step.
+
+Make an agent is an admin's, as the setup pages are (section 6.2), since a setup comes
+before the agent's row. From State on, each act is asked as the person's own under their
+grants on the agent, which Confirm gave them (section 6.2).
+
+**The page's shape.** Under the masthead stand the job's name with the agent's, the steps, the
+stage, and the foot. **The page itself never scrolls**: the four parts fill the window's
+height, the stage takes what the others leave, and a text or a list longer than the stage
+scrolls in a box of its own, one at a time. It is drawn for a window of 1366 by 768 first.
+**From 2000 pixels a side panel stands beside the stage**, "The agent so far": the
+declaration's members as they are fixed, each from the row that holds it, a member not yet
+fixed said so. Below that width a link in the foot opens the same facts in the stage. The
+panel names no file of the appliance's, since nothing reports one to Weaver Web.
+
+**The steps are links, left to right**: a step done carries its result in a few words and
+opens it again; the one open is marked as the current step; one not yet reached is named and
+is no link. **One main button stands at the foot's right, in every step**, naming the next
+act in its own words. It is the submit button of the step's one form, or a link where the
+step asks nothing. Where the act cannot be taken it stands disabled with the reason beside
+it.
+
+**The steps slide sideways** by the browser's view transitions, in under half a second,
+forward to the left and back to the right, and not at all where the browser asks for reduced
+motion or has no view transitions. Without script each step is a page of its own at the same
+address.
+
+**The step is read from what is stored, never from the browser**, so a reload, a second
+window or a second person opens on the same step:
+
+| Step | Done where | Its result in the strip |
+|---|---|---|
+| Pair | the setup names its paired agent | the appliance |
+| Model | a decoder is picked | the model and its precision |
+| Place | the context length and the devices stand | the cards and the context |
+| Build | the setup is confirmed and its tuple's latest check is `model_checked` | the model's check |
+| State | this server's record of the lays names a schema laid on the agent | the schema's name |
+| Loop | an install of the agent's is recorded `loop_installed`, and its gate is enrolled | the loop's name and cap |
+| Load | the register's row reads the agent loaded | the load state |
+| Talk | never: it is the last | |
+
+**A step's answer stays on the Workbench.** Each post runs the older page's handler and
+reads its answer: a success draws the next step, which so opens by itself; **a refusal is
+drawn on the step it was posted from, in the handler's own words, with what to do next**, and
+the fields stand as they were. A lost session says so and links to sign in.
+
+**Pair** draws New agent's one form (section 6.2): the appliances waiting, the fingerprint
+to compare, the agent's name with its rule, and the code. The list of appliances waiting is
+read again every 3 seconds, so no link refreshes it, and the read leaves the fields as they
+stand. Setups paired and not yet built are listed beside it, each opening on its own step.
+
+**Model** lists first the decoders already in this server's cache, then a search by name,
+through section 6.2's models handlers. An adapter is optional: with none the agent loads its
+base alone, and the step links the older Adapter page. A pick begins its pull, and the next
+step opens at once; the pull's progress is Build's to show.
+
+**Place** draws the appliance's cards and the context length, with section 6.2's bounds and
+refusals. The turn context stands at `continuous`, with `independent` beside it.
+
+**Build is one click, "Build it"**, on the operator's answer of 2026-12-28 that it covers the
+copy and the model's check. The press runs these in order, in a task the request cannot cut,
+and the step draws each as it ends:
+
+1. **The model is ready on this server**: its pull verified, its identity and its file type
+   read. The button holds until then, naming what runs.
+2. **The model is copied and the tuple written**, by Confirm as section 6.2 holds it, with
+   Confirm's own records.
+3. **The appliance makes the agent.** Nothing reports that to Weaver Web. **It is read from
+   the ceiling**: the agent stands made once an admission declares a ceiling carrying
+   `check-model`, which the service names only for an agent it holds. The empty ceiling's
+   retry (section 7.2) is what reads it, at 30 seconds while a build waits.
+4. **The model is checked**, by one `check-model` ask as the person who pressed the button,
+   with its own first record and outcome (sections 6.2 and 7.6). The ask reads the person's
+   session and grants as any ask does, so where the session ended meanwhile nothing is
+   asked and the step says so.
+
+**A build stops at its first failure and never tries it again** (section 2.14's first
+ruling). The step names what failed, in the handler's words, and what to do, and the button
+then asks what is left: Confirm where no tuple stands, the check where one does. **A wait for
+the agent ends after an hour**, saying to look at the appliance's console. The build is held
+in the server's memory, so a restart ends it: the rows then say what is done, and the button
+asks the rest.
+
+**State lays the schema, "Lay this schema"**: the list holds one entry, **Basic**, Template
+1's newest version (section 6.4). A second enters the list by an entry of one table
+(`workbench::state::CHOICES`). The post names the version and the digest the page showed,
+stages that version where it is not the one staged, and then asks `lay-schema`, both as
+section 7.9 holds them; a refusal of the first asks no second. The step says beside the
+button that a schema is laid once, and that another later means a new agent.
+
+**Loop is picked from a list and read before it is installed**, "Install this loop" (section
+7.4's loop library). The list holds the library's loops and "Paste my own". The picked
+loop's whole text stands in its own scrolling box, with its SHA-256 and the count of its
+characters that do not show, and **the button stands with the text on the same screen**,
+since an install is a person's click alone (section 2.17). A pasted text is first saved and
+drawn back, and installed by a second press. The post saves the text as the agent's next
+loop version, unless the head already holds it, and then installs that version as `default`
+at the cap shown, 8 unless changed, with gate-con enrolled after it (section 8.2).
+
+**Load is one click, "Validate and load"**: the person's `validate`, then their `load`
+**only where `validate` exits 0**, as two of the person's own asks under one admission, as
+the reload of section 6.3 runs its two. Each has its own record and its answer is drawn
+**once it has come and never before**, a refusal in its words. The step then waits for
+gate-con's connection, which opens Talk.
+
+**Talk** is the agent's chat of section 6.5 in the page's shape: the same form, the same turn
+route, the same held turns. **It opens on the agent's past talk**, below.
+
+**The past talk is read from the trace Weaver Web keeps** (section 7.11), on the operator's
+answer of 2026-12-28 that everyone with a grant on an agent may read it, as they may watch
+the live trace. It replaces the operator's pick of 2026-12-15, that a chat holds only the
+turns its page placed.
+
+- **What is drawn**: the agent's latest 20 turns, across its runs, each its message, its
+  answer and its time, oldest first. The message is the turn's `message.user` and the answer
+  its last `message.assistant` or, where none stands, how the turn closed. **A line stands
+  where a run begins**, "A new conversation began", with its date, since each load starts a
+  run and the turns before it are still the agent's.
+- **The read** is the runs' files, the newest run first and each from its end, until 20 turns
+  are found or 8 MiB is read over them all, so no index and no migration is needed. A turn
+  whose start lies before what was read is left out, and a line says that earlier turns are
+  kept in the trace.
+- **Its check** is the live view's (section 2.13): the session and a live grant, at each
+  read. A read is not audited.
+- **It names no person**, since the trace holds none for a turn.
+- **It stands beside what the agent remembers and says so**: "The agent may not remember
+  these turns: its loop decides what it keeps."
+- **A turn's text still enters no record of this server's**: no row, no log line and no
+  error holds it. It stands in the trace, where the agent wrote it.
+- An agent whose trace is not caught draws none and says why.
+
+**The theme.** The Workbench is drawn light where the person's browser holds no choice of
+theme (section 2.8), and in the chosen one otherwise. The dark theme's faintest text is raised
+to 4.5:1 on every surface it stands on, in `docs/design/system/tokens.json`.
+
+**The older pages stand unchanged until 2027-01-18 at the earliest**, each at its address. The
+Agents list's New agent button opens the Workbench once Make an agent runs from Pair to
+Talk, and the Workbench links the older New agent page. What each older page's removal needs
+is its own act's.
+
+**This section lands in five children**: this text; the page with Pair, Model and Place; Build
+and State; Loop and Load; Talk with its past and the side panel. A step whose child has not
+landed links the older page that does its work.
+
 ## 7. The seams
 
 ### 7.1 The gate
@@ -11662,9 +11833,10 @@ hello declared an empty ceiling and stated a capability, so a service
 stands that answered: the listener closes it after 30 seconds, then
 after 60, 120 and so on to at most 10 minutes between, the count kept
 per agent and cleared at the first admission declaring a ceiling that is
-not empty. An admission whose hello stated no capability, admin-con with
-no agent laid, is never retried, since its ceiling is empty by its
-config. A retry that finds something outstanding waits its step again.
+not empty. **While a build of the Workbench waits for the agent to be made** (section 6.6)
+the wait stays at 30 seconds, for the hour the build waits at most. An admission
+whose hello stated no capability, admin-con with no agent laid, is never retried, since
+its ceiling is empty by its config. A retry that finds something outstanding waits its step again.
 The appliance's setup walk does not start the management link again after
 it makes the agent (the operator's ruling of 2026-12-25; WeaverAgent's pull
 request #907): the agent's grants reach the row at the link's next hello,
@@ -12423,6 +12595,16 @@ shows by digest beside no saved version here.
 
 **The wire file runs under the agent's one Python**, 3.15 from Fedora, on the operator's
 ruling of 2026-11-30.
+
+**The loop library** is the loops Weaver Web offers in a list (section 6.6), on the
+operator's approval of 2026-12-28. Each is a file of WeaverAgent's
+`loop-runner/library/` (`weaver-harness-loop-contract` section 8), copied byte for byte into
+this repository's `src/loop_library/` with the commit it was read at, held to its SHA-256 by
+a test, and carried in the binary. **It opens with one, the bare loop**, `bare.py` at
+WeaverAgent's `3d54fb6d`. A loop enters the list by its file and one entry of the table
+(`loop_library::LOOPS`): its name, what it does in one line, the schema it needs, its commit
+and its digest. A library loop is installed as any other: a person reads its text, and the
+press saves it as the agent's own version first.
 
 **The console installs a saved version, never free text.** The Loop page (section 6.3,
 which the loop's carry brings from #227 as its child 4) saves an agent's wire file in

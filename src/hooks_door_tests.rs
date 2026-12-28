@@ -1797,7 +1797,10 @@ async fn a_waiting_switch_goes_before_a_hooks_act_queued_ahead_of_it() {
 /// either record** (the Planner's review of #509; Spec 2.13): the save's
 /// COMMIT outlasts the read-back's bound, so the save answers the server's
 /// failure, and neither its own record nor the door's says what it cannot
-/// know; once the COMMIT completes, the save's own `ok` stands.
+/// know; once the COMMIT completes, the save's own `ok` stands. The test
+/// waits for that `ok` and not for a fixed time: the COMMIT, slowed to
+/// 1.5 s, had not landed after a fixed 2.5 s in one whole run of the suite
+/// on 2026-12-28, and a COMMIT that never lands still fails at the bound.
 #[tokio::test]
 async fn a_hooks_save_whose_commit_goes_unknown_takes_no_outcome() {
     use std::time::Duration;
@@ -1850,7 +1853,11 @@ async fn a_hooks_save_whose_commit_goes_unknown_takes_no_outcome() {
     };
     assert_eq!(saves().await, [None], "the save's record took an outcome");
     assert_eq!(door_outcomes(&store, "hooks save_loop").await, [None]);
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    while saves().await == [None] {
+        assert!(tokio::time::Instant::now() < until, "the commit completes");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(saves().await, [Some("ok".to_owned())]);
     assert_eq!(door_outcomes(&store, "hooks save_loop").await, [None]);
 }

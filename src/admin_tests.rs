@@ -1031,7 +1031,8 @@ async fn a_lost_answers_read_back_waits_for_its_transaction_to_end() {
 /// **Past the read-back's bound, the outcome is unknown and left
 /// unwritten**: the commit outlasts the bound, the write answers the
 /// server's failure with no outcome written, and once the commit completes
-/// its own `ok` outcome stands, settling the act.
+/// its own `ok` outcome stands, settling the act. The test waits for that
+/// outcome, within a bound, and not for a fixed time.
 #[tokio::test]
 async fn past_the_read_backs_bound_the_outcome_is_left_unwritten() {
     let Some(fresh) = fresh_store().await else {
@@ -1074,7 +1075,11 @@ async fn past_the_read_backs_bound_the_outcome_is_left_unwritten() {
         .unwrap()
     };
     assert_eq!(outcomes().await.1, 0, "no failed outcome written");
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    while outcomes().await == (0, 0) {
+        assert!(tokio::time::Instant::now() < until, "the commit completes");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(
         outcomes().await,
         (1, 0),

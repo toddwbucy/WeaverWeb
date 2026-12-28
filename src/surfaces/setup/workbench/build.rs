@@ -39,6 +39,9 @@ pub(crate) enum Part {
     Copy,
     Made,
     Check,
+    /// Load's two (Spec 6.6), whose task holds the same place.
+    Validate,
+    Load,
 }
 
 /// **Where a build stands**: the part it is in and, once it stopped, why
@@ -75,6 +78,15 @@ impl Builds {
         self.held.lock().unwrap().remove(setup_id);
     }
 
+    /// **A failure that no longer says anything**: the agent it stopped
+    /// before was loaded since, so a later unload does not bring it back.
+    pub(super) fn settled(&self, setup_id: &str) {
+        let mut held = self.held.lock().unwrap();
+        if held.get(setup_id).is_some_and(|s| s.failed.is_some()) {
+            held.remove(setup_id);
+        }
+    }
+
     /// Where the setup's build stands, where one runs or stopped.
     pub(crate) fn standing(&self, setup_id: &str) -> Option<Standing> {
         self.held.lock().unwrap().get(setup_id).cloned()
@@ -82,7 +94,7 @@ impl Builds {
 
     /// **The setup's place taken**, or `None` where a build of it runs. A
     /// build that stopped gives its place to the next press.
-    fn start(self: &Arc<Self>, setup_id: &str, part: Part) -> Option<Place> {
+    pub(super) fn start(self: &Arc<Self>, setup_id: &str, part: Part) -> Option<Place> {
         let mut held = self.held.lock().unwrap();
         if held.get(setup_id).is_some_and(|s| s.failed.is_none()) {
             return None;
@@ -98,20 +110,20 @@ impl Builds {
 
 /// **A running build's place**: moved from part to part, left with its
 /// failure where it stopped, and given up on every other end.
-struct Place {
+pub(super) struct Place {
     builds: Arc<Builds>,
     setup_id: String,
     stopped: bool,
 }
 
 impl Place {
-    fn at(&self, part: Part) {
+    pub(super) fn at(&self, part: Part) {
         if let Some(s) = self.builds.held.lock().unwrap().get_mut(&self.setup_id) {
             s.part = part;
         }
     }
 
-    fn stop(mut self, why: String) {
+    pub(super) fn stop(mut self, why: String) {
         if let Some(s) = self.builds.held.lock().unwrap().get_mut(&self.setup_id) {
             s.failed = Some((why, Utc::now()));
         }

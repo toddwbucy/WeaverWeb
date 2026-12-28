@@ -1222,22 +1222,45 @@ impl CheckRow {
     }
 }
 
-/// **A check that did not pass, in one text** (Spec 6.6): what it found,
-/// and what to do.
+/// **A check that did not pass, in one text** (Spec 6.6): what it found in
+/// a plain sentence, what to do, and the appliance's own words last.
 pub(super) fn check_said(check: &crate::store::model_check::ModelCheck) -> String {
-    use crate::store::model_check::CheckOutcome;
-    let row = CheckRow::of(check);
-    let facts: String = row
-        .rows
-        .iter()
-        .map(|(name, value)| format!(" {name}: {value}."))
-        .collect();
-    let next = if matches!(check.outcome, CheckOutcome::Mismatch { .. }) {
-        "Checking again reads the same file: make another agent, so the model is copied again."
-    } else {
-        "Press Check the model to ask again."
-    };
-    format!("{}.{facts} {next}", row.headline)
+    use crate::store::model_check::{CheckOutcome, mismatch_words, reason_said};
+    let again = "Press Check the model to ask again.";
+    match &check.outcome {
+        CheckOutcome::Checked { .. } => "The model was checked.".to_owned(),
+        CheckOutcome::Mismatch {
+            check: which,
+            declared,
+            found,
+            path,
+        } => {
+            let differs = if which == "file-type" {
+                "file type"
+            } else {
+                "SHA-256"
+            };
+            let (declared, found) = mismatch_words(which, declared, found);
+            format!(
+                "The model's copy on the appliance is not the one you picked: its {differs} differs. Checking again reads the same file: make another agent, so the model is copied again. File: {path}. Picked: {declared}. Found: {found}. The appliance's words: model_mismatch ({which})."
+            )
+        }
+        CheckOutcome::Unread { path, reason } => {
+            let why = reason_said(reason).map_or(String::new(), |said| format!(": {said}"));
+            format!(
+                "The appliance could not read the model's copy{why}. {again} File: {path}. The appliance's words: model_unread ({reason})."
+            )
+        }
+        CheckOutcome::Refused(words) => {
+            format!("The appliance refused the check. {again} The appliance's words: {words}.")
+        }
+        CheckOutcome::Fault(words) => {
+            format!("The check broke off before it ended. {again} What is known: {words}.")
+        }
+        CheckOutcome::Unknown(words) => {
+            format!("How the check ended is not known. {again} What is known: {words}.")
+        }
+    }
 }
 
 /// The check's view of a confirmed setup, for `person`.

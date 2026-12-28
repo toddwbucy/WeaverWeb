@@ -128,6 +128,28 @@ impl Store {
             .collect()
     }
 
+    /// **The digest and the cap of the loop laid last as `default`** (Spec
+    /// 6.6), by the installs admin answered: none where none landed, and
+    /// where a removal of it landed after.
+    pub async fn loop_installed(&self, agent: &AgentId) -> anyhow::Result<Option<(String, i32)>> {
+        Ok(sqlx::query_as(
+            "SELECT sha256, cap FROM ( \
+               SELECT i.sha256, coalesce(i.max_decodes, 8) AS cap, o.at, i.first_record \
+               FROM loop_install i JOIN audit o ON o.answers = i.first_record \
+               WHERE i.agent_id = $1 AND o.outcome = 'ok' \
+                 AND coalesce(i.name, 'default') = 'default' \
+               UNION ALL \
+               SELECT NULL, NULL, o.at, r.first_record \
+               FROM laid_loop_removal r JOIN audit o ON o.answers = r.first_record \
+               WHERE r.agent_id = $1 AND o.outcome = 'ok' AND r.name = 'default') t \
+             ORDER BY t.at DESC, t.first_record DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?
+        .and_then(|(sha256, cap): (Option<String>, Option<i32>)| Some((sha256?, cap?))))
+    }
+
     /// The install records an agent holds, oldest first.
     pub async fn loop_installs(&self, agent: &AgentId) -> anyhow::Result<Vec<LoopInstallRecord>> {
         let rows: Vec<(String, String, String, String, String, i32)> = sqlx::query_as(

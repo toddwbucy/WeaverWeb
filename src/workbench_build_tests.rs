@@ -387,11 +387,23 @@ fn state_fields(page: &str) -> (String, String) {
     (value(r#"name="staged""#), value(r#"name="schema""#))
 }
 
-/// **Basic laid on karl** by State's own press, for a test of a later step.
-pub(crate) async fn lay_basic(o: &mut Operated, setup: &str) {
+/// The list's value for the saved version `version_id`.
+fn offered(page: &str, version_id: &str) -> String {
+    let after = format!("value=\"{version_id}@");
+    let at = page
+        .find(&after)
+        .unwrap_or_else(|| panic!("{version_id} is offered: {page}"));
+    let value = &page[at + 7..];
+    value[..value.find('"').unwrap()].to_owned()
+}
+
+/// **The version picked from State's list laid on karl**, as a person picks
+/// it.
+pub(crate) async fn lay_picked(o: &mut Operated, setup: &str, picked: &str) {
     let (app, ada) = (o.rig.app.clone(), o.ada_session.clone());
     let at = format!("/workbench/make/{setup}");
-    let (staged, schema) = state_fields(&decoded(&drawn(&app, &at, &ada).await));
+    let page = decoded(&drawn(&app, &at, &ada).await);
+    let (staged, schema) = (state_fields(&page).0, offered(&page, picked));
     let fields = form(&[("staged", staged.as_str()), ("schema", schema.as_str())]);
     let pressed = tokio::spawn(async move {
         send_as(&app, "POST", &format!("{at}/state"), Some(fields), &ada).await
@@ -412,8 +424,8 @@ pub(crate) async fn lay_basic(o: &mut Operated, setup: &str) {
 }
 
 /// **State stages the schema picked and then lays it** (Spec 6.6, 6.4,
-/// 7.9): Basic, the version Weaver Web's own migration made, stands picked
-/// with its digest; one press stages it over another version staged before
+/// 7.9): the first of the list stands picked, each with its digest, and Basic
+/// is picked here; one press stages it over another version staged before
 /// and asks one lay of it, as the person; admin's refusal is drawn on the
 /// step and the step stays; the next press stages nothing again; and once
 /// laid the step is done, by its name in the strip, and Loop opens. A
@@ -472,7 +484,20 @@ async fn state_stages_the_schema_picked_and_then_lays_it() {
         page.contains(r#"class="primary">Lay this schema</button>"#),
         "{page}"
     );
-    let (staged, schema) = state_fields(&page);
+    // **The first of the list stands picked**, and this press picks Basic.
+    let (staged, first_offered) = state_fields(&page);
+    let chat = &crate::template_library::TEMPLATES[0];
+    assert_eq!(first_offered, offered(&page, chat.version_id));
+    let context = s
+        .setup_of_agent(&o.karl)
+        .await
+        .unwrap()
+        .and_then(|setup| setup.context_length)
+        .unwrap();
+    assert!(context < chat.context);
+    let short = format!("made for a context of 32768 tokens, and this agent has {context}.");
+    assert!(page.contains(&short), "{page}");
+    let schema = offered(&page, TEMPLATE_1_V2_VERSION);
     let digest = crate::link::admin_service::sha256_hex(
         s.schema_version(TEMPLATE_1_V2_VERSION)
             .await

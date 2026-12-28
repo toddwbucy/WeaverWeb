@@ -17,6 +17,7 @@
 pub(super) mod build;
 mod load;
 mod loops;
+mod queries;
 mod start;
 mod state;
 
@@ -767,12 +768,16 @@ pub(super) struct StepAsk {
 }
 
 /// **What is stored past the declaration**: the model's check, the schema
-/// laid and the loop installed by their names, and whether the agent is
-/// loaded and its gate-con connected.
+/// laid and the loop installed by their names, the template they are of, and
+/// whether the agent is loaded and its gate-con connected.
 #[derive(Default)]
 struct Past {
     checked: Option<crate::store::model_check::ModelCheck>,
     laid: Option<String>,
+    /// The saved version laid.
+    laid_id: Option<String>,
+    /// The template it is made from, as it stands.
+    template: Option<String>,
     installed: Option<String>,
     /// Whether the agent's state stands installed, its first route in it.
     started: bool,
@@ -794,15 +799,21 @@ impl Past {
             Some(agent) => store.agent(agent).await?,
             None => None,
         };
-        let started = match agent {
-            Some(agent) => match store.schema_laid(agent).await? {
-                Some(laid) => store.state_stands(agent, &laid.version_id).await?,
-                None => false,
-            },
-            None => false,
+        let laid_id = match agent {
+            Some(agent) => store.schema_laid(agent).await?.map(|l| l.version_id),
+            None => None,
+        };
+        let (started, template) = match (agent, laid_id.as_deref()) {
+            (Some(agent), Some(laid)) => (
+                store.state_stands(agent, laid).await?,
+                queries::template_said(store, agent, Some(laid)).await?,
+            ),
+            _ => (false, None),
         };
         Ok(Past {
             started,
+            laid_id,
+            template,
             installed: match agent {
                 Some(agent) => loops::installed(store, agent).await?,
                 None => None,
@@ -1017,6 +1028,13 @@ impl Stored {
                 "Model check",
                 self.past.passed().then(|| "passed".to_owned()),
             ),
+            (
+                "Template",
+                self.past
+                    .template
+                    .clone()
+                    .or_else(|| self.past.laid.as_ref().map(|_| "none".to_owned())),
+            ),
             ("Schema", self.past.laid.clone()),
             ("Loop", self.past.installed.clone()),
             ("Load", self.past.loaded.then(|| "loaded".to_owned())),
@@ -1168,7 +1186,7 @@ async fn bench(
                 anyhow::anyhow!("the setup {} names no paired agent", setup.setup_id)
             })?;
             let (stage, go) =
-                state::stage(store, seams.reading.as_ref(), &session.person_id, agent).await?;
+                state::stage(store, seams.reading.as_ref(), &session.person_id, agent, setup.context_length).await?;
             (Stage::State(stage), go)
         }
         Step::Loop if past.loaded && past.installed.is_some() => (
@@ -1197,7 +1215,7 @@ async fn bench(
                 seams.reading.as_ref(),
                 &session.person_id,
                 agent,
-                past.laid.as_deref(),
+                past.laid_id.as_deref(),
                 look.pick.as_deref(),
             )
             .await?;

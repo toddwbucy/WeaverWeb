@@ -531,7 +531,7 @@ required = false
         assert_eq!(r.why, "holds the key (verb and kind) line 2 holds");
     }
 
-    /// **An import of one of the nine tables is judged by its checks**, and
+    /// **An import of one of the fixed tables is judged by its checks**, and
     /// never carries an approval in.
     #[test]
     fn an_import_of_routes_is_judged_and_carries_no_approval() {

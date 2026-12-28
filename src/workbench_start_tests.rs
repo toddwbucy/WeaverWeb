@@ -1,4 +1,5 @@
 //! conforms: web-the-workbench-starts-an-agent-with-a-route-a-person-approved
+//! conforms: web-the-press-approves-the-queries-it-showed
 //!
 //! What a new agent starts with (Spec 6.6), against the real listener, a
 //! fake admin-con and a fake gate-con. No test reaches an agent.
@@ -10,14 +11,18 @@ use crate::admin_tests::form;
 use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{ToClient, capability};
+use crate::loop_library::LOOPS;
 use crate::loop_tests::decoded;
 use crate::store::AgentId;
 use crate::store::state_row::{RowSource, StateRow};
 use crate::store::system_prompt::shipped_default;
 use crate::surfaces::prepare_move::INSTALL_ACTION;
+use crate::template_library::TEMPLATES;
 use crate::verbs_tests::{Operated, dial_gate, operated_saying};
 use crate::workbench_build_tests::read_again;
-use crate::workbench_load_tests::{field, laid, looped, nothing_asked, posted, said};
+use crate::workbench_load_tests::{
+    field, laid, laid_from, looped, looped_with, nothing_asked, posted, said, started,
+};
 use crate::workbench_tests::{drawn, open_step};
 
 const CEILING: [&str; 7] = [
@@ -56,9 +61,12 @@ fn press(
     uid: &str,
 ) -> tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, String)> {
     let (laid, read) = (field(page, "laid"), field(page, "read"));
+    let (looped, queries) = (field(page, "loop"), field(page, "queries"));
     let fields = form(&[
         ("laid", laid.as_str()),
         ("read", read.as_str()),
+        ("loop", looped.as_str()),
+        ("queries", queries.as_str()),
         ("prompt", prompt),
         ("uid", uid),
     ]);
@@ -404,4 +412,332 @@ async fn a_press_over_what_moved_since_writes_nothing() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("would replace all it remembers"), "{body}");
     nothing_asked(&mut o).await;
+}
+
+/// karl made from the Chat template, its loop installed and gate-con
+/// connected with its number: the setup, and the first screen as drawn.
+async fn chat() -> Option<(Operated, String, AgentId, String, Connector)> {
+    let states = [capability::LOOP, capability::NAMED, capability::MOVE];
+    let mut o = operated_saying(&CEILING, &states).await?;
+    let (setup, karl) = laid_from(&mut o, TEMPLATES[0].version_id).await;
+    let step = page(&o, &setup).await;
+    assert_eq!(open_step(&step), "Loop", "{step}");
+    // **The Loop step is filled in from the schema laid.**
+    assert_eq!(field(&step, "sha256"), LOOPS[1].sha256, "{step}");
+    assert!(step.contains(LOOPS[1].text.trim_end()), "{step}");
+    looped_with(&mut o, &setup, &LOOPS[1], "chat").await;
+    let gate = Connector::dial_gate_as(&o.gate_config, 4242).await;
+    let mut shown = page(&o, &setup).await;
+    for _ in 0..100 {
+        if shown.contains("gate-con's own") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        shown = page(&o, &setup).await;
+    }
+    Some((o, setup, karl, shown, gate))
+}
+
+async fn queries(o: &Operated, karl: &AgentId) -> Vec<StateRow> {
+    o.rig.store().state_rows(karl, "queries").await.unwrap()
+}
+
+/// The install a press asks, refused by admin: its frame.
+async fn refused_install(
+    o: &mut Operated,
+    pressed: tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, String)>,
+) -> Value {
+    let (id, frame) = install_taken(o).await;
+    let refusal = json!({"kind": "agent_running"});
+    let refused = said(id, "install-state", refusal, 1);
+    o.admin_con.send(refused).await;
+    assert_eq!(pressed.await.unwrap().0, StatusCode::CONFLICT);
+    frame
+}
+
+/// `page` with its hidden field `name` holding `value`.
+fn holding(page: &str, name: &str, value: &str) -> String {
+    let held = format!(r#"name="{name}" value="{}""#, field(page, name));
+    page.replace(&held, &format!(r#"name="{name}" value="{value}""#))
+}
+
+/// **An agent made from a template starts with the template's prompt, its
+/// queries and a route to its loop** (Spec 6.6): with Chat's schema laid
+/// the Loop step opens on Chat's loop, laid under its own name; Load's first
+/// screen holds its prompt and every query whole, and says "Chat 1". A press
+/// naming other queries or another loop writes nothing. One press writes and
+/// approves the route and the four queries under the person's name, each
+/// with its own records, and asks one install that carries them; after a
+/// refusal the next press writes nothing twice.
+///
+/// Perturbations (each measured 2026-12-28): in `start::pressing`, drop the
+/// digest's comparison, and the other queries' press goes on; drop the
+/// loop's, and the other loop's does; approve no query, and the install
+/// carries none; in `loops::stage`, leave the schema laid out
+/// of the choice, and the step opens on Bare; in `loops::install`, lay every
+/// loop as `default`, and the install names another.
+#[tokio::test]
+async fn an_agent_made_from_chat_starts_with_its_queries_approved() {
+    let Some((mut o, setup, karl, shown, _gate)) = chat().await else {
+        return;
+    };
+    let template = &TEMPLATES[0];
+    assert!(shown.contains("Template: Chat 1."), "{shown}");
+    assert!(shown.contains(template.prompt), "{shown}");
+    assert!(
+        shown.contains("<dt>Template</dt><dd>Chat 1</dd>"),
+        "{shown}"
+    );
+    assert_eq!(field(&shown, "loop"), "chat");
+    let rows = template.rows().unwrap();
+    assert_eq!(rows.len(), 4);
+    for query in &rows {
+        for column in ["name", "purpose", "sql"] {
+            let text = query[column].as_str().unwrap();
+            assert!(shown.contains(text), "{text}: {shown}");
+        }
+    }
+    for (name, value, why) in [
+        ("queries", sha256_hex(b"others"), "queries changed since"),
+        (
+            "loop",
+            "default".to_owned(),
+            "is not the one this page named",
+        ),
+    ] {
+        let moved = holding(&shown, name, &value);
+        let (status, _, body) = press(&o, &setup, &moved, "p", "4242").await.unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains(why), "{body}");
+    }
+    nothing_asked(&mut o).await;
+    assert!(routes(&o, &karl).await.is_empty());
+    assert!(queries(&o, &karl).await.is_empty());
+    assert!(
+        o.rig
+            .store()
+            .system_prompt_latest(&karl)
+            .await
+            .unwrap()
+            .is_none(),
+        "nothing saved"
+    );
+
+    for _ in 0..2 {
+        let pressed = press(&o, &setup, &shown, template.prompt, "4242");
+        let (id, frame) = install_taken(&mut o).await;
+        assert_eq!(frame["prompt"], template.prompt);
+        let entries = frame["entries"].as_array().unwrap();
+        let of = |key: &str| entries.iter().find(|e| e["key"] == key).unwrap()["value"].clone();
+        assert_eq!(of("routes")[0]["loop"], "chat");
+        let sent = of("queries");
+        assert_eq!(sent.as_array().unwrap().len(), 4);
+        for query in &rows {
+            let sent = sent.as_array().unwrap();
+            let one = sent.iter().find(|q| q["name"] == query["name"]).unwrap();
+            let mut one = one.as_object().unwrap().clone();
+            assert_eq!(one.remove("approved_by"), Some(json!(o.ada)));
+            assert!(one.remove("approved_at").is_some());
+            assert_eq!(&one, query);
+        }
+        for row in queries(&o, &karl).await {
+            assert_eq!((row.version, row.source), (2, RowSource::Approve));
+        }
+        let refusal = json!({"kind": "agent_running"});
+        o.admin_con
+            .send(said(id, "install-state", refusal, 1))
+            .await;
+        assert_eq!(pressed.await.unwrap().0, StatusCode::CONFLICT);
+        assert_eq!(
+            landed(&o, "state row save").await,
+            5,
+            "a route, four queries"
+        );
+        assert_eq!(landed(&o, "state row approve").await, 5);
+        assert_eq!(landed(&o, "system prompt save").await, 1);
+    }
+    let after = page(&o, &setup).await;
+    assert!(after.contains("Template: Chat 1."), "{after}");
+}
+
+/// **What a person changed of a template is what stands** (Spec 6.6): a
+/// query changed on the older page is shown as changed and one removed or
+/// renamed stays out, both here and in the install, and the page says "Chat
+/// 1, changed"; so does another prompt. The page drawn before is refused,
+/// and so, with nothing written, is one whose query has a name the schema
+/// gives another.
+///
+/// Perturbations (each measured 2026-12-28): in `queries::shown`, take the template's
+/// rows alone, and the next press is refused over the rows the first wrote; drop the
+/// removed keys, and the query a person took out comes back; in
+/// `queries::template_said`, compare the loop and the prompt alone, and the
+/// page says "Chat 1"; in `Store::state_keys_gone`, read the removed rows
+/// alone, and the renamed query's old name comes back; in `start::pressing`,
+/// drop `query_misplaced`, and the prompt is saved before the refusal.
+#[tokio::test]
+async fn a_template_a_person_changed_is_said_and_sent_as_changed() {
+    let Some((mut o, setup, karl, shown, _gate)) = chat().await else {
+        return;
+    };
+    let pool = o.rig.store().pool.clone();
+    for (prompt, said_as) in [
+        ("p", "Template: Chat 1, changed."),
+        (TEMPLATES[0].prompt, "Template: Chat 1."),
+    ] {
+        let shown = page(&o, &setup).await;
+        let pressed = press(&o, &setup, &shown, prompt, "4242");
+        refused_install(&mut o, pressed).await;
+        let now = page(&o, &setup).await;
+        assert!(now.contains(said_as), "{now}");
+    }
+
+    let live = queries(&o, &karl).await;
+    let (changed, removed) = (&live[0], &live[1]);
+    let mut value: Value = serde_json::from_str(changed.value.as_deref().unwrap()).unwrap();
+    value["purpose"] = json!("Another purpose.");
+    let text = value.to_string();
+    let next = "INSERT INTO state_row SELECT row_id, version + 1, agent_id, table_name, $7, \
+                $3, $4, $5, $6, version_id, 'typed', import_id, person_id, first_record, saved_at \
+                FROM state_row WHERE row_id = $1 AND version = $2";
+    // Renamed to the name of a query the schema declares.
+    let renamed = &live[2];
+    let mut other: Value = serde_json::from_str(renamed.value.as_deref().unwrap()).unwrap();
+    other["name"] = json!("query_for");
+    for (row, text, key) in [
+        (changed, Some(text), changed.key.clone()),
+        (removed, None, removed.key.clone()),
+        (
+            renamed,
+            Some(other.to_string()),
+            r#""query_for""#.to_owned(),
+        ),
+    ] {
+        sqlx::query(next)
+            .bind(&row.row_id)
+            .bind(row.version)
+            .bind(&text)
+            .bind(text.as_ref().map(|t| sha256_hex(t.as_bytes())))
+            .bind(text.as_ref().map(|t| t.len() as i32))
+            .bind(text.is_none())
+            .bind(key)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let now = page(&o, &setup).await;
+    assert!(now.contains("Template: Chat 1, changed."), "{now}");
+    assert!(now.contains("Another purpose."), "{now}");
+    for row in [removed, renamed] {
+        let name: String = serde_json::from_str(&row.key).unwrap();
+        let gone = format!(r#"<b class="mono">{name}</b>"#);
+        assert!(shown.contains(&gone) && !now.contains(&gone), "{now}");
+    }
+
+    let (status, _, body) = press(&o, &setup, &shown, "p", "4242").await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("queries changed since"), "{body}");
+    // **What the install would refuse is refused before a write.**
+    let (s, rows) = (o.rig.store().clone(), queries(&o, &karl).await);
+    let said = crate::surfaces::prepare_rows::warnings_of(&s, &karl, "queries", false, &rows);
+    let said = said.await.unwrap().join(" ");
+    assert!(said.contains("a query the schema declares"), "{said}");
+    let before = landed(&o, "system prompt save").await;
+    let (status, _, body) = press(&o, &setup, &now, "q", "4242").await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains("The query query_for does not fit"), "{body}");
+    assert_eq!(landed(&o, "system prompt save").await, before);
+    nothing_asked(&mut o).await;
+    sqlx::query(next)
+        .bind(&renamed.row_id)
+        .bind(renamed.version + 1)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<i32>)
+        .bind(true)
+        .bind(r#""query_for""#)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let now = page(&o, &setup).await;
+    let pressed = press(&o, &setup, &now, "p", "4242");
+    let frame = refused_install(&mut o, pressed).await;
+    let entries = frame["entries"].as_array().unwrap();
+    let sent = &entries.iter().find(|e| e["key"] == "queries").unwrap()["value"];
+    let purposes: Vec<&str> = sent
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["purpose"].as_str().unwrap())
+        .collect();
+    assert_eq!(purposes.len(), 2);
+    assert!(purposes.contains(&"Another purpose."), "{purposes:?}");
+}
+
+/// **A loop changed after the first start is laid where the route leads**
+/// (Spec 6.6): once karl's state stands with its route to `chat`, Bare is
+/// installed under that name, so it is the one that answers; the strip names
+/// it, and the template is said as changed. A loop laid under another name
+/// changes neither, and with the route's own removed no loop stands.
+///
+/// Perturbations (each measured 2026-12-28): in `loops::install`, lay Bare
+/// under its own name, and the install names `default`; in `loops::talks`,
+/// read the loop installed last under any name, and the strip names Chat; in
+/// `queries::template_said`, leave the loop out, and the page says "Chat 1";
+/// in `Store::loop_installed`, drop the removals, and the strip still names
+/// Bare.
+#[tokio::test]
+async fn a_loop_changed_after_the_start_is_laid_where_the_route_leads() {
+    use crate::store::audit::{PersonMethod, Principal, Target};
+    let Some((mut o, setup, karl, shown, _gate)) = chat().await else {
+        return;
+    };
+    let pressed = press(&o, &setup, &shown, TEMPLATES[0].prompt, "4242");
+    refused_install(&mut o, pressed).await;
+    started(&o, &karl).await;
+    looped_with(&mut o, &setup, &LOOPS[0], "chat").await;
+    let now = page(&o, &setup).await;
+    assert!(now.contains("Bare, cap 8"), "{now}");
+    assert!(now.contains("<dd>Chat 1, changed</dd>"), "{now}");
+
+    // Chat's text laid under another name, as the older page can.
+    let s = o.rig.store().clone();
+    let person = || Principal::Person {
+        person_id: &o.ada,
+        method: PersonMethod::Session,
+    };
+    let of_karl = Target::Agent(karl.as_str());
+    let first = s
+        .audit_first(person(), of_karl, "install-loop")
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO loop_install (first_record, agent_id, person_id, loop_id, sha256, bytes, name, \
+         max_decodes) SELECT $1, agent_id, person_id, loop_id, sha256, bytes, 'other', 8 \
+         FROM loop_install WHERE agent_id = $2 AND sha256 = $3",
+    )
+    .bind(&first)
+    .bind(karl.as_str())
+    .bind(LOOPS[1].sha256)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    s.audit_outcome(&first, true).await.unwrap();
+    let last = s.loop_installed(&karl, None).await.unwrap().unwrap();
+    assert_eq!(last.0, "other");
+    let now = page(&o, &setup).await;
+    assert!(now.contains("Bare, cap 8"), "{now}");
+
+    let of_karl = Target::Agent(karl.as_str());
+    let first = s
+        .audit_first(person(), of_karl, "remove-loop")
+        .await
+        .unwrap();
+    s.record_loop_removal(&first, &karl, &o.ada, "chat", None)
+        .await
+        .unwrap();
+    s.audit_outcome(&first, true).await.unwrap();
+    assert_eq!(s.loop_installed(&karl, Some("chat")).await.unwrap(), None);
+    let now = page(&o, &setup).await;
+    assert!(!now.contains("Bare, cap 8"), "{now}");
 }

@@ -16,6 +16,7 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::ask::Came;
 use crate::surfaces::prepare_move::{self, LayRefused, lay_asked};
 use crate::surfaces::schema_edit::{GONE, stage_asked, stage_said};
+use crate::template_library::{TEMPLATES, of_schema};
 
 /// **One schema the State step offers.** A second enters the list by one
 /// entry of [`CHOICES`].
@@ -27,12 +28,28 @@ pub(super) struct Choice {
     pub(super) said: &'static str,
 }
 
-/// **The schemas offered**, the first chosen already.
-pub(super) const CHOICES: [Choice; 1] = [Choice {
-    version_id: TEMPLATE_1_V2_VERSION,
-    name: "Basic",
-    said: "One table of notes the agent keeps, each under its own name, and the table every schema holds.",
-}];
+/// **The schemas offered**, the first chosen already: each template's, which
+/// the later steps are filled in from, then the basic one.
+pub(super) const CHOICES: [Choice; 2] = [
+    Choice {
+        version_id: TEMPLATES[0].version_id,
+        name: TEMPLATES[0].name,
+        said: TEMPLATES[0].said,
+    },
+    Choice {
+        version_id: TEMPLATE_1_V2_VERSION,
+        name: "Basic",
+        said: "One table of notes the agent keeps, each under its own name, and the table every schema holds.",
+    },
+];
+
+/// The name the list gives a saved version, where it offers it.
+pub(super) fn choice_name(version_id: &str) -> Option<&'static str> {
+    CHOICES
+        .iter()
+        .find(|c| c.version_id == version_id)
+        .map(|c| c.name)
+}
 
 /// The step's button.
 pub(super) const LAY: &str = "Lay this schema";
@@ -51,6 +68,8 @@ pub(super) struct Offered {
     pub(super) said: &'static str,
     pub(super) digest: String,
     pub(super) chosen: bool,
+    /// Where the agent's context is under the one a template is made for.
+    pub(super) short: Option<String>,
 }
 
 /// The name of a laid version: its entry's in [`CHOICES`], else the
@@ -59,8 +78,8 @@ pub(super) async fn laid_name(store: &Store, agent: &AgentId) -> anyhow::Result<
     let Some(laid) = store.schema_laid(agent).await? else {
         return Ok(None);
     };
-    if let Some(choice) = CHOICES.iter().find(|c| c.version_id == laid.version_id) {
-        return Ok(Some(choice.name.to_owned()));
+    if let Some(name) = choice_name(&laid.version_id) {
+        return Ok(Some(name.to_owned()));
     }
     let Some(version) = store.schema_version(&laid.version_id).await? else {
         return Ok(Some(laid.version_id));
@@ -82,6 +101,7 @@ pub(super) async fn stage(
     reading: Option<&crate::surfaces::reading::Seams>,
     person: &str,
     agent: &AgentId,
+    context: Option<i64>,
 ) -> anyhow::Result<(StateStage, Go)> {
     let staged = store
         .staged_schema(agent)
@@ -100,6 +120,15 @@ pub(super) async fn stage(
             said: choice.said,
             digest,
             chosen: i == 0,
+            short: of_schema(choice.version_id)
+                .zip(context)
+                .filter(|(t, context)| *context < t.context)
+                .map(|(t, context)| {
+                    format!(
+                        "It is made for a context of {} tokens, and this agent has {context}. It will hold less of a long talk at once.",
+                        t.context
+                    )
+                }),
         });
     }
     let held = match (reading, store.agent(agent).await?) {

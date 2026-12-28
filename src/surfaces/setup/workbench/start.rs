@@ -3,19 +3,21 @@
 //! **What the agent starts with** (Spec 6.6): Load's first screen, until an
 //! install of the agent's state is recorded. An agent refuses to load with
 //! no row in `routes`, since its gate would admit no one, so one press saves
-//! the starting prompt where it is new, writes the first route and approves
-//! it, and then installs the state, each by the older pages' own steps with
+//! the starting prompt where it is new, writes and approves the first route
+//! and each query shown ([`super::queries`]), and then installs the state, each by the older pages' own steps with
 //! their own records (Spec 6.4, 7.9). **The press is the approval**, on the
-//! operator's word of 2026-12-28: the route stands on the screen in words,
-//! and only a person who holds `operator` on the agent may press.
+//! operator's word of 2026-12-28: the route and the queries stand on the
+//! screen, and only a person who holds `operator` on the agent may press.
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
 use super::Go;
-use crate::link::admin_service::{DEFAULT_LOOP, check_prompt};
-use crate::schema_file::{fixed::ROUTES, fixed_rows, row::judge_object};
+use super::queries::{self, Shown};
+use crate::link::admin_service::check_prompt;
+use crate::schema_file::fixed::{QUERIES, ROUTES};
+use crate::schema_file::{fixed_rows, row::judge_object};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::state::WRITE_LINE;
 use crate::store::state_row::{APPROVE, RowWrote, SAVE, StateRow};
@@ -49,6 +51,12 @@ const OTHER_STAGED: &str = "The schema staged for this agent is not the one laid
 const LAID_MOVED: &str =
     "The schema laid on this agent is not the one this page read. Load the page again.";
 const ROUTE_MOVED: &str = "This agent's first route changed while the press ran, so nothing was installed. Load the page again and read who may talk.";
+const LOOP_MOVED: &str = "The loop installed on this agent is not the one this page named. Load the page again and read who may talk.";
+const QUERIES_MOVED: &str =
+    "This agent's queries changed since this page was drawn. Load the page again and read them.";
+const QUERY_MOVED: &str = "One of this agent's queries changed while the press ran, so nothing was installed. Load the page again and read them.";
+const NO_LOOP: &str =
+    "No loop stands installed for this agent's talk. Go back to Loop and install one.";
 const NOT_A_NUMBER: &str = "Type the number of the account gate-con runs as: digits alone.";
 const UID_MOVED: &str = "The account gate-con runs as is not the one this page showed. Load the page again and read who may talk.";
 const STANDS: &str = "This agent's state is installed already, and installing it again would replace all it remembers. Load this page again to go on.";
@@ -62,6 +70,13 @@ pub(super) struct StartStage {
     pub(super) prompt: String,
     /// The prompt's newest saved version, 0 where none is saved.
     pub(super) read: i64,
+    /// The name of the loop installed last, which the route leads to.
+    pub(super) looped: String,
+    /// The queries it starts with, and their digest, which the press names.
+    pub(super) queries: Vec<Shown>,
+    pub(super) digest: String,
+    /// The template it is made from, as it stands.
+    pub(super) template: Option<String>,
     /// The uid gate-con stated, or none.
     pub(super) uid: Option<u32>,
     /// Whether gate-con is connected and stated none, so the person types it.
@@ -73,18 +88,18 @@ pub(super) struct StartStage {
 }
 
 /// **The first route as the press writes it**, its approval left out: the
-/// account gate-con runs as, to the loop the Loop step installed.
-fn route(uid: u32) -> Map<String, Value> {
+/// account gate-con runs as, to the loop `looped`.
+fn route(uid: u32, looped: &str) -> Map<String, Value> {
     let mut row = Map::new();
     row.insert("position".to_owned(), json!(FIRST));
     row.insert("caller_kind".to_owned(), json!("uid"));
     row.insert("caller".to_owned(), json!(uid));
-    row.insert("loop".to_owned(), json!(DEFAULT_LOOP));
+    row.insert("loop".to_owned(), json!(looped));
     row
 }
 
 /// A row's values without its approval's two, or none where it reads not.
-fn unapproved(row: &StateRow) -> Option<Map<String, Value>> {
+pub(super) fn unapproved(row: &StateRow) -> Option<Map<String, Value>> {
     let mut object: Map<String, Value> = serde_json::from_str(row.value.as_deref()?).ok()?;
     object.remove(fixed_rows::APPROVED_BY);
     object.remove(fixed_rows::APPROVED_AT);
@@ -116,7 +131,7 @@ pub(super) async fn stage(
     let (_, others) = routes_of(store, agent).await?;
     let mut beside = store.state_entries_count(agent).await?;
     for (table, rows) in store.state_row_counts(agent).await? {
-        if table != ROUTES {
+        if table != ROUTES && table != QUERIES {
             beside += rows;
         }
     }
@@ -124,11 +139,25 @@ pub(super) async fn stage(
     let laid = store.schema_laid(agent).await?.map(|l| l.version_id);
     let staged = store.staged_schema(agent).await?;
     let other_staged = staged.map(|s| s.version.version_id) != laid;
+    let looped = super::loops::talks(store, agent).await?;
+    let queries = queries::shown(store, agent, laid.as_deref()).await?;
+    let template = laid.as_deref().and_then(crate::template_library::of_schema);
     let stage = StartStage {
+        digest: queries::digest(&queries)?,
+        queries,
+        template: queries::template_said(store, agent, laid.as_deref()).await?,
         prepare: (others || other_staged).then(|| format!("/agents/{agent}/prepare/schema")),
         laid: laid.unwrap_or_default(),
         read: saved.as_ref().map_or(0, |s| s.version),
-        prompt: saved.map_or_else(|| shipped_default().to_owned(), |s| s.text),
+        prompt: saved.map_or_else(
+            || {
+                template
+                    .map_or_else(shipped_default, |t| t.prompt)
+                    .to_owned()
+            },
+            |s| s.text,
+        ),
+        looped: looped.map(|(name, ..)| name).unwrap_or_default(),
         uid: gate.flatten(),
         types: gate == Some(None),
         beside,
@@ -166,9 +195,12 @@ pub(super) async fn stage(
 }
 
 /// **What a press's form holds**: the version laid, the prompt with the
-/// version it was edited from, and the uid shown or typed.
+/// version it was edited from, the loop and the queries' digest shown, and
+/// the uid shown or typed.
 struct Pressed {
     laid: String,
+    looped: String,
+    queries: String,
     prompt: String,
     read: i64,
     uid: u32,
@@ -179,9 +211,14 @@ fn pressed(fields: &[(String, String)]) -> Result<Pressed, &'static str> {
         let mut all = fields.iter().filter(|(n, _)| n == name).map(|(_, v)| v);
         all.next().filter(|_| all.next().is_none())
     };
-    let (Some(laid), Some(prompt), Some(read), Some(uid)) =
-        (one("laid"), one("prompt"), one("read"), one("uid"))
-    else {
+    let (Some(laid), Some(prompt), Some(read), Some(uid), Some(looped), Some(queries)) = (
+        one("laid"),
+        one("prompt"),
+        one("read"),
+        one("uid"),
+        one("loop"),
+        one("queries"),
+    ) else {
         return Err(NOT_THE_FORM);
     };
     let digits = uid.trim();
@@ -190,6 +227,8 @@ fn pressed(fields: &[(String, String)]) -> Result<Pressed, &'static str> {
     }
     Ok(Pressed {
         laid: laid.clone(),
+        looped: looped.clone(),
+        queries: queries.clone(),
         // A browser posts a line break as two characters.
         prompt: prompt.replace("\r\n", "\n"),
         read: read.parse().map_err(|_| NOT_THE_FORM)?,
@@ -199,8 +238,8 @@ fn pressed(fields: &[(String, String)]) -> Result<Pressed, &'static str> {
 
 /// **The press**: the form, the session and the grants with their one
 /// refusal record; then the prompt saved where it is not the newest, the
-/// first route written where it is not the one shown and approved where its
-/// approval does not stand, and the install asked. `None` where it landed.
+/// first route and each query written where it is not the one shown and
+/// approved where its approval does not stand, and the install asked. `None` where it landed.
 /// A press refused at a later part leaves the earlier ones saved, and the
 /// next press writes none of them twice.
 pub(super) async fn press(
@@ -289,17 +328,56 @@ async fn pressing(
     if others {
         return Err(said(StatusCode::CONFLICT, OTHER_ROUTES));
     }
+    match super::loops::talks(store, agent).await.map_err(fault)? {
+        Some((name, ..)) if name == form.looped => {}
+        Some(_) => return Err(said(StatusCode::CONFLICT, LOOP_MOVED)),
+        None => return Err(said(StatusCode::CONFLICT, NO_LOOP)),
+    }
+    // **What stood on the screen is what is approved**, to the last byte.
+    let shown = queries::shown(store, agent, Some(&form.laid))
+        .await
+        .map_err(fault)?;
+    if queries::digest(&shown).map_err(fault)? != form.queries {
+        return Err(said(StatusCode::CONFLICT, QUERIES_MOVED));
+    }
+    // **What the install is sure to refuse is refused before a write**: a
+    // schema that reads no more, and a query out of its place.
+    let unfit = |why: String| (StatusCode::UNPROCESSABLE_ENTITY, why).into_response();
+    let file = match crate::surfaces::tables::gathered(store, agent)
+        .await
+        .map_err(fault)?
+    {
+        Ok(gathered) => gathered.file,
+        Err((why, detail)) => return Err(unfit(detail.unwrap_or_else(|| why.to_owned()))),
+    };
+    if let Some((at, why)) =
+        fixed_rows::query_misplaced(shown.iter().map(|s| &s.object), &file.queries)
+    {
+        let name = shown[at].text("name");
+        return Err(unfit(format!(
+            "The query {name} does not fit: {why}. {AGAIN}"
+        )));
+    }
     prompt_saved(store, seams, session.session_id, person, agent, &form).await?;
-    route_approved(
+    let writer = Writer {
         store,
         seams,
-        session.session_id,
+        session_id: session.session_id,
         person,
         agent,
-        &form,
-        first,
-    )
-    .await?;
+        laid: &form.laid,
+    };
+    let route = Shown {
+        object: route(form.uid, &form.looped),
+        row: first,
+    };
+    writer
+        .approved(ROUTES, "The first route", route, ROUTE_MOVED)
+        .await?;
+    for query in shown {
+        let what = format!("The query {}", query.text("name"));
+        writer.approved(QUERIES, &what, query, QUERY_MOVED).await?;
+    }
     installed(store, seams, headers, agent, &form.laid).await
 }
 
@@ -346,85 +424,100 @@ async fn prompt_saved(
     }
 }
 
-/// **The first route, written and approved** (Spec 6.4): written where it is
-/// not the one shown, and approved where its approval does not stand, each
-/// with its own first record, as the rows pane's Save and Approve write.
-async fn route_approved(
-    store: &Store,
-    seams: &Reading,
+/// Who writes a press's rows, and over which schema.
+struct Writer<'a> {
+    store: &'a Store,
+    seams: &'a Reading,
     session_id: i64,
-    person: &str,
-    agent: &AgentId,
-    form: &Pressed,
-    first: Option<StateRow>,
-) -> Result<(), Response> {
-    let table = crate::schema_file::fixed::shape(ROUTES)
-        .map(|s| s.table())
-        .ok_or_else(|| fault(anyhow::anyhow!("routes has no fixed shape")))?;
-    let mut object = route(form.uid);
-    let same = first.as_ref().and_then(unapproved).as_ref() == Some(&object);
-    if same && first.as_ref().is_some_and(StateRow::approval_stands) {
-        return Ok(());
-    }
-    let (row_id, read) = match &first {
-        Some(row) => (row.row_id.clone(), row.version),
-        None => (store.mint_key("sr").await.map_err(fault)?, 0),
-    };
-    let judge = |object: &Map<String, Value>| {
-        judge_object(&table, object)
-            .and_then(|v| fixed_rows::judge_values(ROUTES, object).map(|()| v))
-            .map_err(|r| format!("The first route does not fit: {r}. {AGAIN}"))
-    };
-    let unfit = |why: String| (StatusCode::UNPROCESSABLE_ENTITY, why).into_response();
-    let plain = judge(&object).map_err(unfit)?;
-    object.insert(fixed_rows::APPROVED_BY.to_owned(), json!(person));
-    let at = fixed_rows::approved_at(chrono::Utc::now());
-    object.insert(fixed_rows::APPROVED_AT.to_owned(), json!(at));
-    let approved = judge(&object).map_err(unfit)?;
-    let (s, person, agent) = (store.clone(), person.to_owned(), agent.clone());
-    let laid = form.laid.clone();
-    let wrote = crate::surfaces::admin::step_four_with(&seams.policy, async move {
-        let unwritten =
-            |e: anyhow::Error| fault(e.context("the first record could not be written"));
-        let mut read = read;
-        if !same {
+    person: &'a str,
+    agent: &'a AgentId,
+    laid: &'a str,
+}
+
+impl Writer<'_> {
+    /// **A row the screen showed, written and approved** (Spec 6.4): written
+    /// where the live row does not hold these values, and approved where its
+    /// approval does not stand, each with its own first record, as the rows
+    /// pane's Save and Approve write. `what` names it in a refusal, and
+    /// `moved` is the answer where another write came between.
+    async fn approved(
+        &self,
+        table: &'static str,
+        what: &str,
+        Shown { mut object, row }: Shown,
+        moved: &'static str,
+    ) -> Result<(), Response> {
+        let shape = crate::schema_file::fixed::shape(table)
+            .map(|s| s.table())
+            .ok_or_else(|| fault(anyhow::anyhow!("{table} has no fixed shape")))?;
+        let same = row.as_ref().and_then(unapproved).as_ref() == Some(&object);
+        if same && row.as_ref().is_some_and(StateRow::approval_stands) {
+            return Ok(());
+        }
+        let (row_id, read) = match &row {
+            Some(row) => (row.row_id.clone(), row.version),
+            None => (self.store.mint_key("sr").await.map_err(fault)?, 0),
+        };
+        let judge = |object: &Map<String, Value>| {
+            judge_object(&shape, object)
+                .and_then(|v| fixed_rows::judge_values(table, object).map(|()| v))
+                .map_err(|r| format!("{what} does not fit: {r}. {AGAIN}"))
+        };
+        let unfit = |why: String| (StatusCode::UNPROCESSABLE_ENTITY, why).into_response();
+        let plain = judge(&object).map_err(unfit)?;
+        object.insert(fixed_rows::APPROVED_BY.to_owned(), json!(self.person));
+        let at = fixed_rows::approved_at(chrono::Utc::now());
+        object.insert(fixed_rows::APPROVED_AT.to_owned(), json!(at));
+        let approved = judge(&object).map_err(unfit)?;
+        let (s, person, agent) = (
+            self.store.clone(),
+            self.person.to_owned(),
+            self.agent.clone(),
+        );
+        let (session_id, laid) = (self.session_id, self.laid.to_owned());
+        let wrote = crate::surfaces::admin::step_four_with(&self.seams.policy, async move {
+            let unwritten =
+                |e: anyhow::Error| fault(e.context("the first record could not be written"));
+            let mut read = read;
+            if !same {
+                let record = s
+                    .state_first(&person, Target::StateRow(&row_id), SAVE)
+                    .await
+                    .map_err(unwritten)?;
+                let wrote = s
+                    .save_state_row(
+                        session_id, &person, &agent, &laid, table, &row_id, read, &plain, &record,
+                    )
+                    .await;
+                match closed(&s, &record, wrote).await? {
+                    RowWrote::Done(version) => read = version,
+                    other => return Ok(other),
+                }
+            }
             let record = s
-                .state_first(&person, Target::StateRow(&row_id), SAVE)
+                .state_first(&person, Target::StateRow(&row_id), APPROVE)
                 .await
                 .map_err(unwritten)?;
             let wrote = s
-                .save_state_row(
-                    session_id, &person, &agent, &laid, ROUTES, &row_id, read, &plain, &record,
+                .approve_state_row(
+                    session_id, &person, &agent, &laid, table, &row_id, read, &approved, &record,
                 )
                 .await;
-            match closed(&s, &record, wrote).await? {
-                RowWrote::Done(version) => read = version,
-                other => return Ok(other),
-            }
+            closed(&s, &record, wrote).await
+        })
+        .await?;
+        match wrote {
+            RowWrote::Done(_) => Ok(()),
+            RowWrote::AuthorityGone => Err((StatusCode::FORBIDDEN, GONE).into_response()),
+            RowWrote::Stale(_)
+            | RowWrote::StagingMoved(_)
+            | RowWrote::KeyTaken
+            | RowWrote::Unknown
+            | RowWrote::Unchanged => Err((StatusCode::CONFLICT, moved).into_response()),
+            other => Err(fault(anyhow::anyhow!(
+                "a write of {table} answered {other:?}"
+            ))),
         }
-        let record = s
-            .state_first(&person, Target::StateRow(&row_id), APPROVE)
-            .await
-            .map_err(unwritten)?;
-        let wrote = s
-            .approve_state_row(
-                session_id, &person, &agent, &laid, ROUTES, &row_id, read, &approved, &record,
-            )
-            .await;
-        closed(&s, &record, wrote).await
-    })
-    .await?;
-    match wrote {
-        RowWrote::Done(_) => Ok(()),
-        RowWrote::AuthorityGone => Err((StatusCode::FORBIDDEN, GONE).into_response()),
-        RowWrote::Stale(_)
-        | RowWrote::StagingMoved(_)
-        | RowWrote::KeyTaken
-        | RowWrote::Unknown
-        | RowWrote::Unchanged => Err((StatusCode::CONFLICT, ROUTE_MOVED).into_response()),
-        other => Err(fault(anyhow::anyhow!(
-            "the first route's write answered {other:?}"
-        ))),
     }
 }
 

@@ -11,7 +11,7 @@
 //!   parts, absent for a check of the table whole, and `column` present for
 //!   `spelling`, `approval`, `pair_word` and `origin` alone. Weaver Web sends
 //!   each table as one entry, so the place is the row's among those sent,
-//!   and the page names it by its key. Each of the 30 checks has its own
+//!   and the page names it by its key. Each of the 32 checks has its own
 //!   sentence; a name the list does not hold, from a later agent, is said
 //!   with its name in admin's words, never dropped. The checks run at every
 //!   connection version.
@@ -36,8 +36,9 @@ use crate::link::frames::VerbOutcome;
 /// **The agent's checks of a laying**, by the name a refusal carries, each
 /// with what it refuses: the 29 of the floor's `TablesCheck` and admin's
 /// `origin` (`weaver-admin-operator-contract` section 8.16 at
-/// `ea274ae2`, in its order).
-pub const CHECKS: [(&str, &str); 30] = [
+/// `ea274ae2`, in its order), then the floor's two over `queries`
+/// (`weaver-types-Spec` section 2.1 at `e2398e3f`).
+pub const CHECKS: [(&str, &str); 32] = [
     (
         "spelling",
         "a value is missing or not one its column admits",
@@ -143,7 +144,32 @@ pub const CHECKS: [(&str, &str); 30] = [
         "origin",
         "a row of a table a named append names holds an origin other than operator",
     ),
+    (
+        "query_name_taken",
+        "a row of queries takes the name of a query the schema declares",
+    ),
+    (
+        "queries_bound",
+        "queries holds more than 64 rows, named at the 65th",
+    ),
 ];
+
+/// **A query held as a row that the agent could not prove, by its name**:
+/// `config_invalid` naming `queries.<name>` (WeaverAgent's
+/// `state-management-spec-15`, VB-QUERIES), which an install and a load
+/// alike can answer, since admin holds no engine and proves none before the
+/// run. None for any other answer.
+pub fn unproved_query(outcome: &VerbOutcome) -> Option<String> {
+    let answer = outcome.answer.as_ref()?.as_object()?;
+    if answer.get("kind").and_then(Value::as_str) != Some("config_invalid") {
+        return None;
+    }
+    answer
+        .values()
+        .filter_map(Value::as_str)
+        .find_map(|v| v.strip_prefix("queries."))
+        .map(cut)
+}
 
 /// **An install's `tables_refused` naming `check`, said**, the row named by
 /// its key where `keys` (each table's rows sent, by key, in their places)
@@ -279,6 +305,13 @@ pub fn install_refusal_said(outcome: &VerbOutcome, keys: &BTreeMap<String, Vec<S
         .as_ref()
         .and_then(|a| install_said(a, keys))
         .or_else(|| entries_said(outcome))
+        .or_else(|| {
+            unproved_query(outcome).map(|name| {
+                format!(
+                    "The agent refused the install: the text of its query {name} does not run on the schema laid. Nothing was installed. Correct that row of queries on the agent's Prepare state page, and approve it again."
+                )
+            })
+        })
         .unwrap_or_else(|| crate::surfaces::prepare::seed_refusal_said(outcome))
 }
 
@@ -287,20 +320,52 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// **The 30 names are contract 8.16's**, copied in its order at
-    /// WeaverAgent's `ea274ae2`, each once and each with its own sentence.
+    /// **The first 30 names are contract 8.16's**, copied in its order, and
+    /// the last two the types Spec's section 2.1, all at WeaverAgent's
+    /// `e2398e3f`, each once and each with its own sentence.
     #[test]
-    fn the_checks_are_the_contracts_thirty() {
+    fn the_checks_are_the_contracts_own() {
         let contract = "spelling duplicate_key approval route_own_principal route_loop_not_laid \
             routes_empty group_routes scheme_digests noun_kinds name_kind pair_word \
             saves_without_state_append action_fits action_resolves script_side_effects \
             internal_reach file_receiver save_key_is_table chains_to cycle conditions \
             condition_names_no_row supervisory_append gate_input_unsupervised tool_reach \
-            tool_translates_internal tool_digest setting_name setting_value origin";
+            tool_translates_internal tool_digest setting_name setting_value origin \
+            query_name_taken queries_bound";
         let names: Vec<&str> = CHECKS.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, contract.split_whitespace().collect::<Vec<_>>());
         let said: std::collections::BTreeSet<&str> = CHECKS.iter().map(|(_, w)| *w).collect();
         assert_eq!(said.len(), CHECKS.len(), "each check its own sentence");
+    }
+
+    /// **A query held as a row that does not prove is said by its name**
+    /// (Spec 6.4), and no other answer is.
+    ///
+    /// Perturbation (measured 2026-12-28): answer none for `config_invalid`,
+    /// and the refusal does not name the query.
+    #[test]
+    fn a_query_that_does_not_prove_is_said_by_its_name() {
+        let outcome = |answer: Value| VerbOutcome {
+            verb: "install-state".into(),
+            agent: "karl".into(),
+            exit_code: Some(1),
+            answer: Some(answer),
+            raw_stdout: None,
+            stderr: None,
+            took: None,
+        };
+        let unproved = json!({"kind": "config_invalid", "field": "queries.search_said"});
+        let said = install_refusal_said(&outcome(unproved), &keys());
+        assert!(
+            said.contains("its query search_said does not run"),
+            "{said}"
+        );
+        for other in [
+            json!({"kind": "config_invalid", "field": "routes"}),
+            json!({"kind": "agent_running", "field": "queries.search_said"}),
+        ] {
+            assert_eq!(unproved_query(&outcome(other)), None);
+        }
     }
 
     fn keys() -> BTreeMap<String, Vec<String>> {

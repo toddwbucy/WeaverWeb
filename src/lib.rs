@@ -203,6 +203,7 @@ pub mod surfaces;
 pub mod survey;
 #[cfg(test)]
 mod survey_tests;
+pub mod template_library;
 #[cfg(test)]
 mod test_dir;
 #[cfg(test)]

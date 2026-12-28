@@ -133,6 +133,11 @@ async fn validate_then_load(
                     Part::Load => "The appliance did not load the agent.",
                     _ => "The appliance did not pass the agent's parts as valid.",
                 };
+                if let Some(name) = crate::surfaces::tables_refused::unproved_query(&outcome) {
+                    return Err(format!(
+                        "{what} The text of its query {name} does not run on the schema laid. Correct that row of queries on the agent's Prepare state page, approve it and install the tables. Then press the button again."
+                    ));
+                }
                 return Err(format!(
                     "{what} {AGAIN} The appliance's words: {}.",
                     crate::surfaces::ask::in_its_words(&outcome)

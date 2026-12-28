@@ -179,8 +179,8 @@ pub enum InstallUnfit {
         key: String,
         why: String,
     },
-    /// A row of `routes`, `supervisory` or `tools` whose approval does not
-    /// stand: the table and the row's key as stored.
+    /// A row of a table that takes an approval ([`fixed_rows::APPROVING`])
+    /// whose approval does not stand: the table and the row's key as stored.
     NotApproved { table: String, key: String },
     /// The schema laid declares `routes` and it holds no row.
     RoutesEmpty,
@@ -241,7 +241,7 @@ fn judge_tables<'a>(
 ) -> Result<JudgedTables, InstallUnfit> {
     // **Each table's rows judged against the version laid**, in the
     // order of their keys, then spelled as one list.
-    // One of the nine tables' rows are judged too by its checks, and
+    // A fixed table's rows are judged too by its checks, and
     // its approval where it carries one (`schema_file::fixed_rows`).
     let mut tables: Vec<(String, String, i32)> = Vec::with_capacity(which.len());
     let mut sent: Vec<Vec<(String, i64)>> = Vec::with_capacity(which.len());
@@ -325,6 +325,16 @@ fn judge_tables<'a>(
         let n = i32::try_from(spellings.len())
             .map_err(|_| InstallUnfit::Frame("a table's count of rows".into()))?;
         tables.push((table.name.clone(), list.spelling().to_owned(), n));
+    }
+    if let Some(queries) = objects.get(fixed::QUERIES)
+        && let Some((at, r)) =
+            fixed_rows::query_misplaced(queries.iter().map(|(_, o)| o), &laid.queries)
+    {
+        return Err(InstallUnfit::Row {
+            table: fixed::QUERIES.to_owned(),
+            key: queries[at].0.clone(),
+            why: r.to_string(),
+        });
     }
     if let Some(u) = fixed_rows::unchained(&objects).into_iter().next() {
         return Err(InstallUnfit::Unchained(u));
@@ -501,7 +511,7 @@ pub struct TablesEntry {
 
 /// **The tables installed alone, ready to send** (the operator contract's
 /// section 8.18, version 9): one JSON object of one member, `entries`,
-/// each of the nine tables the version laid declares under its name with
+/// each fixed table the version laid declares under its name with
 /// its rows, judged as Install state judges them (the operator's ruling of
 /// 2026-12-18, Q3), an empty list for a table with no row. No prompt and no
 /// keyed entry.
@@ -519,7 +529,7 @@ pub struct TablesInstall {
 pub const TABLES_NEED_ROUTES: &str = "the schema laid declares no routes table";
 
 impl TablesInstall {
-    /// **The install of each of the nine tables `laid` declares, with its
+    /// **The install of each fixed table `laid` declares, with its
     /// live rows** (`rows`, by table name; a table absent holds none), or
     /// why it may not be sent.
     pub fn new(
@@ -527,19 +537,19 @@ impl TablesInstall {
         laid: &SchemaFile,
         rows: &std::collections::BTreeMap<String, Vec<StateRow>>,
     ) -> Result<Self, InstallUnfit> {
-        let nine: Vec<&crate::schema_file::Table> = laid
+        let fixed: Vec<&crate::schema_file::Table> = laid
             .tables
             .iter()
             .filter(|t| fixed::shape(&t.name).is_some())
             .collect();
-        if !nine.iter().any(|t| t.name == fixed::ROUTES) {
+        if !fixed.iter().any(|t| t.name == fixed::ROUTES) {
             return Err(InstallUnfit::Frame(TABLES_NEED_ROUTES.into()));
         }
         let JudgedTables {
             tables,
             sent,
             row_keys,
-        } = judge_tables(laid, nine.into_iter(), rows)?;
+        } = judge_tables(laid, fixed.into_iter(), rows)?;
         let mut out = String::from("{\"entries\":[");
         for (i, (name, spelling, _)) in tables.iter().enumerate() {
             if i > 0 {

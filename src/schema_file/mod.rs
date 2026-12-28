@@ -1,7 +1,7 @@
 //! conforms: web-a-schema-file-is-the-agents-grammar-as-read
 //!
 //! **The schema file** (Spec 6.4; WeaverAgent's `weaver-types-Spec`
-//! section 2.1, held beside this module as read, `schema-file-3d54fb6d.md`):
+//! section 2.1, held beside this module as read, `schema-file-e2398e3f.md`):
 //! `schema.toml`, the tables with their search indexes, the election, the
 //! named queries, the named appends and the trace filter rules an agent's
 //! state stands under. Weaver Web writes the file, keeps every version of
@@ -17,7 +17,7 @@
 //! `schema` feature.
 //!
 //! This crate links no crate of the agent (Spec 1). The passage is held as
-//! read, and a test fails where the reserved names, the bounds, the nine
+//! read, and a test fails where the reserved names, the bounds, the fixed
 //! tables' shapes, a rule's kinds or template 1 here and in the copy differ.
 
 pub mod csv;
@@ -35,7 +35,7 @@ use serde_json::{Map, Value};
 use toml::Value as Toml;
 
 /// **The WeaverAgent commit the schema file's grammar was read at.**
-pub const SCHEMA_FILE_READ_AT: &str = "3d54fb6d0675735ac14ca38f3be41702b24bf8fd";
+pub const SCHEMA_FILE_READ_AT: &str = "e2398e3faff25d3de2cdc5dd669ba3fe6cc20f4c";
 
 /// The most bytes a schema file holds.
 pub const FILE_BOUND: usize = 65_536;
@@ -559,7 +559,7 @@ pub fn is_reserved(name: &str) -> bool {
 /// **The rules a parse judges by.** Today's are the agent's as read, which
 /// every new write and every lay meets. A version saved before them is read
 /// by the rules of its day: the checks added at [`SCHEMA_FILE_READ_AT`] that
-/// refuse what an older rule took (the name `turn`, the nine tables' fixed
+/// refuse what an older rule took (the name `turn`, the fixed tables'
 /// shapes, the eight together, the election's rendering bound) are left
 /// out, so a saved version still loads, shows, and can be based on or
 /// discarded, and what today's rules refuse meets them, with its sentence,
@@ -1021,8 +1021,19 @@ fn query_of(value: &Toml, at: &str, taken: &dyn Fn(&str) -> bool) -> Result<Quer
     })
 }
 
+/// **Whether a query's text may stand**, by its length and characters: 1 to
+/// [`SQL_BOUND`] bytes, no control character but tab, line feed and carriage
+/// return. A query of the file and one held as a row take the same.
+pub(crate) fn statement_admitted(sql: &str) -> bool {
+    !sql.is_empty()
+        && sql.len() <= SQL_BOUND
+        && !sql
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+}
+
 /// **A named append**, judged against the file's tables: the table
-/// declared and none of the nine; each bound column a `text` column of the
+/// declared and no fixed one; each bound column a `text` column of the
 /// table, bound once; the table's required `text` `origin` bound to
 /// `origin`; every other required column but the key bound; and the key
 /// one `integer` column, which no append binds since the store assigns it.
@@ -1060,7 +1071,7 @@ fn append_of(
         return Err(refused(
             Word::BadValue,
             table_at_,
-            "names none of the nine tables: a running agent never changes its own vocabulary, rules, tools, settings or routes",
+            "names no fixed table: a running agent never changes its own vocabulary, rules, tools, settings, routes or queries",
         ));
     }
     if let Some(search) = &table.search {

@@ -1,8 +1,9 @@
-//! **The nine tables, one shape in every agent** (Spec 6.4; WeaverAgent's
+//! **The fixed tables, one shape in every agent** (Spec 6.4; WeaverAgent's
 //! `weaver-types-Spec` section 2.1, held beside this module's parent as
 //! read): `vocabulary`, `gate_input`, `state_output`, `model_output`,
 //! `supervisory`, `risky_words`, `tools` and `settings`, the eight
-//! vocabulary tables, and `routes`. They are ordinary declared tables the
+//! vocabulary tables, then `routes`, which make the nine, and `queries`
+//! beside them. They are ordinary declared tables the
 //! harness reads at load. A file that declares one declares it in exactly
 //! the shape below: these columns in any order, these types, these
 //! `required` flags, and this key, a two-column key in the order shown.
@@ -14,8 +15,12 @@
 //! without it, so that an agent laid before `routes` can be replaced as a
 //! new one, and the lay refuses such a file, naming `routes`
 //! ([`super::SchemaFile::declares_routes`]). The values in their rows are
-//! the laying's checks, not the parse's. The nine count among the file's
-//! 32 tables.
+//! the laying's checks, not the parse's. The fixed tables count among the
+//! file's 32.
+//!
+//! **`queries` holds queries as rows**, so an agent that stands can be given
+//! one (WeaverAgent's `state-management-spec-15`, VB-QUERIES). It is declared
+//! or not whatever else is, and is last in every list of these tables.
 
 use super::{Column, ColumnType, Refused, Table, TableKey, Word, refused};
 
@@ -73,9 +78,12 @@ const BEHAVIOUR: &[(&str, ColumnType, bool)] = &[
     ("chains_to", Json, true),
 ];
 
-/// **The nine shapes**, the eight vocabulary tables first in the copy's
-/// order, then `routes`.
-pub const NINE: [Shape; 9] = [
+/// The table of the queries held as rows.
+pub const QUERIES: &str = "queries";
+
+/// **The fixed shapes**, the eight vocabulary tables first in the copy's
+/// order, then `routes`, then `queries`.
+pub const FIXED: [Shape; 10] = [
     Shape {
         name: "vocabulary",
         key: &["word", "part"],
@@ -161,20 +169,37 @@ pub const NINE: [Shape; 9] = [
             ("approved_at", Text, true),
         ],
     },
+    Shape {
+        name: QUERIES,
+        key: &["name"],
+        columns: &[
+            ("name", Text, true),
+            ("purpose", Text, true),
+            ("words", Json, true),
+            ("statement", Text, true),
+            ("parameters", Json, true),
+            ("most_rows", Integer, true),
+            ("sql", Text, true),
+            ("translate_returns", Boolean, true),
+            ("frame", Text, false),
+            ("approved_by", Text, true),
+            ("approved_at", Text, true),
+        ],
+    },
 ];
 
-/// The eight vocabulary tables: every one of the nine but `routes`.
+/// The eight vocabulary tables: every fixed table but `routes` and `queries`.
 pub fn vocabulary_tables() -> &'static [Shape] {
-    &NINE[..8]
+    &FIXED[..8]
 }
 
-/// The shape of `name`, where it is one of the nine.
+/// The shape of `name`, where it is a fixed table's.
 pub fn shape(name: &str) -> Option<&'static Shape> {
-    NINE.iter().find(|s| s.name == name)
+    FIXED.iter().find(|s| s.name == name)
 }
 
-/// **A declared table held to its fixed shape**, where it is one of the
-/// nine: no search index, each column of the shape's, of its type and flag, then none of
+/// **A declared table held to its fixed shape**, where it is one of
+/// them: no search index, each column of the shape's, of its type and flag, then none of
 /// the shape's missing, then the key. `at` is the table's place,
 /// `table.<n>`.
 pub fn judge(table: &Table, at: &str) -> Result<(), Refused> {
@@ -186,7 +211,7 @@ pub fn judge(table: &Table, at: &str) -> Result<(), Refused> {
             Word::BadValue,
             format!("{at}.search"),
             format!(
-                "is not a member of {}: none of the nine tables carries a search index",
+                "is not a member of {}: no fixed table carries a search index",
                 shape.name
             ),
         ));

@@ -8,7 +8,7 @@
 //! switched on on this server, the agent is down (its load state `unloaded`
 //! or not read) and the install the store holds can be made, and disabled
 //! with its reason otherwise. Drawing it asks nothing. The install is the
-//! nine tables the version laid declares, with the rows Install state
+//! fixed tables the version laid declares, with the rows Install state
 //! sends (`tables::gathered`, judged by `TablesInstall::new`), and
 //! the form carries the version laid and the install's digest, as Install
 //! state's does.
@@ -50,7 +50,7 @@ use crate::surfaces::tables::{INSTALL_STALE, gathered, parse_move, unfit_why, wh
 pub const INSTALL_ACTION: &str = "tables install";
 
 /// **What the install does**, said beside the form and on the answer.
-pub const WHAT_IT_DOES: &str = "Install the tables restores the save point the next load would seat, clears the nine tables, and lays these rows; every other row, entry and event and the prompt are kept; each channel's conversation is emptied.";
+pub const WHAT_IT_DOES: &str = "Install the tables restores the save point the next load would seat, clears the tables listed here, and lays these rows; every other row, entry and event and the prompt are kept; each channel's conversation is emptied.";
 /// The agent is not down.
 pub const NOT_DOWN: &str =
     "The agent is loaded: unload it first, since an install refuses a running agent.";
@@ -164,7 +164,7 @@ fn counted(n: i64, what: &str) -> String {
 }
 
 /// **The tables' install the store holds now, or why none can be sent**:
-/// the rows Install state gathers, judged for the nine tables alone.
+/// the rows Install state gathers, judged for the fixed tables alone.
 async fn prepared(
     store: &Store,
     id: &AgentId,
@@ -179,7 +179,8 @@ async fn prepared(
 pub(crate) fn cleared_lines(run: Option<&TablesRun>) -> Vec<String> {
     let Some(run) = run else {
         return vec![
-            "The window holds no install of the tables: no clear of the nine tables.".to_owned(),
+            "The window holds no install of the tables: no clear of the agent's fixed tables."
+                .to_owned(),
         ];
     };
     let mut lines = vec![format!(

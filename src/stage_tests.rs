@@ -513,7 +513,10 @@ fn the_units_pass_the_service_managers_verifier() {
         std::fs::copy(rig.staged(&format!("{units}/{staged}")), &to).unwrap();
         files.push(to);
     }
+    // The verifier loads the machine's own units too and says what is wrong
+    // with those, so it is shown ours alone.
     let out = std::process::Command::new("systemd-analyze")
+        .env("SYSTEMD_UNIT_PATH", check.path())
         .arg("verify")
         .arg("--man=no")
         .args(&files)

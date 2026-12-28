@@ -11,3 +11,9 @@
 {%- if let Some(t) = t %}
 {% include "workbench_talk_turn.html" %}
 {%- endif %}
+{%- if let Some((tabs, side)) = stands %}
+{%- if !tabs.is_empty() %}
+{% include "workbench_steps.html" %}
+{%- endif %}
+{% include "workbench_side_facts.html" %}
+{%- endif %}

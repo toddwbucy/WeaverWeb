@@ -42,6 +42,8 @@ const UNREAD: &str = "Some of this agent's trace could not be read, so turns may
 const MAY_NOT_LOAD: &str = "A person who may load it must load it again before it can talk.";
 /// Where nothing of the turn drawn unanswered is left in the live window.
 const LEFT: &str = "The answer is no longer in the live view. Load this page again to read it.";
+/// Where a message found an agent whose loop does not start.
+const NO_LOOP: &str = "The agent did not read this message: its loop did not start. Send it again to try once more. If the loop still does not start, unload the agent, install a loop that works, and load it again.";
 /// Where more stands before what is drawn.
 const EARLIER: &str = "What came before this is kept in the trace.";
 
@@ -107,6 +109,9 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         )
 }
 
+/// The side panel's facts, by name, none where one is not fixed yet.
+type Facts = Vec<(&'static str, Option<String>)>;
+
 /// The turn's text, which goes into its frame and nowhere else.
 #[derive(Deserialize)]
 struct TurnAsk {
@@ -131,6 +136,9 @@ struct NowAsk {
     /// is disabled while a message is on its way.
     #[serde(default)]
     go: String,
+    /// What the page's strip and panel were drawn for ([`standing`]).
+    #[serde(default)]
+    stands: String,
 }
 
 /// **One turn as Talk draws it**, past or just answered.
@@ -139,6 +147,8 @@ struct TurnView {
     /// takes.
     drawn: bool,
     swapped: bool,
+    /// The system asked it, as the agent was unloaded.
+    system: bool,
     asked: Option<String>,
     said: Option<String>,
     /// How it closed where it did not answer whole, or that it runs.
@@ -162,6 +172,8 @@ struct Now {
     running: bool,
     /// The agent does not run.
     down: bool,
+    /// What the page's strip and panel are drawn for ([`standing`]).
+    stands: &'static str,
     /// Why the person cannot stop the turn; none where they can.
     no_stop: Option<&'static str>,
     seen: String,
@@ -187,7 +199,7 @@ struct TalkPage {
     now: Now,
     go: Go,
     swapped: bool,
-    side: Vec<(&'static str, Option<String>)>,
+    side: Facts,
 }
 
 #[derive(Template)]
@@ -199,6 +211,9 @@ struct NowFragment {
     swapped: bool,
     /// The turn drawn unanswered, now closed.
     t: Option<TurnView>,
+    /// The strip and the panel's facts, where what they say of the agent
+    /// moved since the page drew them.
+    stands: Option<(Vec<Tab>, Facts)>,
 }
 
 #[derive(Template)]
@@ -229,6 +244,19 @@ struct ForcedFragment {
 
 fn unloaded(row: &Agent) -> bool {
     row.load_state.as_deref() == Some("unloaded")
+}
+
+/// Loaded, its gate-con connected.
+const TALKS: &str = "talks";
+
+/// **What the strip and the panel say of the agent**: whether Load is done,
+/// which takes a loaded agent and its gate-con both.
+fn standing(row: &Agent) -> &'static str {
+    match row.load_state.as_deref() {
+        None | Some("unloaded") => "down",
+        Some(_) if row.gate.connected => TALKS,
+        Some(_) => "loaded",
+    }
 }
 
 /// **The turn in flight, by the window**: the latest turn named in the
@@ -290,6 +318,7 @@ fn view(turn: PastTurn, drawn: Option<&TurnKey>, swapped: bool) -> TurnView {
     TurnView {
         drawn: here,
         swapped,
+        system: turn.system,
         asked: turn.asked,
         said,
         note,
@@ -381,10 +410,23 @@ fn now_of(
         beside: false,
         running: turn.is_some(),
         down,
+        stands: standing(row),
         no_stop,
         seen: short(state.unwrap_or_default()),
         go: short(held.to_owned()),
     }
+}
+
+/// **Where the agent stands**: the steps' strip, for an admin, and the
+/// panel's facts.
+async fn stands(store: &Store, person: &str, row: &Agent) -> anyhow::Result<(Vec<Tab>, Facts)> {
+    let setup = store.setup_of_agent(row.agent_id.as_str()).await?;
+    let side = side_facts(store, setup.as_ref(), row).await?;
+    let tabs = match &setup {
+        Some(setup) if store.is_admin(person).await? => talk_tabs(store, setup).await?,
+        _ => Vec::new(),
+    };
+    Ok((tabs, side))
 }
 
 async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
@@ -401,12 +443,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         let kept = store.latest_feed(&id).await?.is_some();
         let shared = store.shared_turn().await?.iter().any(|a| a == id.as_str());
         let admin = store.is_admin(&session.person_id).await?;
-        let setup = store.setup_of_agent(&agent).await?;
-        let side = side_facts(&store, setup.as_ref(), &row).await?;
-        let tabs = match &setup {
-            Some(setup) if admin => talk_tabs(&store, setup).await?,
-            _ => Vec::new(),
-        };
+        let (tabs, side) = stands(&store, &session.person_id, &row).await?;
         let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
         let (go, no_stop) = may(&store, &session.person_id, &row).await?;
         let granted = store.verbs_on(&session.person_id, &id).await?;
@@ -533,6 +570,13 @@ async fn now(
         Ok(read) => read,
         Err(e) => return fault(e),
     };
+    let stands = match standing(&row) == ask.stands {
+        true => None,
+        false => match stands(&store, &session.person_id, &row).await {
+            Ok(stands) => Some(stands),
+            Err(e) => return fault(e),
+        },
+    };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row);
     let drawn = TurnKey {
@@ -553,6 +597,7 @@ async fn now(
         None => TurnView {
             drawn: true,
             swapped: true,
+            system: false,
             asked: None,
             said: None,
             note: Some(LEFT.to_owned()),
@@ -564,7 +609,7 @@ async fn now(
         mine: ask.mine && !drawn.turn.is_empty(),
         ..now_of(&row, running.as_ref(), drawn, &go, no_stop)
     };
-    if now.seen == ask.seen && now.go == ask.go && !ended {
+    if now.seen == ask.seen && now.go == ask.go && !ended && stands.is_none() {
         return StatusCode::NO_CONTENT.into_response();
     }
     let go = (now.go != ask.go).then_some(go);
@@ -575,6 +620,7 @@ async fn now(
             go,
             swapped: true,
             t,
+            stands,
         }
         .render(),
     )
@@ -632,6 +678,8 @@ async fn turn(
             Ok((go, no_stop)) => Some(Now {
                 mine: true,
                 beside: true,
+                // A page that placed a turn drew an agent that talks.
+                stands: TALKS,
                 ..now_of(&placed.row, Some(turn), turn.clone(), &go, no_stop)
             }),
             Err(e) => return fault(e),
@@ -660,15 +708,7 @@ async fn turn(
                     }
                     _ => None,
                 });
-            let word = match close.kind.as_str() {
-                "stopped" => "Stopped",
-                "refused" => "The agent refused the message",
-                _ => "The turn closed",
-            };
-            let note = match close.reason {
-                Some(reason) => format!("{word}: {reason}."),
-                None => format!("{word}."),
-            };
+            let note = close_said(&close.kind, close.reason.as_deref());
             (partial, Some(note))
         }
         None if now.is_some() => (None, Some("The agent has not answered yet.".to_owned())),
@@ -684,12 +724,57 @@ async fn turn(
     let t = TurnView {
         drawn: now.is_some(),
         swapped: false,
+        system: false,
         asked: None,
         said,
         note,
         at: Some(clock(chrono::Utc::now())),
     };
     drawn_html(shown.status, TurnFragment { t, now }.render())
+}
+
+/// The cap a stopped close names, where the loop passed it.
+fn cap_of(reason: &str) -> Option<u64> {
+    let rest = reason.strip_prefix("the agent's loop reached its limit of ")?;
+    let (cap, unit) = rest.split_once(' ')?;
+    matches!(unit, "decode in one turn" | "decodes in one turn")
+        .then(|| cap.parse().ok())
+        .flatten()
+}
+
+/// **How the gate's close is said** (Spec 6.6): the reasons a person meets
+/// in plain words, with what to do, and any other as the agent spells it
+/// (`weaver-gate-world-contract` section 3).
+fn close_said(kind: &str, reason: Option<&str>) -> String {
+    if let Some(cap) = reason.filter(|_| kind == "stopped").and_then(cap_of) {
+        return format!(
+            "{} Ask for less at once, or install the loop again with a higher limit.",
+            sentence(&past_talk::capped_words(Some(cap)))
+        );
+    }
+    let word = match (kind, reason) {
+        ("stopped", Some("the operator stopped the turn" | "directive")) => {
+            return sentence(past_talk::STOPPED);
+        }
+        ("stopped", Some("the agent's loop failed")) => {
+            return format!(
+                "{} You can send the message again: the agent starts its loop afresh.",
+                sentence(past_talk::LOOP_STOPPED)
+            );
+        }
+        ("stopped", Some("the agent's loop refused the turn")) => {
+            return sentence(past_talk::LOOP_REFUSED);
+        }
+        ("stopped", Some("the agent is unloading")) => return sentence(past_talk::UNLOADED),
+        ("refused", Some("the agent's loop did not start")) => return NO_LOOP.to_owned(),
+        ("stopped", _) => "Stopped",
+        ("refused", _) => "The agent refused the message",
+        _ => "The turn closed",
+    };
+    match reason {
+        Some(reason) => format!("{word}: {}.", reason.trim_end_matches('.')),
+        None => format!("{word}."),
+    }
 }
 
 /// The turn a close names, by the window's latest run of that name where the

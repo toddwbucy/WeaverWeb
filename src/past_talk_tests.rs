@@ -595,7 +595,7 @@ fn a_stopped_turn_keeps_what_had_arrived() {
             Answer::Cut { said, closed } => {
                 assert_eq!(
                     (said.as_str(), closed.as_str()),
-                    ("half", "the turn stopped: directive")
+                    ("half", "stopped by a person")
                 );
             }
             _ => panic!("the stopped turn reads as another answer"),
@@ -682,4 +682,163 @@ user: my dog eats at six" },
     assert!(moved.contains("do not match their digest"), "{moved}");
     assert!(!moved.contains("seven"), "{moved}");
     assert!(drawn(Value::Null).contains("no answer"));
+}
+
+/// **Every reason a turn stops for is said in plain words** (Spec 6.6), each
+/// of `weaver-trace-Spec` section 3's, and one this server does not know as
+/// the trace spells it.
+///
+/// Perturbation (measured 2026-12-28): say each by its spelling, and the
+/// first is not the sentence.
+#[test]
+fn every_stop_reason_is_said_in_plain_words() {
+    for (reason, words) in [
+        ("directive", "stopped by a person"),
+        ("loop", "the agent's loop refused this turn"),
+        ("unload", "the agent was unloaded before this turn ended"),
+        ("fault", "a fault in the agent ended this turn"),
+        (
+            "refused",
+            "a part of the agent refused what this turn asked",
+        ),
+        ("held", "this turn was held, and nobody released it"),
+        (
+            "capped",
+            "the agent's loop reached its limit of model calls in one turn",
+        ),
+        ("another", "the turn stopped: another"),
+    ] {
+        let events = [
+            json!({"kind": "turn.started", "run": "r", "turn": "t", "payload": {"request": "asked"}}),
+            json!({"kind": "turn.closed", "run": "r", "turn": "t", "payload": {"close": "stopped", "reason": reason}}),
+        ];
+        let turn = turn_of(events.iter(), &key("t")).expect("the turn");
+        assert!(
+            matches!(&turn.answer, Answer::Closed(said) if said == words),
+            "{reason}"
+        );
+    }
+}
+
+/// **A loop that broke is told from one that refused** (Spec 6.6), by the
+/// fault before the close, which names the turn.
+///
+/// Perturbation (measured 2026-12-28): pass the fault over, and the broken
+/// loop reads as one that refused.
+#[test]
+fn a_loop_that_broke_is_told_from_one_that_refused() {
+    let read = |case: &str| {
+        let lines = [
+            started("t", 5),
+            event("t", "fault", 0, json!({"case": case, "account": {}})),
+            closed("t", "stopped", Some("loop")),
+        ];
+        let events: Vec<Value> = lines
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
+            .collect();
+        match turn_of(events.iter(), &key("t")).unwrap().answer {
+            Answer::Closed(said) => said,
+            _ => panic!("nothing was said in it"),
+        }
+    };
+    assert_eq!(read("loop_broken"), "the agent's loop stopped");
+    assert_eq!(read("queue_pressure"), "the agent's loop refused this turn");
+}
+
+/// **The turn an unload asks for is the system's** (Spec 6.6), known by what
+/// it lacks, and its summary is drawn. It is no such turn while its run is
+/// not unloaded, with a turn after it, with an ask or a fault of the loop's
+/// in it, or with a reply: each of those is a person's.
+///
+/// Perturbations (each measured 2026-12-28): leave out any one of the five
+/// conditions, and that person's turn reads as the system's.
+#[tokio::test]
+async fn the_turn_an_unload_asks_for_is_the_systems() {
+    let clean = || {
+        event(
+            "w",
+            "turn.closed",
+            0,
+            json!({"close": "clean", "reply": null}),
+        )
+    };
+    let unload = || {
+        let line = event("w", "unload", 0, json!({"forced": false}));
+        let mut line: Value = serde_json::from_str(&line).unwrap();
+        line["event"]["turn"] = Value::Null;
+        format!("{line}\n")
+    };
+    let told = |between: String, close: String, after: String| {
+        let text = format!(
+            "{}{}{}{between}{close}{after}",
+            turn("a", "asked", "said"),
+            started("w", 7),
+            assistant("w", "the work stands here"),
+        );
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("run.ndjson");
+        std::fs::write(&path, &text).unwrap();
+        let read = crate::past_talk::read_run(path, 1, text.len() as u64, 20, 1 << 20, 64);
+        let turns = read.turns;
+        assert!(!turns[0].system, "a person's own turn");
+        turns.into_iter().find(|t| t.key.turn == "w").unwrap()
+    };
+    let none = String::new;
+    let system = told(none(), clean(), unload());
+    assert!(system.system);
+    assert!(matches!(&system.answer, Answer::Said(said) if said == "the work stands here"));
+
+    let asked = event("w", "loop.ask", 0, json!({"ask": "decode"}));
+    let broke = event("w", "fault", 0, json!({"case": "loop_broken"}));
+    let replied = event(
+        "w",
+        "turn.closed",
+        0,
+        json!({"close": "clean", "reply": {"decode": 1}}),
+    );
+    for (why, turn) in [
+        ("not unloaded", told(none(), clean(), none())),
+        (
+            "a turn after it",
+            told(none(), clean(), turn("x", "more", "yes") + &unload()),
+        ),
+        ("the loop asked", told(asked, clean(), unload())),
+        ("the loop broke", told(broke, clean(), unload())),
+        ("it replied", told(none(), replied, unload())),
+    ] {
+        assert!(!turn.system, "{why}");
+    }
+}
+
+/// **A loop that passed its cap is said with the cap** (Spec 6.6), which the
+/// ask that passed it holds, and what had arrived of the turn stays.
+///
+/// Perturbation (measured 2026-12-28): leave the ask's value unread, and no
+/// number is said.
+#[test]
+fn a_loop_that_passed_its_cap_is_said_with_the_cap() {
+    let ask = |value: Value| {
+        let payload = json!({"ask": "decode", "tag": 1, "value": value});
+        event("t", "loop.ask", 0, payload)
+    };
+    let lines = [
+        started("t", 5),
+        assistant("t", "half"),
+        ask(json!({"text": "half"})),
+        ask(json!({"capped": 8})),
+        closed("t", "stopped", Some("capped")),
+    ];
+    let events: Vec<Value> = lines
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
+        .collect();
+    let Answer::Cut { said, closed } = turn_of(events.iter(), &key("t")).unwrap().answer else {
+        panic!("a turn cut at its cap reads as another answer");
+    };
+    assert_eq!(said, "half");
+    assert_eq!(
+        closed,
+        "the agent's loop reached its limit of 8 model calls in one turn"
+    );
 }

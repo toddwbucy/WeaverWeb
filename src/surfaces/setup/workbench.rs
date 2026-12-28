@@ -1057,7 +1057,15 @@ pub(in crate::surfaces) async fn side_facts(
         None => Ok(vec![
             ("Agent", Some(row.name.clone())),
             ("Appliance", Some(row.r#box.clone())),
-            ("Load", row.load_state.clone()),
+            (
+                "Load",
+                row.load_state.as_deref().map(|state| match state {
+                    // A turn's state moves with each message, and the panel
+                    // is not drawn again for one.
+                    "idle" | "active" => "loaded".to_owned(),
+                    other => other.to_owned(),
+                }),
+            ),
         ]),
     }
 }

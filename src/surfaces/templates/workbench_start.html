@@ -8,7 +8,7 @@
   <input type="hidden" name="queries" value="{{ start.digest }}">
   <div class="bench-box bench-read">
     <h3 id="start-prompt-name">The prompt it starts with</h3>
-    <p class="note">Every conversation opens with these words. {% if polls %}You can change them once the button is ready.{% else %}You can change them now.{% endif %}</p>
+    <p class="note">Every conversation opens with these words. {% if polls %}You can change them once the button is ready.{% else %}You can change them now.{% endif %} The box scrolls where they do not all show.</p>
     <textarea class="bench-text bench-prose" aria-labelledby="start-prompt-name" name="prompt" maxlength="32768" required{% if polls %} readonly{% endif %} spellcheck="false">
 {{ start.prompt }}</textarea>
     {%- if let Some(template) = &start.template %}

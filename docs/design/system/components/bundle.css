@@ -909,6 +909,9 @@ label.bench-pick:hover, a.bench-pick:hover { background: var(--surface-hover); }
 .bench-text { flex: 1; min-height: 160px; margin: 0; padding: var(--space-3); overflow: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--bg); color: var(--fg); font: var(--type-id); font-size: 15px; white-space: pre; resize: none; }
 .bench-text.bench-prose { font: var(--type-prose); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bench-read .note, .bench-read > p { margin: 0; }
+/* More text below or above the box's edge casts a shade there, which goes at
+   the text's own end. */
+textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) top / 100% 44px no-repeat local, linear-gradient(transparent, var(--bg) 70%) bottom / 100% 44px no-repeat local, linear-gradient(var(--faint), transparent) top / 100% 12px no-repeat scroll, linear-gradient(transparent, var(--faint)) bottom / 100% 12px no-repeat scroll, var(--bg); }
 .bench-queries { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--bg); }
 .bench-queries details + details { border-top: 1px solid var(--line); }
 .bench-queries summary { padding: var(--space-1) var(--space-3); font: var(--type-cell); line-height: 1.4; cursor: pointer; }

@@ -15,7 +15,7 @@
     <input type="hidden" name="sha256" value="{{ read.sha256 }}">
     <div class="bench-row">
       <h3>{{ read.name }}, {{ read.lines }} lines</h3>
-      <label>Decodes for one message, at most <input type="text" name="cap" inputmode="numeric" value="{{ loops.cap }}" maxlength="2" autocomplete="off" required></label>
+      <label>Model calls for one message, at most <input type="text" name="cap" inputmode="numeric" value="{{ loops.cap }}" maxlength="2" autocomplete="off" required></label>
     </div>
     <pre class="bench-text" tabindex="0" aria-label="The loop's whole text">{{ read.text }}</pre>
     <p class="note">SHA-256 <code>{{ read.sha256 }}</code>. {% if let Some(unshown) = read.unshown %}<span class="status fail">hidden</span> {{ unshown }}{% else %}Every character of it shows.{% endif %}</p>

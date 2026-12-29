@@ -1,0 +1,28 @@
+{#- Loop (Spec 6.6): the list, each a link that shows its text, and the
+    text read beside the button that installs it. -#}
+<div class="bench-two narrow">
+  <div class="bench-box">
+    <h3>Pick a loop</h3>
+    {%- for e in loops.entries %}
+    <a class="bench-pick{% if e.here %} here{% endif %}" href="/workbench/make/{{ setup_id }}?step=loop&amp;loop={{ e.key }}"{% if e.here %} aria-current="true"{% endif %}><span><b>{{ e.name }}</b><small>{{ e.said }}</small></span></a>
+    {%- endfor %}
+    <p class="note">A loop carries each message to the model.</p>
+  </div>
+  <form id="bench-form" class="bench-box bench-read" method="post" action="/workbench/make/{{ setup_id }}/loop" hx-post="/workbench/make/{{ setup_id }}/loop" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+    <input type="hidden" name="head" value="{{ loops.head }}">
+    {%- if let Some(read) = loops.read %}
+    <input type="hidden" name="loop" value="{{ read.names }}">
+    <input type="hidden" name="sha256" value="{{ read.sha256 }}">
+    <div class="bench-row">
+      <h3>{{ read.name }}, {{ read.lines }} lines</h3>
+      <label>Model calls for one message, at most <input type="text" name="cap" inputmode="numeric" value="{{ loops.cap }}" maxlength="2" autocomplete="off" required></label>
+    </div>
+    <pre class="bench-text" tabindex="0" aria-label="The loop's whole text">{{ read.text }}</pre>
+    <p class="note">SHA-256 <code>{{ read.sha256 }}</code>. {% if let Some(unshown) = read.unshown %}<span class="status fail">hidden</span> {{ unshown }}{% else %}Every character of it shows.{% endif %}</p>
+    {%- else %}
+    <h3>Paste my own</h3>
+    <textarea name="text" class="bench-text" spellcheck="false" autocomplete="off" required aria-label="The loop's whole text"></textarea>
+    <p class="note">The text is saved for this agent and shown back to you. Nothing is installed by this press.</p>
+    {%- endif %}
+  </form>
+</div>

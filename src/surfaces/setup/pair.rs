@@ -208,7 +208,7 @@ pub(super) async fn pane(
 }
 
 #[cfg(feature = "enrollment")]
-pub(super) use entry::{finalize_route, route};
+pub(super) use entry::{FinalizeAsk, finalize, finalize_route, route};
 
 #[cfg(feature = "enrollment")]
 mod entry {
@@ -240,7 +240,7 @@ mod entry {
 
     use super::super::refusal::{Here, on_the_page};
     use super::super::{
-        Kept, MALFORMED_SETUP, Seams, first_answer, pair_href, pairing_page, pairing_report,
+        Face, Kept, MALFORMED_SETUP, Seams, first_answer, pair_href, pairing_page, pairing_report,
     };
     use crate::link::pairing::{Chosen, Taken, is_handle};
     use crate::store::setup::agent_name;
@@ -804,7 +804,8 @@ mod entry {
                 async move {
                     let answer = match ask {
                         Ok(Form(ask)) => {
-                            finalize(store.clone(), &seams, headers.clone(), ask).await
+                            finalize(store.clone(), &seams, headers.clone(), ask, Face::NewAgent)
+                                .await
                         }
                         Err(rejected) => rejected.into_response(),
                     };
@@ -851,31 +852,33 @@ mod entry {
     /// **New agent's entry** (Spec 8.2), in the admin writes' order: the
     /// agent named and the chosen appliance's code entered in one post,
     /// the setup made by the exchange's write once the code matches.
-    async fn finalize(
+    pub(in super::super) async fn finalize(
         store: Store,
         seams: &Seams,
         headers: HeaderMap,
         ask: FinalizeAsk,
+        face: Face,
     ) -> Response {
         let name = match agent_name(ask.name.trim()) {
             Ok(name) => name.to_owned(),
             Err(why) => {
                 let words = why.to_string();
-                return malformed(&store, seams, &headers, &ask, "malformed name", words).await;
+                return malformed(&store, seams, &headers, &ask, "malformed name", words, face)
+                    .await;
             }
         };
         if !is_handle(&ask.appliance) {
             let words = NO_APPLIANCE.to_owned();
-            return malformed(&store, seams, &headers, &ask, "no appliance", words).await;
+            return malformed(&store, seams, &headers, &ask, "no appliance", words, face).await;
         }
         let Ok(code) = Code::read(&ask.code) else {
             let words = MALFORMED_APPLIANCE_CODE.to_owned();
-            return malformed(&store, seams, &headers, &ask, "malformed code", words).await;
+            return malformed(&store, seams, &headers, &ask, "malformed code", words, face).await;
         };
         // **The comparison is never skipped** (Spec 8.2).
         if ask.compared.as_deref() != Some("on") {
             let words = NOT_COMPARED.to_owned();
-            return malformed(&store, seams, &headers, &ask, "not compared", words).await;
+            return malformed(&store, seams, &headers, &ask, "not compared", words, face).await;
         }
         let setup_id = match store.mint_key("st").await {
             Ok(setup_id) => setup_id,
@@ -921,7 +924,8 @@ mod entry {
                     )
                 };
                 let kept = kept(&session, refusal, &name, "", words.to_string(), false);
-                return first_answer(&store, seams, &session, StatusCode::CONFLICT, kept).await;
+                return first_answer(&store, seams, &session, StatusCode::CONFLICT, kept, face)
+                    .await;
             }
             Err(e) => return fault(e),
         }
@@ -935,7 +939,7 @@ mod entry {
         {
             let (status, words) = unlisted(&enrollment.listener, &ask.appliance);
             let kept = kept(&session, gone(words), &name, "", words.to_owned(), false);
-            return first_answer(&store, seams, &session, status, kept).await;
+            return first_answer(&store, seams, &session, status, kept, face).await;
         }
         let listener = enrollment.listener.clone();
         let continued = tokio::spawn(continue_finalize(Finalize {
@@ -1014,7 +1018,7 @@ mod entry {
                 Err(e) => return fault(e),
             };
         }
-        first_answer(&store, seams, &session, status, kept).await
+        first_answer(&store, seams, &session, status, kept, face).await
     }
 
     /// **A malformed entry is drawn back into New agent** (Spec 8.2; the
@@ -1031,6 +1035,7 @@ mod entry {
         ask: &FinalizeAsk,
         refusal: &str,
         words: String,
+        face: Face,
     ) -> Response {
         let session = match admin_session(store, &seams.policy, headers).await {
             Ok(Ok(session)) => session,
@@ -1049,7 +1054,7 @@ mod entry {
             ""
         };
         let kept = kept(&session, refusal, &name, appliance, words, false);
-        first_answer(store, seams, &session, StatusCode::BAD_REQUEST, kept).await
+        first_answer(store, seams, &session, StatusCode::BAD_REQUEST, kept, face).await
     }
 
     /// The refusal an appliance no longer listed is logged as, by what

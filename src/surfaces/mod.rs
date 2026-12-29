@@ -70,6 +70,7 @@ pub mod sign_in;
 pub mod step_contracts;
 pub mod tables;
 pub mod tables_refused;
+pub mod talk;
 pub mod theme;
 pub mod trace_settings;
 mod unshown;
@@ -102,6 +103,10 @@ pub(crate) struct Chrome {
     /// the page or its re-fetch reads the listener's view
     /// ([`Chrome::with_hold`]).
     pub(crate) held: Option<HeldBanner>,
+    /// **A Workbench page of the agent being made** (Spec 2.14): the banner
+    /// of a gate-con that never connected is not drawn there, nor by its
+    /// re-fetch, since the Load step says it.
+    pub(crate) making: bool,
 }
 
 /// **A held turn's banner** (Spec 2.14): the agent, by box and name, and
@@ -115,14 +120,14 @@ pub(crate) struct HeldBanner {
 /// **The tab a page belongs to** (Spec 2.8; the operator's words of
 /// 2026-11-13 and 2026-11-27), by the `here` the page declares: `agents`
 /// for the Agents list and the pages it opens (New agent and its Pair
-/// pages, the declaration's pages, the agent's page), all under the tab's
-/// one sub-tab, Agents; `operations` for The Record; `iam` for Persons,
+/// pages, the declaration's pages, the agent's page), all under the
+/// sub-tab Agents, and for the Workbench (Spec 6.6), which has its own; `operations` for The Record; `iam` for Persons,
 /// Grants, Register, Hugging Face and Passkeys. A `here` belongs
 /// to one tab, so this one table names it and no page names both. A page
 /// of no tab, the sign-in and enrollment pages, has none.
 pub(crate) fn tab_of(here: &str) -> &'static str {
     match here {
-        "declarations" | "pair" | "agents" => "agents",
+        "declarations" | "pair" | "agents" | "workbench" => "agents",
         "record" => "operations",
         "admin" | "grants" | "register" | "hugging-face" | "claude-code" | "passkeys" => "iam",
         _ => "",
@@ -184,6 +189,8 @@ pub(crate) struct Banner {
     pub(crate) label: String,
     pub(crate) says: &'static str,
     pub(crate) since: String,
+    /// A gate-con that has not connected since the agent was registered.
+    awaited: bool,
 }
 
 impl Chrome {
@@ -229,6 +236,7 @@ impl Chrome {
                 agent: None,
                 banners: Vec::new(),
                 held: None,
+                making: false,
             });
         };
         let banners = store
@@ -246,6 +254,7 @@ impl Chrome {
                     .since
                     .map(|at| format!("since {}", at.format("%Y-%m-%d %H:%M:%S UTC")))
                     .unwrap_or_else(|| "never connected".to_owned()),
+                awaited: u.plane == "gate" && u.since.is_none(),
                 agent_id: u.agent_id,
                 label: u.label,
             })
@@ -255,7 +264,16 @@ impl Chrome {
             agent: Some(agent.to_owned()),
             banners,
             held: None,
+            making: false,
         })
+    }
+
+    /// The chrome of a Workbench page that makes its agent, without the
+    /// banner of a gate-con still awaited; every other stands.
+    pub(crate) fn making(mut self) -> Self {
+        self.banners.retain(|b| !b.awaited);
+        self.making = true;
+        self
     }
 
     /// **The page's agent's held turn as a banner** (Spec 2.14, 6.3):
@@ -318,6 +336,8 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/board.js", get(board_module))
         .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/surfaces/chat.js", get(chat_module))
+        .route("/assets/surfaces/workbench.js", get(workbench_module))
+        .route("/assets/surfaces/workbench.css", get(workbench_motion))
         .route(
             "/assets/surfaces/prepare_import.js",
             get(prepare_import_module),
@@ -409,6 +429,26 @@ async fn trace_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/trace.js"),
+    )
+}
+
+/// **The Workbench's browser module** (Spec 6.6), one hand-written file
+/// vendored into the binary: it says which way the steps slide.
+async fn workbench_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/workbench.js"),
+    )
+}
+
+/// **The Workbench's motion** (Spec 6.6), apart from the shared stylesheet
+/// since its view transition would otherwise run on every page.
+async fn workbench_motion() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../../assets/surfaces/workbench.css"),
     )
 }
 

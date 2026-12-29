@@ -323,7 +323,7 @@ fn card_view(agent: &str, turn: Option<&str>, card: &Card, open_seq: Option<u64>
         mark_word: card.mark.word(),
         mark_label: match card.mark {
             Mark::Read { .. } => "read by the loop",
-            Mark::Written { .. } => "written by the loop",
+            Mark::Written { .. } | Mark::Row { .. } => "written by the loop",
             Mark::TraceOnly => "trace only",
         },
         mark_said: card.mark.said(),
@@ -899,7 +899,7 @@ pub(crate) async fn page_said(
         .and_then(|seq| cards.iter().find(|(c, _)| c.seq == seq))
         .and_then(|(c, _)| match &c.mark {
             Mark::Read { .. } => Some(c.mark.said()),
-            Mark::Written { .. } | Mark::TraceOnly => None,
+            Mark::Written { .. } | Mark::Row { .. } | Mark::TraceOnly => None,
         });
     let opened = match opened(
         &store,
@@ -1310,11 +1310,16 @@ async fn opened(store: &Store, open: &str, ctx: Ctx<'_>) -> anyhow::Result<Opene
         return Ok(Opened {
             crumb: "A table",
             title: t.name.clone(),
-            facts: t
-                .columns
-                .iter()
-                .map(|c| (c.name.clone(), c.column_type.as_str().to_owned()))
-                .collect(),
+            facts: std::iter::once((
+                "what the running agent may do".to_owned(),
+                laid.map_or("", |l| l.file.access(name).said()).to_owned(),
+            ))
+            .chain(
+                t.columns
+                    .iter()
+                    .map(|c| (c.name.clone(), c.column_type.as_str().to_owned())),
+            )
+            .collect(),
             list: if rows.is_empty() {
                 vec!["No rows of it were sent at the latest install.".to_owned()]
             } else {

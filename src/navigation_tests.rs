@@ -9,11 +9,11 @@
 //! The bar and the path (Spec 2.8, 2.13 and 6.1; the operator's words of
 //! 2026-11-13): the bar stands in two rows, three tabs on top (Agents,
 //! Agent Operations, IAM) with the status at the right and the page's tab's
-//! sub-tabs beneath, the Agents tab's one, an admin's sub-tabs absent for
+//! sub-tabs beneath, the Agents tab's two, an admin's sub-tabs absent for
 //! a person, and every page declaring its tab and sub-tab; each page's way
 //! forward stands where its condition holds and nowhere else; and the agent
-//! page's rail links Declare and Provision for an admin alone. Each test runs on a store of its own. No
-//! name is a real one.
+//! page's rail links Declare and Provision for an admin alone. Each test
+//! runs on a store of its own. No name is a real one.
 
 use axum::http::StatusCode;
 
@@ -205,13 +205,13 @@ async fn the_top_row_holds_three_tabs_and_the_status_at_the_right() {
 }
 
 /// **The second row holds the sub-tabs of the page's tab**, the current
-/// one marked and the row named by its tab: under Agents, its one sub-tab,
-/// the Agents list, marked on every page of the tab, New agent and the
-/// declaration among them (the operator's words of 2026-11-27); under
-/// Agent Operations, The Record alone, nothing being built there yet; under
-/// IAM, Persons, Grants, Register, Hugging Face and Passkeys. A
-/// person who is not an admin sees the sub-tabs they may open: Agents, The
-/// Record and Passkeys.
+/// one marked and the row named by its tab: under Agents, the Agents list,
+/// marked on every page of the tab but the Workbench's, New agent and the
+/// declaration among them (the operator's words of 2026-11-27), and the
+/// Workbench (Spec 6.6); under Agent Operations, The Record alone, nothing
+/// being built there yet; under IAM, Persons, Grants, Register, Hugging Face
+/// and Passkeys. A person who is not an admin sees the sub-tabs they may
+/// open: Agents, The Record and Passkeys.
 #[tokio::test]
 async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
     let Some(rig) = rig().await else {
@@ -221,6 +221,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let (_, bea) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
     let agents = pairs(&[("/agents", "Agents")]);
+    let both = pairs(&[("/agents", "Agents"), ("/workbench", "Workbench")]);
     let operations = pairs(&[("/record", "The Record")]);
     let iam = pairs(&[
         ("/admin/persons", "Persons"),
@@ -253,8 +254,9 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
             iam.clone(),
             "Hugging Face",
         ),
-        ("/agents", &ada, "Agents", agents.clone(), "Agents"),
-        ("/pair", &ada, "Agents", agents.clone(), "Agents"),
+        ("/agents", &ada, "Agents", both.clone(), "Agents"),
+        ("/pair", &ada, "Agents", both.clone(), "Agents"),
+        ("/workbench/make", &ada, "Agents", both.clone(), "Workbench"),
         ("/admin/agents", &ada, "IAM", iam.clone(), "Register"),
         ("/passkeys", &bea, "IAM", vec![iam[4].clone()], "Passkeys"),
     ] {
@@ -379,6 +381,14 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     let row = |href: &str, label: &str, state: &str| {
         format!("<td><a href=\"{href}\">{label}</a></td>\n      <td>{state}</td>")
     };
+    // An agent the person holds a grant on opens its Talk from its row (Spec
+    // 6.6).
+    let talked = |href: &str, label: &str, state: &str, agent: &str| {
+        let talk = format!(
+            "<a class=\"btn\" href=\"/workbench/talk/{agent}\" aria-label=\"Talk to {label}\">Talk</a>"
+        );
+        row(href, label, state).replacen("</a></td>", &format!("</a> {talk}</td>"), 1)
+    };
     // **An agent's row carries its status** beside its word (Spec 2.14, the
     // operator's walk of 2026-12-10): no connector stands in this rig, so
     // every agent reads offline; a waiting setup and a retired row carry none.
@@ -415,10 +425,11 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
                 "box-lena/lena",
                 &off("declaring"),
             ),
-            row(
+            talked(
                 &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
                 &off("loaded"),
+                &mara,
             ),
             row(
                 &format!("/pair/{}", setups["otto"]),
@@ -440,7 +451,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     );
     assert_eq!(body.matches("<form").count(), 1, "one button: {body}");
     assert!(
-        body.contains(r#"<form method="get" action="/pair"><button type="submit">Create new agent</button></form>"#),
+        body.contains(r#"<form method="get" action="/workbench/make"><button type="submit">Create new agent</button></form>"#),
         "{body}"
     );
 
@@ -454,7 +465,12 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     in_order(
         &list,
         &[
-            row(&format!("/agents/{jane}"), "box-c/jane", &off("loaded")),
+            talked(
+                &format!("/agents/{jane}"),
+                "box-c/jane",
+                &off("loaded"),
+                &jane,
+            ),
             row(
                 &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
@@ -468,10 +484,11 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     let list = page(&rig.app, "/agents", &bea).await;
     let body = main(&list);
     assert!(
-        body.contains(&row(
+        body.contains(&talked(
             &format!("/agents/{mara}"),
             "box-mara/mara",
-            &off("loaded")
+            &off("loaded"),
+            &mara
         )),
         "{body}"
     );
@@ -535,6 +552,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         &format!("/setup/{setup}/placement"),
         &format!("/setup/{setup}/confirm"),
         &format!("/setup/{setup}/agent"),
+        "/workbench/make",
     ] {
         pages.push((uri.to_owned(), page(&rig.app, uri, &ada).await));
     }
@@ -556,6 +574,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
+        ("Agents", Some("Workbench")),
     ];
     assert_eq!(pages.len(), want.len());
     for ((uri, page), (tab, sub)) in pages.iter().zip(want) {

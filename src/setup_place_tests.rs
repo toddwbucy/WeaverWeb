@@ -111,7 +111,7 @@ pub(crate) fn laid_pairing_report() -> String {
 }
 
 /// The box's members the laid report gives.
-fn box_members() -> BoxMembers {
+pub(crate) fn box_members() -> BoxMembers {
     Reports::of(&[("pairing".into(), laid_pairing_report(), chrono::Utc::now())])
         .members()
         .unwrap()
@@ -329,7 +329,7 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
         crate::setup_refusal_tests::refusal_of(&body)
-            .contains("at least the box's max-tokens-per-turn of 4096"),
+            .contains("the context length is 4096 at least"),
         "{body}"
     );
     let kept = s.setup(&setup).await.unwrap().unwrap();

@@ -164,6 +164,13 @@ fn answer(id: u64, relayed: Result<gate::GateClose, GateError>) -> FromClient {
     }
 }
 
+/// **The uid this process runs as**, its effective one, which the agent's
+/// gate reads of its caller and so the one the first route names (Spec 6.6).
+fn own_uid() -> u32 {
+    // SAFETY: `geteuid` reads this process's effective uid and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
 /// Run gate-con until `shutdown` is set: the client loop of
 /// `client::run` with this plane's serve. **`source` is the config's path**,
 /// re-read before each retry at the cap so a re-installed credential is
@@ -202,6 +209,7 @@ pub async fn run(
                 door: None,
                 capabilities: None,
                 no_transfer: None,
+                uid: Some(own_uid()),
             }))
         },
         reload,

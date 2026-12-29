@@ -139,6 +139,7 @@ pub(super) async fn hello(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fa
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
         door: Some(true),
         no_transfer: None,
+        uid: None,
         capabilities: Some(vec![capability::CLOSE_SHOW.to_owned()]),
     })
     .await;

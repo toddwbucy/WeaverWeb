@@ -956,12 +956,16 @@ pub(crate) mod tests {
         // A forced drop ends the held connection, so its close may fail.
         let _ = sqlx::Connection::close(holding).await;
         for name in &planted {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
+            let forced = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
             )))
             .execute(&admin)
-            .await
-            .unwrap();
+            .await;
+            // An autovacuum worker may be in it, which the forced drop may
+            // not end (measured 2026-12-29).
+            if forced.is_err() {
+                drop_plainly(&admin, name).await.unwrap();
+            }
         }
         admin.close().await;
 

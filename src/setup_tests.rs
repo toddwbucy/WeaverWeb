@@ -48,6 +48,8 @@ pub(crate) struct Rig {
     /// **The model's check**, a stand-in answering `model_checked` at once
     /// unless a test sets it otherwise.
     pub(crate) checks: Arc<crate::confirm_check_tests::CheckStand>,
+    /// The Workbench's builds (Spec 6.6).
+    pub(crate) builds: Arc<crate::surfaces::setup::Builds>,
 }
 
 impl Drop for Rig {
@@ -188,6 +190,7 @@ pub(crate) async fn rig_tuned(
         enrollment.as_ref().map(|(listener, _)| listener.clone()),
     );
     let checks = crate::confirm_check_tests::CheckStand::new();
+    let builds = crate::surfaces::setup::Builds::new();
     let surface = gate::guard(
         crate::surfaces::script_policy(routes(Seams {
             policy: policy.clone(),
@@ -206,6 +209,8 @@ pub(crate) async fn rig_tuned(
             transfers: transfers.clone(),
             checks: checks.clone(),
             checking: crate::link::checks::Checking::new(),
+            builds: builds.clone(),
+            reading: None,
         }))
         .with_state(fresh.store.clone()),
         policy,
@@ -219,6 +224,7 @@ pub(crate) async fn rig_tuned(
         enrollment,
         transfers,
         checks,
+        builds,
     })
 }
 

@@ -162,6 +162,26 @@ async fn beating(beats: &Path) -> bool {
     size() > before
 }
 
+/// **Whether the file at `beats` stops growing within 5 s**, no beat coming
+/// for 800 ms: with how many beats came first, and when the last was seen.
+/// For a process whose kill nothing waited for.
+async fn falls_silent(beats: &Path) -> (bool, u64, Duration) {
+    let size = || std::fs::metadata(beats).map(|m| m.len()).unwrap_or(0);
+    let (from, first) = (std::time::Instant::now(), size());
+    let (mut seen, mut last) = (first, Duration::ZERO);
+    loop {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (now, at) = (size(), from.elapsed());
+        if now > seen {
+            (seen, last) = (now, at);
+        }
+        let silent = at - last >= Duration::from_millis(800);
+        if silent || last > Duration::from_secs(5) {
+            return (silent, seen - first, last);
+        }
+    }
+}
+
 /// Whether `folder` comes to hold nothing within 5 s.
 async fn emptied(folder: &Path) -> bool {
     for _ in 0..100 {
@@ -716,9 +736,13 @@ fn which(program: &str) -> PathBuf {
 
 /// **A test whose future is dropped mid-run leaves nothing**: its folder is
 /// removed by its guard, and its processes end with the leader, killed on
-/// the drop.
+/// the drop. The drop waits for neither, and the kernel ends the Python only
+/// once the leader has died, so on a busy machine a beat may still come: the
+/// beats are held to stop, and not to have stopped.
 ///
-/// Perturbation: make the folder's drop do nothing, and its folder stays.
+/// Perturbations: make the folder's drop do nothing, and its folder stays;
+/// leave the leader alive on the drop, and the beats never stop (measured
+/// 2026-12-29).
 #[tokio::test]
 async fn a_test_dropped_mid_run_leaves_no_folder_and_nothing_running() {
     let dir = crate::test_dir::tempdir().unwrap();
@@ -746,7 +770,10 @@ async fn a_test_dropped_mid_run_leaves_no_folder_and_nothing_running() {
         emptied(&root.join("scratch")).await,
         "the test's folder outlived its drop"
     );
-    assert!(!beating(&beats).await, "the test outlived its drop");
+    let (silent, late, last) = falls_silent(&beats).await;
+    let said = format!("{late} beats came after the drop, the last at {last:?}");
+    println!("{said}");
+    assert!(silent, "the test outlived its drop: {said}");
 }
 
 /// **The `tested` answer is within its bound after escaping**: output of

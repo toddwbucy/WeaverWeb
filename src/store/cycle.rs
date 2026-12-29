@@ -51,6 +51,32 @@ impl Store {
         }))
     }
 
+    /// **The routes the agent's last install of them sent**, in the order
+    /// sent: an answered Install state or an answered install of the tables
+    /// alone, whichever came last. None where no record holds one.
+    pub async fn routes_installed(&self, agent: &AgentId) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "WITH sent AS ( \
+               SELECT i.first_record, i.asked_at, a.answered_at, s.place, s.row_id, s.row_version \
+               FROM state_install i JOIN state_install_answer a USING (first_record) \
+               JOIN state_install_row s USING (first_record) \
+               WHERE i.agent_id = $1 AND s.table_name = $2 \
+               UNION ALL \
+               SELECT i.first_record, i.asked_at, a.answered_at, s.place, s.row_id, s.row_version \
+               FROM tables_install i JOIN tables_install_answer a USING (first_record) \
+               JOIN tables_install_row s USING (first_record) \
+               WHERE i.agent_id = $1 AND s.table_name = $2) \
+             SELECT r.value FROM sent JOIN state_row r \
+             ON r.row_id = sent.row_id AND r.version = sent.row_version \
+             WHERE r.value IS NOT NULL AND sent.first_record = (SELECT first_record FROM sent \
+               ORDER BY answered_at DESC, asked_at DESC LIMIT 1) ORDER BY sent.place",
+        )
+        .bind(agent.as_str())
+        .bind(crate::schema_file::fixed::ROUTES)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// **The values of the rows an install sent of `tables`**, as the row
     /// versions sent hold them, each with its table, in each table's order
     /// sent. A version that removes its row holds no value and is left out.

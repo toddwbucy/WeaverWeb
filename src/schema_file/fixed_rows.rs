@@ -1,4 +1,4 @@
-//! **The server's checks of the nine tables' rows** (Spec 6.4): the part of
+//! **The server's checks of the fixed tables' rows** (Spec 6.4): the part of
 //! the floor's save-time checks a row can be judged by alone, and the one
 //! check across tables a person is told of before Install state.
 //! WeaverAgent's `state-management-spec-15` states them, sections 1, 3 and
@@ -33,12 +33,20 @@
 //!   the row's `script`, `side_effects`, `placement` `internal` or
 //!   `external`, `timeout_ms` 1 or more, an internal tool reaching nothing
 //!   outside and not translating its returns.
-//! - **A table some named append names** (one of the operator's own,
-//!   never one of the nine): `origin` exactly `operator`
+//! - **A table some named append or prepared write names** (one of the operator's own,
+//!   never a fixed one): `origin` exactly `operator`
 //!   ([`judge_origin`]), written by the save and never by the install.
 //! - `vocabulary`: `part` one of three, a noun kind's `forms` a list of
 //!   text. `settings`: one of the six names, its value 1 or more.
-//! - **An approval** (`routes`, `supervisory` and `tools`): `approved_by`
+//! - `queries` (VB-QUERIES, as WeaverAgent's `row_queries` judges a row):
+//!   `name` an identifier; `words` a list of text; `statement` `SELECT`;
+//!   `parameters` a list of objects of exactly `name` and `type`, no name
+//!   twice; `most_rows` 1 or more; `sql` by the schema's rule for a query's
+//!   text; `frame`, where it holds one, a prompt's characters, 1 to 1024
+//!   bytes as JSON escapes it. **At most 64 rows, none under the name of a
+//!   query the schema declares**, both told at Install state
+//!   ([`query_misplaced`]). Whether a text proves is the agent's to say.
+//! - **An approval** (`routes`, `supervisory`, `tools` and `queries`): `approved_by`
 //!   1 to 255 printable ASCII bytes and `approved_at`
 //!   `YYYY-MM-DDTHH:MM:SSZ`, a real time in UTC spelled back as read, no
 //!   leap second. **Approval is given by the
@@ -68,8 +76,8 @@ use super::row::RowRefused;
 pub const APPROVED_BY: &str = "approved_by";
 pub const APPROVED_AT: &str = "approved_at";
 
-/// The three tables whose rows carry an approval.
-pub const APPROVING: [&str; 3] = ["routes", "supervisory", "tools"];
+/// The tables whose rows carry an approval.
+pub const APPROVING: [&str; 4] = ["routes", "supervisory", "tools", "queries"];
 
 /// The three behaviour tables, whose rows chain.
 pub const BEHAVIOUR: [&str; 3] = ["gate_input", "state_output", "model_output"];
@@ -168,7 +176,7 @@ fn refused(column: &str, why: impl Into<String>) -> RowRefused {
 }
 
 /// **A row's values judged by its table's checks**, where the table is one
-/// of the nine; any other table's row passes. The row has passed its
+/// of the fixed tables; any other table's row passes. The row has passed its
 /// columns' rules first ([`super::row::judge_object`]).
 pub fn judge_values(table: &str, row: &Map<String, Value>) -> Result<(), RowRefused> {
     match table {
@@ -177,6 +185,7 @@ pub fn judge_values(table: &str, row: &Map<String, Value>) -> Result<(), RowRefu
         "tools" => tools(row)?,
         "vocabulary" => vocabulary(row)?,
         "settings" => settings(row)?,
+        "queries" => queries(row)?,
         t if BEHAVIOUR.contains(&t) => behaviour(row)?,
         _ => {}
     }
@@ -200,7 +209,8 @@ pub fn judge_values(table: &str, row: &Map<String, Value>) -> Result<(), RowRefu
 
 /// **A row a person saves or imports**: [`judge_values`], no value in an
 /// approval's column, since approval is given by Approve alone, and, in a
-/// table some named append names (`appended`), [`judge_origin`].
+/// table some named append or prepared write names (`appended`),
+/// [`judge_origin`].
 pub fn judge_saved(
     table: &str,
     appended: bool,
@@ -518,6 +528,90 @@ fn settings(row: &Map<String, Value>) -> Result<(), RowRefused> {
         return Err(refused("value", "holds 1 or more"));
     }
     Ok(())
+}
+
+/// The most rows `queries` holds, since the `load` event names each one.
+pub const QUERY_ROWS_BOUND: usize = 64;
+/// The most bytes a query's `frame` holds, as JSON escapes it, the quotes
+/// left out.
+pub const FRAME_BOUND: usize = 1024;
+
+/// **A query held as a row**, by the rules the agent judges it by.
+fn queries(row: &Map<String, Value>) -> Result<(), RowRefused> {
+    if text(row, "name").is_some_and(|n| !super::is_identifier(n)) {
+        return Err(refused(
+            "name",
+            "is a lowercase ASCII letter, then at most 62 lowercase ASCII letters, digits or underscores",
+        ));
+    }
+    if !matches!(row.get("words"), Some(Value::Array(words)) if words.iter().all(Value::is_string))
+    {
+        return Err(refused("words", "holds a list of text"));
+    }
+    if text(row, "statement") != Some("SELECT") {
+        return Err(refused("statement", "holds SELECT"));
+    }
+    let mut names = BTreeSet::new();
+    let parameters = row.get("parameters").and_then(Value::as_array);
+    let fits = |p: &Value| {
+        let Some(p) = p.as_object().filter(|p| p.len() == 2) else {
+            return false;
+        };
+        text(p, "name").is_some_and(|n| super::is_identifier(n) && names.insert(n.to_owned()))
+            && text(p, "type").is_some_and(|t| super::ParameterType::parse(t).is_some())
+    };
+    if !parameters.is_some_and(|all| all.iter().all(fits)) {
+        return Err(refused(
+            "parameters",
+            "holds a list of objects of exactly name and type, no name twice, each type text, integer or boolean",
+        ));
+    }
+    if row
+        .get("most_rows")
+        .and_then(Value::as_i64)
+        .is_some_and(|n| n < 1)
+    {
+        return Err(refused("most_rows", "holds 1 or more"));
+    }
+    if text(row, "sql").is_some_and(|sql| !super::statement_admitted(sql)) {
+        return Err(refused(
+            "sql",
+            format!(
+                "holds 1 to {} bytes and no control character but tab, line feed and carriage return",
+                super::SQL_BOUND
+            ),
+        ));
+    }
+    if let Some(frame) = text(row, "frame")
+        && !crate::link::admin_service::carried_length(frame)
+            .is_ok_and(|n| (1..=FRAME_BOUND).contains(&n))
+    {
+        return Err(refused(
+            "frame",
+            format!("holds 1 to {FRAME_BOUND} bytes and no hidden character"),
+        ));
+    }
+    Ok(())
+}
+
+/// **The row of `queries` its place refuses**, the first in the order sent:
+/// one whose name the schema gives a query of its own, or the 65th. Its
+/// place, and the refusal; none where every one may stand.
+pub fn query_misplaced<'r>(
+    rows: impl IntoIterator<Item = &'r Map<String, Value>>,
+    declared: &[super::Query],
+) -> Option<(usize, RowRefused)> {
+    rows.into_iter().enumerate().find_map(|(at, row)| {
+        if at >= QUERY_ROWS_BOUND {
+            let why = format!("is past the {QUERY_ROWS_BOUND} rows queries holds");
+            return Some((at, refused("name", why)));
+        }
+        let taken = text(row, "name").is_some_and(|n| declared.iter().any(|q| q.name == n));
+        taken.then(|| {
+            let why = "names a query the schema declares, and one name has one meaning";
+            (at, refused("name", why))
+        })
+    })
 }
 
 /// **A behaviour row's `chains_to`**, read as its `(verb, noun_kind)`

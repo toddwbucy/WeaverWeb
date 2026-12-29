@@ -1,0 +1,7 @@
+{#- The panel's facts (Spec 6.6), drawn again on Talk where the agent goes
+    down or comes back, or its gate-con does, inside the panel so an open one stays open. -#}
+  <dl class="bench-facts" id="bench-facts"{% if swapped %} hx-swap-oob="true"{% endif %}>
+    {%- for (name, value) in side %}
+    <dt>{{ name }}</dt><dd>{% if let Some(value) = value %}{{ value }}{% else %}<span class="note">not yet</span>{% endif %}</dd>
+    {%- endfor %}
+  </dl>

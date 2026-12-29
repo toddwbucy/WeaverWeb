@@ -1,0 +1,75 @@
+{% extends "instrument.html" %}
+{% block title %}Workbench - weaver-web{% endblock %}
+{% block root %} data-theme="light"{% endblock %}
+{% block head %}
+  {#- The slide between steps, this page's own: the browser's view
+      transition of two of its pages, and the module that says which way. -#}
+  <link rel="stylesheet" href="/assets/surfaces/workbench.css">
+  <link rel="expect" href="#bench-foot" blocking="render">
+  <script src="/assets/surfaces/workbench.js"></script>
+{% endblock %}
+{% block mainclass %} bench{% endblock %}
+{% block body %}
+{#- The Workbench (Spec 6.6): the job's name, the steps left to right, the
+    stage, and the foot with the one main button. The page never scrolls; a
+    box too long for the stage does. The main button submits the stage's one
+    form, bench-form, or is a link. -#}
+<div class="bench-head">
+  <h1>Make an agent</h1>
+  {%- if !agent.is_empty() %}
+  <span class="mono">{{ agent }}</span>
+  <a href="{{ crate::surfaces::setup::workbench_start() }}">Make another</a>
+  {%- else %}
+  <a href="/pair">The older New agent page</a>
+  {%- endif %}
+</div>
+{% include "workbench_steps.html" %}
+<div class="bench-stage-row">
+<section class="bench-stage" aria-labelledby="bench-step" data-step="{{ number }}">
+  <h2 id="bench-step">{% if let Stage::Start(_) = stage %}Say what it starts with{% else %}{{ step.heading() }}{% endif %}</h2>
+  {%- if refused.is_empty() %}
+  <div id="refusal" class="refusal" aria-live="polite"></div>
+  {%- else %}
+  <div id="refusal" class="refusal" aria-live="polite">{{ refused|safe }}</div>
+  {%- endif %}
+  {%- match stage %}
+  {%- when Stage::Pair with (pair) %}{% include "workbench_pair.html" %}
+  {%- when Stage::Model with (model) %}{% include "workbench_model.html" %}
+  {%- when Stage::Place with (place) %}{% include "workbench_place.html" %}
+  {%- when Stage::Build with (parts) %}{% let parts = Some(parts) %}{% include "workbench_build.html" %}
+  {%- when Stage::State with (state) %}{% include "workbench_state.html" %}
+  {%- when Stage::Loop with (loops) %}{% include "workbench_loop.html" %}
+  {%- when Stage::Start with (start) %}{% include "workbench_start.html" %}
+  {%- when Stage::Load with (parts) %}{% let parts = Some(parts) %}{% include "workbench_load.html" %}
+  {%- when Stage::Later with (said) %}
+  <div class="bench-box">
+    <p>{{ said }}</p>
+  </div>
+  {%- when Stage::Kept with (facts) %}
+  <div class="bench-box">
+    <dl class="bench-facts">
+      {%- for (name, value) in facts %}
+      <dt>{{ name }}</dt><dd>{{ value }}</dd>
+      {%- endfor %}
+    </dl>
+  </div>
+  {%- endmatch %}
+  {%- if polls && !step.has_parts() %}
+  <div id="bench-now" hx-get="/workbench/make/{{ setup_id }}/now?step={{ step.slug() }}" hx-trigger="every 3s" hx-swap="outerHTML"></div>
+  {%- endif %}
+</section>
+{%- if !side.is_empty() %}
+{% include "workbench_side.html" %}
+{%- endif %}
+</div>
+<div class="bench-foot" id="bench-foot">
+  {%- if let Some(href) = back %}
+  <a class="btn" href="{{ href }}">Back</a>
+  {%- endif %}
+  <span>Step {{ number }} of {{ tabs.len() }}</span>
+  {%- if !side.is_empty() %}
+  <button type="button" class="bench-more" popovertarget="bench-side">The agent so far</button>
+  {%- endif %}
+  {% include "workbench_go.html" %}
+</div>
+{% endblock %}

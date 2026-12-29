@@ -1,5 +1,6 @@
-//! The trace relay's client (Spec 7.2): admin-con's one reader of the
-//! agent's record, through the door the agent's start step opens, per
+//! The trace relay's client (Spec 7.2): admin-con's reader of the agent's
+//! record below the operator contract's version 11 (from it, the feed's,
+//! `link::feed`), through the door the agent's start step opens, per
 //! `weaver-types-Spec` section 3.1, reached through the weaver-admin
 //! service's socket (`weaver-admin-operator-contract` section 8.5). admin-con
 //! reads no file and dials no relay itself: it opens a `trace` connection on

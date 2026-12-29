@@ -419,7 +419,7 @@ pub async fn import(
         staged.version.version_id
     );
     let (lines, rows): (Vec<usize>, Vec<_>) =
-        match lined_rows_from_csv(declared, file.appended(&table), &form.csv) {
+        match lined_rows_from_csv(declared, file.marks_origin(&table), &form.csv) {
             Ok(lined) => lined.into_iter().unzip(),
             Err(refused) => {
                 return refuse(

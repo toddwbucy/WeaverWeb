@@ -113,11 +113,13 @@ impl Config {
 }
 
 /// What the listener does for a line or a report: an event for the window
-/// (through the listener's landing), or a frame for admin-con.
+/// (through the listener's landing), a frame for admin-con, or, at a run's
+/// `end`, the server's `show` where no `unload` was landed before it.
 #[derive(Debug)]
 pub enum Out {
     Event(TraceEvent),
     Send(ToClient),
+    Ended,
 }
 
 /// **The catch's standing for one agent**, as the agent's page says it.
@@ -323,6 +325,12 @@ fn path_of(dir: &Path, agent_id: &str, feed_id: &str, file: File) -> PathBuf {
     }
 }
 
+/// **A run's file**, for a reader of the trace's files outside the catch
+/// (`past_talk`): the one place the layout is stated stays [`path_of`].
+pub(crate) fn run_file(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) -> PathBuf {
+    path_of(dir, agent_id, feed_id, File::Run(run_n))
+}
+
 /// A string member of `v`, none where absent or not a string.
 fn text<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|m| m.as_str())
@@ -333,6 +341,12 @@ fn run_identity(event: &serde_json::Value) -> Option<String> {
     let run = text(event, "run")?;
     (!run.is_empty() && run.len() <= 128 && !run.chars().any(char::is_control))
         .then(|| run.to_owned())
+}
+
+/// Whether the line is the fault an agent writes where its state stopped.
+fn says_state_lost(event: &serde_json::Value) -> bool {
+    text(event, "kind") == Some("fault")
+        && event.get("payload").and_then(|p| text(p, "case")) == Some("state_lost")
 }
 
 /// **The window's event for an `event` line** (Spec 7.11): the worker's
@@ -1037,6 +1051,7 @@ impl Catch {
                     end_hash: None,
                     closed: false,
                     file_bytes: 0,
+                    state_lost: None,
                     dropped: None,
                 });
                 file = File::Run(n);
@@ -1047,6 +1062,12 @@ impl Catch {
                     && text(event, "kind") == Some("load")
                 {
                     run.run_id = run_identity(event);
+                }
+                if let Some(run) = &mut f.run
+                    && run.state_lost.is_none()
+                    && says_state_lost(event)
+                {
+                    run.state_lost = Some(n);
                 }
                 out.push(Out::Event(window_event(n, event, n <= f.opened_at)));
             }
@@ -1118,6 +1139,7 @@ impl Catch {
         };
         if body == "end" {
             f.run = None;
+            out.push(Out::Ended);
         }
         match f.segments.last_mut() {
             Some((_, last, seg)) if *seg == file => *last = n,

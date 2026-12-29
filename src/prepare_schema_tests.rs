@@ -573,8 +573,10 @@ async fn the_fixed_tables_are_added_in_their_shape() {
     let saved = o.rig.store().schema_version(&v4).await.unwrap().unwrap();
     let file = schema_file::parse(saved.text.as_bytes()).unwrap();
     assert_eq!(file.tables.len(), 10);
-    for shape in schema_file::fixed::NINE {
-        assert!(file.table(shape.name).is_some(), "{}", shape.name);
+    // `queries` is a template's to declare, and the pane adds it to none.
+    for shape in schema_file::fixed::FIXED {
+        let added = shape.name != schema_file::fixed::QUERIES;
+        assert_eq!(file.table(shape.name).is_some(), added, "{}", shape.name);
     }
     let (_, _, page) = plain(app, "GET", &at(&v4), None, &o.bea_session).await;
     assert!(!page.contains("Add routes</button>"), "{page}");
@@ -1064,4 +1066,75 @@ async fn a_search_index_and_a_rule_are_said_and_kept() {
         let (_, _, page) = plain(app, "GET", &at(&v2, table), None, &o.bea_session).await;
         assert_eq!(page.contains(RULE_SAID), ruled, "table {table}: {page}");
     }
+}
+
+/// **Each table's `access` is said beside it, and each prepared write
+/// listed, and a form's save keeps both** (Spec 6.4): the words of each of
+/// the four, an unmarked table read only, or adding where the file lays an
+/// append for it.
+///
+/// Perturbations (measured 2026-12-29): keep no `access` in
+/// `schema_edit::with_table`, and the saved file loses it; read an unmarked
+/// table as `read` alone, and the file of an append does not parse.
+#[tokio::test]
+async fn each_tables_access_is_said_and_kept() {
+    use crate::schema_file::access_tests::MARKED;
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let before = schema_file::parse(MARKED.as_bytes()).unwrap();
+    let v1 = crate::prepare_move_tests::template(&s, &o.bea, &karl, "Marked", MARKED).await;
+    let at = |table: &str| format!("{}?version={v1}&table={table}", page_of(&o.karl));
+    let (status, _, page) = plain(app, "GET", &at("1"), None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for (name, said) in [
+        (
+            "rules",
+            "hidden: no query reads its rows, and the running agent writes none",
+        ),
+        (
+            "notes",
+            "open: the running agent may add, change, remove and read its rows",
+        ),
+        ("log", "adds: the running agent may add rows and read them"),
+        (
+            "plain",
+            "read only: the running agent may read its rows and writes none",
+        ),
+    ] {
+        let from = page
+            .find(&format!("<span class=\"mono\">{name}</span></a>"))
+            .unwrap();
+        let line = &page[from..from + page[from..].find("</li>").unwrap()];
+        assert!(line.contains(said), "{name}: {line}");
+    }
+    for said in [
+        "id=\"writes\"",
+        "id=\"query-forms\"",
+        "changes one row of notes, given id, rule",
+        "Another text for one note.",
+        "The table is open: the running agent may add, change, remove and read its rows. This form",
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+    let (_, _, fresh) = plain(app, "GET", &at("new"), None, &o.bea_session).await;
+    assert!(fresh.contains("id=\"structure-form\""), "{fresh}");
+    assert!(!fresh.contains("id=\"structure-access\""), "{fresh}");
+
+    let form = format!(
+        "version={v1}&read=1&table=0&name=rules&about=Ours&key=0&c0_name=id&c0_type=integer\
+         &c0_required=on&c1_name=rule&c1_type=text&c1_required=on"
+    );
+    let uri = format!("{}/structure", page_of(&o.karl));
+    let (status, headers, body) = plain(app, "POST", &uri, Some(form), &o.bea_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let saved = s.schema_version(&led_to(&headers)).await.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    assert_eq!(file.tables[0].about.as_deref(), Some("Ours"));
+    assert_eq!(file.tables[0].access, before.tables[0].access);
+    assert_eq!(file.tables[1..], before.tables[1..]);
+    assert_eq!(file.writes, before.writes);
 }

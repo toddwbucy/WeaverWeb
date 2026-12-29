@@ -43,7 +43,7 @@ use crate::surfaces::setup::{Enrollment, Seams, routes};
 const SILENCE: Duration = Duration::from_secs(4);
 const SOON: Duration = Duration::from_secs(15);
 
-struct Rig {
+pub(crate) struct Rig {
     fresh: Fresh,
     _dir: tempfile::TempDir,
     listener: Listener,
@@ -58,12 +58,12 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn store(&self) -> &Store {
+    pub(crate) fn store(&self) -> &Store {
         &self.fresh.store
     }
 }
 
-async fn rig() -> Option<Rig> {
+pub(crate) async fn rig() -> Option<Rig> {
     let fresh = fresh_store().await?;
     let dir = crate::test_dir::tempdir().unwrap();
     let authority =
@@ -110,6 +110,8 @@ async fn rig() -> Option<Rig> {
             transfers: crate::confirm_transfer_tests::Stand::new(&fresh.store, None),
             checks: crate::confirm_check_tests::CheckStand::new(),
             checking: crate::link::checks::Checking::new(),
+            builds: crate::surfaces::setup::Builds::new(),
+            reading: None,
         }))
         // The register page, for its label.
         .merge(crate::surfaces::script_policy(
@@ -137,9 +139,9 @@ async fn rig() -> Option<Rig> {
 }
 
 /// A box's two keys, made inside it, and its claim with their requests.
-struct BoxKeys {
+pub(crate) struct BoxKeys {
     admin: KeyPair,
-    claim: Claim,
+    pub(crate) claim: Claim,
 }
 
 /// A `pairing` stage report naming the box, which no page draws before
@@ -158,7 +160,7 @@ fn request_of(key: &KeyPair) -> String {
         .unwrap()
 }
 
-fn box_keys(r#box: &str) -> BoxKeys {
+pub(crate) fn box_keys(r#box: &str) -> BoxKeys {
     let admin = KeyPair::generate().unwrap();
     let claim = Claim {
         r#box: r#box.into(),
@@ -171,7 +173,7 @@ fn box_keys(r#box: &str) -> BoxKeys {
     BoxKeys { admin, claim }
 }
 
-async fn dial(rig: &Rig, claim: &Claim) -> Dialed {
+pub(crate) async fn dial(rig: &Rig, claim: &Claim) -> Dialed {
     pair_client::dial(&rig.listener.address().to_string(), claim)
         .await
         .unwrap()
@@ -246,7 +248,7 @@ async fn enter(
 /// **What the box does with the answer**: the box's word, then the last
 /// word, or, for the tests of a lost word and an unknown, less.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Box {
+pub(crate) enum Box {
     /// Send the word and read the last word.
     Whole,
     /// Close before the word.
@@ -257,7 +259,7 @@ enum Box {
 
 /// The box's side of one exchange, run beside the entry: what it heard,
 /// and the last word where it read one.
-async fn the_box(mut dialed: Dialed, does: Box) -> (Heard, Option<LastWord>) {
+pub(crate) async fn the_box(mut dialed: Dialed, does: Box) -> (Heard, Option<LastWord>) {
     let heard = tokio::time::timeout(SOON, dialed.next())
         .await
         .expect("the box heard the console");
@@ -1366,6 +1368,7 @@ fn hello(plane: Plane) -> FromClient {
         door: admin.then_some(false),
         ceiling: admin.then(Vec::new),
         no_transfer: None,
+        uid: None,
         capabilities: None,
     }
 }
@@ -2672,7 +2675,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let waiting = read(build.clone()).await;
     assert!(
         waiting.contains("from the deployment tuple once Confirm stands.</p>")
-            && waiting.contains("<li>The board and the prompt tuple panel, held by the rulings."),
+            && waiting.contains("<li>The prompt tuple panel, held by the rulings."),
         "{waiting}"
     );
     assert!(crate::setup_tests::walk(&waiting).is_empty());
@@ -2689,7 +2692,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let built = read(build).await;
     assert!(
         built.contains("from the deployment tuple once Confirm stands, and Confirm stands.</p>")
-            && built.contains("<li>The board and the prompt tuple panel, held by the rulings."),
+            && built.contains("<li>The prompt tuple panel, held by the rulings."),
         "{built}"
     );
     assert!(!built.contains("Waits on Confirm"), "{built}");
@@ -3218,7 +3221,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
 
 /// New agent's post as its form sends it: the agent's name, the appliance
 /// chosen by its handle and the code, the comparison confirmed.
-async fn finalize(
+pub(crate) async fn finalize(
     rig: &impl Enrolling,
     session: &str,
     name: &str,
@@ -3241,7 +3244,7 @@ async fn finalize(
 }
 
 /// The handle of the waiting appliance claiming `box`, once it is listed.
-async fn handle_of(rig: &impl Enrolling, r#box: &str) -> String {
+pub(crate) async fn handle_of(rig: &impl Enrolling, r#box: &str) -> String {
     let until = tokio::time::Instant::now() + SOON;
     loop {
         if let Some(w) = rig
@@ -3550,7 +3553,7 @@ async fn a_miss_compared_as_its_connection_ends_still_leaves_its_record() {
 /// drawn, since a row this write makes may land a moment later. The commit
 /// then completes on its own. With no earlier row of the name, the page
 /// says the register held none when it was drawn, that the write may still
-/// land, and to load New agent again before dialing anew (the Planner's
+/// land, and to load the page again before dialing anew (the Planner's
 /// second round of 2026-11-26, point 1).
 ///
 /// Perturbations: draw no rows on the unknown outcome, and the row and its
@@ -3642,7 +3645,7 @@ async fn on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_na
     crate::store::commit::READ_BACK_BOUND_FOR_TEST.with(|b| b.set(None));
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert!(
-        body.contains("The register held no live row named otto when this page was drawn. The write may still land: load New agent again before dialing anew."),
+        body.contains("The register held no live row named otto when this page was drawn. The write may still land: load this page again before dialing anew."),
         "{body}"
     );
     assert!(!body.contains("The register holds no live row"), "{body}");

@@ -1,0 +1,64 @@
+{#- What the agent starts with (Spec 6.6), Load's first screen: its prompt,
+    who may talk to it, in words, and the queries it may ask its memory,
+    all of which the press approves. -#}
+<form id="bench-form" class="bench-two" method="post" action="/workbench/make/{{ setup_id }}/start" hx-post="/workbench/make/{{ setup_id }}/start" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+  <input type="hidden" name="laid" value="{{ start.laid }}">
+  <input type="hidden" name="read" value="{{ start.read }}">
+  <input type="hidden" name="loop" value="{{ start.looped }}">
+  <input type="hidden" name="queries" value="{{ start.digest }}">
+  <div class="bench-box bench-read">
+    <h3 id="start-prompt-name">The prompt it starts with</h3>
+    <p class="note">Every conversation opens with these words. {% if polls %}You can change them once the button is ready.{% else %}You can change them now.{% endif %} The box scrolls where they do not all show.</p>
+    <textarea class="bench-text bench-prose" aria-labelledby="start-prompt-name" name="prompt" maxlength="32768" required{% if polls %} readonly{% endif %} spellcheck="false">
+{{ start.prompt }}</textarea>
+    {%- if let Some(template) = &start.template %}
+    <p class="note">Template: {{ template }}.</p>
+    {%- endif %}
+  </div>
+  <div class="bench-box{% if !start.queries.is_empty() %} bench-read{% endif %}">
+    <h3>Who may talk to it</h3>
+    {%- if start.queries.is_empty() %}
+    <p>Weaver Web, through the loop you installed. Nobody else may, and the agent does not start until one line says so. Your press approves this line, under your name.</p>
+    {%- else %}
+    <p class="note">Weaver Web alone, through the loop you installed. Your press approves this line and {% if start.queries.len() == 1 %}the query{% else %}all {{ start.queries.len() }} queries{% endif %} under it, in your name. The box scrolls where they do not all show.</p>
+    {%- endif %}
+    {%- if let Some(uid) = start.uid %}
+    <input type="hidden" name="uid" value="{{ uid }}">
+    {%- if start.queries.is_empty() %}
+    <dl class="bench-facts">
+      <dt>Account</dt><dd>gate-con's own, number <b class="mono">{{ uid }}</b></dd>
+      <dt>Loop</dt><dd><span class="mono">{{ start.looped }}</span>, the one installed</dd>
+    </dl>
+    {%- else %}
+    <p>gate-con's own account, number <b class="mono">{{ uid }}</b>, to the loop <b class="mono">{{ start.looped }}</b></p>
+    {%- endif %}
+    {%- else if start.types %}
+    <div class="bench-fields"><label>The number of the account gate-con runs as <input id="start-uid" name="uid" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]+" maxlength="10" required{% if polls %} readonly{% endif %}></label></div>
+    <p class="note">{% if polls %}You can type it once the button is ready. {% endif %}This gate-con is an older one and does not say its number. On the appliance's console, <code>id -u</code> with the name of gate-con's account shows it.</p>
+    {%- endif %}
+    {%- if !start.queries.is_empty() %}
+    <h3 id="start-queries-name">What it may ask its memory, {{ start.queries.len() }} {% if start.queries.len() == 1 %}query{% else %}queries{% endif %}</h3>
+    <div class="bench-queries" role="group" aria-labelledby="start-queries-name">
+      {%- for q in start.queries %}
+      <details>
+        <summary><b class="mono">{{ q.text("name") }}</b> {{ q.text("purpose") }}</summary>
+        <p class="note">It is given {{ q.takes() }}. It answers with {{ q.most() }} rows at most.</p>
+        {%- if !q.text("frame").is_empty() %}
+        <p class="note">Put before the answer: {{ q.text("frame") }}</p>
+        {%- endif %}
+        <pre>{{ q.text("sql") }}</pre>
+      </details>
+      {%- endfor %}
+    </div>
+    {%- endif %}
+    {%- if let Some(at) = &start.prepare %}
+    <p><a href="{{ at }}">Open its Prepare state page</a></p>
+    {%- endif %}
+    {%- if start.beside > 0 %}
+    <p class="note">{{ start.beside }} {% if start.beside == 1 %}row or entry{% else %}rows and entries{% endif %} saved for this agent on its Prepare state page {% if start.beside == 1 %}goes{% else %}go{% endif %} with it.</p>
+    {%- endif %}
+  </div>
+</form>
+{%- if polls %}
+<div id="bench-now" hx-get="/workbench/make/{{ setup_id }}/now?step=start" hx-trigger="every 3s" hx-swap="outerHTML"></div>
+{%- endif %}

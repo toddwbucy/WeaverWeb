@@ -47,7 +47,7 @@ use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::audit::Target;
 use crate::store::identity::is_setup_id;
-use crate::store::setup::{MAX_TOKENS_PER_TURN, Placement, SetupModel};
+use crate::store::setup::{MAX_TOKENS_PER_TURN, Placement, Setup, SetupModel};
 use crate::surfaces::admin::{fault, first_of, refused, settled, step_four, writer};
 
 /// The save's action, as its audit records name it.
@@ -124,37 +124,86 @@ fn none_fits(max: u64) -> Option<String> {
 // ---- the page ----
 
 /// The context length's pane.
-struct ContextView {
+pub(super) struct ContextView {
     /// The field's floor, the box's max-tokens-per-turn.
-    min: i64,
+    pub(super) min: i64,
     /// The decoder's maximum, where the field is live.
-    max: Option<u64>,
+    pub(super) max: Option<u64>,
     /// Why no length fits, where the maximum is below the floor.
-    none_fits: Option<String>,
-    kept: Option<i64>,
+    pub(super) none_fits: Option<String>,
+    pub(super) kept: Option<i64>,
     /// The kept length is above the decoder's maximum, after a pick.
-    above: bool,
+    pub(super) above: bool,
     /// What the held field waits on.
-    waits: &'static str,
-    status: &'static str,
+    pub(super) waits: &'static str,
+    pub(super) status: &'static str,
+}
+
+impl ContextView {
+    /// The pane from the decoder picked and what the setup kept.
+    fn of(rows: &[SetupModel], setup: &Setup) -> ContextView {
+        match maximum(rows) {
+            None => ContextView {
+                min: MAX_TOKENS_PER_TURN,
+                max: None,
+                none_fits: None,
+                kept: None,
+                above: false,
+                waits: "a decoder picked on the models page",
+                status: "blocked",
+            },
+            Some(None) => ContextView {
+                min: MAX_TOKENS_PER_TURN,
+                max: None,
+                none_fits: None,
+                kept: None,
+                above: false,
+                waits: "the decoder's maximum context, which its header does not carry",
+                status: "blocked",
+            },
+            Some(Some(max)) if none_fits(max).is_some() => ContextView {
+                min: MAX_TOKENS_PER_TURN,
+                max: None,
+                none_fits: none_fits(max),
+                kept: None,
+                above: false,
+                waits: "",
+                status: "fail",
+            },
+            Some(Some(max)) => {
+                let above = setup
+                    .context_length
+                    .is_some_and(|n| u64::try_from(n).is_ok_and(|n| n > max));
+                ContextView {
+                    min: MAX_TOKENS_PER_TURN,
+                    max: Some(max),
+                    none_fits: None,
+                    kept: setup.context_length,
+                    above,
+                    waits: "",
+                    status: if above { "fail" } else { "ok" },
+                }
+            }
+        }
+    }
 }
 
 /// A card of the survey's report, as the devices pane offers it.
-struct CardView {
-    ordinal: i32,
-    model: String,
-    checked: bool,
+pub(super) struct CardView {
+    pub(super) ordinal: i32,
+    pub(super) model: String,
+    pub(super) checked: bool,
 }
 
 /// **The devices pane's status** (Spec 6.2): read from the report, which
 /// brings the cards, else refused or waiting, named where it does not read;
 /// and each kept device the cards lack.
-struct DevicesView {
-    class: &'static str,
-    word: &'static str,
-    source: &'static str,
-    notes: Vec<String>,
-    lacking: Vec<i32>,
+pub(super) struct DevicesView {
+    pub(super) class: &'static str,
+    pub(super) word: &'static str,
+    pub(super) source: &'static str,
+    pub(super) notes: Vec<String>,
+    pub(super) lacking: Vec<i32>,
 }
 
 impl DevicesView {
@@ -270,49 +319,7 @@ pub(super) async fn page(
             })
         }
     };
-    let context = match maximum(&rows) {
-        None => ContextView {
-            min: MAX_TOKENS_PER_TURN,
-            max: None,
-            none_fits: None,
-            kept: None,
-            above: false,
-            waits: "a decoder picked on the models page",
-            status: "blocked",
-        },
-        Some(None) => ContextView {
-            min: MAX_TOKENS_PER_TURN,
-            max: None,
-            none_fits: None,
-            kept: None,
-            above: false,
-            waits: "the decoder's maximum context, which its header does not carry",
-            status: "blocked",
-        },
-        Some(Some(max)) if none_fits(max).is_some() => ContextView {
-            min: MAX_TOKENS_PER_TURN,
-            max: None,
-            none_fits: none_fits(max),
-            kept: None,
-            above: false,
-            waits: "",
-            status: "fail",
-        },
-        Some(Some(max)) => {
-            let above = setup
-                .context_length
-                .is_some_and(|n| u64::try_from(n).is_ok_and(|n| n > max));
-            ContextView {
-                min: MAX_TOKENS_PER_TURN,
-                max: Some(max),
-                none_fits: None,
-                kept: setup.context_length,
-                above,
-                waits: "",
-                status: if above { "fail" } else { "ok" },
-            }
-        }
-    };
+    let context = ContextView::of(&rows, &setup);
     let kept = setup.devices.clone().unwrap_or_default();
     let reports = match store.reports(seams.boxes.as_ref(), setup_id).await {
         Ok(reports) => reports,
@@ -360,6 +367,62 @@ pub(super) async fn page(
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
     }
+}
+
+/// **What the Workbench's Place draws** (Spec 6.6): the context length with
+/// its bounds, the cards the report brings, what the panes say of either,
+/// and whether what the setup kept passes the save's own rule.
+pub(super) struct Placing {
+    pub(super) context: ContextView,
+    pub(super) turn: String,
+    pub(super) cards: Option<Vec<CardView>>,
+    pub(super) devices: DevicesView,
+    pub(super) stands: bool,
+}
+
+pub(super) async fn placing(
+    store: &Store,
+    seams: &Seams,
+    setup: &Setup,
+    rows: &[SetupModel],
+) -> anyhow::Result<Placing> {
+    let reports = store.reports(seams.boxes.as_ref(), &setup.setup_id).await?;
+    let from = reports.cards();
+    let ordinals: Option<Vec<i32>> = from
+        .as_ref()
+        .map(|cards| cards.iter().map(|c| c.ordinal).collect());
+    let kept = setup.devices.clone().unwrap_or_default();
+    let turn = TURN_CONTEXTS
+        .into_iter()
+        .find(|word| setup.turn_context.as_deref() == Some(*word));
+    let stands = !kept.is_empty()
+        && setup.context_length.is_some()
+        && turn.is_some_and(|turn_context| {
+            let ask = PlaceAsk {
+                version: setup.version,
+                context_length: setup.context_length,
+                turn_context,
+                devices: kept.clone(),
+            };
+            held_to_sources(&ask, maximum(rows), from.as_deref()).is_ok()
+        });
+    Ok(Placing {
+        context: ContextView::of(rows, setup),
+        turn: turn.unwrap_or(TURN_CONTEXTS[0]).to_owned(),
+        devices: DevicesView::of(&reports, ordinals.as_deref(), &kept),
+        cards: from.map(|cards| {
+            let one = cards.len() == 1;
+            cards
+                .into_iter()
+                .map(|c| CardView {
+                    checked: kept.contains(&c.ordinal) || (one && kept.is_empty()),
+                    ordinal: c.ordinal,
+                    model: c.model,
+                })
+                .collect()
+        }),
+        stands,
+    })
 }
 
 // ---- the save ----
@@ -466,7 +529,7 @@ fn held_to_sources(
         }
         (Some(n), Some(Some(_))) if n < floor => {
             return Err(format!(
-                "the context length is at least the box's max-tokens-per-turn of {floor}, and {n} is below it"
+                "the context length is {floor} at least, the most one turn may take on the appliance, and {n} is below it"
             ));
         }
         (Some(n), Some(Some(max))) if u64::try_from(n).is_ok_and(|n| n > max) => {
@@ -496,7 +559,7 @@ fn held_to_sources(
     }
 }
 
-async fn save(
+pub(super) async fn save(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,

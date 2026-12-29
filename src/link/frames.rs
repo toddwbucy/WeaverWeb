@@ -569,6 +569,13 @@ pub enum FromClient {
         /// [`capability::TRANSFER`] and the connector reads `models_dir`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         no_transfer: Option<String>,
+        /// **On the gate plane, the uid gate-con runs as** (Spec 8, 6.6):
+        /// what the agent's first route names, since the gate admits a
+        /// caller by it. Absent from a gate-con built before it, and on the
+        /// admin plane. A fact a person reads and approves, never one the
+        /// server authorizes by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uid: Option<u32>,
     },
     /// At the cadence the hello's answer named.
     Heartbeat,
@@ -1071,7 +1078,7 @@ pub enum ToClient {
         run: String,
         turn: String,
     },
-    /// **The eight tables installed alone** (Spec 8; the contract's section
+    /// **The fixed tables installed alone** (Spec 8; the contract's section
     /// 8.18), sent only to an admin-con that stated `hold` and whose ceiling
     /// carries `install-tables`. The bytes are one JSON object of one
     /// member, `entries`; answered by a `verb` frame.
@@ -1459,6 +1466,7 @@ mod shape {
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
             no_transfer: None,
+            uid: None,
             capabilities: Some(vec![capability::CLOSE_SHOW.to_owned()]),
         };
         let line = serde_json::to_string(&hello).unwrap();

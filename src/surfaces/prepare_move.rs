@@ -28,12 +28,12 @@ use std::collections::BTreeSet;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use crate::link::listener::{Act, Listener};
+use crate::link::listener::{Act, Listener, VerbError};
 use crate::link::state_install::{LayUnfit, SchemaLay, StateInstall};
 use crate::state_value::SEED_FRAME_BOUND;
 use crate::store::audit::SavePointOf;
 use crate::store::{AgentId, Store};
-use crate::surfaces::ask::{Admitted, admitted, written as said_of};
+use crate::surfaces::ask::{Admitted, Came, admitted, written as said_of};
 use crate::surfaces::prompt_box::WRITE_PENDING;
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 use crate::surfaces::tables::{
@@ -440,7 +440,7 @@ pub(crate) enum LayRefused {
 /// answer as it came where admin answered.
 pub(crate) struct LayAnswered {
     pub(crate) status: StatusCode,
-    pub(crate) came: super::ask::Came,
+    pub(crate) came: Came,
     pub(crate) said: String,
     /// **admin's object, verbatim** (Spec 6.5, act c), where admin
     /// answered: the object as the verb's own page draws it, or the text
@@ -560,6 +560,18 @@ pub(crate) async fn lay_asked(
         answer
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
+    // **An older connector refuses the file before the agent sees it**, a
+    // refusal the person can do something about and no fault of this server.
+    if let Ok(Ok(Err(VerbError::Fault(refused)))) = &asked
+        && let Some(said) = crate::surfaces::tables_refused::older_connector_said(&refused.message)
+    {
+        return Ok(LayAnswered {
+            status: StatusCode::CONFLICT,
+            came: Came::Answered,
+            said,
+            raw: None,
+        });
+    }
     // admin's object as it came, for the page that draws it verbatim.
     let raw = match &asked {
         Ok(Ok(Ok(outcome))) => outcome
@@ -633,8 +645,34 @@ pub async fn lay(
 /// A lay's answer this server could not keep (Spec 7.9).
 pub const LAY_UNKEPT: &str = "This server could not keep admin's answer, so the page names no version laid: lay the same version again, and admin answers that it stands.";
 
-/// **Install state** (`POST`, Spec 6.4, 7.9): switched off, 403 with no
-/// record; else the form parsed (400); the session, the admission and any
+/// **Install state** (`POST`, Spec 6.4, 7.9), on the Schema tab: switched
+/// off, 403 with no record; else [`install_asked`], a refusal before the ask
+/// answered in its sentence at its status, and what came of the ask said in
+/// the Move pane.
+pub async fn install(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    // **The switch is this page's** (Spec 7.9): the Workbench's own press is
+    // the operator's word of 2026-12-28, and does not read it.
+    if !seams.cfg.install_state {
+        return (StatusCode::FORBIDDEN, why::SWITCHED_OFF).into_response();
+    }
+    match install_asked(&store, seams, &headers, &agent, &body).await {
+        Ok(LayAnswered { status, said, .. }) => {
+            super::prepare_schema::move_answered(&store, seams, &headers, &agent, status, said)
+                .await
+        }
+        Err(LayRefused::Said(status, why)) => (status, why).into_response(),
+        Err(LayRefused::Answer(answer)) => answer,
+    }
+}
+
+/// **Install state's steps and its ask** (Spec 6.4, 7.9), for the Schema tab
+/// and the Workbench (Spec 6.6): the form parsed (400); the session, the admission and any
 /// grant on the agent (none answered as an unknown agent, one refusal
 /// record naming [`INSTALL_ACTION`]); then the grant of `install-state`
 /// (403, one refusal record naming it, before the store's install is read);
@@ -645,38 +683,32 @@ pub const LAY_UNKEPT: &str = "This server could not keep admin's answer, so the 
 /// is not the one the page showed (409); then the person's `install_state`
 /// through the held ask, and the answer's save point kept beside the
 /// install's record.
-pub async fn install(
-    store: Store,
+pub(crate) async fn install_asked(
+    store: &Store,
     seams: &Seams,
-    headers: HeaderMap,
-    agent: String,
-    body: axum::body::Bytes,
-) -> Response {
-    if !seams.cfg.install_state {
-        return (StatusCode::FORBIDDEN, why::SWITCHED_OFF).into_response();
+    headers: &HeaderMap,
+    agent: &str,
+    body: &[u8],
+) -> Result<LayAnswered, LayRefused> {
+    if !crate::store::identity::is_agent_id(agent) {
+        let why = "the agent asked for is not of its identity's shape";
+        return Err(LayRefused::Said(StatusCode::BAD_REQUEST, why.to_owned()));
     }
-    if !crate::store::identity::is_agent_id(&agent) {
-        return (
-            StatusCode::BAD_REQUEST,
-            "the agent asked for is not of its identity's shape",
-        )
-            .into_response();
-    }
-    let (read, digest) = match parse_move(&body, "laid", NOT_THE_INSTALL_FORM) {
+    let (read, digest) = match parse_move(body, "laid", NOT_THE_INSTALL_FORM) {
         Ok(read) => read,
-        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        Err(why) => return Err(LayRefused::Said(StatusCode::BAD_REQUEST, why.to_owned())),
     };
     let Admitted {
         id,
         asker,
         admission,
         ..
-    } = match admitted(&store, seams, &headers, &agent, INSTALL_ACTION).await {
+    } = match admitted(store, seams, headers, agent, INSTALL_ACTION).await {
         Ok(a) => a,
-        Err(answer) => return answer,
+        Err(answer) => return Err(LayRefused::Answer(answer)),
     };
     match super::ask::carried(
-        &store,
+        store,
         &asker,
         &id,
         "install-state",
@@ -686,25 +718,27 @@ pub async fn install(
     .await
     {
         Ok(None) => {}
-        Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
-        Err(answer) => return answer,
+        Ok(Some(why)) => return Err(LayRefused::Said(StatusCode::FORBIDDEN, why.to_owned())),
+        Err(answer) => return Err(LayRefused::Answer(answer)),
     }
-    let install = match install_prepared(&store, &id).await {
+    let install = match install_prepared(store, &id).await {
         Ok(Ok(install)) => install,
         Ok(Err((why, _))) if why == why::HELD => {
-            return (StatusCode::CONFLICT, why).into_response();
+            return Err(LayRefused::Said(StatusCode::CONFLICT, why.to_owned()));
         }
         Ok(Err((why, detail))) => {
-            return (
+            return Err(LayRefused::Said(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 detail.unwrap_or_else(|| why.to_owned()),
-            )
-                .into_response();
+            ));
         }
-        Err(e) => return fault(e),
+        Err(e) => return Err(LayRefused::Answer(fault(e))),
     };
     if install.laid_version_id() != read || install.sha256() != digest {
-        return (StatusCode::CONFLICT, INSTALL_STALE).into_response();
+        return Err(LayRefused::Said(
+            StatusCode::CONFLICT,
+            INSTALL_STALE.to_owned(),
+        ));
     }
     let (version, entries) = (install.prompt().0, install.entries().len());
     let keys = install.row_keys().clone();
@@ -749,7 +783,7 @@ pub async fn install(
         answer
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
-    let (status, _, outcome) = match said_of(
+    match said_of(
         asked,
         |outcome| {
             let said = format!(
@@ -771,8 +805,12 @@ pub async fn install(
         INSTALL_NOT_CONFIRMED,
         WRITE_PENDING,
     ) {
-        Ok(said) => said,
-        Err(answer) => return *answer,
-    };
-    super::prepare_schema::move_answered(&store, seams, &headers, &agent, status, outcome).await
+        Ok((status, came, said)) => Ok(LayAnswered {
+            status,
+            came,
+            said,
+            raw: None,
+        }),
+        Err(answer) => Err(LayRefused::Answer(*answer)),
+    }
 }

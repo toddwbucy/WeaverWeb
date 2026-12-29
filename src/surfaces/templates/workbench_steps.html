@@ -1,0 +1,15 @@
+{#- The steps, left to right (Spec 6.6): done with its result and a link,
+    the one open, or not yet reached. -#}
+<nav class="bench-steps" id="bench-strip" aria-label="Steps"{% if swapped %} hx-swap-oob="true"{% endif %}>
+  <ol>
+    {%- for t in tabs %}
+    <li{% if t.here %} class="here"{% else if t.done %} class="done"{% endif %}>
+      {%- if t.here %}<span aria-current="step"><b>{{ t.number }} {{ t.name }}</b>
+      {%- else if let Some(href) = t.href %}<a href="{{ href }}"><b>{{ t.number }} {{ t.name }}</b>
+      {%- else %}<span><b>{{ t.number }} {{ t.name }}</b>
+      {%- endif %}
+      {%- if let Some(result) = t.result %}<small>{{ result }}</small>{% endif %}
+      {%- if t.href.is_some() && !t.here %}</a>{% else %}</span>{% endif %}</li>
+    {%- endfor %}
+  </ol>
+</nav>

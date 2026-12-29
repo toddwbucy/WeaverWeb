@@ -53,7 +53,7 @@ pub mod why {
     pub const ROW_MISFIT: &str = "A row does not fit the schema laid.";
     /// More entries than an install carries.
     pub const TOO_MANY: &str = "The install passes 32 entries.";
-    /// A row of routes, supervisory or tools is not approved.
+    /// A row of routes, supervisory, tools or queries is not approved.
     pub const NOT_APPROVED: &str = "A row is not approved.";
     /// The schema laid declares routes and it holds no row.
     pub const ROUTES_EMPTY: &str = "The table routes holds no row.";

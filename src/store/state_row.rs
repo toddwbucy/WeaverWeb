@@ -468,6 +468,26 @@ impl Store {
             .collect()
     }
 
+    /// **The keys an agent's table held once and holds no more**, as they are
+    /// spelled (`row::RowValue::key`): what a person took out or gave another
+    /// key, so nothing offered again puts it back.
+    pub async fn state_keys_gone(
+        &self,
+        agent: &AgentId,
+        table: &str,
+    ) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT key FROM state_row WHERE agent_id = $1 AND table_name = $2 \
+             EXCEPT SELECT key FROM (SELECT DISTINCT ON (row_id) key, removed FROM state_row \
+             WHERE agent_id = $1 AND table_name = $2 ORDER BY row_id, version DESC) h \
+             WHERE NOT removed",
+        )
+        .bind(agent.as_str())
+        .bind(table)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// **An agent's row's versions**, newest first, its removals among them;
     /// none where the row is another agent's, so a route reading a row named
     /// in its path never shows another agent's row.

@@ -1742,3 +1742,30 @@ async fn a_forms_save_keeps_the_search_index_and_the_rules() {
     assert!(file.queries.iter().any(|q| q.sql == sql));
     kept(&file);
 }
+
+/// **The loop editor's schema says the same** (Spec 6.5): each table's
+/// `access` in the list and on its form, and each prepared write.
+#[tokio::test]
+async fn the_editor_says_each_tables_access() {
+    use crate::schema_file::access_tests::MARKED;
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let r = rigged_as(o, MARKED).await;
+    let bea = r.o.bea_session.clone();
+    let (status, _, page) = plain(&r, "GET", &column(&r, "schema", &r.v1), None, &bea).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for said in [
+        "2 columns, key id. hidden: no query reads its rows",
+        "3 columns, key id. adds: the running agent may add rows and read them",
+        "2 columns, key id. read only: the running agent may read its rows",
+        "id=\"schema-writes\"",
+        "changes one row of notes, given id, rule",
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+    let opened = column(&r, "schema-table:1", &r.v1);
+    let (_, _, page) = plain(&r, "GET", &opened, None, &bea).await;
+    let said = "The table is open: the running agent may add, change, remove and read its rows.";
+    assert!(page.contains(said), "{page}");
+}

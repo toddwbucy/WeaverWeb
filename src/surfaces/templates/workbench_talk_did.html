@@ -1,0 +1,35 @@
+{#- What the trace alone says of a turn (Spec 6.6): the rows its loop changed,
+    and what had arrived of an answer that was cut. Where the gate closed the
+    turn first this place asks for it by itself, and what the gate said stays.
+    `did` is a Did. -#}
+{%- if did.again.is_some() || did.own || did.said.is_some() || !did.rows.is_empty() -%}
+<div class="talk-did{% if did.own %} own{% endif %}"{% if let Some(at) = &did.again %} hx-get="{{ at }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {%- if let Some(said) = &did.said %}
+  <p class="talk-said">{{ said }}</p>
+  {%- endif %}
+  {%- if !did.rows.is_empty() %}
+  <details class="talk-rows"{% if did.rows_all < 4 %} open{% endif %}>
+    <summary>Changes it asked for in its tables: {{ did.rows_all }}</summary>
+    {%- for row in did.rows %}
+    <p>{{ row.sentence() }}</p>
+    {%- if !row.columns.is_empty() %}
+    <dl>
+      {%- for c in row.columns %}
+      <dt class="mono">{{ c.name }}</dt>
+      {%- if c.moved() %}
+      <dd><b>Before</b> <span>{{ c.was.as_deref().unwrap_or("") }}</span></dd>
+      <dd><b>{% if row.landed() %}After{% else %}Asked{% endif %}</b> <span>{{ c.now.as_deref().unwrap_or("") }}</span></dd>
+      {%- else %}
+      <dd><span>{{ c.only() }}</span></dd>
+      {%- endif %}
+      {%- endfor %}
+    </dl>
+    {%- endif %}
+    {%- endfor %}
+    {%- if did.rows_all > did.rows.len() %}
+    <p>And {{ did.rows_all - did.rows.len() }} more, in the trace.</p>
+    {%- endif %}
+  </details>
+  {%- endif -%}
+</div>
+{%- endif -%}

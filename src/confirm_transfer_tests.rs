@@ -86,6 +86,11 @@ impl Stand {
         self.asked.load(Ordering::SeqCst)
     }
 
+    /// Whether a transfer asked for is held.
+    pub(crate) fn holds(&self) -> bool {
+        self.held.lock().unwrap().is_some()
+    }
+
     /// The held transfer's progress, as admin-con would send it: `done`
     /// bytes of every file of its plan.
     pub(crate) fn report_progress(&self, done: u64) {
@@ -101,6 +106,13 @@ impl Stand {
             })
             .collect();
         *self.progress.lock().unwrap() = Some((held.transfer.clone(), files));
+    }
+
+    /// The held transfer's word where it names none of its files yet.
+    pub(crate) fn say_nothing_of_the_files(&self) {
+        let held = self.held.lock().unwrap();
+        let held = held.as_ref().expect("a transfer is held");
+        *self.progress.lock().unwrap() = Some((held.transfer.clone(), Vec::new()));
     }
 
     /// **The held transfer's end**, landed as the listener lands it and

@@ -276,7 +276,7 @@ async fn the_install_form_is_drawn_where_granted_and_the_agent_is_down() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// **The install sends the rows Install state sends, for the nine tables
+/// **The install sends the rows Install state sends, for the fixed tables
 /// alone** (Spec 6.5, act d; the operator's answer Q3 of 2026-12-18): the
 /// frame is `routes` with its approved row as Install state spells it, the
 /// node table's row not sent; a form not of its shape is 400 and one not

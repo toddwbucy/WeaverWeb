@@ -1,6 +1,7 @@
 //! The trace view (Spec section 6), split across the link (Spec
-//! section 8): admin-con reads the agent's trace through the relay's door
-//! (`link::relay`) and streams every event and mark over the link
+//! section 8): admin-con reads the agent's trace through the weaver-admin
+//! service (the feed at the operator contract's version 11, `link::feed_door`;
+//! below it the relay, `link::relay`) and streams it over the link
 //! (`link::admin_con`), and the server holds the bounded rings and the
 //! per-agent broadcast the views render from. Every discontinuity is a
 //! mark, never smoothed, its reason a sentence naming what was not relayed

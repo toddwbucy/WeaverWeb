@@ -1078,7 +1078,7 @@ pub enum ToClient {
         run: String,
         turn: String,
     },
-    /// **The eight tables installed alone** (Spec 8; the contract's section
+    /// **The fixed tables installed alone** (Spec 8; the contract's section
     /// 8.18), sent only to an admin-con that stated `hold` and whose ceiling
     /// carries `install-tables`. The bytes are one JSON object of one
     /// member, `entries`; answered by a `verb` frame.

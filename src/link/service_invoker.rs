@@ -46,13 +46,13 @@
 //! and the slot is held until the run ends. A `show` is never listed as
 //! standing or kept as ended, so a dropped `show` is `unknown` at once.
 //!
-//! **Version 8, and the fall back below it** (Spec 7.2, 7.8, 7.9, 8.2):
-//! every control connection opens at version 8. A service that speaks an
+//! **The version, and the fall back below it** (Spec 7.2, 7.8, 7.9, 8.2):
+//! every control connection opens at `VERSION`, 11. A service that speaks an
 //! earlier one alone refuses `version_unknown` naming the versions it
-//! speaks; admin-con then opens at the highest of them below 8, and keeps
+//! speaks; admin-con then opens at the highest of them below 11, and keeps
 //! opening at it for as long as the service holds the same `instance`, the
 //! start it opened under. A connection whose `instance` is another is a
-//! restarted service, which may speak 8, so the next opening asks 8 again.
+//! restarted service, which may speak 11, so the next opening asks 11 again.
 //! From 7 a final line carries the run's time, which below 7 none does. At
 //! 8 the grants name eighteen lines, the sixteen, `lay-schema` and
 //! `install-state`, and a prompt's install runs on `install-state`; at 7, 6
@@ -75,7 +75,8 @@
 //! checked against the header's digest before anything goes to the server.
 //!
 //! **The prompt and a previous state** (the contract's section 8.12) follow
-//! the loop's two: `install_prompt` is a verb ask by `seed` in everything,
+//! the loop's two: `install_prompt` is a verb ask by `seed`, from version 8
+//! by `install-state`, in everything,
 //! its bytes checked against the digest the server named before a byte is
 //! written; `prompt` is a read as `loop` is, answered by the prompt and its
 //! bytes, `none`, `unkept` or `unknown`; `save_points` is a read as `show`
@@ -2027,7 +2028,7 @@ impl ServiceInvoker {
         }
     }
 
-    /// **The eight tables installed alone** (the contract's section 8.18):
+    /// **The fixed tables installed alone** (the contract's section 8.18):
     /// the service's `install_tables`, a verb ask by `install-tables` in
     /// everything, checked before a byte is written: the digest the server
     /// named, and one JSON object of one member, `entries`, within the

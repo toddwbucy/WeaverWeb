@@ -4,9 +4,10 @@
 //! section 8. The connectors, gate-con and admin-con, are this crate's
 //! binaries beside the agent: gate-con (`link::gate_con`, relaying through
 //! `adapters/gate.rs`) and admin-con (`link::admin_con`, reading the trace
-//! through its relay, `link::relay`, and answering verbs by asking the
-//! weaver-admin service on the box's local socket, `link::service_invoker`,
-//! Spec 7.2).
+//! through the weaver-admin service on the box's local socket, as the feed at
+//! the operator contract's version 11 (`link::feed_door`) and through the
+//! relay below it (`link::relay`), and answering verbs by asking the same
+//! service, `link::service_invoker`, Spec 7.2, 7.11).
 
 pub mod adapters;
 #[cfg(all(test, feature = "passkeys"))]

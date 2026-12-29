@@ -394,9 +394,9 @@ pub const TRACE_HOLDS: &str = "every event, in order: turns, asks and writes amo
 /// Where that is read from.
 pub const TRACE_HOLDS_FROM: &str = "the trace contract, in words";
 /// Where the trace stays.
-pub const TRACE_STAYS: &str = "on the appliance: Weaver Web reads it through admin-con's relay and keeps a window of it, never the record";
+pub const TRACE_STAYS: &str = "the agent writes it and admin-con carries it here: from version 11 of the operator contract Weaver Web keeps the lines it catches in its trace store, below it only a window of the newest";
 /// Where that is read from.
-pub const TRACE_STAYS_FROM: &str = "Spec sections 7.3 and 8";
+pub const TRACE_STAYS_FROM: &str = "Spec sections 7.2 and 7.11";
 /// Where the trace door's state is read from.
 pub const TRACE_DOOR_FROM: &str = "admin-con's hello and door frames, kept on the register row";
 /// The live view's link words.

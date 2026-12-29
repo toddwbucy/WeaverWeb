@@ -46,15 +46,30 @@ src/
                 credential and the run; and weaver-wire-test's runner, a
                 draft's test run with no network, with the two fixtures it
                 carries; and the server's client half of both
+  declaration/  the declaration's document, the console's own grammar (section 6.1)
+  hooks/        Weaver Web asked from an outside coding session (section 2.17)
+  hugging_face/ the Hugging Face client, the server's one outward request (section 2.15)
+  schema_file/  the schema file, the agent's grammar as read (section 6.4)
   bin/          weaver-web, the server, gate-con and admin-con, the two
-                connectors of section 8, and weaver-claude and
-                weaver-wire-test (section 8.4)
+                connectors of section 8, weaver-claude and weaver-wire-test
+                (section 8.4), and weaver-web-stage (section 8.1)
   alerting.rs   the alerts' worker and the operations log of section 2.14
+  box_report.rs what the box reports to the setup pages (section 6.2)
   config.rs     each process's configuration
+  cycle.rs      the data cycle's reading of the trace (section 6.5)
+  deadline.rs   no bounded store write is polled past its deadline (section 7.2)
   fault.rs      the one answer to a fault, shared by every surface
+  gguf.rs       the console's own reader of GGUF metadata (section 6.2)
   host.rs       the host's identity commands of section 2.13
+  journal.rs    each log line's level as the journal's priority
   listen.rs     the browser's listener of section 2.13
+  loop_library.rs the loops offered in a list, the agent repository's files (section 7.4)
   passkeys.rs   the passkey ceremonies' server half of section 2.13
+  past_talk.rs  an agent's latest turns, read from the kept trace (section 6.6)
+  stage.rs      the install's staging tool (section 8.1)
+  state_value.rs a state entry's value, checked by the write grammar (section 6.4)
+  survey.rs     the survey report's reader (section 8.3)
+  template_library.rs the templates Weaver Web offers (section 6.6)
   traceview.rs  the live window of the trace
   *_tests.rs    the tests beside the modules they exercise
 ```
@@ -65,7 +80,8 @@ build fact rather than a sentence. The reaches live in `adapters/gate.rs`,
 gate-con's client of the gate socket per section 7.1, and in
 `link/relay.rs` and `link/service_invoker.rs`, admin-con's reader of the
 trace relay and its client of the weaver-admin service for admin's verbs
-per section 7.2. The two connectors are named as binaries under `bin/`
+per section 7.2, and `link/feed.rs` and `link/feed_door.rs`, its client of
+the trace's feed per section 7.11. The two connectors are named as binaries under `bin/`
 because the split between them is a split of posture and not of module:
 admin-con runs as a service user the weaver-admin service admits on its
 socket and the trace relay admits as its one reader, and gate-con as one
@@ -11751,10 +11767,6 @@ Agents list's New agent button opens the Workbench once Make an agent runs from 
 Talk, and the Workbench links the older New agent page. What each older page's removal needs
 is its own act's.
 
-**This section lands in five children**: this text; the page with Pair, Model and Place; Build
-and State; Loop and Load; Talk with its past and the side panel. A step whose child has not
-landed links the older page that does its work.
-
 ```graph
 node: web-the-workbench-opens-on-the-step-the-stored-facts-say-comes-next
 kind: assertion
@@ -11977,9 +11989,9 @@ structure, which section 2.13 carries to the surfaces.
 
 ### 7.2 The admin verbs
 
-**There is no admin socket as of 2026-10-02.** It retired on 2026-08-05, per
-`weaver-admin-operator-contract` section 1, and nothing crosses into admin by
-a channel. Each verb answers one JSON object, a `lifecycle-answer` or a
+**Admin's verbs are command lines, and the weaver-admin service runs them.** admin-con
+asks that service on its one local socket, per `weaver-admin-operator-contract` sections 1
+and 8. Each verb answers one JSON object, a `lifecycle-answer` or a
 `lifecycle-refusal`, per `weaver-admin-Spec` section 2. A refusal is
 admin's answer about the verb and never a load state: `no_such_agent` means
 the agent is not registered on that box, never that it is unloaded, per
@@ -12006,8 +12018,8 @@ a save point's boundary cannot be verified, until the operator clears it on
 the box (`toddwbucy/WeaverWeb#43`). Both are section 2.14's `data_at_risk`
 alerts, with no web option. **`list` was retired by `toddwbucy/WeaverAgent#45`**,
 because enumerating agents is this crate's register of section 2.12 and
-weaver-admin is one agent's organ. **admin-con runs them, and it is this
-crate's binary**, the management plane's one reach, and the server asks
+weaver-admin is one agent's organ. **admin-con asks the service for
+them, and it is this crate's binary**, the management plane's one reach, and the server asks
 admin-con over the link of section 8 rather than running anything. **admin-con
 also reads the agent's `admin.log`**, admin's NDJSON record of the
 boundary's activity (`weaver-admin-Spec` section 8: refused and read-only
@@ -12058,8 +12070,10 @@ among them; the prompt of section 2.14 asks `save-point` then `unload`, or
 section 2.13 before it is sent. **The operator's reason holds**, that a root
 process parsing arguments which arrived over a network is where a CVE comes
 from: the server sends admin-con an abstract verb and a principal, and
-admin-con sends the service the verb among the eight, the ten at version 2,
-the twelve at version 3 (section 7.4) or the fifteen at version 4 (section 7.5), and the principal for its record, which the service runs as fixed lines alone. The invoker is one
+admin-con sends the service the verb among the lines of the version its
+connection opened at, eight at version 1 and twenty-three from version 10
+(section 7.12), and the principal for its record, which the service runs as
+fixed lines alone. The invoker is one
 module, `src/link/service_invoker.rs`, over the socket's client of the
 paragraph below, and `tests/no_privilege.rs` pins that nothing in the
 repository invokes privilege, per section 9.
@@ -12145,10 +12159,12 @@ and the verbs moved onto it in the stack's third child, the trace in its
 fourth and the log in its fifth, as the paragraphs above and below and
 section 2.14 state.
 The client is `src/link/admin_service.rs`. Each connection opens with one
-line naming the contract's version, 2 where the service speaks it and 1
-otherwise (section 7.4), its purpose and the configured agent,
+line naming the contract's version (a control connection 11, or the highest
+below it that the service speaks, by section 7.4's fallback; the log 1; the
+trace 1, or 11 for the feed of section 7.11), its purpose and the configured
+agent,
 and the service answers `open` with its `instance`, or one `refused` line
-naming one of the contract's eighteen words. **Every line is read within its
+naming one of the contract's twenty-one words. **Every line is read within its
 bound and never past it**: the opening's answer at 4096 bytes with its
 newline, within 11 seconds (the service's 10 and one more); a control line
 at 256 KiB, the contract's own bound; a log line at 64 KiB, this crate's
@@ -12191,8 +12207,9 @@ to: web-the-admin-log-comes-through-the-service
 **The ceiling is what the service's grants answer names, and a verb is
 asked whenever the ceiling grants it.** admin-con asks the service
 `grants` at each hello and declares exactly the verbs it names, among the
-eight, the ten at version 2, the twelve at version 3 (section 7.4) or the fifteen at version 4 (section 7.5), per section 8; a verb the answer names
-outside the lines of the version the connection was opened at is logged and left out. The service reads the grant again at every verb, so a rule
+lines of the version the connection was opened at, twenty-three from version
+10 (section 7.12), per section 8; a verb the answer names outside those
+lines is logged and left out. The service reads the grant again at every verb, so a rule
 changed since the hello answers `not_granted`. **The trace door's state never gates a verb.** The relay
 of the paragraphs below runs only while the agent runs, so a closed door
 while the agent is unloaded is the normal state, and `load` must be askable
@@ -12269,7 +12286,9 @@ from a socket's existence**: a `show` answer is admin's word, a trace event
 is the agent's own record, and no surface labels either as inferred.
 
 **What crosses out of the agent is the trace, and admin-con reads it
-through the trace door, the relay the agent's start step launches.** The
+through the trace door, the relay the agent's start step launches.** What
+is said of the relay here and below stands below version 11 of the operator
+contract; from version 11 the trace is the feed of section 7.11. The
 trace crosses as NDJSON, one event per line, to a sink admin opens at load
 under root, per `weaver-admin-Spec` section 5, and the contract's section 3
 names a file as a conforming sink and the record behind it as the
@@ -12894,42 +12913,39 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 10, and falls back below it.** Each control connection
-opens naming version 10 (the loops by name, section 7.12). A service that speaks an
-earlier version alone refuses `version_unknown`, naming the versions it speaks. admin-con
-then opens at the highest of them below 10 for the life of that service's start, which is
-the `instance` that connection opened under: a later connection that meets another
-`instance` asks 10 again, since the restarted service may speak it. A service that refuses
-the kept version `version_unknown` has restarted speaking less: the kept version is dropped,
-and the opening goes again from 10 and steps down as a first opening does. A refusal naming no
-version below 10 stands as the refusal. At 9 admin-con names no loop: an install and a read
-are the loop `default`'s, the list and a removal are not asked, and it leaves the `named`
-capability out of its hello (section 7.12). At 8 it sends no channel's conversation either,
-and leaves the `conversation` and `hold` capabilities out of
-its hello and is sent no held turn's answer and no tables; at 7 it leaves the `move` capability out of
-its hello and runs an `install_prompt` on `seed`; at 6 it reads no run's time too, and the
-answer says none; at 5 it leaves the `seed` capability out of
-its hello; at 4 it asks the fifteen lines and leaves
-the `check` capability out too; at 3 it asks the twelve and leaves `prompt` out
-too; at 2 it asks the ten and leaves `gate` out too; at 1 it asks the eight verbs alone
-and leaves `loop` out too (section 8), so the console reads the loop, gate-con's
-enrollment, the prompt, the model's check or the state's seed as "not here yet" on that
-agent, never as a failure. **A trace or log connection opens at 1**, which every service speaks and which
-version 2 leaves unchanged, so neither waits on a refusal at a service of version 1 (the
-loop's carry, child 2).
-At version 2 the grants answer names ten lines, the eight and then `install-loop` and
-`read-loop`; at version 3 twelve, the ten and then `gate-request` and `gate-adopt`; at
-version 4 fifteen, the twelve and then `seed`, `read-prompt` and `list-save-points`; at
-version 5 sixteen, the fifteen and then `check-model`; at version 6 the same sixteen, its
-one ask being `seed`'s; at version 7 the same sixteen again, its final lines carrying
-the run's time; at version 8 eighteen, the sixteen and then `lay-schema` and
-`install-state`; at version 9 twenty-two, the eighteen and then `release-turn`,
-`refuse-turn`, `install-tables` and `set-conversation`; at version 10 twenty-three, the
-twenty-two and then `remove-loop`; and the hello's ceiling carries every one the answer
-names. A ceiling of twenty-three is the listener's bound exactly (`CEILING_BOUND`), and a test pins the bound to
-the lines admin-con's version can name, so a later version's lines move it in the same act.
-The bound only loosens here, so no hello it admitted before is refused, and no stored row
-holds it.
+**admin-con opens at version 11, and falls back below it.** Each control connection opens naming
+version 11 (the trace's feed, section 7.11, which changes no control exchange). A service that
+speaks an earlier version alone refuses `version_unknown`, naming the versions it speaks.
+admin-con then opens at the highest of them below 11 for the life of that service's start, which
+is the `instance` that connection opened under: a later connection that meets another `instance`
+asks 11 again, since the restarted service may speak it. A service that refuses the kept version
+`version_unknown` has restarted speaking less: the kept version is dropped, and the opening goes
+again from 11 and steps down as a first opening does. A refusal naming no version below 11 stands
+as the refusal. At 10 every control ask stands as at 11. At 9 admin-con names no loop: an install
+and a read are the loop `default`'s, the list and a removal are not asked, and it leaves the
+`named` capability out of its hello (section 7.12). At 8 it sends no channel's conversation
+either, and leaves the `conversation` and `hold` capabilities out of its hello and is sent no
+held turn's answer and no tables; at 7 it leaves the `move` capability out of its hello and runs
+an `install_prompt` on `seed`; at 6 it reads no run's time too, and the answer says none; at 5 it
+leaves the `seed` capability out of its hello; at 4 it asks the fifteen lines and leaves the
+`check` capability out too; at 3 it asks the twelve and leaves `prompt` out too; at 2 it asks the
+ten and leaves `gate` out too; at 1 it asks the eight verbs alone and leaves `loop` out too
+(section 8), so the console reads the loop, gate-con's enrollment, the prompt, the model's check
+or the state's seed as "not here yet" on that agent, never as a failure. **A trace or log
+connection opens at 1**, which every service speaks and which version 2 leaves unchanged, so
+neither waits on a refusal at a service of version 1 (the loop's carry, child 2). At version 2
+the grants answer names ten lines, the eight and then `install-loop` and `read-loop`; at version
+3 twelve, the ten and then `gate-request` and `gate-adopt`; at version 4 fifteen, the twelve and
+then `seed`, `read-prompt` and `list-save-points`; at version 5 sixteen, the fifteen and then
+`check-model`; at version 6 the same sixteen, its one ask being `seed`'s; at version 7 the same
+sixteen again, its final lines carrying the run's time; at version 8 eighteen, the sixteen and
+then `lay-schema` and `install-state`; at version 9 twenty-two, the eighteen and then
+`release-turn`, `refuse-turn`, `install-tables` and `set-conversation`; at version 10
+twenty-three, the twenty-two and then `remove-loop`; and the hello's ceiling carries every one
+the answer names. A ceiling of twenty-three is the listener's bound exactly (`CEILING_BOUND`),
+and a test pins the bound to the lines admin-con's version can name, so a later version's lines
+move it in the same act. The bound only loosens here, so no hello it admitted before is refused,
+and no stored row holds it.
 
 **The bytes are carried, and checked at each end.**
 - **On the link, the bytes are base64 in a frame.** The server sends admin-con an
@@ -13494,9 +13510,9 @@ connector's bullets (C3b, on the same word).
   upgraded service opens at 8 is `not_started` before a byte is written, and the line is
   judged at admin-con's next hello. Below 8 the line is `seed`, refused outside the ceiling
   in `admit`'s own words. The invoker checks a schema's and a state's frame again before it
-  writes, and never sends either to a service below 8. `seed_state` stays the alias of `install_state` at
-  versions 8 and 9 and runs on `seed` (section 7.10). A `verb` frame naming `lay-schema` or `install-state`
-  is the server's defect, answered `not_started` and never run, as for the other framed
+  writes, and never sends either to a service below 8. `seed_state` stays the alias of
+  `install_state` from version 8 on and runs on `seed` (section 7.10). A `verb` frame naming
+  `lay-schema` or `install-state` is the server's defect, answered `not_started` and never run, as for the other framed
   lines.
 - **The fake service speaks 8 and later** (`link::fake_service`; 9 since section 7.10), as the
   contract's section 8.10 sets for a fake: at 8 the eighteen lines, a `lay_schema` judged by its digest and the grammar and
@@ -13673,11 +13689,10 @@ the panel a person answers from is section 6.3's.
     contract names). admin-con parses no refusal class of admin's.
   - A `verb` frame naming `release-turn`, `refuse-turn` or `install-tables` is the server's
     defect, answered `not_started` and never run, as for the other framed lines.
-- **`seed_state` stays the alias of `install_state` at versions 9 and 10** (the
+- **`seed_state` stays the alias of `install_state` from version 8 on** (the
   contract's section 8.16): the same frame, run on the root program's `seed` line and
-  reading the grant of `seed`, as at 8. This connector sends a `seed_state` only to a
-  service below 8. The contract's version 11 drops the alias, so admin-con sends none on a
-  connection it opens at 11.
+  reading the grant of `seed`, as at 8. Its removal moves to a later version, not yet named
+  (section 7.11), so this connector sends one to any service from version 6.
 - **The fake service speaks 9 and 10** (`link::fake_service`), as the contract's section
   8.10 sets for a fake, version 9's third ask and version 10's in section 7.12:
   - the twenty-two lines at 9;
@@ -15149,7 +15164,7 @@ attempt and no restart is needed; without the re-read the guidance could
 never take effect. **Only the link's members change at a re-install**: a
 re-read config naming another agent or plane than the one the connector
 runs for is refused and logged, and the credential in hand kept, since the
-rest of the connector (gate-con's socket, admin-con's relay socket and
+rest of the connector (gate-con's socket, admin-con's service socket and
 invoker) stays bound to the agent it started for, and dialing as another
 would file one agent's traffic under another's row. **A client config
 names its row by identity**: `register` and `rotate` write the row's
@@ -18115,7 +18130,7 @@ ran.
 | the schema is laid and the state installed at version 8 (section 7.9): admin-con states `move` only where its service opened at 8 or later, the grants name eighteen lines and the listener's ceiling bound holds them, a `lay_schema` frame is checked against its digest, the schema grammar, its version and its origin and an `install_state` frame as a seed before a byte reaches the service, each its own ask on `lay-schema` or `install-state`, and an `install_prompt` at 8 runs on `install-state`, its ceiling carrying that line, and is answered to the server under `seed`, a drop read by the line its own connection ran it on, and a `verb` frame naming either new line is refused | perturbations, each measured 2026-12-15: `src/link/admin_con_tests.rs`, `admin_con_lays_the_schema_and_installs_the_state_at_version_8`: drop the schema's check at admin-con's intake, and the refused file reaches the invoker; admit the prompt's install under `seed` at 8, and the `outside_ceiling` answer never comes; leave the prompt's outcome named as the service names it, and the answer names `install-state`; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: leave `lay-schema` out of the lines a `verb` frame may not name, and it is admitted as a plain verb; `src/link/service_invoker_tests.rs`, `a_dropped_prompt_install_is_read_by_its_connections_line`: read a dropped install by the line the grants' version names, and its run under `seed` at a service restarted at 7 is taken as not its own; `a_prompt_install_runs_on_no_line_the_hello_did_not_judge`: drop the check of the hello's judgment, and the prompt runs on `install-state`; `the_invokers_own_checks_stop_a_schema_and_a_state_before_sending`: drop `lay_schema`'s digest check or `install_state`'s seed check, and the frame reaches the service, or either version 8 arm of `Sent::needs`, and a version 7 service is asked; `admin_con_lays_the_schema_and_installs_the_state_at_version_8`, also: admit the prompt as if every hello stated `move`, and a hello at 7 lets the upgraded service run it on `install-state`, or let a hello below 8 take the version 8 refusal, and its words name version 8; `src/link/admin_service_tests.rs`, `the_ceiling_bound_holds_every_line_admin_con_names`: leave the bound at sixteen, and it fails; `a_schemas_frame_is_judged_by_its_members_and_its_grammar`: drop the origin's printable check, and an origin holding a tab passes; `src/link/service_transcript_tests.rs`, `the_invoker_speaks_version_8s_lines`: order `lay_schema`'s members version after origin, and the transcript's server holds no such line and the lay is not answered. `src/link/service_transcript_tests.rs` pins the version 8 lines byte for byte |
 | the move is asked from the schema's page (sections 2.13, 6.4 and 7.9): `lay-schema` and `install-state` join the vocabulary and an unedited `operator`, an edited one left; Lay schema sends the staged file as saved, its number and its identity as the origin, only once every named query proves, refused before any record where none is staged, a query does not prove or another version is laid, and stale (409) where the page read another; the door checks `schema_laid`'s digest, length, version, origin and `again` against what was sent and the latest laid answer names the version laid, an answer this server cannot keep said on the page; once a lay is answered a staging of another version is refused; Install state sends the prompt, every head and each table of the version laid with its live rows in key order, every row judged against that version first, a row holding a column its table does not declare or an integer past 2^63 - 1 said with its table and key and refused before any record or frame, as are none laid, a staged version not the one laid, a keyed entry named as a laid table or a part of one, more than 32 entries, a frame past its bound, two rows holding one key and a table past 61,440 bytes, a held change 409; it is switched off unless the config turns it on, the page saying so and the route answering 403 with no record; once a lay is answered Seed keeps the switch too, and never sends an entry named as a laid table or a part of one; the grants are read on the move's own lines, each before the store's lay or install, so a stale form from a person without the line is 403 with its record, never 409 or 422; the Move pane is read only when opened; both go only to a connection that stated `move`, and a plain `verb` naming either is refused; and at version 8 the prompt's install is judged on `install-state`'s line | perturbations, each measured 2026-12-15: `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the proof's refusal in `SchemaLay::new`, and the unproved file's button is not disabled for its query; keep no answer in the lay's task, and the page names no version laid; `install_state_sends_the_laid_tables_rows_and_keeps_the_save_point`: drop the route's switch, and the default server's post is judged (422) rather than refused 403; drop the pane's switch, and the default page says no schema is laid rather than switched off; give the connection's `record_outcome` no save point (measured 2026-12-18), and the answer's row is missing; `a_row_out_of_the_laid_schema_is_refused_before_anything_is_sent`: leave a refused row out of the frame instead of refusing it, and the extra column's row leaves Install state offered; read an `integer` column's unsigned value as fitting, and the row past 2^63 - 1 does too; drop the table's bound, and the long table is said refused rather than waiting for its parts; `the_move_goes_only_to_a_connection_that_stated_move`: drop the `move` capability's check in `connection_check`, and the lay is asked of the version 7 connection; `at_version_8_the_prompts_install_is_judged_on_install_state`: judge the install on `seed` at every version, and the ceiling of `seed` alone sends it; `a_laid_answer_out_of_what_was_sent_is_refused_at_the_door`: leave the origin, the digest, the length or the version out of the door's `schema_laid` check, or take any `again`, and that answer is taken; `once_laid_seed_waits_for_the_switch_and_sends_no_table_named_entry`: drop the switch's check in Seed's `prepared`, and the default server's Seed is not refused for the switch; drop the table-name check, and the entry keyed by the table is offered; `a_person_without_the_moves_lines_is_refused_under_the_hold`: read Install state's grant on `seed`, and the install is sent; judge Install state's grant before the store's install on `show`, and the stale form is answered 409 (2026-12-20); `the_grant_of_lay_schema_is_judged_before_the_lay`: judge Lay schema's grant on `show`, and the lay with nothing staged is answered 422 (measured 2026-12-20, #489); `install_states_other_refusals_come_before_any_record`: drop the part's shape from `names_a_table`, and the entry keyed `node.2` is offered; `install_state_waits_while_a_change_is_held`: answer the held change 422, and the post's status is not the conflict; `a_staging_of_another_version_is_refused_once_a_lay_is_answered`: drop the lay's check in `stage_schema`, and the other version is staged; `an_answer_this_server_cannot_keep_is_said_on_the_page`: say nothing of an unkept lay answer, or of an unkept save point, and the page's outcome lacks its sentence; read a save point that cannot be read back as unkept (measured 2026-12-18), and the page says it was not kept rather than that it could not check; `the_move_pane_is_read_only_when_it_is_opened`: read the pane open on every draw, and the closed page offers Lay schema; `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the move's lines, and the post naming `lay-schema` is not refused; `src/link/prompt_asks_tests.rs`, `the_prompt_lines_are_never_asked_as_plain_verbs`: drop the move's two from the typed lines, and `lay-schema` is not refused; `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: read the ceiling on `seed` at version 8, and the ceiling of `seed` alone offers the install; `src/store/identity_tests.rs`, `the_unedited_operator_gains_the_moves_lines_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened |
 | a held turn's answer and the tables are carried at version 9 (section 7.10): admin-con states `hold` at 9 and above alone, a service kept below its version that restarts speaking less is stepped down to again, a `held_turn` frame's run and turn are checked against their bound and an `install_tables` frame against its digest and its one member before a byte reaches the service, each its own ask on its answer's line or on `install-tables`, and a service of version 8 is sent neither | perturbations, each measured 2026-12-16: `src/link/admin_service_tests.rs`, `a_held_turns_identity_and_the_tables_frame_are_judged_by_their_bounds`: drop the tables frame's one-member test, and an object of two members passes; `src/link/service_hold_tests.rs`, `a_held_turns_answer_is_carried_as_sent_and_answered_as_admin_wrote_it`: send a release as a refusal, and the ask runs on `refuse-turn`; `a_held_turn_is_checked_before_a_byte_is_sent`: drop the invoker's run and turn check, and the service refuses the frame `ask_malformed`; `the_tables_are_carried_as_sent_and_answered_as_admin_wrote_it`: send the tables as an `install_state`, and the answer is not `install-tables`' at exit 0; `the_tables_are_checked_before_a_byte_is_sent`: drop the invoker's tables check, and the frame reaches the service; `a_version_8_service_is_sent_neither`: drop `Sent::needs`'s arm for the held turn, and the version 8 service refuses it `ask_unknown`; `src/link/service_invoker_tests.rs`, `a_service_that_restarts_speaking_less_is_stepped_down_to_again`: return a kept version's `version_unknown` as it stands, and the ask after the restart is refused `version_unknown` rather than stepped down; `src/link/admin_con_tests.rs`, `admin_con_takes_a_held_turns_answer_and_the_tables_at_version_9`: drop the run and turn check at admin-con's intake, or state `hold` at every hello, and it fails |
-| a channel's conversation and the loops by name are carried at version 10 (section 7.12): admin-con opens at 10, the grants name twenty-two lines at 9 and twenty-three at 10 and the listener's ceiling bound holds them, a `set_conversation` goes as sent on its own line, `null` clearing, a channel or a conversation out of its grammar sent nothing and a service of version 8 sent none, an install, a read and a removal name their loop at 10 and below it lay and read `default` alone, a loop's name or cap out of its grammar sent nothing, a header naming another loop and a list out of its shape faults, a removal asked on `remove-loop`, the fake refusing a line naming a member twice, and the transcript pinned at versions 1 to 10 and spoken at 9 and 10 | perturbations, each measured 2026-12-18: `src/link/admin_service_tests.rs`, `the_ceiling_bound_holds_every_line_admin_con_names`: leave the bound at twenty-one, and it fails; `src/link/service_named_tests.rs`, `the_loop_name_and_the_conversation_are_judged_by_the_grammar`: let `is_loop_name` take `wires`, and it fails; `a_list_of_the_loops_is_judged_by_its_shape`: drop the name-order test, and the list out of order passes; `the_loops_are_laid_read_listed_and_removed_by_name`: send the install's cap below version 10 alone, and the install's answer names a cap of 8; let the fake refuse a list's member beside the principal, and the list naming `since` is refused; `a_loop_name_or_cap_outside_the_grammar_is_sent_nothing`: drop the invoker's name check from the removal, and the fake is asked; let the fake refuse a name or a cap below version 10, and the install naming `triage` at 9 is refused; `a_version_9_service_names_no_loop`: drop `Sent::needs`'s arm for a named install, and the install of `triage` asked of the version 9 service lays `default`; `a_header_naming_another_loop_or_a_list_out_of_shape_is_a_fault`: judge the header without the loop asked, and the frame of `other` is carried; `a_removal_is_asked_on_its_own_line` (the fake's fidelity to the contract, since admin-con never names the root line): run the removal on `install-loop`, and the loop is removed; `a_channels_conversation_is_carried_as_sent`: drop the invoker's conversation check, and the fake is asked `c 1`; `a_line_naming_a_member_twice_is_malformed`: drop the fake's repeated-member test, and the removal naming `evil` then `triage` is taken; `src/link/service_transcript_tests.rs`, `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `install_loop`'s `name` after `principal`, and the named install's line is named; `the_invoker_speaks_version_9_and_10s_lines`: send the named install with no `name` at version 10, and the server holds no such line and the install did not run |
+| a channel's conversation and the loops by name are carried at version 10 (section 7.12): the grants name twenty-two lines at 9 and twenty-three at 10 and the listener's ceiling bound holds them, a `set_conversation` goes as sent on its own line, `null` clearing, a channel or a conversation out of its grammar sent nothing and a service of version 8 sent none, an install, a read and a removal name their loop at 10 and below it lay and read `default` alone, a loop's name or cap out of its grammar sent nothing, a header naming another loop and a list out of its shape faults, a removal asked on `remove-loop`, the fake refusing a line naming a member twice, and the transcript pinned at versions 1 to 10 and spoken at 9 and 10 | perturbations, each measured 2026-12-18: `src/link/admin_service_tests.rs`, `the_ceiling_bound_holds_every_line_admin_con_names`: leave the bound at twenty-one, and it fails; `src/link/service_named_tests.rs`, `the_loop_name_and_the_conversation_are_judged_by_the_grammar`: let `is_loop_name` take `wires`, and it fails; `a_list_of_the_loops_is_judged_by_its_shape`: drop the name-order test, and the list out of order passes; `the_loops_are_laid_read_listed_and_removed_by_name`: send the install's cap below version 10 alone, and the install's answer names a cap of 8; let the fake refuse a list's member beside the principal, and the list naming `since` is refused; `a_loop_name_or_cap_outside_the_grammar_is_sent_nothing`: drop the invoker's name check from the removal, and the fake is asked; let the fake refuse a name or a cap below version 10, and the install naming `triage` at 9 is refused; `a_version_9_service_names_no_loop`: drop `Sent::needs`'s arm for a named install, and the install of `triage` asked of the version 9 service lays `default`; `a_header_naming_another_loop_or_a_list_out_of_shape_is_a_fault`: judge the header without the loop asked, and the frame of `other` is carried; `a_removal_is_asked_on_its_own_line` (the fake's fidelity to the contract, since admin-con never names the root line): run the removal on `install-loop`, and the loop is removed; `a_channels_conversation_is_carried_as_sent`: drop the invoker's conversation check, and the fake is asked `c 1`; `a_line_naming_a_member_twice_is_malformed`: drop the fake's repeated-member test, and the removal naming `evil` then `triage` is taken; `src/link/service_transcript_tests.rs`, `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `install_loop`'s `name` after `principal`, and the named install's line is named; `the_invoker_speaks_version_9_and_10s_lines`: send the named install with no `name` at version 10, and the server holds no such line and the install did not run |
 | the faces' asks are carried from the server (sections 7.12, 2.13): a loop's install or read by name, the list and a removal go only to an admin-con that stated `named`, a channel's conversation only to one that stated `conversation`, and the tables' install only to one that stated `hold`, each where the person's grants and the ceiling carry its line, each refusal one record; `install-tables`, `set-conversation` and `remove-loop` join the vocabulary and an unedited `operator`, an edited one left, `observer` never, and none is a plain verb on the page; a name, a cap, a channel and a conversation are judged when the ask is made; each has its first record and its record beside it before its frame (`loop_install`'s name and cap, `laid_loop_removal`, `conversation_set`, the tables' four records), each append-only, and the tables' save point kept beside its record with the `ok` outcome, in one transaction, whatever became of the waiter; the door checks each answer against the ask (a read answers its loop, a list its list, `loop_removed`, `conversation_kept` and `tables_installed` what was sent); the last kept conversation of a channel is its set answered `ok` last; the tables' frame carries the ten the laid schema declares, judged as Install state judges them, and none without `routes`; and admin-con carries the five frames to its invoker, stating `conversation` from version 9 and `named` from 10 | the judging at the ask is read by `src/link/faces_asks_tests.rs`, `a_name_a_cap_and_a_conversation_are_judged_when_the_ask_is_made` (a test, no perturbation measured), and a read by name and a removal carry a `LoopName`, whose one constructor is the check, pinned by `src/link/listener.rs`'s doctests on it: an act built from a bare string, or a `LoopName` built around the check, does not compile (#471); perturbations, each measured 2026-12-18: `src/link/faces_asks_tests.rs`, `the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_grant_carry_them`: drop the listener's `named` check, and the read by name is not refused for an admin-con that stated none; drop its `conversation` check, and the set is not refused; drop the tables' install's need of `hold`, and it is not refused (each a refusal answered at once, so the test fails and does not wait); `a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their_records_stand`: write no removal's record, and the record is missing; read a record naming no loop as naming none, and its name is not `default`; drop `laid_loop_removal`'s update trigger in `0079`, and its row is rewritten; `the_loop_door_judges_a_read_and_a_list_by_the_ask`: drop the door's check of the loop asked, or its judging of the list, and the answers draw no refusal frame; drop the laid loop's check of its name and cap, and a cap of 64 draws none; drop the cap from `loop_installed`'s check, and an answer naming another cap draws none; `a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_kept`: read the latest set without its kept outcome, and the refused set is taken as the channel's value; drop the conversation from `conversation_kept`'s check, and the answer naming another draws no refusal frame; order the kept sets by when they were asked, and of two people's sets in flight at once the one answered first is taken; drop `conversation_set`'s update trigger in `0079`, and its row is rewritten; `the_tables_install_reaches_admin_con_with_its_records`: drop `tables_install_answer`'s update trigger in `0079`, and its save point is rewritten; give the connection's `record_outcome` no save point, and none stands beside the record; `the_tables_save_point_is_kept_with_its_outcome_whatever_became_of_the_waiter`: give `record_outcome` no save point, and the dropped waiter's record stands `ok` with none beside it; write the outcome and the save point in two transactions, and the refused save point leaves an `ok` alone; `src/link/state_install/tests.rs`, `the_tables_install_sends_the_fixed_tables_and_nothing_else`: drop the filter to the nine, and a table outside them is sent; `the_tables_install_judges_its_rows_as_install_state_does`: drop the `routes` test, and the schema without it is sent; `src/store/identity_tests.rs`, `the_unedited_operator_gains_the_faces_lines_and_an_edited_one_is_left`: drop the statement's subset test, and an operator an admin widened is rewritten; `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the three lines, and the test fails; `src/link/admin_con_tests.rs`, `admin_con_carries_the_faces_frames_at_version_10`: state `named` at every hello, and the version 9 service's hello names it |
 | a person's answer to a held turn goes through the held ask (sections 2.13 and 7.10): `release-turn` and `refuse-turn` join the vocabulary and an unedited `operator`, an edited one left and `observer` never; the answer is judged when made, and sent only where the grant, the ceiling and the `hold` capability carry its line, each answer on its own line so a role may carry `refuse-turn` alone, each refusal one record; its first record and a `held_answer` row naming the line, the run and the turn come before the frame, the row append-only; the answer is checked at the door against the run and the turn asked; and neither line, nor `install-tables`, is a plain verb on the page or in a `verb` frame | the answer's bounds are read by `src/link/held_turn_tests.rs`, `a_held_turns_answer_is_judged_when_it_is_made` (a test, no perturbation measured); perturbations, each measured 2026-12-16: `src/link/held_turn_tests.rs`, `a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the listener's `hold` check, or seed the two lines into `observer` in migration `0076`, and it fails; write no refusal's record, and the refusals' rows are missing; `a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse`: judge both answers on `refuse-turn`'s line, and the release is sent; `a_held_turns_answer_reaches_admin_con_and_its_record_names_the_turn`: write no `held_answer` row beside the first record, and the row is missing; `an_answer_naming_another_turn_is_refused_at_the_door`: take any answer at the door, and the answer naming another turn is taken; `a_held_turns_lines_are_never_asked_as_plain_verbs`: drop the three lines from `is_typed_line_as_verb`, and `release-turn` asked as a plain verb is not refused at once; `the_answers_record_holds_its_shape_and_is_append_only`: drop the turn's control-character check in `0076`, and a turn holding one is kept; `src/store/identity_tests.rs`, `the_unedited_operator_gains_a_held_turns_lines_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened; `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the two lines, and `release-turn` is among the page's verbs |
 | a held turn is read from the trace and cleared by its end (section 7.10): a `turn.path` record of state `held` sets the agent's hold, its deadline and identity required and its `by`, `english`, `ste` and `risky` optional, its texts cut at the trace's value bound; it clears on `released` or `refused` for its run and turn and on no other turn's end, on a record of another run, on a `not_held` naming it, and on an unloaded `show` asked after it was read or, for a hold read from an opening's replay, whenever asked | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `a_held_record_is_read_whole`: read the risky verb from `word`, and the rows differ; `a_held_record_without_its_texts_or_risky_is_a_hold`: require `ste`, and the record is read as malformed; require the English, and a loop's `hold` record is read as malformed; `a_held_record_without_its_deadline_or_identity_sets_no_hold`: drop the run's shape check, and a run of 257 bytes is a hold; `the_held_texts_are_cut_at_the_bound`: drop the cut, and the English is kept whole; `a_released_or_refused_record_is_the_holds_end`: read `refused` as any other record, and its end is not seen; `the_hold_clears_on_its_end_or_a_record_of_a_later_run`: clear on any end, and the hold goes on another turn's end; `a_not_held_or_a_later_unloaded_show_clears_the_hold`: clear on an unloaded `show` whenever it was asked, and a `show` asked before the live hold clears it; clear a replayed hold only by the ask's time, and the replayed hold stands; `src/link/held_turn_tests.rs`, against the real listener and a fake admin-con, `the_hold_is_read_from_the_trace_and_cleared_by_its_end`: read no hold in the listener's event landing, and the hold never stands; `a_not_held_or_an_unloaded_show_clears_the_hold`: clear nothing at a `not_held`, and the hold stands after it; `a_hold_rebuilt_from_the_backfill_clears_on_the_admissions_unloaded_show`: clear a replayed hold only by the ask's time, and the hold rebuilt at the admission stands |

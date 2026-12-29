@@ -14969,6 +14969,13 @@ packed. A test fails where a second place builds the path of a run's file.
 | The trace store page | Shows the run "in pack 3", with the packed size, and a list of packs |
 | The hooks' read of one turn (section 2.17) | Reads through the one function |
 
+**WeaverAnalysis reads no pack.** Weaver Web gives it the plain bytes of each whole run through the
+one function: one pipe for each run, each with a writer of its own, or one run alone on standard
+input. A rebuild needs every run back along its chain, so it may need several packs, and Weaver
+Web refuses it in words, naming the pack, where one of them is deleted. **No page gives
+`replay-plan` or `replay-result` a pipe yet**: as WeaverAnalysis stands on 2026-12-29 the two hang
+on one, and its next act mends that.
+
 **Deleting a pack** is a person's act, an `operator` holder's as a drop is, and it says what goes
 with it. It is written in this order:
 
@@ -14991,9 +14998,10 @@ unload's: the words are then "ended by a forced unload" and not "ended in a cras
 crashed run lives on, that `load` line says, and the page and the manifest repeat it as one of
 three:
 
-- the load says how many changes it landed over the save point, and the last of their sequence
-  numbers (WeaverAgent's #966, its state Spec section 3.1): "ended in a crash. Its changes up to
-  line N live on in the next run, M of them";
+- the load names the run whose changes it landed over the save point and the last of their
+  sequence numbers (WeaverAgent's #966, its state Spec section 3.1): "ended in a crash. Its
+  changes up to line N live on in the next run". The load says a count too, and the words leave
+  it out: after two crashes in a row it counts the changes of both runs;
 - the load says none, as where an older save point was named: "ended in a crash. Nothing of it
   lives on";
 - the load says nothing of it, as every load before write-behind: "ended in a crash. The next

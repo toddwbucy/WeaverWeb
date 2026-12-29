@@ -818,3 +818,70 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     let page = talk(&o, &o.bea_session).await;
     assert!(!page.contains("memory lost"), "{page}");
 }
+
+/// **The loop's own text keeps its lines and its spaces, in one width**
+/// (Spec 6.6): where it is just answered, though the trace's close comes
+/// after the gate's, its start too, and where the turn is read again. A decode's text is
+/// drawn as the model's.
+///
+/// Perturbations (each measured 2026-12-29): wait for no close, and the
+/// answer is drawn as a decode's; draw every reply alike, and neither is;
+/// wait only for a turn that the window holds, and one whose start is late
+/// is drawn as a decode's.
+#[tokio::test]
+async fn the_loops_own_text_keeps_its_columns() {
+    const FOUND: &str = "Conversations 2 to 3 of 3, the newest first.\n No.  Date        Exchanges  Subject\n   3  2026-12-28         40  The code for the locker\nTo read one: /find conversation 3";
+    let Some(o) = operated_with(&["show", "stop"], Duration::from_secs(8)).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let digest = crate::link::admin_service::sha256_hex(FOUND.as_bytes());
+    let words = json!({"reply": {"text_sha256": digest}, "reply_text": FOUND});
+    let replies = [
+        (words.clone(), true),
+        (json!({"reply": {"decode": 1}}), false),
+        (words, true),
+    ];
+    for (i, (mut closes, own)) in replies.into_iter().enumerate() {
+        let (turn, seq) = (format!("t-{i}"), 10 * i as u64);
+        let placed = posted(&o, "turn", form(&[("text", "/find conversations")]));
+        let (id, _) = take_turn(&mut gate).await;
+        let asked = json!({"request": "/find conversations"});
+        let late = i == 2;
+        if !late {
+            landed(&o, seq + 1, &turn, "turn.started", asked.clone());
+        }
+        let page = talk(&o, &o.bea_session).await;
+        if !own {
+            landed(&o, seq + 2, &turn, "message.assistant", text(FOUND));
+        }
+        let mut answers = close("answered", Some(FOUND), None, None);
+        (answers.run, answers.turn) = (Some("run-1".into()), Some(turn.clone()));
+        gate.send(FromClient::Turn {
+            id,
+            close: Some(answers),
+            error: None,
+        })
+        .await;
+        // The trace's close is late, and the answer waits for it.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if late {
+            landed(&o, seq + 1, &turn, "turn.started", asked);
+        }
+        closes["close"] = json!("clean");
+        landed(&o, seq + 3, &turn, "turn.closed", closes);
+        let (status, _, body) = placed.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let drawn = match own {
+            true => format!(r#"<p class="talk-said own">{FOUND}</p>"#),
+            false => format!(r#"<p class="talk-said">{FOUND}</p>"#),
+        };
+        assert!(body.contains(&drawn), "{body}");
+        // A page that drew the turn unanswered reads it as the past does.
+        if !late {
+            let (_, read) = again(&o, &page, &o.bea_session).await;
+            assert!(read.contains(&drawn), "{read}");
+        }
+    }
+}

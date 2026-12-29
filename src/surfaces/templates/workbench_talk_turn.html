@@ -6,7 +6,7 @@
   <p class="chat-turn"><b>{% if t.system %}the system{% else %}a person{% endif %}</b> <span>{{ asked }}</span></p>
   {%- endif %}
   {%- if let Some(said) = t.said %}
-  <p class="talk-said">{{ said }}</p>
+  <p class="talk-said{% if t.own %} own{% endif %}">{{ said }}</p>
   {%- endif %}
   <p class="talk-note">{% if t.system %}The system asked this as the agent was unloaded, and no person did. {% endif %}{% if let Some(note) = t.note %}{{ note }} {% endif %}{% if let Some(at) = t.at %}<time>{{ at }}</time>{% endif %}</p>
 </div>

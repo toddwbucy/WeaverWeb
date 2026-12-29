@@ -82,6 +82,8 @@ pub struct PastTurn {
     /// by what it lacks: the last turn before its run's `unload`, closed
     /// clean with no reply, with no `loop.ask` and no fault of the loop's.
     pub system: bool,
+    /// Its reply is the loop's own words and no text of the model's.
+    pub own: bool,
 }
 
 /// One run's turns, oldest first.
@@ -348,14 +350,15 @@ impl Open {
         };
         let said = said.filter(|text| !text.is_empty());
         let nothing = matches!(self.reply, Reply::Nothing);
-        let own = match self.reply {
-            Reply::Own(own) => Some(own),
+        let words = match self.reply {
+            Reply::Own(words) => Some(words),
             _ => None,
         };
+        let own = words.is_some();
         PastTurn {
             key,
             asked: self.asked,
-            answer: match (own, said, self.closed) {
+            answer: match (words, said, self.closed) {
                 (Some(Ok(words)), _, Some(_)) => Answer::Said(words),
                 (Some(Err(why)), _, Some(_)) => Answer::Closed(why.to_owned()),
                 (None, _, Some(_)) if nothing => Answer::Closed(NOTHING.to_owned()),
@@ -367,6 +370,7 @@ impl Open {
             },
             at,
             system,
+            own,
         }
     }
 }

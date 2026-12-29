@@ -842,3 +842,35 @@ fn a_loop_that_passed_its_cap_is_said_with_the_cap() {
         "the agent's loop reached its limit of 8 model calls in one turn"
     );
 }
+
+/// **A reply is known for the loop's own words by its close** (Spec 6.6),
+/// also where the record holds their digest alone, and a decode is not one.
+#[test]
+fn a_reply_in_the_loops_own_words_is_known() {
+    let digest = crate::link::admin_service::sha256_hex(b"a  b");
+    for (reply, own) in [
+        (
+            json!({"close": "clean", "reply": {"text_sha256": digest}, "reply_text": "a  b"}),
+            true,
+        ),
+        (
+            json!({"close": "clean", "reply": {"text_sha256": digest}}),
+            true,
+        ),
+        (json!({"close": "clean", "reply": {"decode": 1}}), false),
+        (json!({"close": "clean", "reply": null}), false),
+        (json!({"close": "clean"}), false),
+    ] {
+        let lines = [
+            started("t", 5),
+            assistant("t", "a  b"),
+            event("t", "turn.closed", 9, reply.clone()),
+        ];
+        let events: Vec<Value> = lines
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
+            .collect();
+        let turn = turn_of(events.iter(), &key("t")).unwrap();
+        assert_eq!(turn.own, own, "{reply}");
+    }
+}

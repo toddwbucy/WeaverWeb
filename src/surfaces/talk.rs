@@ -157,6 +157,8 @@ struct TurnView {
     swapped: bool,
     /// The system asked it, as the agent was unloaded.
     system: bool,
+    /// The reply is the loop's own text, whose columns stand by its spaces.
+    own: bool,
     asked: Option<String>,
     said: Option<String>,
     /// How it closed where it did not answer whole, or that it runs.
@@ -379,6 +381,7 @@ fn view(turn: PastTurn, drawn: Option<&TurnKey>, swapped: bool) -> TurnView {
         drawn: here,
         swapped,
         system: turn.system,
+        own: turn.own,
         asked: turn.asked,
         said,
         note,
@@ -667,6 +670,7 @@ async fn now(
             drawn: true,
             swapped: true,
             system: false,
+            own: false,
             asked: None,
             said: None,
             note: Some(LEFT.to_owned()),
@@ -721,9 +725,36 @@ async fn turn(
         Ok(placed) => placed,
         Err(refused) => return refused,
     };
-    let events = seams.windows.snapshot(&agent).unwrap_or_default();
-    let running = in_flight(&events, &placed.row);
+    let mut events = seams.windows.snapshot(&agent).unwrap_or_default();
     let shown = placed.shown;
+    // **Whose words an answer is, the trace's close alone says** (Spec 6.6),
+    // and it comes by another way than the gate's: it is waited for a second
+    // at most, and only from an agent whose trace the window holds.
+    let answered = shown.close.as_ref().filter(|c| c.kind == "answered");
+    let answered = answered.and_then(|c| {
+        Some(TurnKey {
+            run: c.run.clone()?,
+            turn: c.turn.clone()?,
+        })
+    });
+    for _ in 0..20 {
+        let closed = |turn: &TurnKey| {
+            events.iter().any(|e| {
+                e.kind.as_deref() == Some("turn.closed")
+                    && e.turn.as_deref() == Some(turn.turn.as_str())
+                    && e.run.as_deref() == Some(turn.run.as_str())
+            })
+        };
+        if events.is_empty() || answered.as_ref().is_none_or(closed) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        events = seams.windows.snapshot(&agent).unwrap_or_default();
+    }
+    let own = answered
+        .and_then(|turn| in_window(&events, &turn))
+        .is_some_and(|turn| turn.own);
+    let running = in_flight(&events, &placed.row);
     let late = shown.status == StatusCode::ACCEPTED;
     // **A turn that outlasts the page's wait is drawn where it stands**
     // (Spec 6.6), and the foot then names it, so its answer, or what a stop
@@ -807,6 +838,7 @@ async fn turn(
         drawn: now.is_some(),
         swapped: false,
         system: false,
+        own,
         asked: None,
         said,
         note,

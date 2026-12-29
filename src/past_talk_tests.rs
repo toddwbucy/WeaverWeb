@@ -149,6 +149,13 @@ fn assistant(turn: &str, text: &str) -> String {
     event(turn, "message.assistant", 0, parts(text))
 }
 
+/// The ask of the turn's nth decode, which stands after its own lines.
+fn decoded(turn: &str, n: u64) -> String {
+    let value = json!({"decode": n, "text": "", "finish": "completed"});
+    let ask = json!({"ask": "decode", "tag": n, "value": value});
+    event(turn, "loop.ask", 0, ask)
+}
+
 fn closed(turn: &str, close: &str, reason: Option<&str>) -> String {
     let payload = json!({ "close": close, "reason": reason });
     event(turn, "turn.closed", 0, payload)
@@ -644,7 +651,9 @@ user: my dog eats at six" },
             ),
             event("t", "message.user", 0, found.clone()),
             assistant("t", "At six."),
+            decoded("t", 1),
             assistant("t", "a note to itself"),
+            decoded("t", 2),
             event("t", "turn.closed", 0, close),
         ];
         let events: Vec<Value> = lines
@@ -682,6 +691,175 @@ user: my dog eats at six" },
     assert!(moved.contains("do not match their digest"), "{moved}");
     assert!(!moved.contains("seven"), "{moved}");
     assert!(drawn(Value::Null).contains("no answer"));
+}
+
+/// **The answer is what the last generation of the decode the close names
+/// wrote** (Spec 6.6). A decode that uses a tool writes a text for each
+/// round, and one that failed may write none, so the texts are not counted:
+/// the asks are. Where an ask's value is a digest alone its place among the
+/// asks tells it, in a turn read whole with no gap in it. Where the record
+/// does not tell, that is said and no text is shown; an answer with no text
+/// is said so too.
+///
+/// Perturbations (each measured 2026-12-29): count the texts, and the words
+/// before the tool are drawn; take a decode's first text, and they are too;
+/// count the asks in a turn whose first are gone, and another decode's text
+/// is drawn; pass a gap over, and the same; draw the last text where no ask
+/// stands, and a text is drawn for it; say a wordless answer as a turn that
+/// closed, and it is not the sentence.
+#[test]
+fn an_answer_is_what_its_own_decode_wrote_last() {
+    const SIX: &str = "It is six.";
+    const UNTOLD: &str =
+        "The trace does not tell which of the model's texts was the answer, so none is shown.";
+    const WORDLESS: &str = "The model's answer held no text.";
+    let ask = |payload: Value| event("t", "loop.ask", 0, payload);
+    let digested =
+        || ask(json!({"ask": "decode", "tag": 1, "value_sha256": "ab", "value_bytes": 9}));
+    let capped = || ask(json!({"ask": "decode", "tag": 9, "value": {"capped": 1}}));
+    let failed =
+        || ask(json!({"ask": "decode", "tag": 1, "value": {"decode": 1, "halted": "refused"}}));
+    let flush = || ask(json!({"ask": "flush", "tag": 7, "value": true}));
+    let gap = || "{\"n\":0,\"gap\":{\"lines\":5,\"bytes\":500}}\n".to_owned();
+    let words = |said: &str| assistant("t", said);
+    // One decode of two generations, a tool between them.
+    let six = |ask: String| {
+        let tool = event("t", "gate.request", 0, json!({"name": "clock"}));
+        vec![words("I look at the clock."), tool, words(SIX), ask]
+    };
+    let one = |n: u64| six(decoded("t", n));
+    // What stands in the turn, the decode its close names, what is drawn,
+    // and what is where the turn's first `gone` lines have left the window.
+    for (why, lines, n, whole, gone, cut) in [
+        ("a tool", one(1), 1, SIX, 1, SIX),
+        (
+            "a tool, and a decode after it",
+            [one(1), vec![words("a note"), decoded("t", 2)]].concat(),
+            1,
+            SIX,
+            1,
+            SIX,
+        ),
+        (
+            "a first decode that failed",
+            [vec![failed(), flush()], one(2)].concat(),
+            2,
+            SIX,
+            3,
+            SIX,
+        ),
+        (
+            "a first decode that failed after its tool",
+            [vec![words("I try."), failed()], one(2)].concat(),
+            2,
+            SIX,
+            3,
+            SIX,
+        ),
+        (
+            "digests alone",
+            [
+                vec![words("first"), digested()],
+                six(digested()),
+                vec![words("a note"), digested()],
+            ]
+            .concat(),
+            2,
+            SIX,
+            3,
+            UNTOLD,
+        ),
+        (
+            "digests alone, one of them lost",
+            [
+                vec![words("first"), gap()],
+                six(digested()),
+                vec![words("a note"), digested()],
+            ]
+            .concat(),
+            2,
+            UNTOLD,
+            3,
+            UNTOLD,
+        ),
+        (
+            "its last text lost",
+            vec![words("I look at the clock."), gap(), decoded("t", 1)],
+            1,
+            UNTOLD,
+            2,
+            UNTOLD,
+        ),
+        (
+            "lines lost before it",
+            [vec![words("a note"), gap()], one(2)].concat(),
+            2,
+            SIX,
+            3,
+            SIX,
+        ),
+        (
+            "a decode past the cap",
+            [six(digested()), vec![capped()]].concat(),
+            1,
+            SIX,
+            1,
+            UNTOLD,
+        ),
+        (
+            "a decode that wrote nothing",
+            vec![failed()],
+            1,
+            UNTOLD,
+            1,
+            UNTOLD,
+        ),
+        ("no such ask", one(1), 2, UNTOLD, 1, UNTOLD),
+        (
+            "asks and no decode",
+            vec![words(SIX), flush()],
+            1,
+            UNTOLD,
+            1,
+            UNTOLD,
+        ),
+        (
+            "an answer with no text",
+            vec![words("I look at the clock."), words(""), decoded("t", 1)],
+            1,
+            WORDLESS,
+            1,
+            WORDLESS,
+        ),
+        ("no ask at all", vec![words(SIX)], 1, UNTOLD, 1, UNTOLD),
+    ] {
+        let close = json!({"close": "clean", "reply": {"decode": n}});
+        let close = event("t", "turn.closed", 9, close);
+        let all = [vec![started("t", 5)], lines, vec![close]].concat();
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("run.ndjson");
+        std::fs::write(&path, all.concat()).unwrap();
+        let length = all.concat().len() as u64;
+        let mut read = crate::past_talk::read_run(path, 1, length, 20, 1 << 20, 64).turns;
+        assert_eq!(read.len(), 1, "{why}");
+        let held: Vec<Value> = all[gone..]
+            .iter()
+            .filter_map(|l| {
+                serde_json::from_str::<Value>(l)
+                    .unwrap()
+                    .get("event")
+                    .cloned()
+            })
+            .collect();
+        let window = turn_of(held.iter(), &key("t")).unwrap();
+        for (turn, drawn) in [(read.remove(0), whole), (window, cut)] {
+            match turn.answer {
+                Answer::Said(said) => assert_eq!((said.as_str(), drawn), (drawn, SIX), "{why}"),
+                Answer::Closed(said) => assert_eq!(said, drawn, "{why}"),
+                _ => panic!("{why}: read as another answer"),
+            }
+        }
+    }
 }
 
 /// **Every reason a turn stops for is said in plain words** (Spec 6.6), each

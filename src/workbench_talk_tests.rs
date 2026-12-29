@@ -855,6 +855,8 @@ async fn the_loops_own_text_keeps_its_columns() {
         let page = talk(&o, &o.bea_session).await;
         if !own {
             landed(&o, seq + 2, &turn, "message.assistant", text(FOUND));
+            let ask = json!({"ask": "decode", "tag": 1, "value": {"decode": 1}});
+            landed(&o, seq + 3, &turn, "loop.ask", ask);
         }
         let mut answers = close("answered", Some(FOUND), None, None);
         (answers.run, answers.turn) = (Some("run-1".into()), Some(turn.clone()));
@@ -870,7 +872,7 @@ async fn the_loops_own_text_keeps_its_columns() {
             landed(&o, seq + 1, &turn, "turn.started", asked);
         }
         closes["close"] = json!("clean");
-        landed(&o, seq + 3, &turn, "turn.closed", closes);
+        landed(&o, seq + 4, &turn, "turn.closed", closes);
         let (status, _, body) = placed.await.unwrap();
         assert_eq!(status, StatusCode::OK, "{body}");
         let drawn = match own {

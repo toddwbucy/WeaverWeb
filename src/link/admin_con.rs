@@ -6,10 +6,12 @@
 //! admin-con, the management plane's connector (Spec sections 7.2 and 8):
 //! beside the agent as its own unprivileged service user, a client of the
 //! server's listener over the link with the admin credential the register
-//! verb minted. It reads the agent's trace through the relay's door
-//! (`link::relay`), relays every event with its position, replays from the
-//! acknowledged position at every opening of the door, and marks every
-//! discontinuity; it declares its ceiling in the hello, exactly what
+//! verb minted. It reads the agent's trace through the weaver-admin
+//! service's socket: at the operator contract's version 11 as the feed
+//! (`link::feed_door`), and below it through the relay (`link::relay`),
+//! relaying every event with its position, replaying from the acknowledged
+//! position at every opening of the door and marking every discontinuity.
+//! It declares its ceiling in the hello, exactly what
 //! its invoker's `grants` answers; and it answers verb asks through that
 //! invoker, one at a time, each answer placed in the stream at its
 //! invocation.
@@ -21,13 +23,13 @@
 //! verb (`weaver-admin-operator-contract` section 8). This module owns the
 //! order around it: the process-wide invocation slot, the verb bound, and
 //! the orderly stop, which invokes nothing (Spec 7.2, 8, 2.14). No file is
-//! read: the record reaches admin-con through the relay alone.
+//! read: the record reaches admin-con through the service's socket alone.
 //!
 //! **One task owns the door and the connection's outbound stream**, so
 //! everything admin-con sends, trace events and verb answers alike, is one
-//! ordered stream (Spec 7.2): an answer is emitted after a drain to the
-//! relay's heartbeat and before anything read after the invocation, and
-//! only one verb runs at a time.
+//! ordered stream (Spec 7.2): an answer is emitted after a drain (to the
+//! feed's `idle`, or the relay's heartbeat) and before anything read after
+//! the invocation, and only one verb runs at a time.
 
 use crate::link::admin_log;
 use crate::link::admin_service::{self, HeldAnswer, OnFull};
@@ -465,7 +467,7 @@ pub trait Invoker: Send + Sync + 'static {
             ),
         }))
     }
-    /// **Install the eight tables alone** (the contract's section 8.18), a
+    /// **Install the fixed tables alone** (the contract's section 8.18), a
     /// verb ask by `install-tables` in everything, its frame already
     /// checked by admin-con. An invoker that carries no install answers
     /// `not_started`.
@@ -2386,7 +2388,7 @@ enum AskKind {
         run: String,
         turn: String,
     },
-    /// The eight tables installed alone: the frame's digest and bytes,
+    /// The fixed tables installed alone: the frame's digest and bytes,
     /// checked when it came.
     InstallTables {
         sha256: String,

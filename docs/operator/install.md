@@ -192,6 +192,16 @@ systemd-run --wait --pipe -p User=<server account> -p UMask=0077 -p StateDirecto
   <binaries>/weaver-web --config <config root>/config.toml authority init --san <name>
 ```
 
+**The config's `install_state` switch** is off unless the config sets it `true`. While off,
+three acts are refused with 403: **Install state** on an agent's Schema page, **Install the
+tables** on its data cycle and, once a schema is laid on the agent, **Seed**. Lay schema and
+Install prompt do not read the switch. Neither does the Workbench's **Approve and install**,
+which installs an agent's first state (`docs/weaver-web-Spec.md` section 6.6).
+
+**Once the server runs, go to the Workbench first**, `/workbench`, where an admin makes an
+agent and talks to it. `weaver-web ... person bootstrap <name>` makes the first admin and
+prints their enrollment token.
+
 ### Taking a backup
 
 The trace store and the dump are taken together, the dump first:

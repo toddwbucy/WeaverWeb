@@ -10,9 +10,9 @@
 //! stored at each request, so a reload or a second window opens on the same
 //! one.
 //!
-//! **This act's second to fourth children**: the page with Pair, Model and
-//! Place, then Build and State ([`build`], [`state`]), then Loop and Load
-//! ([`loops`], [`load`]). Talk links the older page until its child lands.
+//! **Its steps**: Pair, Model and Place here, Build and State ([`build`],
+//! [`state`]), Loop and Load ([`loops`], [`load`]), and Talk, a page of its
+//! own (`surfaces::talk`).
 
 pub(super) mod build;
 mod load;

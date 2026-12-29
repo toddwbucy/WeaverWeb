@@ -46,19 +46,18 @@ Weaver-Web has three inputs and no others:
 - **admin (the management plane)** carries the lifecycle verbs (`show`, `validate`, `load`,
   `unload`, `stop`, `save-point`, `restore` and `force-unload`, each offered on the agent's
   page where the person's grants and the connection's ceiling carry it) and the agent's
-  trace, which lands in
-  the sink admin opens at load and is read through the relay the agent's start step
-  launches. Contract: `weaver-admin-operator-contract`. Reached only through **admin-con**.
-  There is no admin socket; the verbs are fixed command lines the box's sudo rule grants,
-  and the relay is the trace's door.
+  trace. Contract: `weaver-admin-operator-contract`. Reached only through **admin-con**,
+  which asks the weaver-admin service on the box's local socket for the grants, the verbs, the
+  trace and the admin log (Spec 7.2). From the contract's version 11 the trace is the
+  service's feed, which this server keeps (Spec 7.11); below it, the relay's.
 - **weaver-analysis** reads the diagnostic record and sends finished records here: a
   per-position series (turn, ordinal, token, entropy, surprisal) and a per-generation summary.
   Contract: `weaver-analysis-web-contract`. They land in this repository's own Postgres store.
 
 **The connectors are this repository's** (design session 2026-09-30, operator 2026-10-01).
 gate-con and admin-con are two binaries that stand on the agent's box and are the one party
-that reaches it: gate-con dials the gate socket, admin-con runs the verbs through the box's
-sudo rule and reads the trace through its relay socket. gate-con is the operator's name for what the whiteboard called web-con. Both are
+that reaches it: gate-con dials the gate socket, admin-con dials the weaver-admin service's
+socket. gate-con is the operator's name for what the whiteboard called web-con. Both are
 **clients** of this server's listener over a mutually authenticated link, and the server
 keeps a register of agents with two credentials per agent. The design is Spec section 8 and
 the brief named above. Both binaries stand: `gate-con` (act 3) and `admin-con` (act 6),
@@ -76,30 +75,33 @@ deposits first (a trace plus its state store, as a replay), then build live view
   agent binary, even during development. A connector's tests use a fake at the socket, never
   an agent; the server's tests use fake connectors holding minted credentials.
 - **No credential, box path, or security posture enters the repository.** Credentials are
-  minted on the server at registration and dropped into a client's config file by an install
-  script; the server keeps fingerprints and never keys. The connectors authenticate; the gate
-  and admin authorize. A product constant that a merged profile or format in the suite
-  repository states is not a box path (operator's ruling of 2026-11-17): the appliance
-  profile's two fixed mount points, which `weaver-survey/1` names, may stand in the code
-  and its fixtures. The operator's ruling of 2026-12-22 makes `/var/lib/weaver/trace`,
-  `/var/lib/weaver/state` and `/var/lib/weaver/models` Weaver Web's product defaults (Spec
-  8.5), which stand in the code, the install's units and the docs alike. A real machine's
-  paths, names and readings stay out.
-- **One privileged invocation in this repository, admin-con's sudo invoker, and nothing
-  else** (operator's ruling of 2026-10-03, revising the 2026-10-02 rule of no sudo at all;
-  #14, Spec 7.2). The box's strict per-agent sudo rule grants admin-con's own service user
-  exactly the fixed `weaver-admin <verb> <agent>` lines for its agent. The server sends an
-  abstract verb, never a command; admin-con maps it to the granted line, builds the command
-  from constants and the configured agent name alone, runs `sudo -n` with stdin closed, and
-  passes nothing about the person to the box. A root process parsing arguments that arrived
-  over a network is still where a CVE comes from, which is why nothing from the link enters
-  the command. The connectors run as dedicated service users, one per agent and plane, never
-  the operator's uid. Every verb passes three gates: this server's IAM, the ceiling admin-con
-  derives from the sudo rules (`sudo -n -l` on each exact line) and declares in its hello,
-  and the box's sudo rule itself (Spec 2.13 and 8). A turn needs a grant too and then passes
-  the gate's own admission. The register verbs act on the server and take their own path
-  (Spec 2.13). No group name, socket path, mode, uid or sudoers text enters this repository;
-  cite WeaverAgent's documents instead.
+  minted on the server at registration and dropped into a client's config and key files by an
+  install script, or signed for a key the box made (Spec 8.2); the server keeps fingerprints and
+  never keys. The connectors authenticate; the gate and admin authorize. A product constant that
+  a merged profile or format in the suite repository states is not a box path (operator's ruling
+  of 2026-11-17): the appliance profile's two fixed mount points, which `weaver-survey/1` names,
+  may stand in the code and its fixtures. The operator's ruling of 2026-12-22 makes
+  `/var/lib/weaver/trace`, `/var/lib/weaver/state` and `/var/lib/weaver/models` Weaver Web's
+  product defaults (Spec 8.5), which stand in the code, the install's units and the docs alike.
+  A real machine's paths, names and readings stay out.
+- **No privileged invocation in this repository** (operator's rulings of 2026-11-26, revising
+  the ruling of 2026-10-03 that admin-con's own invoker be the one; #14, Spec 7.2). Nothing
+  tracked runs a privilege-escalating program, calls the setuid family, sets a child's user or
+  group, or sets a setuid or setgid mode bit, with no exception (`tests/no_privilege.rs`).
+  admin-con asks the weaver-admin service on the box's local socket
+  (`link::service_invoker`); the service reads the grant itself at every verb and runs the
+  fixed lines. The server sends an abstract verb and a principal, never a command; admin-con
+  sends the service the verb, under the configured agent's name, and the principal for its
+  record. admin-con builds no command and runs no program, and nothing that crossed the link
+  reaches a command. A root process parsing arguments that arrived over a network is still
+  where a CVE comes from, which is why nothing from the link enters one. The person crosses to
+  the box only as the principal the service records. The connectors run as dedicated service
+  users, one per agent and plane, never the operator's uid. Every verb passes three gates:
+  this server's IAM, the ceiling admin-con takes from the service's `grants` answer and
+  declares in its hello, and the service's own read of the grant at the verb (Spec 2.13, 7.2
+  and 8). A turn needs a grant too and then passes the gate's own admission. The register
+  verbs act on the server and take their own path (Spec 2.13). No group name, socket path,
+  mode, uid or sudoers text enters this repository; cite WeaverAgent's documents instead.
 - **Do not edit WeaverAgent.** When a door contract lacks something, file an issue on
   `toddwbucy/WeaverAgent`, one issue per interface question, until the operator rules
   otherwise. Say what was measured, what is asked, and which document would have to move. The
@@ -174,6 +176,7 @@ cargo run -- --config <config.toml> agents                          # the regist
 cargo run -- --config <config.toml> person bootstrap <name>         # a person, their admin grant and a token, printed once
 cargo run -- --config <config.toml> person token <pe-id|name>       # a token for a person holding no passkey, printed once
 cargo run -- --config <config.toml> person reset <pe-id|name>       # clear a person's passkeys and print a token
+cargo run -- --config <config.toml> person sign-in-token <pe-id|name>  # printed once
 cargo run -- --config <config.toml> grant add <person> <role> [--agent <ag-id|box/name>]
 cargo run -- --config <config.toml> grant remove <person> <role> [--agent <ag-id|box/name>]
 cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
@@ -181,13 +184,8 @@ cargo run --bin gate-con -- --config <gate-con.toml>                # the data p
 cargo run --bin admin-con -- --config <admin-con.toml>              # the management plane's connector, on the agent's box
 ```
 
-- **DB-backed unit tests** (`store::read`, `store::plan`, `store::audit_tests`,
-  `store::identity_tests`, `host_tests`, `surfaces::record`, `passkeys_tests`,
-  `sign_in_tests`, `keys_tests`, `admin_tests`, `grants_tests`, `agents_tests`, `reading_tests`,
-  `verbs_tests`, `alerts_tests`, `entries_tests`, `transition_tests`,
-  `link::tests`, `link::server_asks_tests`,
-  `link::client_tests`, `link::admin_con_tests`, `link::verbs_audit_tests`, `link::feed_tests`, `link::catch_tests`,
-  `link::pairing_tests`, `enrollment_tests`)
+- **DB-backed unit tests** (those that take their store from `store::read::tests::store` or
+  `fresh_store`, or read `DATABASE_URL` themselves)
   connect to the database in `DATABASE_URL` and run the migrations. The link's tests run one at
   a time, since a listener's start resets every row's link state, which is the claim. Without that variable they print
   `skipped:` and **pass without testing anything**. To really exercise them, set
@@ -233,9 +231,10 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   library's `danger-credential-internals` feature is on for typed read access to a stored
   passkey's counter. The surfaces answer `Content-Security-Policy: script-src 'self'`, so no inline script
   and no `hx-on`.
-- **Run the server:** `cargo run -- --config <config.toml>`, where the config sets `listen`,
-  `link_listen` and `database`, with `authority_dir` (`/var/lib/weaver/state/authority`),
-  `silence_bound_secs` (60), `link_address` and `server_name` (`weaver-web`) optional (see
+- **Run the server:** `cargo run -- --config <config.toml>`, where the config sets `listen`
+  and `database`, with `link_listen` (`127.0.0.1:8081`), `authority_dir`
+  (`/var/lib/weaver/state/authority`), `silence_bound_secs` (60), `link_address` and
+  `server_name` (`weaver-web`) optional (see
   `ServerConfig` in `src/config.rs`). The server refuses to start without an authority at
   `authority_dir`; `authority init` makes one.
   Optional `tls_certificate` and `tls_key` (PEM paths) make the browser's listener serve TLS
@@ -265,48 +264,51 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   `src/listen.rs`'s, design section 3. Keep configs, certificates, keys,
   authorities and client configs out of the repository. Logging uses `RUST_LOG`,
   which defaults to `weaver_web=info,sqlx=warn`.
-- **gate-con** reads the file `register` wrote (`server`, `server_name`, `agent`, `agent_id`, `plane`,
-  `server_certificate`, `certificate`, `key`) plus `gate_socket`, the agent's gate socket, a
-  required box fact with no default, and optional `turns_in_flight` (4). `--config` has no
-  default either. It refuses to start on a config that is not a regular file of its own uid at
-  0600 or tighter, opened without following a symlink, or one minted for the admin plane. Its
-  tests (`link::client_tests`) run it in-process against a fake gate and the real listener;
-  no test reaches an agent.
-- **admin-con** reads the file `register` wrote plus three required box facts with no default,
-  `trace_socket` (the agent's trace relay, absolute), `weaver_admin` (the absolute path
-  the box's rule names) and `admin_log` (the agent's `admin.log`, absolute, read from
-  admin-con's start by `link::admin_log` on a thread of its own, O_NOFOLLOW, a regular
-  file, a truncation or replacement read from its start), and optional `backfill_bytes` (1 MiB, at most 256 MiB, the tail
-  relayed after a server restart and what an opening holds to replay without reading again),
-  `verb_bound_secs` (960, set above the box's load bound) and `stop_grace_secs` (1080, the
-  load bound, the unload bound and a margin). Same trust rule as gate-con's. It reads the
-  trace through the relay (`link::relay`: one request line, the header's identity, the
-  whole-record digest), reports the trace door in its hello and in `door` frames, takes every
-  opening as an admission of the trace (boundary at the first position at or past the
-  header's `length`, or at the relay's first heartbeat under a header naming none, an earlier
-  heartbeat or the read's deadline ending it sooner; then replay,
-  `show`, `caught_up`; only while no invocation is in flight), drains to a heartbeat before a
-  verb, relays with replay and marked discontinuities, and runs verbs
-  through `link::sudo_invoker`, the repository's one privileged invocation: `sudo -n
-  <weaver_admin> <verb> <agent>`, the hello's ceiling from `sudo -n -l` on each line, stdin
-  null, the child in its own session, never killed, and holding admin-con's one invocation
-  slot across reconnections until it is reaped. **A conduit** (Spec 2.14, ruling 3, of
-  2026-10-14): an orderly stop waits for that child within the grace and invokes nothing,
-  `unload` granted or not, and admin-con parses no refusal class of admin's. **The trace
-  header's `length`** (`toddwbucy/WeaverAgent#174`, read as optional so one admin-con serves
-  an older relay too) is the measure of an opening's boundary, from which the backfill's start
-  is taken (the first record boundary within `backfill_bytes` of it); the
+- **gate-con** reads the file `register` wrote (`server`, `server_name`, `agent`, `agent_id`,
+  `plane`, `server_certificate`, `certificate`) plus two required box facts with no default,
+  `key_file` (its key, absolute) and `gate_socket` (the agent's gate socket), and optional
+  `local_address` and `turns_in_flight` (4). `--config` has no default either. It refuses to
+  start on a config or key that fails the connector's trust rule (`client::read_trusted`: one
+  another party could write, swap or, for the key, read), or on a config minted for the admin
+  plane. Its tests (`link::client_tests`) run it in-process against a fake gate and the real
+  listener; no test reaches an agent.
+- **admin-con** reads the file `register` wrote plus `key_file` and one box fact with no
+  default, `admin_socket` (the weaver-admin service's socket, absolute; absent with no agent
+  laid, when the ceiling is empty, nothing is asked and no admin log is read), and optional
+  `models_dir` (where a model transfer lays files), `local_address`, `backfill_bytes` (1 MiB,
+  at most 256 MiB, the tail relayed after a server restart and what an opening holds to replay
+  without reading again), `verb_bound_secs` (960, set above the box's load bound),
+  `check_bound_secs` (7200, the model's check) and `stop_grace_secs` (1080, the load bound,
+  the unload bound and a margin). A config naming the retired `trace_socket`, `weaver_admin`
+  or `admin_log` is refused. Same trust rule as gate-con's. It reads `admin.log` through the
+  service (`link::admin_log`). It reads the trace through the service too: at the contract's
+  version 11 as the feed (`link::feed`, `link::feed_door`), and below it through the relay
+  (`link::relay`: one request line, the header's identity, the whole-record digest). On the
+  relay it reports the trace door in its hello and in `door` frames, takes every opening as an
+  admission of the trace (boundary at the first position at or past the header's `length`, or
+  at the relay's first heartbeat under a header naming none, an earlier heartbeat or the
+  read's deadline ending it sooner; then replay, `show`, `caught_up`; only while no invocation
+  is in flight), drains to a heartbeat before a verb, and relays with replay and marked
+  discontinuities. It asks verbs through `link::service_invoker` (over `link::admin_service`),
+  one control connection per ask, the hello's ceiling from the service's `grants`; after a
+  verb's connection drops, but for a `show`, it asks the service `run` for what came of it,
+  holding admin-con's one invocation slot, across reconnections, until the run is settled or
+  can no longer be read. **A conduit** (Spec 2.14,
+  ruling 3, of 2026-10-14): an orderly stop waits for that slot within the grace and invokes
+  nothing, `unload` granted or not, and admin-con parses no refusal class of admin's. **The
+  trace header's `length`** (`toddwbucy/WeaverAgent#174`, read as optional so one admin-con
+  serves an older relay too) is the measure of an opening's boundary, from which the
+  backfill's start is taken (the first record boundary within `backfill_bytes` of it); the
   drain before a verb stays on the heartbeat, since the contract places a reader's own act by
   the trace's events and never by the length. A writer that never idles gives the relay no
   heartbeat, so under a header naming no length an opening takes its boundary when its read's
   deadline passes, 25 s after its start (the 30 s opening bound less the 5 s reserved for
   verifying the server's position), and a
-  drain invokes at 10 s (`BOUNDARY_BOUND`, `VERIFY_RESERVE`, `DRAIN_BOUND`; `toddwbucy/WeaverAgent#88`). Its tests (`link::admin_con_tests`) run it against a fake
-  relay (`link::fake_relay`) serving a temporary trace file, the real listener and a fake
-  invoker, and
-  `link::sudo_invoker_tests` against a fake `sudo` generated at test time and first on the
-  child's `PATH` (a test build refuses to run without it); no test reaches an agent or a real
-  `sudo`.
+  drain invokes at 10 s (`BOUNDARY_BOUND`, `VERIFY_RESERVE`, `DRAIN_BOUND`;
+  `toddwbucy/WeaverAgent#88`). Its tests run it against the real listener, a fake relay
+  (`link::fake_relay`) serving a temporary trace file and a fake service (`link::fake_service`)
+  (`link::admin_con_tests`, `link::service_invoker_tests`, `link::feed_tests`); no test reaches
+  an agent or a real service.
 - **Register verbs** answer one JSON object on stdout with the exit status agreeing, the shape
   `weaver-admin` uses. `revoke` closes a live connection in a running server through the
   store's notification channel; nothing else links the verb's process to the server's.
@@ -315,12 +317,13 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   naming it after, and no act where the first cannot be written; `authority init` needs the
   store for this. The answer names its first record under `audit`.
 - **The host's identity commands** (`src/host.rs`, over `src/store/identity.rs` and
-  migration `0015`): `person bootstrap`, `person token`, `person reset`, `grant add`,
-  `grant remove` and `role set`, each audited as the host's like the register verbs (an
+  migration `0015`): `person bootstrap`, `person token`, `person reset`, `person sign-in-token`,
+  `grant add`, `grant remove` and `role set`, each audited as the host's like the register verbs (an
   `--author` of a person's whole `pe-` shape refused before any record, at every host command) and each
   writing under the identity exclusion, one advisory key (`IDENTITY_LOCK_KEY`). A token is
   printed once and stored as its digest; its lifetime is the config's
-  `enrollment_token_hours` (24, at most 168) or `--hours`. A person is named by `pe-` or by
+  `enrollment_token_hours` (24, at most 168) or `--hours`, and a sign-in token's is
+  `--minutes` (10, at most 60). A person is named by `pe-` or by
   name, matched in its canonical form (Unicode's compatibility caseless match). The
   last-admin rule binds the host. `store::identity_tests` and `host_tests` each run on a
   database of their own (`fresh_store`, named `wwt_...`, dropped at the end), since the
@@ -364,7 +367,8 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
 
 - **Reading an agent** (`src/surfaces/reading.rs` over `src/store/access.rs`; act 11, PR 6a),
   for every signed-in person (Agents in the nav): `GET /agents` lists the agents the person
-  holds a live grant on and no other; `GET /agents/{ag}` shows the register row and the
+  holds a live grant on and no other, and to an admin every agent and open setup;
+  `GET /agents/{ag}` shows the register row and the
   person's roles; `GET /agents/{ag}/trace` is the live view, an SSE stream of the listener's
   window (`Listener::windows`), not a record. An agent without a grant answers exactly as an
   unknown one (404); the identity is parsed first (400). The grant check runs at every read
@@ -401,7 +405,7 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   unload" (the `unload` only on exit 0 `save_point_taken` with its report's digest) or
   `force-unload` as the person's own asks, and never acknowledges. **The connectors'
   entries** (act 12, PR 2; `src/link/entries.rs`, migration `0020`): each line of
-  `admin.log` (with `own`, the line's `uid` or `peer_uid` against admin-con's `getuid()`)
+  `admin.log` (with `own`, the service's `through_service`)
   and each connector's own failure is an `entry` frame (run drawn at start, sequence),
   sent by the connection's pump (`Connection::carry`, 16 unacknowledged at most), kept
   until `entry_ack` (1024 entries, 1 MiB, oldest dropped and counted), taken once by the
@@ -430,21 +434,28 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   `TurnId`, `PositionKey`, `ArmId`, `PlanId`). `experiment.rs` holds staged and registered
   experiments; a registered one is immutable by type.
 - `src/surfaces/` holds the browser surfaces: Record, enrollment, sign-in, one's own
-  passkeys, reading an agent, and the admin's persons, grants and register. The router's
+  passkeys, reading an agent and its pages, the setup pages, the Workbench, and the admin's
+  pages. **The Workbench** (`GET /workbench`, `setup/workbench.rs` and `talk.rs`; Spec 6.6) is
+  where an admin makes an agent from Pair to Load (`/workbench/make`), and where a person with
+  a grant on an agent reads its talk and, where the grant carries `turn`, writes to it
+  (`/workbench/talk/{agent}`); the older pages still stand. The router's
   state is `Store` alone. A surface reads the store and never writes the recorded half, since
   runs and positions land only by ingest. A surface that needs a seam takes it as its own
   argument rather than widening the router state.
 - `surfaces/gate.rs` is the session gate. A session is a person's (migration `0017`): it
-  carries the person and the passkey it was opened with, under the `__Host-weaver_session`
+  carries the person and the passkey it was opened with (none where a sign-in token opened it),
+  under the `__Host-weaver_session`
   cookie (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`), its bearer stored only as a
   SHA-256 digest. Each use checks it closed, its person disabled, its passkey removed, open
   past `session_absolute_secs` or unused past `session_idle_secs`, closing the row where it
   ended, and refreshes its last use at most once a minute; `POST /sign-out` closes it. Every
   request but `GET` and `HEAD` must carry `Origin` equal to the configured `origin`, over the
   whole app (`gate::guard`). An authored row's author is the person's `pe-` identity, and
-  `Store::author` renders it. A session is opened by sign-in alone (`GET /sign-in`,
+  `Store::author` renders it. A session is opened by sign-in (`GET /sign-in`,
   `surfaces::sign_in`): name-first, the library's verification, the counter rule
-  (`passkeys::count`, a locked read, merge and write committed first), then `gate::open`. Per `docs/project/design-2026-10-07-iam.md`
+  (`passkeys::count`, a locked read, merge and write committed first), then `gate::open`; or,
+  where `sign_in` names `token`, by a token the host issued; or as the standing session of
+  `no_sign_in_as`, for development. Per `docs/project/design-2026-10-07-iam.md`
   section 6 and Spec 2.8.
 - The rendering approach is server-rendered askama templates (dirs in `askama.toml`) with htmx
   vendored into the binary via `include_bytes!`. There is no node toolchain and no
@@ -463,7 +474,9 @@ the reconnect policy of Spec 8). **admin-con landed on 2026-10-02** (act 6):
 `src/bin/admin-con.rs` over `link::admin_con`: the replay and `caught_up`, and the verb
 plane, one verb at a time with its answer placed at the invocation, behind an `Invoker`.
 **The sudo invoker landed in act 9a** (#17): `link::sudo_invoker` and the process-wide
-slot; act 12 made the orderly stop invoke nothing. **The relay client replaced the file tailer in act 9b**
+slot; act 12 made the orderly stop invoke nothing. On the operator's rulings of 2026-11-26
+that invoker left for the client of the weaver-admin service (`link::service_invoker`), and
+the slot stands. **The relay client replaced the file tailer in act 9b**
 (#17): `link::relay`, the door and its openings. The listener holds each connection's
 ceiling, asks `show` only where it is granted and at every opening of the door,
 each `show` audited as the server's (its first record committed before the frame, the
@@ -489,12 +502,12 @@ of which the hard boundaries forbid.
   The handoff's step 2 rewrites the charter for this repository and trims the Spec to the
   store, the read path and the link. Until then, use them as reference; where they conflict
   with the handoffs or the brief, the later document wins.
-  `README.md` is a pre-release stub. The repository's standing positions are in
-  `docs/project/positions-weaver-web.md`.
+  `README.md` is the operator's documentation of the pages, for what a page does not say
+  itself. The repository's standing positions are in `docs/project/positions-weaver-web.md`.
 - `docs/design/` holds the frontend design: the 2026-09-30 canvas under `canvas/`, and since
   2026-11-06 the design system under `system/`, whose README is the brand book, `tokens.json`
-  the six themes (Slate the default), `tokens.css` the same as custom properties, and
-  `palettes.md` the palette rulings with the `instrument.css` block. The rulings are PRD
+  the two themes (Dark, the default, and Light, since 2026-12-04), `tokens.css` the same as
+  custom properties, and `palettes.md` the palette and its measured contrast. The rulings are PRD
   section 3.0. Its two working copies are private artifacts named in `docs/design/README.md`.
 - `docs/project/inventory-weaver-web-code.md` is a register of the code against the Spec.
   `docs/project/issues-carried-2026-09-26.md` holds five frontend issues carried whole from

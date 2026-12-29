@@ -204,7 +204,7 @@ pub(crate) enum Act {
         run: String,
         turn: String,
     },
-    /// **The eight tables' install** (section 8.18), the bytes and the
+    /// **The fixed tables' install** (section 8.18), the bytes and the
     /// digest its ask named: exit 0 `tables_installed` naming the digest,
     /// the length and the save point published where they agree, and exit 1
     /// `tables_refused` naming `digest` where not. What an unscripted

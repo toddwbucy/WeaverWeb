@@ -37,6 +37,7 @@
   </div>
   <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML" hx-sync="this:drop">{% include "held_panel.html" %}</div>
   <div id="held-answer" aria-live="polite"></div>
+  {% include "workbench_talk_lost.html" %}
   <div id="talk-said" aria-live="polite"><div id="talk-not-stopped"></div></div>
   <div id="talk-forced" aria-live="polite"></div>
   <form id="bench-form" class="chat-compose" method="post" action="/agents/{{ agent_id }}/turn" hx-post="/workbench/talk/{{ agent_id }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="#bench-go button">
@@ -50,7 +51,7 @@
 </div>
 <div class="bench-foot" id="bench-foot">
   <button type="button" class="bench-more" popovertarget="bench-side">The agent so far</button>
-  <span>An answer is waited for {{ wait }} s here, and the agent goes on past that.</span>
+  <span>This page waits {{ wait }} s for an answer. The agent may take longer.</span>
   {% include "workbench_talk_foot.html" %}
   {% include "workbench_go.html" %}
 </div>

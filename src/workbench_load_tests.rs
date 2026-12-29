@@ -270,6 +270,16 @@ pub(crate) async fn looped(o: &mut Operated, setup: &str) {
     looped_with(o, setup, &LOOPS[0], "default").await;
 }
 
+/// karl made on the Workbench as far as Load, with ada an operator of his.
+pub(crate) async fn made_to_load() -> Option<Operated> {
+    let carried = [capability::LOOP, capability::NAMED, capability::MOVE];
+    let mut o = operated_saying(&CEILING, &carried).await?;
+    let (setup, karl) = laid(&mut o).await;
+    looped(&mut o, &setup).await;
+    started(&o, &karl).await;
+    Some(o)
+}
+
 /// A loop of the library's installed on karl by the Loop step's press, laid
 /// under `name`.
 pub(crate) async fn looped_with(o: &mut Operated, setup: &str, bare: &LibraryLoop, name: &str) {

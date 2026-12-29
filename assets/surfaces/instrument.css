@@ -1078,8 +1078,12 @@ body:has(> .bench) { display: flex; flex-direction: column; height: 100dvh; over
 .talk-turn { display: flex; flex-direction: column; gap: var(--space-2); }
 .bench-talk .chat-turn { align-self: flex-end; max-width: 85%; font: var(--type-prose); }
 .talk-said { max-width: 85%; padding: var(--space-2) var(--space-3); border-left: 4px solid var(--on); white-space: pre-wrap; }
+/* The loop's own text stands in columns by its spaces, so it is of one width and has the whole row. */
+.talk-said.own { max-width: 100%; box-sizing: border-box; font-family: var(--font-mono); }
 .talk-note, .talk-run { color: var(--dim); font: var(--type-cell); }
-#talk-said p, #talk-forced p { margin: 0; }
+#talk-said p, #talk-forced p, #talk-lost p { margin: 0; }
+#talk-lost { display: flex; align-items: center; gap: var(--space-4); }
+#talk-lost button { white-space: nowrap; }
 .talk-run { padding-top: var(--space-2); border-top: 1px solid var(--line); }
 .bench-stage .chat-compose textarea { font: var(--type-prose); }
 .bench-now { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; }
@@ -1137,6 +1141,9 @@ label.bench-pick:hover, a.bench-pick:hover { background: var(--surface-hover); }
 .bench-text { flex: 1; min-height: 160px; margin: 0; padding: var(--space-3); overflow: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--bg); color: var(--fg); font: var(--type-id); font-size: 15px; white-space: pre; resize: none; }
 .bench-text.bench-prose { font: var(--type-prose); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bench-read .note, .bench-read > p { margin: 0; }
+/* More text below or above the box's edge casts a shade there, which goes at
+   the text's own end. */
+textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) top / 100% 44px no-repeat local, linear-gradient(transparent, var(--bg) 70%) bottom / 100% 44px no-repeat local, linear-gradient(var(--faint), transparent) top / 100% 12px no-repeat scroll, linear-gradient(transparent, var(--faint)) bottom / 100% 12px no-repeat scroll, var(--bg); }
 .bench-queries { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--bg); }
 .bench-queries details + details { border-top: 1px solid var(--line); }
 .bench-queries summary { padding: var(--space-1) var(--space-3); font: var(--type-cell); line-height: 1.4; cursor: pointer; }
@@ -1188,6 +1195,7 @@ label.bench-pick:hover, a.bench-pick:hover { background: var(--surface-hover); }
   .bench-side h2 { font-size: 25px; }
   .talk-note, .talk-run { font-size: 20px; }
   .bench-talk .chat-turn, .talk-said, .bench-stage .chat-compose textarea { font-size: 23px; }
+  .talk-said.own { font-size: 19px; }
   .bench-foot .btn { height: 54px; font-size: 21px; }
   .bench-go button, .bench-go .btn { height: 60px; min-width: 260px; font-size: 24px; }
 }

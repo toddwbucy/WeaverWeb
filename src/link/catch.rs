@@ -343,6 +343,12 @@ fn run_identity(event: &serde_json::Value) -> Option<String> {
         .then(|| run.to_owned())
 }
 
+/// Whether the line is the fault an agent writes where its state stopped.
+fn says_state_lost(event: &serde_json::Value) -> bool {
+    text(event, "kind") == Some("fault")
+        && event.get("payload").and_then(|p| text(p, "case")) == Some("state_lost")
+}
+
 /// **The window's event for an `event` line** (Spec 7.11): the worker's
 /// line as the relay's records are, its sequence the agent's `sequence`
 /// where it carries one, else the line's number.
@@ -1045,6 +1051,7 @@ impl Catch {
                     end_hash: None,
                     closed: false,
                     file_bytes: 0,
+                    state_lost: None,
                     dropped: None,
                 });
                 file = File::Run(n);
@@ -1055,6 +1062,12 @@ impl Catch {
                     && text(event, "kind") == Some("load")
                 {
                     run.run_id = run_identity(event);
+                }
+                if let Some(run) = &mut f.run
+                    && run.state_lost.is_none()
+                    && says_state_lost(event)
+                {
+                    run.state_lost = Some(n);
                 }
                 out.push(Out::Event(window_event(n, event, n <= f.opened_at)));
             }

@@ -77,6 +77,15 @@ pub struct PastTurn {
     pub answer: Answer,
     /// When it started, by the trace's own clock.
     pub at: Option<DateTime<Utc>>,
+    /// **The system asked it and no person**: the turn in which an unload
+    /// has the agent sum up. The trace names it by no member, so it is known
+    /// by what it lacks: the last turn before its run's `unload`, closed
+    /// clean with no reply, with no `loop.ask` and no fault of the loop's.
+    pub system: bool,
+    /// Its reply is the loop's own words and no text of the model's: no
+    /// decode of the turn gave one. A loop may tidy the model's answer and
+    /// end with what is left, which the close names as its own words too.
+    pub own: bool,
 }
 
 /// One run's turns, oldest first.
@@ -176,9 +185,9 @@ pub(crate) async fn read_within(
 
 /// What one run's file gave.
 #[derive(Default)]
-struct OfRun {
+pub(crate) struct OfRun {
     /// Oldest first.
-    turns: Vec<PastTurn>,
+    pub(crate) turns: Vec<PastTurn>,
     /// The bytes taken from the file.
     bytes: u64,
     /// A turn, or bytes of this run, were left out.
@@ -189,7 +198,7 @@ struct OfRun {
 /// **One run's file from the end of what is committed**, at most `wanted`
 /// turns and `left` bytes. A file that is missing, short or failing is
 /// `unread`; what a short one still holds is read.
-fn read_run(
+pub(crate) fn read_run(
     path: PathBuf,
     run_n: u64,
     committed: u64,
@@ -201,6 +210,7 @@ fn read_run(
         wanted,
         open: HashMap::new(),
         out: OfRun::default(),
+        unloaded: false,
     };
     if let Err(e) = backwards.file(&path, committed, left, chunk) {
         // The kind alone: a number and a word, never a path or a line.
@@ -223,6 +233,10 @@ struct Open {
     /// Whether it closed clean.
     clean: bool,
     reply: Reply,
+    /// The loop asked something in it.
+    asks: bool,
+    /// The loop broke in it.
+    broke: bool,
 }
 
 /// **The reply a clean close names** (`weaver-trace-Spec` section 3).
@@ -267,6 +281,44 @@ fn own_words(reply: &Value, text: Option<&Value>) -> Result<String, &'static str
     }
 }
 
+/// **How a turn closed, for the person who talks** (Spec 6.6): a stop's
+/// reason in plain words (`weaver-trace-Spec` section 3, `StopReason`), and
+/// one this table does not hold as the trace spells it.
+fn talk_words(close: Option<&str>, reason: Option<&str>) -> String {
+    let plain = match (close, reason) {
+        (Some("stopped"), Some("directive")) => STOPPED,
+        // A break's fault, met before its close is said, makes it LOOP_STOPPED.
+        (Some("stopped"), Some("loop")) => LOOP_REFUSED,
+        // The ask that passed the cap says it, and gives capped_words its number.
+        (Some("stopped"), Some("capped")) => return capped_words(None),
+        (Some("stopped"), Some("unload")) => UNLOADED,
+        (Some("stopped"), Some("fault")) => "a fault in the agent ended this turn",
+        (Some("stopped"), Some("refused")) => "a part of the agent refused what this turn asked",
+        (Some("stopped"), Some("held")) => "this turn was held, and nobody released it",
+        _ => return closed_words(close, reason),
+    };
+    plain.to_owned()
+}
+
+/// A person's stop. The trace does not say whose.
+pub(crate) const STOPPED: &str = "stopped by a person";
+/// The loop broke: a `fault` of the case `loop_broken` stands before the close.
+pub(crate) const LOOP_STOPPED: &str = "the agent's loop stopped";
+/// The loop refused the turn and serves the next.
+pub(crate) const LOOP_REFUSED: &str = "the agent's loop refused this turn";
+/// **The loop passed its cap and gave no reply**, with the cap where it is
+/// known. A decode is a call of the model to the person who reads it.
+pub(crate) fn capped_words(cap: Option<u64>) -> String {
+    let calls = match cap {
+        Some(1) => "1 model call".to_owned(),
+        Some(n) => format!("{n} model calls"),
+        None => "model calls".to_owned(),
+    };
+    format!("the agent's loop reached its limit of {calls} in one turn")
+}
+/// The agent's unload ended the turn.
+pub(crate) const UNLOADED: &str = "the agent was unloaded before this turn ended";
+
 /// Where the reply was the loop's own words and the record holds none.
 const OWN: &str = "The loop answered in words of its own, and the trace keeps only their digest.";
 /// Where the words the record holds are not the ones its digest names.
@@ -276,8 +328,21 @@ const NOTHING: &str = "The agent chose to give no answer.";
 
 impl Open {
     /// The turn made of what was gathered, `whole` where its start was met,
-    /// without which its decodes cannot be counted.
-    fn turn(mut self, key: TurnKey, at: Option<DateTime<Utc>>, whole: bool) -> PastTurn {
+    /// without which its decodes cannot be counted, and `last` where only
+    /// its run's `unload` followed it.
+    fn turn(
+        mut self,
+        key: TurnKey,
+        at: Option<DateTime<Utc>>,
+        whole: bool,
+        last: bool,
+    ) -> PastTurn {
+        let decoded = self.said.iter().any(|text| !text.is_empty());
+        let system = last && !self.asks && !self.broke && matches!(self.reply, Reply::Nothing);
+        if system {
+            // Its summary went to no one, and is what there is to read of it.
+            self.reply = Reply::Unnamed;
+        }
         let named = match self.reply {
             Reply::Decode(n) if whole => self.said.len().checked_sub(n).filter(|_| n > 0),
             _ => None,
@@ -288,14 +353,15 @@ impl Open {
         };
         let said = said.filter(|text| !text.is_empty());
         let nothing = matches!(self.reply, Reply::Nothing);
-        let own = match self.reply {
-            Reply::Own(own) => Some(own),
+        let words = match self.reply {
+            Reply::Own(words) => Some(words),
             _ => None,
         };
+        let own = words.is_some() && !decoded;
         PastTurn {
             key,
             asked: self.asked,
-            answer: match (own, said, self.closed) {
+            answer: match (words, said, self.closed) {
                 (Some(Ok(words)), _, Some(_)) => Answer::Said(words),
                 (Some(Err(why)), _, Some(_)) => Answer::Closed(why.to_owned()),
                 (None, _, Some(_)) if nothing => Answer::Closed(NOTHING.to_owned()),
@@ -306,6 +372,8 @@ impl Open {
                 (_, None, None) => Answer::Open,
             },
             at,
+            system,
+            own,
         }
     }
 }
@@ -321,6 +389,7 @@ pub fn turn_of<'a>(
         wanted: 1,
         open: HashMap::new(),
         out: OfRun::default(),
+        unloaded: false,
     };
     for event in events.rev().filter(|event| key.names(event)) {
         backwards.event(event);
@@ -330,7 +399,7 @@ pub fn turn_of<'a>(
     started.or_else(|| {
         let mut held = backwards.open.remove(&key.turn)?;
         held.asked = None;
-        Some(held.turn(key.clone(), None, false))
+        Some(held.turn(key.clone(), None, false, false))
     })
 }
 
@@ -340,6 +409,8 @@ struct Backwards {
     wanted: usize,
     open: HashMap<String, Open>,
     out: OfRun,
+    /// The run's `unload` was met, so the run is over.
+    unloaded: bool,
 }
 
 impl Backwards {
@@ -397,6 +468,7 @@ impl Backwards {
 
     /// One event, the next one back.
     fn event(&mut self, event: &Value) {
+        self.unloaded |= event.get("kind").and_then(Value::as_str) == Some("unload");
         let (Some(turn), Some(kind)) = (
             event.get("turn").and_then(Value::as_str),
             event.get("kind").and_then(Value::as_str),
@@ -432,13 +504,29 @@ impl Backwards {
                     run: run.to_owned(),
                     turn: turn.to_owned(),
                 };
-                self.out.turns.push(held.turn(key, at, true));
+                let last = self.unloaded && self.out.turns.is_empty();
+                self.out.turns.push(held.turn(key, at, true, last));
             }
             // Met last first, so the one that stays is the first in the file.
             "message.user" => self.held(turn).asked = text_of(payload),
             "message.assistant" => {
                 let said = text_of(payload).unwrap_or_default();
                 self.held(turn).said.push(said);
+            }
+            "loop.ask" => {
+                let cap = payload.and_then(|p| p.get("value")?.get("capped")?.as_u64());
+                let held = self.held(turn);
+                held.asks = true;
+                if cap.is_some() && held.closed.as_ref() == Some(&capped_words(None)) {
+                    held.closed = Some(capped_words(cap));
+                }
+            }
+            "fault" if payload.and_then(|p| p.get("case")) == Some(&"loop_broken".into()) => {
+                let held = self.held(turn);
+                held.broke = true;
+                if held.closed.as_deref() == Some(LOOP_REFUSED) {
+                    held.closed = Some(LOOP_STOPPED.to_owned());
+                }
             }
             "turn.closed" => {
                 let word = |name| {
@@ -448,7 +536,7 @@ impl Backwards {
                         .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
                 };
                 let close = word("close");
-                let closed = closed_words(close.as_deref(), word("reason").as_deref());
+                let closed = talk_words(close.as_deref(), word("reason").as_deref());
                 let held = self.held(turn);
                 if held.closed.is_none() {
                     held.closed = Some(closed);

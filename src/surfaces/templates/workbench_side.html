@@ -2,9 +2,5 @@
     fixed, beside the stage in a wide window. -#}
 <aside id="bench-side" popover class="bench-side" aria-labelledby="bench-so-far">
   <h2 id="bench-so-far">The agent so far</h2>
-  <dl class="bench-facts">
-    {%- for (name, value) in side %}
-    <dt>{{ name }}</dt><dd>{% if let Some(value) = value %}{{ value }}{% else %}<span class="note">not yet</span>{% endif %}</dd>
-    {%- endfor %}
-  </dl>
+  {% include "workbench_side_facts.html" %}
 </aside>

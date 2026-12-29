@@ -199,7 +199,7 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_fragment(&body);
     assert!(body.contains("the first half"), "{body}");
-    assert!(body.contains("Stopped: directive."), "{body}");
+    assert!(body.contains("Stopped by a person."), "{body}");
     assert!(!body.contains(SAID), "the words are never answered back");
 
     let (status, body) = again(&o, &middle, &o.bea_session).await;
@@ -210,7 +210,7 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
         "{body}"
     );
     assert!(body.contains("the first half"), "{body}");
-    assert!(body.contains("The turn stopped: directive."), "{body}");
+    assert!(body.contains("Stopped by a person."), "{body}");
     // What the failed stop said and offered goes with the turn.
     let cleared = r#"<div id="talk-not-stopped" hx-swap-oob="true"></div>"#;
     assert!(body.contains(cleared), "{body}");
@@ -362,6 +362,9 @@ async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
     let body = decoded(&body);
     assert!(body.contains(r#"id="talk-drawn""#), "{body}");
     assert!(body.contains(r#"hx-swap-oob="true""#), "the foot: {body}");
+    // The foot's URL says what the notice shows, so it comes with the foot.
+    let notice = r#"<div id="talk-lost" aria-live="polite" hx-swap-oob="innerHTML"></div>"#;
+    assert!(body.contains(notice), "{body}");
     assert!(has_stop(&body), "{body}");
     let (status, _) = again(&o, &body, &o.bea_session).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -370,7 +373,7 @@ async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
     let (status, body) = again(&o, &body, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("round and round"), "{body}");
-    assert!(body.contains("The turn stopped: directive."), "{body}");
+    assert!(body.contains("Stopped by a person."), "{body}");
     assert!(!body.contains(SAID), "the page drew the words: {body}");
     assert!(!has_stop(&body), "{body}");
 
@@ -390,7 +393,7 @@ async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
     })
     .await;
     let (_, _, body) = placed.await.unwrap();
-    assert!(body.contains("Stopped: directive."), "{body}");
+    assert!(body.contains("Stopped by a person."), "{body}");
     landed(&o, 10, "t-3", "message.assistant", text("late words"));
     let stopped = json!({"close": "stopped", "reason": "directive"});
     landed(&o, 11, "t-3", "turn.closed", stopped);
@@ -453,6 +456,8 @@ async fn a_turn_is_known_by_its_run_and_its_name() {
     landed_in(&o, "r-new", 5, Some("u"), "turn.started", json!({}));
     let before = talk(&o, &o.bea_session).await;
     assert!(has_stop(&before) && before.contains(">Send<"), "{before}");
+    // The panel of an agent with no setup says its state in these words.
+    assert!(before.contains("<dd>loaded</dd>"), "{before}");
     state_is(&o, "unloaded").await;
     let page = talk(&o, &o.bea_session).await;
     assert!(!has_stop(&page), "{page}");
@@ -542,5 +547,341 @@ async fn talk_opens_on_the_past_for_every_person_with_a_grant() {
         let (status, _, body) = send_as(&o.rig.app, method, &uri, fields, &dora).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
         assert!(!body.contains("what was asked"), "{body}");
+    }
+}
+
+/// **A loop that failed and one that did not start are said with what to
+/// do** (Spec 6.6), in the words of `weaver-gate-world-contract` section 3:
+/// after the first the agent still runs, and after the second it needs a
+/// loop that works. A fault that names no turn moves nothing on the page,
+/// and any other reason is said as the agent spells it.
+///
+/// Perturbation (measured 2026-12-28): draw each close by its kind and its
+/// reason alone, and neither says what to do.
+#[tokio::test]
+async fn a_loop_that_failed_or_did_not_start_is_said_with_what_to_do() {
+    let Some(o) = operated(&["show", "stop"]).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let faulted = |seq, case: &str| {
+        let fault = json!({"case": case, "account": {"reason": "a break"}});
+        landed_in(&o, "run-1", seq, None, "fault", fault);
+    };
+    landed(&o, 1, "t-1", "turn.started", json!({"request": "before"}));
+    landed(&o, 2, "t-1", "turn.closed", json!({"close": "clean"}));
+    faulted(3, "loop_broken");
+    faulted(4, "loop_not_started");
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!has_stop(&page), "a fault is no turn: {page}");
+    assert!(page.contains(">Send</button>"), "{page}");
+
+    for (kind, reason, words) in [
+        (
+            "stopped",
+            "the agent's loop failed",
+            "The agent's loop stopped. You can send the message again: the agent starts its loop afresh.",
+        ),
+        (
+            "refused",
+            "the agent's loop did not start",
+            "The agent did not read this message: its loop did not start. Send it again to try once more. If the loop still does not start, unload the agent, install a loop that works, and load it again.",
+        ),
+        (
+            "stopped",
+            "the agent's loop refused the turn",
+            "The agent's loop refused this turn.",
+        ),
+        (
+            "stopped",
+            "the agent's loop reached its limit of 8 decodes in one turn",
+            "The agent's loop reached its limit of 8 model calls in one turn. Ask for less at once, or install the loop again with a higher limit.",
+        ),
+        (
+            "stopped",
+            "the agent's loop reached its limit of 1 decode in one turn",
+            "The agent's loop reached its limit of 1 model call in one turn.",
+        ),
+        (
+            "stopped",
+            "a reason of a later agent",
+            "Stopped: a reason of a later agent.",
+        ),
+        (
+            "stopped",
+            "the agent is unloading",
+            "The agent was unloaded before this turn ended.",
+        ),
+        (
+            "stopped",
+            "the operator stopped the turn",
+            "Stopped by a person.",
+        ),
+        (
+            "refused",
+            "no model is resident",
+            "The agent refused the message: no model is resident.",
+        ),
+    ] {
+        let placed = posted(&o, "turn", form(&[("text", SAID)]));
+        let (turn, _) = take_turn(&mut gate).await;
+        gate.send(FromClient::Turn {
+            id: turn,
+            close: Some(close(kind, None, Some(reason), None)),
+            error: None,
+        })
+        .await;
+        let (_, _, body) = placed.await.unwrap();
+        assert!(decoded(&body).contains(words), "{reason}: {body}");
+    }
+}
+
+/// **The strip and the panel follow the agent** (Spec 6.6): on a page
+/// already open, Load reads no longer done once the agent went down and done
+/// again once it is back, or its gate-con is, drawn once each time. A person who is no admin has
+/// no strip, and their panel follows alone.
+///
+/// Perturbations (each measured 2026-12-28): send the foot alone, and the open
+/// page goes on saying that the agent is loaded; read the agent's state and
+/// not its gate-con's, and the strip stays where gate-con went.
+#[tokio::test]
+async fn the_strip_and_the_panel_follow_an_agent_that_goes_down() {
+    let Some(o) = crate::workbench_load_tests::made_to_load().await else {
+        return;
+    };
+    // Load is done once the agent is loaded and gate-con is connected.
+    let gate = dial_gate(&o).await;
+    state_is(&o, "idle").await;
+    let strip = r#"id="bench-strip" aria-label="Steps" hx-swap-oob="true""#;
+    let panel = r#"id="bench-facts" hx-swap-oob="true""#;
+    for (session, admin) in [(&o.ada_session, true), (&o.bea_session, false)] {
+        let page = talk(&o, session).await;
+        assert_eq!(page.contains("<small>loaded</small>"), admin, "{page}");
+        assert!(page.contains("<dd>loaded</dd>"), "{page}");
+        assert!(!page.contains(strip) && !page.contains(panel), "{page}");
+
+        state_is(&o, "unloaded").await;
+        let (_, down) = again(&o, &page, session).await;
+        assert_eq!(down.contains(strip), admin, "{down}");
+        assert!(down.contains(panel), "{down}");
+        assert!(!down.contains("<small>loaded</small>"), "{down}");
+        assert!(!down.contains("<dd>loaded</dd>"), "{down}");
+        let (status, body) = again(&o, &down, session).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "drawn once: {body}");
+
+        // A turn's own state is no reason to draw them again.
+        state_is(&o, "active").await;
+        let (_, back) = again(&o, &down, session).await;
+        assert_eq!(back.contains("<small>loaded</small>"), admin, "{back}");
+        assert!(back.contains("<dd>loaded</dd>"), "{back}");
+        // What a forced unload said is over with it.
+        let over = r#"<div id="talk-forced" hx-swap-oob="innerHTML"></div>"#;
+        assert!(back.contains(over) && !down.contains(over), "{back}");
+        state_is(&o, "idle").await;
+        let (status, body) = again(&o, &back, session).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+
+    // **Load is done with gate-con connected alone**, so the strip follows
+    // that too.
+    let page = talk(&o, &o.ada_session).await;
+    let id: crate::store::AgentId = o.karl.parse().unwrap();
+    let store = o.rig.store();
+    drop(gate);
+    for _ in 0..200 {
+        if !store.agent(&id).await.unwrap().unwrap().gate.connected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (_, gone) = again(&o, &page, &o.ada_session).await;
+    assert!(gone.contains(strip), "{gone}");
+    assert!(!gone.contains("<small>loaded</small>"), "{gone}");
+    let _gate = dial_gate(&o).await;
+    let (_, back) = again(&o, &gone, &o.ada_session).await;
+    assert!(back.contains("<small>loaded</small>"), "{back}");
+}
+
+/// **An agent whose state stopped is said to have lost its memory until its
+/// next load** (Spec 6.6): on an open page, drawn once, with the forced
+/// unload where the person may ask it, in words of its own once it is
+/// unloaded, and no more once its next run begins.
+///
+/// Perturbations (each measured 2026-12-28): leave the foot's read without
+/// it, and an open page never says so; read any run of the agent's, and the
+/// next load does not clear it; offer the forced unload to everybody, and a
+/// person who may not ask it finds the button; go by the catalog alone, and
+/// an agent just loaded is said to have lost its memory.
+#[tokio::test]
+async fn a_lost_memory_is_said_until_the_next_load() {
+    let ceiling = ["show", "force-unload"];
+    let Some(mut o) = operated_with(&ceiling, Duration::from_secs(4)).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    sqlx::query("UPDATE role SET verbs = '{show,turn}' WHERE name = 'observer'")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = crate::host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let _gate = dial_gate(&o).await;
+    state_is(&o, "idle").await;
+    sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place) \
+         VALUES ('tf-00000000000000f1', $1, '00000000000000f1', 1)",
+    )
+    .bind(&o.karl)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let begins = async |run_n: i64| {
+        sqlx::query(
+            "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+             VALUES ('tf-00000000000000f1', $1, repeat('0', 64), $1 + 6)",
+        )
+        .bind(run_n)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    };
+    begins(2).await;
+
+    const SAYS: &str = "The agent no longer remembers this talk.";
+    const FORCE: &str = r#"value="force-unload""#;
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains(r#"id="talk-lost""#), "{page}");
+    assert!(!page.contains("memory lost"), "{page}");
+
+    sqlx::query("UPDATE trace_run SET state_lost = 5 WHERE run_n = 2")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let (_, said) = again(&o, &page, &o.bea_session).await;
+    assert!(said.contains(SAYS) && said.contains(FORCE), "{said}");
+    let (status, body) = again(&o, &said, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "drawn once: {body}");
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains(SAYS) && page.contains(FORCE), "{page}");
+    let page = talk(&o, &cara_session).await;
+    assert!(page.contains(SAYS) && !page.contains(FORCE), "{page}");
+    assert!(
+        page.contains("a person who may unload it by force"),
+        "{page}"
+    );
+
+    // Where nobody can ask it from here, no person is told to.
+    let held = "UPDATE agent SET admin_ceiling = $1";
+    let lifts = async |verbs: &[&str]| {
+        sqlx::query(held)
+            .bind(verbs)
+            .execute(&s.pool)
+            .await
+            .unwrap();
+    };
+    lifts(&["show"]).await;
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains("on the appliance itself"), "{page}");
+    assert!(!page.contains(FORCE), "{page}");
+    lifts(&ceiling).await;
+
+    // The button asks the person's own `force-unload`.
+    let pressed = posted(&o, "force", String::new());
+    let (_, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "force-unload");
+    let _ = outlasts(pressed, &mut [&mut o.admin_con]).await;
+
+    state_is(&o, "unloaded").await;
+    let (_, down) = again(&o, &said, &o.bea_session).await;
+    assert!(down.contains("before it was unloaded"), "{down}");
+    assert!(!down.contains(FORCE), "{down}");
+
+    // **The agent reads loaded before the catalog names its new run**: the
+    // window's run says that the loss is over.
+    state_is(&o, "idle").await;
+    sqlx::query("UPDATE trace_run SET run_id = 'run-1' WHERE run_n = 2")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    landed_in(&o, "run-1", 1, None, "load", json!({}));
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains(SAYS), "{page}");
+    landed_in(&o, "run-2", 2, None, "load", json!({}));
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!page.contains("memory lost"), "{page}");
+    begins(9).await;
+    let (_, back) = again(&o, &down, &o.bea_session).await;
+    assert!(back.contains(r#"id="talk-lost""#), "{back}");
+    assert!(!back.contains("memory lost"), "{back}");
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!page.contains("memory lost"), "{page}");
+}
+
+/// **The loop's own text keeps its lines and its spaces, in one width**
+/// (Spec 6.6): where it is just answered, though the trace's close comes
+/// after the gate's, its start too, and where the turn is read again. A decode's text is
+/// drawn as the model's.
+///
+/// Perturbations (each measured 2026-12-29): wait for no close, and the
+/// answer is drawn as a decode's; draw every reply alike, and neither is;
+/// wait only for a turn that the window holds, and one whose start is late
+/// is drawn as a decode's.
+#[tokio::test]
+async fn the_loops_own_text_keeps_its_columns() {
+    const FOUND: &str = "Conversations 2 to 3 of 3, the newest first.\n No.  Date        Exchanges  Subject\n   3  2026-12-28         40  The code for the locker\nTo read one: /find conversation 3";
+    let Some(o) = operated_with(&["show", "stop"], Duration::from_secs(8)).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let digest = crate::link::admin_service::sha256_hex(FOUND.as_bytes());
+    let words = json!({"reply": {"text_sha256": digest}, "reply_text": FOUND});
+    let replies = [
+        (words.clone(), true),
+        (json!({"reply": {"decode": 1}}), false),
+        (words, true),
+    ];
+    for (i, (mut closes, own)) in replies.into_iter().enumerate() {
+        let (turn, seq) = (format!("t-{i}"), 10 * i as u64);
+        let placed = posted(&o, "turn", form(&[("text", "/find conversations")]));
+        let (id, _) = take_turn(&mut gate).await;
+        let asked = json!({"request": "/find conversations"});
+        let late = i == 2;
+        if !late {
+            landed(&o, seq + 1, &turn, "turn.started", asked.clone());
+        }
+        let page = talk(&o, &o.bea_session).await;
+        if !own {
+            landed(&o, seq + 2, &turn, "message.assistant", text(FOUND));
+        }
+        let mut answers = close("answered", Some(FOUND), None, None);
+        (answers.run, answers.turn) = (Some("run-1".into()), Some(turn.clone()));
+        gate.send(FromClient::Turn {
+            id,
+            close: Some(answers),
+            error: None,
+        })
+        .await;
+        // The trace's close is late, and the answer waits for it.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if late {
+            landed(&o, seq + 1, &turn, "turn.started", asked);
+        }
+        closes["close"] = json!("clean");
+        landed(&o, seq + 3, &turn, "turn.closed", closes);
+        let (status, _, body) = placed.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let drawn = match own {
+            true => format!(r#"<p class="talk-said own">{FOUND}</p>"#),
+            false => format!(r#"<p class="talk-said">{FOUND}</p>"#),
+        };
+        assert!(body.contains(&drawn), "{body}");
+        // A page that drew the turn unanswered reads it as the past does.
+        if !late {
+            let (_, read) = again(&o, &page, &o.bea_session).await;
+            assert!(read.contains(&drawn), "{read}");
+        }
     }
 }

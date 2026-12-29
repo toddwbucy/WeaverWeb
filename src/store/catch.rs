@@ -50,6 +50,9 @@ pub struct RunRow {
     pub end_hash: Option<String>,
     pub closed: bool,
     pub file_bytes: u64,
+    /// **The first line that says the agent's state stopped** (migration
+    /// `0088`), none where no line of the run does.
+    pub state_lost: Option<u64>,
     /// **Who dropped the run's trace and when** (migration `0082`): its file
     /// is then gone by its row, which is kept.
     pub dropped: Option<RunDrop>,
@@ -193,6 +196,7 @@ fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
         end_hash: row.get("end_hash"),
         closed: row.get("closed"),
         file_bytes: row.get::<i64, _>("file_bytes") as u64,
+        state_lost: row.get::<Option<i64>, _>("state_lost").map(|v| v as u64),
         dropped: match (
             row.get::<Option<String>, _>("dropped_by"),
             row.get::<Option<DateTime<Utc>>, _>("dropped_at"),
@@ -381,6 +385,20 @@ impl Store {
             .iter()
             .map(|row| (row.get::<i32, _>("place"), run_of(row)))
             .collect())
+    }
+
+    /// **Whether the agent's newest run says that its state stopped** (Spec
+    /// 6.6), with that run's identity where its `load` was caught. The
+    /// agent's next load begins another run, which says nothing of it.
+    pub async fn state_lost(&self, agent: &AgentId) -> anyhow::Result<Option<Option<String>>> {
+        let newest: Option<(bool, Option<String>)> = sqlx::query_as(
+            "SELECT r.state_lost IS NOT NULL, r.run_id FROM trace_run r JOIN trace_feed f USING (feed_id) \
+             WHERE f.agent_id = $1 ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(newest.and_then(|(lost, run)| lost.then_some(run)))
     }
 
     /// Every feed, for the start's cut back.
@@ -752,7 +770,8 @@ impl Store {
         for run in runs {
             sqlx::query(
                 "UPDATE trace_run SET last_n = $3, end_reason = $4, end_hash = $5, \
-                 file_bytes = $6 WHERE feed_id = $1 AND run_n = $2",
+                 file_bytes = $6, state_lost = CASE WHEN state_lost <= $3 THEN state_lost END \
+                 WHERE feed_id = $1 AND run_n = $2",
             )
             .bind(feed_id)
             .bind(run.run_n as i64)
@@ -806,12 +825,12 @@ impl Store {
         for run in &commit.runs {
             sqlx::query(
                 "INSERT INTO trace_run (feed_id, run_n, buffer, on_full, started, run_id, \
-                 first_prev, last_n, end_reason, end_hash, closed, file_bytes) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+                 first_prev, last_n, end_reason, end_hash, closed, file_bytes, state_lost) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
                  ON CONFLICT (feed_id, run_n) DO UPDATE SET run_id = EXCLUDED.run_id, \
                  last_n = EXCLUDED.last_n, end_reason = EXCLUDED.end_reason, \
                  end_hash = EXCLUDED.end_hash, closed = EXCLUDED.closed, \
-                 file_bytes = EXCLUDED.file_bytes",
+                 file_bytes = EXCLUDED.file_bytes, state_lost = EXCLUDED.state_lost",
             )
             .bind(&run.feed_id)
             .bind(run.run_n as i64)
@@ -825,6 +844,7 @@ impl Store {
             .bind(&run.end_hash)
             .bind(run.closed)
             .bind(run.file_bytes as i64)
+            .bind(run.state_lost.map(|v| v as i64))
             .execute(&mut *tx)
             .await?;
         }

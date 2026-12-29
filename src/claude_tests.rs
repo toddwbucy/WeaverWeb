@@ -25,8 +25,7 @@ use crate::claude::service::{self, Service};
 /// The stand-in `claude`: it records its environment, its arguments, the
 /// app prompt file its line names and its standard input in its own
 /// folder, and acts by the word in its `mode` file.
-const STAND_IN: &str = r#"#!/bin/sh
-d=__BIN__
+const STAND_IN: &str = r#"d=__BIN__
 export -p > "$d/env.out"
 printf '%s\0' "$@" > "$d/args.out"
 prev=
@@ -147,8 +146,10 @@ impl Rig {
         std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(bin.join(STAND_IN_MARK), b"").unwrap();
         let program = bin.join("claude");
-        std::fs::write(&program, STAND_IN.replace("__BIN__", bin.to_str().unwrap())).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_dir::script(
+            &program,
+            &STAND_IN.replace("__BIN__", bin.to_str().unwrap()),
+        );
         std::fs::write(bin.join("mode"), mode).unwrap();
         let sockets = crate::test_dir::socket_dir().unwrap();
         let socket = sockets.path().join(crate::test_dir::SOCKET);

@@ -261,7 +261,6 @@ async fn a_second_key_is_asked_to_offer_itself_and_listed_with_its_ways() {
     let (status, _, answer) = send_as(&app, "POST", uri, Some(finish), None, &session).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
 
-    crate::sign_in_tests::restore(s, &first, |credential| credential.transports = None).await;
     let second = credential["rawId"].as_str().unwrap();
     for (uri, ask) in [
         ("/sign-in/options", json!({ "name": "ada" })),

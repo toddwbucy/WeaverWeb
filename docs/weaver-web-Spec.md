@@ -1255,7 +1255,7 @@ The browser is sent where `GET /` sends the session (`303 See Other`) with the
 the `Origin` check, the cookie, both limits, the grants and the audit of
 everything done in it hold as for one a passkey opened.
 
-**Before release, development runs with sign-in off.** The operator ruled on
+**Until 2026-12-29, development ran with sign-in off.** The operator ruled on
 2026-11-21, and again on 2026-11-24, that sign-in gets in the way while
 Weaver Web itself is still being built. Where the config names a person in
 `no_sign_in_as`, the server serves every browser request as that person, and
@@ -2103,17 +2103,22 @@ it decides are stated here and in section 2.8, and the reasons are there.
   that does. The library's own request is `discouraged`, and a password
   manager may then store a key it offers only to a page that lists it. It is not
   `required`, which would refuse an authenticator that cannot make one: such a
-  key enrolls and signs in by name. A key enrolled before keeps its kind, and
-  the person enrolls again to change it. **The ways a key is reached are kept
+  key enrolls and signs in by name. A key enrolled before keeps its kind. **To
+  replace a person's only passkey on the same authenticator takes the host**:
+  the last passkey is never removed, and an addition excludes the keys the
+  person holds, so the host reset clears it and the person enrolls again. A
+  person who holds another passkey removes the old one and adds it anew. **The
+  ways a key is reached are kept
   with it**, as the browser reports them at the registration, each once, and
   listed with the key at sign-in and at the fresh assertion. They are a hint
   and prove nothing. Without them the browser may offer every way, another
-  device included. None is kept where the browser names none or names one this server
-  does not know, since a list with a way left out could keep the browser from
+  device included. None is kept where the browser names none or names one
+  this server does not know, since a list with a way left out could keep the browser from
   a key that stands. A key stored before, whose row holds none, is listed with
   none and signs in as it did.
-- **The sign-in token, a second method for the pre-release stage, by the
-  operator's ruling of 2026-11-10.** In his words: "the passkey should be
+- **The sign-in token, a second method, taken for the pre-release stage by the
+  operator's ruling of 2026-11-10 and kept as the way back in by that of
+  2026-12-29.** In his words: "the passkey should be
   optional not manditory at this stage. we can always tighten this stuff up
   before release". Earlier the same evening: "I already have way too many
   ways to log into way to many ... services ai WILL NOT STAND TO ADD
@@ -2187,7 +2192,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   of what it trusts. **It stays as the way back in** on the operator's ruling
   of 2026-12-29 below, for a person whose passkey is lost or does not answer.
   Under what config it stays at release is still to be decided.
-- **Before release, development runs with sign-in off.** The operator ruled on
+- **Until 2026-12-29, development ran with sign-in off.** The operator ruled on
   2026-11-21, and again on 2026-11-24, that sign-in gets in the way while
   Weaver Web itself is still being built. Where the config names a person in
   `no_sign_in_as`, the server serves every browser request as that person, and
@@ -2195,8 +2200,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   default. **The operator ruled on 2026-12-29 that sign-in comes on, the
   passkey first**, which ends the two rulings above for the Weaver Web that
   people use: "I think it's time to turn sign in on." A server comes over when
-  its config stops naming the person and it is started again, and that switch
-  is the operator's own. The member stays in the code for a server that tests
+  its config stops naming the person, names `passkey` beside `token` in
+  `sign_in` with `origin` and `rp_id` set, and it is started again; each
+  person then enrolls a passkey. That switch is the operator's own. The member stays in the code for a server that tests
   use. In the operator's words, 2026-11-21: "Take
   down the user authentication. Just come to an empty page. No sign in right
   now. When we have everything built out and we're ready to do a release, then

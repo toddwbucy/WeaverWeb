@@ -144,11 +144,11 @@ pub(crate) fn register(
     (ceremony, credential)
 }
 
-/// **An attestation object as a browser hands it on** where the server asks
-/// for no attestation: the format `none`, an empty statement and the
-/// authenticator's data. The soft passkey attests itself (`packed`), which
-/// no browser lets through, and the library reads the two apart: it keeps
-/// the ways a key is reached only of a key that attests.
+/// **An attestation object in the format `none`**, as a browser commonly
+/// hands it on where the server asks for no attestation: an empty statement
+/// and the authenticator's data. The soft passkey signs its own (`packed`),
+/// and the library reads the two apart: it keeps the ways a key is reached
+/// of the format `packed` and never of `none`, the case a test must see.
 fn unattested(object: &Value) -> Value {
     let object: Base64UrlSafeData = serde_json::from_value(object.clone()).unwrap();
     let object: &[u8] = object.as_ref();

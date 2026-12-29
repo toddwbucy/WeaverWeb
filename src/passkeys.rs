@@ -175,9 +175,10 @@ impl Passkeys {
 
     /// **A registration's finish**: the library's verification, and the
     /// passkey it makes with the ways its key is reached, as the browser
-    /// reported them. The library keeps them only of a key that attests its
-    /// make, which this server never asks for, and without them the browser
-    /// offers every way at sign-in, another device included.
+    /// reported them. The library keeps them only of an attestation in the
+    /// `packed` or the `tpm` format, and this server asks for none, so most
+    /// answers carry the format `none`. Without them the browser may offer
+    /// every way at sign-in, another device included.
     pub fn finish_registration(
         &self,
         answer: &RegisterPublicKeyCredential,

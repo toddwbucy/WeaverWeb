@@ -4,9 +4,10 @@
 //! section 8. The connectors, gate-con and admin-con, are this crate's
 //! binaries beside the agent: gate-con (`link::gate_con`, relaying through
 //! `adapters/gate.rs`) and admin-con (`link::admin_con`, reading the trace
-//! through its relay, `link::relay`, and answering verbs by asking the
-//! weaver-admin service on the box's local socket, `link::service_invoker`,
-//! Spec 7.2).
+//! through the weaver-admin service on the box's local socket, as the feed at
+//! the operator contract's version 11 (`link::feed_door`) and through the
+//! relay below it (`link::relay`), and answering verbs by asking the same
+//! service, `link::service_invoker`, Spec 7.2, 7.11).
 
 pub mod adapters;
 #[cfg(all(test, feature = "passkeys"))]
@@ -107,6 +108,7 @@ mod loop_grid_tests;
 mod loop_hand_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_install_tests;
+pub mod loop_library;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -137,6 +139,9 @@ mod navigation_tests;
 pub mod passkeys;
 #[cfg(all(test, feature = "passkeys"))]
 mod passkeys_tests;
+pub mod past_talk;
+#[cfg(test)]
+mod past_talk_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_console_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -157,6 +162,7 @@ mod prepare_tests;
 mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
+pub mod row_change;
 pub mod schema_file;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_adapter_tests;
@@ -199,6 +205,7 @@ pub mod surfaces;
 pub mod survey;
 #[cfg(test)]
 mod survey_tests;
+pub mod template_library;
 #[cfg(test)]
 mod test_dir;
 #[cfg(test)]
@@ -220,3 +227,13 @@ mod transition_tests;
 mod verbs_tests;
 #[cfg(test)]
 mod wire_test_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod workbench_build_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod workbench_load_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod workbench_start_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod workbench_talk_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod workbench_tests;

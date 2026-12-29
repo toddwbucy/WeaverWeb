@@ -81,6 +81,7 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], capabilities:
         door: Some(true),
         capabilities: Some(stated),
         no_transfer: None,
+        uid: None,
     })
     .await;
     match fake.recv().await {

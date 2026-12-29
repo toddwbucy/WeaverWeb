@@ -206,6 +206,29 @@ pub(crate) fn refusal(pulled: Pulled) -> Refusal {
     }
 }
 
+/// **Ask until an ask has got as far as `reached` says**, each refused
+/// `store_unavailable` at the setup's deadline. That deadline covers the
+/// row's lock and the store's approval too, so on a slow machine an ask can
+/// be refused before it comes to the place a test keeps: it is asked again,
+/// and no deadline decides whether the place was reached.
+async fn refused_past(config: &Path, blob: &str, place: &str, reached: impl Fn() -> bool) {
+    let until = tokio::time::Instant::now() + CEILING;
+    loop {
+        assert_eq!(
+            refusal(ask_pull(config, blob, 0).await),
+            Refusal::StoreUnavailable,
+            "{place}"
+        );
+        if reached() {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "{place}: no ask came to it within {CEILING:?}"
+        );
+    }
+}
+
 /// **The console serves a verified pick's blob from the offset asked**
 /// (Spec 8.3): a pull from byte five answers `serving` naming the blob, its
 /// bytes and the offset, then the cache file's bytes from the fifth to its
@@ -597,11 +620,13 @@ async fn the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_b
     // The store's answer held past the setup's one deadline.
     rig.listener()
         .set_setup_answer_bound(Duration::from_millis(300));
+    let stalls = rig.listener().setup_stalls();
+    let before = stalls.arrived();
     rig.listener().stall_next_setup_ask();
-    assert_eq!(
-        refusal(ask_pull(&config, &blob, 0).await),
-        Refusal::StoreUnavailable
-    );
+    refused_past(&config, &blob, "the store's answer", || {
+        stalls.arrived() > before
+    })
+    .await;
     // The cache open held past the same deadline (#258's review): refused
     // `store_unavailable` at the bound, and the claim is gone with it, so
     // the next ask below is answered by its own refusal while the stalled
@@ -609,10 +634,10 @@ async fn the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_b
     let opens = rig.listener().open_hold();
     let before = opens.arrived();
     opens.keep(1);
-    assert_eq!(
-        refusal(ask_pull(&config, &blob, 0).await),
-        Refusal::StoreUnavailable
-    );
+    refused_past(&config, &blob, "the cache's open", || {
+        rig.listener().opens_free() < TRANSFERS_IN_FLIGHT || opens.arrived() > before
+    })
+    .await;
     opens.arrival(before + 1).await;
     rig.listener().set_setup_answer_bound(Duration::from_secs(
         crate::link::listener::SETUP_ANSWER_SECS,
@@ -1520,10 +1545,12 @@ async fn a_files_ask_waits_out_the_last_files_claim() {
 /// threads, each is refused `store_unavailable` at the deadline while its
 /// open is kept and holds its permit, so a fifth ask is refused `busy`
 /// with no open started; once the kept opens are let go and return, an ask
-/// is served.
+/// is served. The first ask is stalled at the store, as a slow machine's
+/// may be: it is refused with no open started, and is asked again.
 ///
-/// Perturbation: let the open's permit go with the refusal, and the fifth
-/// ask is served beside four stalled opens.
+/// Perturbations: let the open's permit go with the refusal, and permits
+/// are free beside four stalled opens. Ask four times alone, whatever each
+/// came to, and the fourth open never starts (GitHub, 2026-12-29).
 #[tokio::test]
 async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
     let (_fake, base) = crate::setup_models_tests::fake().await;
@@ -1536,11 +1563,12 @@ async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
         .set_setup_answer_bound(Duration::from_millis(300));
     let opens = rig.listener().open_hold();
     opens.keep(TRANSFERS_IN_FLIGHT as u64);
-    for _ in 0..TRANSFERS_IN_FLIGHT {
-        assert_eq!(
-            refusal(ask_pull(&config, &blob, 0).await),
-            Refusal::StoreUnavailable
-        );
+    rig.listener().stall_next_setup_ask();
+    for n in 1..=TRANSFERS_IN_FLIGHT {
+        refused_past(&config, &blob, "the cache's open", || {
+            rig.listener().opens_free() <= TRANSFERS_IN_FLIGHT - n || opens.arrived() >= n as u64
+        })
+        .await;
     }
     // Each kept open is counted before the fifth ask, so no deadline
     // decides whether its thread had started.
@@ -1570,11 +1598,13 @@ async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
 
 /// **The `serving` line is written by the setup's deadline or not at all**
 /// (Spec 8.3; #258's second, third and fourth reviews): with the deadline
-/// at 500 ms and the line's write kept, the first ask is seen reaching the
+/// at 500 ms and the line's write kept, an ask is seen reaching the
 /// writer's kept write (so an approval or open that ran out the deadline
-/// cannot pass the test), and the write is let go only 700 ms after that,
-/// past the deadline that began before it: the box hears no `serving` line,
-/// the connection ending without one. The next ask is served.
+/// cannot pass the test: such an ask is refused and asked again, and the
+/// first is made one, stalled at the store), and the write is let go only
+/// 700 ms after that, past the deadline that began before it: the box hears
+/// no `serving` line, the connection ending without one. The next ask is
+/// served.
 ///
 /// Perturbation: bound the line's write by the silence bound, as a frame's,
 /// and the late line is served.
@@ -1590,11 +1620,27 @@ async fn the_serving_line_is_written_by_the_setup_deadline_or_not_at_all() {
         .set_setup_answer_bound(Duration::from_millis(500));
     let line = rig.listener().serving_hold();
     line.keep(1);
-    let asking = {
-        let (config, blob) = (config.clone(), blob.clone());
-        tokio::spawn(async move { ask_pull(&config, &blob, 0).await })
+    rig.listener().stall_next_setup_ask();
+    let until = tokio::time::Instant::now() + CEILING;
+    let asking = loop {
+        let mut asking = {
+            let (config, blob) = (config.clone(), blob.clone());
+            tokio::spawn(async move { ask_pull(&config, &blob, 0).await })
+        };
+        tokio::select! {
+            biased;
+            _ = line.arrival(1) => break asking,
+            early = &mut asking => assert_eq!(
+                refusal(early.unwrap()),
+                Refusal::StoreUnavailable,
+                "an ask that ended before the line's write"
+            ),
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no ask came to the line's write within {CEILING:?}"
+        );
     };
-    line.arrival(1).await;
     tokio::time::sleep(Duration::from_millis(700)).await;
     line.open();
     let pulled = asking.await.unwrap();

@@ -1,0 +1,20 @@
+/* The Workbench's motion (Spec 6.6): two of its pages in a row slide their stage sideways, the
+   next step in from the right and the one before it from the left. Only its own pages load this
+   file, so no other page moves. Nothing runs where the browser asks for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .bench-stage { view-transition-name: bench-stage; }
+}
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-old(root) { display: none; }
+::view-transition-group(bench-stage) { overflow: clip; animation-duration: 420ms; }
+::view-transition-old(bench-stage), ::view-transition-new(bench-stage) {
+  animation: 420ms cubic-bezier(.3, .7, .2, 1) both; mix-blend-mode: normal; height: 100%; object-fit: none; object-position: top left; }
+::view-transition-old(bench-stage) { animation-name: bench-out-left; }
+::view-transition-new(bench-stage) { animation-name: bench-in-right; }
+[data-slide="back"]::view-transition-old(bench-stage) { animation-name: bench-out-right; }
+[data-slide="back"]::view-transition-new(bench-stage) { animation-name: bench-in-left; }
+@keyframes bench-out-left { to { transform: translateX(-100%); } }
+@keyframes bench-in-right { from { transform: translateX(100%); } }
+@keyframes bench-out-right { to { transform: translateX(100%); } }
+@keyframes bench-in-left { from { transform: translateX(-100%); } }

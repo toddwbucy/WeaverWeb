@@ -1,0 +1,4 @@
+{#- Load's first screen read again while its button is held (Spec 6.6): the
+    next read, and the button swapped into the foot with its reason. -#}
+<div id="bench-now" hx-get="/workbench/make/{{ setup_id }}/now?step=start" hx-trigger="every 3s" hx-swap="outerHTML"></div>
+{% include "workbench_go.html" %}

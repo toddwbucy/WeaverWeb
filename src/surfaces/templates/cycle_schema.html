@@ -64,6 +64,14 @@
     <li><span class="note read">No named append.</span></li>
     {%- endif %}
   </ul>
+  {%- if !o.writes.is_empty() %}
+  <p class="crumb">Prepared writes</p>
+  <ul class="schema-list" id="schema-writes">
+    {%- for part in o.writes %}
+    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
   {%- if !o.rules.is_empty() %}
   <p class="crumb">Rules</p>
   <ul class="schema-list" id="schema-rules">
@@ -145,6 +153,9 @@
       </tbody>
     </table>
     <label class="field"><input type="radio" name="key2" value=""{% if t.one_key %} checked{% endif %}> The key is one column. A key of two columns names a second, in that order.</label>
+    {%- if let Some(access) = t.access %}
+    <p class="note read" id="schema-table-access">The table is {{ access }}. {{ crate::surfaces::schema_edit::ACCESS_KEPT }}</p>
+    {%- endif %}
     {%- if let Some(search) = t.search %}
     <p class="note read" id="schema-table-search">The table is {{ search }}. {{ crate::surfaces::schema_edit::SEARCH_KEPT }}</p>
     {%- endif %}

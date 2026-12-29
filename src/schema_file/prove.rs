@@ -8,18 +8,25 @@
 //! statement, where the authorizer denied an action or a read, where it is
 //! no `SELECT`, where the engine reports it writes or is an `EXPLAIN`,
 //! where the parameters it names are not exactly the declared ones, each
-//! spelled `:name`, or where it reads a table an append or a rule names and
-//! selects no column whose origin is that table's `origin`.
+//! spelled `:name`, or where it reads a table an append, a prepared write or a
+//! rule names and selects no column whose origin is that table's `origin`.
 //!
 //! **What a query may read** is the member's list (`engine/sqlite/laid.rs`
-//! at [`super::SCHEMA_FILE_READ_AT`]): a declared table, a declared search
-//! index by its name, the store's own [`HISTORY_TABLES`], and `json_each`
+//! at [`super::SCHEMA_FILE_READ_AT`]): a declared table that is not hidden,
+//! its search index by its name, the store's own [`HISTORY_TABLES`], and `json_each`
 //! and `json_tree`. The store's tables stand beside the declared ones as in
 //! the member's scratch, so the authorizer, and not a missing table, is what
 //! refuses `field`, `measurement` and `series`; an index's shadow tables are
-//! refused by it too. It may call any function but `load_extension`, which
-//! the member's connection never enables: this proof prepares and never runs
-//! a query, so refusing it here is agreement with the member alone.
+//! refused by it too. It may call any function but [`REFUSED_FUNCTIONS`]:
+//! this proof prepares and never runs a query, so refusing them here is
+//! agreement with the member alone.
+//!
+//! **A second judge reads what the first is not asked** ([`Bare`]): the
+//! engine asks the authorizer nothing about a column a `USING` or a
+//! `NATURAL` join matches, so each statement is prepared again where only
+//! the readable tables stand, and the tables its program opens are read as
+//! the authorizer's are. A laid schema is never replaced, so a query the
+//! member would refuse at the first load is refused here.
 //!
 //! The engine is `rusqlite`'s bundled one at the release
 //! the member carries, so a query proved here prepares there. A refusal
@@ -41,8 +48,9 @@ const STORE_TABLES: &str = include_str!("store-tables-3d54fb6d.sql");
 /// **The store's tables a named query may read**, across every session.
 pub const HISTORY_TABLES: [&str; 4] = ["turn", "event", "message", "part"];
 
-/// The function the member's connection refuses.
-const REFUSED_FUNCTION: &str = "load_extension";
+/// The functions the member refuses: `load_extension`, which its connection
+/// never enables, and `rtreecheck`, which reads a table its argument names.
+const REFUSED_FUNCTIONS: [&str; 2] = ["load_extension", "rtreecheck"];
 
 /// **One query's verdict**: its name, why it is refused where it is, and
 /// the tables its preparation read, in the order the authorizer met them
@@ -160,18 +168,29 @@ pub fn stand(conn: &Connection, file: &SchemaFile) -> rusqlite::Result<()> {
 pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
     let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
     stand(&conn, file).map_err(|e| format!("the tables do not stand: {e}"))?;
-    // Each declared table and each search index, by name.
+    // Each declared table a query may read and its search index, by name.
     let declared: Vec<String> = file
         .tables
         .iter()
+        .filter(|t| file.access(&t.name).reads())
         .flat_map(|t| std::iter::once(&t.name).chain(t.search.as_ref().map(|s| &s.name)))
         .cloned()
         .collect();
-    // The tables whose rows carry an origin from an append or a rule.
+    // Each hidden table and its search index, so a refusal says why.
+    let hidden: Vec<String> = file
+        .tables
+        .iter()
+        .filter(|t| !file.access(&t.name).reads())
+        .flat_map(|t| std::iter::once(&t.name).chain(t.search.as_ref().map(|s| &s.name)))
+        .cloned()
+        .collect();
+    let bare = Bare::stand(file).map_err(|e| format!("the second store does not stand: {e}"))?;
+    let readable = declared.clone();
+    // The tables a running agent's rows land in.
     let marked: Vec<String> = file
         .tables
         .iter()
-        .filter(|t| file.appended(&t.name) || file.ruled(&t.name))
+        .filter(|t| file.takes_rows(&t.name))
         .map(|t| t.name.clone())
         .collect();
     let denied: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -181,7 +200,7 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
     conn.authorizer(Some(move |ctx: AuthContext<'_>| {
         let allowed = match ctx.action {
             AuthAction::Select | AuthAction::Recursive => true,
-            AuthAction::Function { function_name } => function_name != REFUSED_FUNCTION,
+            AuthAction::Function { function_name } => !REFUSED_FUNCTIONS.contains(&function_name),
             AuthAction::Read { table_name, .. } => {
                 declared.iter().any(|d| d == table_name)
                     || HISTORY_TABLES.contains(&table_name)
@@ -202,11 +221,16 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
             let mut first = seen.lock().unwrap_or_else(|e| e.into_inner());
             if first.is_none() {
                 *first = Some(match ctx.action {
+                    AuthAction::Read { table_name, .. }
+                        if hidden.iter().any(|h| h == table_name) =>
+                    {
+                        format!("it reads {table_name}, which is hidden")
+                    }
                     AuthAction::Read { table_name, .. } => format!(
                         "it reads {table_name}, which is no declared table, declared search index, json_each, json_tree or the store's turn, event, message or part"
                     ),
                     AuthAction::Function { function_name } => format!(
-                        "it calls {function_name}, which the agent's store never enables"
+                        "it calls {function_name}, which the agent refuses"
                     ),
                     other => format!("it asks the action {other:?}, which a query never takes"),
                 });
@@ -220,7 +244,7 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
         .map(|query| {
             *denied.lock().unwrap_or_else(|e| e.into_inner()) = None;
             read.lock().unwrap_or_else(|e| e.into_inner()).clear();
-            let refused = one(&conn, query, &denied, &read, &marked).err();
+            let refused = one(&conn, &bare, query, &denied, &read, &readable, &marked).err();
             let reads = read.lock().unwrap_or_else(|e| e.into_inner()).clone();
             Verdict {
                 name: query.name.clone(),
@@ -236,9 +260,11 @@ pub fn prove(file: &SchemaFile) -> Result<Vec<Verdict>, String> {
 /// One query proved, or why not.
 fn one(
     conn: &Connection,
+    bare: &Bare,
     query: &Query,
     denied: &Mutex<Option<String>>,
     read: &Mutex<Vec<String>>,
+    readable: &[String],
     marked: &[String],
 ) -> Result<(), String> {
     let stmt = match conn.prepare(&query.sql) {
@@ -293,6 +319,15 @@ fn one(
     {
         return Err(format!("it references :{n}, which is not declared"));
     }
+    for name in bare.opens(&query.sql)? {
+        if !readable.contains(&name) && !HISTORY_TABLES.contains(&name.as_str()) {
+            return Err(format!("it opens {name}, which no query may read"));
+        }
+        let mut read = read.lock().unwrap_or_else(|e| e.into_inner());
+        if !read.contains(&name) {
+            read.push(name);
+        }
+    }
     let read = read.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let columns = stmt.columns_with_metadata();
     for table in marked.iter().filter(|t| read.contains(t)) {
@@ -301,11 +336,90 @@ fn one(
             .any(|c| c.table_name() == Some(table.as_str()) && c.origin_name() == Some("origin"));
         if !selects_origin {
             return Err(format!(
-                "it reads {table}, which a named append or a rule names, and selects no column of its origin"
+                "it reads {table}, which a named append, a prepared write or a rule names, and selects no column of its origin"
             ));
         }
     }
     Ok(())
+}
+
+/// **A store of the tables a query may read and no other**, as the member's
+/// second judge stands it: the history, and each declared table that is not
+/// hidden with its search index. A statement naming any other does not
+/// prepare on it.
+struct Bare(Connection);
+
+impl Bare {
+    fn stand(file: &SchemaFile) -> rusqlite::Result<Bare> {
+        let conn = Connection::open_in_memory()?;
+        let mut readable = file.clone();
+        readable.tables.retain(|t| file.access(&t.name).reads());
+        stand(&conn, &readable)?;
+        conn.execute_batch("DROP TABLE field; DROP TABLE measurement; DROP TABLE series;")?;
+        // **The engine's own tables.** A module such as `dbstat` stands as a
+        // table under its name with nothing declared, and `pragma_<name>`
+        // does for each pragma, and no page of the program names either. A
+        // view that cannot be read takes each such name; a readable table of
+        // that name stands first and keeps it.
+        let listed = |pragma: &str, prefix: &str| -> rusqlite::Result<Vec<String>> {
+            conn.prepare(pragma)?
+                .query_map([], |row| {
+                    Ok(format!("{prefix}{}", row.get::<_, String>(0)?))
+                })?
+                .collect()
+        };
+        let mut names = listed("PRAGMA module_list", "")?;
+        names.extend(listed("PRAGMA pragma_list", "pragma_")?);
+        for name in names
+            .iter()
+            .filter(|n| !["json_each", "json_tree"].contains(&n.as_str()))
+        {
+            conn.execute_batch(&format!(
+                "CREATE VIEW IF NOT EXISTS \"{name}\" AS SELECT 1 FROM \"no table a query reads\""
+            ))?;
+        }
+        Ok(Bare(conn))
+    }
+
+    /// The tables the statement's program opens, by the root pages its steps
+    /// name; the engine's own catalog among them.
+    fn opens(&self, sql: &str) -> Result<Vec<String>, String> {
+        let judged = |e: rusqlite::Error| format!("it names what no query may read: {e}");
+        // A statement may begin with empty ones, which `EXPLAIN` may not.
+        let sql = sql.trim_start_matches(|c: char| c == ';' || c.is_ascii_whitespace());
+        // The program is listed and never run, so no parameter needs a value.
+        let pages = || -> rusqlite::Result<Vec<(i64, i64)>> {
+            let mut program = self.0.prepare(&format!("EXPLAIN {sql}"))?;
+            let mut steps = program.raw_query();
+            let mut pages = Vec::new();
+            while let Some(step) = steps.next()? {
+                let opcode: String = step.get("opcode")?;
+                if matches!(opcode.as_str(), "OpenRead" | "OpenWrite" | "ReopenIdx") {
+                    pages.push((step.get("p3")?, step.get("p2")?));
+                }
+            }
+            Ok(pages)
+        };
+        let mut opened: Vec<String> = Vec::new();
+        for page in pages().map_err(judged)? {
+            let name = match page {
+                (0, 1) => "sqlite_schema".to_owned(),
+                (0, page) => self
+                    .0
+                    .query_row(
+                        "SELECT tbl_name FROM sqlite_schema WHERE rootpage = ?1",
+                        [page],
+                        |row| row.get(0),
+                    )
+                    .map_err(judged)?,
+                _ => "another database".to_owned(),
+            };
+            if !opened.contains(&name) {
+                opened.push(name);
+            }
+        }
+        Ok(opened)
+    }
 }
 
 #[cfg(test)]
@@ -488,6 +602,7 @@ required = false
             election: None,
             queries: vec![],
             appends: vec![],
+            writes: vec![],
             rules: vec![],
         };
         let conn = Connection::open_in_memory().unwrap();
@@ -659,7 +774,7 @@ required = false
         assert_eq!(one("SELECT k FROM notes"), None);
         let refused = one("SELECT request FROM seen").expect("refused");
         assert!(
-            refused.contains("reads seen, which a named append or a rule names"),
+            refused.contains("reads seen, which a named append, a prepared write or a rule names"),
             "{refused}"
         );
     }
@@ -732,5 +847,97 @@ binding = [{ column = "origin", input = "origin" }, { column = "body", input = "
                 "{sql}: {refused}"
             );
         }
+    }
+
+    /// The verdict of `sql` over the file of every mark.
+    fn over_marks(sql: &str) -> Verdict {
+        use crate::schema_file::access_tests::MARKED;
+        let text = format!("{MARKED}\n[[query]]\nname = \"q\"\nsql = '''{sql}'''\n");
+        prove(&parse(text.as_bytes()).unwrap()).unwrap().remove(0)
+    }
+
+    /// **No query reads a hidden table by any way in**, the ways of
+    /// WeaverAgent's own test of its member: alone, in other letters,
+    /// quoted, with its schema's name, joined, in a subquery, a later arm or
+    /// a common table expression, counted with no column, and as the test of
+    /// another row. The same over a table that is not hidden proves.
+    ///
+    /// Perturbation (measured 2026-12-29): leave the hidden table among what
+    /// a query may read, in both judges, and the first way proves.
+    #[test]
+    fn no_query_reads_a_hidden_table() {
+        for way in [
+            "SELECT rule FROM TABLE",
+            "SELECT rule FROM [TABLE]",
+            "SELECT rule FROM main.TABLE",
+            "SELECT p.rule FROM plain p JOIN TABLE s ON s.id = p.id",
+            "SELECT (SELECT max(rule) FROM TABLE) AS r FROM plain",
+            "SELECT rule FROM plain UNION ALL SELECT rule FROM TABLE",
+            "WITH s AS (SELECT rule FROM TABLE) SELECT rule FROM s",
+            "SELECT count(*) AS n FROM TABLE",
+            "SELECT rule FROM plain WHERE EXISTS (SELECT 1 FROM TABLE)",
+            "SELECT rule FROM plain WHERE id IN (SELECT id FROM TABLE)",
+            "SELECT p.rule FROM plain p NATURAL JOIN TABLE s",
+            "SELECT p.rule FROM plain p JOIN TABLE s USING (id, rule)",
+        ] {
+            for named in ["rules", "RULES"] {
+                let asked = way.replace("TABLE", named);
+                assert!(over_marks(&asked).refused.is_some(), "{asked}");
+            }
+            let open = way.replace("TABLE", "plain");
+            assert_eq!(over_marks(&open).refused, None, "{open}");
+        }
+        let said = over_marks("SELECT rule FROM rules").refused.unwrap();
+        assert_eq!(said, "it reads rules, which is hidden");
+        let searched = crate::schema_file::filter_tests::SEARCH.replacen(
+            "name = \"docs\"",
+            "name = \"docs\"\naccess = \"hidden\"",
+            1,
+        );
+        let verdict = prove(&parse(searched.as_bytes()).unwrap())
+            .unwrap()
+            .remove(0);
+        assert!(verdict.refused.unwrap().ends_with("which is hidden"));
+    }
+
+    /// **What the authorizer is not asked, the second judge finds**: a join
+    /// by `NATURAL` or `USING` that selects no column of the joined table.
+    /// So a table a running agent's rows land in is held to its `origin`,
+    /// and the engine's own tables are refused.
+    ///
+    /// Perturbation (measured 2026-12-29): leave out what `Bare::opens`
+    /// answers, and a case here proves.
+    #[test]
+    fn a_table_joined_by_its_columns_names_is_read() {
+        // The authorizer is asked of the first, whose one name is the rowid's,
+        // and of no column of the second.
+        for join in ["JOIN notes USING (id)", "NATURAL JOIN notes"] {
+            let joined = over_marks(&format!("SELECT p.rule FROM plain p {join}"));
+            assert!(joined.reads.contains(&"notes".to_owned()), "{joined:?}");
+            assert!(joined.refused.unwrap().contains("reads notes"), "{join}");
+        }
+        let whole = over_marks("SELECT p.rule, n.origin FROM plain p JOIN notes n USING (id)");
+        assert_eq!(whole.refused, None);
+        for sql in [
+            "SELECT p.rule FROM plain p NATURAL JOIN sqlite_schema",
+            "SELECT p.rule FROM plain p NATURAL JOIN field",
+            "SELECT p.rule FROM plain p NATURAL JOIN pragma_module_list",
+            "SELECT rtreecheck('main', 'rules')",
+        ] {
+            assert!(over_marks(sql).refused.is_some(), "{sql}");
+        }
+        let listed = over_marks("SELECT j.value FROM plain p, json_each('[1]') j");
+        assert_eq!(listed.refused, None);
+    }
+
+    /// **A query of a table a prepared write names selects its `origin`**.
+    ///
+    /// Perturbation (measured 2026-12-29): leave the writes out of
+    /// `takes_rows`, and the query selecting `rule` alone proves.
+    #[test]
+    fn a_query_of_a_written_table_selects_its_origin() {
+        assert_eq!(over_marks("SELECT rule, origin FROM notes").refused, None);
+        let refused = over_marks("SELECT rule FROM notes").refused.unwrap();
+        assert!(refused.contains("a prepared write"), "{refused}");
     }
 }

@@ -2,17 +2,16 @@
 //! service user (Spec sections 7.2 and 8). Reads its config (what
 //! `weaver-web register` wrote, plus the box facts the install adds),
 //! connects to the server over the link, relays the agent's trace, read
-//! through the relay's door, with replay and marked discontinuities, and
-//! answers verb asks through its
-//! sudo invoker, the one privileged invocation in this crate: the fixed
-//! `weaver-admin <verb> <agent>` lines the box's sudo rule grants, with
-//! nothing from the link in the command. A conduit, it never acts on the
-//! agent on its own: its stop waits for the verb in flight and invokes
-//! nothing. The config's path has no default: a default would be a box path
+//! through the weaver-admin service's socket (the feed at the operator
+//! contract's version 11; below it the relay, with replay and marked
+//! discontinuities), and answers verb asks by asking that service
+//! (`link::service_invoker`), running no program itself. A conduit, it never
+//! acts on the agent on its own: its stop waits for the verb in flight and
+//! invokes nothing. The config's path has no default: a default would be a box path
 //! in the repository. Beside the service, `request`, `pair` and `adopt` enroll
-//! an appliance (Spec 8.2), and `setup describe` and `setup report` are the
-//! setup connection's two asks (Spec 8.3), each writing JSON lines and exiting
-//! with the status its outcome names.
+//! an appliance (Spec 8.2), and `setup describe`, `setup pull` and `setup
+//! report` are the setup connection's three asks (Spec 8.3), each writing JSON
+//! lines and exiting with the status its outcome names.
 
 use clap::Parser;
 use std::path::PathBuf;
@@ -102,17 +101,17 @@ async fn main() -> anyhow::Result<ExitCode> {
     // Refuses to start on a config another party could read or swap, one
     // minted for the gate plane, or one missing a member.
     let cfg = AdminConConfig::load(&config)?;
-    // **One fact chooses** (Spec 7.2): the laid agent's box facts, all
-    // three or none, pick the invoker in `admin_con::run_as_configured` and this line.
+    // **One fact chooses** (Spec 7.2): the laid agent's one box fact,
+    // `admin_socket`, picks the invoker in `admin_con::run_as_configured` and this line.
     match cfg.laid() {
         Some(laid) => tracing::info!(
-            "admin-con for {} reading its trace through the relay, server {}, verbs asked of the service at {}",
+            "admin-con for {}, server {}: the trace read and verbs asked through the service at {}",
             cfg.link.agent,
             cfg.link.server,
             laid.admin_socket.display()
         ),
         None => tracing::info!(
-            "admin-con for {}, server {}: no agent is laid, so no relay is dialed and no verb is invoked",
+            "admin-con for {}, server {}: no agent is laid, so no trace is opened and no verb is invoked",
             cfg.link.agent,
             cfg.link.server
         ),

@@ -601,6 +601,17 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                 // connection as the person's own `check-model`.
                 checks: std::sync::Arc::new(link.clone()),
                 checking: weaver_web::link::checks::Checking::new(),
+                // **The Workbench** (Spec 6.6): its builds, and the agent
+                // pages' seams its later steps ask through.
+                builds: weaver_web::surfaces::setup::Builds::new(),
+                reading: Some(weaver_web::surfaces::reading::Seams {
+                    policy: policy.clone(),
+                    windows: link.windows().clone(),
+                    recheck: weaver_web::surfaces::reading::RECHECK,
+                    asker: link.clone(),
+                    authority: authority.clone(),
+                    cfg: cfg.clone(),
+                }),
             }),
         ))
         // **The register of agents through the server** (Spec 2.13): the

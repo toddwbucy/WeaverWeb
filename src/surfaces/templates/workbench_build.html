@@ -1,0 +1,8 @@
+{#- Build (Spec 6.6): the four parts in order, each as it stands. The form
+    holds the version alone; the main button posts it. -#}
+<form id="bench-form" method="post" action="/workbench/make/{{ setup_id }}/build" hx-post="/workbench/make/{{ setup_id }}/build" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+  <input type="hidden" name="version" value="{{ version }}">
+</form>
+<div class="bench-box" aria-live="polite">
+  {% include "workbench_now.html" %}
+</div>

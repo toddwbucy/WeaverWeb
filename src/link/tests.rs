@@ -483,6 +483,7 @@ impl Lab {
             ceiling: (plane == Plane::Admin).then(|| vec!["show".to_owned()]),
             door: (plane == Plane::Admin).then_some(true),
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -576,6 +577,7 @@ async fn one_live_connection_per_credential() {
             ceiling: None,
             door: None,
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -677,6 +679,7 @@ async fn identity_is_the_certificates_binding_never_the_roster() {
             ceiling: None,
             door: None,
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -691,6 +694,7 @@ async fn identity_is_the_certificates_binding_never_the_roster() {
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -726,6 +730,7 @@ async fn the_trace_door_and_its_boundary_agree() {
             ceiling: Some(vec!["show".to_owned()]),
             door,
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -739,6 +744,7 @@ async fn the_trace_door_and_its_boundary_agree() {
         ceiling: None,
         door: Some(true),
         no_transfer: None,
+        uid: None,
         capabilities: None,
     })
     .await;
@@ -753,6 +759,7 @@ async fn the_trace_door_and_its_boundary_agree() {
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(false),
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -990,6 +997,7 @@ async fn a_credential_of_another_authority_fails_the_handshake() {
                 ceiling: None,
                 door: None,
                 no_transfer: None,
+                uid: None,
                 capabilities: None,
             })
             .await;
@@ -1222,6 +1230,7 @@ async fn nothing_crosses_the_link_in_the_clear() {
         ceiling: None,
         door: None,
         no_transfer: None,
+        uid: None,
         capabilities: None,
     })
     .unwrap();
@@ -1290,6 +1299,7 @@ async fn the_acknowledged_position_is_per_process() {
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -1313,6 +1323,7 @@ async fn the_acknowledged_position_is_per_process() {
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -1513,6 +1524,7 @@ async fn rotation_closes_both_live_connections_and_admits_the_new_pair() {
             ceiling: None,
             door: None,
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -1550,6 +1562,7 @@ async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -1572,6 +1585,7 @@ async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
             ceiling: None,
             door: None,
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -2053,6 +2067,7 @@ async fn an_observation_the_register_never_took_is_not_acknowledged() {
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -2475,6 +2490,7 @@ async fn the_listener_halts_when_its_lock_session_is_lost() {
             ceiling: None,
             door: None,
             no_transfer: None,
+            uid: None,
             capabilities: None,
         })
         .await;
@@ -2775,6 +2791,7 @@ async fn an_admission_whose_answer_was_lost_is_reconciled() {
         ceiling: None,
         door: None,
         no_transfer: None,
+        uid: None,
         capabilities: None,
     })
     .await;
@@ -3414,6 +3431,7 @@ async fn an_admission_whose_show_is_not_answered_is_closed() {
                 ceiling: Some(vec!["show".to_owned()]),
                 door: Some(true),
                 no_transfer: None,
+                uid: None,
                 capabilities: None,
             })
             .await;
@@ -3559,6 +3577,7 @@ async fn a_landing_that_stalls_closes_the_connection_without_an_ack() {
                 ceiling: Some(vec!["show".to_owned()]),
                 door: Some(true),
                 no_transfer: None,
+                uid: None,
                 capabilities: None,
             })
             .await;

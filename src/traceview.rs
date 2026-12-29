@@ -1,6 +1,7 @@
 //! The trace view (Spec section 6), split across the link (Spec
-//! section 8): admin-con reads the agent's trace through the relay's door
-//! (`link::relay`) and streams every event and mark over the link
+//! section 8): admin-con reads the agent's trace through the weaver-admin
+//! service (the feed at the operator contract's version 11, `link::feed_door`;
+//! below it the relay, `link::relay`) and streams it over the link
 //! (`link::admin_con`), and the server holds the bounded rings and the
 //! per-agent broadcast the views render from. Every discontinuity is a
 //! mark, never smoothed, its reason a sentence naming what was not relayed
@@ -47,6 +48,22 @@ pub struct TraceEvent {
     /// sends no such member reads it false, and the listener sets it.
     #[serde(default)]
     pub replayed: bool,
+}
+
+/// The server's mark where admin-con is back.
+pub(crate) const RECONNECTED: &str = "admin-con reconnected: a replay follows";
+/// How its mark of a link lost begins, the reason after it.
+pub(crate) const LINK_LOST: &str = "link to admin-con lost: ";
+
+impl TraceEvent {
+    /// **Whether lines of the trace may be missing here**: any mark but the
+    /// server's own two of the link, which lose none by themselves. What a
+    /// reconnect does not bring again has a mark of its own.
+    pub(crate) fn lost_lines(&self) -> bool {
+        self.mark
+            .as_deref()
+            .is_some_and(|m| m != RECONNECTED && !m.starts_with(LINK_LOST))
+    }
 }
 
 // ---------- server half: rings and broadcast ----------

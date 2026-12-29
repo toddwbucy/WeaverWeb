@@ -509,6 +509,7 @@ fn hello(agent: &str, feed: bool) -> FromClient {
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
+        uid: None,
         capabilities: Some(if feed {
             vec![capability::FEED.into()]
         } else {

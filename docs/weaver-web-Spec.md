@@ -14840,15 +14840,36 @@ name, the run, the sequence and the turn, and it stands before the `unload`. A `
 a save point carries `lineage`: its digest, and the run, the sequence and the turn that made it
 (WeaverAgent's trace Spec, section 3). A load that started from nothing, or from an install that
 kept nothing, carries no `lineage`. After a crash the load carries `reset` too, with the run that
-did not end cleanly. Weaver Web keeps it in two places:
+did not end cleanly.
 
-- A table `save_point`, one row for each agent and digest: the name, the run and line that made
-  it, the turn, the time, and whether Weaver Web saw it made or only heard of it from a later
-  load.
-- On the run's row: the save point it started from, the last one it made, the line of its
-  `unload`, the time it ended, and how far its file has been read for this. And what its `load`
-  says of the run before it: which run did not end cleanly, the reason, and what of it was
-  landed.
+**The trace has a section of its own in the database**, the Postgres schema `trace` (migration
+`0089`), so its size can be summed by itself and a right given for it alone. The catalog's four
+tables move into it whole, as `trace.feed`, `trace.run`, `trace.break` and `trace.setting`: every
+row, key, check and guard stays as it was. **Making the section needs the right `CREATE` on the
+database.** The database's owner has it, and the operator's guide makes the server's role the owner.
+Where the role lacks it, the start refuses before any migration runs, naming the right and the
+command that gives it, so nothing is half moved. Weaver Web keeps the list in two places there:
+
+- **The table `trace.save_point`**, one row for each agent and digest:
+  - where it was made, by the feed, the run and the line, with the file name the agent gave it and
+    the time of the line; none of these where Weaver Web only heard of it from a later load;
+  - the trace position it covers, by the run's name, the sequence and the turn. That run is not
+    always the one that made it: a run that stored nothing makes a save point of the run before;
+  - where Weaver Web first heard of it from a load, by the feed, the run and the line.
+- **On the run's row**, what its lines say:
+  - of its `load`: the line; the save point it started from; the run that did not end cleanly with
+    the reason (`reset`); and the changes that were landed over the save point (`changes`: the
+    run, the count and the last sequence number, WeaverAgent's #966);
+  - the last save point it made, and its line;
+  - the line of its `unload`, and the time that line carries;
+  - and whether every line of it has been read for this.
+
+**A save point made twice is one row**: a run that changed nothing makes the bytes again and so the
+digest again. The row keeps the first making, and each run's row names the last one it made. **A
+member of a line that is not of its shape is left out**, never guessed and never a fault, as section
+7.11 does for a run's name. A `save_point` line without its digest, its file name or its time is
+taken for none, so the run's row never names a save point that the list does not hold. **No word
+that a person or a model wrote stands in the section.**
 
 The runs are then the lines of a tree and the save points are its forks. The pack before a pack is
 read from this tree.
@@ -14856,9 +14877,14 @@ read from this tree.
 **What a new line says is written in the catalog's own transaction that names the line**, the one
 the acknowledgement waits for, so a stop never leaves one without the other. Where the start sets a
 run back to a shorter file (section 7.11), the same write takes back what the lines past that end
-had said. **Old traces are read once**, by the retention job (below), one file at a time and line
-by line, and the row says when a file is done. A stop begins that file again. A dropped run cannot
-be read: its row says so, and what is known of it comes from the load after it.
+had said. Where the last save point is taken back in this way, the row says that the run is to be
+read again, since an earlier one may stand in it. **Old traces are read once**: at the server's
+start and once an hour, one file at a time, at low speed and line by line, and the row says when a
+file is done. A run is read once no line can still come for it (rule 1 below), and what is read
+takes the place of what the row said. A stop begins that file again. **A run whose file cannot be
+read stays unread**, is logged by its number and the kind of the error, and is tried again at the
+next hour. A dropped run cannot be read: its row says that it was dropped and never read, and what
+is known of it comes from the load after it.
 
 **When a pack may be made.** All of these hold for each run in it:
 

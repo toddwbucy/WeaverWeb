@@ -997,7 +997,7 @@ fn what_is_asked_and_a_size_judged() {
 
 /// The row's last ask, by its first record, read as the store holds it.
 async fn last_asked(lab: &Lab, karl: &Registered) -> Option<String> {
-    sqlx::query_scalar("SELECT asked_record::text FROM trace_setting WHERE agent_id = $1")
+    sqlx::query_scalar("SELECT asked_record::text FROM trace.setting WHERE agent_id = $1")
         .bind(karl.id.as_str())
         .fetch_optional(&lab.store.pool)
         .await

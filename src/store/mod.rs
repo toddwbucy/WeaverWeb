@@ -113,8 +113,34 @@ impl Store {
             .max_connections(8)
             .connect(database_url)
             .await?;
+        may_make_the_trace_schema(&mut *pool.acquire().await?).await?;
         sqlx::migrate!("./migrations").run(&pool).await?;
 
         Ok(Self { pool })
     }
+}
+
+/// **The right to make the trace's schema, asked before any migration** (Spec
+/// 7.13): migration `0089` makes the schema `trace`, which needs `CREATE` on
+/// the database. A role without it is refused here, so that nothing is half
+/// moved. Where the schema stands, nothing is asked.
+async fn may_make_the_trace_schema(conn: &mut sqlx::PgConnection) -> anyhow::Result<()> {
+    let (refused, database, role): (bool, String, String) = sqlx::query_as(
+        "SELECT to_regnamespace('trace') IS NULL \
+         AND NOT has_database_privilege(current_database(), 'CREATE'), \
+         current_database()::text, current_user::text",
+    )
+    .fetch_one(conn)
+    .await?;
+    if refused {
+        // Always quoted, as an SQL identifier is.
+        let quoted = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+        let (database, role) = (quoted(&database), quoted(&role));
+        anyhow::bail!(
+            "the database role {role} may not make a schema in the database {database}, and this \
+             version keeps the trace in a schema of its own. Nothing was changed. As the \
+             database's owner or superuser run: GRANT CREATE ON DATABASE {database} TO {role};"
+        );
+    }
+    Ok(())
 }

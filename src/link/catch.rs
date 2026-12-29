@@ -27,6 +27,7 @@ use crate::run_bytes::RunBytes;
 use crate::store::alerts::{AlertKind, Raise};
 use crate::store::catch::{BreakRow, Commit, Dropped, RunRow};
 use crate::store::{AgentId, Store};
+use crate::trace_facts::{Point, RunFacts, run_name};
 use crate::traceview::{TraceEvent, TraceViews, parse_line};
 
 /// Line 1's `prev`: 64 zeros.
@@ -250,6 +251,8 @@ enum Item {
         hash: String,
         body: String,
         run: Option<Box<RunRow>>,
+        /// What the line says of a save point, written with it.
+        point: Option<Box<Point>>,
     },
     Break(String, BreakRow),
     Idle(String, u64, DateTime<Utc>),
@@ -338,13 +341,6 @@ fn text<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|m| m.as_str())
 }
 
-/// A run identity kept on the catalog: printable, at most 128 bytes.
-fn run_identity(event: &serde_json::Value) -> Option<String> {
-    let run = text(event, "run")?;
-    (!run.is_empty() && run.len() <= 128 && !run.chars().any(char::is_control))
-        .then(|| run.to_owned())
-}
-
 /// Whether the line is the fault an agent writes where its state stopped.
 fn says_state_lost(event: &serde_json::Value) -> bool {
     text(event, "kind") == Some("fault")
@@ -392,7 +388,12 @@ impl Catch {
         alerts: Alerts,
         windows: TraceViews,
     ) -> anyhow::Result<Self> {
-        Self::open_inner(store, cfg, alerts, windows, RETRY, ASK_SETTLES).await
+        let (reads, dir, stopping) = (store.clone(), cfg.dir.clone(), windows.stopping());
+        let catch = Self::open_inner(store, cfg, alerts, windows, RETRY, ASK_SETTLES).await?;
+        // **Old traces are read behind the catch** (Spec 7.13), by a task
+        // that neither the start nor the stop waits for.
+        tokio::spawn(crate::trace_reader::run(reads, dir, stopping));
+        Ok(catch)
     }
 
     /// A test's catch, with its own retry and settle bounds.
@@ -1026,6 +1027,7 @@ impl Catch {
         let body = body_name(value.as_ref());
         let member = value.as_ref().and_then(|v| v.get(&body));
         let mut file = f.run.as_ref().map_or(File::Feed, |r| File::Run(r.run_n));
+        let mut point = None;
         match (body.as_str(), member) {
             ("run", Some(run)) => {
                 if let Some(mut open) = f.run.take() {
@@ -1046,6 +1048,7 @@ impl Catch {
                         hash: String::new(),
                         body: String::new(),
                         run: Some(Box::new(open)),
+                        point: None,
                     });
                 }
                 f.on_full = text(run, "on_full").map(str::to_owned).or(f.on_full.take());
@@ -1071,6 +1074,7 @@ impl Catch {
                     closed: false,
                     file_bytes: 0,
                     state_lost: None,
+                    facts: RunFacts::default(),
                     dropped: None,
                 });
                 file = File::Run(n);
@@ -1080,7 +1084,10 @@ impl Catch {
                     && run.run_id.is_none()
                     && text(event, "kind") == Some("load")
                 {
-                    run.run_id = run_identity(event);
+                    run.run_id = run_name(event.get("run"));
+                }
+                if let Some(run) = &mut f.run {
+                    point = run.facts.line(n, event).map(Box::new);
                 }
                 if let Some(run) = &mut f.run
                     && run.state_lost.is_none()
@@ -1182,6 +1189,7 @@ impl Catch {
             hash,
             body,
             run,
+            point,
         });
         agent.wake.notify_one();
         Ok(out)
@@ -2282,6 +2290,7 @@ async fn write(
                     hash,
                     body,
                     run,
+                    point,
                     ..
                 } => {
                     let path = path_of(dir, agent.id.as_str(), &feed_id, *file);
@@ -2382,6 +2391,9 @@ async fn write(
                     if let Some(run) = run {
                         runs.retain(|r| r.run_n != run.run_n);
                         runs.push(run.as_ref().clone());
+                        if let Some(point) = point {
+                            commit.points.push((run.run_n, point.as_ref().clone()));
+                        }
                     }
                 }
                 Item::Break(_, b) => commit.breaks.push(b.clone()),

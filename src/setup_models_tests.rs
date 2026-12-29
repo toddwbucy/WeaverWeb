@@ -36,6 +36,7 @@ use crate::admin_tests::{admin, form, send_as, signed_in};
 use crate::box_report::{BoxReports, Kept};
 use crate::gguf::build::{F32, Gguf, STRING};
 use crate::hugging_face::RepoId;
+use crate::hugging_face_tests::absent;
 use crate::passkeys_tests::authenticator;
 use crate::setup_tests::{Rig, audited, begin, page, rig_full, walk};
 use crate::store::Store;
@@ -265,16 +266,12 @@ impl Fake {
 
 async fn listing(
     State(fake): State<Arc<Fake>>,
+    headers: HeaderMap,
     UrlPath((owner, name, revision)): UrlPath<(String, String, String)>,
 ) -> Response {
     fake.requests.fetch_add(1, Ordering::SeqCst);
     let Some(repo) = fake.repo(&owner, &name) else {
-        return (
-            StatusCode::NOT_FOUND,
-            [("x-error-code", "RepoNotFound")],
-            "",
-        )
-            .into_response();
+        return absent(&headers);
     };
     if revision != "main" && revision != COMMIT {
         return (
@@ -319,12 +316,7 @@ async fn resolve(
 ) -> Response {
     fake.requests.fetch_add(1, Ordering::SeqCst);
     let Some(repo) = fake.repo(&owner, &name) else {
-        return (
-            StatusCode::NOT_FOUND,
-            [("x-error-code", "RepoNotFound")],
-            "",
-        )
-            .into_response();
+        return absent(&headers);
     };
     if repo.gated && !fake.granted.load(Ordering::SeqCst) {
         return (StatusCode::FORBIDDEN, [("x-error-code", "GatedRepo")], "").into_response();
@@ -808,6 +800,40 @@ async fn a_gated_repository_offers_no_pick_until_it_is_granted() {
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(count(s, "model_pull").await, 1);
+}
+
+/// **A repository that is not there is said as that, and no token is
+/// blamed** (Spec 6.2), where no account is connected: Hugging Face answers
+/// such an ask as it answers a bad token. On the Models page, on the
+/// Workbench's Model step and at a pick, which saves nothing and records no
+/// refusal.
+///
+/// Perturbation (measured 2026-12-29): in `model_at`, know such a repository
+/// by its code alone, and each says that a token was refused.
+#[tokio::test]
+async fn a_repository_that_is_not_there_blames_no_token() {
+    let Some((rig, _fake, _base, _cache)) = rig(true).await else {
+        return;
+    };
+    let s = rig.store();
+    let (ada, setup) = setup_of(&rig, "karl").await;
+    let step = format!("/workbench/make/{setup}?step=model&repository=org%2Fnone&revision=main");
+    for uri in [models(&setup, "org/none"), step] {
+        let said = page(&rig.app, &uri, &ada).await;
+        assert!(said.contains("shows no such repository"), "{uri}: {said}");
+        assert!(!said.contains("refused this token"), "{uri}: {said}");
+    }
+    let (status, body) = post_pick(
+        &rig,
+        &ada,
+        &setup,
+        pick("1", "decoder", "org/none", "g.gguf", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("shows no such repository"), "{body}");
+    assert_eq!(count(s, "model_pull").await, 0);
+    assert_eq!(audited(s, "setup pick").await, (0, 0, 0, 0));
 }
 
 /// **A pick asks one pull** of the choice's parts in split order, the sizes

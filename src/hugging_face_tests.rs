@@ -117,6 +117,16 @@ async fn whoami(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
     }
 }
 
+/// **What Hugging Face answers for a repository it does not show**: a bare
+/// 401 where no token was sent, naming no code (measured 2026-12-29), and
+/// 404 with its code where one was.
+pub(crate) fn absent(headers: &HeaderMap) -> Response {
+    match headers.contains_key(header::AUTHORIZATION) {
+        true => with_code(StatusCode::NOT_FOUND, "RepoNotFound"),
+        false => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
 async fn listing(
     State(fake): State<Arc<Fake>>,
     headers: HeaderMap,
@@ -126,7 +136,7 @@ async fn listing(
     let gated = match (owner.as_str(), name.as_str()) {
         ("org", "open") => json!(false),
         ("org", "gated") => json!("manual"),
-        _ => return with_code(StatusCode::NOT_FOUND, "RepoNotFound"),
+        _ => return absent(&headers),
     };
     if revision != "main" && revision != COMMIT {
         return with_code(StatusCode::NOT_FOUND, "RevisionNotFound");
@@ -165,7 +175,7 @@ async fn resolve(
             Some(_) => with_code(StatusCode::FORBIDDEN, "GatedRepo"),
             None => with_code(StatusCode::UNAUTHORIZED, "GatedRepo"),
         },
-        _ => with_code(StatusCode::NOT_FOUND, "RepoNotFound"),
+        _ => absent(&headers),
     }
 }
 
@@ -639,8 +649,13 @@ async fn without_a_seal_key_no_token_is_kept() {
 /// commit, the gate and every file with its size, blob id and, for an LFS
 /// file, its SHA-256. A gated file the account lacks answers gated with the
 /// repository's page to accept on, and once the fake grants it, granted. A
-/// repository that does not stand answers missing. A branch or a path
-/// out of its shape is refused before any request.
+/// repository that does not stand answers missing, asked with a token or
+/// without one. A branch or a path out of its shape is refused before any
+/// request.
+///
+/// Perturbations (each measured 2026-12-29): in `model_at`, and in `access`,
+/// know a repository that is not there by its code alone, and one asked for
+/// with no token reads as a token refused.
 #[tokio::test]
 async fn a_gated_repository_answers_gated_until_the_account_is_granted() {
     let (fake, base) = fake_hugging_face().await;
@@ -668,6 +683,19 @@ async fn a_gated_repository_answers_gated_until_the_account_is_granted() {
         client.model_at(Some(&token), &none, "main").await.unwrap(),
         ModelAt::Missing
     );
+    assert_eq!(
+        client.model_at(None, &none, "main").await.unwrap(),
+        ModelAt::Missing
+    );
+    for token in [Some(&token), None] {
+        assert_eq!(
+            client
+                .access(token, &none, COMMIT, "model.gguf")
+                .await
+                .unwrap(),
+            Access::Missing
+        );
+    }
 
     let accept = Access::Gated {
         accept: format!("{base}org/gated"),

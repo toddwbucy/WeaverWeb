@@ -273,7 +273,7 @@ impl std::fmt::Display for Refusal {
             Refusal::NoSuchSetup => write!(f, "no such setup"),
             Refusal::NoSuchModel => write!(
                 f,
-                "Hugging Face holds no such repository at that revision, or none the account may see"
+                "Hugging Face shows no such repository or branch. Check the owner, the name and the branch. A private repository shows only through a connected account that may see it"
             ),
             Refusal::NoSuchAppPrompt => write!(f, "no such version of the app prompt"),
             Refusal::AppPromptUnchanged => write!(

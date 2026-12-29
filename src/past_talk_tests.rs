@@ -844,33 +844,40 @@ fn a_loop_that_passed_its_cap_is_said_with_the_cap() {
 }
 
 /// **A reply is known for the loop's own words by its close** (Spec 6.6),
-/// also where the record holds their digest alone, and a decode is not one.
+/// also where the record holds their digest alone, and only where no decode
+/// of the turn gave a text: a loop that takes a stray mark out of the
+/// model's answer ends with its own words, and they are the model's prose.
+///
+/// Perturbation (measured 2026-12-29): go by the close alone, and the
+/// model's answer without its stray mark is known for the loop's.
 #[test]
 fn a_reply_in_the_loops_own_words_is_known() {
-    let digest = crate::link::admin_service::sha256_hex(b"a  b");
-    for (reply, own) in [
-        (
-            json!({"close": "clean", "reply": {"text_sha256": digest}, "reply_text": "a  b"}),
-            true,
-        ),
-        (
-            json!({"close": "clean", "reply": {"text_sha256": digest}}),
-            true,
-        ),
-        (json!({"close": "clean", "reply": {"decode": 1}}), false),
-        (json!({"close": "clean", "reply": null}), false),
-        (json!({"close": "clean"}), false),
+    let digest = crate::link::admin_service::sha256_hex(b"Blue.");
+    let words = json!({"close": "clean", "reply": {"text_sha256": digest}, "reply_text": "Blue."});
+    let bare = json!({"close": "clean", "reply": {"text_sha256": digest}});
+    let decode = json!({"close": "clean", "reply": {"decode": 1}});
+    let nothing = json!({"close": "clean", "reply": null});
+    for (decodes, reply, own) in [
+        (&[][..], &words, true),
+        (&[][..], &bare, true),
+        // A decode that asked a tool and said nothing.
+        (&[""][..], &words, true),
+        (&["It is blue.\n</think>\n\nBlue."][..], &words, false),
+        (&["It is blue.\n</think>\n\nBlue.", ""][..], &words, false),
+        (&["Blue."][..], &decode, false),
+        (&[][..], &nothing, false),
     ] {
-        let lines = [
-            started("t", 5),
-            assistant("t", "a  b"),
-            event("t", "turn.closed", 9, reply.clone()),
-        ];
+        let mut lines = vec![started("t", 5)];
+        lines.extend(decodes.iter().map(|said| assistant("t", said)));
+        lines.push(event("t", "turn.closed", 9, reply.clone()));
         let events: Vec<Value> = lines
             .iter()
             .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
             .collect();
         let turn = turn_of(events.iter(), &key("t")).unwrap();
-        assert_eq!(turn.own, own, "{reply}");
+        assert_eq!(turn.own, own, "{decodes:?} {reply}");
+        if reply == &words {
+            assert!(matches!(turn.answer, Answer::Said(said) if said == "Blue."));
+        }
     }
 }

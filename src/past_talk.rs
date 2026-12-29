@@ -82,7 +82,9 @@ pub struct PastTurn {
     /// by what it lacks: the last turn before its run's `unload`, closed
     /// clean with no reply, with no `loop.ask` and no fault of the loop's.
     pub system: bool,
-    /// Its reply is the loop's own words and no text of the model's.
+    /// Its reply is the loop's own words and no text of the model's: no
+    /// decode of the turn gave one. A loop may tidy the model's answer and
+    /// end with what is left, which the close names as its own words too.
     pub own: bool,
 }
 
@@ -335,6 +337,7 @@ impl Open {
         whole: bool,
         last: bool,
     ) -> PastTurn {
+        let decoded = self.said.iter().any(|text| !text.is_empty());
         let system = last && !self.asks && !self.broke && matches!(self.reply, Reply::Nothing);
         if system {
             // Its summary went to no one, and is what there is to read of it.
@@ -354,7 +357,7 @@ impl Open {
             Reply::Own(words) => Some(words),
             _ => None,
         };
-        let own = words.is_some();
+        let own = words.is_some() && !decoded;
         PastTurn {
             key,
             asked: self.asked,

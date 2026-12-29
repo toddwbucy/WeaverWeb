@@ -32,7 +32,7 @@ use std::collections::HashMap;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::{Form, Json, State};
+use axum::extract::{DefaultBodyLimit, Form, Json, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -66,6 +66,11 @@ const POSSIBLE_CLONE: &str = "this passkey's signature counter did not rise, so 
 const NO_TOKEN_SIGN_IN: &str =
     "no sign-in by token is open for that name and token; ask the host for a fresh one";
 
+/// **The most bytes a sign-in's name may be posted in**: a name of the
+/// store's bound with each of its bytes escaped, and a token beside it. A
+/// stranger may post here, so a longer body is refused (413) unread.
+const NAME_FORM_MOST: usize = 8 * 1024;
+
 /// **What the sign-in page shows**: the passkey's pane where the config
 /// admits the passkey, saying passkeys are not configured where the seam is
 /// absent, and the token's pane where it admits the token.
@@ -96,7 +101,8 @@ pub fn routes(passkeys: Option<Passkeys>, sign_in: &[SignInMethod]) -> Router<St
                 move |State(store): State<Store>, Form(ask): Form<TokenAsk>| async move {
                     token_sign_in(store, shown, ask).await
                 },
-            ),
+            )
+            .layer(DefaultBodyLimit::max(NAME_FORM_MOST)),
         );
     }
     let Some(passkeys) = passkeys.filter(|_| shown.passkey) else {
@@ -111,7 +117,8 @@ pub fn routes(passkeys: Option<Passkeys>, sign_in: &[SignInMethod]) -> Router<St
                     let passkeys = passkeys.clone();
                     async move { options(store, &passkeys, ask).await }
                 },
-            ),
+            )
+            .layer(DefaultBodyLimit::max(NAME_FORM_MOST)),
         )
         .route(
             "/sign-in/finish",
@@ -175,7 +182,9 @@ async fn token_sign_in(store: Store, shown: Shown, ask: TokenAsk) -> Response {
         return page(shown, Some(NO_TOKEN_SIGN_IN), StatusCode::FORBIDDEN).await;
     }
     let token_digest = identity::digest(&token.to_ascii_lowercase());
-    let name_key = identity::name_key(ask.name.trim());
+    let Some(name_key) = identity::asked_name_key(&ask.name) else {
+        return page(shown, Some(NO_TOKEN_SIGN_IN), StatusCode::FORBIDDEN).await;
+    };
     let person_id = match store.sign_in_token_person(&token_digest, &name_key).await {
         Ok(Some(person_id)) => person_id,
         Ok(None) => return page(shown, Some(NO_TOKEN_SIGN_IN), StatusCode::FORBIDDEN).await,
@@ -230,9 +239,12 @@ pub struct OptionsAsk {
 /// enabled and holding a passkey, and an authentication ceremony started
 /// for their passkeys.
 async fn options(store: Store, passkeys: &Passkeys, ask: OptionsAsk) -> Response {
+    let Some(name_key) = identity::asked_name_key(&ask.name) else {
+        return refused(StatusCode::FORBIDDEN, NO_SIGN_IN);
+    };
     let found: Option<String> =
         match sqlx::query_scalar("SELECT person_id FROM person WHERE name_key = $1 AND enabled")
-            .bind(identity::name_key(ask.name.trim()))
+            .bind(name_key)
             .fetch_optional(&store.pool)
             .await
         {

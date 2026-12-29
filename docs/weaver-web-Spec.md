@@ -1007,10 +1007,9 @@ name, `weaver_session`, names nothing.
 the session closed, its person disabled, the passkey it was opened with
 removed where a passkey opened it (the host reset among the ways, clearing
 the person's passkeys), open past the absolute limit, or unused past the
-idle limit. **A session a sign-in token opened has no passkey to lose**: it
-ends at sign-out, at either limit or at its person's disable, and a
-passkey's removal or the host reset leaves it standing, as neither changes
-what opened it. **The limits are
+idle limit. **A session a sign-in token opened has no passkey to lose**: a
+passkey's removal leaves it standing, as it changes nothing that opened it,
+and every other end holds for it. **The limits are
 twelve hours open and one hour idle**, the server's config
 (`session_absolute_secs`, `session_idle_secs`) with those defaults, **the
 absolute limit never past seven days** (`SESSION_ABSOLUTE_MAX_SECS`, refused
@@ -1021,10 +1020,25 @@ finds a session ended closes its row, **the close restating the reason it
 found in its own condition**, so a close decided on a read another request
 has since overtaken, a refresh above all, moves no row; the use then reads
 the session once more and serves or refuses it on that read. Sign-out closes
-unconditionally, the person having asked. So **no end needs a write to
-every session**, and **nothing but the surface writes a session**: a
-disable, a passkey's removal and the host reset change the person or the
-passkey, and the session sees it at its next use. An open live view counts
+unconditionally, the person having asked.
+
+**Two writers end sessions: the surface, and a write that ends a person's
+standing**, since the operator's approval of 2026-12-29, which replaces the
+rule that nothing but the surface writes a session. An admin's disable and
+enable of a person, the host reset, and the host's `person end-sessions`
+each close every open session of that person in their own transaction,
+whichever way each was opened. **The reason**: an end that is decided is
+written when it is decided. A disable can be undone, and what is read only
+at a use cannot tell that it stood in between; and a reset is meant to
+begin the person's access anew, whatever opened it before. The check at
+every use stays beside it. **The close takes the person's row first**, which
+an opening holds shared until its session lands, so an opening that has
+begun is waited for and its session ended with the rest. A sign-in not yet
+at its opening is not: after a disable or a reset it opens nothing, its
+person, passkey or token gone, and after `person end-sessions` it opens a
+session, as any sign-in made next does. A passkey's removal writes
+no session: it is never undone, so the session sees it at its next use. An
+open live view counts
 as use while it streams and is re-checked every 15 seconds, per section 2.13.
 **Its re-check refreshes the session's last use, by the operator's ruling in
 the design's section 6** (`docs/project/design-2026-10-07-iam.md`), so a
@@ -1289,15 +1303,19 @@ sign-in token: their live enrollment token ends `revoked` and a sign-in
 token the host printed for them ends `superseded`, and from the first
 opening an admin's enrollment token is refused for them, so a passkey for
 the standing person takes the host's `person token`, redeemed before the
-next opening. **The lock covers the opening alone**: a use the held session
+next opening. **The host reset and `person end-sessions` end the standing
+session too**, so the next use is an opening and revokes that person's live
+enrollment token, one the reset just printed included: a passkey for them is
+enrolled once the config names no one. **The lock covers the opening alone**: a use the held session
 serves waits on no other, and two uses that find none serving open one
 session between them. Sign-out and the sign-in page stand as they are while
 the switch is on, and this act does not treat them.
 
 **A session is not an authored row and takes no version.** Section 3.2's
 ordering rule answers two engineers editing one declaration, and nobody edits
-a session: its one writer, the surface, opens it once and closes it once, and
-between the two writes only its last-used time, at most once a minute under
+a session: the surface opens it once, the surface or an end of its person's
+sessions closes it once, and between the two the surface alone writes its
+last-used time, at most once a minute under
 section 3's writer model, which no two writers can race. **Nor is it a
 recorded row**, carrying no run and no position, which is why it stands here
 after the indexes rather than in either half.
@@ -2064,10 +2082,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   which a digest cannot serve, so it is sealed (section 2.15). **A lost passkey is
   recovered by another passkey the person holds, or by the host reset**: a host command
   that, in one write under the exclusion below, clears the person's passkeys and issues
-  an enrollment token, so the token still goes to a row with no credential. **It writes
-  no session**, the session being the surface's alone under section 3: each session
-  opened with a cleared passkey ends at its next use, as one whose passkey is removed
-  does, and an open live view at its next 15-second re-check. **There is no admin
+  an enrollment token, so the token still goes to a row with no credential. **It ends
+  every open session of the person** in that write (section 2.8), one a sign-in token
+  opened among them, and an open live view ends at its next 15-second re-check. **There is no admin
   reset**, which would be the takeover this rule exists to prevent, so no
   token is ever issued for a row that holds a passkey. It is held on that
   person row, only as a digest beside its expiry, under section 2.8's rule, and it is consumed by that person's first
@@ -2081,8 +2098,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   any other, audited and taken under the exclusion below. **A disabled person
   acts on nothing**: every authenticated operation checks that its person is
   enabled, so a disabled person's open sessions authorize nothing, and the
-  disable writes no session: the surface closes such a session at its next
-  use, as the session's own writer under section 3. Disabling a person does
+  disable closes them in its own write (section 2.8), so none serves again
+  after an enable. Disabling a person does
   revoke their outstanding enrollment tokens and sign-in tokens in the same
   write, under the same exclusion, the tokens being part of the person row,
   each ending `revoked`. Redeeming a token
@@ -2138,10 +2155,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
     the earlier `superseded`; ended `redeemed` at its one use, `revoked` by a
     disable, and `reset` by the host reset, so a reset leaves no token
     printed before it to sign in after. **A session a token already opened
-    the host reset leaves standing**, as it opened by no passkey the reset
-    clears: the person's disable ends it at its next use, and the idle and
-    absolute limits bound it meanwhile, which release reviews with the
-    method.
+    ends with them**, at a disable and at the host reset alike (section 2.8).
   - **A person issued one takes an enrollment token from the host alone.**
     Such a person may hold no passkey and still hold access, which the
     enrollment token's rule above did not have to foresee: an admin's
@@ -2242,8 +2256,12 @@ it decides are stated here and in section 2.8, and the reasons are there.
   writing a grant on themselves or a role they hold, save the one grant Confirm
   writes, `operator` on the agent they confirmed (section 6.2); and the register verbs
   while they stay host commands. **The identity commands are `person
-  bootstrap`, `person token`, `person reset`, `person sign-in-token`, `grant
-  add`, `grant remove` and `role set`**, each under the exclusion below, and **the last-admin rule
+  bootstrap`, `person token`, `person reset`, `person sign-in-token`, `person
+  end-sessions`, `grant add`, `grant remove` and `role set`**, each under the
+  exclusion below. **`person end-sessions` closes every open session of one
+  person** (section 2.8) and answers how many rows it closed, one past its
+  limits that no use had closed among them: it changes no passkey, token or
+  grant, and they sign in again. And **the last-admin rule
   binds them too**: the host's removal of the last enabled admin's grant is
   refused like anyone's. It asks no
   verb of an agent and never places a turn. It is
@@ -2810,8 +2828,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   kind and identity and the action the mutation: enroll, issue an enrollment
   token, disable, enable, rename, set authentication material, write a role, grant,
   or revoke; **a host command's action is the command**, `person bootstrap`,
-  `person token`, `person reset`, `person sign-in-token`, `grant add`,
-  `grant remove` or `role set`,
+  `person token`, `person reset`, `person sign-in-token`,
+  `person end-sessions`, `grant add`, `grant remove` or `role set`,
   its target the person, the grant or the role, as a register verb's action
   is the verb; a register verb's target and action are the last item's. **A record
   holds no secret**: a write of authentication material records that it
@@ -5005,7 +5023,9 @@ instrument recorded. Section 3.2's authoring path lands what the engineer author
 **The read path writes too**, one row and only one: section 4 admits an open query on
 the condition that the query is recorded, so the read that serves it writes section
 2.6's row and nothing else. That is why 2.6 belongs to neither half. **And the surface
-writes one row of its own**, section 2.8's session, at the open and at the close and,
+writes one row of its own**, section 2.8's session, at the open and at the close (a close that the
+identity writes of section 2.13 also make, for every open session of the person they
+end) and,
 once act 11's session stands, **its last-used time at most once a minute per session**:
 an ordinary request refreshes it when the stored time is a minute old or more, and an
 open live view at its 15-second re-check under the same rule, each by one conditional
@@ -17232,11 +17252,11 @@ ran.
 | a credential ID belongs to one passkey of one person | perturbation in `src/passkeys_tests.rs` and `src/keys_tests.rs`, through a soft passkey: drop the addition's check of a credential ID already held, under the identity exclusion, and a registration whose ID another person holds fails at the store's key rather than refusing, its grant spent either way; drop that key too (the passkey table's primary key on the credential ID) with the checks, and the ID lands a second passkey row, so one credential signs in as either person |
 | a signature counter that did not rise refuses the sign-in, and the stored passkey is updated by a locked read, merge and write | perturbation in `src/sign_in_tests.rs`, the counter rule driven through its `Assertion` seam where a soft passkey cannot reach: drop the library's `CredentialPossibleCompromise` arm, and a clone's sign-in is refused unaudited; swallow the error where the possible clone's refusal cannot be recorded, and it answers the ordinary refusal over a record the audit lost; drop the rule's own comparison, and a counter raised between the options and the finish signs in; drop the write of the merged passkey, and the stored counter never rises; drop the row's lock, and of two concurrent assertions with one nonzero counter both succeed, and a concurrent assertion erases another's backup-eligibility upgrade; apply the refusal to a zero counter, and two zero-counter assertions are refused; drop the rule's commit, and the counter does not persist where the opening then fails |
 | a signature counter that did not rise refuses the fresh assertion before adding a passkey, its update committed before the addition's | perturbation in `src/keys_tests.rs`: drop the library's `CredentialPossibleCompromise` arm at the fresh assertion, and a clone's assertion is refused unaudited; the rule's own comparison is the one sign-in's row shows, by the same function. The counter's transaction commits before the grant is minted and the grant is held in memory alone, so no addition's failure can roll it back |
-| a session carries a person and the method that opened it, ends where its person does or, where a passkey opened it, its passkey does, and its cookie is neither readable by script nor carried by another site | perturbation, against sessions opened in the store in `src/surfaces/gate_tests.rs`: drop `HttpOnly`, `Secure`, `SameSite=Strict` or `Path=/`, or set the cookie under another name, and the cookie's test finds it changed; read the old `weaver_session` name too, and a claimed-name cookie names a session; drop the check of a session's close, of its person's disable, of its passkey's presence, of the absolute limit or of the idle limit, and a session so ended is served; read a session no passkey opened as one whose passkey is removed, and a session a sign-in token opened ends at its first use, and re-check a write's session by its passkey alone, and every write under such a session is refused as its authority gone (`src/sign_in_token_tests.rs`); name the passkey by its credential ID rather than its own identity, reset the person and enroll the same credential again, and the session opened before the reset is served; leave the row open where a use finds it ended, and the next read finds it open; drop the `Origin` check, admit a request with no origin configured, or take the first of two `Origin` headers, and a POST from another origin changes state; refresh the last use unconditionally, and two uses within a minute write twice and a time ahead of the clock moves back; close unconditionally where a read found a session ended, hold a use between its read and its close, refresh the session from another request meanwhile, and the refreshed session is closed on the stale read (`src/surfaces/gate_tests.rs`); drop the absolute limit's seven-day bound, and an absolute limit of the largest integer a config holds loads (`src/config.rs`), an interval the database cannot make at every use; drop the idle limit's five-minute floor, and an idle limit of 30 seconds is accepted at load (`src/config.rs`), where a session in active use would end; and a session used every 50 seconds is held open at the floor itself (`src/surfaces/gate_tests.rs`); let sign-out leave the row open, and the cookie it cleared still names a session; write the person's name as the author, or resolve every member as a claim, and an authored row stops naming its person or their current name; let a host's `--author` claim of the whole `pe-` shape through, and each register verb and identity command acts on it (`src/link/verbs_audit_tests.rs`, `src/host_tests.rs`), its claim then resolving as that person. `tests/startup.rs` (ignored, the real binary) reads The Record under a person's session, refuses `POST /sign-out` at the `Origin` check with the session's cookie and without, and refuses a `POST` to a path no route serves at the same check |
+| a session carries a person and the method that opened it, ends where its person does or, where a passkey opened it, its passkey does, is ended with the rest of its person's by a disable, an enable, the host reset and the host's `person end-sessions`, and its cookie is neither readable by script nor carried by another site | perturbation, against sessions opened in the store in `src/surfaces/gate_tests.rs`: drop `HttpOnly`, `Secure`, `SameSite=Strict` or `Path=/`, or set the cookie under another name, and the cookie's test finds it changed; read the old `weaver_session` name too, and a claimed-name cookie names a session; drop the check of a session's close, of its person's disable, of its passkey's presence, of the absolute limit or of the idle limit, and a session so ended is served; read a session no passkey opened as one whose passkey is removed, and a session a sign-in token opened ends at its first use, and re-check a write's session by its passkey alone, and every write under such a session is refused as its authority gone (`src/sign_in_token_tests.rs`); drop the sessions' end from the disable, from the enable or from the reset, and a session that sat unused meanwhile is left open; end every person's sessions, and another person's ends with them; drop the lock on the person's row, and an opening that has begun lands its session just after the end; close at the transaction's own time, and the store refuses to end a session younger than it (`src/sign_in_token_tests.rs`, each measured 2026-12-29); name the passkey by its credential ID rather than its own identity, reset the person and enroll the same credential again, and the session opened before the reset is served; leave the row open where a use finds it ended, and the next read finds it open; drop the `Origin` check, admit a request with no origin configured, or take the first of two `Origin` headers, and a POST from another origin changes state; refresh the last use unconditionally, and two uses within a minute write twice and a time ahead of the clock moves back; close unconditionally where a read found a session ended, hold a use between its read and its close, refresh the session from another request meanwhile, and the refreshed session is closed on the stale read (`src/surfaces/gate_tests.rs`); drop the absolute limit's seven-day bound, and an absolute limit of the largest integer a config holds loads (`src/config.rs`), an interval the database cannot make at every use; drop the idle limit's five-minute floor, and an idle limit of 30 seconds is accepted at load (`src/config.rs`), where a session in active use would end; and a session used every 50 seconds is held open at the floor itself (`src/surfaces/gate_tests.rs`); let sign-out leave the row open, and the cookie it cleared still names a session; write the person's name as the author, or resolve every member as a claim, and an authored row stops naming its person or their current name; let a host's `--author` claim of the whole `pe-` shape through, and each register verb and identity command acts on it (`src/link/verbs_audit_tests.rs`, `src/host_tests.rs`), its claim then resolving as that person. `tests/startup.rs` (ignored, the real binary) reads The Record under a person's session, refuses `POST /sign-out` at the `Origin` check with the session's cookie and without, and refuses a `POST` to a path no route serves at the same check |
 | the `Origin` check's refusal is a page under the masthead saying why, naming the address sent and the configured origin with a link to it, and an htmx request is answered the refusal alone; each carries the surfaces' script policy, and an address carrying markup is drawn escaped | perturbation in `src/surfaces/gate_tests.rs`, `the_origin_refusal_is_a_page_with_a_way_back`: answer bare text again, and the page is not framed; drop the link, and it is missing; answer an htmx request the whole page, and the fragment holds the masthead; drop the policy from the refusal, and it carries none; draw the address sent unescaped, and a crafted address's script tag stands raw in the page (each measured 2026-11-28); a refused post changes nothing, and with no origin configured the page says so and links nowhere |
 | a passkey is added only after a fresh assertion, and a person's last is never removed | perturbation in `src/keys_tests.rs`: start a registration with no grant, and a session alone adds a passkey, a stolen cookie gaining access that outlasts it; drop the grant's binding to its session, and another session of the same person spends a grant it did not earn; drop the refusal of the last, and a person removes their last passkey; drop the addition's re-check of its session and of the passkey that earned its grant, hold the addition after its session read, run the host reset, and the device the reset cut off lands while the reset's token is stranded; drop the re-check of the passkey that earned the grant alone, remove that passkey while the session stands, and the addition lands on a removed passkey's grant; drop the removal's re-check of its session, and a removal asked under a session that no longer stands lands; take the removal's count outside the identity exclusion, hold one removal after its count, and two concurrent removals of the last two both land; list passkeys without the session's person, and the page shows another person's. A grant is taken once by the ceremony table, whose own test shows it |
 | an enrollment token is issued only for a person holding no passkey, lives at most seven days, is kept as its digest, and is its person's one live token | perturbation in `src/host_tests.rs`: drop the passkey check, and a token is issued for a person holding a credential, which an admin could redeem over theirs; drop the command's lifetime bound, and a token past seven days is refused only by the store, as a fault; drop the store's lifetime check, and a row past seven days lands; store the token in the clear, and a read of the token table is a set of usable tokens; leave an earlier token live when issuing, and the newest is refused against the one live token per person. And in `src/config.rs`: configure a lifetime past seven days, and it is taken |
-| a sign-in token is issued by the host alone and only where the config names `token`, lives at most an hour, is kept as its digest, is its person's one live token, is revoked by a disable or the host reset, and opens one session, by its person's name, naming its method and no passkey; and a person issued one takes an enrollment token from the host alone | perturbation in `src/sign_in_token_tests.rs`: drop the command's refusal where the config names no `token`, and a server configured as before issues one; mount the token's route whatever the config, and such a server serves it; drop the store's lifetime check, and a row past an hour lands; store the token in the clear, and a read of the token table is a set of usable tokens; leave an earlier token live when issuing, and the newest is refused against the one live token per person; drop the redemption's match on a token still live, and one token opens two sessions, one after the other or two at once; drop the check of the name, and a token signs in under another person's name; drop the expiry, and an expired token signs in; drop the check of its person, at the lookup and at the opening, and a disabled person's token opens a session; drop the disable's revocation, and a token issued before a disable signs in after an enable; drop the host reset's revocation, and a token printed before a reset signs in after it; drop the admin's refusal, and an admin issues an enrollment token for a person who signs in by token; drop the revocation at a sign-in token's issue, and an admin's enrollment token issued before it still starts an enrollment after; drop the session's check of its method against its passkey, and a session of a passkey's method naming no passkey lands. And in `src/config.rs`: take an empty `sign_in` or one naming a method twice, and it loads |
+| a sign-in token is issued by the host alone and only where the config names `token`, lives at most an hour, is kept as its digest, is its person's one live token, is revoked by a disable or the host reset, and opens one session, by its person's name, naming its method and no passkey; and a person issued one takes an enrollment token from the host alone | perturbation in `src/sign_in_token_tests.rs`: drop the command's refusal where the config names no `token`, and a server configured as before issues one; mount the token's route whatever the config, and such a server serves it; drop the store's lifetime check, and a row past an hour lands; store the token in the clear, and a read of the token table is a set of usable tokens; leave an earlier token live when issuing, and the newest is refused against the one live token per person; drop the redemption's match on a token still live, and one token opens two sessions, one after the other or two at once; drop the check of the name, and a token signs in under another person's name; drop the expiry, and an expired token signs in; drop the check of its person at the lookup, and a disabled person's post writes a record; open without the condition that the token still redeems by that name, without the match of the token to its person, or without both reads of the person as enabled, and what changed since the lookup opens a session; drop the bound on the name or its check for a NUL, and a name no person can hold is looked up; drop the bound on the body of either post, and a longer one is read; drop the disable's revocation, and a token issued before a disable signs in after an enable; drop the host reset's revocation, and a token printed before a reset signs in after it; drop the admin's refusal, and an admin issues an enrollment token for a person who signs in by token; drop the revocation at a sign-in token's issue, and an admin's enrollment token issued before it still starts an enrollment after; drop the session's check of its method against its passkey, and a session of a passkey's method naming no passkey lands. And in `src/config.rs`: take an empty `sign_in` or one naming a method twice, and it loads |
 | where the config names `no_sign_in_as`, every browser request with no cookie is served as that one person through one standing session, opened by the sign-in token's own path; a config naming none serves no one without a session; the start refuses a person unknown or disabled; a refusal while the server runs writes no audit record; a person named by `pe-` identity is served; two first uses open one session, and a use the held session serves waits on no opening; an opening ends the person's other tokens | perturbation in `src/standing_tests.rs`: drop the standing person's turn in `gate::session`, and The Record asked with no cookie links to sign-in; drop it in `gate::session_in_background`, and a poll reads no one; build the policy without the standing person, and nothing is served; let the start's check refuse nothing, and an unknown and a disabled person pass it; let the opening's read refuse no disabled person, and twenty uses write forty audit records; match the redemption on the config's spelling, and a person named by `pe-` identity is never served; hold the opening lock across every use, and a served use waits on an opening; drop the second look under the lock, and eight first uses open eight sessions; drop the sign-in token issue's revocation of the enrollment token, and one stays live across an opening. And in `src/config.rs`: take an empty name, or a name with a `sign_in` that does not name `token`, and it loads |
 | `GET /` sends a browser to sign-in without a session, and with one to the Agents list, `/agents`, admin or not; every sign-in lands there too | perturbation in `src/sign_in_token_tests.rs`, `the_root_sends_a_browser_on`: a request with no cookie and one whose cookie names no session are sent to sign-in, and a person without the admin grant and an admin each land on `/agents` from the token's sign-in and from `GET /`; in `src/sign_in_tests.rs`, `a_person_enrolled_signs_in_and_the_session_serves`, a passkey's sign-in names the same next page for each; and in `src/standing_tests.rs` the standing person, an admin, is sent to `/agents`. Send every session to `/pair`, or to The Record, and all three fail (each measured 2026-11-28) |
 | an enrollment token is single-use and redeemed only within its lifetime | perturbation, against a soft passkey (`webauthn-authenticator-rs`, a dev-dependency) in `src/passkeys_tests.rs`: drop the token's expiry, its end, its person's enable or the person's holding no passkey from what makes a token redeemable, and that token starts a ceremony; drop the transaction's re-check, and a passkey appearing between the options and the finish leaves the person holding two; leave the token unended at the redemption, and it redeems again; drop the check of a credential ID already held, and the finish fails at the store rather than refusing. A redemption sets no cookie and writes no session row, which the end-to-end test asserts |

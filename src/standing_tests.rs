@@ -396,3 +396,30 @@ async fn eight_first_uses_open_one_session() {
     }
     assert_eq!(rows(s, "SELECT count(*) FROM session").await, 1);
 }
+
+/// **A server started again with no standing person serves no one without a
+/// session**: the standing session it left is open in the store, no browser
+/// was given its bearer, and a request with no cookie is sent to sign in.
+#[tokio::test]
+async fn a_server_that_names_no_one_again_serves_no_one() {
+    let Some(fresh) = crate::store::read::tests::fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    person(s, "ada").await;
+    let before = app(s, standing_policy("ada"));
+    let (status, headers, page) = send(&before, "GET", "/record", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::SET_COOKIE).is_none());
+    assert!(page.contains("Sign out"), "ada is served: {page}");
+    let open = "SELECT count(*) FROM session WHERE closed_at IS NULL";
+    assert_eq!(rows(s, open).await, 1);
+
+    let after = app(s, policy());
+    let (status, headers, page) = send(&after, "GET", "/", None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    assert_eq!(headers[header::LOCATION], "/sign-in");
+    let (_, _, page) = send(&after, "GET", "/record", None).await;
+    assert!(!page.contains("Sign out"), "{page}");
+    assert_eq!(rows(s, open).await, 1, "and it opened none");
+}

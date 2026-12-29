@@ -1,7 +1,8 @@
 //! **The host's identity commands** (Spec 2.13, `docs/project/design-2026-10-07-iam.md`
 //! sections 7 and 8), subcommands of the `weaver-web` binary beside the
 //! register verbs: `person bootstrap`, `person token`, `person reset`,
-//! `person sign-in-token`, `grant add`, `grant remove` and `role set`. The host is the principal
+//! `person sign-in-token`, `person end-sessions`, `grant add`, `grant remove` and `role set`.
+//! The host is the principal
 //! that is not a person, authorized by access to the server's host and the
 //! store rather than by grants, which is how the first admin comes to exist
 //! and how a lone admin comes to hold a role on an agent.
@@ -254,8 +255,8 @@ pub async fn sign_in_token(
 }
 
 /// `person reset <person>`: **the person's passkeys cleared and a token
-/// issued, in one write** (design section 7). It writes no session: each
-/// session opened with a cleared passkey ends at its next use.
+/// issued, in one write** (design section 7), and every open session of the
+/// person ended in it, one a sign-in token opened too (Spec 2.8).
 pub async fn reset(
     store: &Store,
     cfg: &ServerConfig,
@@ -278,22 +279,25 @@ pub async fn reset(
     };
     let answer = async {
         let mut tx = store.identity_transaction().await?;
+        // **The sessions first**: their end takes the person's row and then
+        // the passkeys go, the order an opening takes the two in.
+        let ended = identity::end_sessions(&mut tx, &person.person_id).await?;
         let cleared = identity::clear_passkeys(&mut tx, &person.person_id).await?;
         // **A sign-in token printed before the reset signs in after it no
-        // more** (Spec 2.13); a session one already opened stands, as it
-        // opened by no passkey the reset clears.
+        // more** (Spec 2.13).
         identity::end_sign_in_token(&mut tx, &person.person_id, "reset").await?;
         let token =
             identity::issue_token(&mut tx, &person.person_id, hours, Supersedes::Reset).await?;
         commit_with_outcome(tx, VERB, store, &first).await?;
-        anyhow::Ok((cleared, token))
+        anyhow::Ok((cleared, ended, token))
     }
     .await;
     let unknown = crate::store::commit::outcome_unknown(&answer);
     let answer = match answer {
-        Ok((cleared, token)) => {
+        Ok((cleared, ended, token)) => {
             let mut value = json!({
                 "verb": VERB, "ok": true, "person": person.person_id, "passkeys_cleared": cleared,
+                "sessions_ended": ended,
             });
             value
                 .as_object_mut()
@@ -301,6 +305,40 @@ pub async fn reset(
                 .extend(token_answer(&token).as_object().unwrap().clone());
             Answer { value, ok: true }
         }
+        Err(e) => refused(VERB, format!("{e:#}")),
+    };
+    with_landed_outcome(store, first, answer, unknown).await
+}
+
+/// `person end-sessions <person>`: **every open session of the person ended,
+/// in one write** (Spec 2.8), whatever opened it, and how many there were.
+/// It changes no passkey, token or grant of theirs, and they sign in again.
+pub async fn end_sessions(store: &Store, spec: &str, author: Option<&str>) -> Answer {
+    const VERB: &str = "person end-sessions";
+    let person = match person(store, VERB, spec).await {
+        Ok(person) => person,
+        Err(refusal) => return refusal,
+    };
+    let first = match first_record(store, VERB, author, Target::Person(&person.person_id)).await {
+        Ok(first) => first,
+        Err(refusal) => return refusal,
+    };
+    let answer = async {
+        let mut tx = store.identity_transaction().await?;
+        let ended = identity::end_sessions(&mut tx, &person.person_id).await?;
+        commit_with_outcome(tx, VERB, store, &first).await?;
+        anyhow::Ok(ended)
+    }
+    .await;
+    let unknown = crate::store::commit::outcome_unknown(&answer);
+    let answer = match answer {
+        Ok(ended) => Answer {
+            value: json!({
+                "verb": VERB, "ok": true, "person": person.person_id, "name": person.name,
+                "sessions_ended": ended,
+            }),
+            ok: true,
+        },
         Err(e) => refused(VERB, format!("{e:#}")),
     };
     with_landed_outcome(store, first, answer, unknown).await

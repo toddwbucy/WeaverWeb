@@ -776,8 +776,9 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
 /// certificate the real authority mints. A certificate the console makes that
 /// a connector would refuse is seen here, though the stand-in still passes.
 ///
-/// Perturbation: have `Authority` make the server's certificate for client
-/// authentication, or the client's for the server's.
+/// Perturbation (measured 2026-12-29): have `Authority` make the admin plane's
+/// certificate for server authentication. The authority's own check tries the
+/// gate plane's alone and passes, and this fails on the admin plane.
 #[tokio::test]
 async fn the_consoles_own_certificates_are_taken_by_the_same_client() {
     let dir = crate::test_dir::tempdir().unwrap();

@@ -151,6 +151,89 @@ pub(crate) async fn rows(s: &Store, query: &str) -> i64 {
         .unwrap()
 }
 
+/// The options a start answered, as the browser reads them.
+pub(crate) fn public_key(options: &str) -> Value {
+    serde_json::from_str::<Value>(options).unwrap()["options"]["publicKey"].clone()
+}
+
+/// **A first passkey is asked to offer itself, and its key is listed at
+/// sign-in with the ways the browser said it is reached** (Spec 2.13): each
+/// way once. Where the browser named none, or one this server does not know,
+/// no way is listed. **A key stored before this rule signs in as it did**,
+/// whether its row holds no way or an empty list.
+///
+/// Perturbations (each measured 2026-12-29): leave the library's own options,
+/// and the key is asked not to offer itself; leave the library's own passkey,
+/// and no way is listed; keep an unknown way out and list the rest, and a
+/// list with a way missing is sent; keep what was named twice, and it is
+/// listed twice.
+#[tokio::test]
+async fn a_key_is_asked_to_offer_itself_and_listed_with_its_ways() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let cases = [
+        (
+            "ada",
+            json!(["internal", "hybrid"]),
+            json!(["internal", "hybrid"]),
+        ),
+        ("bea", json!(["usb", "nfc", "usb"]), json!(["usb", "nfc"])),
+        ("cyd", json!([]), Value::Null),
+        ("dot", Value::Null, Value::Null),
+        ("eve", json!(["internal", "a way of tomorrow"]), Value::Null),
+    ];
+    for (name, reported, listed) in cases {
+        let mut key = authenticator();
+        let (_, token) = person_with_token(s, name).await;
+        let ask = json!({ "token": token });
+        let (_, _, options) = send(&app, "POST", "/enroll/options", Some(ask)).await;
+        let asked = &public_key(&options)["authenticatorSelection"];
+        assert_eq!(asked["residentKey"], "preferred", "{options}");
+        assert_eq!(asked["requireResidentKey"], false, "{options}");
+        assert_eq!(asked["userVerification"], "required", "{options}");
+
+        let (ceremony, mut credential) = register(&mut key, &options);
+        let response = credential["response"].as_object_mut().unwrap();
+        match &reported {
+            Value::Null => drop(response.remove("transports")),
+            ways => drop(response.insert("transports".to_owned(), ways.clone())),
+        }
+        let finish = json!({ "ceremony": ceremony, "credential": credential });
+        let (status, _, answer) = send(&app, "POST", "/enroll/finish", Some(finish)).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {answer}");
+
+        let ask = async || {
+            let (status, _, options) = send(
+                &app,
+                "POST",
+                "/sign-in/options",
+                Some(json!({ "name": name })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{options}");
+            public_key(&options)["allowCredentials"].clone()
+        };
+        let id = credential["rawId"].as_str().unwrap();
+        let keys = ask().await;
+        assert_eq!(keys.as_array().unwrap().len(), 1, "{keys}");
+        assert_eq!(keys[0]["id"], id, "{keys}");
+        assert_eq!(keys[0]["transports"], listed, "{name}");
+        let (status, _, answer) = sign_in(&app, &mut key, name).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {answer}");
+
+        // The same row as an earlier server left it, or could have.
+        for (held, listed) in [(None, Value::Null), (Some(Vec::new()), json!([]))] {
+            restore(s, id, |credential| credential.transports = held).await;
+            assert_eq!(ask().await[0]["transports"], listed, "{name}");
+            let (status, _, answer) = sign_in(&app, &mut key, name).await;
+            assert_eq!(status, StatusCode::OK, "{name}: {answer}");
+        }
+    }
+}
+
 /// **A person enrolled signs in, and the session serves** (design section
 /// 6): the finish sets the `__Host-` cookie, the session names the person
 /// and the passkey's `pk-` identity, the cookie reads The Record under the

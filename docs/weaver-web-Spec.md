@@ -1288,13 +1288,14 @@ The browser is sent where `GET /` sends the session (`303 See Other`) with the
 the `Origin` check, the cookie, both limits, the grants and the audit of
 everything done in it hold as for one a passkey opened.
 
-**Before release, development runs with sign-in off.** The operator ruled on
+**Until 2026-12-29, development ran with sign-in off.** The operator ruled on
 2026-11-21, and again on 2026-11-24, that sign-in gets in the way while
 Weaver Web itself is still being built. Where the config names a person in
 `no_sign_in_as`, the server serves every browser request as that person, and
 anyone who reaches the listener is that person. The member is unset by
-default. Sign-in procedures are taken up closer to release, and what becomes
-of this member is ruled then. **As built on 2026-11-24** (section 2.13 has
+default. The operator ruled on 2026-12-29 that sign-in comes on, the passkey
+first (section 2.13); the member stays for a server that tests use. **As built
+on 2026-11-24** (section 2.13 has
 the reasons), the person is named by name or by `pe-` identity, and **every
 browser request is served through one standing session**, with no cookie
 read or set. The server opens it by the sign-in token's own path: the host's
@@ -2132,9 +2133,28 @@ it decides are stated here and in section 2.8, and the reasons are there.
   one transaction under the exclusion checks the token again, refuses a
   credential ID already held, inserts the passkey and ends the token
   `redeemed`. **It opens no session**: the person signs in with the passkey
-  afterwards.
-- **The sign-in token, a second method for the pre-release stage, by the
-  operator's ruling of 2026-11-10.** In his words: "the passkey should be
+  afterwards. **What a registration asks for, since 2026-12-29**, for a
+  person's first passkey and for each one after it: `residentKey` is
+  `preferred`, so the key offers itself where the authenticator can make one
+  that does. The library's own request is `discouraged`, and a password
+  manager may then store a key it offers only to a page that lists it. It is not
+  `required`, which would refuse an authenticator that cannot make one: such a
+  key enrolls and signs in by name. A key enrolled before keeps its kind. **To
+  replace a person's only passkey on the same authenticator takes the host**:
+  the last passkey is never removed, and an addition excludes the keys the
+  person holds, so the host reset clears it and the person enrolls again. A
+  person who holds another passkey removes the old one and adds it anew. **The
+  ways a key is reached are kept
+  with it**, as the browser reports them at the registration, each once, and
+  listed with the key at sign-in and at the fresh assertion. They are a hint
+  and prove nothing. Without them the browser may offer every way, another
+  device included. None is kept where the browser names none or names one
+  this server does not know, since a list with a way left out could keep the browser from
+  a key that stands. A key stored before, whose row holds none, is listed with
+  none and signs in as it did.
+- **The sign-in token, a second method, taken for the pre-release stage by the
+  operator's ruling of 2026-11-10 and kept as the way back in by that of
+  2026-12-29.** In his words: "the passkey should be
   optional not manditory at this stage. we can always tighten this stuff up
   before release". Earlier the same evening: "I already have way too many
   ways to log into way to many ... services ai WILL NOT STAND TO ADD
@@ -2202,16 +2222,21 @@ it decides are stated here and in section 2.8, and the reasons are there.
   sign-in token to neither, so a look-alike page that collects one, or
   anyone who reads it, signs in as its person within its minutes; and the
   path that carries it from the host's shell to the person's browser is part
-  of what it trusts. **Release tightens it**: before release the operator
-  decides whether the method stays, and under what config, with the
-  passkey's own path settled beside it.
-- **Before release, development runs with sign-in off.** The operator ruled on
+  of what it trusts. **It stays as the way back in** on the operator's ruling
+  of 2026-12-29 below, for a person whose passkey is lost or does not answer.
+  Under what config it stays at release is still to be decided.
+- **Until 2026-12-29, development ran with sign-in off.** The operator ruled on
   2026-11-21, and again on 2026-11-24, that sign-in gets in the way while
   Weaver Web itself is still being built. Where the config names a person in
   `no_sign_in_as`, the server serves every browser request as that person, and
   anyone who reaches the listener is that person. The member is unset by
-  default. Sign-in procedures are taken up closer to release, and what becomes
-  of this member is ruled then. In the operator's words, 2026-11-21: "Take
+  default. **The operator ruled on 2026-12-29 that sign-in comes on, the
+  passkey first**, which ends the two rulings above for the Weaver Web that
+  people use: "I think it's time to turn sign in on." A server comes over when
+  its config stops naming the person, names `passkey` beside `token` in
+  `sign_in` with `origin` and `rp_id` set, and it is started again; each
+  person then enrolls a passkey. That switch is the operator's own. The member stays in the code for a server that tests
+  use. In the operator's words, 2026-11-21: "Take
   down the user authentication. Just come to an empty page. No sign in right
   now. When we have everything built out and we're ready to do a release, then
   we can look at a sign in page and add all that authentication security." And
@@ -17881,6 +17906,7 @@ ran.
 | an admin's write to a person is refused without a live admin grant, re-checked in its transaction, never on their own row, never leaves no enabled admin, and a disable revokes the outstanding token | perturbation in `src/admin_tests.rs`: drop the page's admin check, and a person holding no live admin grant reads every person; drop the write's admin check at the surface, and such a person's write is audited as begun rather than refused; drop the live admin grant from the transaction's re-check, revoke the grant between the surface's read and the write, and the write lands; take the disable's transaction without the exclusion, have two admins disable each other at once, and no enabled admin remains; drop the session's standing from the re-check, and the second of those disables is refused only as the last admin; drop the count of the admins that would remain, and the last enabled admin is disabled; drop the disable's or the rename's own-row refusal, and an admin disables or renames themselves; drop the token's revocation from the disable, and a disabled person's token stays live; drop the passkey check at the admin's token, and a token is issued for a person holding a credential; drop the name's check at the admin's enroll, and a taken name fails at the store's key as a fault rather than refusing; drop the version from the rename, and a rename from a stale page lands; drop the identity shape's refusal from the rename, and a name spells an identity; drop the first record, and a write lands unaudited; drop `no-store` from the token's answer, and it may be cached; drop the parse of a submitted identity at the boundary, at any of the four writes naming a person, and a malformed one is the server's failure (500) rather than the ask's (400); drop it at a passkey's removal, and the audit's passkey target check refuses a malformed one as the server's failure (500); drop that check too, and a malformed passkey lands an audit row as the removal's target |
 | an admin write runs from its first record to its outcome in a task the request cannot cancel | perturbation, one test per surface file, each of the twenty-six writes in turn: its request dropped while its first record is held (`READ_HOLD`, at `first_of`), the write lands, its first record is answered by its `ok` outcome, and the next page view reads the state it left. `src/admin_tests.rs`: the five writes to persons. `src/grants_tests.rs`: grant add, grant remove and role set. `src/agents_tests.rs`: register, rotate, revoke and retire, a register's and a rotation's two client configs held for the session that minted them. `src/hugging_face_tests.rs`: connect, check and disconnect. `src/model_pull_tests.rs`: a pull's cancel, the puller still told.  `src/setup_tests.rs`: the Pair page's write; New agent's entry in `src/enrollment_tests.rs`. `src/setup_models_tests.rs`: a pick, its pull run to verified, and the adapter's drop. `src/setup_place_tests.rs`: a placement and Confirm. `src/claude_code_tests.rs`: the app prompt's save, restore and way back to the shipped text, and the mode's switch. Run step four in the request's own future (`admin::step_four` awaiting it in place), and the first write's outcome never comes in each of the ten tests. Leave the cancel's signal out of its task, and the next pull waits behind the cancelled one (each measured) |
 | an admin write's step four is bounded from its place until its COMMIT is sent, never sends one past it, and runs to its end once it has | perturbation through the real router, session gate and store, the bound shortened. `src/deadline.rs`, `a_step_whose_commit_went_out_runs_past_its_deadline`, `a_step_short_of_its_commit_at_its_deadline_is_never_sent` and `a_mark_outside_a_bounded_step_is_no_mark`: the mark set by `store::commit` alone ends the bound. `src/admin_tests.rs`, `an_admin_write_stalled_past_its_bound_never_commits`: a rename held just before its COMMIT to its very deadline, the bound 1.5 s, is answered 503 at the bound, the hold never let go, the name stands, its first record reads with no outcome, and no connection stays lent or transaction open; a retry then lands. `an_admin_write_whose_commit_answers_past_its_bound_is_answered_as_made`, `a_token_whose_commit_answers_past_its_bound_is_shown_once` (`src/admin_tests.rs`), `a_rotation_whose_commit_answers_past_its_bound_hands_its_pair_over` (`src/agents_tests.rs`) and `a_cancel_whose_commit_answers_past_its_bound_reaches_the_puller` (`src/model_pull_tests.rs`): each held just after its COMMIT answered until past the deadline, and each answered as made, the name changed, the token shown once and live, both configs handed over and the new one admitted, the puller told and its held pull stopped. Their converses, `a_token_stalled_before_its_commit_is_not_issued`, `a_rotation_stalled_before_its_commit_is_not_made` and `a_cancel_stalled_before_its_commit_is_not_made`: held just before the COMMIT, each answered 503 "not made", the COMMIT never sent and nothing changed. `src/grants_tests.rs`, `a_dropped_grant_add_never_lands_after_its_retry_and_a_removal`: the add's request dropped while held before its first record, the bound 3 s, a retry lands and a removal follows before the deadline step four recorded, step four reports the first dropped, its hold is let go, and the removal stands, the add's one first record the retry's. Bound step four with `deadline::before`, and the four answered-past-the-bound tests fail, answered 503 "not made". Await it with no bound, and the held COMMITs go out, the stalled rename landing and the token issued, the rotation made and the pull cancelled with no 503, and the late grant is never reported dropped. Bound it with tokio's `timeout_at`, and both sets fail, the holds before the COMMIT let go at the deadline (each measured 2026-11-18) |
+| a registration asks for a key that offers itself and takes one that cannot, for a person's first passkey and for each one after it, and the ways a key is reached are kept as the browser reports them and listed with the key at sign-in and at the fresh assertion; a key whose row holds none signs in as it did (section 2.13) | perturbations, through a soft passkey, each measured to fail 2026-12-29: in `src/sign_in_tests.rs`, `a_key_is_asked_to_offer_itself_and_listed_with_its_ways`, leave the library's own options, and the key is asked not to offer itself; leave the library's own passkey, and no way is listed; keep an unknown way out and list the rest, and a list with a way missing is sent; keep what was named twice, and it is listed twice; in `src/keys_tests.rs`, `a_second_key_is_asked_to_offer_itself_and_listed_with_its_ways`, start the addition with the library's own call, or finish it with it, and the second key is asked as the library asks, or listed with no way. **What no test here shows** is whether a password manager's extension steps in: a person tries that with their own |
 | a credential ID belongs to one passkey of one person | perturbation in `src/passkeys_tests.rs` and `src/keys_tests.rs`, through a soft passkey: drop the addition's check of a credential ID already held, under the identity exclusion, and a registration whose ID another person holds fails at the store's key rather than refusing, its grant spent either way; drop that key too (the passkey table's primary key on the credential ID) with the checks, and the ID lands a second passkey row, so one credential signs in as either person |
 | a signature counter that did not rise refuses the sign-in, and the stored passkey is updated by a locked read, merge and write | perturbation in `src/sign_in_tests.rs`, the counter rule driven through its `Assertion` seam where a soft passkey cannot reach: drop the library's `CredentialPossibleCompromise` arm, and a clone's sign-in is refused unaudited; swallow the error where the possible clone's refusal cannot be recorded, and it answers the ordinary refusal over a record the audit lost; drop the rule's own comparison, and a counter raised between the options and the finish signs in; drop the write of the merged passkey, and the stored counter never rises; drop the row's lock, and of two concurrent assertions with one nonzero counter both succeed, and a concurrent assertion erases another's backup-eligibility upgrade; apply the refusal to a zero counter, and two zero-counter assertions are refused; drop the rule's commit, and the counter does not persist where the opening then fails |
 | a signature counter that did not rise refuses the fresh assertion before adding a passkey, its update committed before the addition's | perturbation in `src/keys_tests.rs`: drop the library's `CredentialPossibleCompromise` arm at the fresh assertion, and a clone's assertion is refused unaudited; the rule's own comparison is the one sign-in's row shows, by the same function. The counter's transaction commits before the grant is minted and the grant is held in memory alone, so no addition's failure can roll it back |

@@ -17,7 +17,7 @@ use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 
 use crate::passkeys::{CEREMONY_LIFETIME, Ceremonies, Ceremony};
 use crate::passkeys_tests::{ORIGIN, app, authenticator, count, passkeys, register};
-use crate::sign_in_tests::{bearer, enrolled, passkey_of, restore, rows, sign_in};
+use crate::sign_in_tests::{bearer, enrolled, passkey_of, public_key, restore, rows, sign_in};
 use crate::store::Store;
 use crate::store::identity::{REMOVE_HOLD, Removed};
 use crate::store::read::tests::fresh_store;
@@ -231,6 +231,51 @@ async fn a_second_passkey_is_added_after_a_fresh_assertion_and_signs_in() {
     );
     let (status, _, answer) = sign_in(&app, &mut phone, "ada").await;
     assert_eq!(status, StatusCode::OK, "the new passkey signs in: {answer}");
+}
+
+/// **A second passkey is asked for as the first is** (Spec 2.13): to offer
+/// itself, with the ways its key is reached kept and listed, at sign-in and
+/// at the next fresh assertion, beside a key whose row holds none.
+///
+/// Perturbations (each measured 2026-12-29): start the addition with the
+/// library's own call, and the key is asked not to offer itself; finish it
+/// with the library's own, and no way is listed.
+#[tokio::test]
+async fn a_second_key_is_asked_to_offer_itself_and_listed_with_its_ways() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let mut key = authenticator();
+    let (_, first, session) = signed_in(&app, s, &mut key, "ada").await;
+    let grant = grant(&app, &mut key, &session).await;
+    let (_, options) = add_options(&app, &grant, &session).await;
+    let asked = &public_key(&options)["authenticatorSelection"];
+    assert_eq!(asked["residentKey"], "preferred", "{options}");
+    assert_eq!(asked["requireResidentKey"], false, "{options}");
+    let (ceremony, mut credential) = register(&mut authenticator(), &options);
+    credential["response"]["transports"] = json!(["internal"]);
+    let finish = json!({ "ceremony": ceremony, "credential": credential, "label": "laptop" });
+    let uri = "/passkeys/add/finish";
+    let (status, _, answer) = send_as(&app, "POST", uri, Some(finish), None, &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let second = credential["rawId"].as_str().unwrap();
+    for (uri, ask) in [
+        ("/sign-in/options", json!({ "name": "ada" })),
+        ("/passkeys/add/assert/options", json!({})),
+    ] {
+        let (status, _, options) = send_as(&app, "POST", uri, Some(ask), None, &session).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {options}");
+        let keys = public_key(&options)["allowCredentials"].clone();
+        let ways = |id: &str| {
+            let key = keys.as_array().unwrap().iter().find(|key| key["id"] == id);
+            key.unwrap()["transports"].clone()
+        };
+        assert_eq!(ways(&first), Value::Null, "{uri}");
+        assert_eq!(ways(second), json!(["internal"]), "{uri}");
+    }
 }
 
 /// **A grant serves one registration from the session that earned it**

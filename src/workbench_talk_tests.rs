@@ -176,6 +176,9 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_fragment(&body);
     assert!(has_stop(&body), "{body}");
+    // The Stop names the turn it was drawn for.
+    let of = r#"name="run" value="run-1"><input type="hidden" name="turn" value="t-1">"#;
+    assert!(body.contains(of), "{body}");
     // Send, disabled while its message is on its way, is not drawn anew.
     assert!(!body.contains("bench-go"), "{body}");
     let (status, _) = again(&o, &body, &o.bea_session).await;
@@ -319,10 +322,7 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     let refused = answer("stop", json!({"kind": "unanswered"}), 1);
     say(&mut o, stop, refused).await;
     let (_, _, body) = pressed.await.unwrap();
-    assert!(
-        body.contains("The answer has ended, and nothing runs"),
-        "{body}"
-    );
+    assert!(body.contains("The answer has ended."), "{body}");
     assert!(!body.contains("not stopped"), "{body}");
     assert!(asks(&body, "stop").is_empty(), "{body}");
 }
@@ -340,8 +340,11 @@ async fn say(o: &mut Operated, id: u64, outcome: crate::link::frames::VerbOutcom
 /// unload in words** (Spec 6.6), and a person whose roles carry no `stop`
 /// is told so where the Stop would stand, with their press refused.
 ///
-/// Perturbation (measured 2026-12-29): in `stop_again`, take a window that
-/// tells of no run for one with no turn in flight, and the warning goes.
+/// Perturbations (each measured 2026-12-29): in `stop`, take a window with no
+/// turn in flight for the turn's end, and the page says that it has ended; in
+/// `stop_again`, the same, and the warning goes; there, know no later turn,
+/// and it stays for ever; in `turn_again`, wait for an unloaded agent too, and
+/// its place asks for ever.
 #[tokio::test]
 async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said() {
     let ceiling = ["show", "stop", "force-unload"];
@@ -357,9 +360,18 @@ async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said(
         let uri = format!("/workbench/talk/{}/{of}?run=run-1&turn=t-1", o.karl);
         let (status, _, body) = read_at(&o, &uri).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{of}: {body}");
+        // An unloaded agent sends it nothing more, so the place ends.
+        state_is(&o, "unloaded").await;
+        let (status, _, body) = read_at(&o, &uri).await;
+        assert_eq!(status, StatusCode::OK, "{of}: {body}");
+        assert!(asks(&body, of).is_empty(), "{body}");
+        state_is(&o, "active").await;
     }
-    landed(&o, 1, "t-1", "turn.started", json!({}));
-    let pressed = posted(&o, "stop", String::new());
+    // **Nor does a window that holds an earlier turn's close alone**: the
+    // Stop names its own turn, and what became of that one is not known.
+    landed(&o, 1, "t-0", "turn.started", json!({}));
+    landed(&o, 2, "t-0", "turn.closed", json!({"close": "clean"}));
+    let pressed = posted(&o, "stop", form(&[("run", "run-1"), ("turn", "t-1")]));
     let (_, verb, _) = take_verb(&mut o.admin_con).await;
     assert_eq!(verb, "stop");
     let (status, _, body) = outlasts(pressed, &mut [&mut o.admin_con]).await;
@@ -367,6 +379,20 @@ async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said(
     assert!(body.contains("The answer may still run."), "{body}");
     assert!(body.contains("must be loaded again"), "{body}");
     assert!(body.contains(r#"value="force-unload""#), "{body}");
+    assert!(!body.contains("has ended"), "{body}");
+    let stands = &asks(&body, "stop")[0];
+    assert!(stands.contains("run=run-1&turn=t-1"), "{stands}");
+    let gone = async || {
+        let (status, _, body) = read_at(&o, stands).await;
+        assert_eq!(status == StatusCode::OK, body.contains("talk-not-stopped"));
+        status == StatusCode::OK
+    };
+    assert!(!gone().await, "an earlier turn's close ends no other");
+    landed(&o, 3, "t-1", "turn.started", json!({}));
+    assert!(!gone().await, "it runs");
+    // Its own close was lost, and the agent serves another turn.
+    landed(&o, 4, "t-2", "turn.started", json!({}));
+    assert!(gone().await);
 
     sqlx::query("UPDATE role SET verbs = '{show,turn}' WHERE name = 'observer'")
         .execute(&s.pool)

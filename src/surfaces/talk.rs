@@ -52,9 +52,10 @@ const LEFT: &str = "The answer is no longer in the live view. Load this page aga
 const NO_LOOP: &str = "The agent did not read this message: its loop did not start. Send it again to try once more. If the loop still does not start, unload the agent, install a loop that works, and load it again.";
 /// Where more stands before what is drawn.
 const EARLIER: &str = "What came before this is kept in the trace.";
-/// Where a stop that did not say it ended the turn finds none running. It
-/// may have ended it all the same, so whose doing it was is not said.
-const ENDED_ALREADY: &str = "The answer has ended, and nothing runs now.";
+/// Where a stop that did not say it ended the turn finds that it is over. It
+/// may have ended it all the same, so whose doing it was is not said, nor
+/// whether another turn runs now.
+const ENDED_ALREADY: &str = "The answer has ended.";
 
 /// **How long a turn the gate closed is asked for its trace's close**: past
 /// it the page stops asking, and keeps what the gate said.
@@ -125,9 +126,14 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
                 },
             )
             .post(
-                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      of: Result<Form<TurnKey>, FormRejection>| {
                     let seams = stop_seams.clone();
-                    async move { stop(store, &seams, headers, agent).await }
+                    // A page drawn by an older server names no turn.
+                    let of = of.ok().map(|Form(of)| of);
+                    async move { stop(store, &seams, headers, agent, of).await }
                 },
             ),
         )
@@ -243,7 +249,8 @@ struct RunView {
 /// with its Stop, and the main button.
 struct Now {
     agent_id: String,
-    running: bool,
+    /// The turn in flight, which the Stop names.
+    running: Option<TurnKey>,
     /// The agent does not run.
     down: bool,
     /// What the page's strip and panel are drawn for ([`standing`]).
@@ -439,13 +446,22 @@ fn tells(events: &[TraceEvent]) -> bool {
     events.iter().any(|e| e.run.is_some())
 }
 
+/// Whether the event is one of the turn's.
+fn names(event: &TraceEvent, turn: &TurnKey) -> bool {
+    event.turn.as_deref() == Some(turn.turn.as_str())
+        && event.run.as_deref() == Some(turn.run.as_str())
+}
+
 /// Whether the window holds the turn's `turn.closed`.
 fn closed_in(events: &[TraceEvent], turn: &TurnKey) -> bool {
-    events.iter().any(|e| {
-        e.kind.as_deref() == Some("turn.closed")
-            && e.turn.as_deref() == Some(turn.turn.as_str())
-            && e.run.as_deref() == Some(turn.run.as_str())
-    })
+    let closes = |e: &TraceEvent| e.kind.as_deref() == Some("turn.closed") && names(e, turn);
+    events.iter().any(closes)
+}
+
+/// **Whether a turn is over for certain**: its own close stands in the
+/// window, or its agent is unloaded.
+fn over(events: &[TraceEvent], row: &Agent, turn: &TurnKey) -> bool {
+    unloaded(row) || closed_in(events, turn)
 }
 
 /// The address at which a place on the page asks for the turn `of`.
@@ -576,7 +592,7 @@ fn now_of(
         .or(down.then(|| "down".to_owned()));
     Now {
         agent_id: row.agent_id.as_str().to_owned(),
-        running: turn.is_some(),
+        running: turn.cloned(),
         down,
         stands: standing(row),
         lost: lost.0,
@@ -924,7 +940,10 @@ async fn turn_again(
     let waits = match over {
         Some(_) => !closed_in(&events, &of),
         // A window just begun again holds nothing yet, and ends no turn.
-        None => !tells(&events) || in_flight(&events, &row).as_ref() == Some(&of),
+        // An unloaded agent sends it nothing more.
+        None => {
+            (!tells(&events) && !unloaded(&row)) || in_flight(&events, &row).as_ref() == Some(&of)
+        }
     };
     let ended = StatusCode::from_u16(POLL_OVER).expect("a status");
     match (waits, over) {
@@ -1020,7 +1039,14 @@ fn no_answer(kind: &str, detail: &str) -> String {
 /// appliance answers once the turn's close is on the trace, so "stopped" is
 /// said only then. Where the turn was not ended the forced unload is
 /// offered in words, where the person may ask it.
-async fn stop(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
+async fn stop(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    of: Option<TurnKey>,
+) -> Response {
+    let before = seams.windows.snapshot(&agent).unwrap_or_default();
     let placed = match asked(
         &store,
         seams,
@@ -1078,25 +1104,35 @@ async fn stop(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             ),
         ),
     };
-    // **Where the turn ended by itself meanwhile there is nothing to stop**
-    // and nothing to force: the word that it may still run would stand over
-    // a talk at rest.
+    let row = match store.agent(&placed.row.agent_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return fault(anyhow::anyhow!("an agent with a grant has no row")),
+        Err(e) => return fault(e),
+    };
+    // Read after the row: a load the row names is then in the window.
     let events = seams.windows.snapshot(&agent).unwrap_or_default();
-    let runs = in_flight(&events, &placed.row);
-    let (ok, said) = match runs.is_none() && tells(&events) && !ok {
+    // The turn that the Stop was drawn for, else the one in flight.
+    let of = of
+        .or_else(|| in_flight(&before, &placed.row))
+        .or_else(|| in_flight(&events, &row));
+    // **Where that very turn is over meanwhile there is nothing to stop** and
+    // nothing to force. A window that shows no turn in flight does not say
+    // so: the turn's own lines may not have come yet.
+    let ended = of.as_ref().is_some_and(|of| over(&events, &row, of)) || unloaded(&row);
+    let (ok, said) = match ended && !ok {
         true => (true, ENDED_ALREADY.to_owned()),
         false => (ok, said),
     };
     let force = !ok
-        && runs.is_some()
-        && match may_force(&store, &placed.person_id, &placed.row).await {
+        && of.is_some()
+        && match may_force(&store, &placed.person_id, &row).await {
             Ok(may) => may,
             Err(e) => return fault(e),
         };
     drawn_html(
         shown.status,
         StopFragment {
-            again: runs
+            again: of
                 .filter(|_| !ok)
                 .map(|turn| address(&agent, "stop", &turn, &[])),
             agent_id: agent,
@@ -1108,9 +1144,10 @@ async fn stop(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     )
 }
 
-/// **The word that a turn was not stopped asks whether the turn still runs**
-/// (Spec 6.6), without refreshing the session's last use: 204 while it does,
-/// and its empty place once it does not.
+/// **The word that a turn was not stopped asks whether the turn is over**
+/// (Spec 6.6), without refreshing the session's last use: 204 while nothing
+/// says so, and its empty place once the turn's close, the agent's unload or
+/// a later turn does.
 async fn stop_again(
     store: Store,
     seams: &Seams,
@@ -1128,9 +1165,11 @@ async fn stop_again(
         Err(e) => return fault(e),
     };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
-    // A window just begun again does not tell that the turn is over.
-    let untold = !tells(&events) && !unloaded(&row);
-    if untold || in_flight(&events, &row) == Some(of) {
+    // An agent serves one turn at a time, so where the window met this turn
+    // and now another runs, its close was lost.
+    let met = events.iter().any(|e| names(e, &of));
+    let later = met && in_flight(&events, &row).is_some_and(|turn| turn != of);
+    if !over(&events, &row, &of) && !later {
         return StatusCode::NO_CONTENT.into_response();
     }
     let gone = StopFragment {

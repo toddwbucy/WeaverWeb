@@ -56,6 +56,16 @@ pub const FILTER_SAID: &str = "The filter's rules will show here.";
 
 /// **The election's card**, the tee's, which runs on every event.
 pub const ELECTION_SAID: &str = "copied into the agent's event rows, every event";
+/// The election opened where the laid schema has no table for it.
+pub const ELECTION_DEFAULT: &str = "The laid schema names no election";
+/// What stands then.
+pub const ELECTION_DEFAULT_SAID: &str =
+    "The agent's default stands: the tee keeps every kind of event, by its envelope alone.";
+/// The election opened where this page reads no laid schema.
+pub const ELECTION_UNLAID: &str = "No laid schema to read it from";
+/// What to do then.
+pub const ELECTION_UNLAID_SAID: &str =
+    "What the tee keeps is set by the schema laid on the agent. Lay one on the Prepare state page.";
 
 /// **What the State lane's counts are.**
 pub const STATE_SAID: &str =
@@ -1275,8 +1285,19 @@ async fn opened(store: &Store, open: &str, ctx: Ctx<'_>) -> anyhow::Result<Opene
         });
     }
     if open == "election" {
+        // The board and the agent's page lead here, whatever is laid.
         let Some(e) = laid.and_then(|l| l.file.election.as_ref()) else {
-            return Ok(nothing);
+            let (title, said) = match laid {
+                Some(_) => (ELECTION_DEFAULT, ELECTION_DEFAULT_SAID),
+                None => (ELECTION_UNLAID, ELECTION_UNLAID_SAID),
+            };
+            return Ok(Opened {
+                crumb: "The tee's election",
+                title: title.to_owned(),
+                facts: Vec::new(),
+                list: vec![said.to_owned()],
+                pre: None,
+            });
         };
         return Ok(Opened {
             crumb: "The tee's election",

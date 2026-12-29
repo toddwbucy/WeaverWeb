@@ -200,7 +200,7 @@ pub const CONTRACTS: [Contract; 11] = [
 /// agent's business process): each passage the card cites, its document,
 /// its section and its words, quoted only as the carried copy says them
 /// (a test finds each in its copy, its line breaks read as spaces).
-pub const TEE_CITES: [(&str, &str, &str); 3] = [
+pub const TEE_CITES: [(&str, &str, &str); 2] = [
     (
         "weaver-harness-loop-contract",
         "section 2.2",
@@ -210,11 +210,6 @@ pub const TEE_CITES: [(&str, &str, &str); 3] = [
         "weaver-harness-loop-contract",
         "section 2.2",
         "Nothing enters state except off the tee",
-    ),
-    (
-        "weaver-admin-harness-contract",
-        "section 5",
-        "the state election the tee applies, resolved to the ruled default where the declaration is silent",
     ),
 ];
 

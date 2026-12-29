@@ -89,6 +89,9 @@ pub struct DeclarePane {
     pub truth: String,
     /// The parts, each with how it stands against the agent's report.
     pub parts: Vec<PartRow>,
+    /// Where the tee's election is read, and the link's words, where the
+    /// parts stand and the declaration names none.
+    pub election: Option<(String, &'static str)>,
 }
 
 /// **No screen writes a declaration now** (the Planner's brief of
@@ -215,6 +218,7 @@ impl DeclarePane {
                         row.name
                     ),
                     parts: Vec::new(),
+                    election: None,
                 };
             }
             Head::Unread => {
@@ -229,6 +233,7 @@ impl DeclarePane {
                         row.name
                     ),
                     parts: Vec::new(),
+                    election: None,
                 };
             }
         };
@@ -256,6 +261,7 @@ impl DeclarePane {
                         row.name, saved.version
                     ),
                     parts: Vec::new(),
+                    election: None,
                 };
             }
         };
@@ -297,6 +303,10 @@ impl DeclarePane {
             others_lead: OTHERS_SAME,
             truth,
             parts: parts(&document, report.as_ref(), admin),
+            election: match document.state_election {
+                Some(_) => None,
+                None => super::loop_parts::election_link(row.agent_id.as_str()),
+            },
         }
     }
 }
@@ -355,6 +365,7 @@ fn compared(
     let status = match verdict {
         Verdict::Equal | Verdict::EqualAsReported(_) => "ok",
         Verdict::Differs { .. } => "fail",
+        Verdict::NotCompared(_) => "",
         Verdict::NotInReport | Verdict::Unreadable(_) => "hold",
     };
     PartRow {

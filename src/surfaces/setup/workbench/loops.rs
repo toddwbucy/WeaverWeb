@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 
 use super::Go;
 use crate::loop_library::{self, LOOPS};
+use crate::schema_file::fixed::ROUTES;
 use crate::store::loop_text::Saved;
 use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_loop::{first_and_save, landed_answer, ready};
@@ -73,7 +74,11 @@ pub(super) struct ToRead {
 /// **The name the agent's talk is routed to** (Spec 6.6), once its state
 /// stands installed: the one loop its routes lead to. None before that,
 /// when the route is still to be written, and where its routes lead to more
-/// than one.
+/// than one. **The routes are the ones its last install of them sent**, of
+/// the state or of the tables alone, since one
+/// changed after it reaches the agent by the next install alone. Where no
+/// record names them, as of an install from before migration `0078`, they
+/// are the live rows.
 async fn routed(store: &Store, agent: &AgentId) -> anyhow::Result<Option<String>> {
     let Some(laid) = store.schema_laid(agent).await? else {
         return Ok(None);
@@ -81,16 +86,16 @@ async fn routed(store: &Store, agent: &AgentId) -> anyhow::Result<Option<String>
     if !store.state_stands(agent, &laid.version_id).await? {
         return Ok(None);
     }
-    let rows = store
-        .state_rows(agent, crate::schema_file::fixed::ROUTES)
-        .await?;
-    let mut names: std::collections::BTreeSet<String> = rows
+    let mut routes = store.routes_installed(agent).await?;
+    if routes.is_empty() {
+        let live = store.state_rows(agent, ROUTES).await?;
+        routes = live.into_iter().filter_map(|row| row.value).collect();
+    }
+    let mut names: std::collections::BTreeSet<String> = routes
         .iter()
-        .filter_map(|row| {
-            super::start::unapproved(row)?
-                .get("loop")?
-                .as_str()
-                .map(str::to_owned)
+        .filter_map(|route| {
+            let route: serde_json::Value = serde_json::from_str(route).ok()?;
+            route.get("loop")?.as_str().map(str::to_owned)
         })
         .collect();
     Ok(names.pop_first().filter(|_| names.is_empty()))

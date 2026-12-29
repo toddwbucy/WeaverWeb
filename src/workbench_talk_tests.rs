@@ -88,6 +88,43 @@ async fn again(o: &Operated, page: &str, session: &str) -> (StatusCode, String) 
     (status, decoded(&body))
 }
 
+/// The addresses at which the places on `page` ask for themselves, those of
+/// the turns or those of a stop that did not end one.
+fn asks(page: &str, of: &str) -> Vec<String> {
+    let page = decoded(page);
+    let addresses = page.split("hx-get=\"").skip(1);
+    addresses
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|uri| uri.contains(&format!("/{of}?")))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// One of them read, as the page does every 2 seconds.
+async fn read_at(o: &Operated, uri: &str) -> Answered {
+    let (status, headers, body) = send_hx(&o.rig.app, "GET", uri, None, &o.bea_session).await;
+    if status == StatusCode::OK && !body.is_empty() {
+        assert_fragment(&body);
+    }
+    (status, headers, decoded(&body))
+}
+
+/// The gate's close of `turn` in `run`.
+async fn gate_closes(
+    gate: &mut Connector,
+    id: u64,
+    (run, turn): (&str, &str),
+    close: crate::adapters::gate::GateClose,
+) {
+    let close = Some(crate::adapters::gate::GateClose {
+        run: Some(run.to_owned()),
+        turn: Some(turn.to_owned()),
+        ..close
+    });
+    let error = None;
+    gate.send(FromClient::Turn { id, close, error }).await;
+}
+
 fn has_stop(page: &str) -> bool {
     page.contains(">Stop this answer</button>")
 }
@@ -106,7 +143,9 @@ fn has_stop(page: &str) -> bool {
 /// the page's own post alone, and the page loaded in the middle holds no
 /// Stop; answer the read again whole when nothing changed, and it is 200;
 /// draw the main button at every read, and Send is offered on its way;
-/// say "stopped" on any answer, and the refused stop says so; draw the
+/// say "stopped" on any answer, and the refused stop says so; leave the
+/// window unread after a stop that failed, and its warning stands over a turn
+/// that ended (measured 2026-12-29); draw the
 /// gate's close alone, and what arrived is gone; offer the forced unload
 /// whatever the grants, and a person who may only stop is offered it.
 #[tokio::test]
@@ -145,7 +184,10 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     // **A page loaded in its middle.**
     let middle = talk(&o, &o.bea_session).await;
     assert!(has_stop(&middle), "{middle}");
-    assert!(middle.contains(r#"id="talk-drawn""#), "{middle}");
+    let turns = asks(&middle, "turn");
+    assert_eq!(turns.len(), 1, "{middle}");
+    let (status, _, body) = read_at(&o, &turns[0]).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "it runs still: {body}");
     assert!(middle.contains(SAID), "{middle}");
     assert!(!middle.contains("[found]"), "{middle}");
     assert!(middle.contains("the first half"), "{middle}");
@@ -167,6 +209,10 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     assert!(!body.contains("hx-swap-oob"), "{body}");
     assert!(body.contains(r#"value="force-unload""#), "{body}");
     assert!(!body.contains("Stopped."), "{body}");
+    let stands = asks(&body, "stop");
+    assert_eq!(stands.len(), 1, "{body}");
+    let (status, _, body) = read_at(&o, &stands[0]).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "it runs still: {body}");
     let refused = answer("load", json!({"kind": "agent_running"}), 1);
     say(&mut o, load, refused).await;
     waits.await.unwrap();
@@ -181,12 +227,7 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
         json!({"close": "stopped", "reason": "directive"}),
     );
     let stopped = close("stopped", None, Some("directive"), None);
-    gate.send(FromClient::Turn {
-        id: turn,
-        close: Some(stopped),
-        error: None,
-    })
-    .await;
+    gate_closes(&mut gate, turn, ("run-1", "t-1"), stopped).await;
     let done = answer("stop", json!({"kind": "turn_aborted", "turn": "t-1"}), 0);
     say(&mut o, stop, done).await;
     let (_, _, body) = pressed.await.unwrap();
@@ -205,15 +246,15 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     let (status, body) = again(&o, &middle, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!has_stop(&body), "{body}");
-    assert!(
-        body.contains(r##"hx-swap-oob="outerHTML:#talk-drawn""##),
-        "{body}"
-    );
-    assert!(body.contains("the first half"), "{body}");
-    assert!(body.contains("Stopped by a person."), "{body}");
+    let (status, _, drawn) = read_at(&o, &turns[0]).await;
+    assert_eq!(status, StatusCode::OK, "{drawn}");
+    assert!(drawn.contains("the first half"), "{drawn}");
+    assert!(drawn.contains("Stopped by a person."), "{drawn}");
+    assert!(asks(&drawn, "turn").is_empty(), "drawn once: {drawn}");
     // What the failed stop said and offered goes with the turn.
-    let cleared = r#"<div id="talk-not-stopped" hx-swap-oob="true"></div>"#;
-    assert!(body.contains(cleared), "{body}");
+    let (status, _, gone) = read_at(&o, &stands[0]).await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(gone.trim(), r#"<div id="talk-not-stopped"></div>"#);
     let (status, _) = again(&o, &body, &o.bea_session).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "drawn once");
 
@@ -269,6 +310,21 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
         "{body}"
     );
     assert!(!body.contains("force-unload"), "{body}");
+
+    // **A stop that failed once the turn had ended leaves no warning.**
+    let pressed = posted(&o, "stop", String::new());
+    let (stop, _, _) = take_verb(&mut o.admin_con).await;
+    let clean = json!({"close": "clean"});
+    landed(&o, 6, "t-2", "turn.closed", clean);
+    let refused = answer("stop", json!({"kind": "unanswered"}), 1);
+    say(&mut o, stop, refused).await;
+    let (_, _, body) = pressed.await.unwrap();
+    assert!(
+        body.contains("The answer has ended, and nothing runs"),
+        "{body}"
+    );
+    assert!(!body.contains("not stopped"), "{body}");
+    assert!(asks(&body, "stop").is_empty(), "{body}");
 }
 
 async fn say(o: &mut Operated, id: u64, outcome: crate::link::frames::VerbOutcome) {
@@ -283,6 +339,9 @@ async fn say(o: &mut Operated, id: u64, outcome: crate::link::frames::VerbOutcom
 /// **A stop not answered in the page's wait says so and offers the forced
 /// unload in words** (Spec 6.6), and a person whose roles carry no `stop`
 /// is told so where the Stop would stand, with their press refused.
+///
+/// Perturbation (measured 2026-12-29): in `stop_again`, take a window that
+/// tells of no run for one with no turn in flight, and the warning goes.
 #[tokio::test]
 async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said() {
     let ceiling = ["show", "stop", "force-unload"];
@@ -291,6 +350,14 @@ async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said(
     };
     let s = o.rig.store().clone();
     state_is(&o, "active").await;
+    // **A window just begun again ends no turn**: what the page says of one
+    // stays until the window tells.
+    o.rig.listener.windows().mark(&o.karl, "the link came back");
+    for of in ["stop", "turn"] {
+        let uri = format!("/workbench/talk/{}/{of}?run=run-1&turn=t-1", o.karl);
+        let (status, _, body) = read_at(&o, &uri).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{of}: {body}");
+    }
     landed(&o, 1, "t-1", "turn.started", json!({}));
     let pressed = posted(&o, "stop", String::new());
     let (_, verb, _) = take_verb(&mut o.admin_con).await;
@@ -324,14 +391,16 @@ async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said(
 }
 
 /// **A turn that outlasts the page's wait keeps its place** (Spec 6.6): its
-/// answer says so where it stands and names it to the foot, and once it is
+/// answer says so where it stands and asks for itself there, and once it is
 /// stopped what had arrived takes that place, the person's words, which the
 /// page drew itself, not said again. Where another person's turn is the one
-/// in flight, the foot names none.
+/// in flight, it asks for none.
 ///
-/// Perturbation (each measured 2026-12-28): name no turn to the foot, and
-/// what had arrived is never drawn; name the turn in flight whatever its
-/// words, and another person's stands in this one's place.
+/// Perturbation (each measured 2026-12-28): let the turn ask for none, and
+/// what had arrived is never drawn; ask for the turn in flight whatever its
+/// words, and another person's stands in this one's place; draw a turn the
+/// gate closed whole from the trace, and what to do about it is gone
+/// (measured 2026-12-29).
 #[tokio::test]
 async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
     let Some(mut o) = operated_with(&["show", "stop"], Duration::from_secs(4)).await else {
@@ -348,7 +417,7 @@ async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
     begun(&o, 1, "t-1", "another person's words");
     let (status, _, body) = outlasts(placed, &mut [&mut gate, &mut o.admin_con]).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    assert!(!body.contains("talk-drawn"), "{body}");
+    assert!(asks(&body, "turn").is_empty(), "{body}");
     assert!(body.contains("Load this page again later"), "{body}");
     landed(&o, 3, "t-1", "turn.closed", json!({"close": "clean"}));
 
@@ -359,46 +428,166 @@ async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
     let (status, _, body) = outlasts(placed, &mut [&mut gate, &mut o.admin_con]).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     assert_fragment(&body);
-    let body = decoded(&body);
-    assert!(body.contains(r#"id="talk-drawn""#), "{body}");
-    assert!(body.contains(r#"hx-swap-oob="true""#), "the foot: {body}");
-    // The foot's URL says what the notice shows, so it comes with the foot.
-    let notice = r#"<div id="talk-lost" aria-live="polite" hx-swap-oob="innerHTML"></div>"#;
-    assert!(body.contains(notice), "{body}");
-    assert!(has_stop(&body), "{body}");
-    let (status, _) = again(&o, &body, &o.bea_session).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!body.contains("hx-swap-oob"), "its place alone: {body}");
+    let turns = asks(&body, "turn");
+    assert_eq!(turns.len(), 1, "{body}");
+    let (status, _, body) = read_at(&o, &turns[0]).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let stopped = json!({"close": "stopped", "reason": "directive"});
     landed(&o, 7, "t-2", "turn.closed", stopped);
-    let (status, body) = again(&o, &body, &o.bea_session).await;
+    let (status, _, body) = read_at(&o, &turns[0]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("round and round"), "{body}");
     assert!(body.contains("Stopped by a person."), "{body}");
     assert!(!body.contains(SAID), "the page drew the words: {body}");
-    assert!(!has_stop(&body), "{body}");
 
-    // **The gate's close before the trace's**: the foot names the turn too,
+    // **The gate's close before the trace's**: the turn asks for itself too,
     // so what arrives after the gate's close is still drawn.
     let placed = posted(&o, "turn", form(&[("text", SAID)]));
     let (turn, _) = take_turn(&mut gate).await;
     begun(&o, 8, "t-3", SAID);
-    let closed = crate::adapters::gate::GateClose {
-        turn: Some("t-3".to_owned()),
-        ..close("stopped", None, Some("directive"), None)
-    };
-    gate.send(FromClient::Turn {
-        id: turn,
-        close: Some(closed),
-        error: None,
-    })
-    .await;
+    let failed = close("stopped", None, Some("the agent's loop failed"), None);
+    gate_closes(&mut gate, turn, ("run-1", "t-3"), failed).await;
     let (_, _, body) = placed.await.unwrap();
-    assert!(body.contains("Stopped by a person."), "{body}");
+    assert!(body.contains("You can send the message again"), "{body}");
+    let turns = asks(&body, "turn");
     landed(&o, 10, "t-3", "message.assistant", text("late words"));
     let stopped = json!({"close": "stopped", "reason": "directive"});
     landed(&o, 11, "t-3", "turn.closed", stopped);
-    let (_, body) = again(&o, &decoded(&body), &o.bea_session).await;
+    let (_, _, body) = read_at(&o, &turns[0]).await;
     assert!(body.contains("late words"), "{body}");
+    // Into a place of its own: what the gate's close says to do stays.
+    assert!(body.trim().starts_with(r#"<div class="talk-did">"#));
+    assert!(!body.contains("talk-note"), "{body}");
+}
+
+/// **Each turn takes its own answer, by its run and its name** (Spec 6.6):
+/// two whose answers came before their traces ask apart, and the one that
+/// closes first fills its own place. **The gate's answer stays**: what the
+/// trace says is drawn under it, and neither a digest that stands for a long
+/// text there, nor a turn of an earlier run that bears the same name, takes
+/// its place. A turn the window never met asks too; one whose trace never
+/// comes asks no more past its time, and keeps its words.
+///
+/// Perturbations (each measured 2026-12-29): in `turn`, take what runs now
+/// for the turn a close names, and the turn never met asks for none; know a
+/// close by its turn's name alone, and the older run's rows are drawn; in
+/// `turn_again`, draw the trace's text of a kept turn too, and the answer is
+/// said twice; drop the bound, and it asks for ever.
+#[tokio::test]
+async fn each_turn_takes_its_own_answer_and_the_gates_stays() {
+    let Some(o) = operated_with(&["show", "stop"], Duration::from_secs(8)).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let row = |run: &str, seq: u64, turn: &str| {
+        let row = json!({"table": "notes", "write": "add_note", "origin": "loop",
+                         "values": {"note": format!("of {run} {turn}")}});
+        landed_in(&o, run, seq, Some(turn), "state.change", row);
+        let ask = json!({"ask": "change_state", "value": {"landed": true},
+                         "written": {"run": run, "sequence": seq}});
+        landed_in(&o, run, seq + 1, Some(turn), "loop.ask", ask);
+    };
+    // One's text stands in its trace, and the other's is a digest alone.
+    let closes = |run: &str, seq: u64, turn: &str| {
+        let said = format!("The answer of {turn}.");
+        let digest = crate::link::admin_service::sha256_hex(said.as_bytes());
+        let mut own = json!({"close": "clean", "reply": {"text_sha256": digest}});
+        if turn == "t-2" {
+            own["reply_text"] = json!(said);
+        }
+        landed_in(&o, run, seq, Some(turn), "turn.closed", own);
+    };
+    // An earlier run's turn of the first one's name.
+    landed_in(&o, "run-1", 1, Some("t-1"), "turn.started", json!({}));
+    row("run-1", 2, "t-1");
+    closes("run-1", 4, "t-1");
+    landed_in(&o, "run-2", 1, None, "load", json!({}));
+    let mut places = Vec::new();
+    for turn in ["t-1", "t-2"] {
+        let placed = posted(&o, "turn", form(&[("text", SAID)]));
+        let (id, _) = take_turn(&mut gate).await;
+        let said = format!("The answer of {turn}.");
+        let answers = close("answered", Some(said.as_str()), None, None);
+        gate_closes(&mut gate, id, ("run-2", turn), answers).await;
+        let (status, _, body) = placed.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains(&said), "{body}");
+        assert!(!body.contains("talk-rows"), "{body}");
+        let turns = asks(&body, "turn");
+        assert_eq!(turns.len(), 1, "{body}");
+        places.push(turns[0].clone());
+    }
+    let stands = async |place: &str| read_at(&o, place).await.0;
+    assert_eq!(stands(&places[0]).await, StatusCode::NO_CONTENT);
+    for (seq, i, turn) in [(10, 1, "t-2"), (20, 0, "t-1")] {
+        landed_in(&o, "run-2", seq, Some(turn), "turn.started", json!({}));
+        row("run-2", seq + 1, turn);
+        assert_eq!(stands(&places[i]).await, StatusCode::NO_CONTENT);
+        closes("run-2", seq + 3, turn);
+        let (status, _, body) = read_at(&o, &places[i]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains(&format!("of run-2 {turn}")), "{body}");
+        // Its rows alone, its answer not said again, and the words over
+        // them are the loop's own.
+        assert!(body.trim().starts_with(r#"<div class="talk-did own">"#));
+        assert!(!body.contains("talk-said"), "{body}");
+        assert!(asks(&body, "turn").is_empty(), "{body}");
+        if i == 1 {
+            assert_eq!(stands(&places[0]).await, StatusCode::NO_CONTENT);
+        }
+    }
+
+    let never = places[0].replace("turn=t-1", "turn=t-9");
+    assert_eq!(stands(&never).await, StatusCode::NO_CONTENT);
+    let (before, until) = never.split_once("until=").unwrap();
+    let rest = until.trim_start_matches(|c: char| c.is_ascii_digit());
+    let (status, headers, body) = read_at(&o, &format!("{before}until=1{rest}")).await;
+    assert_eq!((status.as_u16(), body.as_str()), (286, ""));
+    assert_eq!(headers["HX-Reswap"], "none");
+}
+
+/// **Where the live window lost lines of a turn, its answer is read by that**
+/// (Spec 6.6), as in the run's file: the text before them is not drawn for
+/// the decode after them. A connection that went and came again loses none
+/// by itself.
+///
+/// Perturbations (each measured 2026-12-29): pass every mark over, and the
+/// words before the tool are drawn; take every mark for a loss, and a
+/// reconnect takes the answer away.
+#[tokio::test]
+async fn a_hole_in_the_live_window_is_not_read_over() {
+    let Some(o) = operated(&["show", "stop"]).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let lost = format!("{}it went", crate::traceview::LINK_LOST);
+    let marks = [
+        (crate::traceview::RECONNECTED, true),
+        (lost.as_str(), true),
+        ("5 lines were not kept", false),
+    ];
+    for (i, (mark, told)) in marks.into_iter().enumerate() {
+        let (turn, base) = (format!("t-{i}"), 10 * i as u64);
+        landed(
+            &o,
+            base + 1,
+            &turn,
+            "turn.started",
+            json!({"request": SAID}),
+        );
+        let page = talk(&o, &o.bea_session).await;
+        landed(&o, base + 2, &turn, "message.assistant", text("I look."));
+        o.rig.listener.windows().mark(&o.karl, mark);
+        let ask = json!({"ask": "decode", "tag": 1, "value": {"decode": 1}});
+        landed(&o, base + 3, &turn, "loop.ask", ask);
+        let closed = json!({"close": "clean", "reply": {"decode": 1}});
+        landed(&o, base + 4, &turn, "turn.closed", closed);
+        let (_, _, body) = read_at(&o, &asks(&page, "turn")[0]).await;
+        assert_eq!(body.contains("I look."), told, "{mark}: {body}");
+        assert_eq!(body.contains("The trace does not tell"), !told, "{body}");
+    }
 }
 
 /// **A turn is known by its run and its name** (Spec 6.6): a closed turn has
@@ -438,17 +627,19 @@ async fn a_turn_is_known_by_its_run_and_its_name() {
         3,
         "{page}"
     );
-    assert_eq!(page.matches(r#"id="talk-drawn""#).count(), 1, "{page}");
+    let turns = asks(&page, "turn");
+    assert_eq!(turns.len(), 1, "{page}");
     let old = page.find("what was answered last").expect("the old turn");
     let new = page.find("asked in the new run").expect("the new turn");
-    let drawn = page.find(r#"id="talk-drawn""#).unwrap();
+    let drawn = page.find("/turn?run=r-new").unwrap();
     assert!(old < drawn && drawn < new, "{page}");
     let clean = json!({"close": "clean"});
     landed_in(&o, "r-new", 3, Some("t"), "message.assistant", text("anew"));
     landed_in(&o, "r-new", 4, Some("t"), "turn.closed", clean);
     let (_, body) = again(&o, &page, &o.bea_session).await;
-    assert!(body.contains("anew"), "{body}");
     assert!(!has_stop(&body), "{body}");
+    let (_, _, body) = read_at(&o, &turns[0]).await;
+    assert!(body.contains("anew"), "{body}");
 
     // **An agent that went down in the middle of a turn has neither Stop
     // nor Send**: the page says it does not run, and its main button leads
@@ -538,6 +729,8 @@ async fn talk_opens_on_the_past_for_every_person_with_a_grant() {
     for (method, to) in [
         ("GET", ""),
         ("GET", "/now"),
+        ("GET", "/turn?run=r-last&turn=t"),
+        ("GET", "/stop?run=r-last&turn=t"),
         ("POST", "/turn"),
         ("POST", "/stop"),
         ("POST", "/force"),
@@ -882,7 +1075,7 @@ async fn the_loops_own_text_keeps_its_columns() {
         assert!(body.contains(&drawn), "{body}");
         // A page that drew the turn unanswered reads it as the past does.
         if !late {
-            let (_, read) = again(&o, &page, &o.bea_session).await;
+            let (_, _, read) = read_at(&o, &asks(&page, "turn")[0]).await;
             assert!(read.contains(&drawn), "{read}");
         }
     }
@@ -899,8 +1092,8 @@ async fn the_loops_own_text_keeps_its_columns() {
 /// Perturbations (each measured 2026-12-29): read no rows for the answer,
 /// and it has none; none for the stopped one, and it has none; draw every
 /// fold open, and the four are; draw a refused change's text as what stood
-/// after; name no turn whose answer came whole, and the late one's rows are
-/// never read.
+/// after; let no turn whose answer came whole ask, and the late one's rows
+/// are never read.
 #[tokio::test]
 async fn a_changed_row_is_drawn_under_the_answer_with_its_old_and_its_new() {
     let Some(o) = operated_with(&["show", "stop"], Duration::from_secs(8)).await else {
@@ -953,11 +1146,11 @@ async fn a_changed_row_is_drawn_under_the_answer_with_its_old_and_its_new() {
         if late {
             assert!(body.contains("Changed.") && !body.contains("talk-rows"));
             changes();
-            body = again(&o, &decoded(&body), &o.bea_session).await.1;
+            body = read_at(&o, &asks(&body, "turn")[0]).await.2;
         } else {
             assert!(!body.contains("In <b>the</b>"), "{body}");
         }
-        let (_, read) = again(&o, &page, &o.bea_session).await;
+        let (_, _, read) = read_at(&o, &asks(&page, "turn")[0]).await;
         let (said, after) = match *value == refused {
             true => ("It was refused, and nothing changed.", "Asked"),
             false => ("Changed a row of notes.", "After"),

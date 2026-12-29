@@ -594,7 +594,7 @@ fn a_stopped_turn_keeps_what_had_arrived() {
         .iter()
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
         .collect();
-    let read = |events: &[Value], turn: &str| turn_of(events.iter(), &key(turn));
+    let read = |events: &[Value], turn: &str| turn_of(events.iter().map(Some), &key(turn));
     for (from, at) in [(0, true), (2, false)] {
         let turn = read(&events[from..], "t").unwrap();
         assert_eq!(turn.at.is_some(), at);
@@ -616,7 +616,7 @@ fn a_stopped_turn_keeps_what_had_arrived() {
         run: "s".to_owned(),
         turn: "t".to_owned(),
     };
-    assert!(turn_of(events.iter(), &other).is_none());
+    assert!(turn_of(events.iter().map(Some), &other).is_none());
     let part = read(&events[..3], "t").unwrap().answer;
     assert!(matches!(part, Answer::Part(said) if said == "half"));
 }
@@ -660,11 +660,11 @@ user: my dog eats at six" },
             .iter()
             .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
             .collect();
-        let turn = turn_of(events.iter(), &key("t")).unwrap();
+        let turn = turn_of(events.iter().map(Some), &key("t")).unwrap();
         assert_eq!(turn.asked.as_deref(), Some("/remember my dog"));
         // Its start gone from the window, no line is taken for the person's.
         assert!(
-            turn_of(events[1..].iter(), &key("t"))
+            turn_of(events[1..].iter().map(Some), &key("t"))
                 .unwrap()
                 .asked
                 .is_none()
@@ -851,7 +851,7 @@ fn an_answer_is_what_its_own_decode_wrote_last() {
                     .cloned()
             })
             .collect();
-        let window = turn_of(held.iter(), &key("t")).unwrap();
+        let window = turn_of(held.iter().map(Some), &key("t")).unwrap();
         for (turn, drawn) in [(read.remove(0), whole), (window, cut)] {
             match turn.answer {
                 Answer::Said(said) => assert_eq!((said.as_str(), drawn), (drawn, SIX), "{why}"),
@@ -890,7 +890,7 @@ fn every_stop_reason_is_said_in_plain_words() {
             json!({"kind": "turn.started", "run": "r", "turn": "t", "payload": {"request": "asked"}}),
             json!({"kind": "turn.closed", "run": "r", "turn": "t", "payload": {"close": "stopped", "reason": reason}}),
         ];
-        let turn = turn_of(events.iter(), &key("t")).expect("the turn");
+        let turn = turn_of(events.iter().map(Some), &key("t")).expect("the turn");
         assert!(
             matches!(&turn.answer, Answer::Closed(said) if said == words),
             "{reason}"
@@ -915,7 +915,7 @@ fn a_loop_that_broke_is_told_from_one_that_refused() {
             .iter()
             .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
             .collect();
-        match turn_of(events.iter(), &key("t")).unwrap().answer {
+        match turn_of(events.iter().map(Some), &key("t")).unwrap().answer {
             Answer::Closed(said) => said,
             _ => panic!("nothing was said in it"),
         }
@@ -1011,7 +1011,8 @@ fn a_loop_that_passed_its_cap_is_said_with_the_cap() {
         .iter()
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
         .collect();
-    let Answer::Cut { said, closed } = turn_of(events.iter(), &key("t")).unwrap().answer else {
+    let Answer::Cut { said, closed } = turn_of(events.iter().map(Some), &key("t")).unwrap().answer
+    else {
         panic!("a turn cut at its cap reads as another answer");
     };
     assert_eq!(said, "half");
@@ -1052,7 +1053,7 @@ fn a_reply_in_the_loops_own_words_is_known() {
             .iter()
             .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
             .collect();
-        let turn = turn_of(events.iter(), &key("t")).unwrap();
+        let turn = turn_of(events.iter().map(Some), &key("t")).unwrap();
         assert_eq!(turn.own, own, "{decodes:?} {reply}");
         if reply == &words {
             assert!(matches!(turn.answer, Answer::Said(said) if said == "Blue."));
@@ -1100,7 +1101,7 @@ fn the_rows_a_turn_changed_are_read_in_order_with_what_came_of_each() {
         .iter()
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
         .collect();
-    let turn = turn_of(events.iter(), &key("t")).unwrap();
+    let turn = turn_of(events.iter().map(Some), &key("t")).unwrap();
     let said: Vec<String> = turn.rows.iter().map(|row| row.sentence()).collect();
     assert_eq!(
         said,
@@ -1111,6 +1112,6 @@ fn the_rows_a_turn_changed_are_read_in_order_with_what_came_of_each() {
             "Asked to change a row of notes. The trace does not say whether it was done.",
         ]
     );
-    let none = turn_of(events[..1].iter(), &key("t")).unwrap();
+    let none = turn_of(events[..1].iter().map(Some), &key("t")).unwrap();
     assert!(none.rows.is_empty());
 }

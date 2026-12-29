@@ -1,12 +1,12 @@
 {#- What a press of Stop did (Spec 6.6), drawn whole into the one place the
     page keeps for it: the foot may be drawn again while the press is on its
     way, and htmx then finds no other. A stop that did not end the turn is
-    said in a part of its own, which the foot's read clears once no turn runs,
-    with the forced unload in words. -#}
-{%- if ok %}
+    said in a part of its own, with the forced unload in words, which asks by
+    itself whether that turn still runs and goes once it does not. -#}
+{%- if ok && !said.is_empty() %}
 <p><span class="status ok">stop</span> {{ said }}</p>
 {%- endif %}
-<div id="talk-not-stopped">
+<div id="talk-not-stopped"{% if let Some(at) = &again %} hx-get="{{ at }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {%- if !ok %}
 <p><span class="status hold">not stopped</span> {{ said }}</p>
 {%- if force %}
@@ -16,5 +16,5 @@
   <button type="submit">Unload it by force</button>
 </form>
 {%- endif %}
-{%- endif %}
+{%- endif -%}
 </div>

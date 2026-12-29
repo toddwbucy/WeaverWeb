@@ -2213,6 +2213,9 @@ pub enum AskPoint {
     /// Not an ask's: an admin connection's teardown past its transfer's
     /// loss, its live entry not yet removed.
     AfterTransferLoss,
+    /// Not an ask's: a run ended on the feed, its agent's row about to be
+    /// read.
+    AtRunsEnd,
 }
 
 /// A test's stop in a person's ask: reached, then released.
@@ -9466,10 +9469,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         if plane == Plane::Admin {
             inner.windows.ensure(agent.agent_id.as_str());
             if inner.windows.has_events(agent.agent_id.as_str()) {
-                inner.windows.mark(
-                    agent.agent_id.as_str(),
-                    "admin-con reconnected: a replay follows",
-                );
+                inner
+                    .windows
+                    .mark(agent.agent_id.as_str(), crate::traceview::RECONNECTED);
             }
             // **Only where the ceiling grants `show`** (Spec 7.2, 8): where
             // it does not, nothing is asked, admission completes at
@@ -9727,17 +9729,30 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 // ask, holding nothing.
                                 Ok(outs) => {
                                     let ended = inner.carry_catch(&agent.agent_id, &tx, outs).await
-                                        && close_shows
-                                        && !matches!(
-                                            bounded(
-                                                inner.reads_unloaded(&agent.agent_id),
-                                                inner.silence,
-                                                &mut close_rx,
-                                            )
-                                            .await,
-                                            Bounded::Done(true)
-                                        );
-                                    if ended {
+                                        && close_shows;
+                                    let asks_show = ended
+                                        && match bounded(
+                                            inner.reads_unloaded(&agent.agent_id),
+                                            inner.silence,
+                                            &mut close_rx,
+                                        )
+                                        .await
+                                        {
+                                            Bounded::Done(unloaded) => !unloaded,
+                                            Bounded::TimedOut => true,
+                                            // The bound took the close's one
+                                            // signal, so it ends the
+                                            // connection here.
+                                            Bounded::Closed => {
+                                                reason = if silent.load(Ordering::Relaxed) {
+                                                    "silent for the bound: the peer stopped reading"
+                                                } else {
+                                                    "closed by revocation, rotation or halt"
+                                                };
+                                                break;
+                                            }
+                                        };
+                                    if asks_show {
                                         match ask_show(
                                             &inner,
                                             &agent.agent_id,
@@ -11095,7 +11110,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     if plane == Plane::Admin && removed.load(Ordering::Relaxed) {
         inner.windows.mark(
             agent.agent_id.as_str(),
-            &format!("link to admin-con lost: {reason}"),
+            &format!("{}{reason}", crate::traceview::LINK_LOST),
         );
     }
     // **An act left in flight is an alert, its outcome unknown here**, and
@@ -11509,6 +11524,8 @@ impl Inner {
     /// Whether the row reads `unloaded` already; one the store cannot read
     /// now does not, so its `show` is asked.
     async fn reads_unloaded(&self, agent: &AgentId) -> bool {
+        #[cfg(test)]
+        self.pause_at(AskPoint::AtRunsEnd).await;
         matches!(self.store.agent(agent).await,
             Ok(Some(row)) if row.load_state.as_deref() == Some("unloaded"))
     }

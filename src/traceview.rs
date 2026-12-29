@@ -50,6 +50,22 @@ pub struct TraceEvent {
     pub replayed: bool,
 }
 
+/// The server's mark where admin-con is back.
+pub(crate) const RECONNECTED: &str = "admin-con reconnected: a replay follows";
+/// How its mark of a link lost begins, the reason after it.
+pub(crate) const LINK_LOST: &str = "link to admin-con lost: ";
+
+impl TraceEvent {
+    /// **Whether lines of the trace may be missing here**: any mark but the
+    /// server's own two of the link, which lose none by themselves. What a
+    /// reconnect does not bring again has a mark of its own.
+    pub(crate) fn lost_lines(&self) -> bool {
+        self.mark
+            .as_deref()
+            .is_some_and(|m| m != RECONNECTED && !m.starts_with(LINK_LOST))
+    }
+}
+
 // ---------- server half: rings and broadcast ----------
 
 struct View {

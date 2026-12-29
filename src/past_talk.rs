@@ -38,7 +38,7 @@ const PAGE: i64 = 32;
 
 /// **A turn by its run and its own name**, since each run counts its turns
 /// from the first again.
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default, serde::Deserialize)]
 pub struct TurnKey {
     pub run: String,
     pub turn: String,
@@ -427,9 +427,10 @@ impl Open {
 
 /// **One turn as `events` hold it**, an agent's live window among them: with
 /// what they still hold of it where its start has left. None where they
-/// hold nothing of it.
+/// hold nothing of it. **An event that is `None` is a place where lines are
+/// missing**, as a run's file has one by a line of its own.
 pub fn turn_of<'a>(
-    events: impl DoubleEndedIterator<Item = &'a Value>,
+    events: impl DoubleEndedIterator<Item = Option<&'a Value>>,
     key: &TurnKey,
 ) -> Option<PastTurn> {
     let mut backwards = Backwards {
@@ -438,8 +439,12 @@ pub fn turn_of<'a>(
         out: OfRun::default(),
         unloaded: false,
     };
-    for event in events.rev().filter(|event| key.names(event)) {
-        backwards.event(event);
+    for event in events.rev() {
+        match event {
+            None => backwards.gap(),
+            Some(event) if key.names(event) => backwards.event(event),
+            Some(_) => {}
+        }
     }
     let started = backwards.out.turns.pop();
     // Without its start its user message may hold more than the person's line.
@@ -511,15 +516,19 @@ impl Backwards {
         if let Some(event) = line.get("event") {
             self.event(event);
         } else if line.get("gap").is_some() || line.get("malformed").is_some() {
-            // Lines are missing here: no text before them is known for the
-            // answer of the ask after them, which this one stands between.
-            for held in self.open.values_mut() {
-                held.gap = true;
-                held.decodes.push(Decode {
-                    number: None,
-                    said: None,
-                });
-            }
+            self.gap();
+        }
+    }
+
+    /// **Lines are missing here**: no text before them is known for the
+    /// answer of the ask after them, which this one stands between.
+    fn gap(&mut self) {
+        for held in self.open.values_mut() {
+            held.gap = true;
+            held.decodes.push(Decode {
+                number: None,
+                said: None,
+            });
         }
     }
 

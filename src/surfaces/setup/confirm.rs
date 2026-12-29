@@ -511,7 +511,7 @@ struct TransferRow {
 }
 
 /// **How far a running copy is, every file in one bar** (Spec 6.6), as
-/// admin-con last sent it; none before its first word.
+/// admin-con last sent it; none before its first word, whose files are none.
 pub(super) fn copied(
     seams: &Seams,
     setup: &crate::store::setup::Setup,
@@ -521,7 +521,8 @@ pub(super) fn copied(
     let (_, files) = seams
         .transfers
         .progress(&agent)
-        .filter(|(transfer, _)| *transfer == t.transfer_id && t.state == "running")?;
+        .filter(|(transfer, _)| *transfer == t.transfer_id && t.state == "running")
+        .filter(|(_, files)| !files.is_empty())?;
     let sum = |of: fn(&(u64, u64)) -> u64, all: &[(u64, u64)]| {
         all.iter().map(of).fold(0u64, u64::saturating_add)
     };

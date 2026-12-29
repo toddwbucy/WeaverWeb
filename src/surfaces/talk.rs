@@ -9,6 +9,11 @@
 //! the listener's window, never from the browser, so a page loaded again in
 //! the middle of a turn draws the Stop too.
 //!
+//! **Whatever the page waits for is known by its run and its turn, and reads
+//! itself again in its own place**: a turn drawn unanswered, the changes of
+//! an answer that came before its trace, and the word that a stop did not
+//! end a turn. So no answer can take another's place.
+//!
 //! A turn's text enters no log line and no record here, and no type that
 //! holds one derives `Debug`.
 
@@ -47,10 +52,19 @@ const LEFT: &str = "The answer is no longer in the live view. Load this page aga
 const NO_LOOP: &str = "The agent did not read this message: its loop did not start. Send it again to try once more. If the loop still does not start, unload the agent, install a loop that works, and load it again.";
 /// Where more stands before what is drawn.
 const EARLIER: &str = "What came before this is kept in the trace.";
+/// Where a stop that did not say it ended the turn finds none running. It
+/// may have ended it all the same, so whose doing it was is not said.
+const ENDED_ALREADY: &str = "The answer has ended, and nothing runs now.";
+
+/// **How long a turn the gate closed is asked for its trace's close**: past
+/// it the page stops asking, and keeps what the gate said.
+const TRACE_LATE_SECS: i64 = 120;
+/// The answer that ends an element's own polling, which htmx reads so.
+const POLL_OVER: u16 = 286;
 
 pub(super) fn routes(seams: Seams) -> Router<Store> {
     let (now_seams, turn_seams, stop_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let force_seams = seams.clone();
+    let (force_seams, again_seams, stands_seams) = (seams.clone(), seams.clone(), seams.clone());
     Router::new()
         .route(
             "/workbench/talk/{agent}",
@@ -75,7 +89,16 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         )
         .route(
             "/workbench/talk/{agent}/turn",
-            post(
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Query(ask): Query<TurnAgain>| {
+                    let seams = again_seams.clone();
+                    async move { turn_again(store, &seams, headers, agent, ask).await }
+                },
+            )
+            .post(
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(agent): Path<String>,
@@ -92,7 +115,16 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         )
         .route(
             "/workbench/talk/{agent}/stop",
-            post(
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Query(of): Query<TurnKey>| {
+                    let seams = stands_seams.clone();
+                    async move { stop_again(store, &seams, headers, agent, of).await }
+                },
+            )
+            .post(
                 move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
                     let seams = stop_seams.clone();
                     async move { stop(store, &seams, headers, agent).await }
@@ -121,15 +153,6 @@ struct TurnAsk {
 
 #[derive(Deserialize)]
 struct NowAsk {
-    /// The turn the page drew unanswered, until its answer is drawn: its
-    /// run, and its own name in it.
-    #[serde(default)]
-    run: String,
-    #[serde(default)]
-    drawn: String,
-    /// The page placed that turn, so it drew the person's words itself.
-    #[serde(default)]
-    mine: bool,
     /// What the page shows, which an unchanged read answers 204.
     #[serde(default)]
     seen: String,
@@ -145,6 +168,22 @@ struct NowAsk {
     lost: String,
 }
 
+/// **A turn's place on the page asks for what became of the turn.**
+#[derive(Deserialize)]
+struct TurnAgain {
+    run: String,
+    turn: String,
+    /// The page placed that turn, so it drew the person's words itself.
+    #[serde(default)]
+    mine: bool,
+    /// **The gate closed it**, and until when its trace is asked for, in
+    /// seconds of the epoch. None where no close was read.
+    until: Option<i64>,
+    /// The gate gave the answer itself, so the trace's text is not drawn.
+    #[serde(default)]
+    kept: bool,
+}
+
 /// What the notice of a lost memory says ([`lost_said`]), by one word that
 /// the foot's URL carries too.
 #[derive(Clone, Copy)]
@@ -152,22 +191,47 @@ struct Lost(&'static str);
 
 /// **One turn as Talk draws it**, past or just answered.
 struct TurnView {
-    /// The turn unanswered as the page was drawn, whose place its answer
-    /// takes.
-    drawn: bool,
-    swapped: bool,
+    /// Where its place reads it again: none once nothing more can come.
+    again: Option<String>,
     /// The system asked it, as the agent was unloaded.
     system: bool,
     /// The reply is the loop's own text, whose columns stand by its spaces.
     own: bool,
     asked: Option<String>,
     said: Option<String>,
-    /// The first of the rows its loop changed, and how many there are.
-    rows: Vec<RowChange>,
-    rows_all: usize,
+    did: Did,
     /// How it closed where it did not answer whole, or that it runs.
     note: Option<String>,
     at: Option<String>,
+}
+
+/// **What the trace alone says of a turn**: the first of the rows its loop
+/// changed, and how many there are, under an answer the gate gave; and what
+/// had arrived of one it did not.
+#[derive(Default)]
+struct Did {
+    /// Where this place reads it again, under an answer that stays.
+    again: Option<String>,
+    /// The answer over it is the loop's own text, where the answer was drawn
+    /// before the trace said so.
+    own: bool,
+    /// What had arrived of an answer that a close cut, whose note says how
+    /// and stands under it.
+    said: Option<String>,
+    rows: Vec<RowChange>,
+    rows_all: usize,
+}
+
+impl Did {
+    fn of(mut rows: Vec<RowChange>) -> Did {
+        let rows_all = rows.len();
+        rows.truncate(ROWS_MOST);
+        Did {
+            rows,
+            rows_all,
+            ..Did::default()
+        }
+    }
 }
 
 struct RunView {
@@ -179,10 +243,6 @@ struct RunView {
 /// with its Stop, and the main button.
 struct Now {
     agent_id: String,
-    drawn: TurnKey,
-    mine: bool,
-    /// Swapped into its place beside a turn's own answer.
-    beside: bool,
     running: bool,
     /// The agent does not run.
     down: bool,
@@ -226,8 +286,6 @@ struct NowFragment {
     /// Where it changed.
     go: Option<Go>,
     swapped: bool,
-    /// The turn drawn unanswered, now closed.
-    t: Option<TurnView>,
     /// The strip and the panel's facts, where what they say of the agent
     /// moved since the page drew them.
     stands: Option<(Vec<Tab>, Facts)>,
@@ -236,19 +294,24 @@ struct NowFragment {
 }
 
 #[derive(Template)]
-#[template(path = "workbench_talk_answer.html")]
+#[template(path = "workbench_talk_turn.html")]
 struct TurnFragment {
     t: TurnView,
-    /// The foot again, naming the turn drawn, where it still runs, and the
-    /// notice its URL says the page shows.
-    now: Option<(Now, Lost)>,
-    swapped: bool,
+}
+
+#[derive(Template)]
+#[template(path = "workbench_talk_did.html")]
+struct DidFragment {
+    did: Did,
 }
 
 #[derive(Template)]
 #[template(path = "workbench_talk_stop.html")]
 struct StopFragment {
     agent_id: String,
+    /// Where the word that the turn was not stopped reads whether it still
+    /// runs.
+    again: Option<String>,
     ok: bool,
     said: String,
     /// The forced unload, offered where the stop did not end the turn and
@@ -267,15 +330,12 @@ fn unloaded(row: &Agent) -> bool {
     row.load_state.as_deref() == Some("unloaded")
 }
 
-/// Loaded, its gate-con connected.
-const TALKS: &str = "talks";
-
 /// **What the strip and the panel say of the agent**: whether Load is done,
 /// which takes a loaded agent and its gate-con both.
 fn standing(row: &Agent) -> &'static str {
     match row.load_state.as_deref() {
         None | Some("unloaded") => "down",
-        Some(_) if row.gate.connected => TALKS,
+        Some(_) if row.gate.connected => "talks",
         Some(_) => "loaded",
     }
 }
@@ -349,9 +409,53 @@ fn in_flight(events: &[TraceEvent], row: &Agent) -> Option<TurnKey> {
     })
 }
 
-/// A turn as the window holds it, none where it holds nothing of it.
+/// A turn as the window holds it, none where it holds nothing of it. **A
+/// place where the window lost lines is one the turn's answer is read by**,
+/// as it is in a run's file.
 fn in_window(events: &[TraceEvent], turn: &TurnKey) -> Option<PastTurn> {
-    past_talk::turn_of(events.iter().map(|e| &e.raw), turn)
+    let lines = events.iter().filter_map(|e| match e.mark {
+        Some(_) => e.lost_lines().then_some(None),
+        None => Some(Some(&e.raw)),
+    });
+    past_talk::turn_of(lines, turn)
+}
+
+/// What the trace holds of a turn the gate closed.
+fn arrived(turn: PastTurn) -> Did {
+    let said = match turn.answer {
+        Answer::Said(said) | Answer::Part(said) | Answer::Cut { said, .. } => Some(said),
+        _ => None,
+    };
+    Did {
+        own: turn.own,
+        said,
+        ..Did::of(turn.rows)
+    }
+}
+
+/// Whether the window tells of any run: one just begun again holds nothing
+/// yet, or the server's own marks alone.
+fn tells(events: &[TraceEvent]) -> bool {
+    events.iter().any(|e| e.run.is_some())
+}
+
+/// Whether the window holds the turn's `turn.closed`.
+fn closed_in(events: &[TraceEvent], turn: &TurnKey) -> bool {
+    events.iter().any(|e| {
+        e.kind.as_deref() == Some("turn.closed")
+            && e.turn.as_deref() == Some(turn.turn.as_str())
+            && e.run.as_deref() == Some(turn.run.as_str())
+    })
+}
+
+/// The address at which a place on the page asks for the turn `of`.
+fn address(agent: &str, at: &str, of: &TurnKey, more: &[(&str, &str)]) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("run", &of.run)
+        .append_pair("turn", &of.turn)
+        .extend_pairs(more)
+        .finish();
+    format!("/workbench/talk/{agent}/{at}?{query}")
 }
 
 fn clock(at: chrono::DateTime<chrono::Utc>) -> String {
@@ -368,13 +472,11 @@ fn sentence(words: &str) -> String {
     }
 }
 
-fn view(mut turn: PastTurn, drawn: Option<&TurnKey>, swapped: bool) -> TurnView {
-    let here = drawn == Some(&turn.key);
-    let rows_all = turn.rows.len();
-    turn.rows.truncate(ROWS_MOST);
-    let open = match here {
-        true => "The agent has not answered yet.",
-        false => "The trace holds no end of this turn.",
+/// A turn as the trace tells it, `again` where it is the one in flight.
+fn view(turn: PastTurn, again: Option<String>) -> TurnView {
+    let open = match again {
+        Some(_) => "The agent has not answered yet.",
+        None => "The trace holds no end of this turn.",
     };
     let (said, note) = match turn.answer {
         Answer::Said(said) => (Some(said), None),
@@ -384,14 +486,12 @@ fn view(mut turn: PastTurn, drawn: Option<&TurnKey>, swapped: bool) -> TurnView 
         Answer::Open => (None, Some(open.to_owned())),
     };
     TurnView {
-        drawn: here,
-        swapped,
+        again,
         system: turn.system,
         own: turn.own,
         asked: turn.asked,
         said,
-        rows: turn.rows,
-        rows_all,
+        did: Did::of(turn.rows),
         note,
         at: turn.at.map(clock),
     }
@@ -454,11 +554,10 @@ async fn may(
     Ok((go, no_stop))
 }
 
-/// The foot as it stands, with `drawn` the turn the page drew unanswered.
+/// The foot as it stands.
 fn now_of(
     row: &Agent,
     turn: Option<&TurnKey>,
-    drawn: TurnKey,
     go: &Go,
     no_stop: Option<&'static str>,
     lost: Lost,
@@ -477,9 +576,6 @@ fn now_of(
         .or(down.then(|| "down".to_owned()));
     Now {
         agent_id: row.agent_id.as_str().to_owned(),
-        drawn,
-        mine: false,
-        beside: false,
         running: turn.is_some(),
         down,
         stands: standing(row),
@@ -533,7 +629,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row);
-    let (runs, past_said) = drawn_past(past, kept, running.as_ref(), &events);
+    let (runs, past_said) = drawn_past(past, kept, id.as_str(), running.as_ref(), &events);
     let page = TalkPage {
         here: if admin { "workbench" } else { "agents" },
         who: session.name,
@@ -546,14 +642,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         shared: shared && matches!(go, Go::Submit(_)),
         wait: seams.asker.silence().as_secs(),
         held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
-        now: now_of(
-            &row,
-            running.as_ref(),
-            running.clone().unwrap_or_default(),
-            &go,
-            no_stop,
-            lost,
-        ),
+        now: now_of(&row, running.as_ref(), &go, no_stop, lost),
         lost,
         go,
         swapped: false,
@@ -571,6 +660,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
 fn drawn_past(
     past: Past,
     kept: bool,
+    agent: &str,
     running: Option<&TurnKey>,
     events: &[TraceEvent],
 ) -> (Vec<RunView>, Vec<&'static str>) {
@@ -588,6 +678,11 @@ fn drawn_past(
     } else {
         said.push(MAY_NOT_REMEMBER);
     }
+    let drawn = |turn: PastTurn| {
+        let runs = running == Some(&turn.key);
+        let again = runs.then(|| address(agent, "turn", &turn.key, &[]));
+        view(turn, again)
+    };
     let in_files = past
         .runs
         .iter()
@@ -599,15 +694,11 @@ fn drawn_past(
         .into_iter()
         .map(|run| RunView {
             began: run.began.map(clock),
-            turns: run
-                .turns
-                .into_iter()
-                .map(|t| view(t, running, false))
-                .collect(),
+            turns: run.turns.into_iter().map(drawn).collect(),
         })
         .collect();
     if !in_files && let Some(turn) = running.and_then(|t| in_window(events, t)) {
-        let turn = view(turn, running, false);
+        let turn = drawn(turn);
         match runs.last_mut() {
             Some(run) if goes_on => run.turns.push(turn),
             _ => runs.push(RunView {
@@ -621,8 +712,7 @@ fn drawn_past(
 
 /// **The foot read again every 2 seconds** without refreshing the session's
 /// last use: 204 where nothing changed, so a Stop being pressed is never
-/// swapped away. Once the turn the page drew unanswered closes, its answer
-/// takes its place.
+/// swapped away.
 async fn now(
     store: Store,
     seams: &Seams,
@@ -659,42 +749,10 @@ async fn now(
     };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row);
-    let drawn = TurnKey {
-        run: ask.run,
-        turn: ask.drawn,
-    };
-    // A window just begun again holds nothing yet, and ends no turn.
-    let ended = !drawn.turn.is_empty() && !events.is_empty() && running.as_ref() != Some(&drawn);
-    let t = ended.then(|| match in_window(&events, &drawn) {
-        Some(turn) => {
-            let t = view(turn, None, true);
-            TurnView {
-                drawn: true,
-                asked: t.asked.filter(|_| !ask.mine),
-                ..t
-            }
-        }
-        None => TurnView {
-            drawn: true,
-            swapped: true,
-            system: false,
-            own: false,
-            asked: None,
-            said: None,
-            rows: Vec::new(),
-            rows_all: 0,
-            note: Some(LEFT.to_owned()),
-            at: None,
-        },
-    });
-    let drawn = if ended { TurnKey::default() } else { drawn };
-    let now = Now {
-        mine: ask.mine && !drawn.turn.is_empty(),
-        ..now_of(&row, running.as_ref(), drawn, &go, no_stop, lost)
-    };
+    let now = now_of(&row, running.as_ref(), &go, no_stop, lost);
     let lost = (lost.0 != ask.lost).then_some(lost);
     let same = now.seen == ask.seen && now.go == ask.go;
-    if same && !ended && stands.is_none() && lost.is_none() {
+    if same && stands.is_none() && lost.is_none() {
         return StatusCode::NO_CONTENT.into_response();
     }
     let go = (now.go != ask.go).then_some(go);
@@ -704,7 +762,6 @@ async fn now(
             now,
             go,
             swapped: true,
-            t,
             stands,
             lost,
         }
@@ -737,138 +794,170 @@ async fn turn(
     };
     let mut events = seams.windows.snapshot(&agent).unwrap_or_default();
     let shown = placed.shown;
-    // **Whose words an answer is, and which rows the turn changed, the trace
-    // alone says** (Spec 6.6), and its close comes by another way than the
-    // gate's: it is waited for a second at most, and only from an agent whose
-    // trace the window holds.
-    let answered = shown.close.as_ref();
-    let answered = answered.filter(|c| c.kind == "answered" || c.kind == "ended");
-    let answered = answered.and_then(|c| {
+    // **A close names its turn by the run and the turn both**
+    // (`weaver-gate-world-contract` section 3); one that names no run or no
+    // turn answers none that the trace could tell of.
+    let closed = shown.close.as_ref().and_then(|c| {
         Some(TurnKey {
             run: c.run.clone()?,
             turn: c.turn.clone()?,
         })
     });
+    // **Whose words an answer is, and which rows the turn changed, the trace
+    // alone says** (Spec 6.6), and its close comes by another way than the
+    // gate's: it is waited for a second at most, and only from an agent whose
+    // trace the window holds.
+    let clean = matches!(&shown.close, Some(c) if c.kind == "answered" || c.kind == "ended");
     for _ in 0..20 {
-        let closed = |turn: &TurnKey| {
-            events.iter().any(|e| {
-                e.kind.as_deref() == Some("turn.closed")
-                    && e.turn.as_deref() == Some(turn.turn.as_str())
-                    && e.run.as_deref() == Some(turn.run.as_str())
-            })
-        };
-        if events.is_empty() || answered.as_ref().is_none_or(closed) {
+        if !clean || !tells(&events) || closed.as_ref().is_none_or(|t| closed_in(&events, t)) {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         events = seams.windows.snapshot(&agent).unwrap_or_default();
     }
-    let traced = answered.and_then(|turn| in_window(&events, &turn));
-    let own = traced.as_ref().is_some_and(|turn| turn.own);
-    let mut rows = traced.map(|turn| turn.rows).unwrap_or_default();
-    let running = in_flight(&events, &placed.row);
-    let late = shown.status == StatusCode::ACCEPTED;
-    // **A turn that outlasts the page's wait is drawn where it stands**
-    // (Spec 6.6), and the foot then names it, so its answer, or what a stop
-    // left of it, takes that place. It is this one only where the window
-    // holds the same words and it began after the press: another person's
-    // turn may run before it. **So is one whose close came before the
-    // trace's own**, since the two come by different ways: an answer is then
-    // read again with whose words it is and with the rows the turn changed.
-    let named = running.as_ref().filter(|turn| match &shown.close {
-        Some(close) => close.turn.as_deref() == Some(turn.turn.as_str()),
-        None => {
-            late && in_flight(&before, &placed.row).as_ref() != Some(turn)
-                && in_window(&events, turn)
-                    .and_then(|t| t.asked)
-                    .is_some_and(|asked| asked.trim() == words.trim())
-        }
-    });
-    let now = match named {
-        None => None,
-        Some(turn) => {
-            let read = async {
-                let may = may(&store, &placed.person_id, &placed.row).await?;
-                let lost = lost_said(&store, &placed.person_id, &placed.row, &events).await?;
-                Ok::<_, anyhow::Error>((may, lost))
-            };
-            match read.await {
-                Ok(((go, no_stop), lost)) => Some((
-                    Now {
-                        mine: true,
-                        beside: true,
-                        // A page that placed a turn drew an agent that talks.
-                        stands: TALKS,
-                        ..now_of(&placed.row, Some(turn), turn.clone(), &go, no_stop, lost)
-                    },
-                    lost,
-                )),
-                Err(e) => return fault(e),
-            }
-        }
+    let traced = closed.as_ref().and_then(|turn| in_window(&events, turn));
+    // **A turn whose trace is not closed yet goes on asking for it**, by the
+    // name its close gave and never by what runs now: another turn may.
+    let late = closed.filter(|turn| tells(&events) && !closed_in(&events, turn));
+    let until = (chrono::Utc::now().timestamp() + TRACE_LATE_SECS).to_string();
+    let late = |more: &[(&str, &str)]| {
+        let mine = [("mine", "true"), ("until", until.as_str())];
+        let of = late.as_ref()?;
+        Some(address(&agent, "turn", of, &[&mine, more].concat()))
     };
-    let (said, note) = match shown.close {
-        Some(close) if close.kind == "answered" => {
-            let cut = match close.finish.as_deref() {
-                Some("length") => Some("Cut: the answer reached its longest length."),
-                Some("capacity") => Some("Cut: the agent's context is full."),
-                _ => None,
-            };
-            (close.text, cut.map(str::to_owned))
-        }
-        Some(close) if close.kind == "ended" => {
-            (None, Some("The agent chose to give no answer.".to_owned()))
-        }
-        Some(close) => {
-            // **What arrived before the stop stays** (Spec 6.6): the gate's
-            // close carries none of it, and the window holds it.
-            let partial = last_named(&events, close.run.as_deref(), close.turn.as_deref())
-                .and_then(|turn| in_window(&events, &turn))
-                .and_then(|turn| {
-                    rows = turn.rows;
-                    match turn.answer {
-                        Answer::Said(said) | Answer::Part(said) | Answer::Cut { said, .. } => {
-                            Some(said)
-                        }
-                        _ => None,
-                    }
-                });
-            let note = close_said(&close.kind, close.reason.as_deref());
-            (partial, Some(note))
-        }
-        None if now.is_some() => (None, Some("The agent has not answered yet.".to_owned())),
-        None if late => (
-            None,
-            Some(format!(
-                "The agent has not answered within {} s. Another message may stand before this one. Load this page again later to read the answer.",
-                seams.asker.silence().as_secs()
-            )),
-        ),
-        None => (None, Some(no_answer(&shown.kind, &shown.detail))),
-    };
-    let rows_all = rows.len();
-    rows.truncate(ROWS_MOST);
-    let t = TurnView {
-        drawn: now.is_some(),
-        swapped: false,
+    let mut t = TurnView {
+        again: None,
         system: false,
-        own,
+        own: false,
         asked: None,
-        said,
-        rows,
-        rows_all,
-        note,
+        said: None,
+        did: Did::default(),
+        note: None,
         at: Some(clock(chrono::Utc::now())),
     };
-    drawn_html(
-        shown.status,
-        TurnFragment {
-            t,
-            now,
-            swapped: true,
+    match shown.close {
+        // **The gate's answer stays as it was read**, whatever the trace
+        // holds of it: a long text of the loop's own is a digest there. The
+        // trace adds what it alone says.
+        Some(close) if clean => {
+            t.own = traced.as_ref().is_some_and(|turn| turn.own);
+            t.did = Did {
+                again: late(&[("kept", "true")]),
+                ..Did::of(traced.map(|turn| turn.rows).unwrap_or_default())
+            };
+            if close.kind == "ended" {
+                t.note = Some("The agent chose to give no answer.".to_owned());
+            } else {
+                t.said = close.text;
+                t.note = match close.finish.as_deref() {
+                    Some("length") => Some("Cut: the answer reached its longest length."),
+                    Some("capacity") => Some("Cut: the agent's context is full."),
+                    _ => None,
+                }
+                .map(str::to_owned);
+            }
         }
-        .render(),
-    )
+        // **What arrived before the stop stays** (Spec 6.6): the gate's
+        // close carries none of it, and the window holds it. The note is the
+        // gate's own and is not drawn again: it says what to do.
+        Some(close) => {
+            t.note = Some(close_said(&close.kind, close.reason.as_deref()));
+            t.did = Did {
+                again: late(&[]),
+                ..traced.map(arrived).unwrap_or_default()
+            };
+        }
+        // **A turn that outlasts the page's wait is drawn where it stands**
+        // (Spec 6.6). It is this one only where the window holds the same
+        // words and it began after the press: another person's turn may run
+        // before it.
+        None if shown.status == StatusCode::ACCEPTED => {
+            let mine = in_flight(&events, &placed.row).filter(|turn| {
+                in_flight(&before, &placed.row).as_ref() != Some(turn)
+                    && in_window(&events, turn)
+                        .and_then(|t| t.asked)
+                        .is_some_and(|asked| asked.trim() == words.trim())
+            });
+            t.again = mine.map(|turn| address(&agent, "turn", &turn, &[("mine", "true")]));
+            t.note = Some(match &t.again {
+                Some(_) => "The agent has not answered yet.".to_owned(),
+                None => format!(
+                    "The agent has not answered within {} s. Another message may stand before this one. Load this page again later to read the answer.",
+                    seams.asker.silence().as_secs()
+                ),
+            });
+        }
+        None => t.note = Some(no_answer(&shown.kind, &shown.detail)),
+    }
+    drawn_html(shown.status, TurnFragment { t }.render())
+}
+
+/// **A turn's place asks what became of it** (Spec 6.6), without refreshing
+/// the session's last use: 204 while there is nothing new. A turn no close
+/// was read of is drawn once it runs no more, by the trace. One the gate
+/// closed keeps its note, and its answer where the gate gave one, and gets
+/// the rest once the trace holds its close; that may never come, so past
+/// `until` the page is told to ask no more and keeps what it shows.
+async fn turn_again(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    ask: TurnAgain,
+) -> Response {
+    let (_, id) = match readable_in_background(&store, &seams.policy, &headers, &agent).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let row = match store.agent(&id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return fault(anyhow::anyhow!("an agent with a grant has no row")),
+        Err(e) => return fault(e),
+    };
+    // Read after the row: a load the row names is then in the window.
+    let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
+    let of = TurnKey {
+        run: ask.run,
+        turn: ask.turn,
+    };
+    let over = ask.until.map(|at| chrono::Utc::now().timestamp() > at);
+    let waits = match over {
+        Some(_) => !closed_in(&events, &of),
+        // A window just begun again holds nothing yet, and ends no turn.
+        None => !tells(&events) || in_flight(&events, &row).as_ref() == Some(&of),
+    };
+    let ended = StatusCode::from_u16(POLL_OVER).expect("a status");
+    match (waits, over) {
+        (true, Some(true)) => return (ended, [("HX-Reswap", "none")]).into_response(),
+        (true, _) => return StatusCode::NO_CONTENT.into_response(),
+        (false, _) => {}
+    }
+    let turn = in_window(&events, &of);
+    if over.is_some() {
+        let mut did = turn.map(arrived).unwrap_or_default();
+        did.said = did.said.filter(|_| !ask.kept);
+        return drawn_html(StatusCode::OK, DidFragment { did }.render());
+    }
+    let t = match turn {
+        Some(turn) => {
+            let t = view(turn, None);
+            TurnView {
+                asked: t.asked.filter(|_| !ask.mine),
+                ..t
+            }
+        }
+        None => TurnView {
+            again: None,
+            system: false,
+            own: false,
+            asked: None,
+            said: None,
+            did: Did::default(),
+            note: Some(LEFT.to_owned()),
+            at: None,
+        },
+    };
+    drawn_html(StatusCode::OK, TurnFragment { t }.render())
 }
 
 /// The cap a stopped close names, where the loop passed it.
@@ -913,22 +1002,6 @@ fn close_said(kind: &str, reason: Option<&str>) -> String {
         Some(reason) => format!("{word}: {}.", reason.trim_end_matches('.')),
         None => format!("{word}."),
     }
-}
-
-/// The turn a close names, by the window's latest run of that name where the
-/// close names no run.
-fn last_named(events: &[TraceEvent], run: Option<&str>, turn: Option<&str>) -> Option<TurnKey> {
-    let of =
-        |e: &&TraceEvent| e.turn.as_deref() == turn && (run.is_none() || e.run.as_deref() == run);
-    let turn = turn?.to_owned();
-    let run = events
-        .iter()
-        .rev()
-        .find(of)?
-        .run
-        .clone()
-        .unwrap_or_default();
-    Some(TurnKey { run, turn })
 }
 
 /// **A message whose answer never came**: a plain sentence and what to do,
@@ -1005,10 +1078,17 @@ async fn stop(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             ),
         ),
     };
-    // Where the turn ended by itself meanwhile there is nothing to force.
+    // **Where the turn ended by itself meanwhile there is nothing to stop**
+    // and nothing to force: the word that it may still run would stand over
+    // a talk at rest.
     let events = seams.windows.snapshot(&agent).unwrap_or_default();
+    let runs = in_flight(&events, &placed.row);
+    let (ok, said) = match runs.is_none() && tells(&events) && !ok {
+        true => (true, ENDED_ALREADY.to_owned()),
+        false => (ok, said),
+    };
     let force = !ok
-        && in_flight(&events, &placed.row).is_some()
+        && runs.is_some()
         && match may_force(&store, &placed.person_id, &placed.row).await {
             Ok(may) => may,
             Err(e) => return fault(e),
@@ -1016,6 +1096,9 @@ async fn stop(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     drawn_html(
         shown.status,
         StopFragment {
+            again: runs
+                .filter(|_| !ok)
+                .map(|turn| address(&agent, "stop", &turn, &[])),
             agent_id: agent,
             ok,
             said,
@@ -1023,6 +1106,41 @@ async fn stop(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         }
         .render(),
     )
+}
+
+/// **The word that a turn was not stopped asks whether the turn still runs**
+/// (Spec 6.6), without refreshing the session's last use: 204 while it does,
+/// and its empty place once it does not.
+async fn stop_again(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    of: TurnKey,
+) -> Response {
+    let (_, id) = match readable_in_background(&store, &seams.policy, &headers, &agent).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let row = match store.agent(&id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return fault(anyhow::anyhow!("an agent with a grant has no row")),
+        Err(e) => return fault(e),
+    };
+    let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
+    // A window just begun again does not tell that the turn is over.
+    let untold = !tells(&events) && !unloaded(&row);
+    if untold || in_flight(&events, &row) == Some(of) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let gone = StopFragment {
+        agent_id: agent,
+        again: None,
+        ok: true,
+        said: String::new(),
+        force: false,
+    };
+    drawn_html(StatusCode::OK, gone.render())
 }
 
 /// **The forced unload a failed Stop offers**: the person's own

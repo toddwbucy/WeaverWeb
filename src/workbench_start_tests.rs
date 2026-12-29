@@ -11,6 +11,7 @@ use crate::admin_tests::form;
 use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{ToClient, capability};
+use crate::link::state_install::TablesEntry;
 use crate::loop_library::LOOPS;
 use crate::loop_tests::decoded;
 use crate::store::AgentId;
@@ -281,7 +282,9 @@ async fn a_new_agent_starts_with_a_route_a_person_approved() {
 ///
 /// Perturbations (each measured 2026-12-28): in `start::pressed`, take a word
 /// that is no number as 0, and it is written; in `route_approved`, hold any
-/// approved route as the one shown, and the first number stays; in
+/// approved route as the one shown, and the first number stays; leave the
+/// number open while the page waits, and what is typed is lost (measured
+/// 2026-12-29); in
 /// `start::pressing`, drop the other routes' check, and the press goes on.
 #[tokio::test]
 async fn the_number_an_older_gate_con_does_not_state_is_typed() {
@@ -289,6 +292,30 @@ async fn the_number_an_older_gate_con_does_not_state_is_typed() {
         return;
     };
     let _gate = dial_gate(&o).await;
+    // **While the page reads itself again, nothing typed can be lost**: the
+    // number is held as the prompt is.
+    let mut waits = page(&o, &setup).await;
+    sqlx::query("UPDATE agent SET admin_ceiling = array_remove(admin_ceiling, 'install-state')")
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if waits.contains(r#"id="start-uid""#) && waits.contains("/now?step=load") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        waits = page(&o, &setup).await;
+    }
+    let box_of = |page: &str| {
+        let rest = &page[page.find(r#"id="start-uid""#).expect("the number")..];
+        rest[..rest.find('>').unwrap()].to_owned()
+    };
+    assert!(box_of(&waits).contains(" readonly"), "{waits}");
+    assert!(waits.contains("once the button is ready"), "{waits}");
+    sqlx::query("UPDATE agent SET admin_ceiling = admin_ceiling || '{install-state}'")
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
     let mut shown = page(&o, &setup).await;
     for _ in 0..100 {
         if shown.contains(r#"id="start-uid""#) {
@@ -297,7 +324,7 @@ async fn the_number_an_older_gate_con_does_not_state_is_typed() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         shown = page(&o, &setup).await;
     }
-    assert!(shown.contains(r#"id="start-uid""#), "{shown}");
+    assert!(!box_of(&shown).contains("readonly"), "{shown}");
     let (status, _, body) = press(&o, &setup, &shown, "p", "gate").await.unwrap();
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(routes(&o, &karl).await.is_empty());
@@ -680,6 +707,99 @@ async fn a_template_a_person_changed_is_said_and_sent_as_changed() {
         .collect();
     assert_eq!(purposes.len(), 9);
     assert!(purposes.contains(&"Another purpose."), "{purposes:?}");
+}
+
+/// **The route the agent has is the one its last install sent** (Spec 6.6):
+/// a route edited after it leads nowhere until the next install, so a loop
+/// is still laid, and the strip still read, under the name installed.
+///
+/// Perturbations (each measured 2026-12-29): in `loops::routed`, read the live
+/// rows, and the loop is laid under the edited name; in
+/// `Store::routes_installed`, leave out the tables installed alone, and it is
+/// laid under the name the state's install sent.
+#[tokio::test]
+async fn a_route_edited_after_the_install_leads_nowhere_yet() {
+    let Some((mut o, setup, karl, shown, _gate)) = chat().await else {
+        return;
+    };
+    let pressed = press(&o, &setup, &shown, TEMPLATES[0].prompt, "4242");
+    let (id, frame) = install_taken(&mut o).await;
+    let entries = frame["entries"].as_array().unwrap();
+    // Each table's digest as the install's own record holds it.
+    let mut kept = Vec::new();
+    for entry in entries {
+        let (sha256, bytes): (String, i64) =
+            sqlx::query_as("SELECT sha256, bytes::bigint FROM state_install_entry WHERE key = $1")
+                .bind(entry["key"].as_str().unwrap())
+                .fetch_one(&o.rig.store().pool)
+                .await
+                .unwrap();
+        kept.push(json!({"key": entry["key"], "sha256": sha256, "bytes": bytes}));
+    }
+    let prompt = frame["prompt"].as_str().unwrap();
+    let done = json!({"kind": "state_seeded", "sha256": sha256_hex(prompt.as_bytes()),
+                      "bytes": prompt.len(), "save_point": SAVED, "entries": kept});
+    o.admin_con.send(said(id, "install-state", done, 0)).await;
+    let (status, _, body) = pressed.await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+
+    let sent = routes(&o, &karl).await.remove(0);
+    let edited = sent.value.as_deref().unwrap().replace("chat", "other");
+    assert_ne!(Some(edited.as_str()), sent.value.as_deref());
+    sqlx::query(
+        "INSERT INTO state_row SELECT row_id, version + 1, agent_id, table_name, key, $3, \
+         encode(sha256(convert_to($3, 'UTF8')), 'hex'), octet_length($3), removed, version_id, \
+         'typed', import_id, person_id, first_record, saved_at \
+         FROM state_row WHERE row_id = $1 AND version = $2",
+    )
+    .bind(&sent.row_id)
+    .bind(sent.version)
+    .bind(&edited)
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let head = routes(&o, &karl).await.remove(0);
+    assert_eq!(head.value.as_deref(), Some(edited.as_str()));
+    let now = page(&o, &setup).await;
+    assert!(now.contains("Chat, cap"), "{now}");
+    looped_with(&mut o, &setup, &LOOPS[0], "chat").await;
+
+    // **The tables installed alone carry the routes too**, and are then the
+    // last to have sent them; asked and not answered, they are not.
+    use crate::store::audit::{PersonMethod, Principal, Target};
+    let s = o.rig.store().clone();
+    let laid = s.schema_laid(&karl).await.unwrap().unwrap().version_id;
+    let person = Principal::Person {
+        person_id: &o.ada,
+        method: PersonMethod::Session,
+    };
+    let of_karl = Target::Agent(karl.as_str());
+    let first = s
+        .audit_first(person, of_karl, "install-tables")
+        .await
+        .unwrap();
+    let rows = format!("[{edited}]");
+    let sent = TablesEntry {
+        table: "routes".to_owned(),
+        table_rows: 1,
+        sha256: sha256_hex(rows.as_bytes()),
+        bytes: rows.len() as i32,
+        rows: vec![(head.row_id.clone(), head.version)],
+    };
+    s.tables_install_record(&first, &karl, &o.ada, &laid, &[sent])
+        .await
+        .unwrap();
+    let live = || async { s.routes_installed(&karl).await.unwrap() };
+    assert!(live().await[0].contains("chat"), "it is not answered");
+    sqlx::query("INSERT INTO tables_install_answer (first_record, save_point) VALUES ($1, $2)")
+        .bind(&first)
+        .bind(SAVED)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    s.audit_outcome(&first, true).await.unwrap();
+    assert_eq!(live().await, [edited]);
+    looped_with(&mut o, &setup, &LOOPS[1], "other").await;
 }
 
 /// **A loop changed after the first start is laid where the route leads**

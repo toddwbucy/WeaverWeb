@@ -3218,6 +3218,56 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     assert_eq!(agent.state_source.as_deref(), Some("event"), "{agent:?}");
 }
 
+/// **A connection revoked while a run's end is read is closed there** (Spec
+/// 7.11, 2.12): the row's read is bounded by the close, whose one signal it
+/// takes, so the close ends the connection and asks nothing more of it.
+///
+/// Perturbation (measured 2026-12-29): take the close for a row that is not
+/// read, and the connection goes on with its `show`.
+#[tokio::test]
+async fn a_revocation_while_a_runs_end_is_read_closes_the_connection() {
+    let Some(mut r) = rig().await else { return };
+    dialled_again(&mut r).await;
+    let mut said = hello("karl");
+    if let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = &mut said
+    {
+        *ceiling = Some(vec!["show".into()]);
+        *capabilities = Some(vec![capability::FEED.into(), capability::CLOSE_SHOW.into()]);
+    }
+    r.fake.send(said).await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "active").await;
+    r.instance(I01).await;
+    let (reached, _release) = r
+        .lab
+        .listener
+        .pause_ask_at(super::listener::AskPoint::AtRunsEnd);
+    let bodies = [feed(I01), RUN.to_owned(), END.to_owned()];
+    for (n, bytes) in (1..).zip(&chain(1, ZEROS, &bodies)) {
+        r.send(I01, n, bytes).await;
+    }
+    tokio::time::timeout(SOON, reached.notified())
+        .await
+        .expect("the run's end is read");
+    let row = r.lab.agent(&r.karl.id).await;
+    r.lab
+        .store
+        .revoke_credential(&row, Plane::Admin, Some("lab"))
+        .await
+        .unwrap();
+    r.lab
+        .wait_for(&r.karl.id, "disconnected", |a| !a.admin.connected)
+        .await;
+    while let Some(frame) = r.recv().await {
+        let show = matches!(&frame, ToClient::Verb { verb, .. } if verb == "show");
+        assert!(!show, "a revoked connection is asked: {frame:?}");
+    }
+}
+
 /// **A run keeps the first line that says its agent's state stopped** (Spec
 /// 7.11), a `fault` of the case `state_lost`, and the next run holds none.
 ///

@@ -59,6 +59,8 @@ pub(super) struct StateStage {
     pub(super) offers: Vec<Offered>,
     /// The version staged as the page read it, empty where none is.
     pub(super) staged: String,
+    /// Why some of `offers` are held, where the button is not.
+    pub(super) held: Option<&'static str>,
 }
 
 pub(super) struct Offered {
@@ -68,6 +70,9 @@ pub(super) struct Offered {
     pub(super) said: &'static str,
     pub(super) digest: String,
     pub(super) chosen: bool,
+    /// Whether the person may not pick it: it is not the one staged, and
+    /// their roles carry no staging.
+    pub(super) held: bool,
     /// Where the agent's context is under the one a template is made for.
     pub(super) short: Option<String>,
 }
@@ -108,6 +113,11 @@ pub(super) async fn stage(
         .await?
         .map(|s| s.version.version_id)
         .unwrap_or_default();
+    let granted = store.verbs_on(person, agent).await?;
+    // **A schema not staged yet is staged first**, which takes a grant of its
+    // own. A person without it may lay the one that stands staged.
+    let stages = granted.contains(WRITE_LINE);
+    let stands = CHOICES.iter().any(|c| c.version_id == staged);
     let mut offers = Vec::new();
     for (i, choice) in CHOICES.iter().enumerate() {
         let Some(version) = store.schema_version(choice.version_id).await? else {
@@ -119,7 +129,11 @@ pub(super) async fn stage(
             name: choice.name,
             said: choice.said,
             digest,
-            chosen: i == 0,
+            chosen: match stages || !stands {
+                true => i == 0,
+                false => choice.version_id == staged,
+            },
+            held: !stages && stands && choice.version_id != staged,
             short: of_schema(choice.version_id)
                 .zip(context)
                 .filter(|(t, context)| *context < t.context)
@@ -134,20 +148,15 @@ pub(super) async fn stage(
     let held = match (reading, store.agent(agent).await?) {
         (None, _) => Some("This build of Weaver Web asks agents nothing."),
         (_, None) => Some(prepare_move::why::NOT_READ),
-        (Some(seams), Some(row)) => {
-            let granted = store.verbs_on(person, agent).await?;
-            // A schema not staged yet is staged first, which takes its own.
-            let stages = CHOICES.iter().any(|c| c.version_id != staged);
-            prepare_move::carried(
-                "lay-schema",
-                &granted,
-                seams.asker.takes_moves(agent),
-                &crate::surfaces::reading::live_ceiling(&row),
-                row.load_state.as_deref(),
-                row.in_transition_at.is_some(),
-            )
-            .or((stages && !granted.contains(WRITE_LINE)).then_some(NO_STAGING))
-        }
+        (Some(seams), Some(row)) => prepare_move::carried(
+            "lay-schema",
+            &granted,
+            seams.asker.takes_moves(agent),
+            &crate::surfaces::reading::live_ceiling(&row),
+            row.load_state.as_deref(),
+            row.in_transition_at.is_some(),
+        )
+        .or((!stages && !stands).then_some(NO_STAGING)),
     };
     let go = match held {
         Some(why) => Go::Held {
@@ -156,11 +165,23 @@ pub(super) async fn stage(
         },
         None => Go::Submit(LAY),
     };
-    Ok((StateStage { offers, staged }, go))
+    // Said only where that one can be laid: a held button says its own.
+    let held = (!stages && stands && matches!(go, Go::Submit(_))).then_some(STAGED_ALONE);
+    Ok((
+        StateStage {
+            offers,
+            staged,
+            held,
+        },
+        go,
+    ))
 }
 
 /// Why the button is held where the lay is carried and the staging is not.
 const NO_STAGING: &str = "Your roles on this agent do not carry seed, which staging a schema takes. Another admin can add it on the Grants page.";
+
+/// Why the others are held where the one staged can be laid.
+const STAGED_ALONE: &str = "Your roles on this agent do not carry seed, which staging another schema takes. You can lay the one that is staged. Another admin can add seed on the Grants page.";
 
 /// The answer to a post that is not the step's form.
 const NOT_THE_FORM: &str = "Pick a schema from the list first.";

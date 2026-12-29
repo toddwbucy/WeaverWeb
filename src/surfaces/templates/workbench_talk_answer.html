@@ -1,7 +1,0 @@
-{#- The answer to a turn placed from Talk (Spec 6.6), and the foot again where
-    the turn outlasts the page's wait. -#}
-{% include "workbench_talk_turn.html" %}
-{%- if let Some((now, lost)) = now %}
-{% include "workbench_talk_foot.html" %}
-{% include "workbench_talk_lost.html" %}
-{%- endif %}

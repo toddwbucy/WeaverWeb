@@ -155,14 +155,27 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("This agent's build runs already"), "{body}");
     copies_asked(&rig, 1).await;
+    // A copy with no word of its files yet draws no bar, and one with a word
+    // does.
+    rig.transfers.say_nothing_of_the_files();
+    let page = drawn(app, &format!("/workbench/make/{karl}"), &ada).await;
+    assert!(!page.contains("<progress"), "{page}");
+    rig.transfers.report_progress(3);
+    let page = drawn(app, &format!("/workbench/make/{karl}"), &ada).await;
+    assert!(page.contains("<progress"), "{page}");
 
     rig.transfers.release(None).await;
     let page = until(app, &karl, &ada, "Its console shows each part of it").await;
     assert_eq!(parts(&page), ["done", "done", "now", "waits"], "{page}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(asked(), 0, "no agent is made yet");
     let looked = || rig.checks.soon.lock().unwrap().len();
+    for _ in 0..200 {
+        if looked() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(looked(), 1, "its ceiling is read again soon");
+    assert_eq!(asked(), 0, "no agent is made yet");
     rig.checks.carries_as(true);
     let page = until(app, &karl, &ada, "The appliance reads the copy").await;
     assert_eq!(parts(&page), ["done", "done", "done", "now"], "{page}");
@@ -466,19 +479,63 @@ async fn state_stages_the_schema_picked_and_then_lays_it() {
     assert!(granted.ok, "{}", granted.value);
 
     // Grants that carry the lay and not the staging before it hold it too.
+    const GIVES: &str = "UPDATE role SET verbs = verbs || '{seed}' WHERE name = 'operator'";
+    const TAKES: &str =
+        "UPDATE role SET verbs = array_remove(verbs, 'seed') WHERE name = 'operator'";
     let roles = |verbs: &'static str| {
         let pool = s.pool.clone();
         async move {
             sqlx::query(verbs).execute(&pool).await.unwrap();
         }
     };
-    roles("UPDATE role SET verbs = array_remove(verbs, 'seed') WHERE name = 'operator'").await;
+    roles(TAKES).await;
     let page = decoded(&drawn(&app, &page_at, &ada).await);
     assert!(page.contains("do not carry seed"), "{page}");
-    roles("UPDATE role SET verbs = verbs || '{seed}' WHERE name = 'operator'").await;
+    // **With one of the list staged already, that one can be laid**, and the
+    // others are held.
+    roles(GIVES).await;
+    crate::prepare_rows_tests::stage(&s, &ada_id, &karl, TEMPLATE_1_V2_VERSION, None).await;
+    roles(TAKES).await;
+    let page = decoded(&drawn(&app, &page_at, &ada).await);
+    assert!(
+        page.contains(r#"class="primary">Lay this schema</button>"#),
+        "{page}"
+    );
+    assert!(page.contains("lay the one that is staged"), "{page}");
+    roles("UPDATE role SET verbs = array_remove(verbs, 'lay-schema') WHERE name = 'operator'")
+        .await;
+    let held = decoded(&drawn(&app, &page_at, &ada).await);
+    assert!(!held.contains("lay the one that is staged"), "{held}");
+    roles("UPDATE role SET verbs = verbs || '{lay-schema}' WHERE name = 'operator'").await;
+    let picks: Vec<&str> = page.split("<input type=\"radio\"").skip(1).collect();
+    for pick in picks {
+        let pick = &pick[..pick.find('>').unwrap()];
+        let staged = pick.contains(TEMPLATE_1_V2_VERSION);
+        assert_eq!(pick.contains(" checked"), staged, "{pick}");
+        assert_eq!(pick.contains(" disabled"), !staged, "{pick}");
+    }
+    let chats = offered(&page, crate::template_library::TEMPLATES[0].version_id);
+    let fields = form(&[("staged", TEMPLATE_1_V2_VERSION), ("schema", &chats)]);
+    let (status, _, body) = send_as(&app, "POST", &post_at, Some(fields), &ada).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let now = s.staged_schema(&karl).await.unwrap().unwrap();
+    assert_eq!(now.version.version_id, TEMPLATE_1_V2_VERSION);
+    let basic = offered(&page, TEMPLATE_1_V2_VERSION);
+    let fields = form(&[("staged", TEMPLATE_1_V2_VERSION), ("schema", &basic)]);
+    let (as_ada, uri, session) = (app.clone(), post_at.clone(), ada.clone());
+    let pressed =
+        tokio::spawn(async move { send_as(&as_ada, "POST", &uri, Some(fields), &session).await });
+    let (id, origin, _) = lay_asked(&mut o).await;
+    assert_eq!(origin, TEMPLATE_1_V2_VERSION);
+    let refusal = json!({"kind": "refused", "refusal": "storage"});
+    o.admin_con.send(answer(id, refusal, 1)).await;
+    let (status, _, body) = pressed.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    roles(GIVES).await;
 
     let first = TEMPLATE_1_VERSION;
-    crate::prepare_rows_tests::stage(&s, &ada_id, &karl, first, None).await;
+    let over = Some(TEMPLATE_1_V2_VERSION);
+    crate::prepare_rows_tests::stage(&s, &ada_id, &karl, first, over).await;
     let page = decoded(&drawn(&app, &page_at, &ada).await);
     assert!(
         page.contains(r#"class="primary">Lay this schema</button>"#),

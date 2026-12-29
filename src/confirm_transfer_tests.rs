@@ -108,6 +108,13 @@ impl Stand {
         *self.progress.lock().unwrap() = Some((held.transfer.clone(), files));
     }
 
+    /// The held transfer's word where it names none of its files yet.
+    pub(crate) fn say_nothing_of_the_files(&self) {
+        let held = self.held.lock().unwrap();
+        let held = held.as_ref().expect("a transfer is held");
+        *self.progress.lock().unwrap() = Some((held.transfer.clone(), Vec::new()));
+    }
+
     /// **The held transfer's end**, landed as the listener lands it and
     /// then heard: `done` with every file `pulled`, or, with `failed`, the
     /// first file failed for `why`.

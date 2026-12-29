@@ -5,8 +5,11 @@
   <fieldset class="bench-box">
     <legend>What the agent keeps</legend>
     {%- for offer in state.offers %}
-    <label class="bench-pick"><input type="radio" name="schema" value="{{ offer.value }}" required{% if offer.chosen %} checked{% endif %}> <span><b>{{ offer.name }}</b><small>{{ offer.said }}{% if let Some(short) = &offer.short %} {{ short }}{% endif %}</small></span></label>
+    <label class="bench-pick"><input type="radio" name="schema" value="{{ offer.value }}" required{% if offer.chosen %} checked{% endif %}{% if offer.held %} disabled{% endif %}> <span><b>{{ offer.name }}</b><small>{{ offer.said }}{% if let Some(short) = &offer.short %} {{ short }}{% endif %}</small></span></label>
     {%- endfor %}
+    {%- if let Some(why) = state.held %}
+    <p class="note">{{ why }}</p>
+    {%- endif %}
   </fieldset>
   <div class="bench-box">
     <h3>Laid once</h3>

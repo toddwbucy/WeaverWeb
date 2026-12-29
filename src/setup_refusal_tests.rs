@@ -56,7 +56,7 @@ pub(crate) fn refusal_of(page: &str) -> String {
 }
 
 /// A post as htmx makes it.
-async fn send_htmx(
+pub(crate) async fn send_htmx(
     app: &axum::Router,
     uri: &str,
     body: String,
@@ -81,7 +81,13 @@ async fn send_htmx(
 
 /// **A plain post's refusal is its page**: a whole document at the
 /// refusal's status, carrying `marker`, whose notice says `words`.
-fn on_its_page(status: StatusCode, body: &str, want: StatusCode, marker: &str, words: &str) {
+pub(crate) fn on_its_page(
+    status: StatusCode,
+    body: &str,
+    want: StatusCode,
+    marker: &str,
+    words: &str,
+) {
     assert_eq!(status, want, "{body}");
     assert!(body.starts_with("<!doctype html>"), "a bare body: {body}");
     assert!(body.contains(marker), "not the page {marker}: {body}");
@@ -91,7 +97,7 @@ fn on_its_page(status: StatusCode, body: &str, want: StatusCode, marker: &str, w
 
 /// **An htmx post's refusal is its notice alone**, retargeted to the
 /// page's notice region.
-fn in_place(status: StatusCode, headers: &HeaderMap, body: &str, words: &str) {
+pub(crate) fn in_place(status: StatusCode, headers: &HeaderMap, body: &str, words: &str) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(headers.get("hx-retarget").unwrap(), "#refusal");
     assert_eq!(headers.get("hx-reswap").unwrap(), "innerHTML");

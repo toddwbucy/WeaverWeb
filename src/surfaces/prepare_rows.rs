@@ -72,7 +72,7 @@ pub const REMOVED_NOT_APPROVED: &str =
     "The row was removed since the page was read, so it is not approved. Nothing was written.";
 /// The refusal of an Approve on a table whose rows carry no approval.
 pub const NO_APPROVAL_HERE: &str =
-    "This table's rows carry no approval: only routes, supervisory and tools do.";
+    "This table's rows carry no approval: only routes, supervisory, tools and queries do.";
 pub const CLEAR_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/clear";
 
 /// **The most rows the pane lists**; a line says how many more the table
@@ -340,7 +340,7 @@ pub fn object_of(
 }
 
 /// **The row the fields spell, judged** by the table's column rules, then
-/// by its table's checks where it is one of the nine, a typed approval
+/// by its table's checks where it is a fixed one, a typed approval
 /// refused, and `origin` `operator` where some named append names the
 /// table (`appended`; `schema_file::fixed_rows`).
 pub fn judged(
@@ -400,8 +400,8 @@ pub struct ApproveView {
 /// The note over the rows of `routes`.
 pub const ROUTES_ORDER_SAID: &str = "Rules are read in order of position, and the first match wins. The agent judges at load whether each loop is laid, and whether a rule names its own uid or a group of it.";
 
-/// The note over a table some named append names.
-pub const ORIGIN_SAID: &str = "A named append adds rows to this table, and each row Install state lays holds origin operator: the agent refuses any other. A new row's origin reads operator, and a save holding any other is refused.";
+/// The note over a table some named append or prepared write names.
+pub const ORIGIN_SAID: &str = "The running agent writes rows to this table, each with its origin, and each row Install state lays holds origin operator: the agent refuses any other. A new row's origin reads operator, and a save holding any other is refused.";
 
 /// The note over a table a trace filter rule names.
 pub const RULE_SAID: &str = "A rule fills this table from the trace, and the agent takes no installed row of it, so Install state leaves the table out. A row kept here is not sent.";
@@ -467,7 +467,7 @@ pub struct RowsView {
     pub versions: Vec<VersionLine>,
     pub versions_said: Option<String>,
     pub outcome: Option<String>,
-    /// The notes over one of the nine tables (`schema_file::fixed_rows`):
+    /// The notes over one of the fixed tables (`schema_file::fixed_rows`):
     /// `routes`'s order, the approval's rule.
     pub notes: Vec<&'static str>,
     /// What the table's checks say of its rows as stored: each row a value
@@ -586,7 +586,7 @@ impl RowsView {
         };
         let fixed = schema_file::fixed::shape(&table.name).is_some();
         let approves = fixed && schema_file::fixed_rows::approves(&table.name);
-        // **Whether some named append names the table**, read from the
+        // **Whether some append or prepared write names the table**, read from the
         // version drawn, whose rows hold `origin` `operator` (Spec 6.4).
         let version = store.schema_version(staged).await?;
         let text = version.as_ref().map(|v| v.text.as_bytes());
@@ -811,10 +811,11 @@ impl RowsView {
     }
 }
 
-/// **What one of the nine tables' checks say of its live rows**, each a
+/// **What one of the fixed tables' checks say of its live rows**, each a
 /// sentence naming the row by its key: a value its table's check refuses,
 /// a chained pair no `state_output` row holds, the rows not approved, an
-/// empty `routes` and a 17th `group` route; and of a table some named
+/// empty `routes`, a 17th `group` route and a query out of its place
+/// ([`schema_file::fixed_rows::query_misplaced`]); and of a table some named
 /// append names (`appended`), the rows whose `origin` is not `operator`.
 /// The same checks refuse Install state (`link::state_install`); here they
 /// warn of rows stored before a rule, and no save is refused for them.
@@ -854,6 +855,17 @@ pub async fn warnings_of(
             "The row whose key is {} {}; Install state refuses until the table holds 16 or fewer.",
             objects[at].0,
             fixed_rows::GROUP_ROUTES_SAID
+        ));
+    }
+    if table == schema_file::fixed::QUERIES
+        && let Some(staged) = store.staged_schema(id).await?
+        && let Ok(file) = schema_file::parse_saved(staged.version.text.as_bytes())
+        && let Some((at, r)) =
+            fixed_rows::query_misplaced(objects.iter().map(|(_, o)| o), &file.queries)
+    {
+        said.push(format!(
+            "The row whose key is {}: {r}. Install state refuses while it stands.",
+            objects[at].0
         ));
     }
     if fixed_rows::approves(table) {
@@ -940,7 +952,7 @@ async fn granted(
 /// **A write's answer, its first record closed**: a write that did not
 /// land answers its first record as failed; an error whose commit is in
 /// doubt leaves it for the sweep, as every write's does.
-async fn closed(
+pub(crate) async fn closed(
     store: &Store,
     first: &str,
     wrote: anyhow::Result<RowWrote>,
@@ -967,7 +979,7 @@ async fn closed(
 struct Resolved {
     table: Table,
     place: usize,
-    /// Whether some named append names the table.
+    /// Whether some named append or prepared write names the table.
     appended: bool,
 }
 
@@ -1013,7 +1025,7 @@ async fn resolved(
     Ok(Resolved {
         table: file.tables[place].clone(),
         place,
-        appended: file.appended(table),
+        appended: file.marks_origin(table),
     })
 }
 
@@ -1216,11 +1228,11 @@ pub async fn save(
     }
 }
 
-/// **Whether some named append of the version `text` names `table`**
+/// **Whether some append or write of the version `text` names `table`**
 /// (Spec 6.4): false where no version is drawn or its file does not parse
 /// by the rules of its day, so no origin is prefilled, noted or warned of.
 fn appended_in(text: Option<&[u8]>, table: &str) -> bool {
-    text.is_some_and(|t| schema_file::parse_saved(t).is_ok_and(|file| file.appended(table)))
+    text.is_some_and(|t| schema_file::parse_saved(t).is_ok_and(|file| file.marks_origin(table)))
 }
 
 /// **A `group` route saved past the agent's 16** (Spec 6.4): where `value`
@@ -1363,7 +1375,7 @@ pub async fn remove(
     }
 }
 
-/// **Approve a row** (`POST`) of `routes`, `supervisory` or `tools`, over
+/// **Approve a row** (`POST`) of `routes`, `supervisory`, `tools` or `queries`, over
 /// the version read (Spec 6.4): the order of a row write, then the person's
 /// `operator` role on the agent, refused 403 with one record; the head's
 /// values with `approved_by` the person's `pe-` identity and `approved_at`
@@ -1658,6 +1670,10 @@ mod tests {
         assert!(!appended_in(Some(b"[[table]\nname = "), "note"));
         assert!(!appended_in(None, "note"));
         assert!(!appended_in(Some(text.as_bytes()), "routes"));
+        // A table a prepared write names is held to the same origin.
+        let marked = crate::schema_file::access_tests::MARKED.as_bytes();
+        assert!(appended_in(Some(marked), "notes"));
+        assert!(!appended_in(Some(marked), "plain"));
     }
 
     fn table() -> Table {

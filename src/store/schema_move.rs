@@ -81,6 +81,23 @@ impl Store {
         }))
     }
 
+    /// **Whether the agent's state stands installed** (Spec 6.6): an install
+    /// judged against the version `laid` was answered `ok`, or the agent has
+    /// loaded once, which one with no route refuses.
+    pub async fn state_stands(&self, agent: &AgentId, laid: &str) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM state_install i JOIN audit a \
+             ON a.answers = i.first_record AND a.outcome = 'ok' \
+             WHERE i.agent_id = $1 AND i.laid_version_id = $2) \
+             OR EXISTS (SELECT 1 FROM agent WHERE agent_id = $1 \
+             AND first_loaded_at IS NOT NULL)",
+        )
+        .bind(agent.as_str())
+        .bind(laid)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// **An install's record** (Spec 7.9): the version laid the rows were
     /// judged against, the prompt's saved version, digest and length, and
     /// each entry sent, in the order sent. Never the prompt or a value.

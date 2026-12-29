@@ -1,0 +1,6 @@
+{#- One model of the Model step's list, a radio, or why it is none. -#}
+{%- if let Some(missing) = o.missing %}
+<p class="bench-pick"><span><b>{{ o.name }}</b><small>{{ missing }}</small></span></p>
+{%- else %}
+<label class="bench-pick"><input type="radio" name="pick" value="{{ o.value }}" required{% if o.chosen %} checked{% endif %}> <span><b>{{ o.name }}</b><small>{{ o.said }}</small></span></label>
+{%- endif %}

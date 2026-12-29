@@ -1,0 +1,20 @@
+{#- What a press of Stop did (Spec 6.6), drawn whole into the one place the
+    page keeps for it: the foot may be drawn again while the press is on its
+    way, and htmx then finds no other. A stop that did not end the turn is
+    said in a part of its own, with the forced unload in words, which asks by
+    itself whether that turn still runs and goes once it does not. -#}
+{%- if ok && !said.is_empty() %}
+<p><span class="status ok">stop</span> {{ said }}</p>
+{%- endif %}
+<div id="talk-not-stopped"{% if let Some(at) = &again %} hx-get="{{ at }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{%- if !ok %}
+<p><span class="status hold">not stopped</span> {{ said }}</p>
+{%- if force %}
+<form method="post" action="/agents/{{ agent_id }}/verb" class="bench-row" hx-post="/workbench/talk/{{ agent_id }}/force" hx-target="#talk-forced" hx-swap="innerHTML" hx-disabled-elt="find button">
+  <input type="hidden" name="verb" value="force-unload">
+  <p>If the answer does not end, unload the agent by force. That ends the answer and the agent's program now, and takes a last save point where it can. The agent must be loaded again before it can talk.</p>
+  <button type="submit">Unload it by force</button>
+</form>
+{%- endif %}
+{%- endif -%}
+</div>

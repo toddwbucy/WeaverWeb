@@ -7,7 +7,7 @@
 {%- endif %}
 {%- if let Some(rows) = rows %}
 {%- if rows.is_empty() %}
-<p class="note">The register held no live row named {{ name }} when this page was drawn. The write may still land: load New agent again before dialing anew.</p>
+<p class="note">The register held no live row named {{ name }} when this page was drawn. The write may still land: load this page again before dialing anew.</p>
 {%- else %}
 <table>
   <caption>The register's live rows holding {{ name }}, as read when this page was drawn; a row this write makes may appear a moment later</caption>

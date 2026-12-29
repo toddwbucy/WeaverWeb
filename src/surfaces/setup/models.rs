@@ -327,12 +327,15 @@ fn facts(header: &Header) -> FactsView {
 
 // ---- the page ----
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub(super) struct Look {
     #[serde(default)]
-    repository: Option<String>,
+    pub(super) repository: Option<String>,
     #[serde(default)]
-    revision: Option<String>,
+    pub(super) revision: Option<String>,
+    /// The Workbench's Loop entry (Spec 6.6), never this page's.
+    #[serde(skip)]
+    pub(super) pick: Option<String>,
 }
 
 /// What the page's form asked, parsed before the gate.
@@ -357,32 +360,32 @@ fn wanted(look: &Look) -> Wanted {
     Wanted::Repository(repo, revision.to_owned())
 }
 
-struct ChoiceView {
-    name: String,
-    parts: usize,
-    size: String,
+pub(super) struct ChoiceView {
+    pub(super) name: String,
+    pub(super) parts: usize,
+    pub(super) size: String,
     /// Each part's path and size, shown once the choice is opened.
-    files: Vec<(String, String)>,
+    pub(super) files: Vec<(String, String)>,
     /// Why no pick is offered, where a part does not stand.
-    missing: Option<String>,
+    pub(super) missing: Option<String>,
     /// The header fragment's address, for a choice whose header is read.
-    header_href: Option<String>,
+    pub(super) header_href: Option<String>,
 }
 
-struct GatedView {
-    accept: String,
-    again: String,
+pub(super) struct GatedView {
+    pub(super) accept: String,
+    pub(super) again: String,
 }
 
 /// The repository's pane: what was asked and what Hugging Face answered.
-struct ListingView {
-    repository: String,
-    revision: String,
-    commit: Option<String>,
+pub(super) struct ListingView {
+    pub(super) repository: String,
+    pub(super) revision: String,
+    pub(super) commit: Option<String>,
     /// Why nothing is listed, where nothing is.
-    trouble: Option<String>,
-    gated: Option<GatedView>,
-    choices: Vec<ChoiceView>,
+    pub(super) trouble: Option<String>,
+    pub(super) gated: Option<GatedView>,
+    pub(super) choices: Vec<ChoiceView>,
 }
 
 struct PickedView {
@@ -492,6 +495,118 @@ async fn cached_view(
     Ok(views)
 }
 
+/// **A decoder the Workbench offers from this server's cache** (Spec 6.6).
+pub(super) struct HeldDecoder {
+    pub(super) repository: String,
+    pub(super) commit: String,
+    pub(super) choice: String,
+    pub(super) size: String,
+    pub(super) precision: String,
+    pub(super) most: String,
+}
+
+/// **What the Workbench's Model step offers** (Spec 6.6): the decoders
+/// picked before whose every file stands in the cache, the repository
+/// looked up where one was asked, and why no pick is offered, where none
+/// is.
+pub(super) struct Decoders {
+    pub(super) held: Vec<HeldDecoder>,
+    pub(super) listing: Option<ListingView>,
+    pub(super) no_pick: Option<String>,
+}
+
+pub(super) async fn decoders(
+    store: &Store,
+    seams: &Seams,
+    setup: &Setup,
+    look: &Look,
+) -> anyhow::Result<Decoders> {
+    let through = through(store, seams).await?;
+    let mut held = Vec::new();
+    for (d, header) in store.cached_decoders().await? {
+        let files = store.pull_files(&d.pull_id).await?;
+        if files.is_empty()
+            || !files
+                .iter()
+                .all(|f| stands(seams.puller.cache(), &d.repository, &f.file))
+        {
+            continue;
+        }
+        let read = serde_json::from_value::<Header>(header)
+            .ok()
+            .map(|h| facts(&h));
+        let (precision, most) = read.map_or_else(
+            || (NOT_READ.to_owned(), NOT_READ.to_owned()),
+            |f| (f.precision, f.context),
+        );
+        held.push(HeldDecoder {
+            size: bytes(bytes_in_all(files.iter().map(|f| f.file.size))),
+            repository: d.repository,
+            commit: d.commit,
+            choice: d.choice,
+            precision,
+            most,
+        });
+    }
+    let listing = match wanted(look) {
+        Wanted::Nothing => None,
+        Wanted::Bad(why) => Some(ListingView {
+            repository: look.repository.clone().unwrap_or_default(),
+            revision: look.revision.clone().unwrap_or_default(),
+            commit: None,
+            trouble: Some(why),
+            gated: None,
+            choices: Vec::new(),
+        }),
+        Wanted::Repository(repo, revision) => {
+            let mut view = listing(
+                seams,
+                &setup.setup_id,
+                &through,
+                &repo,
+                &revision,
+                Page::Models,
+            )
+            .await;
+            if let Some(gated) = &mut view.gated {
+                gated.again = format!(
+                    "/workbench/make/{}?step=model&repository={}&revision={}",
+                    setup.setup_id,
+                    query(&repo.to_string()),
+                    query(&revision)
+                );
+            }
+            Some(view)
+        }
+    };
+    Ok(Decoders {
+        held,
+        listing,
+        no_pick: no_pick(&through, &setup.state),
+    })
+}
+
+/// **Whether every file of a decoder's pull stands in the cache** (Spec
+/// 6.6), as the held list reads it.
+pub(super) async fn pulled_stands(
+    store: &Store,
+    seams: &Seams,
+    row: &SetupModel,
+) -> anyhow::Result<bool> {
+    let files = store.pull_files(&row.pull_id).await?;
+    Ok(!files.is_empty()
+        && files
+            .iter()
+            .all(|f| stands(seams.puller.cache(), &row.repository, &f.file)))
+}
+
+/// **A picked decoder's precision**, as its header says it.
+pub(super) fn precision_of(row: &SetupModel) -> Option<String> {
+    serde_json::from_value::<Header>(row.header.clone())
+        .ok()
+        .and_then(|h| h.file_type.map(gguf::precision))
+}
+
 /// The models directory as the report shows it, judged against `need`,
 /// where the report reads, else why none is.
 fn models_directory(
@@ -567,11 +682,7 @@ pub(super) async fn drawn(
     setup_id: &str,
     here: Page,
 ) -> Response {
-    let look = Look {
-        repository: None,
-        revision: None,
-    };
-    page(store, seams, headers, setup_id, look, here).await
+    page(store, seams, headers, setup_id, Look::default(), here).await
 }
 
 /// **The page a pick was posted from**: an adapter's from the Adapter
@@ -1071,6 +1182,58 @@ fn bytes_in_all(counts: impl IntoIterator<Item = u64>) -> u64 {
     counts.into_iter().fold(0, u64::saturating_add)
 }
 
+/// **The models' downloads in one part** (Spec 6.6): how far they are and
+/// what they wait for, or why one ended without its file.
+pub(super) struct Downloads {
+    pub(super) said: String,
+    pub(super) progress: Option<Progress>,
+    pub(super) failed: Option<String>,
+}
+
+pub(super) async fn downloads(
+    store: &Store,
+    seams: &Seams,
+    setup_id: &str,
+) -> anyhow::Result<Downloads> {
+    let view = pulls_view(
+        store,
+        seams.puller.cache(),
+        seams.puller.at_once(),
+        setup_id,
+    )
+    .await?;
+    let failed = view
+        .pulls
+        .iter()
+        .find(|p| matches!(p.state.as_str(), "failed" | "cancelled"))
+        .map(|p| {
+            let why = p
+                .reason
+                .clone()
+                .map_or_else(String::new, |r| format!(": {r}"));
+            format!(
+                "The {}'s download {}{why}. Go back to Model and pick it again.",
+                p.role, p.state
+            )
+        });
+    let running = view.pulls.iter().any(|p| p.state != "verified");
+    let bar = running
+        && !view
+            .pulls
+            .iter()
+            .all(|p| p.checking || p.state == "verified");
+    Ok(Downloads {
+        said: view
+            .pulls
+            .iter()
+            .filter_map(|p| p.note.clone())
+            .collect::<Vec<_>>()
+            .join("; "),
+        progress: (failed.is_none() && bar).then_some(view.total),
+        failed,
+    })
+}
+
 #[derive(Template)]
 #[template(path = "setup_models_pull.html")]
 struct PullsFragment {
@@ -1552,7 +1715,7 @@ async fn resolve(
     Ok(Resolved { choice, header })
 }
 
-async fn pick(
+pub(super) async fn pick(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,

@@ -360,6 +360,37 @@ async fn an_empty_ceiling_is_read_again_by_itself() {
     assert!(silent.status.borrow().admitted);
 }
 
+/// **While a build waits, the empty ceiling is read again at the first
+/// step** (Spec 6.6), though the retry has grown past it: with eight closes
+/// in a row counted and a first wait of 100 ms, whose next is 25 s, the
+/// ceiling stands empty until a build's wait is held, and is then read.
+///
+/// Perturbation (measured 2026-12-28): leave `soon` unread in
+/// `read_grants_again_later`, and the ceiling is not read in the bound.
+#[tokio::test]
+async fn an_empty_ceiling_is_read_again_soon_while_a_build_waits() {
+    use crate::link::checks::CheckAsk;
+    let Some(rig) = rig().await else { return };
+    rig.listener.set_grants_again(Duration::from_millis(100));
+    let s = rig.store().clone();
+    let (_, ada) = admin(&rig.app, &s, &mut authenticator(), "ada").await;
+    let (karl, handles) = rig.register(&ada, "box-a", "karl").await;
+    let config = rig.take_config(&handles, 1, &ada).await;
+    let id: AgentId = karl.parse().unwrap();
+    rig.listener.set_regrants(&id, 8);
+
+    let speaking = lay(&config, &[], true).await;
+    speaking
+        .service
+        .with(|s| s.grants = Grants::List(SIXTEEN.iter().map(|g| (*g).to_owned()).collect()));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(row(&rig, &karl).await.0, Some(Vec::new()), "a longer wait");
+
+    let soon = rig.listener.look_soon(&id);
+    assert!(soon.is_some());
+    assert_eq!(ceiling_of(&rig, &karl, 16).await, sixteen());
+}
+
 /// **The close is the server's own** (Spec 2.14): an admin-con closed to
 /// read the grants again, by the press or by the retry, raises no
 /// lost-contact alert, though it says hello again on a new incarnation.

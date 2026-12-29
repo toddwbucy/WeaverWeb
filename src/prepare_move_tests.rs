@@ -1975,8 +1975,12 @@ async fn the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first() {
         ),
         (
             json!({"kind": "schema_refused", "cause": "grammar", "field": "query.0"}),
-            "admin refused the schema: the query by_label reads a table a named append or a rule names"
-                .to_owned(),
+            "admin refused the schema on its reading of the query by_label".to_owned(),
+        ),
+        // **An agent that does not know the file's newer members.**
+        (
+            json!({"kind": "schema_refused", "cause": "grammar", "field": "write"}),
+            "The agent is older than the template: it does not know prepared writes.".to_owned(),
         ),
     ] {
         let (posting, session, at, posted) = (
@@ -1998,6 +2002,38 @@ async fn the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first() {
         assert_eq!(status, StatusCode::OK, "{said}");
         assert!(decoded(&said).contains(&expected), "{said}");
     }
+
+    // **The same from a connector older than the file**, whose own check
+    // meets the member before the agent is asked.
+    let (posting, session, at, posted) = (
+        on.clone(),
+        o.bea_session.clone(),
+        lay_uri.clone(),
+        form(&version, &sha256_hex(text.as_bytes())),
+    );
+    let asked =
+        tokio::spawn(async move { send_as(&posting, "POST", &at, Some(posted), &session).await });
+    let id = match next(&mut o.admin_con).await {
+        ToClient::LaySchema { id, .. } => id,
+        other => panic!("expected the lay, got {other:?}"),
+    };
+    let older = "the lay_schema frame was malformed: the schema file is refused: UnknownField at \
+                 table.2.access: is not a member the schema file's grammar holds; lay-schema did \
+                 not run";
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: None,
+            error: Some(crate::link::frames::VerbFault {
+                kind: crate::link::frames::VerbFault::NOT_STARTED.into(),
+                message: older.into(),
+            }),
+        })
+        .await;
+    let (status, _, said) = asked.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    let older = "The agent is older than the template: it does not know a table's access.";
+    assert!(decoded(&said).contains(older), "{said}");
 
     laid(&o, &version).await;
     approved_route(&o, &version).await;

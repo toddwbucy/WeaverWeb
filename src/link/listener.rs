@@ -615,6 +615,9 @@ struct LiveConnection {
     /// **Why it takes none**, the hello's `no_transfer` word where it gave
     /// one of [`no_transfer::ALL`].
     no_transfer: Option<String>,
+    /// **The uid gate-con runs as** (Spec 6.6, 8): its hello's `uid`, on the
+    /// gate plane alone; none from a gate-con built before it.
+    uid: Option<u32>,
     /// **Set under the live map's lock when the teardown begins** (Spec
     /// 8.3), before the transfer's loss is taken: a transfer is never asked
     /// of a connection whose teardown has begun, so no transfer can be
@@ -2210,6 +2213,9 @@ pub enum AskPoint {
     /// Not an ask's: an admin connection's teardown past its transfer's
     /// loss, its live entry not yet removed.
     AfterTransferLoss,
+    /// Not an ask's: a run ended on the feed, its agent's row about to be
+    /// read.
+    AtRunsEnd,
 }
 
 /// A test's stop in a person's ask: reached, then released.
@@ -2463,6 +2469,9 @@ struct Inner {
     /// read the grants again** (Spec 7.2), the retry's step: cleared by an
     /// admission whose hello declared a ceiling that is not empty.
     regrants: Mutex<HashMap<AgentId, u32>>,
+    /// **The agents a build waits on** (Spec 6.6): their empty ceiling is
+    /// read again at the first step, whatever step the retry stands at.
+    soon: super::checks::Soon,
     /// A test's bound on a Confirm transfer in milliseconds, none where 0.
     #[cfg(test)]
     confirm_bound_ms: AtomicU64,
@@ -2934,6 +2943,7 @@ impl Listener {
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
                 regrants: Mutex::new(HashMap::new()),
+                soon: super::checks::Soon::default(),
                 #[cfg(test)]
                 confirm_bound_ms: AtomicU64::new(0),
                 #[cfg(test)]
@@ -3392,6 +3402,12 @@ impl Listener {
             .map(|c| c.prompts)
     }
 
+    /// **The agent's empty ceiling read again soon while the answer is
+    /// held** (Spec 6.6): a build waits on it.
+    pub(crate) fn look_soon_at(&self, agent: &AgentId) -> super::checks::LookSoon {
+        super::checks::LookSoon::of(&self.inner.soon, agent)
+    }
+
     /// **Whether the agent's admin connection takes the model's check**
     /// (Spec 7.6, 8): its hello stated [`capability::CHECK`]. `None` where
     /// no admitted admin connection stands; Confirm's pane reads `false` as
@@ -3423,6 +3439,16 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.moves)
+    }
+
+    /// **The uid the agent's gate-con runs as** (Spec 6.6, 8): `None` where
+    /// no admitted gate connection stands, and `Some(None)` where one does
+    /// whose hello stated none.
+    pub fn gate_uid(&self, agent: &AgentId) -> Option<Option<u32>> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Gate))
+            .filter(|c| c.ready)
+            .map(|c| c.uid)
     }
 
     /// **Whether the agent's admin connection takes a held turn's answer**
@@ -3885,6 +3911,13 @@ impl Listener {
     #[cfg(test)]
     pub fn opens_free(&self) -> usize {
         self.inner.opens.available_permits()
+    }
+
+    /// A test's lever: how many closes in a row the retry has counted.
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn set_regrants(&self, agent: &AgentId, tries: u32) {
+        let mut regrants = self.inner.regrants.lock().unwrap();
+        regrants.insert(agent.clone(), tries);
     }
 
     /// A test's lever: the empty ceiling's first wait, shortened from
@@ -7364,8 +7397,10 @@ impl std::fmt::Display for GrantsAgain {
 /// **An empty ceiling read again** (Spec 7.2): waits the retry's step for
 /// the agent, [`GRANTS_AGAIN`] doubled for each close before it in a row and
 /// at most [`GRANTS_AGAIN_MOST`], then closes the connection of
-/// `incarnation`. Never across an outstanding ask: the wait is taken again.
-/// Ends with the connection.
+/// `incarnation`. **While a build waits on the agent the step is
+/// [`GRANTS_AGAIN`]** (Spec 6.6), a longer wait already begun included.
+/// Never across an outstanding ask: the wait is taken again. Ends with the
+/// connection.
 async fn read_grants_again_later(
     inner: Arc<Inner>,
     agent: AgentId,
@@ -7391,20 +7426,25 @@ async fn read_grants_again_later(
     let wait = first
         .saturating_mul(1u32 << tries.min(10))
         .min(GRANTS_AGAIN_MOST.max(first));
+    let mut began = tokio::time::Instant::now();
     loop {
         tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
+            _ = tokio::time::sleep(first) => {}
             _ = closed.changed() => return,
         }
         if *closed.borrow() {
             return;
+        }
+        let soon = inner.soon.lock().unwrap().contains_key(&agent);
+        if !soon && began.elapsed() < wait {
+            continue;
         }
         match inner.close_to_read_grants(&agent, incarnation) {
             Ok(()) => {
                 *inner.regrants.lock().unwrap().entry(agent).or_insert(0) += 1;
                 return;
             }
-            Err(GrantsAgain::Busy) => continue,
+            Err(GrantsAgain::Busy) => began = tokio::time::Instant::now(),
             Err(_) => return,
         }
     }
@@ -9010,7 +9050,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             return;
         }
     };
-    let (name, said_plane, tail, ceiling, door, capabilities, no_transfer) = match hello {
+    let (name, said_plane, tail, ceiling, door, capabilities, no_transfer, uid) = match hello {
         Ok(Line::Frame(line)) => match serde_json::from_str::<FromClient>(&line) {
             Ok(FromClient::Hello {
                 agent,
@@ -9020,7 +9060,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 door,
                 capabilities,
                 no_transfer,
-            }) => (agent, plane, tail, ceiling, door, capabilities, no_transfer),
+                uid,
+            }) => (
+                agent,
+                plane,
+                tail,
+                ceiling,
+                door,
+                capabilities,
+                no_transfer,
+                uid,
+            ),
             Ok(FromClient::Setup {
                 agent: name,
                 plane: said_plane,
@@ -9275,6 +9325,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         feeds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
+                        uid: uid.filter(|_| plane == Plane::Gate),
                         torn: false,
                         asks: asks.clone(),
                         claims: Arc::new(Mutex::new(HashMap::new())),
@@ -9418,10 +9469,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         if plane == Plane::Admin {
             inner.windows.ensure(agent.agent_id.as_str());
             if inner.windows.has_events(agent.agent_id.as_str()) {
-                inner.windows.mark(
-                    agent.agent_id.as_str(),
-                    "admin-con reconnected: a replay follows",
-                );
+                inner
+                    .windows
+                    .mark(agent.agent_id.as_str(), crate::traceview::RECONNECTED);
             }
             // **Only where the ceiling grants `show`** (Spec 7.2, 8): where
             // it does not, nothing is asked, admission completes at
@@ -9672,7 +9722,60 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 .line(&agent.agent_id, &line.instance, line.n, line.bytes)
                                 .await
                             {
-                                Ok(outs) => inner.carry_catch(&agent.agent_id, &tx, outs).await,
+                                // **A run's `end` with no `unload` landed
+                                // before it asks `show`** (Spec 7.11): the
+                                // feed's door outlives the run, so no close
+                                // of it does. As a close's: the server's own
+                                // ask, holding nothing.
+                                Ok(outs) => {
+                                    let ended = inner.carry_catch(&agent.agent_id, &tx, outs).await
+                                        && close_shows;
+                                    let asks_show = ended
+                                        && match bounded(
+                                            inner.reads_unloaded(&agent.agent_id),
+                                            inner.silence,
+                                            &mut close_rx,
+                                        )
+                                        .await
+                                        {
+                                            Bounded::Done(unloaded) => !unloaded,
+                                            Bounded::TimedOut => true,
+                                            // The bound took the close's one
+                                            // signal, so it ends the
+                                            // connection here.
+                                            Bounded::Closed => {
+                                                reason = if silent.load(Ordering::Relaxed) {
+                                                    "silent for the bound: the peer stopped reading"
+                                                } else {
+                                                    "closed by revocation, rotation or halt"
+                                                };
+                                                break;
+                                            }
+                                        };
+                                    if asks_show {
+                                        match ask_show(
+                                            &inner,
+                                            &agent.agent_id,
+                                            &tx,
+                                            &asks,
+                                            &mut close_rx,
+                                        )
+                                        .await
+                                        {
+                                            Ok(id) => {
+                                                close_show = Some(CloseShow {
+                                                    id,
+                                                    reasks: 0,
+                                                    due: None,
+                                                })
+                                            }
+                                            Err(why) => {
+                                                reason = why;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
                                 Err(e) => tracing::error!(
                                     "link from {peer}: {} (admin) relayed line {} the catch could not take, not acknowledged: {e:#}",
                                     agent.agent_id,
@@ -9740,7 +9843,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             _ => Ok(Vec::new()),
                         };
                         match taken {
-                            Ok(outs) => inner.carry_catch(id, &tx, outs).await,
+                            // A report carries no line, so no run's end.
+                            Ok(outs) => {
+                                inner.carry_catch(id, &tx, outs).await;
+                            }
                             Err(e) => tracing::error!(
                                 "link from {peer}: {id} (admin) sent a feed report the catch could not take: {e:#}"
                             ),
@@ -11004,7 +11110,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     if plane == Plane::Admin && removed.load(Ordering::Relaxed) {
         inner.windows.mark(
             agent.agent_id.as_str(),
-            &format!("link to admin-con lost: {reason}"),
+            &format!("{}{reason}", crate::traceview::LINK_LOST),
         );
     }
     // **An act left in flight is an alert, its outcome unknown here**, and
@@ -11389,13 +11495,15 @@ impl Inner {
     /// **What the catch answers for a line or a report** (Spec 7.11): an
     /// event taken as the relay's are, and a frame for admin-con. The
     /// catch holds the line already, and no replay brings it again, so an
-    /// event whose landing failed still enters the window.
+    /// event whose landing failed still enters the window. Whether a run's
+    /// `end` was among them.
     async fn carry_catch(
         &self,
         agent: &AgentId,
         tx: &mpsc::Sender<ToClient>,
         outs: Vec<crate::link::catch::Out>,
-    ) {
+    ) -> bool {
+        let mut ended = false;
         for out in outs {
             match out {
                 crate::link::catch::Out::Event(event) => {
@@ -11407,8 +11515,19 @@ impl Inner {
                     }
                 }
                 crate::link::catch::Out::Send(frame) => send(tx, frame).await,
+                crate::link::catch::Out::Ended => ended = true,
             }
         }
+        ended
+    }
+
+    /// Whether the row reads `unloaded` already; one the store cannot read
+    /// now does not, so its `show` is asked.
+    async fn reads_unloaded(&self, agent: &AgentId) -> bool {
+        #[cfg(test)]
+        self.pause_at(AskPoint::AtRunsEnd).await;
+        matches!(self.store.agent(agent).await,
+            Ok(Some(row)) if row.load_state.as_deref() == Some("unloaded"))
     }
 
     /// The catch, where the server keeps one.

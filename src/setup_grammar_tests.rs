@@ -150,7 +150,7 @@ async fn what_this_version_does_not_offer_is_one_note_below_the_panes() {
             "pair",
             vec!["<li>An agent on a host rather than an appliance."],
         ),
-        ("agent", vec!["<li>The board and the prompt tuple panel, "]),
+        ("agent", vec!["<li>The prompt tuple panel, "]),
         ("adapter", vec![]),
         ("confirm", vec![]),
     ] {

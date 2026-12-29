@@ -68,6 +68,7 @@ fn hello(agent: &str) -> FromClient {
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
+        uid: None,
         capabilities: Some(vec![capability::FEED.into()]),
     }
 }
@@ -3073,4 +3074,253 @@ async fn the_transcripts_feed_is_caught_whole() {
     assert_eq!(read, [(2, Some("hold"), Some(65536), Some("closed"))]);
     let breaks = rig.breaks(&row.feed_id).await;
     assert!(breaks.is_empty(), "{breaks:?}");
+}
+
+/// admin-con dials again: **the one before is gone first**, since a second
+/// live connection of one credential is refused (Spec 8).
+async fn dialled_again(r: &mut Rig) {
+    r.fake = r.lab.connect(&r.karl.admin).await;
+    r.lab
+        .wait_for(&r.karl.id, "gone", |a| !a.admin.connected)
+        .await;
+}
+
+/// The next `show` the server asks, its ask's id.
+async fn shown_asked(r: &mut Rig) -> u64 {
+    loop {
+        match r.recv().await {
+            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => return id,
+            Some(_) => {}
+            None => panic!("no show was asked"),
+        }
+    }
+}
+
+/// Every frame until the connection answers a `feed_ask`: it reads one
+/// frame at a time, so whatever the lines before it asked was asked.
+async fn taken_all(r: &mut Rig) -> Vec<ToClient> {
+    let mut seen = Vec::new();
+    r.fake.send(FromClient::FeedAsk).await;
+    loop {
+        match r.recv().await {
+            Some(ToClient::FeedNext { .. }) => return seen,
+            Some(frame) => seen.push(frame),
+            None => panic!("the connection closed"),
+        }
+    }
+}
+
+async fn said_state(r: &mut Rig, id: u64, state: &str) {
+    let outcome = Some(super::tests::show_answer("karl", state, None));
+    let error = None;
+    r.fake.send(FromClient::Verb { id, outcome, error }).await;
+}
+
+/// **A run that ends with no `unload` landed is read by `show`** (Spec
+/// 7.11): the feed's door outlives the run, so the run's `end` line asks,
+/// once, as a door's close asks below version 11, and the row reads what
+/// admin says. After an `unload` event the row is true already and nothing
+/// is asked, nor of an admin-con that states no `close_show`.
+///
+/// Perturbations (each measured 2026-12-28): ask nothing at an `end`, and
+/// the row reads `active` of an agent that is gone; ask at every `end`, and
+/// a clean unload is asked after; ask whatever the hello stated, and the
+/// older admin-con is asked.
+#[tokio::test]
+async fn a_run_that_ends_with_no_unload_is_read_by_show() {
+    let Some(mut r) = rig().await else { return };
+    let row = |state: &'static str| {
+        move |a: &super::register::Agent| a.load_state.as_deref() == Some(state)
+    };
+    let told = |seq: u64, run: &str, kind: &str| {
+        let (turn, now) = (r#""turn":"t-1","#, 1_798_480_800_000_u64 + seq);
+        format!(
+            r#""event":{{"kind":"{kind}","run":"{run}",{turn}"sequence":{seq},"wall_ms":{now},"payload":{{}}}}"#
+        )
+    };
+    let shows = |seen: &[ToClient]| {
+        let asked = |f: &&ToClient| matches!(f, ToClient::Verb { verb, .. } if verb == "show");
+        seen.iter().filter(asked).count()
+    };
+    let said = |capabilities: &[&str]| {
+        let FromClient::Hello { agent, plane, .. } = hello("karl") else {
+            unreachable!()
+        };
+        FromClient::Hello {
+            agent,
+            plane,
+            tail: None,
+            ceiling: Some(vec!["show".into()]),
+            door: Some(false),
+            no_transfer: None,
+            uid: None,
+            capabilities: Some(capabilities.iter().map(|c| c.to_string()).collect()),
+        }
+    };
+    // An older admin-con, granted `show` and stating no `close_show`, is
+    // asked its admission's `show` alone.
+    dialled_again(&mut r).await;
+    r.fake.send(said(&[capability::FEED])).await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "idle").await;
+    let mut bodies = vec![feed(I01), RUN.to_owned(), told(1, "r1", "turn.started")];
+    bodies.push(END.to_owned());
+    let lines = chain(1, ZEROS, &bodies);
+    r.instance(I01).await;
+    for (n, bytes) in (1..).zip(&lines) {
+        r.send(I01, n, bytes).await;
+    }
+    let mut seen = r.stored(I01, 4).await;
+    seen.extend(taken_all(&mut r).await);
+    assert_eq!(shows(&seen), 0, "{seen:?}");
+    r.lab.wait_for(&r.karl.id, "active", row("active")).await;
+
+    // One that states it: a new connection, the feed where it was.
+    dialled_again(&mut r).await;
+    r.fake
+        .send(said(&[capability::FEED, capability::CLOSE_SHOW]))
+        .await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "active").await;
+    r.instance(I01).await;
+    let last = sha256_hex(&lines[3]);
+    // The run dies in a turn: its `end` comes with no `unload`.
+    let died = [
+        HOLD_RUN.to_owned(),
+        told(1, "r2", "turn.started"),
+        END.to_owned(),
+    ];
+    let died = chain(5, &last, &died);
+    for (n, bytes) in (5..).zip(&died) {
+        r.send(I01, n, bytes).await;
+    }
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "unloaded").await;
+    r.lab
+        .wait_for(&r.karl.id, "unloaded", row("unloaded"))
+        .await;
+
+    // A clean unload lands its event, and its `end` asks nothing.
+    let clean = [
+        RUN.to_owned(),
+        told(1, "r3", "load"),
+        told(2, "r3", "unload"),
+        END.to_owned(),
+    ];
+    let clean = chain(8, &sha256_hex(&died[2]), &clean);
+    for (n, bytes) in (8..).zip(&clean) {
+        r.send(I01, n, bytes).await;
+    }
+    seen = r.stored(I01, 11).await;
+    seen.extend(taken_all(&mut r).await);
+    assert_eq!(shows(&seen), 0, "{seen:?}");
+    let agent = r.lab.agent(&r.karl.id).await;
+    assert_eq!(agent.state_source.as_deref(), Some("event"), "{agent:?}");
+}
+
+/// **A connection revoked while a run's end is read is closed there** (Spec
+/// 7.11, 2.12): the row's read is bounded by the close, whose one signal it
+/// takes, so the close ends the connection and asks nothing more of it.
+///
+/// Perturbation (measured 2026-12-29): take the close for a row that is not
+/// read, and the connection goes on with its `show`.
+#[tokio::test]
+async fn a_revocation_while_a_runs_end_is_read_closes_the_connection() {
+    let Some(mut r) = rig().await else { return };
+    dialled_again(&mut r).await;
+    let mut said = hello("karl");
+    if let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = &mut said
+    {
+        *ceiling = Some(vec!["show".into()]);
+        *capabilities = Some(vec![capability::FEED.into(), capability::CLOSE_SHOW.into()]);
+    }
+    r.fake.send(said).await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "active").await;
+    r.instance(I01).await;
+    let (reached, _release) = r
+        .lab
+        .listener
+        .pause_ask_at(super::listener::AskPoint::AtRunsEnd);
+    let bodies = [feed(I01), RUN.to_owned(), END.to_owned()];
+    for (n, bytes) in (1..).zip(&chain(1, ZEROS, &bodies)) {
+        r.send(I01, n, bytes).await;
+    }
+    tokio::time::timeout(SOON, reached.notified())
+        .await
+        .expect("the run's end is read");
+    let row = r.lab.agent(&r.karl.id).await;
+    r.lab
+        .store
+        .revoke_credential(&row, Plane::Admin, Some("lab"))
+        .await
+        .unwrap();
+    r.lab
+        .wait_for(&r.karl.id, "disconnected", |a| !a.admin.connected)
+        .await;
+    while let Some(frame) = r.recv().await {
+        let show = matches!(&frame, ToClient::Verb { verb, .. } if verb == "show");
+        assert!(!show, "a revoked connection is asked: {frame:?}");
+    }
+}
+
+/// **A run keeps the first line that says its agent's state stopped** (Spec
+/// 7.11), a `fault` of the case `state_lost`, and the next run holds none.
+///
+/// Perturbation (measured 2026-12-28): take the fault for any other, and no
+/// run holds it.
+#[tokio::test]
+async fn a_state_that_stopped_is_kept_on_its_run() {
+    let Some(mut rig) = rig().await else { return };
+    let fault = |case: &str, sequence: u64| {
+        format!(
+            r#""event":{{"kind":"fault","run":"r1","turn":null,"sequence":"{sequence}","wall_ms":1,"payload":{{"case":"{case}","account":{{"organ":"state","lost":"tee","first_missing":"2"}}}}}}"#
+        )
+    };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            fault("loop_not_started", 1),
+            fault("state_lost", 2),
+            fault("state_lost", 3),
+            END.into(),
+            RUN.into(),
+            event(1),
+        ],
+    );
+    rig.instance(I01).await;
+    let id = rig.karl.id.clone();
+    let store = rig.lab.store.clone();
+    for (i, bytes) in lines.iter().enumerate() {
+        let n = i as u64 + 1;
+        rig.send(I01, n, bytes).await;
+        rig.stored(I01, n).await;
+        let lost = store.state_lost(&id).await.unwrap();
+        assert_eq!(lost.is_some(), (4..7).contains(&n), "after line {n}");
+    }
+    let row = rig.feed().await;
+    let runs = store.runs_of_feed(&row.feed_id).await.unwrap();
+    let kept: Vec<_> = runs.iter().map(|r| (r.run_n, r.state_lost)).collect();
+    assert_eq!(kept, [(2, Some(4)), (7, None)]);
+
+    // Set back to what its file holds, the run keeps a line within it and
+    // forgets one past it, which comes again.
+    for (last_n, kept) in [(4, Some(4)), (3, None)] {
+        let mut run = runs[0].clone();
+        (run.last_n, run.end_reason, run.end_hash) = (last_n, None, None);
+        let last = Some((last_n, ZEROS.to_owned(), "event".to_owned()));
+        store
+            .rewind_feed(&row.feed_id, last, 1, &[run])
+            .await
+            .unwrap();
+        let held = store.runs_of_feed(&row.feed_id).await.unwrap();
+        assert_eq!(held[0].state_lost, kept, "set back to line {last_n}");
+    }
 }

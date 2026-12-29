@@ -37,6 +37,8 @@ pub(super) enum Here {
     /// New agent, the first page, whose Finalize the enrollment serves.
     #[cfg(feature = "enrollment")]
     NewAgent,
+    /// A step of the Workbench (Spec 6.6).
+    Workbench(super::workbench::Step),
 }
 
 impl Here {
@@ -46,6 +48,7 @@ impl Here {
             Here::Pair => format!("/pair/{setup_id}"),
             #[cfg(feature = "enrollment")]
             Here::NewAgent => "/pair".to_owned(),
+            Here::Workbench(step) => step.href(setup_id),
         }
     }
 }
@@ -76,7 +79,7 @@ struct Alone<'a> {
 }
 
 /// Whether the request is htmx's.
-fn is_htmx(headers: &HeaderMap) -> bool {
+pub(super) fn is_htmx(headers: &HeaderMap) -> bool {
     headers
         .get("hx-request")
         .is_some_and(|v| v.as_bytes() == b"true")
@@ -161,6 +164,9 @@ pub(super) async fn on_the_page(
         Here::Pair => super::pair_box(store, seams, headers, setup_id).await,
         #[cfg(feature = "enrollment")]
         Here::NewAgent => super::first_page(store, seams, headers).await,
+        Here::Workbench(step) => {
+            super::workbench::drawn(store, seams, headers, setup_id, step).await
+        }
     };
     if drawn.status() == StatusCode::OK
         && let Ok(bytes) = axum::body::to_bytes(drawn.into_body(), PAGE_BOUND).await

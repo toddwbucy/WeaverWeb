@@ -543,6 +543,7 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
+        uid: None,
         capabilities: Some(capabilities),
     };
     let mut fake = lab.connect(&karl.admin).await;
@@ -931,6 +932,7 @@ async fn a_hello_stating_feed_with_its_door_open_is_refused() {
         ceiling: Some(Vec::new()),
         door: Some(true),
         no_transfer: None,
+        uid: None,
         capabilities: Some(vec![capability::FEED.into()]),
     })
     .await;

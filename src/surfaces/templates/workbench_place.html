@@ -1,0 +1,39 @@
+{#- Place (Spec 6.6, 6.2): the cards the appliance reported, the context
+    length within its bounds, and the turn context. -#}
+<form id="bench-form" class="bench-two" method="post" action="/workbench/make/{{ setup_id }}/place" hx-post="/workbench/make/{{ setup_id }}/place" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
+  <input type="hidden" name="version" value="{{ version }}">
+  <fieldset class="bench-box">
+    <legend>Cards</legend>
+    {%- for note in place.devices.notes %}
+    <p>{{ note }}</p>
+    {%- endfor %}
+    {%- if let Some(cards) = place.cards %}
+    {%- for card in cards %}
+    <label class="bench-pick"><input type="checkbox" name="device" value="{{ card.ordinal }}"{% if card.checked %} checked{% endif %}> <span><b>Card {{ card.ordinal }}</b><small>{{ card.model }}</small></span></label>
+    {%- endfor %}
+    {%- if cards.is_empty() %}
+    <p>The appliance reported no card, so there is none to place the model on. Mark a card for the agent in its setup script.</p>
+    {%- endif %}
+    {%- for ordinal in place.devices.lacking %}
+    <p><span class="status fail">lacking</span> Card {{ ordinal }} was kept, and the appliance no longer reports it.</p>
+    {%- endfor %}
+    <p class="note">On two cards or more, the first card holds the first layers.</p>
+    {%- else %}
+    <p>The appliance has not reported its cards yet.</p>
+    {%- endif %}
+  </fieldset>
+  <div class="bench-box">
+    <div class="bench-fields stacked">
+      <label>Context length, in tokens <input name="context_length" type="text" inputmode="numeric" autocomplete="off"{% if let Some(kept) = place.context.kept %} value="{{ kept }}"{% endif %}{% if place.context.max.is_some() %} required{% else %} disabled{% endif %} aria-describedby="context-rule"></label>
+    </div>
+    <p class="note" id="context-rule">{% if let Some(max) = place.context.max %}How much the agent can hold at once: {{ place.context.min }} to {{ max }}, this model's most. More takes more of the card's memory.{% else %}Not open yet.{% endif %}</p>
+    {%- if place.context.above %}
+    <p><span class="status fail">above</span> The length kept is more than this model takes. Type another.</p>
+    {%- endif %}
+    <fieldset>
+      <legend>Between turns</legend>
+      <label class="bench-pick"><input type="radio" name="turn_context" value="continuous" required{% if place.turn == "continuous" %} checked{% endif %}> <span><b>Continuous</b><small>the conversation carries over from turn to turn</small></span></label>
+      <label class="bench-pick"><input type="radio" name="turn_context" value="independent" required{% if place.turn == "independent" %} checked{% endif %}> <span><b>Independent</b><small>each turn starts fresh from the starting prompt</small></span></label>
+    </fieldset>
+  </div>
+</form>

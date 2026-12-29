@@ -282,6 +282,8 @@ struct TableLink {
     columns: usize,
     /// Its search index, said, where it carries one.
     search: Option<String>,
+    /// What a running agent may do to it, said.
+    access: &'static str,
     selected: bool,
 }
 
@@ -327,6 +329,11 @@ struct Loaded {
     new_selected: bool,
     queries: Vec<QueryRow>,
     appends: Vec<AppendRow>,
+    /// Whether the lay's own reading of a query can refuse what proves:
+    /// where some table takes a running agent's rows, or is hidden.
+    read_first: bool,
+    /// Each prepared write: its name, its `about` and what it does, said.
+    writes: Vec<(String, String, String)>,
     /// Each trace filter rule: its name, its about and what it does, said.
     rules: Vec<(String, String, String)>,
     election: Option<String>,
@@ -505,7 +512,7 @@ async fn loaded_view(
     let schema_name = template.map_or_else(|| version.schema_id.clone(), |t| t.name.clone());
     let newest = template.map_or(version.version, |t| t.newest);
     // A version parsed when it was saved, under the rules of its day; one a
-    // later rule refuses (a table named `turn`, one of the nine tables in
+    // later rule refuses (a table named `turn`, one of the fixed tables in
     // another shape) shows its bytes and no structure, and stays to be read
     // or discarded.
     let parsed = schema_file::parse_saved(version.text.as_bytes());
@@ -516,6 +523,7 @@ async fn loaded_view(
         election: None,
         queries: Vec::new(),
         appends: Vec::new(),
+        writes: Vec::new(),
         rules: Vec::new(),
     });
     let adds_routes = read_whole && !fixed_tables(&file, Fixed::Routes).is_empty();
@@ -559,6 +567,17 @@ async fn loaded_view(
                 .join(", "),
         })
         .collect();
+    let writes = file
+        .writes
+        .iter()
+        .map(|w| {
+            (
+                w.name.clone(),
+                w.about.clone().unwrap_or_default(),
+                w.said(),
+            )
+        })
+        .collect();
     let rules = file
         .rules
         .iter()
@@ -579,6 +598,7 @@ async fn loaded_view(
             name: t.name.clone(),
             columns: t.columns.len(),
             search: searched_by(t),
+            access: file.access(&t.name).said(),
             selected: selected == TableAt::Index(n),
         })
         .collect();
@@ -616,6 +636,11 @@ async fn loaded_view(
         tables,
         queries,
         appends,
+        read_first: file
+            .tables
+            .iter()
+            .any(|t| file.takes_rows(&t.name) || !file.access(&t.name).reads()),
+        writes,
         rules,
         election: election_said(&file),
         structure,

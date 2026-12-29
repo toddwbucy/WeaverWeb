@@ -23,13 +23,15 @@
 //! (WeaverAgent main `8d4b9556`); version 8, the schema laid and the state
 //! installed, from section 8.16 as WeaverAgent's #783 merged it (WeaverAgent
 //! main `d9cb3b35`); version 9, a held turn released or refused and the
-//! eight tables installed alone, from sections 8.17 and 8.18 as WeaverAgent's
+//! fixed tables installed alone, from sections 8.17 and 8.18 as WeaverAgent's
 //! #809 merged them (WeaverAgent main `f459becb`); a channel's conversation
 //! (section 8.19) and version 10, the loops by name, listed and removed
 //! (sections 8.3 and 8.9), as WeaverAgent's #821 and #834 merged them and
 //! as the contract stands at WeaverAgent main `1d869a61`.
 //!
-//! **Each connection opens at a version the caller names**: version 10,
+//! **Each connection opens at a version the caller names**: version 11,
+//! which streams the trace as the agent's feed and adds `trace_full`
+//! (section 8.5); version 10,
 //! which names the loop an `install_loop`, a `loop` or a `remove_loop` acts
 //! on and adds `loops` and `remove_loop` (section 8.9); version 9,
 //! which adds `held_turn`, `install_tables` and `set_conversation` (the
@@ -60,8 +62,9 @@
 //! connector naming the version, the purpose and the agent, and the service
 //! answers it with `open`, naming its `instance`, or with one `refused` line
 //! and the close. On a trace connection, after `open`, the bytes are the
-//! relay's (`link::relay`), so this module hands the stream over and reads no
-//! more of it.
+//! feed's at version 11 (`link::feed`) and the relay's below it
+//! (`link::relay`), so this module hands the stream over and reads no more of
+//! it.
 //!
 //! **Every line is read within its bound and never past it** (section 8.7):
 //! the opening's answer at 4096 bytes with its newline, within
@@ -82,18 +85,17 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-/// **The contract version this connector opens at** (section 8.2): 10, the
-/// loops by name, listed and removed (section 8.9), beside a held turn
-/// released or refused (section 8.17), the eight tables installed alone
-/// (section 8.18), a channel's conversation set (section 8.19), the schema
-/// laid and the state installed, a run's time on its final line, the
-/// widened seed, the model's check at pairing, the prompt and a previous
-/// state, gate-con's enrollment and the loop. **`seed` stays
-/// `install-state`'s alias at version 10**, and version 11 drops it
-/// (section 8.16): this connector sends a `seed_state` only to a service
-/// below 8, and must send none before it opens at 11. **Version 11** (section
-/// 8.5) streams the trace to Weaver Web as the agent's feed, [`FEED_VERSION`],
-/// and changes no control exchange this connector sends.
+/// **The contract version this connector opens at** (section 8.2): 11, the
+/// trace streamed to Weaver Web as the agent's feed (section 8.5,
+/// [`FEED_VERSION`]), beside the loops by name, listed and removed (section
+/// 8.9), a held turn released or refused (section 8.17), the fixed tables
+/// installed alone (section 8.18), a channel's conversation set (section
+/// 8.19), the schema laid and the state installed, a run's time on its final
+/// line, the widened seed, the model's check at pairing, the prompt and a
+/// previous state, gate-con's enrollment and the loop. **`seed` stays among
+/// the lines at 11** (Spec 7.11: its removal is a later version's), and this
+/// connector sends a `seed_state` to any service from [`SEED_VERSION`]. On a
+/// control connection 11 adds `trace_full` and no line.
 pub const VERSION: u64 = 11;
 
 /// **The version of the trace's feed** (section 8.5): a `trace` opening at it
@@ -766,7 +768,7 @@ pub enum Ask {
         turn: String,
         principal: Principal,
     },
-    /// **The eight tables installed alone** (section 8.18), at version 9:
+    /// **The fixed tables installed alone** (section 8.18), at version 9:
     /// the line, then exactly `length` raw bytes, one JSON object of one
     /// member, `entries` ([`check_tables`]), whose digest is `sha256`. A
     /// verb ask by `install-tables`.

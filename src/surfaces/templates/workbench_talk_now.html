@@ -1,0 +1,19 @@
+{#- The foot's part read again (Spec 6.6), the main button where it changed,
+    and what stands of the agent. What a forced unload said goes once the
+    agent is loaded again. -#}
+{% include "workbench_talk_foot.html" %}
+{%- if let Some(go) = go %}
+{% include "workbench_go.html" %}
+{%- endif %}
+{%- if let Some(lost) = lost %}
+{% include "workbench_talk_lost.html" %}
+{%- endif %}
+{%- if let Some((tabs, side)) = stands %}
+{%- if !tabs.is_empty() %}
+{% include "workbench_steps.html" %}
+{%- endif %}
+{% include "workbench_side_facts.html" %}
+{%- if !now.down %}
+<div id="talk-forced" hx-swap-oob="innerHTML"></div>
+{%- endif %}
+{%- endif %}

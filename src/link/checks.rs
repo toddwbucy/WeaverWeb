@@ -29,13 +29,56 @@ pub trait CheckAsk: Send + Sync {
     /// stands. A check outside it is refused, so the pane says so and offers
     /// to read the grants again.
     fn carries(&self, agent: &AgentId) -> Option<bool>;
+    /// **The agent's empty ceiling read again every 30 seconds while the
+    /// answer is held** (Spec 6.6, 7.2), never at the longer steps the retry
+    /// grows to: a build waits for the appliance to make the agent. Nothing
+    /// for a stand-in, which holds no connection.
+    fn look_soon(&self, _agent: &AgentId) -> Option<LookSoon> {
+        None
+    }
     /// **The person's check, admitted and asked** as their own
     /// `check-model`: the grants, the ceiling and the capability checked
     /// under the shared hold, its first record committed before the frame.
     fn ask(&self, asker: Asker, agent: AgentId) -> BoxFuture<'_, Result<CheckAsked, VerbError>>;
 }
 
+/// **The agents whose empty ceiling is read again soon**, each with how many
+/// ask it.
+pub type Soon = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<AgentId, u32>>>;
+
+/// One ask of it, ended on its drop.
+pub struct LookSoon {
+    soon: Soon,
+    agent: AgentId,
+}
+
+impl LookSoon {
+    pub(crate) fn of(soon: &Soon, agent: &AgentId) -> LookSoon {
+        *soon.lock().unwrap().entry(agent.clone()).or_insert(0) += 1;
+        LookSoon {
+            soon: soon.clone(),
+            agent: agent.clone(),
+        }
+    }
+}
+
+impl Drop for LookSoon {
+    fn drop(&mut self) {
+        let mut soon = self.soon.lock().unwrap();
+        if let Some(asks) = soon.get_mut(&self.agent) {
+            *asks -= 1;
+            if *asks == 0 {
+                soon.remove(&self.agent);
+            }
+        }
+    }
+}
+
 impl CheckAsk for Listener {
+    fn look_soon(&self, agent: &AgentId) -> Option<LookSoon> {
+        Some(self.look_soon_at(agent))
+    }
+
     fn takes(&self, agent: &AgentId) -> Option<bool> {
         self.takes_checks(agent)
     }

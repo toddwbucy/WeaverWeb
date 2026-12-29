@@ -50,6 +50,8 @@ pub(crate) struct CheckStand {
     pub(crate) asked: AtomicUsize,
     /// The first record of each ask the stand answered itself.
     pub(crate) firsts: Mutex<Vec<String>>,
+    /// The agents a build looks for now, as the listener holds them.
+    pub(crate) soon: crate::link::checks::Soon,
 }
 
 impl CheckStand {
@@ -66,6 +68,7 @@ impl CheckStand {
             listener: Mutex::new(None),
             asked: AtomicUsize::new(0),
             firsts: Mutex::new(Vec::new()),
+            soon: crate::link::checks::Soon::default(),
         })
     }
 
@@ -98,6 +101,10 @@ impl CheckStand {
 }
 
 impl CheckAsk for CheckStand {
+    fn look_soon(&self, agent: &AgentId) -> Option<crate::link::checks::LookSoon> {
+        Some(crate::link::checks::LookSoon::of(&self.soon, agent))
+    }
+
     fn takes(&self, agent: &AgentId) -> Option<bool> {
         match self.listener.lock().unwrap().as_ref() {
             Some(listener) => listener.takes_checks(agent),

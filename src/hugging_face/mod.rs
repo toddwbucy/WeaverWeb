@@ -492,7 +492,12 @@ impl Client {
         let (status, headers, body) = self.api_get(url, token).await?;
         match status {
             StatusCode::NOT_FOUND => return Ok(ModelAt::Missing),
-            StatusCode::UNAUTHORIZED if error_code(&headers) == Some("RepoNotFound") => {
+            // Asked with no token, it answers a bare 401 to a repository that
+            // does not stand or is private (measured 2026-12-29): no token was
+            // sent, so none was refused.
+            StatusCode::UNAUTHORIZED
+                if token.is_none() || error_code(&headers) == Some("RepoNotFound") =>
+            {
                 return Ok(ModelAt::Missing);
             }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Ok(ModelAt::Refused),
@@ -657,7 +662,10 @@ impl Client {
                 }
             }
             StatusCode::NOT_FOUND => Access::Missing,
-            StatusCode::UNAUTHORIZED if error_code(response.headers()) == Some("RepoNotFound") => {
+            // As in `model_at`: with no token sent, none was refused.
+            StatusCode::UNAUTHORIZED
+                if token.is_none() || error_code(response.headers()) == Some("RepoNotFound") =>
+            {
                 Access::Missing
             }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Access::Refused,

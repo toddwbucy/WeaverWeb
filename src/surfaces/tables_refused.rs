@@ -396,6 +396,41 @@ mod tests {
         }
     }
 
+    /// **An install that carries `queries` and no other table is refused in
+    /// words too** (contract 8.16 at WeaverAgent's `8fce43ee`: the checks run
+    /// over it as over the nine): the row by its query's name.
+    ///
+    /// Perturbation (measured 2026-12-29): in `install_said`, answer none for
+    /// the table `queries`, and the answer is raw.
+    #[test]
+    fn an_install_of_queries_alone_is_refused_in_words() {
+        let sent = BTreeMap::from([(
+            "queries".to_owned(),
+            vec!["search_said".to_owned(), "conversations".to_owned()],
+        )]);
+        for (check, column, row) in [
+            ("query_name_taken", None, Some(1)),
+            ("spelling", Some("sql"), Some(1)),
+            ("queries_bound", None, None),
+        ] {
+            let mut answer = json!({"kind": "tables_refused", "cause": "check",
+                "table": "queries", "check": check});
+            if let Some(row) = row {
+                answer["row"] = json!(row);
+            }
+            if let Some(column) = column {
+                answer["column"] = json!(column);
+            }
+            let said = install_said(&answer, &sent).expect(check);
+            let (_, what) = CHECKS.iter().find(|(n, _)| *n == check).unwrap();
+            assert!(said.contains("in the table queries"), "{said}");
+            assert!(said.contains(what), "{said}");
+            let named = said.contains("the row whose key is conversations");
+            assert_eq!(named, row.is_some(), "{said}");
+            assert!(said.contains("Nothing was installed"), "{said}");
+        }
+    }
+
     fn keys() -> BTreeMap<String, Vec<String>> {
         BTreeMap::from([(
             "routes".to_owned(),

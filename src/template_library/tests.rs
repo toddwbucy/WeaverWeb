@@ -84,7 +84,7 @@ fn a_templates_queries_prove_on_its_schema() {
         });
     }
     let verdicts = schema_file::prove::prove(&file).unwrap();
-    assert_eq!(verdicts.len(), 6);
+    assert_eq!(verdicts.len(), 13);
     for v in &verdicts {
         assert_eq!(v.refused, None, "{}", v.name);
     }

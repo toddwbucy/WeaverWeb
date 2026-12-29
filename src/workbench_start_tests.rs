@@ -466,8 +466,8 @@ fn holding(page: &str, name: &str, value: &str) -> String {
 /// the Loop step opens on Chat's loop, laid under its own name; Load's first
 /// screen holds its prompt and every query whole, and says "Chat 1" and how
 /// many queries the press approves. A press naming other queries or another
-/// loop writes nothing. One press writes and approves the route and the four
-/// queries under the person's name, each
+/// loop writes nothing. One press writes and approves the route and the
+/// eleven queries under the person's name, each
 /// with its own records, and asks one install that carries them; after a
 /// refusal the next press writes nothing twice.
 ///
@@ -491,11 +491,11 @@ async fn an_agent_made_from_chat_starts_with_its_queries_approved() {
     );
     assert_eq!(field(&shown, "loop"), "chat");
     let rows = template.rows().unwrap();
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 11);
     // How many stand in a box that may show fewer.
     for said in [
-        "this line and all 4 queries under it",
-        "What it may ask its memory, 4 queries",
+        "this line and all 11 queries under it",
+        "What it may ask its memory, 11 queries",
     ] {
         assert!(shown.contains(said), "{shown}");
     }
@@ -539,7 +539,7 @@ async fn an_agent_made_from_chat_starts_with_its_queries_approved() {
         let of = |key: &str| entries.iter().find(|e| e["key"] == key).unwrap()["value"].clone();
         assert_eq!(of("routes")[0]["loop"], "chat");
         let sent = of("queries");
-        assert_eq!(sent.as_array().unwrap().len(), 4);
+        assert_eq!(sent.as_array().unwrap().len(), 11);
         for query in &rows {
             let sent = sent.as_array().unwrap();
             let one = sent.iter().find(|q| q["name"] == query["name"]).unwrap();
@@ -558,10 +558,10 @@ async fn an_agent_made_from_chat_starts_with_its_queries_approved() {
         assert_eq!(pressed.await.unwrap().0, StatusCode::CONFLICT);
         assert_eq!(
             landed(&o, "state row save").await,
-            5,
-            "a route, four queries"
+            12,
+            "a route, eleven queries"
         );
-        assert_eq!(landed(&o, "state row approve").await, 5);
+        assert_eq!(landed(&o, "state row approve").await, 12);
         assert_eq!(landed(&o, "system prompt save").await, 1);
     }
     let after = page(&o, &setup).await;
@@ -678,7 +678,7 @@ async fn a_template_a_person_changed_is_said_and_sent_as_changed() {
         .iter()
         .map(|q| q["purpose"].as_str().unwrap())
         .collect();
-    assert_eq!(purposes.len(), 2);
+    assert_eq!(purposes.len(), 9);
     assert!(purposes.contains(&"Another purpose."), "{purposes:?}");
 }
 

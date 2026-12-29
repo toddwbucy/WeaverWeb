@@ -49,14 +49,14 @@ pub struct Template {
 /// **The list**, in the order it is offered.
 pub const TEMPLATES: [Template; 1] = [Template {
     name: "Chat 1",
-    said: "A person talks with the agent, and can ask it to search what it remembers. Its loop, its queries and its starting prompt come with it.",
+    said: "A person talks with the agent, and can ask it to search what it remembers and to keep notes. Its loop, its queries and its starting prompt come with it.",
     version_id: "sv-0000000000000003",
     loop_key: "chat",
     context: 32_768,
     folder: "templates/chat/1",
-    commit: "e2398e3faff25d3de2cdc5dd669ba3fe6cc20f4c",
-    sha256: "18441bf435fad58bda9ab38624f443999968de78fcfb5f1c5ee10990908fc211",
-    loop_sha256: "1f73f2ba26efa69f95d8a6ef34364a57079b3a3810a8fbd6744460799f27be58",
+    commit: "8fce43ee896fc108ddc9443e99a531e46defd5e6",
+    sha256: "5ca9ccb1fa475f318ca9fc832a96ffef4ba1f7932e16a41139422ef53cb1d110",
+    loop_sha256: "c0309688e460e8cd6e82173348928bbedd3ade9036295753b4a50247cfb2d55d",
     list: include_str!("template_library/chat/1/template.toml"),
     schema: include_str!("template_library/chat/1/schema.toml"),
     queries: include_str!("template_library/chat/1/queries.toml"),

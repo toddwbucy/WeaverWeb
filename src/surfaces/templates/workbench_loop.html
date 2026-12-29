@@ -6,7 +6,7 @@
     {%- for e in loops.entries %}
     <a class="bench-pick{% if e.here %} here{% endif %}" href="/workbench/make/{{ setup_id }}?step=loop&amp;loop={{ e.key }}"{% if e.here %} aria-current="true"{% endif %}><span><b>{{ e.name }}</b><small>{{ e.said }}</small></span></a>
     {%- endfor %}
-    <p class="note">A loop is the program that carries each message to the model and back.</p>
+    <p class="note">A loop carries each message to the model.</p>
   </div>
   <form id="bench-form" class="bench-box bench-read" method="post" action="/workbench/make/{{ setup_id }}/loop" hx-post="/workbench/make/{{ setup_id }}/loop" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button">
     <input type="hidden" name="head" value="{{ loops.head }}">

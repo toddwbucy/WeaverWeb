@@ -2675,7 +2675,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let waiting = read(build.clone()).await;
     assert!(
         waiting.contains("from the deployment tuple once Confirm stands.</p>")
-            && waiting.contains("<li>The board and the prompt tuple panel, held by the rulings."),
+            && waiting.contains("<li>The prompt tuple panel, held by the rulings."),
         "{waiting}"
     );
     assert!(crate::setup_tests::walk(&waiting).is_empty());
@@ -2692,7 +2692,7 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let built = read(build).await;
     assert!(
         built.contains("from the deployment tuple once Confirm stands, and Confirm stands.</p>")
-            && built.contains("<li>The board and the prompt tuple panel, held by the rulings."),
+            && built.contains("<li>The prompt tuple panel, held by the rulings."),
         "{built}"
     );
     assert!(!built.contains("Waits on Confirm"), "{built}");

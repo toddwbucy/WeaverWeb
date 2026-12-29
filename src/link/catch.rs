@@ -23,6 +23,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use crate::alerting::{Alerts, Failure};
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::ToClient;
+use crate::run_bytes::RunBytes;
 use crate::store::alerts::{AlertKind, Raise};
 use crate::store::catch::{BreakRow, Commit, Dropped, RunRow};
 use crate::store::{AgentId, Store};
@@ -325,8 +326,9 @@ fn path_of(dir: &Path, agent_id: &str, feed_id: &str, file: File) -> PathBuf {
     }
 }
 
-/// **A run's file**, for a reader of the trace's files outside the catch
-/// (`past_talk`): the one place the layout is stated stays [`path_of`].
+/// **A run's file**, for [`crate::run_bytes`], through which every reader
+/// outside the catch reads it (Spec 7.13): the one place the layout is stated
+/// stays [`path_of`].
 pub(crate) fn run_file(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) -> PathBuf {
     path_of(dir, agent_id, feed_id, File::Run(run_n))
 }
@@ -831,7 +833,7 @@ impl Catch {
             New,
             Held(Arc<Vec<u8>>),
             Digest(String),
-            Filed(PathBuf),
+            Filed(RunBytes),
             /// **A line a drop took** (Spec 7.11): its file is gone by its
             /// row, so it is not compared, and never read as one the catch
             /// never held.
@@ -867,7 +869,20 @@ impl Catch {
                     .unwrap_or(File::Feed);
                 match file {
                     File::Run(r) if f.dropped.contains(&r) => Again::Dropped,
-                    _ => Again::Filed(path_of(&self.inner.cfg.dir, id.as_str(), &f.feed_id, file)),
+                    File::Run(r) => Again::Filed(RunBytes::of(
+                        &self.inner.cfg.dir,
+                        id.as_str(),
+                        &f.feed_id,
+                        r,
+                    )),
+                    // The feed's own file is no run's, and is never packed
+                    // (Spec 7.13): it is read where it stands.
+                    File::Feed => Again::Filed(RunBytes::from(path_of(
+                        &self.inner.cfg.dir,
+                        id.as_str(),
+                        &f.feed_id,
+                        file,
+                    ))),
                 }
             }
         };
@@ -883,7 +898,11 @@ impl Catch {
             }
             Again::Held(held) => Some(Some(held.as_slice() == bytes.as_slice())),
             Again::Digest(digest) => Some(Some(sha256_hex(&bytes) == digest)),
-            Again::Filed(path) => Some(read_line(&path, n).await.map(|held| held == bytes)),
+            // A file that is missing and one that cannot be read both count
+            // as not holding the line.
+            Again::Filed(filed) => {
+                Some(filed.line(n).await.ok().flatten().map(|held| held == bytes))
+            }
         };
         if let Some(same) = same {
             // **A line below the highest held that no file holds** is one
@@ -1829,33 +1848,6 @@ fn whole_lines(bytes: &[u8]) -> Vec<Numbered> {
             Some((v.get("n")?.as_u64()?, line.to_vec()))
         })
         .collect()
-}
-
-/// **A line held in a file**, found by its number, for comparing one that
-/// came again: none where the file does not hold it. Read a line at a
-/// time, so what is held in memory is one line, never the file: a run's
-/// file can be gigabytes. The line at the highest stored, the one a new
-/// connection carries again, is compared by its digest and never read.
-async fn read_line(path: &Path, n: u64) -> Option<Vec<u8>> {
-    let file = tokio::fs::File::open(path).await.ok()?;
-    let mut reader = tokio::io::BufReader::new(file);
-    let head = format!("{{\"n\":{n},");
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let read = tokio::io::AsyncBufReadExt::read_until(&mut reader, b'\n', &mut line)
-            .await
-            .ok()?;
-        if read == 0 {
-            return None;
-        }
-        if line.starts_with(head.as_bytes()) {
-            if line.last() == Some(&b'\n') {
-                line.pop();
-            }
-            return Some(line);
-        }
-    }
 }
 
 /// **The catch's frames to admin-con**, each waiting at most the send

@@ -1079,7 +1079,9 @@ body:has(> .bench) { display: flex; flex-direction: column; height: 100dvh; over
 .bench-talk .chat-turn { align-self: flex-end; max-width: 85%; font: var(--type-prose); }
 .talk-said { max-width: 85%; padding: var(--space-2) var(--space-3); border-left: 4px solid var(--on); white-space: pre-wrap; }
 .talk-note, .talk-run { color: var(--dim); font: var(--type-cell); }
-#talk-said p, #talk-forced p { margin: 0; }
+#talk-said p, #talk-forced p, #talk-lost p { margin: 0; }
+#talk-lost { display: flex; align-items: center; gap: var(--space-4); }
+#talk-lost button { white-space: nowrap; }
 .talk-run { padding-top: var(--space-2); border-top: 1px solid var(--line); }
 .bench-stage .chat-compose textarea { font: var(--type-prose); }
 .bench-now { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; }

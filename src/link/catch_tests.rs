@@ -3217,3 +3217,60 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     let agent = r.lab.agent(&r.karl.id).await;
     assert_eq!(agent.state_source.as_deref(), Some("event"), "{agent:?}");
 }
+
+/// **A run keeps the first line that says its agent's state stopped** (Spec
+/// 7.11), a `fault` of the case `state_lost`, and the next run holds none.
+///
+/// Perturbation (measured 2026-12-28): take the fault for any other, and no
+/// run holds it.
+#[tokio::test]
+async fn a_state_that_stopped_is_kept_on_its_run() {
+    let Some(mut rig) = rig().await else { return };
+    let fault = |case: &str, sequence: u64| {
+        format!(
+            r#""event":{{"kind":"fault","run":"r1","turn":null,"sequence":"{sequence}","wall_ms":1,"payload":{{"case":"{case}","account":{{"organ":"state","lost":"tee","first_missing":"2"}}}}}}"#
+        )
+    };
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            fault("loop_not_started", 1),
+            fault("state_lost", 2),
+            fault("state_lost", 3),
+            END.into(),
+            RUN.into(),
+            event(1),
+        ],
+    );
+    rig.instance(I01).await;
+    let id = rig.karl.id.clone();
+    let store = rig.lab.store.clone();
+    for (i, bytes) in lines.iter().enumerate() {
+        let n = i as u64 + 1;
+        rig.send(I01, n, bytes).await;
+        rig.stored(I01, n).await;
+        let lost = store.state_lost(&id).await.unwrap();
+        assert_eq!(lost.is_some(), (4..7).contains(&n), "after line {n}");
+    }
+    let row = rig.feed().await;
+    let runs = store.runs_of_feed(&row.feed_id).await.unwrap();
+    let kept: Vec<_> = runs.iter().map(|r| (r.run_n, r.state_lost)).collect();
+    assert_eq!(kept, [(2, Some(4)), (7, None)]);
+
+    // Set back to what its file holds, the run keeps a line within it and
+    // forgets one past it, which comes again.
+    for (last_n, kept) in [(4, Some(4)), (3, None)] {
+        let mut run = runs[0].clone();
+        (run.last_n, run.end_reason, run.end_hash) = (last_n, None, None);
+        let last = Some((last_n, ZEROS.to_owned(), "event".to_owned()));
+        store
+            .rewind_feed(&row.feed_id, last, 1, &[run])
+            .await
+            .unwrap();
+        let held = store.runs_of_feed(&row.feed_id).await.unwrap();
+        assert_eq!(held[0].state_lost, kept, "set back to line {last_n}");
+    }
+}

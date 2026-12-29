@@ -139,7 +139,15 @@ struct NowAsk {
     /// What the page's strip and panel were drawn for ([`standing`]).
     #[serde(default)]
     stands: String,
+    /// What the page says of a lost memory ([`lost_said`]).
+    #[serde(default)]
+    lost: String,
 }
+
+/// What the notice of a lost memory says ([`lost_said`]), by one word that
+/// the foot's URL carries too.
+#[derive(Clone, Copy)]
+struct Lost(&'static str);
 
 /// **One turn as Talk draws it**, past or just answered.
 struct TurnView {
@@ -174,6 +182,8 @@ struct Now {
     down: bool,
     /// What the page's strip and panel are drawn for ([`standing`]).
     stands: &'static str,
+    /// What the page says of a lost memory ([`lost_said`]).
+    lost: &'static str,
     /// Why the person cannot stop the turn; none where they can.
     no_stop: Option<&'static str>,
     seen: String,
@@ -196,6 +206,7 @@ struct TalkPage {
     shared: bool,
     wait: u64,
     held: Option<super::held::HeldPanel>,
+    lost: Lost,
     now: Now,
     go: Go,
     swapped: bool,
@@ -214,14 +225,18 @@ struct NowFragment {
     /// The strip and the panel's facts, where what they say of the agent
     /// moved since the page drew them.
     stands: Option<(Vec<Tab>, Facts)>,
+    /// What stands of a lost memory, where it changed.
+    lost: Option<Lost>,
 }
 
 #[derive(Template)]
 #[template(path = "workbench_talk_answer.html")]
 struct TurnFragment {
     t: TurnView,
-    /// The foot again, naming the turn drawn, where it still runs.
-    now: Option<Now>,
+    /// The foot again, naming the turn drawn, where it still runs, and the
+    /// notice its URL says the page shows.
+    now: Option<(Now, Lost)>,
+    swapped: bool,
 }
 
 #[derive(Template)]
@@ -257,6 +272,51 @@ fn standing(row: &Agent) -> &'static str {
         Some(_) if row.gate.connected => TALKS,
         Some(_) => "loaded",
     }
+}
+
+/// Whether the person may unload the agent by force, by their roles and the
+/// connection's ceiling. Presentation: the ask checks again.
+async fn may_force(store: &Store, person: &str, row: &Agent) -> anyhow::Result<bool> {
+    Ok(lets_force(row)
+        && store
+            .verbs_on(person, &row.agent_id)
+            .await?
+            .contains("force-unload"))
+}
+
+fn lets_force(row: &Agent) -> bool {
+    live_ceiling(row).iter().any(|v| v == "force-unload")
+}
+
+/// **What the talk says of an agent whose state stopped** (Spec 6.6), by the
+/// agent's newest run: nothing, that it was unloaded so, or that it serves
+/// on, with the forced unload where the person may ask it and otherwise why
+/// it is not offered. The window holds a new run's lines before the catalog
+/// names the run, so a run it names after the lost one ends the loss.
+async fn lost_said(
+    store: &Store,
+    person: &str,
+    row: &Agent,
+    events: &[TraceEvent],
+) -> anyhow::Result<Lost> {
+    let Some(lost) = store.state_lost(&row.agent_id).await? else {
+        return Ok(Lost(""));
+    };
+    let lives = events.iter().rev().find_map(|e| e.run.as_deref());
+    if lost.is_some() && lives.is_some() && lost.as_deref() != lives {
+        return Ok(Lost(""));
+    }
+    Ok(Lost(if standing(row) == "down" {
+        "down"
+    } else if !row.admin.connected {
+        "away"
+    } else if !lets_force(row) {
+        "never"
+    } else if may_force(store, person, row).await? {
+        "force"
+    } else {
+        "told"
+    }))
 }
 
 /// **The turn in flight, by the window**: the latest turn named in the
@@ -390,6 +450,7 @@ fn now_of(
     drawn: TurnKey,
     go: &Go,
     no_stop: Option<&'static str>,
+    lost: Lost,
 ) -> Now {
     let held = match go {
         Go::Held { why, .. } => why.as_str(),
@@ -411,6 +472,7 @@ fn now_of(
         running: turn.is_some(),
         down,
         stands: standing(row),
+        lost: lost.0,
         no_stop,
         seen: short(state.unwrap_or_default()),
         go: short(held.to_owned()),
@@ -447,11 +509,13 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
         let (go, no_stop) = may(&store, &session.person_id, &row).await?;
         let granted = store.verbs_on(&session.person_id, &id).await?;
+        let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
+        let lost = lost_said(&store, &session.person_id, &row, &events).await?;
         Ok::<_, anyhow::Error>((
-            row, past, kept, shared, admin, side, tabs, chrome, go, no_stop, granted,
+            row, past, kept, shared, admin, side, tabs, chrome, go, no_stop, granted, lost,
         ))
     };
-    let (row, past, kept, shared, admin, side, tabs, chrome, go, no_stop, granted) =
+    let (row, past, kept, shared, admin, side, tabs, chrome, go, no_stop, granted, lost) =
         match read.await {
             Ok(read) => read,
             Err(e) => return fault(e),
@@ -477,7 +541,9 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             running.clone().unwrap_or_default(),
             &go,
             no_stop,
+            lost,
         ),
+        lost,
         go,
         swapped: false,
         side,
@@ -564,9 +630,12 @@ async fn now(
             .await?
             .ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
         let may = may(&store, &session.person_id, &row).await?;
-        Ok::<_, anyhow::Error>((row, may))
+        // Read after the row: a load the row names is then in the window.
+        let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
+        let lost = lost_said(&store, &session.person_id, &row, &events).await?;
+        Ok::<_, anyhow::Error>((row, may, lost))
     };
-    let (row, (go, no_stop)) = match read.await {
+    let (row, (go, no_stop), lost) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -607,9 +676,11 @@ async fn now(
     let drawn = if ended { TurnKey::default() } else { drawn };
     let now = Now {
         mine: ask.mine && !drawn.turn.is_empty(),
-        ..now_of(&row, running.as_ref(), drawn, &go, no_stop)
+        ..now_of(&row, running.as_ref(), drawn, &go, no_stop, lost)
     };
-    if now.seen == ask.seen && now.go == ask.go && !ended && stands.is_none() {
+    let lost = (lost.0 != ask.lost).then_some(lost);
+    let same = now.seen == ask.seen && now.go == ask.go;
+    if same && !ended && stands.is_none() && lost.is_none() {
         return StatusCode::NO_CONTENT.into_response();
     }
     let go = (now.go != ask.go).then_some(go);
@@ -621,6 +692,7 @@ async fn now(
             swapped: true,
             t,
             stands,
+            lost,
         }
         .render(),
     )
@@ -674,16 +746,26 @@ async fn turn(
         .is_some_and(|c| c.kind == "answered" || c.kind == "ended");
     let now = match named.filter(|_| !whole) {
         None => None,
-        Some(turn) => match may(&store, &placed.person_id, &placed.row).await {
-            Ok((go, no_stop)) => Some(Now {
-                mine: true,
-                beside: true,
-                // A page that placed a turn drew an agent that talks.
-                stands: TALKS,
-                ..now_of(&placed.row, Some(turn), turn.clone(), &go, no_stop)
-            }),
-            Err(e) => return fault(e),
-        },
+        Some(turn) => {
+            let read = async {
+                let may = may(&store, &placed.person_id, &placed.row).await?;
+                let lost = lost_said(&store, &placed.person_id, &placed.row, &events).await?;
+                Ok::<_, anyhow::Error>((may, lost))
+            };
+            match read.await {
+                Ok(((go, no_stop), lost)) => Some((
+                    Now {
+                        mine: true,
+                        beside: true,
+                        // A page that placed a turn drew an agent that talks.
+                        stands: TALKS,
+                        ..now_of(&placed.row, Some(turn), turn.clone(), &go, no_stop, lost)
+                    },
+                    lost,
+                )),
+                Err(e) => return fault(e),
+            }
+        }
     };
     let (said, note) = match shown.close {
         Some(close) if close.kind == "answered" => {
@@ -730,7 +812,15 @@ async fn turn(
         note,
         at: Some(clock(chrono::Utc::now())),
     };
-    drawn_html(shown.status, TurnFragment { t, now }.render())
+    drawn_html(
+        shown.status,
+        TurnFragment {
+            t,
+            now,
+            swapped: true,
+        }
+        .render(),
+    )
 }
 
 /// The cap a stopped close names, where the loop passed it.
@@ -871,16 +961,8 @@ async fn stop(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     let events = seams.windows.snapshot(&agent).unwrap_or_default();
     let force = !ok
         && in_flight(&events, &placed.row).is_some()
-        && match store
-            .verbs_on(&placed.person_id, &placed.row.agent_id)
-            .await
-        {
-            Ok(granted) => {
-                granted.contains("force-unload")
-                    && live_ceiling(&placed.row)
-                        .iter()
-                        .any(|v| v == "force-unload")
-            }
+        && match may_force(&store, &placed.person_id, &placed.row).await {
+            Ok(may) => may,
             Err(e) => return fault(e),
         };
     drawn_html(
@@ -907,8 +989,7 @@ async fn force(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -
     let look = "Read on the agent's page how it stands before you load it again.";
     let said = match &shown.outcome {
         _ if ok => {
-            "The agent is unloaded, and its answer has ended. Load it again before you talk."
-                .to_owned()
+            "The agent is unloaded, and no answer runs. Load it again before you talk.".to_owned()
         }
         Some(outcome) => format!(
             "The unload did not end as it should. {look} The appliance's words: {}.",

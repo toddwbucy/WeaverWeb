@@ -1,0 +1,13 @@
+{#- An agent whose state stopped (Spec 6.6): said on the talk until its next
+    load, with the forced unload where the person may ask it. The place stands
+    empty otherwise, and a read of the foot fills or clears it. -#}
+<div id="talk-lost" aria-live="polite"{% if swapped %} hx-swap-oob="innerHTML"{% endif %}>
+{%- if lost.0 == "down" %}
+<p><span class="status hold">memory lost</span> The agent stopped remembering this talk before it was unloaded. The words are still on the record. What was said after its last save is not in its memory. It remembers again once it is loaded.</p>
+{%- else if !lost.0.is_empty() %}
+<p><span class="status hold">memory lost</span> The agent no longer remembers this talk. The words are still on the record. What was said after its last save is not in its memory. To have it remember again, {% if lost.0 == "force" %}unload it by force and load it again. That ends an answer that runs. A normal unload does not work now.{% else if lost.0 == "told" %}a person who may unload it by force must do so, and it must be loaded again.{% else if lost.0 == "away" %}it must be unloaded by force and loaded again. That can be asked here once the appliance's management line is back.{% else %}it must be unloaded by force and loaded again. This page cannot ask that of this appliance, so somebody must do it on the appliance itself.{% endif %}</p>
+{%- if lost.0 == "force" %}
+<form method="post" action="/agents/{{ now.agent_id }}/verb" hx-post="/workbench/talk/{{ now.agent_id }}/force" hx-target="#talk-forced" hx-swap="innerHTML" hx-disabled-elt="find button"><input type="hidden" name="verb" value="force-unload"><button type="submit">Unload it by force</button></form>
+{%- endif %}
+{%- endif -%}
+</div>

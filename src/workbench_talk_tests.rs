@@ -362,6 +362,9 @@ async fn a_turn_past_the_pages_wait_keeps_its_place_and_what_arrived() {
     let body = decoded(&body);
     assert!(body.contains(r#"id="talk-drawn""#), "{body}");
     assert!(body.contains(r#"hx-swap-oob="true""#), "the foot: {body}");
+    // The foot's URL says what the notice shows, so it comes with the foot.
+    let notice = r#"<div id="talk-lost" aria-live="polite" hx-swap-oob="innerHTML"></div>"#;
+    assert!(body.contains(notice), "{body}");
     assert!(has_stop(&body), "{body}");
     let (status, _) = again(&o, &body, &o.bea_session).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -672,6 +675,9 @@ async fn the_strip_and_the_panel_follow_an_agent_that_goes_down() {
         let (_, back) = again(&o, &down, session).await;
         assert_eq!(back.contains("<small>loaded</small>"), admin, "{back}");
         assert!(back.contains("<dd>loaded</dd>"), "{back}");
+        // What a forced unload said is over with it.
+        let over = r#"<div id="talk-forced" hx-swap-oob="innerHTML"></div>"#;
+        assert!(back.contains(over) && !down.contains(over), "{back}");
         state_is(&o, "idle").await;
         let (status, body) = again(&o, &back, session).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
@@ -695,4 +701,120 @@ async fn the_strip_and_the_panel_follow_an_agent_that_goes_down() {
     let _gate = dial_gate(&o).await;
     let (_, back) = again(&o, &gone, &o.ada_session).await;
     assert!(back.contains("<small>loaded</small>"), "{back}");
+}
+
+/// **An agent whose state stopped is said to have lost its memory until its
+/// next load** (Spec 6.6): on an open page, drawn once, with the forced
+/// unload where the person may ask it, in words of its own once it is
+/// unloaded, and no more once its next run begins.
+///
+/// Perturbations (each measured 2026-12-28): leave the foot's read without
+/// it, and an open page never says so; read any run of the agent's, and the
+/// next load does not clear it; offer the forced unload to everybody, and a
+/// person who may not ask it finds the button; go by the catalog alone, and
+/// an agent just loaded is said to have lost its memory.
+#[tokio::test]
+async fn a_lost_memory_is_said_until_the_next_load() {
+    let ceiling = ["show", "force-unload"];
+    let Some(mut o) = operated_with(&ceiling, Duration::from_secs(4)).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    sqlx::query("UPDATE role SET verbs = '{show,turn}' WHERE name = 'observer'")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let (cara, cara_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
+    let granted = crate::host::grant_add(&s, &cara, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let _gate = dial_gate(&o).await;
+    state_is(&o, "idle").await;
+    sqlx::query(
+        "INSERT INTO trace_feed (feed_id, agent_id, instance, place) \
+         VALUES ('tf-00000000000000f1', $1, '00000000000000f1', 1)",
+    )
+    .bind(&o.karl)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let begins = async |run_n: i64| {
+        sqlx::query(
+            "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+             VALUES ('tf-00000000000000f1', $1, repeat('0', 64), $1 + 6)",
+        )
+        .bind(run_n)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    };
+    begins(2).await;
+
+    const SAYS: &str = "The agent no longer remembers this talk.";
+    const FORCE: &str = r#"value="force-unload""#;
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains(r#"id="talk-lost""#), "{page}");
+    assert!(!page.contains("memory lost"), "{page}");
+
+    sqlx::query("UPDATE trace_run SET state_lost = 5 WHERE run_n = 2")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let (_, said) = again(&o, &page, &o.bea_session).await;
+    assert!(said.contains(SAYS) && said.contains(FORCE), "{said}");
+    let (status, body) = again(&o, &said, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "drawn once: {body}");
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains(SAYS) && page.contains(FORCE), "{page}");
+    let page = talk(&o, &cara_session).await;
+    assert!(page.contains(SAYS) && !page.contains(FORCE), "{page}");
+    assert!(
+        page.contains("a person who may unload it by force"),
+        "{page}"
+    );
+
+    // Where nobody can ask it from here, no person is told to.
+    let held = "UPDATE agent SET admin_ceiling = $1";
+    let lifts = async |verbs: &[&str]| {
+        sqlx::query(held)
+            .bind(verbs)
+            .execute(&s.pool)
+            .await
+            .unwrap();
+    };
+    lifts(&["show"]).await;
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains("on the appliance itself"), "{page}");
+    assert!(!page.contains(FORCE), "{page}");
+    lifts(&ceiling).await;
+
+    // The button asks the person's own `force-unload`.
+    let pressed = posted(&o, "force", String::new());
+    let (_, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "force-unload");
+    let _ = outlasts(pressed, &mut [&mut o.admin_con]).await;
+
+    state_is(&o, "unloaded").await;
+    let (_, down) = again(&o, &said, &o.bea_session).await;
+    assert!(down.contains("before it was unloaded"), "{down}");
+    assert!(!down.contains(FORCE), "{down}");
+
+    // **The agent reads loaded before the catalog names its new run**: the
+    // window's run says that the loss is over.
+    state_is(&o, "idle").await;
+    sqlx::query("UPDATE trace_run SET run_id = 'run-1' WHERE run_n = 2")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    landed_in(&o, "run-1", 1, None, "load", json!({}));
+    let page = talk(&o, &o.bea_session).await;
+    assert!(page.contains(SAYS), "{page}");
+    landed_in(&o, "run-2", 2, None, "load", json!({}));
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!page.contains("memory lost"), "{page}");
+    begins(9).await;
+    let (_, back) = again(&o, &down, &o.bea_session).await;
+    assert!(back.contains(r#"id="talk-lost""#), "{back}");
+    assert!(!back.contains("memory lost"), "{back}");
+    let page = talk(&o, &o.bea_session).await;
+    assert!(!page.contains("memory lost"), "{page}");
 }

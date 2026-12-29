@@ -37,6 +37,7 @@
   </div>
   <div id="held" hx-get="/agents/{{ agent_id }}/held" hx-trigger="every 5s" hx-swap="innerHTML" hx-sync="this:drop">{% include "held_panel.html" %}</div>
   <div id="held-answer" aria-live="polite"></div>
+  {% include "workbench_talk_lost.html" %}
   <div id="talk-said" aria-live="polite"><div id="talk-not-stopped"></div></div>
   <div id="talk-forced" aria-live="polite"></div>
   <form id="bench-form" class="chat-compose" method="post" action="/agents/{{ agent_id }}/turn" hx-post="/workbench/talk/{{ agent_id }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="#bench-go button">

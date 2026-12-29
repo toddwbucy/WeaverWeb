@@ -708,16 +708,14 @@ async fn a_test_that_cannot_be_held_apart_is_refused_no_isolation() {
 async fn a_spawn_error_not_the_isolations_is_refused_failed() {
     let dir = crate::test_dir::tempdir().unwrap();
     let stand_in = dir.path().join("python");
-    std::fs::write(
+    crate::test_dir::script(
         &stand_in,
-        format!(
-            "#!/bin/sh\nif [ -e \"$0.seen\" ]; then {} a-x \"$0\"; else : > \"$0.seen\"; fi\nexec {} \"$@\"\n",
+        &format!(
+            "if [ -e \"$0.seen\" ]; then {} a-x \"$0\"; else : > \"$0.seen\"; fi\nexec {} \"$@\"\n",
             which("chmod").display(),
             python3().display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let rig = Rig::with(limits(), 0, |cfg| cfg.python = stand_in.clone()).await;
     rig.plant("wire", WIRE, "print('ran')\n");
     let answer = rig.test("wire").await;
@@ -942,14 +940,13 @@ async fn a_wrong_python_is_refused() {
 
     let stand_in = root.join("python");
     let real = python3();
-    let passes = format!("#!/bin/sh\nexec {} \"$@\"\n", real.display());
-    std::fs::write(&stand_in, &passes).unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let passes = format!("exec {} \"$@\"\n", real.display());
+    crate::test_dir::script(&stand_in, &passes);
     let rig = Rig::with(limits(), 0, |cfg| cfg.python = stand_in.clone()).await;
     rig.plant("wire", WIRE, "print('ran')\n");
     let (state, ..) = tested(rig.test("wire").await);
     assert_eq!(state, TestState::Passed);
-    std::fs::write(&stand_in, "#!/bin/sh\necho 3.9\n").unwrap();
+    crate::test_dir::script(&stand_in, "echo 3.9\n");
     let answer = rig.test("wire").await;
     assert_eq!(refused(&answer), "wrong_python");
     assert!(rig.scratch_empty());

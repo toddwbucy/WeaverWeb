@@ -18,15 +18,31 @@ page has to open with no warning.
 
 **If your browsers trust the certificate already**, from an authority of your organization for
 example, go on to section 3. Otherwise `install/browser-certificate.sh` makes a small authority of
-your own. It can vouch for Weaver Web's name, and what is under it, and for nothing else.
+your own. It can vouch for a server with Weaver Web's name, or a name under it, and for nothing
+else.
 
 Run these with root's authority. Three things are yours to fill in:
 
 - `<folder>`: a new folder for the authority, that nobody else reads. It is not `authority_dir`,
-  which holds the connectors' authority.
+  which holds the connectors' authority. The script makes the folder.
 - `<name>`: the host in the `origin` of the server's config, without the port.
 - `<cert>`, `<key>` and `<group>`: the config's `tls_certificate` and `tls_key`, and the group the
   server runs in.
+
+**On a server that has none of these settings yet**, decide them first, and write them into the
+config after `sign`. The folder of the two files has to stand, and the server's group has to be able
+to enter it.
+
+```toml
+origin = "https://<name>:<port>"
+rp_id = "<name>"
+tls_certificate = "<cert>"
+tls_key = "<key>"
+sign_in = ["passkey", "token"]
+```
+
+`origin` is the address in the browser, exactly. Settle `<name>` before anyone enrolls: a passkey
+belongs to its name, and a new name loses them all.
 
 ```sh
 install/browser-certificate.sh make --authority <folder> --name <name>
@@ -36,7 +52,7 @@ install/browser-certificate.sh show --authority <folder>
 
 - **`make`** makes the authority, for ten years. Do it once.
 - **`sign`** makes the certificate, for 397 days, and puts it in place. If no certificate stands
-  there yet, add `--group <group>`. If one does, its owner, group and mode are kept.
+  there yet, add `--group <group>`. If one does, who may read each file is kept.
 - **`show`** prints the authority's certificate and its fingerprint. Save the lines from `-----BEGIN
   CERTIFICATE-----` to `-----END CERTIFICATE-----` as `weaver-web-authority.crt`. The file is no
   secret.
@@ -47,7 +63,8 @@ Then restart Weaver Web, since it reads the certificate at its start.
 log warns at a start within fourteen days of the end.
 
 **If something is wrong:** `install/browser-certificate.sh back`, with the same options as `sign`,
-puts the certificate from before in its place. Restart Weaver Web.
+puts the certificate from before the last `sign` in its place. Restart Weaver Web. The one it
+replaced is kept in the folder, under `after`.
 
 **Keep the folder safe.** Whoever takes `authority.key` can pretend to be Weaver Web to your
 devices. Back it up as you back up keys. If it is lost, make a new authority in a new folder, sign,
@@ -115,7 +132,8 @@ manager alone offer to keep passkeys, since two get in each other's way.
 
 At your first passkey Google asks you to make a PIN. The key belongs to your Google account, and
 Chrome has it wherever you sign in with that account. **Another browser does not have it.** There
-you enroll a key of its own (section 4), or use a sign-in token (section 5).
+you sign in with a security key that you added (section 4), or with a token from the host
+(section 5).
 
 ### LastPass
 
@@ -145,12 +163,18 @@ of a password manager that says it supports passkeys in Firefox on Linux.
 ## 4. Enroll and sign in
 
 1. Get an enrollment token. An admin gives you one from Weaver Web's page of persons, or the host
-   prints one with `person token <name>`.
+   prints one with `person token <name>`. The very first person of a new server is made with
+   `person bootstrap <name>`, which prints one too.
 2. Open `/enroll` on Weaver Web, paste the token and press "Enroll". Your password manager asks to
    keep the key. The page then says "Your passkey is enrolled. Sign in with it to continue."
 3. Open `/sign-in`, give your name and press "Sign in". Your password manager asks for the key.
-4. **Enroll a second key** on the page "Passkeys", in another browser or on a security key. If one
-   is lost, you still have the other.
+4. **Add a second key**, best a security key: in the same browser, on the page "Passkeys", press
+   "Add a passkey". You answer with the key you have, and then the browser asks where to keep the
+   new one. A security key then works in every browser. If one key is lost, you still have the
+   other.
+
+A second key is always added from a browser that has the first. A person who holds a key gets no new
+enrollment token, unless the host clears their keys (section 5).
 
 If nothing offers a key at the sign-in, see that the browser is the one you enrolled in, and that
 its password manager is signed in.
@@ -173,7 +197,7 @@ Tried by us on 2026-12-29, on Linux, with a throwaway server and an authority ma
 |---|---|---|---|
 | The page is refused before the authority is trusted | yes | yes | yes |
 | Trusted by the steps above, the page opens with no warning | yes | yes | yes, imported by a program and not by hand |
-| A passkey is refused past a clicked warning | yes | yes | no: by Mozilla's own notice |
+| A passkey is refused past a clicked warning | yes | yes | not tried: Mozilla's notice says so |
 | With the authority trusted, the browser asks for a passkey | yes | past the certificate check, not seen further | yes |
 | The menu names in this guide | seen | seen | seen, but not the box of step 4 |
 

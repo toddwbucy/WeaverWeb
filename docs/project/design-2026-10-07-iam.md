@@ -264,10 +264,12 @@ change the person or the passkey, and the session sees it at its next use.
 challenge for that person's passkeys (`start_passkey_authentication`); the browser
 answers; the server verifies, updates the passkey's counter and opens the session.
 - Name-free, discoverable sign-in needs the library's preview feature (section 2) and gains
-  nothing for a handful of people. **Not every passkey enrolled is discoverable**: the
-  stable registration asks the authenticator for residence and does not require it, so a
-  later name-free sign-in would serve only the passkeys their authenticators made
-  discoverable, and the others would need enrolling again then. Name-first needs none of
+  nothing for a handful of people. **Not every passkey enrolled is discoverable**: this server asks
+  the authenticator for residence and does not require it, so a later name-free sign-in would serve
+  only the passkeys their authenticators made discoverable, and the others would need enrolling
+  again then. (Corrected 2026-12-29: the library's own registration asks for none, `discouraged`, so
+  a server from before the correction asked every passkey not to be discoverable.) Name-first needs
+  none of
   it, so nothing is required now.
 - Name-first answers whether a name exists. For a handful of named people on one server,
   that is accepted and stated rather than hidden.

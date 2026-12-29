@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use webauthn_authenticator_rs::WebauthnAuthenticator;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
-use webauthn_rs::prelude::{CreationChallengeResponse, Url, Uuid, WebauthnBuilder};
+use webauthn_rs::prelude::{
+    Base64UrlSafeData, CreationChallengeResponse, Url, Uuid, WebauthnBuilder,
+};
 
 use crate::passkeys::{
     CEREMONIES_IN_FLIGHT, CEREMONY_LIFETIME, Ceremonies, Ceremony, Full, Passkeys,
@@ -123,7 +125,7 @@ pub(crate) async fn send(
 
 /// The authenticator's answer to the options the server gave: the
 /// ceremony's identity and the credential, as the browser module sends it
-/// (its members and no extension output).
+/// (its members and no extension output, and no attestation).
 pub(crate) fn register(
     authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
     options: &str,
@@ -137,7 +139,34 @@ pub(crate) fn register(
         .unwrap();
     let mut credential = serde_json::to_value(&registered).unwrap();
     credential.as_object_mut().unwrap().remove("extensions");
+    let attested = &mut credential["response"]["attestationObject"];
+    *attested = unattested(attested);
     (ceremony, credential)
+}
+
+/// **An attestation object as a browser hands it on** where the server asks
+/// for no attestation: the format `none`, an empty statement and the
+/// authenticator's data. The soft passkey attests itself (`packed`), which
+/// no browser lets through, and the library reads the two apart: it keeps
+/// the ways a key is reached only of a key that attests.
+fn unattested(object: &Value) -> Value {
+    let object: Base64UrlSafeData = serde_json::from_value(object.clone()).unwrap();
+    let object: &[u8] = object.as_ref();
+    let name = b"\x68authData";
+    let at = object.windows(name.len()).position(|w| w == name).unwrap() + name.len();
+    // A byte string of one length byte, or of two.
+    let (head, length) = match object[at] {
+        0x58 => (2, usize::from(object[at + 1])),
+        0x59 => (
+            3,
+            usize::from(object[at + 1]) << 8 | usize::from(object[at + 2]),
+        ),
+        other => panic!("the authenticator's data opens with {other:#x}"),
+    };
+    let mut plain = b"\xa3\x63fmt\x64none\x67attStmt\xa0".to_vec();
+    plain.extend_from_slice(name);
+    plain.extend_from_slice(&object[at..at + head + length]);
+    serde_json::to_value(Base64UrlSafeData::from(plain)).unwrap()
 }
 
 pub(crate) fn authenticator() -> WebauthnAuthenticator<SoftPasskey> {

@@ -436,12 +436,8 @@ async fn add_options(
             Err(e) => return fault(e),
         }
     }
-    let (options, state) = match passkeys.webauthn.start_passkey_registration(
-        crate::surfaces::enroll::user_handle(&person_id),
-        &session.name,
-        &session.name,
-        Some(exclude),
-    ) {
+    let handle = crate::surfaces::enroll::user_handle(&person_id);
+    let (options, state) = match passkeys.start_registration(handle, &session.name, Some(exclude)) {
         Ok(started) => started,
         Err(e) => return fault(e),
     };
@@ -507,10 +503,7 @@ async fn add_finish(
             "a label is at most 100 bytes, with no control characters",
         );
     }
-    let passkey = match passkeys
-        .webauthn
-        .finish_passkey_registration(&ask.credential, &state)
-    {
+    let passkey = match passkeys.finish_registration(&ask.credential, &state) {
         Ok(passkey) => passkey,
         Err(e) => {
             tracing::info!("a passkey registration did not verify: {e}");

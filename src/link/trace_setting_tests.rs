@@ -6,10 +6,9 @@
 //! service or an agent.
 
 use super::admin_con::{self, AdminConConfig, TraceFullBack};
-use super::admin_con_tests::{GRACE, Running};
 use super::admin_service::{self, Ask, ControlLine, OnFull, TraceFull, word};
-use super::client_tests::FakeServer;
 use super::fake_feed;
+use super::fake_server::FakeServer;
 use super::fake_service::{self, FakeService};
 use super::frames::{
     FromClient, Line, LineReader, Plane, Principal, Refusal, ToClient, TraceFullRefused, VerbFault,
@@ -23,6 +22,7 @@ use crate::store::trace_setting::{self, Changed, Outcome, TraceSetting};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use weaver_connectors::link::admin_con_rig::{GRACE, Running};
 
 const CEILING: u64 = 67_108_864;
 const FLOOR: u64 = admin_service::BUFFER_FLOOR;
@@ -255,8 +255,8 @@ struct ConRig {
     _server: FakeServer,
     fake: FakeService,
     con: Running,
-    reader: LineReader<tokio::io::ReadHalf<super::client_tests::ServerStream>>,
-    write: tokio::io::WriteHalf<super::client_tests::ServerStream>,
+    reader: LineReader<tokio::io::ReadHalf<super::fake_server::ServerStream>>,
+    write: tokio::io::WriteHalf<super::fake_server::ServerStream>,
     hello: FromClient,
 }
 

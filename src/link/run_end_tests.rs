@@ -16,15 +16,14 @@
 //! Every perturbation below names its guard, and the act that landed it
 //! showed the test failing with the guard removed, per Spec section 9.
 
-use super::admin_con_tests::{
-    Running, Service, Step, Trace, config, installed, ns, record, verb, window,
-};
+use super::admin_con_tests::{installed, ns, verb, window};
 use super::tests::{Lab, SOON};
 use crate::store::AgentId;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use weaver_connectors::link::admin_con_rig::{Running, Service, Step, Trace, config, record};
 
 /// The re-ask's gap in these tests, where the service's 5 s would hold
 /// each test for seconds.

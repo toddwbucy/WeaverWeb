@@ -73,7 +73,11 @@ async fn next_transfer(c: &mut Heartbeating) -> (String, String, Box<Described>)
 
 /// A ticketed pull on the box's own config, answered.
 async fn ticketed(on_box: &Path, ticket: &str, blob: &str) -> Pulled {
-    let link = crate::link::box_commands::setup_link(&on_box.join("admin-con.toml")).unwrap();
+    let link = crate::link::box_commands::setup_link(
+        &on_box.join("admin-con.toml"),
+        &crate::link::client::Trust::invoking(),
+    )
+    .unwrap();
     let ask = FromClient::Setup {
         agent: link.config().agent.clone(),
         plane: Plane::Admin,
@@ -88,7 +92,11 @@ async fn ticketed(on_box: &Path, ticket: &str, blob: &str) -> Pulled {
 
 /// A plain pull on the box's own config, answered.
 async fn plain(on_box: &Path, blob: &str) -> Pulled {
-    let link = crate::link::box_commands::setup_link(&on_box.join("admin-con.toml")).unwrap();
+    let link = crate::link::box_commands::setup_link(
+        &on_box.join("admin-con.toml"),
+        &crate::link::client::Trust::invoking(),
+    )
+    .unwrap();
     let ask = FromClient::Setup {
         agent: link.config().agent.clone(),
         plane: Plane::Admin,
@@ -576,9 +584,12 @@ async fn a_transfers_ticker_ends_with_it() {
         Some(models.path().to_path_buf()),
         crate::setup_pull_tests::PACE,
     );
-    let link = AdminConConfig::load(&on_box.path().join("admin-con.toml"))
-        .unwrap()
-        .link;
+    let link = AdminConConfig::load_by(
+        &on_box.path().join("admin-con.toml"),
+        &crate::link::client::Trust::invoking(),
+    )
+    .unwrap()
+    .link;
     slot.at_hello(&link).unwrap();
     let hold = rig.listener().read_hold();
     hold.keep_all();

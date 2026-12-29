@@ -1633,8 +1633,8 @@ fn searched_and_ruled() -> String {
     format!(
         "{}\n{}\n{}",
         fixture(),
-        schema_file::filter_tests::SEARCH,
-        schema_file::filter_tests::RULE
+        weaver_link::examples::SEARCH,
+        weaver_link::examples::RULE
     )
 }
 
@@ -1747,7 +1747,7 @@ async fn a_forms_save_keeps_the_search_index_and_the_rules() {
 /// `access` in the list and on its form, and each prepared write.
 #[tokio::test]
 async fn the_editor_says_each_tables_access() {
-    use crate::schema_file::access_tests::MARKED;
+    use weaver_link::examples::MARKED;
     let Some(o) = operated(&["show"]).await else {
         return;
     };

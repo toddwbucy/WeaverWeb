@@ -117,7 +117,7 @@ async fn lay(config: &str, grants: &[&str], speaking: bool) -> Laid {
     file.write_all(toml::to_string(&table).unwrap().as_bytes())
         .unwrap();
     drop(file);
-    let cfg = AdminConConfig::load(&path).unwrap();
+    let cfg = AdminConConfig::load_by(&path, &crate::link::client::Trust::invoking()).unwrap();
     let (stop, shutdown) = tokio::sync::watch::channel(false);
     let (status_tx, mut status) = tokio::sync::watch::channel(LinkStatus::default());
     let task = tokio::spawn(async move {

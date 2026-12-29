@@ -27,7 +27,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    weaver_web::journal::init("weaver_web=info");
+    weaver_web::journal::init("weaver_web=info,weaver_link=info");
     let args = Args::parse();
     let cfg = match ClaudeConfig::load(&args.config) {
         Ok(cfg) => cfg,

@@ -18,12 +18,12 @@
 //! a segment, a query or a fragment of its own.
 
 pub mod base_identity;
-pub mod cache;
 pub mod choice;
 pub mod headers;
 pub mod pull;
-pub mod repo;
 pub mod seal;
+
+pub use weaver_link::hugging_face::{cache, repo};
 
 use repo::is_repo_half;
 pub use repo::{RepoFile, RepoId, is_commit, is_repo_path};

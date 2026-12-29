@@ -161,9 +161,16 @@ What is this repository's own:
 The toolchain is pinned to `nightly-2026-02-13` with rustfmt and clippy (the WeaverTools pin,
 carried over). The edition is 2024.
 
+**Three packages in one workspace** (Spec section 8): `weaver-web` at the root, the server;
+`crates/weaver-link`, the language both ends of the link speak; `crates/weaver-connectors`,
+gate-con and admin-con. A command that names no package takes all three, and `-p` takes one. The
+modules keep their paths (`link::frames`), and the server names `weaver-link`'s by the same. Of
+`weaver-connectors` the server uses the config's reader alone, in `src/stage.rs`; its tests use all.
+A guard that reads the sources reads all three.
+
 ```sh
 cargo build --locked                     # the `passkeys` feature is on by default
-cargo build --locked --release --no-default-features --bin gate-con --bin admin-con   # connectors for an agent box: no OpenSSL
+cargo build --locked --release -p weaver-connectors   # gate-con and admin-con for an agent box: no OpenSSL
 cargo test --locked                      # DB-backed tests pass by skipping without DATABASE_URL
 cargo clippy --all-targets --locked
 cargo fmt
@@ -216,11 +223,9 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   needs `curl` plus a **never-migrated** disposable database:
   `DATABASE_URL=... cargo test --test startup -- --ignored`.
 - **Passkeys and OpenSSL**: the `passkeys` feature (default on) carries `webauthn-rs` 0.5 and
-  its OpenSSL, and the `weaver-web` binary requires it. **Build connectors for an agent box with
-  `--no-default-features`**: their dependency graph then holds no `openssl-sys`
-  (`tests/connectors_link.rs` checks both that and `ldd` on the test build's binaries; measured
-  2026-10-08, the default build's connectors carry no `libcrypto` either, the linker dropping
-  it). Clippy runs both ways (`--no-default-features` too). The passkey tests use
+  its OpenSSL, and the `weaver-web` binary requires it. **The connectors' package does not know it**: its
+  dependency graph holds no `openssl-sys` (`crates/weaver-connectors/tests/connectors_link.rs`
+  checks both that and `ldd` on the test build's binaries). Clippy runs both ways (`--no-default-features` too). The passkey tests use
   `webauthn-authenticator-rs`'s soft passkey, a dev-dependency. `GET /enroll` is the page where a
   person pastes their enrollment token to register their first passkey (`surfaces::enroll`,
   `src/passkeys.rs` for the ceremony table: 64 in flight, five minutes, used once); it opens no
@@ -406,7 +411,7 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   agent page and the verb page; `POST /agents/{ag}/alerts/{al}/choose` runs "save point, then
   unload" (the `unload` only on exit 0 `save_point_taken` with its report's digest) or
   `force-unload` as the person's own asks, and never acknowledges. **The connectors'
-  entries** (act 12, PR 2; `src/link/entries.rs`, migration `0020`): each line of
+  entries** (act 12, PR 2; `link::entries` in `weaver-connectors`, migration `0020`): each line of
   `admin.log` (with `own`, the service's `through_service`)
   and each connector's own failure is an `entry` frame (run drawn at start, sequence),
   sent by the connection's pump (`Connection::carry`, 16 unacknowledged at most), kept
@@ -470,10 +475,10 @@ and the register verbs (`authority.rs`, `verbs.rs`), the register of agents at t
 startup reset, epoch and observation landing (`listener.rs`), and the frame vocabulary the
 connectors build against (`frames.rs`). The seed's one dialed link, `wire.rs` and
 `src/bin/weaver-web-connector.rs`, left with it. **gate-con landed on 2026-10-01** (act 3):
-`src/bin/gate-con.rs` over `link::gate_con`, relaying through `adapters/gate.rs`, on the
+the program over `link::gate_con`, relaying through `adapters/gate.rs`, on the
 shared client half `link::client` (dial, verify, hello, heartbeat, bounded reads and writes,
 the reconnect policy of Spec 8). **admin-con landed on 2026-10-02** (act 6):
-`src/bin/admin-con.rs` over `link::admin_con`: the replay and `caught_up`, and the verb
+the program over `link::admin_con`: the replay and `caught_up`, and the verb
 plane, one verb at a time with its answer placed at the invocation, behind an `Invoker`.
 **The sudo invoker landed in act 9a** (#17): `link::sudo_invoker` and the process-wide
 slot; act 12 made the orderly stop invoke nothing. On the operator's rulings of 2026-11-26

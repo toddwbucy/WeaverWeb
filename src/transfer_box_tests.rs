@@ -81,7 +81,7 @@ async fn admin_con_on_paced(
             file.write_all(text.as_bytes()).unwrap();
         }
     }
-    let mut cfg = AdminConConfig::load(&path).unwrap();
+    let mut cfg = AdminConConfig::load_by(&path, &crate::link::client::Trust::invoking()).unwrap();
     cfg.stop_grace = Duration::from_secs(5);
     cfg.transfer_pace = pace;
     let agent: AgentId = cfg.link.agent_id.parse().unwrap();

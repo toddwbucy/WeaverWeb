@@ -72,7 +72,7 @@ fn the_matcher_finds_a_planted_key() {
     assert!(findings(b"a key's prefix named in prose").is_empty());
 }
 
-/// **No file under `src/` or `tests/` holds a key-shaped string.**
+/// **No file under `src/`, `tests/` or `crates/` holds a key-shaped string.**
 ///
 /// Perturbation (measured 2026-12-10): put the canary back as the
 /// key-shaped literal it was before this act, and the file is named.
@@ -80,7 +80,7 @@ fn the_matcher_finds_a_planted_key() {
 fn no_file_holds_a_key_shaped_string() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for dir in ["src", "tests"] {
+    for dir in ["src", "tests", "crates"] {
         walk(&root.join(dir), &mut files);
     }
     assert!(

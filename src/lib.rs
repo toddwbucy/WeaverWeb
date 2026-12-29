@@ -165,6 +165,7 @@ mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
 pub mod row_change;
+pub(crate) mod run_bytes;
 pub mod schema_file;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_adapter_tests;

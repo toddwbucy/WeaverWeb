@@ -15,15 +15,14 @@
 //! reads for whoever calls it.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::cycle::closed_words;
-use crate::link::catch::run_file;
 use crate::row_change::{self, Came, RowChange};
+use crate::run_bytes::RunBytes;
 use crate::store::{AgentId, Store};
 
 /// The turns a page opens on.
@@ -157,12 +156,12 @@ pub(crate) async fn read_within(
                 past.earlier = true;
                 break 'runs;
             }
-            let path = run_file(dir, agent.as_str(), &run.feed_id, run.run_n);
+            let bytes = RunBytes::of(dir, agent.as_str(), &run.feed_id, run.run_n);
             let (committed, run_n) = (run.file_bytes, run.run_n);
             // The join's own error is dropped: it could carry a panic's
             // message, and that message could carry a line's text.
             let found = tokio::task::spawn_blocking(move || {
-                read_run(path, run_n, committed, wanted, left, bounds.chunk)
+                read_run(bytes, run_n, committed, wanted, left, bounds.chunk)
             })
             .await
             .map_err(|_| anyhow::anyhow!("the read of run {run_n}'s file did not finish"))?;
@@ -202,7 +201,7 @@ pub(crate) struct OfRun {
 /// turns and `left` bytes. A file that is missing, short or failing is
 /// `unread`; what a short one still holds is read.
 pub(crate) fn read_run(
-    path: PathBuf,
+    of_run: impl Into<RunBytes>,
     run_n: u64,
     committed: u64,
     wanted: usize,
@@ -215,7 +214,7 @@ pub(crate) fn read_run(
         out: OfRun::default(),
         unloaded: false,
     };
-    if let Err(e) = backwards.file(&path, committed, left, chunk) {
+    if let Err(e) = backwards.file(&of_run.into(), committed, left, chunk) {
         // The kind alone: a number and a word, never a path or a line.
         tracing::warn!(run = run_n, kind = ?e.kind(), "a run's file could not be read");
         backwards.out.unread = true;
@@ -469,9 +468,16 @@ impl Backwards {
     /// Step back through the file a chunk at a time. The pieces of a line
     /// that crosses chunks are held until its start is met, so a line is
     /// parsed whole, and what is held never passes `left` and one chunk.
-    fn file(&mut self, path: &Path, committed: u64, left: u64, chunk: u64) -> std::io::Result<()> {
-        let mut file = std::fs::File::open(path)?;
-        let length = file.metadata()?.len();
+    fn file(
+        &mut self,
+        of_run: &RunBytes,
+        committed: u64,
+        left: u64,
+        chunk: u64,
+    ) -> std::io::Result<()> {
+        // Held open over every step, so all of them read one file.
+        let mut run = of_run.open()?;
+        let length = run.len()?;
         self.out.unread |= length < committed;
         let mut at = committed.min(length);
         // The line whose start is not met, its pieces last first.
@@ -484,8 +490,7 @@ impl Backwards {
             }
             at -= take;
             let mut bytes = vec![0; take as usize];
-            file.seek(SeekFrom::Start(at))?;
-            file.read_exact(&mut bytes)?;
+            run.read_exact_at(at, &mut bytes)?;
             self.out.bytes += take;
             let mut parts = bytes.split(|b| *b == b'\n').rev();
             let tail = parts.next().unwrap_or_default().to_vec();

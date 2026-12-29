@@ -89,7 +89,14 @@ async fn pull_into_paced(
     pace: Pace,
 ) -> (Status, Vec<serde_json::Value>, String) {
     let mut p = Printer::new("test", Vec::new(), Vec::new());
-    let status = setup_pull_paced(&mut p, config, into, pace).await;
+    let status = setup_pull_paced(
+        &mut p,
+        config,
+        &crate::link::client::Trust::invoking(),
+        into,
+        pace,
+    )
+    .await;
     let (lines, err) = lines_of(p);
     (status, lines, err)
 }
@@ -186,7 +193,9 @@ pub(crate) fn blob_at(root: &Path, blob: &str) -> PathBuf {
 
 /// A pull ask on the box's link, answered.
 async fn ask_pull(config: &Path, blob: &str, offset: u64) -> Pulled {
-    let link = crate::link::box_commands::setup_link(config).unwrap();
+    let link =
+        crate::link::box_commands::setup_link(config, &crate::link::client::Trust::invoking())
+            .unwrap();
     let ask = FromClient::Setup {
         agent: link.config().agent.clone(),
         plane: Plane::Admin,

@@ -1665,13 +1665,13 @@ mod tests {
     /// that does not parse as appended, and the second assertion fails.
     #[test]
     fn appended_only_where_the_version_parses_and_names_it() {
-        let text = crate::link::service_transcript_tests::appended();
+        let text = weaver_link::examples::appended();
         assert!(appended_in(Some(text.as_bytes()), "note"));
         assert!(!appended_in(Some(b"[[table]\nname = "), "note"));
         assert!(!appended_in(None, "note"));
         assert!(!appended_in(Some(text.as_bytes()), "routes"));
         // A table a prepared write names is held to the same origin.
-        let marked = crate::schema_file::access_tests::MARKED.as_bytes();
+        let marked = weaver_link::examples::MARKED.as_bytes();
         assert!(appended_in(Some(marked), "notes"));
         assert!(!appended_in(Some(marked), "plain"));
     }

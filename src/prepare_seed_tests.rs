@@ -29,7 +29,7 @@ use crate::surfaces::prepare::{SEED_STALE, carried, parse_seed, seed_why};
 use crate::verbs_tests::{Operated, operated_saying};
 
 /// The contract's example frame.
-const EXAMPLE: &str = crate::state_value::tests::EXAMPLE_FRAME;
+const EXAMPLE: &str = weaver_link::examples::EXAMPLE_FRAME;
 /// The save point the fake admin names.
 const SAVED: &str = "0004-20261211T140000Z.save-point";
 

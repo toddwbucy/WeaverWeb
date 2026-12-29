@@ -1,18 +1,17 @@
 //! conforms: web-the-webauthn-library-links-into-the-server-alone
 //!
-//! **The connectors carry no `libcrypto`** (design section 2): gate-con and
-//! admin-con run on agent boxes, where a new shared library is a
-//! provisioning change, so the WebAuthn library's OpenSSL is the server
-//! binary's alone. Two instruments: `ldd` on the binaries this build made,
-//! the server's showing the library is read at all; and the dependency graph
-//! of the install's connector build (`--no-default-features`, CLAUDE.md),
-//! which holds no `openssl-sys` at all.
+//! **The server's side of the connectors' measurements** (design section 2).
+//! What gate-con and admin-con link, and what their package's graph holds, is
+//! read beside them, in `crates/weaver-connectors/tests/connectors_link.rs`.
+//! Here stand the two that show those measurements can fail: the server's
+//! binary links `libcrypto`, so `ldd` is read; and the server's graph holds
+//! the parser and SQLite, so the graph is.
 //!
 //! conforms: web-the-connectors-build-holds-no-x509-parser
 //!
-//! **Nor the console's request parser** (Spec 8.1, 8.2): `x509-parser`,
-//! which the `enrollment` feature carries for the console to verify a box's
-//! requests, is in that graph neither, and is in the default graph.
+//! **And no program turns the packages' stand-ins on**, which the tests of
+//! both ends share; the rule of whose files a connector reads has no switch
+//! at all; and the staging tool alone uses the connectors' package.
 
 use std::process::Command;
 
@@ -21,11 +20,9 @@ fn ldd(binary: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// **This build's connectors link no `libcrypto`, and its server does**:
-/// the connectors are built with the `passkeys` feature on here, as `cargo
-/// test` builds them, and the linker drops the library they never call.
+/// **This build's server links `libcrypto`**, which shows that `ldd` is read.
 #[test]
-fn the_connectors_link_no_libcrypto_and_the_server_does() {
+fn the_server_links_libcrypto() {
     let Some(server) = ldd(env!("CARGO_BIN_EXE_weaver-web")) else {
         eprintln!("skipped: no ldd on this host");
         return;
@@ -34,68 +31,78 @@ fn the_connectors_link_no_libcrypto_and_the_server_does() {
         server.contains("libcrypto"),
         "the server binary links libcrypto, which shows ldd is read: {server}"
     );
-    for connector in [
-        env!("CARGO_BIN_EXE_gate-con"),
-        env!("CARGO_BIN_EXE_admin-con"),
-    ] {
-        let linked = ldd(connector).unwrap();
-        assert!(
-            !linked.contains("libcrypto") && !linked.contains("libssl"),
-            "{connector} links OpenSSL: {linked}"
-        );
-    }
 }
 
-/// **The install's connector build compiles no OpenSSL at all**: without
-/// the default features, `openssl-sys` is in no normal dependency of the
-/// package, so the connectors cannot link it whatever the linker does. Nor
-/// `x509-parser`, the console's request parser, nor SQLite (`rusqlite` and
-/// its bundled `libsqlite3-sys`, the `schema` feature's), which `ldd` cannot
-/// see, being compiled in (CodeRabbit on #443).
+/// **No program's build turns `stand-ins` on**: the feature stands in no
+/// normal dependency of the three packages. The tests' build turns it on, and
+/// the same reading finds it there, so the reading can fail.
 ///
-/// Perturbation (measured 2026-12-14): make `rusqlite` a dependency the
-/// default features do not gate, and the graph holds it.
-///
-/// Perturbation: make the parser a dependency the default features do not
-/// gate (rcgen's `x509-parser` feature in its own line), and the graph
-/// holds it.
+/// Perturbation: name the feature in the `weaver-link` line of any package's
+/// `[dependencies]`, and this names the package.
 #[test]
-fn the_connector_build_without_passkeys_holds_no_openssl() {
-    let output = Command::new(env!("CARGO"))
-        .args([
-            "tree",
-            "--locked",
-            "--offline",
-            "-e",
-            "normal",
-            "--no-default-features",
-            "--prefix",
-            "none",
-        ])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .expect("cargo runs");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let tree = String::from_utf8_lossy(&output.stdout);
-    assert!(tree.contains("weaver-web"), "the tree was read: {tree}");
-    for crate_name in [
-        "openssl-sys",
-        "webauthn-rs",
-        "x509-parser",
-        "rusqlite",
-        "libsqlite3-sys",
-    ] {
+fn no_program_turns_the_stand_ins_on() {
+    let features = |package: &str, edges: &str| {
+        let output = Command::new(env!("CARGO"))
+            .args(["tree", "--locked", "--offline", "-p", package, "-e", edges])
+            .args(["--prefix", "none"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("cargo runs");
         assert!(
-            !tree
-                .lines()
-                .any(|line| line.starts_with(&format!("{crate_name} "))),
-            "{crate_name} is in the connector build's graph"
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
+        String::from_utf8_lossy(&output.stdout).contains("feature \"stand-ins\"")
+    };
+    for package in ["weaver-web", "weaver-link", "weaver-connectors"] {
+        assert!(!features(package, "features,normal"), "{package}");
     }
+    assert!(features("weaver-web", "features,normal,dev"));
+}
+
+/// **A connector reads root's files alone, with no switch** (Spec 8.1): the
+/// package this test links is built with its stand-ins on, and the rule its
+/// programs read under still names owner 0. Its own test build alone takes
+/// the test's account, and that is no feature.
+///
+/// Perturbation: take the test's own account where the stand-ins are on too,
+/// and the owner is this test's.
+#[test]
+fn the_stand_ins_leave_whose_files_a_connector_reads() {
+    assert_eq!(weaver_connectors::link::client::Trust::connector().owner, 0);
+}
+
+/// **The staging tool alone uses the connectors' package** (Spec 8): it
+/// reads each config it composes with the connector's own loader. No other
+/// file of the server names the package outside a test.
+///
+/// Perturbation: name the package's `link::client` in any other file of the
+/// server's, and this names the file.
+#[test]
+fn the_staging_tool_alone_uses_the_connectors() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut dirs = vec![src.clone()];
+    let mut named = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+                // The one name in shared code: the tests' own paths to the
+                // package's modules.
+                let text = std::fs::read_to_string(&path)
+                    .unwrap()
+                    .replace("#[cfg(test)]\npub use weaver_connectors::", "");
+                if text.contains("weaver_connectors") {
+                    named.push(path.strip_prefix(&src).unwrap().display().to_string());
+                }
+            }
+        }
+    }
+    assert_eq!(named, ["stage.rs"]);
 }
 
 /// **The default graph holds the parser and SQLite**, so the measurement

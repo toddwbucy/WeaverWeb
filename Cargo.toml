@@ -69,7 +69,17 @@ name = "weaver-web"
 path = "src/bin/weaver-web.rs"
 required-features = ["passkeys", "enrollment", "schema"]
 
+[workspace]
+members = ["crates/weaver-link", "crates/weaver-connectors"]
+# A command that names no package takes all three.
+default-members = [".", "crates/weaver-link", "crates/weaver-connectors"]
+resolver = "3"
+
 [dependencies]
+# The language of the link, and the connectors, whose configs the staging
+# tool reads by the connectors' own reader (the brief of 2026-12-29).
+weaver-link = { path = "crates/weaver-link" }
+weaver-connectors = { path = "crates/weaver-connectors" }
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 askama = "0.14"
@@ -196,6 +206,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 ring = "0.17"
 
 [dev-dependencies]
+weaver-link = { path = "crates/weaver-link", features = ["stand-ins"] }
+weaver-connectors = { path = "crates/weaver-connectors", features = ["stand-ins"] }
 # A software authenticator for the passkey ceremonies' tests (act 11, PR 4b):
 # its soft passkey adds six crates beyond what webauthn-rs brings, none of
 # them in a build that is not a test's.

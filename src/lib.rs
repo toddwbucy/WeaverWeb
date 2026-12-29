@@ -89,7 +89,7 @@ pub mod hugging_face;
 #[cfg(all(test, feature = "passkeys"))]
 mod hugging_face_tests;
 /// Each log line's journal priority (#477).
-pub mod journal;
+pub use weaver_link::journal;
 #[cfg(all(test, feature = "passkeys"))]
 mod keys_tests;
 pub mod link;
@@ -199,7 +199,7 @@ mod stage_tests;
 mod staging_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod standing_tests;
-pub mod state_value;
+pub use weaver_link::state_value;
 #[cfg(test)]
 mod stop_tests;
 pub mod store;
@@ -218,7 +218,7 @@ mod test_log;
 mod timeouts_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod trace_settings_tests;
-pub mod traceview;
+pub use weaver_link::traceview;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 mod transfer_box_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]

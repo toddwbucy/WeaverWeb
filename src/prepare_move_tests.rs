@@ -2214,7 +2214,7 @@ async fn a_rules_table_is_left_out_of_the_install_and_said() {
     let bea = o.bea.clone();
     let on = o.rig.with_install_state();
     crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
-    let text = format!("{MOVED}\n{}", crate::schema_file::filter_tests::RULE);
+    let text = format!("{MOVED}\n{}", weaver_link::examples::RULE);
     let version = template(&s, &bea, &karl, "Ruled", &text).await;
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &version, None).await;
     laid(&o, &version).await;

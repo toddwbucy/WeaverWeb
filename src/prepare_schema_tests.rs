@@ -999,8 +999,8 @@ async fn no_grant_is_unknown_and_an_observer_cannot_write() {
 /// the rule's table says nothing.
 #[tokio::test]
 async fn a_search_index_and_a_rule_are_said_and_kept() {
-    use crate::schema_file::filter_tests::{RULE, SEARCH};
     use crate::surfaces::prepare_rows::RULE_SAID;
+    use weaver_link::examples::{RULE, SEARCH};
     let Some((o, _, _)) = prepared().await else {
         return;
     };
@@ -1078,7 +1078,7 @@ async fn a_search_index_and_a_rule_are_said_and_kept() {
 /// table as `read` alone, and the file of an append does not parse.
 #[tokio::test]
 async fn each_tables_access_is_said_and_kept() {
-    use crate::schema_file::access_tests::MARKED;
+    use weaver_link::examples::MARKED;
     let Some((o, _, _)) = prepared().await else {
         return;
     };

@@ -25,11 +25,13 @@
 
 pub mod capability;
 pub mod elections;
-pub mod refusal;
 pub mod render;
 pub mod reported;
-pub mod state_election;
+#[cfg(test)]
+mod state_election_tests;
 pub mod tunable_set;
+
+pub use weaver_link::declaration::{refusal, state_election};
 
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;

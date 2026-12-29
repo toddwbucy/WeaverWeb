@@ -903,7 +903,7 @@ async fn an_unrecovered_call_passes_the_relay_the_window_and_the_live_view() {
     )
     .unwrap();
     drop(file);
-    let cfg = AdminConConfig::load(&path).unwrap();
+    let cfg = AdminConConfig::load_by(&path, &crate::link::client::Trust::invoking()).unwrap();
     let (stop, shutdown) = tokio::sync::watch::channel(false);
     let (status_tx, mut status) = tokio::sync::watch::channel(LinkStatus::default());
     let backoff = Backoff {

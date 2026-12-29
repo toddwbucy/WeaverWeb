@@ -3035,6 +3035,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "weaver-connectors"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "futures",
+ "getrandom 0.4.3",
+ "libc",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "tracing",
+ "url",
+ "uuid",
+ "weaver-link",
+]
+
+[[package]]
+name = "weaver-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "libc",
+ "ring",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "weaver-web"
 version = "0.1.0"
 dependencies = [
@@ -3075,6 +3129,8 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "weaver-connectors",
+ "weaver-link",
  "webauthn-authenticator-rs",
  "webauthn-rs",
  "webauthn-rs-proto",

@@ -17,8 +17,9 @@
 //! guard is for. A call removed takes its entry with it.
 //!
 //! **What the scan reads.** The files the crate compiles, found by their
-//! module declarations from `src/lib.rs` and each binary under `src/bin/`;
-//! a `.rs` file under `src/` that no declaration reaches fails the test. In
+//! module declarations from `src/lib.rs` and each binary under `src/bin/`,
+//! in each of the three packages;
+//! a `.rs` file under a `src/` that no declaration reaches fails the test. In
 //! each, every comment, string and character literal is blanked, and every
 //! item or statement under `#[cfg(test)]`, or under a `cfg(all(..))` that
 //! names `test`, is dropped; such an attribute written inside a block
@@ -87,36 +88,148 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/hugging_face/pull.rs", "work", Reads),   // the idle puller's wait for its wake
     ("src/hugging_face/pull.rs", "download", Reads), // a read of a file's body
     ("src/hugging_face/pull.rs", "fetch", Reads),  // a fetch's answer, its body not read
-    ("src/link/admin_con.rs", "trace_full_worker", Socket), // trace_full's connection and answer, a fault past it
-    ("src/link/admin_con.rs", "dial_relay", Socket), // the confirming opening, short of the caller's deadline
-    ("src/link/admin_con.rs", "measure", Socket),
-    ("src/link/admin_con.rs", "measure", Socket),
-    ("src/link/admin_con.rs", "verify", Socket),
-    ("src/link/admin_con.rs", "run", Reads), // the ceiling's listing
-    ("src/link/admin_con.rs", "orderly_stop", Reads), // the slot's permit
-    ("src/link/admin_con.rs", "serve", Join), // the relay within the stop's grace
-    ("src/link/admin_con.rs", "relay", Join), // a verb's answer, `unknown` at the bound
-    ("src/link/admin_con.rs", "relay", Join), // the stop's grace
-    ("src/link/admin_con.rs", "drain", Socket),
-    ("src/link/admin_con.rs", "drain_feed", Socket), // the feed read to its idle before a verb
-    ("src/link/admin_service.rs", "open", Socket),   // the service's socket, connected
-    ("src/link/admin_service.rs", "open", Socket),   // the opening line, written
-    ("src/link/admin_service.rs", "open", Socket),   // the opening's answer, read
-    ("src/link/admin_service.rs", "ask_with_bytes", Socket), // a loop's line and bytes, written
-    ("src/link/admin_service.rs", "read_bytes", Socket), // a loop's bytes, read
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "trace_full_worker",
+        Socket,
+    ), // trace_full's connection and answer, a fault past it
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "dial_relay",
+        Socket,
+    ), // the confirming opening, short of the caller's deadline
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "measure",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "measure",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "verify",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "run",
+        Reads,
+    ), // the ceiling's listing
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "orderly_stop",
+        Reads,
+    ), // the slot's permit
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "serve",
+        Join,
+    ), // the relay within the stop's grace
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "relay",
+        Join,
+    ), // a verb's answer, `unknown` at the bound
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "relay",
+        Join,
+    ), // the stop's grace
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "drain",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/admin_con.rs",
+        "drain_feed",
+        Socket,
+    ), // the feed read to its idle before a verb
+    (
+        "crates/weaver-link/src/link/admin_service.rs",
+        "open",
+        Socket,
+    ), // the service's socket, connected
+    (
+        "crates/weaver-link/src/link/admin_service.rs",
+        "open",
+        Socket,
+    ), // the opening line, written
+    (
+        "crates/weaver-link/src/link/admin_service.rs",
+        "open",
+        Socket,
+    ), // the opening's answer, read
+    (
+        "crates/weaver-link/src/link/admin_service.rs",
+        "ask_with_bytes",
+        Socket,
+    ), // a loop's line and bytes, written
+    (
+        "crates/weaver-link/src/link/admin_service.rs",
+        "read_bytes",
+        Socket,
+    ), // a loop's bytes, read
     ("src/link/catch.rs", "send", Channel), // the catch's frames, owed and sent again where one waits past it
-    ("src/link/client.rs", "connect", Socket),
-    ("src/link/client.rs", "ask_within", Socket), // a setup ask, dial to answer
-    ("src/link/client.rs", "pull_within", Socket), // a pull, dial to its `serving` line
-    ("src/link/client.rs", "start", Socket),
-    ("src/link/client.rs", "start", Socket),
-    ("src/link/client.rs", "start", Channel), // the heartbeat
-    ("src/link/client.rs", "carry", Channel),
-    ("src/link/client.rs", "send", Channel),
-    ("src/link/client.rs", "close_within", Join), // the writer
-    ("src/link/exchange.rs", "run", Socket),      // the box's word, under the authority lock
-    ("src/link/gate_con.rs", "serve", Channel),   // the turns declined at the grace
-    ("src/link/gate_con.rs", "serve", Join),      // the turns in flight at the grace
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "connect",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "ask_within",
+        Socket,
+    ), // a setup ask, dial to answer
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "pull_within",
+        Socket,
+    ), // a pull, dial to its `serving` line
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "start",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "start",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "start",
+        Channel,
+    ), // the heartbeat
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "carry",
+        Channel,
+    ),
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "send",
+        Channel,
+    ),
+    (
+        "crates/weaver-connectors/src/link/client.rs",
+        "close_within",
+        Join,
+    ), // the writer
+    ("src/link/exchange.rs", "run", Socket), // the box's word, under the authority lock
+    (
+        "crates/weaver-connectors/src/link/gate_con.rs",
+        "serve",
+        Channel,
+    ), // the turns declined at the grace
+    (
+        "crates/weaver-connectors/src/link/gate_con.rs",
+        "serve",
+        Join,
+    ), // the turns in flight at the grace
     ("src/link/gate_enrollment.rs", "within", Reads), // the agent's enrollment lock, a mutex in memory
     ("src/link/listener.rs", "write_transfer", Reads), // a read permit, a semaphore
     ("src/link/listener.rs", "write_transfer", Join), // a cache read, its thread not cancelled
@@ -154,13 +267,41 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Resendable), // `take_entry`
-    ("src/link/pair_client.rs", "written", Socket),
-    ("src/link/pair_client.rs", "last_word", Socket),
-    ("src/link/pair_client.rs", "next", Socket),
-    ("src/link/pair_client.rs", "dial_from", Socket),
-    ("src/link/pair_client.rs", "over", Socket),
-    ("src/link/pair_client.rs", "over", Socket),
-    ("src/link/pair_client.rs", "over", Socket),
+    (
+        "crates/weaver-connectors/src/link/pair_client.rs",
+        "written",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/pair_client.rs",
+        "last_word",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/pair_client.rs",
+        "next",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/pair_client.rs",
+        "dial_from",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/pair_client.rs",
+        "over",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/pair_client.rs",
+        "over",
+        Socket,
+    ),
+    (
+        "crates/weaver-connectors/src/link/pair_client.rs",
+        "over",
+        Socket,
+    ),
     ("src/link/pairing.rs", "take", Channel), // a waiting connection's answer to a probe
     ("src/link/pairing.rs", "take_chosen", Channel), // the chosen connection's answer to its probe
     ("src/link/pairing.rs", "send", Socket),
@@ -168,15 +309,43 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/pairing.rs", "serve", Socket),
     ("src/link/pairing.rs", "serve", Socket),
     ("src/link/register.rs", "authority_lock_by", Reads), // the pool's checkout for the authority lock
-    ("src/link/relay.rs", "dial", Socket), // the request within a second of the service's open
-    ("src/link/relay.rs", "dial", Socket),
-    ("src/link/service_invoker.rs", "ask_verb", Socket), // the baseline's run answer
-    ("src/link/service_invoker.rs", "ask_verb", Socket), // each line of a listing, within line_wait
-    ("src/link/service_invoker.rs", "poll_once", Socket), // a `run` poll's answer, read
-    ("src/link/service_invoker.rs", "read_named_loop", Socket), // each line of a loop's read, within line_wait
-    ("src/link/service_invoker.rs", "list_loops", Socket), // each line of the loops' list, within line_wait
-    ("src/link/service_invoker.rs", "read_prompt", Socket), // each line of a prompt's read, within line_wait
-    ("src/link/setup_pull.rs", "fetch", Socket), // a transfer's read, within the stall bound
+    ("crates/weaver-connectors/src/link/relay.rs", "dial", Socket), // the request within a second of the service's open
+    ("crates/weaver-connectors/src/link/relay.rs", "dial", Socket),
+    (
+        "crates/weaver-connectors/src/link/service_invoker.rs",
+        "ask_verb",
+        Socket,
+    ), // the baseline's run answer
+    (
+        "crates/weaver-connectors/src/link/service_invoker.rs",
+        "ask_verb",
+        Socket,
+    ), // each line of a listing, within line_wait
+    (
+        "crates/weaver-connectors/src/link/service_invoker.rs",
+        "poll_once",
+        Socket,
+    ), // a `run` poll's answer, read
+    (
+        "crates/weaver-connectors/src/link/service_invoker.rs",
+        "read_named_loop",
+        Socket,
+    ), // each line of a loop's read, within line_wait
+    (
+        "crates/weaver-connectors/src/link/service_invoker.rs",
+        "list_loops",
+        Socket,
+    ), // each line of the loops' list, within line_wait
+    (
+        "crates/weaver-connectors/src/link/service_invoker.rs",
+        "read_prompt",
+        Socket,
+    ), // each line of a prompt's read, within line_wait
+    (
+        "crates/weaver-connectors/src/link/setup_pull.rs",
+        "fetch",
+        Socket,
+    ), // a transfer's read, within the stall bound
     ("src/listen.rs", "bounded", Socket),
     ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the connections' tasks, abandoned past it, the warning counting them
     ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
@@ -745,10 +914,28 @@ fn calls_in(file: &str, code: &[char]) -> Vec<Call> {
 
 /// **Every call compiled outside test**, in file then line order, the
 /// files found from the crate's roots by their module declarations.
-fn calls(crate_dir: &Path) -> Vec<Call> {
-    let src = crate_dir.join("src");
+fn calls(root: &Path) -> Vec<Call> {
+    ["", "crates/weaver-link", "crates/weaver-connectors"]
+        .iter()
+        .flat_map(|package| calls_of(root, &root.join(package)))
+        .collect()
+}
+
+/// A file's text, with a stand-in's attribute read as a test's: the packages'
+/// `stand-ins` are the tests' own, and no program turns them on
+/// (`tests/connectors_link.rs`).
+fn source(file: &Path) -> String {
+    std::fs::read_to_string(file).unwrap().replace(
+        r#"#[cfg(any(test, feature = "stand-ins"))]"#,
+        "#[cfg(test)]",
+    )
+}
+
+/// One package's calls, each file named from the repository's root.
+fn calls_of(crate_dir: &Path, package: &Path) -> Vec<Call> {
+    let src = package.join("src");
     let mut work: Vec<(PathBuf, bool, bool)> = vec![(src.join("lib.rs"), true, false)];
-    for entry in std::fs::read_dir(src.join("bin")).unwrap() {
+    for entry in std::fs::read_dir(src.join("bin")).into_iter().flatten() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "rs") {
             work.push((path, true, false));
@@ -756,7 +943,7 @@ fn calls(crate_dir: &Path) -> Vec<Call> {
     }
     let (mut production_files, mut test_files) = (BTreeSet::new(), BTreeSet::new());
     while let Some((file, root, under_test)) = work.pop() {
-        let all = code(&std::fs::read_to_string(&file).unwrap());
+        let all = code(&source(&file));
         let kept = if under_test { None } else { production(&all) };
         let live = kept.as_deref().map(declared).unwrap_or_default();
         for name in declared(&all) {
@@ -800,7 +987,7 @@ fn calls(crate_dir: &Path) -> Vec<Call> {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        let kept = production(&code(&std::fs::read_to_string(file).unwrap())).unwrap();
+        let kept = production(&code(&source(file))).unwrap();
         found.extend(calls_in(&rel, &kept));
     }
     found

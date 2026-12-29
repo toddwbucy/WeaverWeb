@@ -3204,7 +3204,16 @@ written or at the teardown:
   verb's own answer carries no reset, and the trace's `unload` event's
   `forced` says by its own definition nothing of a save point lost, so a
   forced unload's loss is the `forced-unload` reset of the load after it and
-  is not inferred from the unload.
+  is not inferred from the unload;
+- `save_point_unsure`: a load started from a save point that the list of section 7.13 does not
+  hold, or holds otherwise, or that a pack is sealed to and the agent cannot load. Raised once
+  ever for one agent and digest. It blocks nothing and has no options;
+- `pack_missing`: a sealed pack of section 7.13 is not at its place, or its bytes are not the
+  sealed ones, or a loose file beside it is not the one packed. No options: a person puts the file
+  back from a backup. A pack whose loose files still stand never raises it, since those runs are
+  loose again.
+
+**The last two come with section 7.13's own acts**, whose migration adds them to the kinds.
 
 ```graph
 node: web-the-not-asked-alert-says-which-bound-passed
@@ -11777,7 +11786,8 @@ turns its page placed.
   none stands, how the turn closed. **A line stands where a run begins**, "A new conversation
   began", with its date, since each load starts a run and the turns before it are still the
   agent's.
-- **The read** is the runs' files, the newest run first and each from its end, until 20 turns
+- **The read** is the runs' files, or their packs' pieces (section 7.13), the newest run first
+  and each from its end, until 20 turns
   are found or 8 MiB is read over them all, so no index and no migration is needed. A turn
   whose start lies before what was read is left out, and a line says that earlier turns are
   kept in the trace.
@@ -14096,9 +14106,10 @@ bytes are no break and the line is kept once, since the service sends the same b
 time it sends a line (contract section 8.5.1). **The line at the highest stored**, which
 every new connection carries again since `feed_next` names it, is compared by its sha256,
 the catalog's digest of it, and never read from its file; a line below it is read from its
-file a line at a time, so what is held in memory is one line whatever the file's size, and a
-run's file can be gigabytes. **The server acknowledges a line only once it is
-written and synced** (the file's data synced to its storage, then the feed's catalog row
+file, or from its pack (section 7.13), a line at a time, so what is held in memory is one line
+whatever the file's size, and a run's file can be gigabytes. **The server acknowledges a line
+only once it is written and synced** (the file's data synced to its storage, then the feed's
+catalog row
 naming it as the last line written committed), so `taken` means stored, as section 8.5.3
 defines it, and Weaver Web adds no loss to section 8.5.5's. **A file holds what was
 committed before it, and nothing more**: what was committed is the catalog's length for
@@ -14165,7 +14176,9 @@ files hold (its number, hash and body, and the feed file's length), each run's r
 its file holds, a run whose `end` the files lost open again, and a run that starts past that
 line read as not yet caught until its `run` line comes again, and where a new instance
 closes it first, said as a run whose lines were not caught; no break is kept, and
-`feed_next` names that line, so the service carries the rest again. **What the catalog
+`feed_next` names that line, so the service carries the rest again. **A packed run has no
+file by right** (section 7.13): the start leaves it out of this check, as it leaves a dropped
+one, and sets no feed back below its last line, by the hash its row keeps. **What the catalog
 names and the store no longer holds is otherwise a loss, said**: a feed's folder gone where
 its rows name lines stored, or a file shorter than its row that is not set back, is a
 `lost` break, "the trace store holds no folder for feed {feed}: every line it stored, through
@@ -14296,7 +14309,7 @@ from: weaver-web
 to: web-the-catch-is-open-before-a-door-accepts
 ```
 
-**One file per run**,
+**One file per run**, until section 7.13 packs it,
 from its `run` line through its `end` line, and one per feed for the lines outside every run
 (the `feed` line, a `gap` or `on_full` between runs). A run's file is named by its feed's
 identity and the number of its `run` line, never by the `load` event's `run`, which follows
@@ -14558,10 +14571,12 @@ the agent, audited as the other operator writes are:
   answer to the first ask and does not take it, `unknown`. The refusal words a connector can
   meet at version 11 are twenty-one, each spelled in a test as the contract's section 8.2
   spells it. A test that checks the fake service alone says so where it stands.
-- **Keeping or dropping a run's trace**: every run is kept until a person drops it. A drop
+- **Keeping or dropping a run's trace**: every run is kept until a person drops it, or deletes
+  the pack that holds it (section 7.13). A drop
   removes the run's file and keeps its catalog row, marked dropped with who, when and the
   drop's first record (migration `0082`), its first `prev` and its end hash kept, so the
-  chain around it can still be checked. A run whose file is being written is not dropped;
+  chain around it can still be checked. A run whose file is being written is not dropped, and a
+  packed run is not dropped by itself (section 7.13);
   a run whose `end` was never caught is closed when its feed closes at a new instance, and
   can be dropped from then, a run closed by the next `run` line with no `end` as well: its
   last line's hash is kept nowhere but its file, so while its feed is open the start would
@@ -14600,8 +14615,8 @@ the agent, audited as the other operator writes are:
   and no `from` asks for, taking that line as held by the hash its row keeps; a dropped
   run's line that comes again is said as dropped, never compared or said as one the catch
   never held; and the store's page says who dropped the run and when. **This manual drop
-  is the first form of the operator's keep-or-drop setting**: a retention rule, when one
-  is ruled, takes its place beside it, under the same audit.
+  is the first form of the operator's keep-or-drop setting**: the retention rule of section
+  7.13 stands beside it, under the same audit.
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -14799,6 +14814,267 @@ edge: asserts
 from: weaver-web
 to: web-the-faces-asks-are-carried-from-the-server
 ```
+
+### 7.13 Data retention: old traces packed and sealed to a save point
+
+**Three rulings of 2026-12-29, the operator's:**
+
+1. **Old traces are packed and sealed to a save point.** For Weaver Web's records this replaces
+   the ruling of 2026-10-06 that a trace and its state are not tied together after an unload.
+   That ruling stands in WeaverAgent's `weaver-trace-PRD`, whose words are WeaverAgent's to
+   change.
+2. **A person may delete a pack**, with the grant that a drop of a run needs (section 7.11).
+3. **The time counts whole days, and one day is the shortest.** Nothing finer is built.
+
+**The words.** A **run** is what the trace holds from one load to its end: one file and one row
+(section 7.11). A **save point** is the agent's saved state, named by its SHA-256. A **seal** is
+the save point a pack ends at: the pack names it, and the agent keeps it. A run is **loose** where
+its file stands by itself, as section 7.11 writes it.
+
+**The list of save points is read from the trace.** A `save_point` line carries the digest, the
+name, the run, the sequence and the turn, and it stands before the `unload`. A `load` that restored
+a save point carries `lineage`: its digest, and the run, the sequence and the turn that made it
+(WeaverAgent's trace Spec, section 3). A load that started from nothing, or from an install that
+kept nothing, carries no `lineage`. After a crash the load carries `reset` too, with the run that
+did not end cleanly. Weaver Web keeps it in two places:
+
+- A table `save_point`, one row for each agent and digest: the name, the run and line that made
+  it, the turn, the time, and whether Weaver Web saw it made or only heard of it from a later
+  load.
+- On the run's row: the save point it started from, the last one it made, the line of its
+  `unload`, the time it ended, and how far its file has been read for this. And what its `load`
+  says of the run before it: which run did not end cleanly, the reason, and what of it was
+  landed.
+
+The runs are then the lines of a tree and the save points are its forks. The pack before a pack is
+read from this tree.
+
+**What a new line says is written in the catalog's own transaction that names the line**, the one
+the acknowledgement waits for, so a stop never leaves one without the other. Where the start sets a
+run back to a shorter file (section 7.11), the same write takes back what the lines past that end
+had said. **Old traces are read once**, by the retention job (below), one file at a time and line
+by line, and the row says when a file is done. A stop begins that file again. A dropped run cannot
+be read: its row says so, and what is known of it comes from the load after it.
+
+**When a pack may be made.** All of these hold for each run in it:
+
+1. It is finished, so no line can still come for it: its `end` is stored, or a later run stands
+   in its feed, or its feed is closed.
+2. Its end is older than the days set for the agent ("Pack traces older than", below). The end is
+   the time its `unload` line carries, or where none is stored the time of the first line of the
+   run after it. A day is 24 hours. With no `unload` line and no run after it, it waits.
+3. Its file has the length its row says, and no `lost`, `chain` or `twice` break stands on a line
+   of it (section 7.11). A `skipped` or `gone` break, a gap and a malformed line do not stop a
+   pack: no later act brings those lines, and the manifest names them.
+4. It is not in a pack, and nobody dropped it.
+
+**And the last run in it is the seal's**: a `save_point` of its own stands before its `unload`. A
+run in between may have made none, as a diagnostic load, a forced unload or a crash leaves it. It
+goes along in its place, and the manifest says that it made none.
+
+**A run is never cut.** A save point taken in the middle of a run is listed in the pack and is not
+a seal. **A pack begins after the last seal on its branch and ends at the newest save point these
+rules reach.** At most one pack is sealed for an agent in 24 hours. A run that rule 3 refuses stops
+the packs of that branch there: the page says which and why, and a person drops the run, which the
+next pack then names as dropped, or leaves it. **The page names each run that is old enough and not
+packed, with its reason.** A pack never covers up a loss.
+
+**One pack is one plain tar file.** It holds `manifest.json` first, then each run's file,
+compressed by itself, under a name that says its feed and its number, since each feed counts its
+runs anew. Any machine opens it with `tar` and one more standard program, without Weaver Web. The
+program that compresses is not decided, and the manifest names it.
+
+**A run is compressed in pieces**, each of whole lines, at most 4 MiB of them or one line where a
+line is longer, each piece complete by itself and all one after another. Both programs in question
+read such a file as one. The manifest gives for each piece its first line, where it begins, its
+length and its length unpacked. So a reader that wants a run's last turns, or one line of it,
+unpacks the pieces it needs and never a run of gigabytes.
+
+**A feed's own file, `feed.ndjson`, is never packed.** It stays loose, and goes with the feed's
+last run as section 7.11 says. A packed run is still one of the feed's, and one whose pack was
+deleted is not.
+
+**The serial number** is `pk-` and 16 hex digits, and the file is named by it. A person is shown a
+plain count beside it: "pack 3 of this agent". **The file stands at `<trace
+store>/<agent>/packs/`**, beside the feeds' folders and in none of them. The start's walk of
+section 7.11 looks into feed folders alone, so it touches nothing there. A copy of the trace store
+takes the packs with it.
+
+**The manifest** holds:
+
+- the format's version, the serial number, the agent, and when and by what version of Weaver
+  Web the pack was made;
+- the seal (digest, name, run and turn), and the seal of the pack before it, or that there is
+  none;
+- each feed: its identity, its instance and its place among the agent's;
+- each run: its feed and number, the trace's name for it, first and last line, how it ended,
+  length, the SHA-256 of its whole file, the save points in it and the one it started from, and
+  its pieces;
+- **what is missing**: each dropped run, with who and when, each run that ended without a save
+  point, and each gap the trace itself reports.
+
+The SHA-256 of a run's whole file is new. It is made while packing and checked against the chain of
+the lines, which already proves each line to the one before.
+
+**The order of the writes:**
+
+| Step | What is done | A stop right after it leaves | The next start |
+|---|---|---|---|
+| 1 | A row "being made" with the serial number, the runs and the seal | The row alone | Goes on with it |
+| 2 | The mark is asked of admin under that number, and admin answers that it stands | The row and a mark | Asks once more, which is no fault, and goes on |
+| 3 | The file is written beside its place, under a name that ends `.part`, and synced | A part file | Deletes it and begins again |
+| 4 | The part file is read back from the disk: every run is unpacked and compared with its loose file, byte for byte | The same | The same |
+| 5 | It is renamed to its place, and the folder is synced | A whole file, the row "being made" | Compares again, and goes on |
+| 6 | **One transaction:** the pack is "sealed" with its length and SHA-256, each run's row names it and keeps the SHA-256 of its whole file and the hash of its last line, and the audit has its record. It is refused where a run's length is no longer the one packed | The pack and the loose files | Nothing: they stay for step 7 |
+| 7 | **Seven days later** the pack's whole SHA-256 is checked, then the loose files are removed, each only where its length is the packed copy's, and the folder is synced | Some loose files | Removes the rest by the same rule |
+
+Where admin answers that the save point is not there, the row ends as "not made", with the reason,
+and the job takes the next save point on that branch. **Every other way out ends the row the
+same**: another refusal of admin's, an agent retired or away for a day, a compare that fails, a
+pack refused at step 6. The part file goes, or the renamed one, the mark is taken off once the
+agent answers, and the loose files stand as before. The job tries again a day later at the
+earliest. **Until step 6 every reader reads the loose file, and after it the pack.** At no moment
+does a line stand in neither. Where the free space is under twice what the pack can need at most,
+nothing begins, and the page says so. From step 1 a drop of a run in the pack is refused: "this run
+is being packed".
+
+**The loose files stay seven days after the seal, for a restore's sake** (section 8.5). The dump is
+taken first and the trace store is copied after it, so a pack may be sealed between the two. The
+restored database then knows nothing of that pack, and it finds the loose files where it knows them
+to be. Seven is the number of daily dumps that are kept. So a pack frees space a week after it is
+made. A pack file that no row names is never read into the list and never deleted: the page names
+it with the mark it may have at the agent, which a person may take off, and the job makes a new
+pack of those runs under a new number. **The other way round**, a database newer than the store, a
+sealed pack is not there. Where each of its runs still has its loose file with the SHA-256 its row
+keeps, the start sets the pack to "not made" and the runs are loose again.
+
+**One job in the server makes packs**, for all agents, one pack at a time. It wakes at the start,
+after an `unload` is stored, and once an hour. It reads and writes at low speed, and stops at once
+when the server stops. The catch never waits for it. In the audit it is the principal `server` by
+the method `server`, and its action names the pack. Its first record stands before its first write
+(section 2.13). The record names the pack and the setting's version, and so the person who set it:
+who decided a pack always ends at a person.
+
+**Every reader of a run's file goes through one function** that gives a run's bytes, loose or
+packed. A test fails where a second place builds the path of a run's file.
+
+| Reader | With a packed run |
+|---|---|
+| The start's check for short and missing files (section 7.11) | The run is left out, as a dropped one is. Its last line and hash stay on its row, so the feed's end is still known, and no start sets the feed back below it |
+| The start's removal of files | A loose file of a packed run is the rest of step 7: it is left to that step. One whose length is not the packed copy's is kept, and an alert says so |
+| The start's check of packs | Each sealed pack stands with its length. Where one does not, and its loose files are gone, its row says "missing" with the time, an alert is raised, nothing is deleted, and every page says of its runs "lost with pack 3, missing since" that time. A start or the job that finds it whole again takes that back. The job checks the whole SHA-256, one pack an hour, so the start stays quick, and a pack that fails it is missing in the same way |
+| A line that comes a second time | Compared with the pack, the one piece that holds it |
+| The past talk | Reads the run's last pieces, newest first, within its bounds of 20 turns and 8 MiB unpacked |
+| A person's drop of one run | Refused: the page offers to delete the pack |
+| The trace store page | Shows the run "in pack 3", with the packed size, and a list of packs |
+| The hooks' read of one turn (section 2.17) | Reads through the one function |
+
+**Deleting a pack** is a person's act, an `operator` holder's as a drop is, and it says what goes
+with it. It is written in this order:
+
+| Step | What is done | A stop right after it leaves | The next start |
+|---|---|---|---|
+| 1 | **One transaction:** the row says "being deleted", with who and when, each of its runs is marked dropped with the same record, and the audit has that record | The row, and the whole file | Goes on with step 2 |
+| 2 | The file is removed, and each loose file of its runs that still stands, and the folders are synced | The row, and some files or none | Sees "being deleted", reports no loss, and goes on with step 3 |
+| 3 | **One transaction:** the row says "deleted", and that the mark at the agent is still to go, and the audit has its outcome | The mark | Goes on with step 4 |
+| 4 | The mark is taken off once the agent is connected, and the row says so | Nothing | Nothing |
+
+From step 1 no reader opens the pack, and the page says "being deleted". **To every reader the runs
+of a deleted pack are dropped runs** (section 7.11): their rows stay, with who and when, no start
+reports their files as lost, and a line of theirs that comes again is not compared. Where the last
+run of a closed feed goes in this way, step 1 takes the feed's own file too, by the drop's rule,
+and step 2 removes it.
+
+**A crash.** A crashed run has no save point of its end. The next load says `reset`, with the
+reason `no-clean-unload`, and starts from an older one. (The reason `forced-unload` is a forced
+unload's: the words are then "ended by a forced unload" and not "ended in a crash".) What of the
+crashed run lives on, that `load` line says, and the page and the manifest repeat it as one of
+three:
+
+- the load says how many changes it landed over the save point, and the last of their sequence
+  numbers (WeaverAgent's #966, its state Spec section 3.1): "ended in a crash. Its changes up to
+  line N live on in the next run, M of them";
+- the load says none, as where an older save point was named: "ended in a crash. Nothing of it
+  lives on";
+- the load says nothing of it, as every load before write-behind: "ended in a crash. The next
+  load does not say that anything of it lives on".
+
+Where a run has no `unload` line and the load after it has no `reset`, or cannot be read since its
+run was dropped, the words are "nothing says how this run ended".
+
+**The crashed run goes into one pack with the run whose `load` said so**, whichever of the three it
+is, and never into another. Where its changes were landed, the save point that seals the pack holds
+the changes of both. Where no next run stands yet, or the next one stays loose, it waits with it,
+and the page says why. Where the next run was dropped, the crashed run goes into the next pack of
+its branch without it, and the manifest says so.
+
+**The other cases:**
+
+- **A restore of an older save point.** The tree forks there. Each pack follows one branch from
+  seal to seal. The branch that was left is packed up to its own last save point, and sealed to
+  that one where it still stands. Where it does not, those runs stay loose, and the page says
+  why.
+- **A new root.** An install that keeps nothing starts a new tree. The manifest says there is no
+  pack before it. What came before is packed as its own branch.
+- **A save point Weaver Web never saw made**, its run dropped or its line lost, can be a start
+  and never a seal.
+- **An agent that never unloads** makes no pack, and the page says "nothing to pack: this run has
+  not ended".
+- **A diagnostic load** takes no save point, writes no changes file and reads none. It goes into
+  the pack of the runs around it, and the manifest says that nothing of it lives on.
+
+**Warnings at a load.** When a `load` line is stored, Weaver Web compares it with the list and
+never blocks. It raises `save_point_unsure` (section 2.14) where:
+
+1. the list holds no save point of that digest that Weaver Web saw made;
+2. the run and turn it names for that digest are not the list's; or
+3. it is a pack's seal, and admin's list, which the server asks once after the `load`, does not
+   hold that digest or says that its file cannot be loaded.
+
+The first two wait until the agent's old traces are read, and none is raised for the load of the
+first run the store holds of the agent, whose save point was made before it. Each is raised once
+ever for one agent and digest, as `data_lost` is for one run. The list keeps a save point whose run
+was dropped or whose pack was deleted, so neither brings a warning.
+
+A load from an older save point is no warning: the page shows the new branch.
+
+**The two settings** stand under "Data retention", on the agent's page and at an agent's creation.
+**This document's election of 2026-12-29: an `operator` holder on the agent sets both, and sets and
+removes a person's mark.**
+
+- **"Pack traces older than"**, in days, off until set, one row for each agent with a version
+  and who set it. It never leaves Weaver Web. Before it is set on, the page says what will
+  happen: how many runs, how large, and what the first pack ends at. Off again stops new packs
+  and unpacks nothing.
+- **"Save points to keep on the agent"** lives with the agent. Weaver Web shows the number
+  admin answers, with its time, and asks for a change. Where the agent is away, the page shows
+  the last answer as old, and a change is refused with "the agent is not connected". Nothing is
+  queued. The page says: "A smaller number removes nothing now. Save points go at the next
+  clean unload."
+
+At an agent's creation the two are kept with the plan (section 2.9) and applied after the first
+load: the time is Weaver Web's own row, and the number is then asked of admin.
+
+**The ask of admin waits for WeaverAgent's contract.** The exact words are that contract's. What
+Weaver Web asks of it:
+
+- `list-save-points` answers `keep` too, and for each save point its `marks`.
+- One new ask, `keep-save-points`, which does one of three things: sets the number, puts a mark,
+  or takes one off. A mark names the save point's digest and its owner, `person` or a pack's
+  serial number, so a person's mark and a pack's mark are two, and taking one off leaves the
+  other. A marked save point is kept.
+- Its answers: done, with the state after it; "this save point is not here"; or refused with a
+  word. Asking the same twice is no fault.
+- It goes through admin, writes one line in its log, changes admin's small file of these and
+  nothing else, and is a verb of its own to grant.
+
+**No pack is made for an agent whose admin lacks the ask**, since no seal would be kept. Its traces
+stay loose, and the page says "needs a newer agent". Nor is one begun for a retired agent: the page
+says "retired: nothing more is packed". Its runs are dropped one by one as today, and the packs it
+has stay until a person deletes them.
+
+**Not in this section:** a copy of the save point on Weaver Web. The manifest's format version
+leaves a place for it.
 
 ## 8. Placement and the link
 
@@ -17723,7 +17999,8 @@ trace store are taken at one point in time and restored together, since a databa
 restored alone cuts the trace's files back to the lengths it names. The dump runs once a
 day, so a backup runs it by hand just before it takes the trace store: lines caught after
 the dump are found again at a restore's start only in each agent's latest feed, and cut
-from every other (the operator's guide, `docs/operator/install.md`, "Taking a backup").
+from every other, and the loose files of a pack sealed after the dump still stand
+(section 7.13) (the operator's guide, `docs/operator/install.md`, "Taking a backup").
 Where `trace_store` or `authority_dir` names another folder, that folder is the one taken
 and restored.
 
@@ -17754,8 +18031,9 @@ owner, was not run.
 
 - `trace/<agent>/<feed>/run-<n>.ndjson` and `trace/<agent>/<feed>/feed.ndjson`: the
   trace store, `trace_store`'s default (section 7.11), a folder per agent and in it one
-  per feed. It is the only copy of every agent's trace, since an agent keeps its lines
-  only until Weaver Web acknowledges them.
+  per feed, and `trace/<agent>/packs/` beside them for the packs of section 7.13. It is
+  the only copy of every agent's trace, since an agent keeps its lines only until Weaver Web
+  acknowledges them.
 - `state/`, Weaver Web's own records and its authority:
   - `state/authority/`, `authority_dir`'s default (section 8). Every pairing's credential
     is minted under it, so a backup of `state/` holds the authority's private key and is

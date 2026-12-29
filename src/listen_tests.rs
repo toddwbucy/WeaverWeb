@@ -76,7 +76,7 @@ fn days(n: i64) -> time::Duration {
     time::Duration::days(n)
 }
 
-fn with(origin: Option<&str>, pair: Option<(PathBuf, PathBuf)>) -> ServerConfig {
+pub(crate) fn with(origin: Option<&str>, pair: Option<(PathBuf, PathBuf)>) -> ServerConfig {
     let mut c = cfg();
     c.origin = origin.map(str::to_owned);
     if let Some((cert, key)) = pair {

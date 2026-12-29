@@ -22,6 +22,8 @@ mod alerts_tests;
 pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
+#[cfg(test)]
+mod browser_certificate_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod chat_tests;
 pub mod claude;

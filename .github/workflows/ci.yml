@@ -89,7 +89,7 @@ jobs:
       # What the tests start. A missing one fails here, by name.
       - name: the programs the tests start
         run: |
-          for program in curl git ldd python3 systemd-analyze unshare; do
+          for program in curl git ldd openssl python3 systemd-analyze unshare; do
             command -v "$program" || { echo "::error::$program is not installed"; exit 1; }
           done
           pkg-config --exists openssl

@@ -1,10 +1,11 @@
 # Installing Weaver Web: the operator's guide
 
 This guide is the operator's side of the install. The units, the staging tool and its
-parameters are stated in `docs/weaver-web-Spec.md` section 8.1, and where Weaver Web keeps
-its data in section 8.5. This first part covers storage: where the data stands, how to lay
-it out, how much room it needs, and how to back it up and restore it. Every command that
-changes the machine runs with root's authority unless it says otherwise.
+parameters are stated in `docs/weaver-web-Spec.md` section 8.1, and where Weaver Web
+keeps its data in section 8.5. Signing in with a passkey, and the certificate it needs,
+is `docs/operator/signing-in.md`. This first part covers storage: where the data stands,
+how to lay it out, how much room it needs, and how to back it up and restore it. Every
+command that changes the machine runs with root's authority unless it says otherwise.
 
 ## Storage
 

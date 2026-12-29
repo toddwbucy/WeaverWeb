@@ -503,8 +503,9 @@ impl Store {
 
     /// **A person disabled by an admin**, at the version the page read:
     /// their outstanding tokens revoked in the same write, refused where it
-    /// would leave no enabled person holding a live admin grant. Their
-    /// sessions end at their next use, which reads the person disabled.
+    /// would leave no enabled person holding a live admin grant. **Their open
+    /// sessions end in the same write** (Spec 2.8), so none serves again
+    /// after an enable.
     pub async fn admin_disable(
         &self,
         admin: &str,
@@ -541,6 +542,7 @@ impl Store {
         // **And their sign-in token** (Spec 2.13), so one printed before the
         // disable never opens a session after an enable.
         identity::end_sign_in_token(&mut tx, person, "revoked").await?;
+        identity::end_sessions(&mut tx, person).await?;
         commit_with_outcome(tx, "person disable", self, first).await?;
         Ok(Ok(()))
     }
@@ -568,6 +570,9 @@ impl Store {
         if !set_enabled(&mut tx, person, version, true, admin).await? {
             return Ok(Err(Refusal::Stale));
         }
+        // **A person enabled begins with no session** (Spec 2.8): one whose
+        // disable was written before it closed any may hold an open row.
+        identity::end_sessions(&mut tx, person).await?;
         commit_with_outcome(tx, "person enable", self, first).await?;
         Ok(Ok(()))
     }

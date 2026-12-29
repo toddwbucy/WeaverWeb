@@ -120,12 +120,8 @@ async fn options(store: Store, passkeys: &Passkeys, ask: OptionsAsk) -> Response
         Ok(None) => return refused(StatusCode::FORBIDDEN, NOT_REDEEMABLE),
         Err(e) => return Fault::from(e).into_response(),
     };
-    let (options, state) = match passkeys.webauthn.start_passkey_registration(
-        user_handle(&person_id),
-        &name,
-        &name,
-        None,
-    ) {
+    let started = passkeys.start_registration(user_handle(&person_id), &name, None);
+    let (options, state) = match started {
         Ok(started) => started,
         Err(e) => return Fault::from(anyhow::Error::from(e)).into_response(),
     };
@@ -165,10 +161,7 @@ async fn finish(store: Store, passkeys: &Passkeys, ask: FinishAsk) -> Response {
             "this ceremony is unknown, already finished or expired; begin again",
         );
     };
-    let passkey = match passkeys
-        .webauthn
-        .finish_passkey_registration(&ask.credential, &state)
-    {
+    let passkey = match passkeys.finish_registration(&ask.credential, &state) {
         Ok(passkey) => passkey,
         Err(e) => {
             tracing::info!("a passkey registration did not verify: {e}");

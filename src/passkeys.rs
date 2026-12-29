@@ -10,9 +10,11 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 use webauthn_rs::prelude::{
-    AuthenticationResult, Credential, Passkey, PasskeyAuthentication, PasskeyRegistration, Url,
-    Webauthn, WebauthnBuilder,
+    AuthenticationResult, CreationChallengeResponse, Credential, CredentialID, Passkey,
+    PasskeyAuthentication, PasskeyRegistration, RegisterPublicKeyCredential, Url, Uuid, Webauthn,
+    WebauthnBuilder, WebauthnError,
 };
+use webauthn_rs_proto::{AuthenticatorTransport, ResidentKeyRequirement};
 
 use crate::config::ServerConfig;
 use crate::store::Store;
@@ -147,6 +149,65 @@ impl Passkeys {
             ceremonies: Arc::new(Ceremonies::default()),
         }))
     }
+
+    /// **A registration's start**, for a person's first passkey and for each
+    /// one after it. The browser is asked for a key that offers itself
+    /// (discoverable), where the authenticator can make one. The library asks
+    /// it to make none, and a password manager may then store a key it offers
+    /// only to a page that lists it. **Preferred and never required**: a key
+    /// that cannot offer itself still enrolls, and signs in by name.
+    pub fn start_registration(
+        &self,
+        handle: Uuid,
+        name: &str,
+        exclude: Option<Vec<CredentialID>>,
+    ) -> Result<(CreationChallengeResponse, PasskeyRegistration), WebauthnError> {
+        let (mut options, state) = self
+            .webauthn
+            .start_passkey_registration(handle, name, name, exclude)?;
+        let asked = options
+            .public_key
+            .authenticator_selection
+            .get_or_insert_default();
+        asked.resident_key = Some(ResidentKeyRequirement::Preferred);
+        Ok((options, state))
+    }
+
+    /// **A registration's finish**: the library's verification, and the
+    /// passkey it makes with the ways its key is reached, as the browser
+    /// reported them. The library keeps them only of an attestation in the
+    /// `packed` or the `tpm` format, and this server asks for none, so most
+    /// answers carry the format `none`. Without them the browser may offer
+    /// every way at sign-in, another device included.
+    pub fn finish_registration(
+        &self,
+        answer: &RegisterPublicKeyCredential,
+        state: &PasskeyRegistration,
+    ) -> Result<Passkey, WebauthnError> {
+        let mut key: Credential = self
+            .webauthn
+            .finish_passkey_registration(answer, state)?
+            .into();
+        key.transports = reached_by(answer.response.transports.as_deref().unwrap_or_default());
+        Ok(key.into())
+    }
+}
+
+/// **How a key is reached, as the browser reported it**, each way once. It is
+/// a hint and proves nothing. `None` where the browser named no way, and where
+/// it named one this server does not know, since a list with a way left out
+/// could keep the browser from a key that stands.
+fn reached_by(reported: &[AuthenticatorTransport]) -> Option<Vec<AuthenticatorTransport>> {
+    let mut ways: Vec<AuthenticatorTransport> = Vec::new();
+    for way in reported {
+        if *way == AuthenticatorTransport::Unknown {
+            return None;
+        }
+        if !ways.contains(way) {
+            ways.push(way.clone());
+        }
+    }
+    (!ways.is_empty()).then_some(ways)
 }
 
 /// **An assertion the library verified**, as the counter rule reads it: the

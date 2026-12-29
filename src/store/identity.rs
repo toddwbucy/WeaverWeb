@@ -224,6 +224,16 @@ pub fn name_key(name: &str) -> String {
         .collect()
 }
 
+/// **A name a sign-in gives, in its canonical form**, or `None` where it is
+/// past [`NAME_BOUND`] or holds a NUL, as [`given_name`] refuses one. A
+/// stranger may post any name, so its length is read before it is unfolded:
+/// a name typed as the store holds it always passes, and a longer spelling
+/// of one near the bound does not.
+pub fn asked_name_key(name: &str) -> Option<String> {
+    let name = name.trim();
+    (name.len() <= NAME_BOUND && !name.contains('\0')).then(|| name_key(name))
+}
+
 /// **A bearer the server issues**: 32 bytes from the operating system's
 /// cryptographic random source (design section 6), never derived from a
 /// counter, a time or a row's identity.
@@ -835,6 +845,30 @@ pub async fn issue_sign_in_token(
     .fetch_one(&mut **tx)
     .await?;
     Ok(IssuedToken { value, expires_at })
+}
+
+/// **End every open session of the person** (Spec 2.8), answering how many
+/// there were: by a disable and an enable, the host reset and the host's
+/// `person end-sessions`. **The person's row is locked first**: an opening
+/// holds it shared until its session lands (`surfaces::gate`), so one that
+/// has begun is waited for and its session ended here. The lock is the one a
+/// write to the row's own members takes, so a row that only names the person
+/// waits on nothing. **The
+/// clock is read at the write**, since such a session can be younger than
+/// this transaction, whose own time would close it before it opened.
+pub async fn end_sessions(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyhow::Result<u64> {
+    sqlx::query("SELECT 1 FROM person WHERE person_id = $1 FOR NO KEY UPDATE")
+        .bind(person)
+        .execute(&mut **tx)
+        .await?;
+    Ok(sqlx::query(
+        "UPDATE session SET closed_at = clock_timestamp() \
+         WHERE person_id = $1 AND closed_at IS NULL",
+    )
+    .bind(person)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected())
 }
 
 /// **End the person's live sign-in token**, if they hold one, for `ended`:

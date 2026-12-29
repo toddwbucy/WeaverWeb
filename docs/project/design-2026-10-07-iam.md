@@ -202,9 +202,9 @@ It holds no secret of a person: a passkey's stored half is a public key.
 |---|---|---|
 | **Someone on the network** between a browser and the server | No credential, cookie or trace crosses in the clear once TLS stands (PR 3); a passkey assertion is bound to the origin and the challenge, so a captured one replays nowhere | Availability: flooding the listener is out of scope |
 | **A phishing page** | A passkey answers only its relying party's origin, so a look-alike site cannot collect a usable assertion | A person who installs a malicious extension in their own browser. **Where the config admits the sign-in token** (section 1's amendment), a person who signs in by one: the token is bound to no origin, so a look-alike page that collects one signs in as its person within its minutes |
-| **A sign-in token in the wrong hands** (where the config admits it) | It is issued by the host alone and never by a surface, so no admin can sign in as another person; it lives ten minutes by default and an hour at most, is used once, and is held only as its digest; a disable or the host reset revokes it, and a disable ends every session it opened at that session's next use | Whoever reads it before its person uses it signs in as them, within the person's grants: the path that carries it from the host's shell to the person's browser is part of what it trusts. **The host reset does not end a session a token already opened**, as it opened by no passkey the reset clears: the person's disable does, and the idle and absolute limits bound it meanwhile |
-| **A stolen session cookie** | The cookie is `HttpOnly`, so page script cannot read it; `Secure`, so it never crosses plain http; and `SameSite=Strict` with an `Origin` check, so another site cannot ride it. It expires idle and absolutely. **It cannot add a passkey**: adding one takes a fresh assertion with an existing passkey (section 7), so a thief cannot make the access outlast the session. Disable and sign-out end it at its next use, and an open live view within 15 seconds (section 6) | A thief holding the cookie can act as the person until the session ends, within the person's grants |
-| **A lost or stolen device** | A passkey needs user verification (the device's unlock) at every ceremony; the person removes that passkey from another one, or an admin disables the person, or the host resets them (section 7); each ends every session opened with the passkey at its next use, and an open live view within 15 seconds | A device whose unlock the thief also holds is the person, until one of the above |
+| **A sign-in token in the wrong hands** (where the config admits it) | It is issued by the host alone and never by a surface, so no admin can sign in as another person; it lives ten minutes by default and an hour at most, is used once, and is held only as its digest; a disable or the host reset revokes it and ends every session it opened, in the same write (since 2026-12-29) | Whoever reads it before its person uses it signs in as them, within the person's grants: the path that carries it from the host's shell to the person's browser is part of what it trusts |
+| **A stolen session cookie** | The cookie is `HttpOnly`, so page script cannot read it; `Secure`, so it never crosses plain http; and `SameSite=Strict` with an `Origin` check, so another site cannot ride it. It expires idle and absolutely. **It cannot add a passkey**: adding one takes a fresh assertion with an existing passkey (section 7), so a thief cannot make the access outlast the session. Disable, sign-out, the host reset and the host's `person end-sessions` end it, and an open live view within 15 seconds (section 6) | A thief holding the cookie can act as the person until the session ends, within the person's grants |
+| **A lost or stolen device** | A passkey needs user verification (the device's unlock) at every ceremony; the person removes that passkey from another one, which ends every session opened with it at its next use, or an admin disables the person, or the host resets them (section 7), each of which ends every session of the person in its write; an open live view ends within 15 seconds | A device whose unlock the thief also holds is the person, until one of the above |
 | **A malicious or compromised admin** | An admin cannot take a person over: no admin reset, an enrollment token only for a person with no passkey, no sign-in token from any surface, and no admin's enrollment token for a person ever issued a sign-in token, who may hold no passkey and still hold access (Spec 2.13); issuing a sign-in token revokes the person's live enrollment token for the same reason. An admin cannot widen their own grants, edit a role they hold, or remove the last admin. Every admin write is audited before it lands | An admin can grant another person anything, disable people, rewrite the roles they do not hold, and register or revoke connectors. **Two colluding admins can grant each other anything.** That is the admin role as ruled, and the audit is the remedy |
 | **A compromised server host** | Nothing. The host holds the store, the authority and the host commands, which write any grant by design | Out of scope: the host is trusted, as the connectors' link already assumes |
 | **A compromised agent box** | Nothing new here: the connectors are mutually authenticated and the box's sudo rule is the third gate (Spec 8) | Out of IAM's scope |
@@ -248,26 +248,30 @@ still holds.
 **What ends a session**:
 - sign-out, which closes the row;
 - the idle or absolute expiry;
-- disabling its person, seen at the next use as Spec 2.13 already says;
-- removing the passkey it was opened with, where a passkey opened it;
-- the host reset of its person, by clearing the passkey the session was opened with,
-  where a passkey opened it.
+- disabling its person, in the disable's own write, and an enable for one left open before;
+- the host reset of its person, in the reset's own write;
+- the host's `person end-sessions`, which ends every open session of one person;
+- removing the passkey it was opened with, where a passkey opened it.
 
-A session a sign-in token opened has no passkey to lose: a passkey's removal and the host
-reset leave it standing, and the other ends hold for it as for any session.
+A session a sign-in token opened has no passkey to lose: a passkey's removal leaves it
+standing, and the other ends hold for it as for any session.
 
-Each is checked at every use, so no end needs a write to every session, and **nothing but
-the surface writes a session**: a disable, a passkey's removal and the host reset each
-change the person or the passkey, and the session sees it at its next use.
+Each is checked at every use. **A disable, an enable, the host reset and `person
+end-sessions` also write the end**, by the operator's approval of 2026-12-29, where this
+note had said that nothing but the surface writes a session: an end that is decided is
+written when it is decided, since a disable can be undone. A passkey's removal still writes
+none, since it is never undone. Spec 2.8 has the rule.
 
 **Sign-in is name-first.** The person gives their name; the server answers with a
 challenge for that person's passkeys (`start_passkey_authentication`); the browser
 answers; the server verifies, updates the passkey's counter and opens the session.
 - Name-free, discoverable sign-in needs the library's preview feature (section 2) and gains
-  nothing for a handful of people. **Not every passkey enrolled is discoverable**: the
-  stable registration asks the authenticator for residence and does not require it, so a
-  later name-free sign-in would serve only the passkeys their authenticators made
-  discoverable, and the others would need enrolling again then. Name-first needs none of
+  nothing for a handful of people. **Not every passkey enrolled is discoverable**: this server asks
+  the authenticator for residence and does not require it, so a later name-free sign-in would serve
+  only the passkeys their authenticators made discoverable, and the others would need enrolling
+  again then. (Corrected 2026-12-29: the library's own registration asks for none, `discouraged`, so
+  a server from before the correction asked every passkey not to be discoverable.) Name-first needs
+  none of
   it, so nothing is required now.
 - Name-first answers whether a name exists. For a handful of named people on one server,
   that is accepted and stated rather than hidden.
@@ -407,10 +411,8 @@ This settles Spec 10's "What an author names".
   host, gets the same lifetime rule.
 - **The host reset** is a host command. In one write, under the identity exclusion, it
   clears the person's passkeys and issues an enrollment token, and the command prints the
-  token once. **It writes no session**: the session table is the surface's alone (Spec
-  section 3), and every session opened with a cleared passkey ends at its next use by
-  section 6's rule that a session ends where its passkey is removed, an open live view at
-  its next 15-second re-check. The token goes to a row that by then holds no
+  token once. **It ends every open session of the person** in that write (section 6), an
+  open live view at its next 15-second re-check. The token goes to a row that by then holds no
   passkey, so Spec 2.13's rule that no token is issued for a row with a credential stands
   unchanged. It is audited as the host's.
 - **No admin reset.** It would let an admin take a person over, issuing a token to a

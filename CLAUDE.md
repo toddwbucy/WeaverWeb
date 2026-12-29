@@ -175,8 +175,9 @@ cargo run -- --config <config.toml> rotate <ag-id|box/name> --out <dir>
 cargo run -- --config <config.toml> agents                          # the register, presence derived
 cargo run -- --config <config.toml> person bootstrap <name>         # a person, their admin grant and a token, printed once
 cargo run -- --config <config.toml> person token <pe-id|name>       # a token for a person holding no passkey, printed once
-cargo run -- --config <config.toml> person reset <pe-id|name>       # clear a person's passkeys and print a token
+cargo run -- --config <config.toml> person reset <pe-id|name>       # clear a person's passkeys, end their sessions and print a token
 cargo run -- --config <config.toml> person sign-in-token <pe-id|name>  # printed once
+cargo run -- --config <config.toml> person end-sessions <pe-id|name>   # end every open session of a person
 cargo run -- --config <config.toml> grant add <person> <role> [--agent <ag-id|box/name>]
 cargo run -- --config <config.toml> grant remove <person> <role> [--agent <ag-id|box/name>]
 cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
@@ -318,9 +319,10 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   store for this. The answer names its first record under `audit`.
 - **The host's identity commands** (`src/host.rs`, over `src/store/identity.rs` and
   migration `0015`): `person bootstrap`, `person token`, `person reset`, `person sign-in-token`,
-  `grant add`, `grant remove` and `role set`, each audited as the host's like the register verbs (an
-  `--author` of a person's whole `pe-` shape refused before any record, at every host command) and each
-  writing under the identity exclusion, one advisory key (`IDENTITY_LOCK_KEY`). A token is
+  `person end-sessions`, `grant add`, `grant remove` and `role set`, each audited as the host's
+  like the register verbs (an `--author` of a person's whole `pe-` shape refused before any
+  record, at every host command) and each writing under the identity exclusion, one advisory key
+  (`IDENTITY_LOCK_KEY`). A token is
   printed once and stored as its digest; its lifetime is the config's
   `enrollment_token_hours` (24, at most 168) or `--hours`, and a sign-in token's is
   `--minutes` (10, at most 60). A person is named by `pe-` or by

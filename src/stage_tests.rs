@@ -58,17 +58,6 @@ fn private_file(path: &Path, text: &str) {
     f.write_all(text.as_bytes()).unwrap();
 }
 
-fn program(path: &Path) {
-    use std::io::Write;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o755)
-        .open(path)
-        .unwrap();
-    f.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
-}
-
 /// The temporary directory: three stand-in programs, `register`'s handover
 /// for two agents on one box (each plane's config and key), and a
 /// parameter file naming them.
@@ -90,7 +79,7 @@ impl Rig {
         };
         std::fs::create_dir(rig.p("bin")).unwrap();
         for p in ["weaver-web", "gate-con", "admin-con"] {
-            program(&rig.p(&format!("bin/{p}")));
+            crate::test_dir::script(&rig.p(&format!("bin/{p}")), "exit 0\n");
         }
         for agent in ["a1", "a2"] {
             let d = rig.p(&format!("handover/box1/{agent}"));
@@ -1555,7 +1544,7 @@ struct DumpRun {
 }
 
 impl DumpRun {
-    fn new(body: &[u8]) -> DumpRun {
+    fn new(body: &str) -> DumpRun {
         let rig = Rig::new();
         rig.stage(&rig.params()).expect("stages");
         let dump = rig.read_staged(&format!("{}/{}", rig.s("units"), stage::DUMP_UNIT));
@@ -1565,16 +1554,7 @@ impl DumpRun {
         std::fs::create_dir(&folder).unwrap();
         std::fs::create_dir(&fake).unwrap();
         let pg_dump = fake.join("pg_dump");
-        {
-            use std::io::Write;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o755)
-                .open(&pg_dump)
-                .unwrap();
-            f.write_all(body).unwrap();
-        }
+        crate::test_dir::script(&pg_dump, body);
         assert!(pg_dump.is_file(), "the stand-in stands before the run");
         let script = dump_script(&dump).replace(
             &format!("cd {} ", crate::config::DUMP_DIR),
@@ -1668,7 +1648,7 @@ fn is_dated(name: &str) -> bool {
 
 /// A stand-in pg_dump that writes its arguments into its `--file` and
 /// exits 0, as a whole dump.
-const WHOLE: &[u8] = b"#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf '%s\\n' \"$*\" > \"$f\"\n";
+const WHOLE: &str = "for a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf '%s\\n' \"$*\" > \"$f\"\n";
 
 /// **A dump is renamed into place whole, the newest seven are kept, and a
 /// run cut short leaves nothing at the next** (Spec 8.1): the staged
@@ -1849,7 +1829,7 @@ fn a_dump_named_by_hand_is_never_counted_or_removed() {
 #[test]
 fn a_dump_that_fails_leaves_no_dump_and_removes_none() {
     let at = DumpRun::new(
-        b"#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf 'half' > \"$f\"\nexit 1\n",
+        "for a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\nprintf 'half' > \"$f\"\nexit 1\n",
     );
     at.nine_older();
     let earlier = "weaver-web-20260110T000000Z.dump.partial";

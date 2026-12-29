@@ -90,8 +90,7 @@ impl Rig {
             .unwrap();
         std::fs::write(bin.join(STAND_IN_MARK), b"").unwrap();
         let program = bin.join("claude");
-        std::fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_dir::script(&program, "exit 1\n");
         let sockets = crate::test_dir::socket_dir().unwrap();
         let claude_socket = sockets.path().join(crate::test_dir::SOCKET);
         let cfg = ClaudeConfig {

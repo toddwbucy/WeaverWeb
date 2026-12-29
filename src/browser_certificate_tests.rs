@@ -352,13 +352,11 @@ fn an_unmatched_pair_is_mended_and_never_kept() {
     // one for every other file.
     let programs = crate::test_dir::tempdir().unwrap();
     let fake = programs.path().join("mv");
-    std::fs::write(
+    crate::test_dir::script(
         &fake,
-        "#!/bin/sh\nPATH=${PATH#*:}\nfor last; do :; done\n\
+        "PATH=${PATH#*:}\nfor last; do :; done\n\
          case $last in */cert.pem) exit 1 ;; esac\nexec mv \"$@\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let path = format!(
         "{}:{}",
         programs.path().display(),
@@ -532,8 +530,7 @@ fn a_make_that_failed_can_be_run_again() {
     let host = Host::new();
     let programs = crate::test_dir::tempdir().unwrap();
     let fake = programs.path().join("openssl");
-    std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_dir::script(&fake, "exit 1\n");
     let path = format!(
         "{}:{}",
         programs.path().display(),

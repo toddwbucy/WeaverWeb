@@ -150,6 +150,9 @@ The ten surfaces below are read through that frame, and the path the stage rail 
 under the masthead, on every page about an agent, is the frame's own: eight stages in order, each a mark on a stage rail, the
 current one underlined, with what is left said at the rail's end. The frame binds the
 surfaces; the surfaces' own text below is unchanged where it does not conflict.
+**As of 2026-12-29** the Workbench carries its own eight steps, Pair to Talk (since
+2026-12-28, Spec 6.6). The agent page's rail still draws the eight, and the rails of the setup
+pages and of the agent's cycle, database and board draw the first stage alone.
 
 **The first principle is that the unit is the agent, not the model.** A local developer
 arrives from LM Studio, Ollama and vLLM, where one picks a model, loads it, gets an
@@ -231,7 +234,10 @@ the design session of 2026-11-06 drew, and on the operator's rulings of 2026-11-
 at directories, not drives". The pages stand to the confirmed deployment tuple
 of the confirm page (Spec 6.2), and the declaration screen of 2026-11-11 stays as built
 beside them, reached from the build page's stub for the fields no setup page asks (Spec
-6.1).
+6.1). **As of 2026-12-29** no start page, build page or declaration screen stands: the
+Agents list opens each setup (Spec 2.8), the setup ends at its Agent step (Spec 6.2), the
+board stands on the Loop page (Spec 6.3), and the declaration screen retired on 2026-11-28
+(Spec 6.1). The rulings below stay as they were written.
 
 - **New agent comes first, the first page of stage 1** (the operator's ruling of
   2026-11-25), and holds everything before the pairing with no click before it (his yes
@@ -373,9 +379,8 @@ The declaration is a roster plus a wiring, **declared on the setup pages and the
 board**, per section 3.0 and the operator's rulings of 2026-11-16 (setup pages): the
 roster on the setup pages, each model picked from its Hugging Face repository and
 placed on a device, and the wiring on the board, where the loop is real topology the
-operator draws. The board is held. As built, the roster is declared on the declaration
-screen of the rulings of 2026-11-11, each component resolving its artifact and setting
-its elections.
+operator draws. As built on 2026-12-29, the roster is declared on the setup pages and on
+the Workbench, and the board stands on the Loop page (Spec 6.2, 6.6 and 6.3).
 
 **The roster offers the organ kinds the framework charters, and carries no
 enumeration of its own.** As of 2026-09-05 that is the decoder, mandatory,

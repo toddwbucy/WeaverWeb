@@ -49,7 +49,7 @@ pub const LOOPS: [LibraryLoop; 2] = [
     LibraryLoop {
         key: "chat",
         name: "Chat",
-        said: "Keeps the conversation. Searches its memory after /remember.",
+        said: "Keeps the conversation, notes and working data. Takes /remember, /find, /add, /change and /remove.",
         schema: Some(crate::template_library::TEMPLATES[0].version_id),
         laid_as: "chat",
         cap: 8,

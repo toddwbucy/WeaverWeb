@@ -377,7 +377,7 @@ fn a_written_tables_rows_are_the_operators() {
 }
 
 /// The state's own bytes as WeaverAgent's `tools/template-install/frame.py`
-/// writes them at `e2398e3f` for the Chat template, the uid 4242, this
+/// writes them at `8fce43ee` for the Chat template, the uid 4242, this
 /// person and this time.
 const CHAT_FRAME: &str = include_str!("chat-1-install.json");
 

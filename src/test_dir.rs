@@ -180,10 +180,11 @@ mod tests {
     }
 
     /// **A test makes a program only through [`script`]**: no other source,
-    /// of `src/` or `tests/`, has a `#!` line in its code, which a stand-in
-    /// run by its path needs. A test that copies a built program and runs it
-    /// is not seen; none does. An integration test cannot call [`script`],
-    /// and none writes a program.
+    /// of `src/` or `tests/` in any of the three packages, has a `#!` line in
+    /// its code, which a stand-in run by its path needs. A test that copies a
+    /// built program and runs it is not seen; none does. An integration test,
+    /// and one of the other two packages, cannot call [`script`], and none
+    /// writes a program.
     ///
     /// Perturbation: give any test a stand-in of its own with `std::fs::write`
     /// and a `#!` line, and this names it.
@@ -192,16 +193,22 @@ mod tests {
         let shebang = ["#", "!/"].concat();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut sources = rust_sources();
-        for entry in std::fs::read_dir(root.join("tests")).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "rs") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                sources.push((path.strip_prefix(root).unwrap().to_owned(), text));
+        for tests in [
+            "tests",
+            "crates/weaver-link/tests",
+            "crates/weaver-connectors/tests",
+        ] {
+            for entry in std::fs::read_dir(root.join(tests)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    sources.push((path.strip_prefix(root).unwrap().to_owned(), text));
+                }
             }
         }
         let found: Vec<String> = sources
             .into_iter()
-            .filter(|(path, _)| !path.ends_with("src/test_dir.rs"))
+            .filter(|(path, _)| path != Path::new("src/test_dir.rs"))
             .flat_map(|(path, text)| {
                 text.lines()
                     .enumerate()

@@ -1700,7 +1700,7 @@ pub(super) struct Shown {
 /// root program started, as `took 1.84 s, started 2026-12-12 01:20:00
 /// UTC`; a start past the clock's range says the duration alone.
 fn took_said(took: crate::link::frames::Took) -> String {
-    let elapsed = crate::link::service_invoker::seconds(took.elapsed_ms);
+    let elapsed = crate::link::admin_service::seconds(took.elapsed_ms);
     match i64::try_from(took.started_ms)
         .ok()
         .and_then(chrono::DateTime::from_timestamp_millis)

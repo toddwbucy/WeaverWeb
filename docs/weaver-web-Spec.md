@@ -14271,7 +14271,7 @@ catch, which reads every feed's and run's file against the catalog, and only the
 connection. An admin-con that dials meanwhile waits at its door, and once accepted is
 served its next line as its first. **The server's deadlines for it count from its accept,
 and admin-con's own do not**: its bound on the dial, the handshake, the hello and its answer
-is 10 s from its dial (`HELLO_SECS`, `src/link/client.rs`). So where the catch takes longer
+is 10 s from its dial (`HELLO_SECS`, `src/link/frames.rs`). So where the catch takes longer
 than that to open, the attempt ends in admin-con's log as "no answer to the hello within
 10 s", and admin-con dials again under its reconnect policy (section 8), as it does while a
 server is down, until an attempt is accepted. Either way a start over a large store leaves

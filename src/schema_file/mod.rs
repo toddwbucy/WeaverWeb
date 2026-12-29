@@ -1249,8 +1249,8 @@ fn election_of(
             .replace('[', ".")
             .replace(']', "");
         let word = match r.kind {
-            crate::declaration::Kind::Missing => Word::MissingField,
-            crate::declaration::Kind::Unknown => Word::UnknownField,
+            crate::declaration::refusal::Kind::Missing => Word::MissingField,
+            crate::declaration::refusal::Kind::Unknown => Word::UnknownField,
             _ => Word::BadValue,
         };
         refused(word, field, r.why)

@@ -16,6 +16,7 @@
 //! spells it and converts nothing, the conversion between ordinal and
 //! position being the surface's to make and to make once, per section 6.
 
+pub(crate) use crate::link::names::shaped;
 use serde::{Deserialize, Serialize};
 
 /// A plan's identity, spelled `pl-` and sixteen hex per section 2.
@@ -48,25 +49,6 @@ use serde::{Deserialize, Serialize};
 /// refused at the boundary - true of the boundary a caller actually meets.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct PlanId(String);
-
-/// **The shape is checked where a string becomes an identity**, which is the
-/// only place it can be checked once. A tuple struct with a public member is
-/// a newtype the compiler holds and nothing else does: `PlanId(s)` takes any
-/// string, and a derived `Deserialize` takes any string off a query or a
-/// body, so section 2's claim that a key of the wrong kind is refused at the
-/// boundary would hold for the type and not for the value. No surface
-/// constructs one yet - section 4's sixth read takes it from a database
-/// column a domain already governs - and the act that gives the matrix a
-/// link is the act that would have found this the expensive way.
-pub(crate) fn shaped(prefix: &str, s: &str) -> bool {
-    let Some(hex) = s.strip_prefix(prefix) else {
-        return false;
-    };
-    hex.len() == 16
-        && hex
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
 
 macro_rules! identity {
     ($t:ty, $prefix:literal, $what:literal) => {

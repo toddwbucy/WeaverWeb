@@ -9,6 +9,7 @@
 use crate::adapters::gate::GateClose;
 use crate::traceview::TraceEvent;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 /// A frame line's bound, inclusive, excluding the delimiter. A line past it
 /// with no delimiter found has left the framing and the connection closes
@@ -21,6 +22,69 @@ pub const LINE_BOUND: usize = 4 * 1024 * 1024;
 /// connector refuses a hello's answer naming more, a fault rather than a
 /// configuration (a timer that far out would overflow).
 pub const CADENCE_MAX_SECS: u64 = 86_400;
+
+// ---------- the bounds and words a connector keeps and the server reads ----------
+
+/// The bound on dialing, the handshake, the hello and its answer: the
+/// server's own handshake bound.
+pub const HELLO_SECS: u64 = 10;
+
+/// The bound on a setup ask from the dial to its answer.
+pub const ASK_SECS: u64 = 30;
+
+/// Verb asks waiting behind the one in flight.
+pub const VERB_QUEUE: usize = 16;
+
+/// **The bound on one `trace_full`** (Spec 7.11): from the frame's receipt
+/// to the service's answer, the wait behind the asks before it, the
+/// opening, the ask and the answer included. Past it the ask is answered a
+/// fault and the change is said not confirmed.
+pub const TRACE_FULL_BOUND: Duration = Duration::from_secs(10);
+
+/// **The fault for an ask that never reached the gate**, gate-con's own
+/// like `busy` and not one of the gate's kinds: answered at shutdown to
+/// every ask still waiting behind the in-flight bound, so its caller knows
+/// the turn did not run.
+pub const TURN_NOT_STARTED: &str = "not_started";
+
+/// The entries' source for a line of `admin.log`.
+pub const ADMIN_LOG_SOURCE: &str = "admin_log";
+
+/// A server frame's tag, for a log line.
+pub fn to_client_name(frame: &ToClient) -> &'static str {
+    match frame {
+        ToClient::HelloAnswer { .. } => "hello_answer",
+        ToClient::Turn { .. } => "turn",
+        ToClient::Verb { .. } => "verb",
+        ToClient::TraceFull { .. } => "trace_full",
+        ToClient::InstallLoop { .. } => "install_loop",
+        ToClient::ReadLoop { .. } => "read_loop",
+        ToClient::GateRequest { .. } => "gate_request",
+        ToClient::GateAdopt { .. } => "gate_adopt",
+        ToClient::InstallPrompt { .. } => "install_prompt",
+        ToClient::SeedState { .. } => "seed_state",
+        ToClient::LaySchema { .. } => "lay_schema",
+        ToClient::InstallState { .. } => "install_state",
+        ToClient::HeldTurn { .. } => "held_turn",
+        ToClient::InstallTables { .. } => "install_tables",
+        ToClient::ListLoops { .. } => "list_loops",
+        ToClient::RemoveLoop { .. } => "remove_loop",
+        ToClient::SetConversation { .. } => "set_conversation",
+        ToClient::ReadPrompt { .. } => "read_prompt",
+        ToClient::RestoreNamed { .. } => "restore_named",
+        ToClient::Ack { .. } => "ack",
+        ToClient::Landed { .. } => "landed",
+        ToClient::EntryAck { .. } => "entry_ack",
+        ToClient::Refusal { .. } => "refusal",
+        ToClient::Described { .. } => "described",
+        ToClient::Accepted => "accepted",
+        ToClient::Serving { .. } => "serving",
+        ToClient::Transfer { .. } => "transfer",
+        ToClient::FeedNext { .. } => "feed_next",
+        ToClient::FeedFrom { .. } => "feed_from",
+        ToClient::FeedStored { .. } => "feed_stored",
+    }
+}
 
 /// **A capability a connector states in its hello** (Spec 8): a name for
 /// something the connector can take from the server that a connector built

@@ -50,6 +50,7 @@ pub mod held_turn;
 pub mod hold;
 pub mod key_config;
 pub mod listener;
+pub mod names;
 pub mod pair_client;
 pub mod pair_code;
 pub mod pairing;
@@ -62,6 +63,7 @@ pub mod service_invoker;
 pub mod setup_pull;
 pub mod state_install;
 pub mod state_seed;
+pub mod tls;
 pub mod transfer_box;
 pub mod transfers;
 pub mod verbs;
@@ -81,6 +83,8 @@ mod deadline_tests;
 mod faces_asks_tests;
 #[cfg(test)]
 pub(crate) mod fake_relay;
+#[cfg(test)]
+pub(crate) mod fake_server;
 #[cfg(test)]
 pub(crate) mod fake_service;
 #[cfg(test)]

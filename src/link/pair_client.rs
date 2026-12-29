@@ -14,11 +14,11 @@
 //! comparison and the code**, which is the session's exporter and differs
 //! at the two ends where a party terminates TLS between them.
 
-use crate::link::authority::{fingerprint, provider};
 use crate::link::frames::{
     Line, LineReader, PAIR_FIRST_FRAME_BOUND, PAIR_PROTOCOL, PairFromBox, PairToBox,
 };
 use crate::link::pair_code::{self, Code};
+use crate::link::tls::{fingerprint, provider};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -161,8 +161,8 @@ impl Dialed {
     /// box printed (Spec 8.2), so `adopt` verifies under the authority the
     /// operator compared.
     fn checked(&self, answer: Answer) -> Result<Answer, &'static str> {
-        if !crate::store::identity::is_agent_id(&answer.agent_id)
-            || crate::link::verbs::well_formed(&answer.r#box, &answer.agent).is_err()
+        if !crate::link::names::is_agent_id(&answer.agent_id)
+            || crate::link::names::well_formed(&answer.r#box, &answer.agent).is_err()
             || ServerName::try_from(answer.server_name.as_str()).is_err()
         {
             return Err("the console's answer names a member out of its shape");

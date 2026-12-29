@@ -450,7 +450,7 @@ async fn write_transfer<W: tokio::io::AsyncWrite + Unpin>(
 }
 
 const _: () = assert!(
-    SETUP_ANSWER_SECS + SETUP_ANSWER_MARGIN_SECS <= crate::link::client::ASK_SECS,
+    SETUP_ANSWER_SECS + SETUP_ANSWER_MARGIN_SECS <= crate::link::frames::ASK_SECS,
     "a setup ask's answer leaves the box its margin within its own bound"
 );
 
@@ -469,7 +469,7 @@ pub const HELLO_ANSWER_SECS: u64 = 7;
 pub const HELLO_ANSWER_MARGIN_SECS: u64 = 3;
 
 const _: () = assert!(
-    HELLO_ANSWER_SECS + HELLO_ANSWER_MARGIN_SECS <= crate::link::client::HELLO_SECS,
+    HELLO_ANSWER_SECS + HELLO_ANSWER_MARGIN_SECS <= crate::link::frames::HELLO_SECS,
     "a hello's answer leaves the connector its margin within its own bound"
 );
 
@@ -2084,7 +2084,7 @@ pub const TRACE_FULL: &str = "trace_full";
 /// admin-con's bound and a margin for the link. Past it the ask is written
 /// not confirmed, and an answer that comes later still lands.
 pub const TRACE_FULL_WAIT: Duration =
-    Duration::from_secs(crate::link::admin_con::TRACE_FULL_BOUND.as_secs() + 5);
+    Duration::from_secs(crate::link::frames::TRACE_FULL_BOUND.as_secs() + 5);
 
 /// **What one `trace_full` asks** (Spec 7.11), read under the agent's
 /// order lock: the store's values; the store's `on_full` alone, after a
@@ -2175,7 +2175,7 @@ impl Drop for Admission {
 /// cap takes no slot and decides nothing: it goes into the hold like one
 /// with no connection, where the grant is checked first, and is refused as
 /// busy.
-const PERSON_SLOTS: usize = crate::link::admin_con::VERB_QUEUE;
+const PERSON_SLOTS: usize = crate::link::frames::VERB_QUEUE;
 
 /// What an ask's reservation found.
 enum Slot {
@@ -7310,7 +7310,7 @@ impl TurnAnswer {
         const ENDED_UNANSWERED: [&str; 2] = ["stopped", "refused"];
         const NEVER_REACHED: [&str; 4] = [
             "busy",
-            crate::link::gate_con::NOT_STARTED,
+            crate::link::frames::TURN_NOT_STARTED,
             "unloaded",
             "line_too_long",
         ];
@@ -7492,7 +7492,7 @@ fn failure_of(
 /// **The sources an entry may name, by plane** (Spec 2.14): the box's
 /// `admin.log` and admin-con's own failures on the admin plane, gate-con's
 /// own on the gate plane.
-const ADMIN_ENTRY_SOURCES: [&str; 2] = [crate::link::admin_log::SOURCE, "admin-con"];
+const ADMIN_ENTRY_SOURCES: [&str; 2] = [crate::link::frames::ADMIN_LOG_SOURCE, "admin-con"];
 const GATE_ENTRY_SOURCES: [&str; 1] = ["gate-con"];
 
 /// **The kinds of admin's answer** (`weaver-types` `LifecycleAnswer`, at
@@ -7569,7 +7569,7 @@ impl CheckedEntry {
             return Err("an entry past the bound");
         }
         let text = |member: &str| object.get(member).and_then(|v| v.as_str());
-        let shape = if source == crate::link::admin_log::SOURCE {
+        let shape = if source == crate::link::frames::ADMIN_LOG_SOURCE {
             match (
                 object.get("line"),
                 object.get("own").and_then(|o| o.as_bool()),

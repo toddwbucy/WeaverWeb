@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use rcgen::PublicKeyData;
 use rustls::pki_types::UnixTime;
 
-use crate::link::authority::Authority;
 use crate::link::client::{self, Held, Trust};
+use crate::link::fake_server::FakeAuthority;
 use crate::link::frames::Plane;
 use crate::link::key_config::{
     self, AdoptRefused, Adopting, AnswerFile, KEY_MISMATCH, NOT_SIGNED, RequestRefused,
@@ -18,12 +18,12 @@ use crate::link::key_config::{
 
 struct Bench {
     dir: tempfile::TempDir,
-    authority: Authority,
+    authority: FakeAuthority,
 }
 
 fn bench() -> Bench {
     let dir = crate::test_dir::tempdir().unwrap();
-    let authority = Authority::init(&dir.path().join("authority"), "weaver-web", &[]).unwrap();
+    let authority = FakeAuthority::new("weaver-web");
     Bench { dir, authority }
 }
 
@@ -58,9 +58,9 @@ impl Bench {
     /// An answer file for `plane`, as the console answers it (Spec 8.2):
     /// that plane's certificate alone, over the key the caller names, signed
     /// by `by`.
-    fn answer(&self, by: &Authority, plane: Plane, key_pem: &str) -> PathBuf {
+    fn answer(&self, by: &FakeAuthority, plane: Plane, key_pem: &str) -> PathBuf {
         let key = rcgen::KeyPair::from_pem(key_pem).unwrap();
-        let certificate = Some(by.sign_client("karl", plane, &key).unwrap().certificate_pem);
+        let certificate = Some(by.sign_client("karl", plane, &key));
         let path = self.path(&format!("answer-{}.json", rand_suffix()));
         AnswerFile {
             server: "console.test:7443".into(),
@@ -275,7 +275,7 @@ fn adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing() {
         Err(AdoptRefused::Refused(KEY_MISMATCH))
     ));
     // The certificate is over the key and signed by another authority.
-    let other = Authority::init(&b.path("other"), "weaver-web", &[]).unwrap();
+    let other = FakeAuthority::new("weaver-web");
     let mut forged = AnswerFile::read(&b.answer(&other, Plane::Gate, &gate_key)).unwrap();
     forged.authority = b.authority.certificate_pem().to_owned();
     let forged_path = b.path("forged.json");
@@ -363,7 +363,7 @@ fn adopt_names_the_boxs_clock_for_a_certificate_signed_and_out_of_its_window() {
         assert!(!out.exists(), "{edge}: nothing written");
     }
 
-    let other = Authority::init(&b.path("other"), "weaver-web", &[]).unwrap();
+    let other = FakeAuthority::new("weaver-web");
     let mut forged = AnswerFile::read(&b.answer(&other, Plane::Gate, &gate_key)).unwrap();
     forged.authority = b.authority.certificate_pem().to_owned();
     let forged_path = b.path("forged-clock.json");

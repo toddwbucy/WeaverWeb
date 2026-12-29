@@ -97,6 +97,7 @@
 //! of admin's).
 
 use crate::link::admin_con::{INSTALL_STATE, Invoker, TraceFullBack};
+use crate::link::admin_service::seconds;
 use crate::link::admin_service::{
     self, ANSWER_WAIT, Ask, CHECK_VERSION, ControlLine, DEFAULT_LOOP, FIRST_VERSION, Final,
     GATE_ANSWER_BOUND, GATE_VERSION, HOLD_VERSION, HeldAnswer, LOOP_BOUND, LOOP_VERSION, LineError,
@@ -221,12 +222,6 @@ fn read_fault_said(verb: &str, f: &admin_service::Fault) -> String {
         ),
         None => format!("{verb} ended with no answer to read: {}", f.detail),
     }
-}
-
-/// **A duration as a person reads it**: seconds to two places, as
-/// `1.84 s`.
-pub fn seconds(elapsed_ms: u64) -> String {
-    format!("{}.{:02} s", elapsed_ms / 1000, (elapsed_ms % 1000) / 10)
 }
 
 /// **What the invoker knows of the versions the service speaks.**

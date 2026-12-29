@@ -43,7 +43,7 @@ use serde::Serialize;
 use tokio::io::AsyncReadExt;
 
 use crate::hugging_face::cache::{Cache, Hasher, hash_from_start};
-use crate::hugging_face::{RepoId, is_commit, is_repo_path};
+use crate::hugging_face::repo::{RepoId, is_commit, is_repo_path};
 use crate::link::box_line::{Printer, Status};
 use crate::link::client::{ASK_SECS, Asked, Pulled};
 use crate::link::dir_at::{Dir, Make, Standing};
@@ -723,7 +723,7 @@ pub(crate) fn link_at(
     }
     let mut tag = [0u8; 8];
     getrandom::fill(&mut tag).expect("the operating system's random source answers");
-    let staged = format!(".weaver-web-link-{}", crate::store::identity::hex(&tag));
+    let staged = format!(".weaver-web-link-{}", crate::link::names::hex(&tag));
     dir.symlink(&target, &staged)?;
     if let Err(e) = dir.rename(&staged, &name) {
         let _ = dir.unlink(&staged);
@@ -851,7 +851,7 @@ pub(crate) async fn setup_pull_paced<O: Write, E: Write>(
                 Status::Fault,
                 &format!(
                     "the console answered describe with a {} frame",
-                    crate::link::client::to_client_name(&other)
+                    crate::link::frames::to_client_name(&other)
                 ),
             );
         }
@@ -1232,7 +1232,7 @@ pub(crate) async fn fetch(
                 return Fetched::Fault(
                     format!(
                         "the console answered a pull with a {} frame",
-                        crate::link::client::to_client_name(&other)
+                        crate::link::frames::to_client_name(&other)
                     ),
                     sent,
                 );

@@ -27,7 +27,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Kind, Refused, join, object, refused};
+use super::refusal::{Kind, Refused, join, object, refused};
 
 /// **The WeaverAgent commit the state election was read at**. A test holds
 /// it to the build's pin, [`super::render::CORPUS_COMMIT`], so the pin does

@@ -5,7 +5,8 @@
 
 use super::Authority;
 use super::client::{Backoff, Connect, Incoming, Link, LinkConfig, LinkStatus};
-use super::frames::{FromClient, LineReader, Plane, Refusal, ToClient};
+pub(super) use super::fake_server::{FakeServer, ServerStream};
+use super::frames::{FromClient, Plane, Refusal, ToClient};
 use super::gate_con::{self, GateConConfig};
 use super::listener::{Act, Listener, TurnError, TurnText};
 use super::tests::{Lab, SILENCE, SOON, lab_config, operator};
@@ -17,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -769,174 +770,43 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
         .unwrap();
 }
 
-/// A fake server: the authority's TLS, one connection, the hello read and
-/// answered with the given cadence, and the rest left to the test.
-pub(super) struct FakeServer {
-    pub(super) _dir: tempfile::TempDir,
-    pub(super) authority: Authority,
-    pub(super) listener: TcpListener,
-}
-
-pub(super) type ServerStream = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
-
-impl FakeServer {
-    pub(super) async fn start() -> Self {
-        let dir = crate::test_dir::tempdir().unwrap();
-        let authority = Authority::init(&dir.path().join("authority"), "weaver-web", &[]).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        Self {
-            _dir: dir,
-            authority,
-            listener,
-        }
-    }
-
-    pub(super) fn link(&self, plane: Plane) -> LinkConfig {
-        let credential = self.authority.mint_client("karl", plane).unwrap();
-        LinkConfig {
-            server: self.listener.local_addr().unwrap().to_string(),
-            server_name: "weaver-web".into(),
+/// **The console's own authority and the tests' stand-in are one to the
+/// client**: the same client that every test here dials the stand-in with takes
+/// a server certified by the real authority, and that server takes the client
+/// certificate the real authority mints. A certificate the console makes that
+/// a connector would refuse is seen here, though the stand-in still passes.
+///
+/// Perturbation: have `Authority` make the server's certificate for client
+/// authentication, or the client's for the server's.
+#[tokio::test]
+async fn the_consoles_own_certificates_are_taken_by_the_same_client() {
+    let dir = crate::test_dir::tempdir().unwrap();
+    let real = Authority::init(&dir.path().join("authority"), "weaver-web", &[]).unwrap();
+    for plane in [Plane::Gate, Plane::Admin] {
+        let mut server = FakeServer::start().await;
+        server.tls = real.server_tls().unwrap();
+        let credential = real.mint_client("karl", plane).unwrap();
+        let mut link = server.link(plane);
+        link.server_certificate = real.certificate_pem().to_owned();
+        link.certificate = credential.certificate_pem;
+        link.key = credential.key_pem;
+        let link = Link::new(link).unwrap();
+        let dialed = link.connect(FromClient::Hello {
             agent: "karl".into(),
-            agent_id: "ag-0000000000000001".into(),
             plane,
-            server_certificate: self.authority.certificate_pem().to_owned(),
-            certificate: credential.certificate_pem,
-            key_file: PathBuf::new(),
-            key: credential.key_pem,
-            local_address: None,
-        }
-    }
-
-    /// Accept one connection, read its hello, answer it.
-    pub(super) async fn admit(
-        &self,
-        cadence_secs: u64,
-    ) -> (
-        LineReader<tokio::io::ReadHalf<ServerStream>>,
-        tokio::io::WriteHalf<ServerStream>,
-    ) {
-        self.admit_with(cadence_secs, None).await
-    }
-
-    /// As `admit`, with the accepted socket's receive buffer set, so a
-    /// slow reader stands for a slow link and the bytes the path holds are
-    /// few.
-    pub(super) async fn admit_with(
-        &self,
-        cadence_secs: u64,
-        receive_buffer: Option<usize>,
-    ) -> (
-        LineReader<tokio::io::ReadHalf<ServerStream>>,
-        tokio::io::WriteHalf<ServerStream>,
-    ) {
-        self.admit_answering(cadence_secs, None, receive_buffer)
-            .await
-    }
-
-    /// As `admit_answering`, the answer naming a server position and sent
-    /// only after `delay`: a slow server's hello.
-    pub(super) async fn admit_late(
-        &self,
-        cadence_secs: u64,
-        acknowledged: Option<super::frames::Position>,
-        delay: Duration,
-    ) -> (
-        LineReader<tokio::io::ReadHalf<ServerStream>>,
-        tokio::io::WriteHalf<ServerStream>,
-    ) {
-        let (_, reader, write) = self
-            .admit_full(cadence_secs, None, None, acknowledged, delay)
-            .await;
-        (reader, write)
-    }
-
-    /// As `admit`, handing back the hello the connector sent.
-    pub(super) async fn admit_hello(
-        &self,
-        cadence_secs: u64,
-    ) -> (
-        FromClient,
-        LineReader<tokio::io::ReadHalf<ServerStream>>,
-        tokio::io::WriteHalf<ServerStream>,
-    ) {
-        self.admit_full(cadence_secs, None, None, None, Duration::ZERO)
-            .await
-    }
-
-    /// As `admit_with`, naming the silence bound the answer carries, four
-    /// cadences where none is given.
-    pub(super) async fn admit_answering(
-        &self,
-        cadence_secs: u64,
-        silence_secs: Option<u64>,
-        receive_buffer: Option<usize>,
-    ) -> (
-        LineReader<tokio::io::ReadHalf<ServerStream>>,
-        tokio::io::WriteHalf<ServerStream>,
-    ) {
-        let (_, reader, write) = self
-            .admit_full(
-                cadence_secs,
-                silence_secs,
-                receive_buffer,
-                None,
-                Duration::ZERO,
-            )
-            .await;
-        (reader, write)
-    }
-
-    async fn admit_full(
-        &self,
-        cadence_secs: u64,
-        silence_secs: Option<u64>,
-        receive_buffer: Option<usize>,
-        acknowledged: Option<super::frames::Position>,
-        delay: Duration,
-    ) -> (
-        FromClient,
-        LineReader<tokio::io::ReadHalf<ServerStream>>,
-        tokio::io::WriteHalf<ServerStream>,
-    ) {
-        let acceptor = tokio_rustls::TlsAcceptor::from(self.authority.server_tls().unwrap());
-        let (tcp, _) = self.listener.accept().await.unwrap();
-        if let Some(bytes) = receive_buffer {
-            use std::os::fd::AsRawFd;
-            let value = bytes as libc::c_int;
-            // SAFETY: a valid descriptor and a c_int option of its size.
-            let set = unsafe {
-                libc::setsockopt(
-                    tcp.as_raw_fd(),
-                    libc::SOL_SOCKET,
-                    libc::SO_RCVBUF,
-                    &value as *const libc::c_int as *const libc::c_void,
-                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-                )
-            };
-            assert_eq!(set, 0, "SO_RCVBUF");
-        }
-        let stream = acceptor.accept(tcp).await.unwrap();
-        let (read, mut write) = tokio::io::split(stream);
-        let mut reader = LineReader::new(read);
-        let hello = match reader.next().await {
-            super::frames::Line::Frame(line) => {
-                let hello = serde_json::from_str::<FromClient>(&line).unwrap();
-                assert!(matches!(hello, FromClient::Hello { .. }));
-                hello
-            }
-            other => panic!("expected the hello, got {other:?}"),
-        };
-        tokio::time::sleep(delay).await;
-        let mut answer = serde_json::to_vec(&ToClient::HelloAnswer {
-            cadence_secs,
-            silence_secs: silence_secs.unwrap_or(cadence_secs.saturating_mul(4)),
-            acknowledged,
-        })
-        .unwrap();
-        answer.push(b'\n');
-        write.write_all(&answer).await.unwrap();
-        write.flush().await.unwrap();
-        (hello, reader, write)
+            tail: None,
+            ceiling: None,
+            door: None,
+            no_transfer: None,
+            uid: None,
+            capabilities: None,
+        });
+        let (dialed, (hello, _reader, _write)) =
+            tokio::time::timeout(SOON, async { tokio::join!(dialed, server.admit_hello(15)) })
+                .await
+                .expect("the client and the server meet within the bound");
+        assert!(matches!(dialed, Connect::Admitted(_)), "{plane:?}");
+        assert!(matches!(hello, FromClient::Hello { plane: p, .. } if p == plane));
     }
 }
 
@@ -1531,7 +1401,7 @@ async fn a_server_of_another_authority_is_retried_at_the_cap() {
     // Pinned to the other authority, dialing this server.
     let mut link = other.link(Plane::Gate);
     link.server = server.listener.local_addr().unwrap().to_string();
-    let acceptor = tokio_rustls::TlsAcceptor::from(server.authority.server_tls().unwrap());
+    let acceptor = tokio_rustls::TlsAcceptor::from(server.tls.clone());
     let FakeServer { listener, .. } = &server;
     let accept = async {
         loop {

@@ -16,11 +16,12 @@
 //! a connection dropped without `close` aborts both, so no task of a
 //! connection outlives it.
 
-use crate::link::authority::client_tls;
 use crate::link::entries::Entries;
+pub use crate::link::frames::{ASK_SECS, HELLO_SECS, to_client_name};
 use crate::link::frames::{
     CADENCE_MAX_SECS, FromClient, Line, LineReader, Plane, Position, Refusal, ToClient,
 };
+use crate::link::tls::client_tls;
 use serde::Deserialize;
 use std::future::Future;
 use std::os::fd::{AsRawFd, RawFd};
@@ -41,10 +42,6 @@ pub(crate) const CONFIG_BOUND: u64 = 1024 * 1024;
 /// The bound on a connector's key file: one PEM block of a P-256 key, a few
 /// hundred bytes.
 pub(crate) const KEY_BOUND: u64 = 64 * 1024;
-
-/// The bound on dialing, the handshake, the hello and its answer: the
-/// server's own handshake bound.
-pub const HELLO_SECS: u64 = 10;
 
 /// The frames a connection may hold queued for its writer.
 const WRITE_QUEUE: usize = 16;
@@ -586,9 +583,6 @@ pub enum Asked {
     Ended(String),
 }
 
-/// The bound on a setup ask from the dial to its answer.
-pub const ASK_SECS: u64 = 30;
-
 /// **How a pull ended** (Spec 8.3): served, or answered as any setup ask.
 pub enum Pulled {
     Serving(Serving),
@@ -848,42 +842,6 @@ impl Link {
                 to_client_name(&other)
             )),
         }
-    }
-}
-
-/// A server frame's tag, for a log line.
-pub fn to_client_name(frame: &ToClient) -> &'static str {
-    match frame {
-        ToClient::HelloAnswer { .. } => "hello_answer",
-        ToClient::Turn { .. } => "turn",
-        ToClient::Verb { .. } => "verb",
-        ToClient::TraceFull { .. } => "trace_full",
-        ToClient::InstallLoop { .. } => "install_loop",
-        ToClient::ReadLoop { .. } => "read_loop",
-        ToClient::GateRequest { .. } => "gate_request",
-        ToClient::GateAdopt { .. } => "gate_adopt",
-        ToClient::InstallPrompt { .. } => "install_prompt",
-        ToClient::SeedState { .. } => "seed_state",
-        ToClient::LaySchema { .. } => "lay_schema",
-        ToClient::InstallState { .. } => "install_state",
-        ToClient::HeldTurn { .. } => "held_turn",
-        ToClient::InstallTables { .. } => "install_tables",
-        ToClient::ListLoops { .. } => "list_loops",
-        ToClient::RemoveLoop { .. } => "remove_loop",
-        ToClient::SetConversation { .. } => "set_conversation",
-        ToClient::ReadPrompt { .. } => "read_prompt",
-        ToClient::RestoreNamed { .. } => "restore_named",
-        ToClient::Ack { .. } => "ack",
-        ToClient::Landed { .. } => "landed",
-        ToClient::EntryAck { .. } => "entry_ack",
-        ToClient::Refusal { .. } => "refusal",
-        ToClient::Described { .. } => "described",
-        ToClient::Accepted => "accepted",
-        ToClient::Serving { .. } => "serving",
-        ToClient::Transfer { .. } => "transfer",
-        ToClient::FeedNext { .. } => "feed_next",
-        ToClient::FeedFrom { .. } => "feed_from",
-        ToClient::FeedStored { .. } => "feed_stored",
     }
 }
 

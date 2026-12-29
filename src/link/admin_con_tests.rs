@@ -4678,10 +4678,8 @@ async fn admin_con_with_no_box_fact_is_admitted_with_the_door_closed_and_no_aler
 async fn one_box_fact_chooses_the_invoker_and_retired_members_are_refused() {
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::test_dir::tempdir().unwrap();
-    let authority =
-        crate::link::authority::Authority::init(&dir.path().join("authority"), "weaver-web", &[])
-            .unwrap();
-    let credential = authority.mint_client("karl", Plane::Admin).unwrap();
+    let authority = super::fake_server::FakeAuthority::new("weaver-web");
+    let credential = authority.mint_client("karl", Plane::Admin);
     let key_file = dir.path().join("admin-con.key");
     super::client_tests::write_mode(&key_file, &credential.key_pem, 0o640);
     let key_file = key_file.display().to_string();
@@ -4771,14 +4769,12 @@ async fn one_box_fact_chooses_the_invoker_and_retired_members_are_refused() {
 async fn a_mistyped_local_address_is_refused_naming_the_member() {
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::test_dir::tempdir().unwrap();
-    let authority =
-        crate::link::authority::Authority::init(&dir.path().join("authority"), "weaver-web", &[])
-            .unwrap();
+    let authority = super::fake_server::FakeAuthority::new("weaver-web");
     for (plane, extra) in [
         (Plane::Admin, ""),
         (Plane::Gate, "gate_socket = \"/g.sock\"\n"),
     ] {
-        let credential = authority.mint_client("karl", plane).unwrap();
+        let credential = authority.mint_client("karl", plane);
         let key_file = dir.path().join(format!("{}-con.key", plane.as_str()));
         super::client_tests::write_mode(&key_file, &credential.key_pem, 0o640);
         let key_file = key_file.display().to_string();

@@ -1080,6 +1080,14 @@ body:has(> .bench) { display: flex; flex-direction: column; height: 100dvh; over
 .talk-said { max-width: 85%; padding: var(--space-2) var(--space-3); border-left: 4px solid var(--on); white-space: pre-wrap; }
 /* The loop's own text stands in columns by its spaces, so it is of one width and has the whole row. */
 .talk-said.own { max-width: 100%; box-sizing: border-box; font-family: var(--font-mono); }
+/* The rows a turn changed: a column, and beside it what it held and what it was to hold. */
+.talk-rows { max-width: 85%; font: var(--type-cell); }
+.talk-rows summary { cursor: pointer; color: var(--dim); }
+.talk-rows p { margin: var(--space-2) 0 0; }
+.talk-rows dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); margin: var(--space-1) 0 0; }
+.talk-rows dt { grid-column: 1; }
+.talk-rows dd { grid-column: 2; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk-rows dd b { display: inline-block; min-width: 4.5em; font: var(--type-label); color: var(--dim); }
 .talk-note, .talk-run { color: var(--dim); font: var(--type-cell); }
 #talk-said p, #talk-forced p, #talk-lost p { margin: 0; }
 #talk-lost { display: flex; align-items: center; gap: var(--space-4); }
@@ -1144,7 +1152,9 @@ label.bench-pick:hover, a.bench-pick:hover { background: var(--surface-hover); }
 /* More text below or above the box's edge casts a shade there, which goes at
    the text's own end. */
 textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) top / 100% 44px no-repeat local, linear-gradient(transparent, var(--bg) 70%) bottom / 100% 44px no-repeat local, linear-gradient(var(--faint), transparent) top / 100% 12px no-repeat scroll, linear-gradient(transparent, var(--faint)) bottom / 100% 12px no-repeat scroll, var(--bg); }
-.bench-queries { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--bg); }
+/* A shade stands at an edge that more of the list lies past: the covers scroll with the list and hide it at its ends. */
+.bench-queries { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-ctl);
+  background: linear-gradient(var(--bg) 50%, transparent) top / 100% 48px no-repeat local, linear-gradient(transparent, var(--bg) 50%) bottom / 100% 48px no-repeat local, linear-gradient(color-mix(in srgb, var(--dim) 40%, transparent), transparent) top / 100% 12px no-repeat scroll, linear-gradient(transparent, color-mix(in srgb, var(--dim) 40%, transparent)) bottom / 100% 12px no-repeat scroll, var(--bg); }
 .bench-queries details + details { border-top: 1px solid var(--line); }
 .bench-queries summary { padding: var(--space-1) var(--space-3); font: var(--type-cell); line-height: 1.4; cursor: pointer; }
 .bench-queries summary:hover { background: var(--surface-hover); }
@@ -1196,6 +1206,7 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
   .talk-note, .talk-run { font-size: 20px; }
   .bench-talk .chat-turn, .talk-said, .bench-stage .chat-compose textarea { font-size: 23px; }
   .talk-said.own { font-size: 19px; }
+  .talk-rows, .talk-rows dd b, .talk-rows dt { font-size: 20px; }
   .bench-foot .btn { height: 54px; font-size: 21px; }
   .bench-go button, .bench-go .btn { height: 60px; min-width: 260px; font-size: 24px; }
 }

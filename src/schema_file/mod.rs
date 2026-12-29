@@ -1,7 +1,7 @@
 //! conforms: web-a-schema-file-is-the-agents-grammar-as-read
 //!
 //! **The schema file** (Spec 6.4; WeaverAgent's `weaver-types-Spec`
-//! section 2.1, held beside this module as read, `schema-file-8f84c962.md`):
+//! section 2.1, held beside this module as read, `schema-file-60c253e3.md`):
 //! `schema.toml`, the tables with their search indexes and what a running
 //! agent may do to each, the election, the named queries, the named appends,
 //! the prepared writes and the trace filter rules an agent's state stands
@@ -37,7 +37,7 @@ use serde_json::{Map, Value};
 use toml::Value as Toml;
 
 /// **The WeaverAgent commit the schema file's grammar was read at.**
-pub const SCHEMA_FILE_READ_AT: &str = "8f84c962b3a6bf2d0cf6509d5cbb27e4c113b1a7";
+pub const SCHEMA_FILE_READ_AT: &str = "60c253e3ea82253a296d4fb74ba0f1e44286429a";
 
 /// The most bytes a schema file holds.
 pub const FILE_BOUND: usize = 65_536;

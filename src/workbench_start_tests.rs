@@ -464,9 +464,10 @@ fn holding(page: &str, name: &str, value: &str) -> String {
 /// **An agent made from a template starts with the template's prompt, its
 /// queries and a route to its loop** (Spec 6.6): with Chat's schema laid
 /// the Loop step opens on Chat's loop, laid under its own name; Load's first
-/// screen holds its prompt and every query whole, and says "Chat 1". A press
-/// naming other queries or another loop writes nothing. One press writes and
-/// approves the route and the four queries under the person's name, each
+/// screen holds its prompt and every query whole, and says "Chat 1" and how
+/// many queries the press approves. A press naming other queries or another
+/// loop writes nothing. One press writes and approves the route and the four
+/// queries under the person's name, each
 /// with its own records, and asks one install that carries them; after a
 /// refusal the next press writes nothing twice.
 ///
@@ -491,6 +492,13 @@ async fn an_agent_made_from_chat_starts_with_its_queries_approved() {
     assert_eq!(field(&shown, "loop"), "chat");
     let rows = template.rows().unwrap();
     assert_eq!(rows.len(), 4);
+    // How many stand in a box that may show fewer.
+    for said in [
+        "this line and all 4 queries under it",
+        "What it may ask its memory, 4 queries",
+    ] {
+        assert!(shown.contains(said), "{shown}");
+    }
     for query in &rows {
         for column in ["name", "purpose", "sql"] {
             let text = query[column].as_str().unwrap();

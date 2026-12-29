@@ -8,5 +8,29 @@
   {%- if let Some(said) = t.said %}
   <p class="talk-said{% if t.own %} own{% endif %}">{{ said }}</p>
   {%- endif %}
+  {%- if !t.rows.is_empty() %}
+  <details class="talk-rows"{% if t.rows_all < 4 %} open{% endif %}>
+    <summary>Changes it asked for in its tables: {{ t.rows_all }}</summary>
+    {%- for row in t.rows %}
+    <p>{{ row.sentence() }}</p>
+    {%- if !row.columns.is_empty() %}
+    <dl>
+      {%- for c in row.columns %}
+      <dt class="mono">{{ c.name }}</dt>
+      {%- if c.moved() %}
+      <dd><b>Before</b> <span>{{ c.was.as_deref().unwrap_or("") }}</span></dd>
+      <dd><b>{% if row.landed() %}After{% else %}Asked{% endif %}</b> <span>{{ c.now.as_deref().unwrap_or("") }}</span></dd>
+      {%- else %}
+      <dd><span>{{ c.only() }}</span></dd>
+      {%- endif %}
+      {%- endfor %}
+    </dl>
+    {%- endif %}
+    {%- endfor %}
+    {%- if t.rows_all > t.rows.len() %}
+    <p>And {{ t.rows_all - t.rows.len() }} more, in the trace.</p>
+    {%- endif %}
+  </details>
+  {%- endif %}
   <p class="talk-note">{% if t.system %}The system asked this as the agent was unloaded, and no person did. {% endif %}{% if let Some(note) = t.note %}{{ note }} {% endif %}{% if let Some(at) = t.at %}<time>{{ at }}</time>{% endif %}</p>
 </div>

@@ -20,7 +20,7 @@
     {%- if start.queries.is_empty() %}
     <p>Weaver Web, through the loop you installed. Nobody else may, and the agent does not start until one line says so. Your press approves this line, under your name.</p>
     {%- else %}
-    <p class="note">Weaver Web alone, through the loop you installed. Your press approves this line and the queries under it, in your name.</p>
+    <p class="note">Weaver Web alone, through the loop you installed. Your press approves this line and {% if start.queries.len() == 1 %}the query{% else %}all {{ start.queries.len() }} queries{% endif %} under it, in your name. The box scrolls where they do not all show.</p>
     {%- endif %}
     {%- if let Some(uid) = start.uid %}
     <input type="hidden" name="uid" value="{{ uid }}">
@@ -37,7 +37,7 @@
     <p class="note">This gate-con is an older one and does not say its number. On the appliance's console, <code>id -u</code> with the name of gate-con's account shows it.</p>
     {%- endif %}
     {%- if !start.queries.is_empty() %}
-    <h3 id="start-queries-name">What it may ask its memory</h3>
+    <h3 id="start-queries-name">What it may ask its memory, {{ start.queries.len() }} {% if start.queries.len() == 1 %}query{% else %}queries{% endif %}</h3>
     <div class="bench-queries" role="group" aria-labelledby="start-queries-name">
       {%- for q in start.queries %}
       <details>

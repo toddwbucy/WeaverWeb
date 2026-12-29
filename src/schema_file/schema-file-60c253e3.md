@@ -1,4 +1,4 @@
-Read from toddwbucy/WeaverAgent at 8f84c962b3a6bf2d0cf6509d5cbb27e4c113b1a7, docs/crates/weaver-types/weaver-types-Spec.md, section 2.1, byte for byte from its heading to the next section's.
+Read from toddwbucy/WeaverAgent at 60c253e3ea82253a296d4fb74ba0f1e44286429a, docs/crates/weaver-types/weaver-types-Spec.md, section 2.1, byte for byte from its heading to the next section's.
 
 ### 2.1 The schema file
 
@@ -453,8 +453,11 @@ statement, and the member builds the one `INSERT` from the bindings
   `append.<n>.table`. It names none of the nine tables below nor `queries`, else
   `BadValue` naming it, so a running agent never changes its own vocabulary, rules,
   tools, settings or routes.
-- `binding` lists, for each column the append fills, the input it binds: `received`,
-  the action's received text; `noun`, the matched noun; `turn`, the turn's identity;
+- `binding` lists, for each column the append fills, the input it binds. **A loop's
+  `change_state` hands over the columns bound to `received` or `noun`, by their column
+  names**, and the harness fills the others. For an action, the inputs are: `received`,
+  the action's received text; `noun`, the matched noun; `turn`, the turn's identity,
+  spelled `<run>/<turn>`;
   `time`, the UTC time of the append; and `origin`, the origin the harness computes
   (`state-management-spec-15` VB-ORIGIN). Each input is a string, so each bound column
   is a `text` column, and a column of another type refuses `BadValue` naming
@@ -478,9 +481,9 @@ statement, and the member builds the one `INSERT` from the bindings
 **A prepared write is a name, an `about`, what it `does`, one declared table and the
 columns it `takes`**, from 0 to 32 writes a file, on the operator's approval of
 2026-12-28. It carries no SQL: the member builds the one statement (`weaver-state-Spec`
-section 3). It reaches one row and never more. **Nothing asks for one yet**: the ask,
-its record and what a refused write answers are a later act's, and a behaviour row's
-`append` names an append alone. Each refusal is `BadValue` unless said:
+section 3). It reaches one row and never more. **A loop's `change_state` runs one by its
+name**, as it runs an append (`weaver-harness-loop-contract` section 2.2), and a
+behaviour row's `append` names an append alone. Each refusal is `BadValue` unless said:
 
 - `does` is `add`, `change` or `remove`, naming `write.<n>.does`.
 - `table` names a declared table of the file, none of the nine below nor `queries`, with
@@ -525,9 +528,10 @@ state member runs every rule as it lands each line, so the loop never runs one
 from the copies, as it does an append's. The parse judges, each refusal `BadValue`:
 
 - `kind` is one of `TRACE_KINDS` and none of `save_point`, `admin.act`, `state.write`,
-  `state.append`, `state.clear` and `state.filtered`, naming `rule.<n>.kind`
+  `state.append`, `state.change`, `state.remove`, `state.clear` and `state.filtered`,
+  naming `rule.<n>.kind`
   (`state-management-spec-16` TF-RULE and TF-WRITE). **`TRACE_KINDS` is the trace's
-  vocabulary as the floor holds it**, the thirty-six spellings of `weaver-trace-Spec`
+  vocabulary as the floor holds it**, the thirty-eight spellings of `weaver-trace-Spec`
   section 3: `load`, `unload`, `session.closed`, `turn.started`, `turn.closed`,
   `flush`, `elision`, `refusal`, `message.system`, `message.user`,
   `message.assistant`, `message.tool_result`, `tool.call.started`,
@@ -535,7 +539,8 @@ from the copies, as it does an append's. The parse judges, each refusal `BadValu
   `model.measurement`, `model.context`, `classify.request`, `classify.output`,
   `recall`, `message.restored`, `score`, `save_point`, `model.unrecovered_call`,
   `loop.ask`, `state.write`, `admin.act`, `turn.path`, `match`, `state.clear`,
-  `state.append`, `conversation.set` and `state.filtered`. Weaver Web checks a rule
+  `state.append`, `conversation.set`, `state.filtered`, `state.change` and
+  `state.remove`. Weaver Web checks a rule
   against this list before it lays one. The floor links no trace crate, so a test in
   `weaver-harness`, which links both, pins the list to the trace's kinds, and the
   harness judges each rule's kind again at the enter (`weaver-harness-Spec` section

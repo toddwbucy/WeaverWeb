@@ -7,7 +7,7 @@
 use super::rule::{MATCH_BOUND, REFUSED_KINDS, RULES_BOUND, TRACE_KINDS, carried};
 use super::*;
 
-const COPY: &str = include_str!("schema-file-8f84c962.md");
+const COPY: &str = include_str!("schema-file-60c253e3.md");
 
 /// WeaverAgent's fixtures at [`SCHEMA_FILE_READ_AT`], under
 /// `crates/weaver-types/tests/fixtures/`, and the probes that stand on the
@@ -56,7 +56,7 @@ fn named<'a>(prose: &'a str, from: &str, to: &str) -> Vec<&'a str> {
     prose[start..end].split('`').skip(1).step_by(2).collect()
 }
 
-/// **A rule's kinds, its refused six, its bounds and an index's shadow
+/// **A rule's kinds, its refused eight, its bounds and an index's shadow
 /// names are the copy's**, in its order.
 #[test]
 fn the_rules_and_the_indexs_words_are_the_agents_as_read() {
@@ -64,7 +64,7 @@ fn the_rules_and_the_indexs_words_are_the_agents_as_read() {
     assert_eq!(
         named(
             &prose,
-            "the thirty-six spellings of `weaver-trace-Spec` section 3:",
+            "the thirty-eight spellings of `weaver-trace-Spec` section 3:",
             "Weaver Web checks"
         ),
         TRACE_KINDS

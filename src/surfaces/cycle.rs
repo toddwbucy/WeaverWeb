@@ -323,7 +323,7 @@ fn card_view(agent: &str, turn: Option<&str>, card: &Card, open_seq: Option<u64>
         mark_word: card.mark.word(),
         mark_label: match card.mark {
             Mark::Read { .. } => "read by the loop",
-            Mark::Written { .. } => "written by the loop",
+            Mark::Written { .. } | Mark::Row { .. } => "written by the loop",
             Mark::TraceOnly => "trace only",
         },
         mark_said: card.mark.said(),
@@ -899,7 +899,7 @@ pub(crate) async fn page_said(
         .and_then(|seq| cards.iter().find(|(c, _)| c.seq == seq))
         .and_then(|(c, _)| match &c.mark {
             Mark::Read { .. } => Some(c.mark.said()),
-            Mark::Written { .. } | Mark::TraceOnly => None,
+            Mark::Written { .. } | Mark::Row { .. } | Mark::TraceOnly => None,
         });
     let opened = match opened(
         &store,

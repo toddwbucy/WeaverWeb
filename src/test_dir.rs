@@ -1,7 +1,7 @@
 //! **The suite's temporary directories** are `weaver_link::test_dir`'s, one
-//! shape and one sweep for the three packages. What reads the sources of all
-//! three stands here: [`rust_sources`] and the guards that every test makes its
-//! directories and names its sockets through that module.
+//! shape and one sweep for the server's tests and the connectors'. What reads
+//! the server's sources stands here: [`rust_sources`] and the guards that every
+//! test makes its directories and names its sockets through that module.
 //!
 //! **A test makes a program it runs only through [`script`].** A file this
 //! process holds open for writing is inherited by every child another
@@ -37,7 +37,7 @@ pub(crate) fn script(path: &Path, body: &str) {
         .expect("set the program's mode");
 }
 
-/// Every Rust source of the three packages, with its text, for the suite's
+/// Every Rust source of the server, with its text, for the suite's
 /// guards, each path relative to the repository's root.
 pub(crate) fn rust_sources() -> Vec<(PathBuf, String)> {
     fn walk(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
@@ -61,13 +61,7 @@ pub(crate) fn rust_sources() -> Vec<(PathBuf, String)> {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
-    for package in [
-        "src",
-        "crates/weaver-link/src",
-        "crates/weaver-connectors/src",
-    ] {
-        walk(&root.join(package), &mut found);
-    }
+    walk(&root.join("src"), &mut found);
     found
         .into_iter()
         .map(|(path, text)| (path.strip_prefix(root).unwrap_or(&path).to_owned(), text))
@@ -180,10 +174,9 @@ mod tests {
     }
 
     /// **A test makes a program only through [`script`]**: no other source,
-    /// of `src/` or `tests/` in any of the three packages, has a `#!` line in
-    /// its code, which a stand-in run by its path needs. A test that copies a
-    /// built program and runs it is not seen; none does. An integration test,
-    /// and one of the other two packages, cannot call [`script`], and none
+    /// of `src/` or `tests/`, has a `#!` line in its code, which a stand-in run
+    /// by its path needs. A test that copies a built program and runs it is not
+    /// seen; none does. An integration test cannot call [`script`], and none
     /// writes a program.
     ///
     /// Perturbation: give any test a stand-in of its own with `std::fs::write`
@@ -193,17 +186,11 @@ mod tests {
         let shebang = ["#", "!/"].concat();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut sources = rust_sources();
-        for tests in [
-            "tests",
-            "crates/weaver-link/tests",
-            "crates/weaver-connectors/tests",
-        ] {
-            for entry in std::fs::read_dir(root.join(tests)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|e| e == "rs") {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    sources.push((path.strip_prefix(root).unwrap().to_owned(), text));
-                }
+        for entry in std::fs::read_dir(root.join("tests")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                sources.push((path.strip_prefix(root).unwrap().to_owned(), text));
             }
         }
         let found: Vec<String> = sources

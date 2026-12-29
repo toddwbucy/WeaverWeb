@@ -162,13 +162,7 @@ fn only_the_writer_inserts_into_the_audit() {
     }
     let mut found = Vec::new();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for package in [
-        "src",
-        "crates/weaver-link/src",
-        "crates/weaver-connectors/src",
-    ] {
-        walk(&root.join(package), &mut found);
-    }
+    walk(&root.join("src"), &mut found);
     assert!(
         found.is_empty(),
         "inserts into the audit outside its writer: {found:?}"

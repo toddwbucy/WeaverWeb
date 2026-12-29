@@ -15097,22 +15097,26 @@ superseded. **This is the bulk of the backend**, on the operator's word of
 the same date: everything after it is presentation of what comes out of the
 two connectors.
 
-**The code stands in three packages of one workspace**, on the operator's ruling of
-2026-12-29 that the connectors and the link's language are to stand in WeaverAgent's
-repository:
+**The connectors and the link's language stand in WeaverAgent's repository**, on the
+operator's ruling of 2026-12-29, as two packages this repository takes at one exact commit,
+named in `Cargo.toml` and held by `Cargo.lock`:
 
 - `weaver-link`, the language both ends of the link speak: the frames, the lines of the
   weaver-admin service, the names and TLS pieces both ends check by, the answer file, the model
   cache's layout, the state's values and the schema file's grammar.
 - `weaver-connectors`, the programs gate-con and admin-con and what they alone use, the reader
   of their configs and its rule of whose files it takes among them.
-- `weaver-web`, the server and its own programs. It uses `weaver-link`, and of
-  `weaver-connectors` the config's reader alone, in the staging tool (section 8.1). Neither of
-  the two names it.
 
-Where this document says "this crate" of the connectors, it speaks of the repository until they
-have left it. What the tests of both ends share stands in the two packages behind a feature,
-`stand-ins`, that no program turns on.
+`weaver-web`, the server and its own programs, is the one package of this repository. It uses
+`weaver-link`, and of `weaver-connectors` the config's reader alone, in the staging tool (section
+8.1). Neither of the two names it. **A path that begins `crates/` in this document is
+WeaverAgent's**, at that commit, and so are the tests it names there; where this document says
+"this crate" of the connectors, it speaks of their package. What the tests of both ends share
+stands in the two packages behind a feature, `stand-ins`, that no program turns on.
+
+**The commit moves by an act of its own**: one that takes a newer one says what of the two
+packages changed between, and runs the tests of both ends, which stand here. Nothing here follows
+a branch.
 
 **Each connector runs as a dedicated service user**, one per agent and plane
 and never the operator's own uid, per the operator's rulings of 2026-10-02

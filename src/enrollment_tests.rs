@@ -1344,7 +1344,7 @@ pub(crate) async fn enrolled_on_box_as(
 fn requesting(key_file: &std::path::Path) -> RequestArgs {
     RequestArgs {
         key_file: key_file.to_owned(),
-        group: crate::link::box_commands::tests::own_group(),
+        group: weaver_connectors::link::box_rig::own_group(),
     }
 }
 
@@ -1352,7 +1352,7 @@ fn requesting(key_file: &std::path::Path) -> RequestArgs {
 /// read from the file the config names under the key's trust rule.
 fn link_of(config: &std::path::Path) -> Link {
     let mut cfg: LinkConfig = toml::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
-    cfg.load_key(config, &crate::link::client::Trust::connector())
+    cfg.load_key(config, &crate::link::client::Trust::invoking())
         .unwrap();
     Link::new(cfg).unwrap()
 }
@@ -1375,7 +1375,13 @@ fn hello(plane: Plane) -> FromClient {
 
 async fn describe(config: &std::path::Path) -> (Status, serde_json::Value) {
     let mut p = captured();
-    let status = box_commands::setup_describe(&mut p, config).await;
+    let status = box_commands::setup_describe_within(
+        &mut p,
+        config,
+        &crate::link::client::Trust::invoking(),
+        std::time::Duration::from_secs(crate::link::client::ASK_SECS),
+    )
+    .await;
     let (line, err) = outcome_of(p);
     if status != Status::Done {
         eprintln!("setup describe: {line} {err}");
@@ -1389,7 +1395,15 @@ async fn report(
     text: &[u8],
 ) -> (Status, serde_json::Value) {
     let mut p = captured();
-    let status = box_commands::setup_report(&mut p, config, stage, text).await;
+    let status = box_commands::setup_report_within(
+        &mut p,
+        config,
+        &crate::link::client::Trust::invoking(),
+        stage,
+        text,
+        std::time::Duration::from_secs(crate::link::client::ASK_SECS),
+    )
+    .await;
     let (line, err) = outcome_of(p);
     if status != Status::Done {
         eprintln!("setup report: {line} {err}");
@@ -1545,7 +1559,8 @@ async fn a_setup_ask_beside_a_standing_connection_is_refused_but_a_describe_and_
     else {
         panic!("the admin connection is admitted");
     };
-    let link = box_commands::setup_link(&admin_config).unwrap();
+    let link =
+        box_commands::setup_link(&admin_config, &crate::link::client::Trust::invoking()).unwrap();
     let pulled = link
         .pull_within(
             FromClient::Setup {
@@ -1825,7 +1840,7 @@ async fn a_pair_whose_waiting_line_is_not_delivered_ends_at_once() {
         answer: dir.path().join("answer.json"),
         r#box: Some("box-a".into()),
     };
-    let refusing = crate::link::box_line::tests::Refusing { at_flush: false };
+    let refusing = weaver_connectors::link::box_rig::Refusing { at_flush: false };
     let mut p = Printer::new("admin-con pair", refusing, Vec::new());
     let status = tokio::time::timeout(SOON, box_commands::pair(&mut p, &args))
         .await
@@ -2038,8 +2053,15 @@ async fn report_within(
     bound: Duration,
 ) -> (Status, serde_json::Value) {
     let mut p = captured();
-    let status =
-        box_commands::setup_report_within(&mut p, config, Stage::Pairing, text, bound).await;
+    let status = box_commands::setup_report_within(
+        &mut p,
+        config,
+        &crate::link::client::Trust::invoking(),
+        Stage::Pairing,
+        text,
+        bound,
+    )
+    .await;
     let (line, err) = outcome_of(p);
     if status != Status::Done {
         eprintln!("setup report: {line} {err}");
@@ -2119,7 +2141,13 @@ async fn a_setup_ask_the_store_holds_past_the_bound_is_refused_and_lets_its_clai
 
     rig.listener.stall_next_setup_ask();
     let mut p = captured();
-    let status = box_commands::setup_describe_within(&mut p, &config, the_box).await;
+    let status = box_commands::setup_describe_within(
+        &mut p,
+        &config,
+        &crate::link::client::Trust::invoking(),
+        the_box,
+    )
+    .await;
     let (line, _) = outcome_of(p);
     assert_eq!(
         (status, line["reason"].as_str()),
@@ -2209,7 +2237,13 @@ async fn a_setup_ask_whose_admission_waits_is_refused_within_the_boxs_bound() {
         .await
         .unwrap();
     let mut p = captured();
-    let status = box_commands::setup_describe_within(&mut p, &config, the_box).await;
+    let status = box_commands::setup_describe_within(
+        &mut p,
+        &config,
+        &crate::link::client::Trust::invoking(),
+        the_box,
+    )
+    .await;
     let (line, _) = outcome_of(p);
     assert_eq!(
         (status, line["reason"].as_str()),
@@ -2265,7 +2299,13 @@ async fn a_setup_ask_whose_lookup_waits_is_refused_within_the_boxs_bound() {
         drop(held);
     });
     let mut p = captured();
-    let status = box_commands::setup_describe_within(&mut p, &config, the_box).await;
+    let status = box_commands::setup_describe_within(
+        &mut p,
+        &config,
+        &crate::link::client::Trust::invoking(),
+        the_box,
+    )
+    .await;
     let (line, _) = outcome_of(p);
     assert_eq!(
         (status, line["reason"].as_str()),
@@ -2315,7 +2355,13 @@ async fn a_setup_ask_whose_lookup_and_admission_wait_is_refused_within_the_boxs_
         drop(held);
     });
     let mut p = captured();
-    let status = box_commands::setup_describe_within(&mut p, &config, the_box).await;
+    let status = box_commands::setup_describe_within(
+        &mut p,
+        &config,
+        &crate::link::client::Trust::invoking(),
+        the_box,
+    )
+    .await;
     let (line, _) = outcome_of(p);
     assert_eq!(
         (status, line["reason"].as_str()),

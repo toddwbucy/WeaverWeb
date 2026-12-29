@@ -667,7 +667,7 @@ required = false
     /// admits, and the fixture's query is refused.
     #[test]
     fn a_search_index_is_read_by_its_name_alone() {
-        use crate::schema_file::filter_tests::SEARCH;
+        use weaver_link::examples::SEARCH;
         let one = |sql: &str| {
             let (tables, _) = SEARCH.split_once("[[query]]").unwrap();
             let text = format!("{tables}[[query]]\nname = \"q\"\nsql = \"{sql}\"\n");
@@ -698,7 +698,7 @@ required = false
     /// and removal reach it.
     #[test]
     fn the_index_follows_its_tables_rows() {
-        use crate::schema_file::filter_tests::SEARCH;
+        use weaver_link::examples::SEARCH;
         let conn = Connection::open_in_memory().unwrap();
         stand(&conn, &parse(SEARCH.as_bytes()).unwrap()).unwrap();
         let found = |word: &str| -> i64 {
@@ -734,7 +734,7 @@ required = false
     /// member's does on every one.
     #[test]
     fn the_agents_origin_probes_answer_as_its_member() {
-        use crate::schema_file::filter_tests::{ORIGIN_PROBES, PROBES};
+        use weaver_link::examples::{ORIGIN_PROBES, PROBES};
         let mut read = 0;
         for line in ORIGIN_PROBES
             .lines()
@@ -762,7 +762,7 @@ required = false
     /// `request` alone proves.
     #[test]
     fn a_query_of_a_rules_table_selects_its_origin() {
-        use crate::schema_file::filter_tests::RULE;
+        use weaver_link::examples::RULE;
         let one = |sql: &str| {
             let text = format!("{RULE}\n[[query]]\nname = \"q\"\nsql = \"{sql}\"\n");
             prove(&parse(text.as_bytes()).unwrap())
@@ -851,7 +851,7 @@ binding = [{ column = "origin", input = "origin" }, { column = "body", input = "
 
     /// The verdict of `sql` over the file of every mark.
     fn over_marks(sql: &str) -> Verdict {
-        use crate::schema_file::access_tests::MARKED;
+        use weaver_link::examples::MARKED;
         let text = format!("{MARKED}\n[[query]]\nname = \"q\"\nsql = '''{sql}'''\n");
         prove(&parse(text.as_bytes()).unwrap()).unwrap().remove(0)
     }
@@ -889,7 +889,7 @@ binding = [{ column = "origin", input = "origin" }, { column = "body", input = "
         }
         let said = over_marks("SELECT rule FROM rules").refused.unwrap();
         assert_eq!(said, "it reads rules, which is hidden");
-        let searched = crate::schema_file::filter_tests::SEARCH.replacen(
+        let searched = weaver_link::examples::SEARCH.replacen(
             "name = \"docs\"",
             "name = \"docs\"\naccess = \"hidden\"",
             1,

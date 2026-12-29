@@ -29,7 +29,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    weaver_web::journal::init("weaver_web=info");
+    weaver_web::journal::init("weaver_web=info,weaver_link=info");
     let args = Args::parse();
     if let Err(e) = tester::not_dumpable() {
         tracing::error!("weaver-wire-test cannot make itself not dumpable: {e}");

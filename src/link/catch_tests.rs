@@ -1273,7 +1273,8 @@ fn the_trace_store_is_checked_at_start() {
 /// the service hears `taken` for the highest line once the catalog names it.
 #[tokio::test]
 async fn admin_con_reports_taken_for_what_the_catch_stored() {
-    use super::admin_con_tests::{Running, config, installed};
+    use super::admin_con_tests::installed;
+    use weaver_connectors::link::admin_con_rig::{Running, config};
     let Some(lab) = Lab::open().await else { return };
     let store = crate::test_dir::tempdir().unwrap();
     lab.listener
@@ -1363,8 +1364,9 @@ async fn admin_con_reports_taken_for_what_the_catch_stored() {
 /// conforms: web-the-catch-acknowledges-only-what-is-written-and-synced
 #[tokio::test]
 async fn after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken() {
-    use super::admin_con_tests::{Running, config, installed};
+    use super::admin_con_tests::installed;
     use std::os::unix::fs::PermissionsExt;
+    use weaver_connectors::link::admin_con_rig::{Running, config};
     let Some(lab) = Lab::open().await else { return };
     let store = crate::test_dir::tempdir().unwrap();
     lab.listener
@@ -3042,8 +3044,8 @@ async fn at_start_a_feed_at_both_places_refuses_the_start_naming_both() {
 #[tokio::test]
 async fn the_transcripts_feed_is_caught_whole() {
     let Some(mut rig) = rig().await else { return };
-    let instance = super::service_transcript_tests::INSTANCE;
-    let lines = super::service_transcript_tests::numbered();
+    let instance = weaver_connectors::link::service_transcript::INSTANCE;
+    let lines = weaver_connectors::link::service_transcript::numbered();
     rig.instance(instance).await;
     for (i, bytes) in lines.iter().enumerate() {
         rig.send(instance, i as u64 + 1, bytes).await;

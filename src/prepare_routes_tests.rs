@@ -24,7 +24,7 @@ use crate::surfaces::prepare::NOT_GRANTED;
 use crate::surfaces::prepare_rows::{APPROVAL_SAID, NOT_AN_OPERATOR, ROUTES_ORDER_SAID};
 use crate::verbs_tests::Operated;
 
-pub(crate) use crate::link::service_transcript_tests::{ROUTED, appended};
+pub(crate) use weaver_link::examples::{ROUTED, appended};
 
 /// `person` makes the template `Routed` from [`ROUTED`] and stages it over
 /// `read`; its version's identity.

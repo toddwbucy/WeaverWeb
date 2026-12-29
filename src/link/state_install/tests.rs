@@ -167,7 +167,7 @@ fn group_rows_are_counted_in_routes_alone() {
          [[table.column]]\nname = \"caller_kind\"\ntype = \"text\"\nrequired = true\n\n\
          [[append]]\nname = \"keep\"\ntable = \"callers\"\n\
          binding = [{{ column = \"origin\", input = \"origin\" }}, {{ column = \"caller_kind\", input = \"received\" }}]\n",
-        crate::link::service_transcript_tests::ROUTED
+        weaver_link::examples::ROUTED
     );
     let file = crate::schema_file::parse(text.as_bytes()).expect("the schema reads");
     assert!(file.appended("callers"), "an append names the table");
@@ -307,7 +307,7 @@ fn the_tables_install_judges_its_rows_as_install_state_does() {
 #[test]
 fn a_table_a_rule_fills_is_left_out() {
     let mut file = ten();
-    let ruled = crate::schema_file::parse(crate::schema_file::filter_tests::RULE.as_bytes())
+    let ruled = crate::schema_file::parse(weaver_link::examples::RULE.as_bytes())
         .expect("the agent's fixture");
     file.tables.extend(ruled.tables);
     file.rules = ruled.rules;
@@ -345,7 +345,7 @@ fn a_table_a_rule_fills_is_left_out() {
 /// and the row is sent.
 #[test]
 fn a_written_tables_rows_are_the_operators() {
-    let marked = crate::schema_file::access_tests::MARKED.as_bytes();
+    let marked = weaver_link::examples::MARKED.as_bytes();
     let marked = crate::schema_file::parse(marked).unwrap();
     let note =
         |origin: &str| json!({"id": 1, "rule": "a", "turn": "t", "at": "now", "origin": origin});

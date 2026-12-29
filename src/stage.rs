@@ -22,9 +22,6 @@
 //! refuses) removes everything the tool wrote, so `<out>` is left as it was
 //! found.
 
-use crate::link::admin_con::{AdminConConfig, MAX_BACKFILL_BYTES, STOP_GRACE};
-use crate::link::client::Trust;
-use crate::link::gate_con::GateConConfig;
 use anyhow::{Context, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -32,6 +29,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use weaver_connectors::link::admin_con::{AdminConConfig, MAX_BACKFILL_BYTES, STOP_GRACE};
+use weaver_connectors::link::client::Trust;
+use weaver_connectors::link::gate_con::GateConConfig;
 
 /// The server's unit, a plain unit.
 pub const SERVER_UNIT: &str = "weaver-web.service";
@@ -729,7 +729,7 @@ fn handover_file(path: &Path, euid: u32) -> anyhow::Result<String> {
 /// refusal never prints the key.
 fn handover_key(path: &Path, config: &str, euid: u32) -> anyhow::Result<String> {
     let key = handover_file(path, euid)?;
-    if !crate::link::key_config::one_key(&key) {
+    if !weaver_connectors::link::key_config::one_key(&key) {
         bail!(
             "the handover key {} is not one PKCS #8 ECDSA P-256 PEM block",
             path.display()
@@ -749,7 +749,7 @@ fn handover_key(path: &Path, config: &str, euid: u32) -> anyhow::Result<String> 
                 path.display()
             )
         })?;
-    if !crate::link::key_config::over_key(&certificate, &key) {
+    if !weaver_connectors::link::key_config::over_key(&certificate, &key) {
         bail!(
             "the handover config's certificate is not over the key in {}",
             path.display()

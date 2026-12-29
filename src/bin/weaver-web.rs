@@ -127,6 +127,13 @@ enum PersonVerb {
         #[arg(long)]
         author: Option<String>,
     },
+    /// End every open session of a person; they sign in again.
+    EndSessions {
+        /// The person as pe-<sixteen hex> or by name.
+        person: String,
+        #[arg(long)]
+        author: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -299,6 +306,7 @@ async fn run_verb(cfg: &ServerConfig, command: Command) -> verbs::Answer {
                 PersonVerb::Token { .. } => "person token",
                 PersonVerb::Reset { .. } => "person reset",
                 PersonVerb::SignInToken { .. } => "person sign-in-token",
+                PersonVerb::EndSessions { .. } => "person end-sessions",
             };
             let store = match store::Store::connect(&cfg.database).await {
                 Ok(store) => store,
@@ -325,6 +333,9 @@ async fn run_verb(cfg: &ServerConfig, command: Command) -> verbs::Answer {
                     minutes,
                     author,
                 } => host::sign_in_token(&store, cfg, &person, minutes, author.as_deref()).await,
+                PersonVerb::EndSessions { person, author } => {
+                    host::end_sessions(&store, &person, author.as_deref()).await
+                }
             }
         }
         Command::Grant { verb } => {

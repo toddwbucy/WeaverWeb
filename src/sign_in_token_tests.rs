@@ -16,6 +16,7 @@ use crate::host;
 use crate::passkeys_tests::{ORIGIN, authenticator, passkeys, send as send_json};
 use crate::sign_in_tests::{bearer, rows};
 use crate::store::Store;
+use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity;
 use crate::store::read::tests::fresh_store;
 use crate::surfaces::gate::{self, Ended};
@@ -763,10 +764,10 @@ async fn a_person_issued_a_sign_in_token_takes_an_enrollment_token_from_the_host
 }
 
 /// **The host reset revokes a live sign-in token** (Spec 2.13), so none
-/// printed before it signs in after, and leaves standing a session a token
-/// already opened, which opened by no passkey the reset clears.
+/// printed before it signs in after, and ends the session a token already
+/// opened, which no cleared passkey would end.
 #[tokio::test]
-async fn the_host_reset_revokes_a_sign_in_token_and_leaves_its_session() {
+async fn the_host_reset_revokes_a_sign_in_token_and_ends_its_session() {
     let Some(fresh) = fresh_store().await else {
         return;
     };
@@ -790,10 +791,313 @@ async fn the_host_reset_revokes_a_sign_in_token_and_leaves_its_session() {
     assert_eq!(ended.as_deref(), Some("reset"));
     let (status, _, body) = post_token(&app, "ada", &second).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(
-        gate::at_use(s, &policy(), &session).await.unwrap().is_ok(),
-        "the reset leaves a token's session standing"
+    assert_eq!(reset.value["sessions_ended"], 1, "{}", reset.value);
+    assert_eq!(
+        gate::at_use(s, &policy(), &session).await.unwrap(),
+        Err(Some(Ended::Closed)),
+        "a session a token opened ends at the reset"
     );
+}
+
+/// A session of `person` a token opened, by its bearer.
+async fn token_session(app: &axum::Router, s: &Store, person: &str, name: &str) -> String {
+    let token = token_for(s, person).await;
+    let (status, headers, body) = post_token(app, name, &token).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    bearer(&headers)
+}
+
+/// A session of `person` a passkey of theirs opened, as the rows it leaves,
+/// by its bearer.
+async fn passkey_session(s: &Store, person: &str) -> String {
+    let bearer = identity::hex(&identity::bearer());
+    sqlx::query(
+        "WITH k AS (INSERT INTO passkey (credential_id, person_id, credential) \
+           VALUES ('c-' || $1, $1, '{}') RETURNING passkey_id) \
+         INSERT INTO session (bearer_digest, person_id, passkey_id, method) \
+         SELECT $2, $1, passkey_id, 'passkey assertion' FROM k",
+    )
+    .bind(person)
+    .bind(gate::digest(&bearer))
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    bearer
+}
+
+/// The admin's write `write` to `person`, landed.
+async fn admin_write(app: &axum::Router, s: &Store, write: &str, person: &str, session: &str) {
+    let v = version(s, person).await;
+    let uri = format!("/admin/persons/{write}");
+    let body = form(&[("person", person), ("version", &v)]);
+    let (status, _, answer) = send_as(app, "POST", &uri, Some(body), session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{write}: {answer}");
+}
+
+/// **A disable ends the person's open sessions in its own write** (Spec
+/// 2.8), whichever way each was opened, so neither serves after an enable.
+/// The admin's own session stands.
+#[tokio::test]
+async fn a_session_open_at_a_disable_serves_no_more_after_an_enable() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, BOTH);
+    let (_, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let bea = person(s, "bea").await;
+    let held = [
+        token_session(&app, s, &bea, "bea").await,
+        passkey_session(s, &bea).await,
+    ];
+    for bearer in &held {
+        assert!(gate::at_use(s, &policy(), bearer).await.unwrap().is_ok());
+    }
+    let open = "SELECT count(*) FROM session WHERE closed_at IS NULL";
+    assert_eq!(rows(s, open).await, 3);
+
+    admin_write(&app, s, "disable", &bea, &session).await;
+    assert_eq!(rows(s, open).await, 1, "the disable ended both itself");
+    admin_write(&app, s, "enable", &bea, &session).await;
+    for bearer in &held {
+        assert_eq!(
+            gate::at_use(s, &policy(), bearer).await.unwrap(),
+            Err(Some(Ended::Closed))
+        );
+    }
+    assert!(gate::at_use(s, &policy(), &session).await.unwrap().is_ok());
+}
+
+/// **An enable begins the person with no session**: a row still open from a
+/// disable that closed none is ended with it.
+#[tokio::test]
+async fn an_enable_begins_the_person_with_no_session() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, BOTH);
+    let (_, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let bea = person(s, "bea").await;
+    let held = token_session(&app, s, &bea, "bea").await;
+    sqlx::query("UPDATE person SET enabled = false, version = version + 1 WHERE person_id = $1")
+        .bind(&bea)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+
+    admin_write(&app, s, "enable", &bea, &session).await;
+    assert_eq!(
+        gate::at_use(s, &policy(), &held).await.unwrap(),
+        Err(Some(Ended::Closed))
+    );
+}
+
+/// **The host ends every open session of one person** (Spec 2.8), whichever
+/// way each was opened, and answers how many; another person's stands, and
+/// the person signs in again at once, their passkey untouched.
+#[tokio::test]
+async fn the_host_ends_every_open_session_of_one_person() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, BOTH);
+    let ada = person(s, "ada").await;
+    let bea = person(s, "bea").await;
+    let held = [
+        token_session(&app, s, &ada, "ada").await,
+        passkey_session(s, &ada).await,
+    ];
+    let beas = token_session(&app, s, &bea, "bea").await;
+
+    for (spec, ended) in [("ada", 2), (ada.as_str(), 0)] {
+        let answer = host::end_sessions(s, spec, Some("lab")).await;
+        assert!(answer.ok, "{}", answer.value);
+        assert_eq!(answer.value["sessions_ended"], ended, "{}", answer.value);
+    }
+    for bearer in &held {
+        assert_eq!(
+            gate::at_use(s, &policy(), bearer).await.unwrap(),
+            Err(Some(Ended::Closed))
+        );
+    }
+    assert!(gate::at_use(s, &policy(), &beas).await.unwrap().is_ok());
+    assert_eq!(rows(s, "SELECT count(*) FROM passkey").await, 1);
+    let again = token_session(&app, s, &ada, "ada").await;
+    assert!(gate::at_use(s, &policy(), &again).await.unwrap().is_ok());
+
+    let nobody = host::end_sessions(s, "cyd", Some("lab")).await;
+    assert!(!nobody.ok, "{}", nobody.value);
+}
+
+/// **An opening that has begun is waited for and its session ended too**: it
+/// holds the person's row until its session lands, so the host's end of that
+/// person's sessions waits for it and closes a session younger than its own
+/// transaction.
+#[tokio::test]
+async fn an_opening_that_has_begun_is_ended_with_the_rest() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let ada = person(s, "ada").await;
+    let mut opening = s.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM person WHERE person_id = $1 FOR SHARE")
+        .bind(&ada)
+        .execute(&mut *opening)
+        .await
+        .unwrap();
+
+    let (store, spec) = (s.clone(), ada.clone());
+    let ending =
+        tokio::spawn(async move { host::end_sessions(&store, &spec, Some("lab")).await.value });
+    let waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+                   AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'";
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while rows(s, waiting).await == 0 {
+        assert!(
+            !ending.is_finished(),
+            "the end did not wait for the opening"
+        );
+        assert!(tokio::time::Instant::now() < deadline, "no wait was seen");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sqlx::query(
+        "INSERT INTO session (bearer_digest, person_id, passkey_id, method, opened_at, last_used_at) \
+         VALUES ($1, $2, NULL, 'sign-in token', clock_timestamp(), clock_timestamp())",
+    )
+    .bind(gate::digest("in flight"))
+    .bind(&ada)
+    .execute(&mut *opening)
+    .await
+    .unwrap();
+    opening.commit().await.unwrap();
+
+    let answer = ending.await.unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["sessions_ended"], 1, "{answer}");
+}
+
+/// **The opening checks for itself what the lookup found** (Spec 2.8), since
+/// a disable, a rename or the token's end may land between the two: each
+/// opens no session and leaves the token as it was.
+#[tokio::test]
+async fn the_opening_refuses_what_changed_since_the_lookup() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let ada = person(s, "ada").await;
+    let bea = person(s, "bea").await;
+    let digest = identity::digest(&token_for(s, &ada).await);
+    let principal = Principal::Person {
+        person_id: &ada,
+        method: PersonMethod::SignInToken,
+    };
+    let first = s
+        .audit_first(principal, Target::Person(&ada), "session open")
+        .await
+        .unwrap();
+    let refused = async |name: &str, person: &str, why: &str| {
+        let opened = gate::open_by_sign_in_token(s, &digest, name, person, &first).await;
+        assert_eq!(opened.unwrap(), None, "{why}");
+        assert_eq!(rows(s, "SELECT count(*) FROM session").await, 0, "{why}");
+        let live = "SELECT count(*) FROM sign_in_token WHERE ended_at IS NULL";
+        assert_eq!(rows(s, live).await, 1, "{why}");
+    };
+    refused("bea", &ada, "the name is no longer the person's").await;
+    refused("ada", &bea, "the token is another person's").await;
+
+    let change = async |sql: &'static str| {
+        let done = sqlx::query(sql).bind(&ada).execute(&s.pool).await.unwrap();
+        assert_eq!(done.rows_affected(), 1);
+    };
+    change("UPDATE person SET enabled = false WHERE person_id = $1").await;
+    refused("ada", &ada, "the person was disabled").await;
+    change("UPDATE person SET enabled = true WHERE person_id = $1").await;
+    change(
+        "UPDATE sign_in_token SET issued_at = now() - interval '20 minutes', \
+         expires_at = now() - interval '10 minutes' WHERE person_id = $1",
+    )
+    .await;
+    refused("ada", &ada, "the token expired").await;
+    change(
+        "UPDATE sign_in_token SET issued_at = now(), \
+         expires_at = now() + interval '10 minutes' WHERE person_id = $1",
+    )
+    .await;
+    let opened = gate::open_by_sign_in_token(s, &digest, "ada", &ada, &first).await;
+    assert!(
+        opened.unwrap().is_some(),
+        "and one that still redeems opens"
+    );
+}
+
+/// **A name no person can hold gets the one answer** on both ways in: one
+/// past the bound, however it unfolds, and one holding a NUL, which the
+/// store would refuse as a fault. **A body longer than any name needs is
+/// refused unread.** A name at the bound signs in.
+#[tokio::test]
+async fn a_name_no_person_can_hold_gets_the_one_answer() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, BOTH);
+    let longest = "\u{e9}".repeat(identity::NAME_BOUND / 2);
+    let ada = person(s, &longest).await;
+    let token = token_for(s, &ada).await;
+    let past = format!("{longest}x");
+    let most = "a".repeat(8 * 1024);
+    for (name, by_token, by_passkey) in [
+        ("cyd", StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
+        (&past, StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
+        ("a\0da", StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
+        (
+            &most,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ] {
+        let (status, _, body) = post_token(&app, name, &token).await;
+        assert_eq!(status, by_token, "{body}");
+        assert_eq!(body.contains(NO_TOKEN), by_token == StatusCode::FORBIDDEN);
+        let ask = serde_json::json!({ "name": name });
+        let (status, _, body) = send_json(&app, "POST", "/sign-in/options", Some(ask)).await;
+        assert_eq!(status, by_passkey, "{body}");
+    }
+    assert_eq!(identity::asked_name_key(&past), None);
+    let (status, _, body) = post_token(&app, &longest, &token).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+}
+
+/// **A second sign-in is a session of its own**: each serves as its person,
+/// and signing out ends the one it names and no other.
+#[tokio::test]
+async fn a_second_sign_in_is_a_session_of_its_own() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, BOTH);
+    let ada = person(s, "ada").await;
+    let first = token_session(&app, s, &ada, "ada").await;
+    let token = token_for(s, &ada).await;
+    let body = form(&[("name", "ada"), ("token", &token)]);
+    let (status, headers, page) =
+        send(&app, "POST", "/sign-in/token", Some(body), Some(&first)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    let second = bearer(&headers);
+    assert_ne!(first, second);
+
+    let (status, _, _) = send(&app, "POST", "/sign-out", None, Some(&second)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        gate::at_use(s, &policy(), &second).await.unwrap(),
+        Err(Some(Ended::Closed))
+    );
+    assert!(gate::at_use(s, &policy(), &first).await.unwrap().is_ok());
 }
 
 /// **No sign-in, for development** (the operator's ruling of 2026-11-21):

@@ -10,11 +10,12 @@
 //! seam takes it as its own argument** (`surfaces/mod.rs`): the session's
 //! [`Policy`], its two limits and the configured origin, is that argument.
 //!
-//! **Nothing but the surface writes a session**: the use that finds a
-//! session ended closes it, a use refreshes its last use, and sign-out
-//! closes it. Disabling a person, removing a passkey and the host reset
-//! change the person or the passkey, and the session sees that here, at
-//! its next use, so no end needs a write to every session. **A session is
+//! **Who writes a session**: the use that finds a session ended closes it,
+//! a use refreshes its last use, and sign-out closes it. A person's disable
+//! and enable, the host reset and the host's `person end-sessions` close
+//! that person's open sessions in their own write
+//! (`store::identity::end_sessions`), since a disable can be undone. Removing one passkey writes none: the session sees
+//! that here, at its next use, and the passkey never comes back. **A session is
 //! opened by a passkey or, where the config admits it, by a sign-in token**
 //! (Spec 2.8, the operator's ruling of 2026-11-10); one a token opened names
 //! no passkey and has none to lose.
@@ -126,7 +127,7 @@ impl Session {
 /// token is refused for them. A passkey for the standing person therefore
 /// takes the host's `person token`, redeemed before the next opening, which
 /// comes when the held session ends: at the idle or absolute limit, a
-/// disable, or a restart.
+/// disable, the host reset, the host's `person end-sessions`, or a restart.
 pub struct Standing {
     cfg: ServerConfig,
     name: String,

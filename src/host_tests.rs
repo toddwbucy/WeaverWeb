@@ -120,7 +120,7 @@ async fn count(s: &Store, sql: &'static str, bind: &str) -> i64 {
 }
 
 /// **Every host identity command is audited as the host's**: bootstrap,
-/// token and reset on the person, grant add and remove on the grant, role
+/// token, reset and end-sessions on the person, grant add and remove on the grant, role
 /// set on the role, each with its first record and an outcome naming it.
 #[tokio::test]
 async fn every_host_identity_command_is_audited() {
@@ -142,6 +142,12 @@ async fn every_host_identity_command_is_audited() {
     let r = host::reset(s, &cfg(), &ada, None, LAB).await;
     assert_eq!(audited(s, ok(&r)).await, on("person", &ada, "person reset"));
 
+    let e = host::end_sessions(s, "ada", LAB).await;
+    assert_eq!(
+        audited(s, ok(&e)).await,
+        on("person", &ada, "person end-sessions")
+    );
+
     let agent = agent(s).await;
     let g = host::grant_add(s, "ada", "observer", Some(&agent), LAB).await;
     let grant = ok(&g)["grant"].as_str().unwrap().to_owned();
@@ -162,7 +168,7 @@ async fn every_host_identity_command_is_audited() {
 
 /// **A refused first record leaves the store as it was**: with the record
 /// refused, each command answers why and writes nothing: no person, no
-/// token, no passkey cleared, no grant written or revoked, no verb changed.
+/// token, no passkey cleared, no session ended, no grant written or revoked, no verb changed.
 #[tokio::test]
 async fn a_refused_first_record_leaves_the_identity_rows_as_they_were() {
     let Some(fresh) = fresh_store().await else {
@@ -197,6 +203,19 @@ async fn a_refused_first_record_leaves_the_identity_rows_as_they_were() {
         "no passkey cleared"
     );
     assert_eq!(count(s, tokens, &ada).await, before, "no token issued");
+
+    sqlx::query(
+        "INSERT INTO session (bearer_digest, person_id, passkey_id, method) \
+         VALUES (repeat('a', 64), $1, NULL, 'sign-in token')",
+    )
+    .bind(&ada)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    refuse();
+    unaudited(&host::end_sessions(s, &ada, LAB).await);
+    let open = "SELECT count(*) FROM session WHERE person_id = $1 AND closed_at IS NULL";
+    assert_eq!(count(s, open, &ada).await, 1, "no session ended");
 
     let bea = s.person("bea").await.unwrap().unwrap().person_id;
     refuse();
@@ -595,6 +614,7 @@ async fn a_host_author_of_an_identitys_shape_is_refused_before_any_record() {
     assert_eq!(count(s, tokens, &ada).await, before, "no token issued");
 
     let bea = s.person("bea").await.unwrap().unwrap().person_id;
+    unaudited(&host::end_sessions(s, &bea, Some("pe-0123456789abcdef")).await);
     unaudited(&host::token(s, &cfg(), &bea, None, Some("pe-0123456789abcdef")).await);
     assert_eq!(count(s, tokens, &bea).await, 1, "no token issued");
 

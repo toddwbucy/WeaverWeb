@@ -1876,7 +1876,7 @@ async fn send(catch: &Catch, agent: &Agent, frames: Vec<ToClient>) {
             tracing::warn!(
                 "{}: {} not sent to admin-con within {:?}; sent again at the next pass",
                 agent.id,
-                crate::link::client::to_client_name(&frame),
+                crate::link::frames::to_client_name(&frame),
                 catch.inner.send_bound
             );
             catch.owe(agent, frame);

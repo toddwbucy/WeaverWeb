@@ -24,7 +24,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
-use super::{RepoFile, RepoId, is_commit, is_repo_path};
+use super::repo::{RepoFile, RepoId, is_commit, is_repo_path};
 
 /// The suffix of a file in flight.
 pub const INCOMPLETE: &str = ".incomplete";
@@ -137,7 +137,7 @@ impl Cache {
         getrandom::fill(&mut name).expect("the operating system's random source answers");
         let probe = self.root.join(format!(
             ".weaver-web-probe-{}",
-            crate::store::identity::hex(&name)
+            crate::link::names::hex(&name)
         ));
         OpenOptions::new()
             .write(true)
@@ -279,7 +279,7 @@ impl Cache {
         getrandom::fill(&mut tag).expect("the operating system's random source answers");
         let staged = parent.join(format!(
             ".weaver-web-link-{}",
-            crate::store::identity::hex(&tag)
+            crate::link::names::hex(&tag)
         ));
         std::os::unix::fs::symlink(&target, &staged)?;
         if let Err(e) = std::fs::rename(&staged, &place) {
@@ -371,7 +371,7 @@ impl Hasher {
 
     /// The SHA-256 and, for a file kept in git, the git blob id, in hex.
     pub fn finish(self) -> (String, Option<String>) {
-        let hex = |d: ring::digest::Digest| crate::store::identity::hex(d.as_ref());
+        let hex = |d: ring::digest::Digest| crate::link::names::hex(d.as_ref());
         (hex(self.sha256.finish()), self.git.map(|g| hex(g.finish())))
     }
 
@@ -545,7 +545,7 @@ mod tests {
     #[test]
     fn a_git_kept_file_is_named_and_verified_by_its_git_id() {
         let bytes = b"{\"model_type\": \"test\"}\n";
-        let hex = |d: ring::digest::Digest| crate::store::identity::hex(d.as_ref());
+        let hex = |d: ring::digest::Digest| crate::link::names::hex(d.as_ref());
         let sha256 = hex(ring::digest::digest(&ring::digest::SHA256, bytes));
         let mut git = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
         git.update(format!("blob {}\0", bytes.len()).as_bytes());

@@ -495,7 +495,7 @@ fn laying_refused(
     let file = crate::schema_file::parse(bytes).ok()?;
     if let Some((key, table)) = frame.entries.iter().find_map(|(key, _)| {
         let ruled = |t: &&crate::schema_file::Table| {
-            file.ruled(&t.name) && crate::link::state_install::names_a_table(key, [t.name.as_str()])
+            file.ruled(&t.name) && crate::state_value::names_a_table(key, [t.name.as_str()])
         };
         file.tables.iter().find(ruled).map(|t| (key, &t.name))
     }) {

@@ -34,6 +34,7 @@
 use crate::config::ServerConfig;
 use crate::link::authority::{Authority, ClientCredential, fingerprint};
 use crate::link::frames::Plane;
+pub use crate::link::names::{is_box, well_formed};
 use crate::link::register::{Agent, AuthorityLock, CredentialState};
 use crate::store::Store;
 use crate::store::audit::{Principal, Target};
@@ -1158,41 +1159,6 @@ pub fn name_agrees(cfg: &ServerConfig, authority: &Authority) -> anyhow::Result<
             "the config's server_name is {} but the authority was minted for {}; change the config back, or rotate the authority for the new name",
             cfg.server_name,
             authority.server_name()
-        );
-    }
-    Ok(())
-}
-
-/// **A box is well formed by migration 0010's rule**: `^[A-Za-z0-9_.-]+$`
-/// and not `.` or `..`. The register's verbs and the pairing's first frame
-/// (Spec 8.2) both read a box by it.
-pub fn is_box(r#box: &str) -> bool {
-    !r#box.is_empty()
-        && r#box != "."
-        && r#box != ".."
-        && r#box
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
-}
-
-/// **A box and a name are well formed by the schema's rule, checked here
-/// before any filesystem access.** The patterns are migration 0010's,
-/// stated once beside them as the same rule: a name is `^[A-Za-z0-9_-]+$`,
-/// a box is `^[A-Za-z0-9_.-]+$` and not `.` or `..`. Both name a directory
-/// under the operator's output path, so anything with a separator, a
-/// traversal or an absolute form must never reach a staging write.
-pub fn well_formed(r#box: &str, name: &str) -> anyhow::Result<()> {
-    let name_ok = !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    if !name_ok {
-        anyhow::bail!("{name:?} is not a box or a name: a name is letters, digits, _ and -");
-    }
-    if !is_box(r#box) {
-        anyhow::bail!(
-            "{box:?} is not a box or a name: a box is letters, digits, _, . and -, and not . or ..",
-            box = r#box
         );
     }
     Ok(())

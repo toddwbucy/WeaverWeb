@@ -33,6 +33,7 @@
 
 use crate::link::admin_service::{self, PromptUnfit};
 use crate::schema_file::{ENTRY_BOUND, SchemaFile, fixed, fixed_rows, row::judge_row};
+pub use crate::state_value::names_a_table;
 use crate::state_value::{ENTRIES_MOST, SEED_FRAME_BOUND, seed_frame_bytes, written};
 use crate::store::state::{Draft, Entry};
 use crate::store::state_row::StateRow;
@@ -195,22 +196,6 @@ pub enum InstallUnfit {
     /// The frame read back is refused, or a value's spelling is not the
     /// one sent: the rule's sentence, never a value.
     Frame(String),
-}
-
-/// **Whether an entry's key is a laid table's, or a part's of one**
-/// (the operator contract's section 8.16): a table's name, or that name, a
-/// `.` and one or more digits, which the root program judges as a part of
-/// the table's rows whatever follows the `.`. Install state sends each
-/// table itself, and Seed sends no table's rows, so a keyed entry of
-/// either shape is refused on both.
-pub fn names_a_table<'a>(key: &str, tables: impl IntoIterator<Item = &'a str>) -> bool {
-    tables.into_iter().any(|table| {
-        key == table
-            || key
-                .strip_prefix(table)
-                .and_then(|rest| rest.strip_prefix('.'))
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    })
 }
 
 /// **A row refused on the page**: the table, the key as stored and why,

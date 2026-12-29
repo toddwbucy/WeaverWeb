@@ -12,6 +12,7 @@
 //!
 //! **No secret is stored**: a token is printed once and kept as its digest.
 
+pub use crate::link::names::{hex, is_agent_id};
 use crate::store::Store;
 use crate::store::key::shaped;
 use caseless::Caseless;
@@ -145,12 +146,6 @@ pub fn is_grant_id(spec: &str) -> bool {
     shaped("gr-", spec)
 }
 
-/// Whether `spec` is an agent's identity: exactly `ag-` and sixteen
-/// lowercase hex, as `AgentId` parses one.
-pub fn is_agent_id(spec: &str) -> bool {
-    shaped("ag-", spec)
-}
-
 /// Whether `spec` is a Claude Code turn's identity: exactly `ct-` and
 /// sixteen lowercase hex (Spec 2.16).
 pub fn is_turn_id(spec: &str) -> bool {
@@ -241,10 +236,6 @@ pub fn bearer() -> [u8; 32] {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the operating system's random source answers");
     bytes
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A bearer's digest, the one form the store keeps.

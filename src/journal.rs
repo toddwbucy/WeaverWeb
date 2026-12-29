@@ -137,6 +137,21 @@ pub fn subscriber(
     built.event_format(Prioritized::new(Format::default(), journal))
 }
 
+/// **A reason for standard error in printable ASCII**: each byte outside
+/// space through tilde, and the backslash itself, written as `\xNN`, so the
+/// reason reads back exactly and moves no cursor.
+pub fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if (0x20..0x7f).contains(&b) && b != b'\\' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

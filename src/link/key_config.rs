@@ -26,7 +26,7 @@ fn signing_key(key_pem: &str) -> Option<Arc<dyn rustls::sign::SigningKey>> {
     let PrivateKeyDer::Pkcs8(_) = &der else {
         return None;
     };
-    let key = crate::link::authority::provider()
+    let key = crate::link::tls::provider()
         .key_provider
         .load_private_key(der)
         .ok()?;
@@ -400,8 +400,8 @@ impl AnswerFile {
         }
         let answer: AnswerFile = serde_json::from_str(&text)
             .map_err(|_| anyhow::anyhow!("{} is not an answer pair wrote", path.display()))?;
-        if !crate::store::identity::is_agent_id(&answer.agent_id)
-            || crate::link::verbs::well_formed(&answer.r#box, &answer.agent).is_err()
+        if !crate::link::names::is_agent_id(&answer.agent_id)
+            || crate::link::names::well_formed(&answer.r#box, &answer.agent).is_err()
             || rustls::pki_types::ServerName::try_from(answer.server_name.as_str()).is_err()
             || answer.server.is_empty()
             || answer.server.bytes().any(|b| !(0x21..0x7f).contains(&b))
@@ -523,7 +523,7 @@ pub fn adopt_at(a: &Adopting<'_>, now: UnixTime) -> Result<AnswerFile, AdoptRefu
         .map_err(|_| AdoptRefused::Refused(NOT_SIGNED))?;
     let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
         Arc::new(roots),
-        crate::link::authority::provider(),
+        crate::link::tls::provider(),
     )
     .build()
     .map_err(|e| AdoptRefused::Fault(format!("building the verifier: {e}")))?;

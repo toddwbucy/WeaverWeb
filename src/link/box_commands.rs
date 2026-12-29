@@ -358,7 +358,7 @@ fn grouped_fingerprint(pem: &str) -> String {
         .next()
         .and_then(|c| c.ok());
     match der {
-        Some(der) => grouped(&crate::link::authority::fingerprint(der.as_ref())),
+        Some(der) => grouped(&crate::link::tls::fingerprint(der.as_ref())),
         None => String::new(),
     }
 }
@@ -425,7 +425,7 @@ pub async fn pair<O: Write, E: Write>(p: &mut Printer<O, E>, args: &PairArgs) ->
         );
     }
     let r#box = match args.r#box.clone().or_else(own_name) {
-        Some(name) if crate::link::verbs::is_box(&name) => name,
+        Some(name) if crate::link::names::is_box(&name) => name,
         Some(name) => {
             return p.ended(
                 Status::Usage,
@@ -553,7 +553,7 @@ fn answered<O: Write, E: Write>(
             Status::Fault,
             &format!(
                 "the console answered with a {} frame",
-                crate::link::client::to_client_name(&other)
+                crate::link::frames::to_client_name(&other)
             ),
         ),
         Asked::Unreachable(why) => {

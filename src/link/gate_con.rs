@@ -22,6 +22,7 @@ use crate::link::client::{
     self, Backoff, Connection, Ended, Incoming, Link, LinkConfig, LinkStatus,
 };
 use crate::link::entries::Entries;
+pub use crate::link::frames::TURN_NOT_STARTED as NOT_STARTED;
 use crate::link::frames::{FromClient, Plane, ToClient, TurnFault};
 use serde::Deserialize;
 use std::collections::VecDeque;
@@ -122,12 +123,6 @@ const MEMBERS: &[&str] = &[
     "gate_socket",
     "turns_in_flight",
 ];
-
-/// **The fault for an ask that never reached the gate**, gate-con's own
-/// like `busy` and not one of the gate's kinds: answered at shutdown to
-/// every ask still waiting behind the in-flight bound, so its caller knows
-/// the turn did not run.
-pub const NOT_STARTED: &str = "not_started";
 
 fn not_started(id: u64) -> FromClient {
     FromClient::Turn {

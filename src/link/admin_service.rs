@@ -1688,3 +1688,9 @@ impl Connection {
         self.reader
     }
 }
+
+/// **A duration as a person reads it**: seconds to two places, as
+/// `1.84 s`.
+pub fn seconds(elapsed_ms: u64) -> String {
+    format!("{}.{:02} s", elapsed_ms / 1000, (elapsed_ms % 1000) / 10)
+}

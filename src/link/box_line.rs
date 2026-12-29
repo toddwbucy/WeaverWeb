@@ -10,6 +10,7 @@
 //! peer's error text and a path the operator typed all pass through it, so
 //! none reaches the terminal with an escape sequence in it.
 
+use crate::journal::escaped;
 use std::io::Write;
 
 use serde::Serialize;
@@ -88,21 +89,6 @@ pub fn ascii_json(line: &str) -> String {
             for unit in c.encode_utf16(&mut units) {
                 out.push_str(&format!("\\u{unit:04x}"));
             }
-        }
-    }
-    out
-}
-
-/// **A reason for standard error in printable ASCII**: each byte outside
-/// space through tilde, and the backslash itself, written as `\xNN`, so the
-/// reason reads back exactly and moves no cursor.
-pub fn escaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for b in text.bytes() {
-        if (0x20..0x7f).contains(&b) && b != b'\\' {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("\\x{b:02x}"));
         }
     }
     out

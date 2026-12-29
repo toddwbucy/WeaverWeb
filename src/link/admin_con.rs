@@ -42,6 +42,7 @@ use crate::link::frames::{
     FromClient, KeptPrompt, LINE_BOUND, LaidLoop, Plane, Position, Principal, ToClient,
     TraceFullRefused, UnkeptPrompt, UnknownPrompt, VerbFault, VerbOutcome, WireBytes, capability,
 };
+pub use crate::link::frames::{TRACE_FULL_BOUND, VERB_QUEUE};
 use crate::link::relay::{self, Dial, Read};
 use crate::link::service_invoker;
 use crate::traceview::{TraceEvent, parse_line};
@@ -60,8 +61,6 @@ pub const DEFAULT_BACKFILL_BYTES: u64 = 1024 * 1024;
 /// The most a config may name, so a backfill stays bounded.
 pub const MAX_BACKFILL_BYTES: u64 = 256 * 1024 * 1024;
 pub use crate::link::relay::RECORD_BOUND;
-/// Verb asks waiting behind the one in flight.
-pub const VERB_QUEUE: usize = 16;
 /// **The floor under an opening's boundary** (Spec 7.2), covering the
 /// opening whole, its dials and its verification included, the last
 /// `VERIFY_RESERVE` of it kept for the verification: where the read has
@@ -110,12 +109,6 @@ pub const VERBS_IN_FLIGHT: usize = 1;
 pub const STOP_GRACE: Duration = Duration::from_secs(1080);
 
 // ---------- the invoker ----------
-
-/// **The bound on one `trace_full`** (Spec 7.11): from the frame's receipt
-/// to the service's answer, the wait behind the asks before it, the
-/// opening, the ask and the answer included. Past it the ask is answered a
-/// fault and the change is said not confirmed.
-pub const TRACE_FULL_BOUND: Duration = Duration::from_secs(10);
 
 /// **The `trace_full` asks that wait behind the one running** (Spec 7.11):
 /// one more is answered a fault and never asked.

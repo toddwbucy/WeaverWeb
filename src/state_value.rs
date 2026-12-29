@@ -699,6 +699,22 @@ fn spell_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// **Whether an entry's key is a laid table's, or a part's of one**
+/// (the operator contract's section 8.16): a table's name, or that name, a
+/// `.` and one or more digits, which the root program judges as a part of
+/// the table's rows whatever follows the `.`. Install state sends each
+/// table itself, and Seed sends no table's rows, so a keyed entry of
+/// either shape is refused on both.
+pub fn names_a_table<'a>(key: &str, tables: impl IntoIterator<Item = &'a str>) -> bool {
+    tables.into_iter().any(|table| {
+        key == table
+            || key
+                .strip_prefix(table)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

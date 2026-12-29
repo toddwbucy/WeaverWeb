@@ -579,7 +579,7 @@ fn cut(value: &str) -> String {
     while !value.is_char_boundary(end) {
         end -= 1;
     }
-    let shown = crate::link::box_line::escaped(&value[..end]);
+    let shown = crate::journal::escaped(&value[..end]);
     if end < value.len() {
         format!("{shown}... (cut, {} bytes)", value.len())
     } else {

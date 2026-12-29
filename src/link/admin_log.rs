@@ -31,6 +31,7 @@
 //! the trace or the verbs, and it ends at the stop or where the stop's
 //! sender is gone.
 
+pub use crate::link::frames::ADMIN_LOG_SOURCE as SOURCE;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -43,9 +44,6 @@ use crate::link::admin_service::{
 use crate::link::client::Backoff;
 use crate::link::entries::Entries;
 use crate::link::service_invoker::{is_defect, service_failure};
-
-/// The entries' source for a line of `admin.log`.
-pub const SOURCE: &str = "admin_log";
 
 /// **The reopening's backoff**: steps from 1 to 30 seconds, of which
 /// `Backoff::delay` waits between half and the whole (the brief's decision

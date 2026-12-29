@@ -1059,3 +1059,58 @@ fn a_reply_in_the_loops_own_words_is_known() {
         }
     }
 }
+
+/// **The rows a turn's loop changed are read with what came of each** (Spec
+/// 6.6): in their order, each by the ask that names its record, one that the
+/// record names no ask of known for no more than asked, and a change refused
+/// before a record of it stood is no row. A turn that changed none has none.
+///
+/// Perturbations (each measured 2026-12-29): leave the rows as they were
+/// met, and the order fails; take the ask nearest a record for its own, and
+/// the last reads as refused.
+#[test]
+fn the_rows_a_turn_changed_are_read_in_order_with_what_came_of_each() {
+    let row = |seq: u64, kind: &str, note: &str| {
+        let payload = json!({"table": "notes", "write": "w", "origin": "loop",
+            "values": {"id": seq, "note": note}, "before": {"id": seq, "note": "old"}});
+        event("t", kind, 0, payload).replace(r#""sequence":"1""#, &format!(r#""sequence":"{seq}""#))
+    };
+    let asked = |of: Option<u64>, value: Value| {
+        let mut ask = json!({"ask": "change_state", "tag": 1, "value": value});
+        if let Some(seq) = of {
+            ask["written"] = json!({"run": "r", "sequence": seq});
+        }
+        event("t", "loop.ask", 0, ask)
+    };
+    let lines = [
+        started("t", 5),
+        row(2, "state.append", "one"),
+        asked(Some(2), json!({"landed": true})),
+        asked(None, json!({"refused": "no-row"})),
+        row(5, "state.change", "two"),
+        asked(Some(5), json!({"refused": "landing-refused"})),
+        row(7, "state.remove", "three"),
+        asked(Some(7), json!({"landed": true})),
+        // Its ask never came, and the one after it is another change's.
+        row(9, "state.change", "four"),
+        asked(None, json!({"refused": "no-row"})),
+        closed("t", "clean", None),
+    ];
+    let events: Vec<Value> = lines
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["event"].clone())
+        .collect();
+    let turn = turn_of(events.iter(), &key("t")).unwrap();
+    let said: Vec<String> = turn.rows.iter().map(|row| row.sentence()).collect();
+    assert_eq!(
+        said,
+        [
+            "Added a row to notes.",
+            "Asked to change a row of notes. It was refused, and nothing changed.",
+            "Removed a row from notes.",
+            "Asked to change a row of notes. The trace does not say whether it was done.",
+        ]
+    );
+    let none = turn_of(events[..1].iter(), &key("t")).unwrap();
+    assert!(none.rows.is_empty());
+}

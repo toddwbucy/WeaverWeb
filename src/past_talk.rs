@@ -23,6 +23,7 @@ use serde_json::Value;
 
 use crate::cycle::closed_words;
 use crate::link::catch::run_file;
+use crate::row_change::{self, Came, RowChange};
 use crate::store::{AgentId, Store};
 
 /// The turns a page opens on.
@@ -86,6 +87,8 @@ pub struct PastTurn {
     /// decode of the turn gave one. A loop may tidy the model's answer and
     /// end with what is left, which the close names as its own words too.
     pub own: bool,
+    /// The rows its loop added, changed or removed, in their order.
+    pub rows: Vec<RowChange>,
 }
 
 /// One run's turns, oldest first.
@@ -243,6 +246,11 @@ struct Open {
     asks: bool,
     /// The loop broke in it.
     broke: bool,
+    /// The rows its loop changed, the last first.
+    rows: Vec<RowChange>,
+    /// What came of each change, by the sequence of its record, which the
+    /// ask met before it names.
+    came: HashMap<u64, Came>,
 }
 
 /// **One decode the loop asked for**, by its `loop.ask`, which the harness
@@ -395,6 +403,7 @@ impl Open {
             _ => None,
         };
         let own = words.is_some() && !decoded;
+        self.rows.reverse();
         PastTurn {
             key,
             asked: self.asked,
@@ -411,6 +420,7 @@ impl Open {
             at,
             system,
             own,
+            rows: self.rows,
         }
     }
 }
@@ -574,6 +584,11 @@ impl Backwards {
                     let number = of("decode");
                     held.decodes.push(Decode { number, said: None });
                 }
+                if let Some(ask) = payload.filter(|p| p.get("ask") == Some(&"change_state".into()))
+                    && let Some(record) = row_change::written(ask)
+                {
+                    held.came.insert(record, Came::of(ask));
+                }
                 if cap.is_some() && held.closed.as_ref() == Some(&capped_words(None)) {
                     held.closed = Some(capped_words(cap));
                 }
@@ -584,6 +599,15 @@ impl Backwards {
                 if held.closed.as_deref() == Some(LOOP_REFUSED) {
                     held.closed = Some(LOOP_STOPPED.to_owned());
                 }
+            }
+            "state.append" | "state.change" | "state.remove" => {
+                let record = event.get("sequence").and_then(row_change::sequence);
+                let held = self.held(turn);
+                let came = record.and_then(|n| held.came.remove(&n));
+                let row = payload.and_then(|payload| {
+                    RowChange::read(kind, payload, came.unwrap_or(Came::Unknown))
+                });
+                held.rows.extend(row);
             }
             "turn.closed" => {
                 let word = |name| {

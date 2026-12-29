@@ -177,11 +177,11 @@ fn a_loop_write_is_drawn_landing_as_an_entry() {
 }
 
 /// **Every other event is trace only**: an ask that is no query, a
-/// `state.append` and a `match` (whose own mark arrives with the filter),
+/// `state.filtered` and a `match` (whose own mark arrives with the filter),
 /// and a kind the page does not know.
 ///
-/// Perturbation (measured 2026-12-17): mark a `state.append` read, and its
-/// card is no longer trace only.
+/// Perturbation (measured 2026-12-29): mark a `match` read, and its card is
+/// no longer trace only.
 #[test]
 fn an_event_no_record_marks_is_trace_only() {
     let cases = [
@@ -192,13 +192,7 @@ fn an_event_no_record_marks_is_trace_only() {
             0,
             json!({ "ask": "decode", "tag": 1 }),
         ),
-        ev(
-            2,
-            Some("t"),
-            "state.append",
-            0,
-            json!({ "table": "notes", "append": "keep", "values": {}, "derived_from": [] }),
-        ),
+        ev(2, Some("t"), "state.filtered", 0, json!({})),
         ev(
             3,
             Some("t"),
@@ -216,10 +210,6 @@ fn an_event_no_record_marks_is_trace_only() {
             "no rule catches it, so it stays in the trace only"
         );
     }
-    assert_eq!(
-        card(&cases[1], None, &reads()).line,
-        "keep appended a row to notes"
-    );
     assert_eq!(card(&cases[3], None, &reads()).line, "something.new");
 }
 
@@ -342,4 +332,38 @@ fn a_turn_is_read_through_the_one_reader() {
     assert!(!left.started);
     assert_eq!(left.events.len(), 1);
     assert_eq!(reader.load_of(a, "r1").map(|e| e.seq), Some(1));
+}
+
+/// **A row the loop asked for is marked written, and its ask says what came
+/// of it** (Spec 6.5): never trace only, and never as done before its ask.
+///
+/// Perturbations (each measured 2026-12-29): mark the three trace only; say
+/// every `change_state` as landed; each fails here.
+#[test]
+fn a_row_the_loop_asked_for_is_marked_and_its_ask_says_what_came_of_it() {
+    let row = json!({ "table": "notes", "append": "keep", "write": "edit",
+        "values": { "id": 7 }, "before": { "id": 7, "note": "a" }, "origin": "loop" });
+    for (kind, line, before) in [
+        ("state.append", "keep is to add a row to notes", false),
+        ("state.change", "edit is to change a row of notes", true),
+        ("state.remove", "edit is to remove a row from notes", true),
+    ] {
+        let c = card(&ev(1, Some("t"), kind, 0, row.clone()), None, &reads());
+        assert_eq!((c.line.as_str(), c.mark.word()), (line, "written"));
+        assert!(c.mark.said().ends_with("says what came of it"), "{kind}");
+        let old = c.members.iter().find(|(name, _)| *name == "before");
+        assert_eq!(old.is_some(), before, "{kind}");
+    }
+    for (value, said) in [
+        (json!({ "landed": true }), "it was done"),
+        (
+            json!({ "refused": "no-row" }),
+            "refused, and nothing changed",
+        ),
+        (Value::Null, "the trace does not say whether it was done"),
+    ] {
+        let ask = json!({ "ask": "change_state", "value": value });
+        let c = card(&ev(2, Some("t"), "loop.ask", 0, ask), None, &reads());
+        assert_eq!(c.line, format!("the loop asked change_state: {said}"));
+    }
 }

@@ -25,6 +25,7 @@ use super::reading::{Asking, Seams, asked, fault, live_ceiling, readable, readab
 use super::setup::workbench::{Go, Tab, side_facts, talk_tabs};
 use crate::link::register::Agent;
 use crate::past_talk::{self, Answer, Past, PastTurn, TurnKey};
+use crate::row_change::{ROWS_MOST, RowChange};
 use crate::store::Store;
 use crate::traceview::TraceEvent;
 
@@ -161,6 +162,9 @@ struct TurnView {
     own: bool,
     asked: Option<String>,
     said: Option<String>,
+    /// The first of the rows its loop changed, and how many there are.
+    rows: Vec<RowChange>,
+    rows_all: usize,
     /// How it closed where it did not answer whole, or that it runs.
     note: Option<String>,
     at: Option<String>,
@@ -364,8 +368,10 @@ fn sentence(words: &str) -> String {
     }
 }
 
-fn view(turn: PastTurn, drawn: Option<&TurnKey>, swapped: bool) -> TurnView {
+fn view(mut turn: PastTurn, drawn: Option<&TurnKey>, swapped: bool) -> TurnView {
     let here = drawn == Some(&turn.key);
+    let rows_all = turn.rows.len();
+    turn.rows.truncate(ROWS_MOST);
     let open = match here {
         true => "The agent has not answered yet.",
         false => "The trace holds no end of this turn.",
@@ -384,6 +390,8 @@ fn view(turn: PastTurn, drawn: Option<&TurnKey>, swapped: bool) -> TurnView {
         own: turn.own,
         asked: turn.asked,
         said,
+        rows: turn.rows,
+        rows_all,
         note,
         at: turn.at.map(clock),
     }
@@ -673,6 +681,8 @@ async fn now(
             own: false,
             asked: None,
             said: None,
+            rows: Vec::new(),
+            rows_all: 0,
             note: Some(LEFT.to_owned()),
             at: None,
         },
@@ -727,10 +737,12 @@ async fn turn(
     };
     let mut events = seams.windows.snapshot(&agent).unwrap_or_default();
     let shown = placed.shown;
-    // **Whose words an answer is, the trace's close alone says** (Spec 6.6),
-    // and it comes by another way than the gate's: it is waited for a second
-    // at most, and only from an agent whose trace the window holds.
-    let answered = shown.close.as_ref().filter(|c| c.kind == "answered");
+    // **Whose words an answer is, and which rows the turn changed, the trace
+    // alone says** (Spec 6.6), and its close comes by another way than the
+    // gate's: it is waited for a second at most, and only from an agent whose
+    // trace the window holds.
+    let answered = shown.close.as_ref();
+    let answered = answered.filter(|c| c.kind == "answered" || c.kind == "ended");
     let answered = answered.and_then(|c| {
         Some(TurnKey {
             run: c.run.clone()?,
@@ -751,9 +763,9 @@ async fn turn(
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         events = seams.windows.snapshot(&agent).unwrap_or_default();
     }
-    let own = answered
-        .and_then(|turn| in_window(&events, &turn))
-        .is_some_and(|turn| turn.own);
+    let traced = answered.and_then(|turn| in_window(&events, &turn));
+    let own = traced.as_ref().is_some_and(|turn| turn.own);
+    let mut rows = traced.map(|turn| turn.rows).unwrap_or_default();
     let running = in_flight(&events, &placed.row);
     let late = shown.status == StatusCode::ACCEPTED;
     // **A turn that outlasts the page's wait is drawn where it stands**
@@ -761,7 +773,8 @@ async fn turn(
     // left of it, takes that place. It is this one only where the window
     // holds the same words and it began after the press: another person's
     // turn may run before it. **So is one whose close came before the
-    // trace's own**, since the two come by different ways.
+    // trace's own**, since the two come by different ways: an answer is then
+    // read again with whose words it is and with the rows the turn changed.
     let named = running.as_ref().filter(|turn| match &shown.close {
         Some(close) => close.turn.as_deref() == Some(turn.turn.as_str()),
         None => {
@@ -771,11 +784,7 @@ async fn turn(
                     .is_some_and(|asked| asked.trim() == words.trim())
         }
     });
-    let whole = shown
-        .close
-        .as_ref()
-        .is_some_and(|c| c.kind == "answered" || c.kind == "ended");
-    let now = match named.filter(|_| !whole) {
+    let now = match named {
         None => None,
         Some(turn) => {
             let read = async {
@@ -815,11 +824,14 @@ async fn turn(
             // close carries none of it, and the window holds it.
             let partial = last_named(&events, close.run.as_deref(), close.turn.as_deref())
                 .and_then(|turn| in_window(&events, &turn))
-                .and_then(|turn| match turn.answer {
-                    Answer::Said(said) | Answer::Part(said) | Answer::Cut { said, .. } => {
-                        Some(said)
+                .and_then(|turn| {
+                    rows = turn.rows;
+                    match turn.answer {
+                        Answer::Said(said) | Answer::Part(said) | Answer::Cut { said, .. } => {
+                            Some(said)
+                        }
+                        _ => None,
                     }
-                    _ => None,
                 });
             let note = close_said(&close.kind, close.reason.as_deref());
             (partial, Some(note))
@@ -834,6 +846,8 @@ async fn turn(
         ),
         None => (None, Some(no_answer(&shown.kind, &shown.detail))),
     };
+    let rows_all = rows.len();
+    rows.truncate(ROWS_MOST);
     let t = TurnView {
         drawn: now.is_some(),
         swapped: false,
@@ -841,6 +855,8 @@ async fn turn(
         own,
         asked: None,
         said,
+        rows,
+        rows_all,
         note,
         at: Some(clock(chrono::Utc::now())),
     };

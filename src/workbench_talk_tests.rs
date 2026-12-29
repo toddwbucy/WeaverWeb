@@ -887,3 +887,94 @@ async fn the_loops_own_text_keeps_its_columns() {
         }
     }
 }
+
+/// **What a turn changed in the agent's tables stands under its answer**
+/// (Spec 6.6): the row's old and new, as text and never as markup, as the
+/// turn is answered and where it is read again. A refused change is never
+/// drawn as made, a stopped turn keeps what it did, and an answer whose trace
+/// comes later than the page waits is read again with its rows. Four are
+/// folded under their count, and past twenty the page says how many more
+/// stand in the trace.
+///
+/// Perturbations (each measured 2026-12-29): read no rows for the answer,
+/// and it has none; none for the stopped one, and it has none; draw every
+/// fold open, and the four are; draw a refused change's text as what stood
+/// after; name no turn whose answer came whole, and the late one's rows are
+/// never read.
+#[tokio::test]
+async fn a_changed_row_is_drawn_under_the_answer_with_its_old_and_its_new() {
+    let Some(o) = operated_with(&["show", "stop"], Duration::from_secs(8)).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let landed_value = json!({"landed": true});
+    let refused = json!({"refused": "landing-refused"});
+    let cases = [
+        (1_u64, &landed_value, "answered", false),
+        (4, &landed_value, "answered", false),
+        (21, &landed_value, "answered", false),
+        (1, &refused, "answered", false),
+        (1, &landed_value, "stopped", false),
+        (1, &landed_value, "ended", false),
+        (1, &landed_value, "answered", true),
+    ];
+    for (i, (rows, value, kind, late)) in cases.into_iter().enumerate() {
+        let (turn, base) = (format!("t-{i}"), 100 * i as u64);
+        let placed = posted(&o, "turn", form(&[("text", "/change note 7")]));
+        let (id, _) = take_turn(&mut gate).await;
+        let asked = json!({"request": "/change note 7"});
+        landed(&o, base + 1, &turn, "turn.started", asked);
+        let page = talk(&o, &o.bea_session).await;
+        let changes = || {
+            for n in 0..rows {
+                let seq = base + 2 + 2 * n;
+                let row = json!({"table": "notes", "write": "change_note", "origin": "loop",
+                    "values": {"id": 7, "note": "In <b>the</b> drawer.", "at": "2026-12-29"},
+                    "before": {"id": 7, "note": "Under the mat.", "at": "2026-12-28"}});
+                landed(&o, seq, &turn, "state.change", row);
+                let ask = json!({"ask": "change_state", "value": value,
+                    "written": {"run": "run-1", "sequence": seq}});
+                landed(&o, seq + 1, &turn, "loop.ask", ask);
+            }
+            let closes = json!({"close": "clean", "reply": null});
+            landed(&o, base + 99, &turn, "turn.closed", closes);
+        };
+        if !late {
+            changes();
+        }
+        let mut answers = close(kind, Some("Changed."), None, None);
+        (answers.run, answers.turn) = (Some("run-1".into()), Some(turn.clone()));
+        let close = Some(answers);
+        let error = None;
+        gate.send(FromClient::Turn { id, close, error }).await;
+        let (status, _, mut body) = placed.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if late {
+            assert!(body.contains("Changed.") && !body.contains("talk-rows"));
+            changes();
+            body = again(&o, &decoded(&body), &o.bea_session).await.1;
+        } else {
+            assert!(!body.contains("In <b>the</b>"), "{body}");
+        }
+        let (_, read) = again(&o, &page, &o.bea_session).await;
+        let (said, after) = match *value == refused {
+            true => ("It was refused, and nothing changed.", "Asked"),
+            false => ("Changed a row of notes.", "After"),
+        };
+        for drawn in [body, read] {
+            let drawn = decoded(&drawn);
+            let open = r#"<details class="talk-rows" open>"#;
+            assert_eq!(drawn.contains(open), rows == 1, "{kind} {late} {drawn}");
+            let count = format!("in its tables: {rows}<");
+            assert!(drawn.contains(&count), "{drawn}");
+            assert_eq!(drawn.matches(said).count() as u64, rows.min(20));
+            let old = "<b>Before</b> <span>Under the mat.</span>";
+            let new = format!("<b>{after}</b> <span>In <b>the</b> drawer.</span>");
+            assert!(drawn.contains(old) && drawn.contains(&new), "{drawn}");
+            assert!(!drawn.contains("2026-12-28<"), "{drawn}");
+            let more = drawn.contains("And 1 more, in the trace.");
+            assert_eq!(more, rows == 21, "{drawn}");
+        }
+    }
+}

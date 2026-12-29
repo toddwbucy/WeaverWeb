@@ -12,12 +12,13 @@
 //! the trace's stream, and nothing else on the page changes, since nothing
 //! else reads the window.
 //!
-//! **Three marks of four are built** (the operator's ruling and pick of
+//! **Four marks of five are built** (the operator's ruling and pick of
 //! 2026-12-17): read by the loop, from a `loop.ask` whose `ask` is `query`;
 //! written by the loop, from a `state.write`, its entry drawn in the State
-//! lane's entries card ([`entries`]); and trace only, every other event. The
-//! caught mark arrives with WeaverAgent's filter (act f), since nothing in
-//! the harness writes `state.append` or `match` yet.
+//! lane's entries card ([`entries`]); a row the loop asked to add, change or
+//! remove; and trace only, every other event. The caught mark arrives with
+//! WeaverAgent's filter (act f), since no behaviour row of the harness's
+//! appends or matches yet.
 //!
 //! What each kind is read for is Spec 6.5's table, from WeaverAgent's
 //! `weaver-trace-Spec` section 3. A member the record lacks is `None`, which
@@ -28,6 +29,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tokio::sync::broadcast;
 
+use crate::row_change::{Came, Did};
 use crate::traceview::{RING_CAP, TraceEvent, TraceViews};
 
 /// **The sentence over a turn whose start has left the window** (Spec 6.5).
@@ -192,6 +194,9 @@ pub enum Mark {
     },
     /// "the loop wrote the entry {key} through the tee": a `state.write`.
     Written { key: Option<String> },
+    /// A row of a declared table the loop asked for: a `state.append`,
+    /// `state.change` or `state.remove`, written before it ran.
+    Row { did: Did, table: Option<String> },
     /// "no rule catches it, so it stays in the trace only".
     TraceOnly,
 }
@@ -201,7 +206,7 @@ impl Mark {
     pub fn word(&self) -> &'static str {
         match self {
             Mark::Read { .. } => "read",
-            Mark::Written { .. } => "written",
+            Mark::Written { .. } | Mark::Row { .. } => "written",
             Mark::TraceOnly => "trace-only",
         }
     }
@@ -210,6 +215,10 @@ impl Mark {
     pub fn said(&self) -> String {
         match self {
             Mark::TraceOnly => "no rule catches it, so it stays in the trace only".to_owned(),
+            Mark::Row { did, table } => format!(
+                "the loop asked to {}, and the change_state ask after it says what came of it",
+                did.asked(table.as_deref().unwrap_or("absent"))
+            ),
             Mark::Written { key } => format!(
                 "the loop wrote the entry {} through the tee",
                 key.as_deref().unwrap_or("absent")
@@ -447,19 +456,23 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
             (line, m, trace_only)
         }
         "loop.ask" => loop_ask(raw, reads),
-        "state.append" => {
-            let m = vec![
+        "state.append" | "state.change" | "state.remove" => {
+            let did = Did::of(kind).unwrap_or(Did::Add);
+            let named = if did == Did::Add { "append" } else { "write" };
+            let mut m = vec![
                 member(raw, "table", "table"),
-                member(raw, "append", "append"),
+                member(raw, named, named),
                 member(raw, "values", "values"),
-                member(raw, "derived_from", "derived_from"),
             ];
-            let line = format!(
-                "{} appended a row to {}",
-                or_absent(&m[1]),
-                or_absent(&m[0])
-            );
-            (line, m, trace_only)
+            if did != Did::Add {
+                m.push(member(raw, "before", "before"));
+            }
+            m.push(member(raw, "origin", "origin"));
+            m.push(member(raw, "derived_from", "derived_from"));
+            let table = m[0].1.clone();
+            let asked = did.asked(table.as_deref().unwrap_or("absent"));
+            let line = format!("{} is to {asked}", or_absent(&m[1]));
+            (line, m, Mark::Row { did, table })
         }
         "state.write" => {
             let m = vec![
@@ -531,7 +544,8 @@ pub(crate) fn closed_words(close: Option<&str>, reason: Option<&str>) -> String 
     }
 }
 
-/// **A `loop.ask`**: by its name; a query's is the read mark.
+/// **A `loop.ask`**: by its name; a query's is the read mark, and a
+/// `change_state`'s line says what came of the change.
 fn loop_ask(raw: &Value, reads: &Reads) -> (String, Vec<Member>, Mark) {
     let ask = member(raw, "ask", "ask");
     let name = member(raw, "query", "arguments.name");
@@ -559,6 +573,14 @@ fn loop_ask(raw: &Value, reads: &Reads) -> (String, Vec<Member>, Mark) {
     } else {
         Mark::TraceOnly
     };
+    if ask.1.as_deref() == Some("change_state") {
+        let payload = raw.get("payload").unwrap_or(&Value::Null);
+        line.push_str(match Came::of(payload) {
+            Came::Landed => ": it was done",
+            Came::Refused => ": refused, and nothing changed",
+            Came::Unknown => ": the trace does not say whether it was done",
+        });
+    }
     if arguments_digest {
         line.push_str("; the trace holds this ask's arguments as a digest");
     }

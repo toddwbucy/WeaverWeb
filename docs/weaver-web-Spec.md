@@ -115,7 +115,7 @@ contract, and `weaver-trace` is the standing proof that a crate outside the
 floor may be linked.
 
 **So what this crate may not link is the agent's interior**, whose crates
-run behind a process line this one never crosses: `weaver-harness`,
+run behind a process line this one never crosses: `weaver-coordinator`,
 `weaver-spu`, `weaver-admin`, `weaver-gate`, `weaver-state`. Linking any of
 them would make this crate a compile-time dependent of the interior, which
 is the reading `weaver-analysis-Spec` section 6 gives the same axiom for
@@ -1795,7 +1795,7 @@ the runner sent and the relay accepted, and the member keeps that digest; a
 `composer` holding no `file` is the compiled loop, `{binary: "worker"}`,
 and the member reads `compiled`. The form is the Planner's ruling of
 2026-11-26 to the agent's side, and both members are in the trace's
-vocabulary as built (`weaver-harness-loop-contract` section 6). **A load
+vocabulary as built (`weaver-coordinator-loop-contract` section 6). **A load
 whose `composer` is absent, or holds `file` with no digest of that shape,
 clears the member and writes the date**, so the row says the last load named
 no loop it reads; nothing guesses the compiled loop from a silence, and no
@@ -6188,7 +6188,7 @@ state_election  {"all_kinds": true | false,
     declaration at every serving load and refuses the load naming the
     first missing or out of range, and every generation carries its own
     six values, the record stating them per generation
-    (`weaver-harness-Spec` section 6.1, `weaver-spu-Spec` section 8). What
+    (`weaver-coordinator-Spec` section 6.1, `weaver-spu-Spec` section 8). What
     still waits is a turn carrying values of its own: the console sends
     none (question 6).
   - **the session's two parameters**: the maximum tokens per turn, the
@@ -7430,7 +7430,7 @@ reaches Weaver Web only through the hooks of section 2.17.
 
 **The loop the agent runs is one the operator creates in Weaver Web**, on the operator's
 words of 2026-11-25: "January runs a loop the operator created in Weaver Web. Any
-loop." A loop is one wire file, the grammar of `weaver-harness-loop-contract` section 7:
+loop." A loop is one wire file, the grammar of `weaver-coordinator-loop-contract` section 7:
 one UTF-8 Python file of at most 256 KiB defining `on_turn(board, text)`. Weaver Web
 keeps its text, versioned per agent; the agent's side runs it. The loop is a component
 of the harness, not a second party beside it. **Test**, whether the loop is functional,
@@ -7718,8 +7718,9 @@ and still lack its wire. An object no standing step bears has no wires to hold i
 - **The Contract card**: for a fixed piece or a port, its contract's document ID, its
   status (merged or draft), its version where the document states one or "no version
   stated", what crosses it, and that it is read from the copy Weaver Web carries, taken
-  byte for byte from WeaverAgent's main `28631568` (`surfaces::contracts`), with the
-  first twelve of its digest; `weaver-gate-world-contract` alone is named and not
+  byte for byte from WeaverAgent's main `28631568` (the organ channel's from `982f5264`;
+  `surfaces::contracts`), with the first twelve of its digest; `weaver-gate-world-contract`
+  alone is named and not
   carried, since it names a box's own accounts and groups, which this repository does
   not hold, and its card says so beside the digest it was read at; **and under its
   contracts, the piece's own facts** (the operator's walk 3 of 2026-12-08: "the gate card,
@@ -7805,7 +7806,8 @@ and still lack its wire. An object no standing step bears has no wires to hold i
   whole or a piece at a time, edits or discards; what is accepted is saved as the
   operator's own acts, each naming the proposal.
 - **The contracts Weaver Web carries**: byte-for-byte copies of the documents the board
-  names, each pinned by its digest to WeaverAgent's main `28631568`, with a list in the
+  names, each pinned by its digest to WeaverAgent's main `28631568` (the organ channel's to
+  `982f5264`), with a list in the
   code of each one's ID, status, version and what crosses it, and a test that fails on
   drift. What WeaverAgent's side would need for more (the STE100 contract's place, version
   and caller; a version line on every contract; `show` naming the seams and contract
@@ -11728,7 +11730,7 @@ to the agent's page. For anyone else Send is held, with its reason.
 once it closes. One click asks the person's own `stop` (section 2.13), with no confirmation and
 its own record. **It stops the answer and never the agent**, on the operator's word of the same
 day, and no words on the page say otherwise. The agent stays up after one, a loop that never
-answers included, since the harness then starts the loop afresh (`weaver-harness-loop-contract`
+answers included, since the harness then starts the loop afresh (`weaver-coordinator-loop-contract`
 section 3.3). **An agent that goes down is seen on the page already open**: its row is made true
 by the `show` at the run's `end` (section 7.11), and the foot's next read says that the agent does
 not run, leads to Load, and draws the steps' strip and the panel's facts again, as it does once
@@ -13120,7 +13122,7 @@ ruling of 2026-11-30.
 
 **The loop library** is the loops Weaver Web offers in a list (section 6.6), on the
 operator's approval of 2026-12-28. Each is a file of WeaverAgent's, of its
-`loop-runner/library/` (`weaver-harness-loop-contract` section 8) or of a template (section
+`loop-runner/library/` (`weaver-coordinator-loop-contract` section 8) or of a template (section
 6.6), copied byte for byte into this repository with the commit it was read at, held to its
 SHA-256 by a test, and carried in the binary. **It holds two**: the bare loop, `bare.py` at
 WeaverAgent's `3d54fb6d`, and Chat's, which needs Chat's schema laid. A loop enters the list by
@@ -18594,7 +18596,7 @@ ran.
 | every answer of the strip's asks, and every form an answer offers, lands in its own row the strip holds, a draft's Test answering its pass (sections 2.16 and 6.3) | perturbations in `src/loop_strip_tests.rs`, `every_answer_lands_in_a_row_the_strip_holds`: leave a draft's test targeting the panel's old `#test-answer`, and the run's answer names a row the strip does not hold; point Run its test at `#run-answer`, and its row is not the drafts folder's (each measured 2026-12-04) |
 | the SPU's box holds the model's file name under it, widening to it from its least, which holds STE100's words, up to its most and cutting past that with the whole in a `title` (section 6.3) | perturbation in `src/surfaces/loop_board.rs`, `the_spus_box_holds_the_models_name_under_it`: keep the box at its least width, and the long shard's name runs past its edges (measured 2026-12-04; the decoder's box then, the SPU's since 2026-12-08) |
 | the board stands for the harness: no band, frame or box draws the harness or the loop, and no line joins two fixed pieces but the tee's wire to state where an operator drew it; the gate, the SPU, the tee and state are drawn from the agent's declaration, state always offering its ends whatever store the declaration names (section 6.3) | perturbations in `src/surfaces/loop_board.rs`, `the_board_stands_for_the_harness`: anchor `state` nowhere, and the card ending at state draws no legs (measured 2026-12-08, CodeRabbit on #384); anchor `harness` at the SPU's side, and the card naming the harness draws its legs. In `src/loop_grid_tests.rs`, `a_text_head_draws_its_line`: draw the frame again, and the drawing holds it (each measured 2026-12-08) |
-| each contract the board names is carried byte for byte at WeaverAgent's main `28631568`, its digest, document ID, status and version checked against the copy, or, the gate-world contract alone, named and said not carried with why; each piece of the platform names its contracts, and the Contract card shows each beside where it is read from, with no drawn card's form under a selected piece (section 6.3) | perturbations in `src/surfaces/contracts.rs`, `every_carried_copy_is_the_document_at_its_pin`: change one byte of a carried copy, and its digest fails; and in `src/loop_grid_tests.rs`, `the_contract_card_names_each_contract_of_the_selected_piece`: drop the Contract card from the page, and it fails (measured 2026-12-08) |
+| each contract the board names is carried byte for byte at WeaverAgent's main `28631568` (the organ channel's at `982f5264`), its digest, document ID, status and version checked against the copy, or, the gate-world contract alone, named and said not carried with why; each piece of the platform names its contracts, and the Contract card shows each beside where it is read from, with no drawn card's form under a selected piece (section 6.3) | perturbations in `src/surfaces/contracts.rs`, `every_carried_copy_is_the_document_at_its_pin`: change one byte of a carried copy, and its digest fails; and in `src/loop_grid_tests.rs`, `the_contract_card_names_each_contract_of_the_selected_piece`: drop the Contract card from the page, and it fails (measured 2026-12-08) |
 | a step stands on its name and its symbol alone: its ends and legs may be empty, and an end written is a field; the board draws it with no card's line, its ends said as its wires' and its state as no asks or code yet, and Contract says it has no asks; code held against it is not compared on its ends or asks; an object's card still needs both ends and a leg (section 6.3) | perturbations in `src/store/loop_object.rs`, `a_steps_card_stands_on_its_symbol_alone`: compare a coded end against an empty drawn end, or asks against a step with no legs, and a difference is named; in `src/surfaces/loop_sketch.rs`, `the_drawn_cards_form_parses_to_its_card`, and `src/loop_sketch_surface_tests.rs`, `a_step_is_saved_on_its_name_and_symbol_alone`: check a drawn card as an object's card, and the bare step is refused; in `src/surfaces/loop_board.rs`, `a_step_with_no_ends_draws_no_cards_line`: draw the card's lines whatever its ends, and the bare step's run across the board (measured 2026-12-08); a card's end at the gate is drawn by `gate`, `turn-in` or `turn-ends`, in `a_cards_end_at_the_gate_is_drawn_by_either_word`: take `gate` alone, and the card from `turn-in` to `turn-ends` draws no line (measured 2026-12-08, CodeRabbit on #384, round 4) |
 | a step is named at its drop: a shape dropped, picked and clicked, or placed by the keyboard stands pending at its place with no record and opens the name box beside it, focused, a form over the board, hidden with no script and offered to an operator alone, posting the name typed and the six fields the drawn card's route reads to that route; Enter saves the step at the dropped place and selects its Contract card; a refused name keeps the box open with its sentence and writes nothing, no card, no place and no record; Escape, or the box left empty, takes the pending shape away and writes nothing, never while its save is in flight; one pending step at a time, a redraw waiting while it is open; no rename exists (section 6.3) | perturbations in `src/loop_editor_tests.rs`, `a_step_is_named_at_its_drop`: drop the place after the card's save, and the step stands in its row; refuse no fixed piece's word, and a card named `tee` is saved; offer the box whatever the grant, and the observer's page holds it; `the_boards_gestures_keep_apart`: draw no pending shape, let Enter name nothing, let Escape take nothing away, let an empty box save, close the box before the answer, drop the refusal's sentence, or let a redraw run while the box is open, and its pin is red; in `src/loop_grid_tests.rs`, `the_board_scripts_one_write_is_a_move`: let the box post anywhere but its form's route, and its guard is missing (each measured 2026-12-08, #384 round 2) |
 | a drawn card changes on its Contract card, and no drawing form stands in Contract: with nothing selected Contract holds no form for a new card and no link to one, and `draw=new` selects nothing, as any member the page does not read; a step is placed with no script by the plain form in Pieces inside `noscript`, its name and its symbol alone, never in Contract; a selected drawn card's Contract card carries its next version's form, its symbol and its legs, its name fixed and its written ends carried; each form an operator's alone (section 6.3) | perturbations in `src/loop_sketch_surface_tests.rs`, `a_drawn_card_changes_on_its_contract_card`: drop the next version's form, and the card holds none; offer the forms whatever the grant, the next version's or the plain one, and the observer's page holds it; write an end as a field of the plain form, and its fields are more than its name and its symbol; drop the carried ends, and the next version's form loses them (each measured 2026-12-08, #384 round 2) |

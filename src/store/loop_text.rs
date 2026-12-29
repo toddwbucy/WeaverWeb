@@ -26,7 +26,7 @@ use crate::store::identity::session_stands;
 use crate::store::{AgentId, Store};
 
 /// **The most bytes a wire file holds**, the contract's 256 KiB
-/// (`weaver-harness-loop-contract` section 7), counted after each CRLF is
+/// (`weaver-coordinator-loop-contract` section 7), counted after each CRLF is
 /// stored as LF.
 pub const WIRE_FILE_MOST: usize = 262_144;
 

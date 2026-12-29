@@ -106,7 +106,7 @@ deposits first (a trace plus its state store, as a replay), then build live view
   `toddwbucy/WeaverAgent`, one issue per interface question, until the operator rules
   otherwise. Say what was measured, what is asked, and which document would have to move. The
   suite's Planner answers there.
-- Do not link the agent's interior crates (`weaver-harness`, `weaver-spu`, `weaver-admin`,
+- Do not link the agent's interior crates (`weaver-coordinator`, `weaver-spu`, `weaver-admin`,
   `weaver-gate`, `weaver-state`).
 - **The remote is `git@github.com:toddwbucy/WeaverWeb.git`.** A different repository,
   `toddwbucy/Weaver-Web` (with a hyphen), is the archived v1 from August 2026. It shares no

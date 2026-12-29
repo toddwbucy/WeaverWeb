@@ -6,6 +6,11 @@ the lifecycle round trip. The brief arrived as a message; it is carried here as 
 stack's first commit, with the database role in the test command replaced by `<role>`,
 since an account name does not enter the repository.
 
+**Changed on 2026-12-29, on the operator's word:** the line under Constraints that leaves
+the names of password managers out no longer holds. The operators' guide to signing in,
+`docs/operator/signing-in.md`, names them, and says what each one's maker supports and
+what was tried. Who uses which stays out of the repository.
+
 ## The ruling
 
 The operator, 2026-11-10, verbatim: "the passkey should be optional not manditory at this

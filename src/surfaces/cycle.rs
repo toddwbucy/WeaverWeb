@@ -1310,11 +1310,16 @@ async fn opened(store: &Store, open: &str, ctx: Ctx<'_>) -> anyhow::Result<Opene
         return Ok(Opened {
             crumb: "A table",
             title: t.name.clone(),
-            facts: t
-                .columns
-                .iter()
-                .map(|c| (c.name.clone(), c.column_type.as_str().to_owned()))
-                .collect(),
+            facts: std::iter::once((
+                "what the running agent may do".to_owned(),
+                laid.map_or("", |l| l.file.access(name).said()).to_owned(),
+            ))
+            .chain(
+                t.columns
+                    .iter()
+                    .map(|c| (c.name.clone(), c.column_type.as_str().to_owned())),
+            )
+            .collect(),
             list: if rows.is_empty() {
                 vec!["No rows of it were sent at the latest install.".to_owned()]
             } else {

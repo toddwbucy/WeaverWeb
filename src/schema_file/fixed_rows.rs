@@ -33,7 +33,7 @@
 //!   the row's `script`, `side_effects`, `placement` `internal` or
 //!   `external`, `timeout_ms` 1 or more, an internal tool reaching nothing
 //!   outside and not translating its returns.
-//! - **A table some named append names** (one of the operator's own,
+//! - **A table some named append or prepared write names** (one of the operator's own,
 //!   never a fixed one): `origin` exactly `operator`
 //!   ([`judge_origin`]), written by the save and never by the install.
 //! - `vocabulary`: `part` one of three, a noun kind's `forms` a list of
@@ -209,7 +209,8 @@ pub fn judge_values(table: &str, row: &Map<String, Value>) -> Result<(), RowRefu
 
 /// **A row a person saves or imports**: [`judge_values`], no value in an
 /// approval's column, since approval is given by Approve alone, and, in a
-/// table some named append names (`appended`), [`judge_origin`].
+/// table some named append or prepared write names (`appended`),
+/// [`judge_origin`].
 pub fn judge_saved(
     table: &str,
     appended: bool,

@@ -201,7 +201,7 @@ pub(super) fn rule_of(
         return Err(refused(
             Word::BadValue,
             join(at, "name"),
-            "names a query, an append or a rule an earlier one names",
+            "names a query, an append, a write or a rule an earlier one names",
         ));
     }
     let about = about_of(entry, &join(at, "about"))?;

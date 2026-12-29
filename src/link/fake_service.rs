@@ -93,8 +93,8 @@
 //!   #829): a `lay_schema` asked on a connection of version 9 of a file
 //!   declaring no `routes` exits 1 `schema_refused` naming `routes`, as the
 //!   line's `"routes":"required"` asks; and against the schema laid, at
-//!   every version, a `seed_state` or `install_state` whose appended
-//!   table's row holds an `origin` other than `operator`, or whose `routes`
+//!   every version, a `seed_state` or `install_state` whose row of a
+//!   table an append or a prepared write names holds an `origin` other than `operator`, or whose `routes`
 //!   holds a 17th `group` row, exits 1 `tables_refused` naming `check`, the
 //!   table, the row and the check (`origin` with its column). Every other
 //!   check, and a lay's `query.<n>`, is a script's.
@@ -527,7 +527,7 @@ fn laying_refused(
         }
         (object, String::new())
     };
-    for table in file.tables.iter().filter(|t| file.appended(&t.name)) {
+    for table in file.tables.iter().filter(|t| file.marks_origin(&t.name)) {
         if let Some(row) = rows(&table.name)
             .iter()
             .position(|row| fixed_rows::judge_origin(row).is_err())

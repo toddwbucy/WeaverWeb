@@ -60,6 +60,7 @@ impl Shape {
                 })
                 .collect(),
             search: None,
+            access: None,
         }
     }
 }

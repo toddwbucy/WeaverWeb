@@ -20,7 +20,7 @@
 //!   only where a lay crossed another way.
 //! - **A lay refused naming `grammar` with `field` `query.<n>`** is admin's
 //!   reading of a query's text, `n` its place in the file from 0: the page
-//!   names the query and the two forms the reading refuses though the
+//!   names the query and the forms the reading refuses though the
 //!   engine's proof, Weaver Web's at the save and the agent's at its first
 //!   load, admits them.
 //! - **An install refused `prompt_refused` naming `entries`** carries that
@@ -227,9 +227,37 @@ fn cut(name: &str) -> String {
 /// **A lay's `schema_refused` naming `routes`, said.**
 pub const ROUTES_REFUSED: &str = "admin refused the schema: it declares no routes, which every schema laid at version 9 declares, so nothing was laid. Save a version that adds routes (template 1's second version does) and lay it.";
 
-/// **A lay's `schema_refused` naming `grammar` with `field` `query.<n>`,
-/// said**, the query named from `queries`, the laid file's query names in
-/// its order; none for any other answer.
+/// **An agent older than the schema, said** (Spec 6.4; WeaverAgent's
+/// operator contract, section 8.16): `field` is the first member of the file
+/// its parse does not know. Every file sent passed this server's parse, so a
+/// refusal at a table's `access` or at `write` is an older agent's.
+pub(crate) fn older_said(field: &str) -> Option<String> {
+    let what = if field == "write" {
+        "prepared writes"
+    } else if field.starts_with("table.") && field.ends_with(".access") {
+        "a table's access"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "The agent is older than the template: it does not know {what}. Nothing was laid. Bring the agent's appliance up to date, then lay the schema again."
+    ))
+}
+
+/// **The same, from the connector's own check**: an older admin-con parses
+/// the file before it asks, and its `not_started` names the member it does
+/// not know. `message` is that fault's.
+pub(crate) fn older_connector_said(message: &str) -> Option<String> {
+    let (_, refused) =
+        message.split_once("lay_schema frame was malformed: the schema file is refused: ")?;
+    let (field, _) = refused.strip_prefix("UnknownField at ")?.split_once(": ")?;
+    older_said(field)
+}
+
+/// **A lay's `schema_refused` said** where it names `routes`, a member an
+/// older agent does not know ([`older_said`]), or `query.<n>`, the query
+/// named from `queries`, the laid file's query names in its order; none for
+/// any other answer.
 pub fn lay_said(answer: &Value, queries: &[String]) -> Option<String> {
     if answer.get("kind").and_then(Value::as_str) != Some("schema_refused") {
         return None;
@@ -237,27 +265,27 @@ pub fn lay_said(answer: &Value, queries: &[String]) -> Option<String> {
     match answer.get("cause").and_then(Value::as_str) {
         Some("routes") => Some(ROUTES_REFUSED.to_owned()),
         Some("grammar") => {
-            let place = answer
-                .get("field")
-                .and_then(Value::as_str)
-                .and_then(|f| f.strip_prefix("query."))
-                .and_then(|n| n.parse::<usize>().ok())?;
+            let field = answer.get("field").and_then(Value::as_str)?;
+            if let Some(older) = older_said(field) {
+                return Some(older);
+            }
+            let place = field.strip_prefix("query.")?.parse::<usize>().ok()?;
             let named = queries.get(place).map_or_else(
                 || format!("query {place}, counted from 0"),
                 |name| format!("the query {name}"),
             );
             Some(format!(
-                "admin refused the schema: {named} reads a table a named append or a rule names, and admin's reading of its text finds no origin of that table in its first select list, so nothing was laid. {QUERY_FORMS}"
+                "admin refused the schema on its reading of {named}, so nothing was laid: either it reads a table whose rows name their origin, and its first select list names no origin of that table, or admin cannot tell that it leaves a hidden table alone. {QUERY_FORMS}"
             ))
         }
         _ => None,
     }
 }
 
-/// **The two forms admin's reading refuses that the proof admits**, said
+/// **The forms admin's reading refuses that the proof admits**, said
 /// beside the queries and with a query's refusal (`weaver-admin-Spec`
-/// section 4 at `ea274ae2`).
-pub const QUERY_FORMS: &str = "Each query is proved at the save as the agent's first load proves it, and the first load is the final judge. The lay reads the query's text first, and refuses two forms the proof admits: a star over a subquery that selects the whole table, and a scalar subquery selecting origin. Name the table's origin column in the outer select list instead.";
+/// section 4, and its `query_origin.rs` at `8f84c962`).
+pub const QUERY_FORMS: &str = "Each query is proved at the save as the agent's first load proves it, and the first load is the final judge. The lay reads the query's text first, and refuses some forms the proof admits, these among them: a star over a subquery that selects the whole table, a scalar subquery selecting origin, and, where the file hides a table, a table named in single quotes. Name the table's origin column in the outer select list, and write a table's name without quotes.";
 
 /// **A lay's answer, said** as [`lay_said`] says it, else as a seed's.
 pub fn lay_refusal_said(outcome: &VerbOutcome, queries: &[String]) -> String {
@@ -484,7 +512,7 @@ mod tests {
             &queries,
         )
         .unwrap();
-        assert!(said.contains("the query notes reads"), "{said}");
+        assert!(said.contains("reading of the query notes,"), "{said}");
         assert!(said.contains(QUERY_FORMS), "{said}");
         let past = lay_said(
             &json!({"kind":"schema_refused","cause":"grammar","field":"query.5"}),
@@ -507,6 +535,33 @@ mod tests {
                 "{field:?}: said as a seed's refusal is"
             );
         }
+        // **An agent that does not know the file's newer members is said to
+        // be older**, whichever of the two parses met one: the agent's, or
+        // its connector's before it.
+        for (field, what) in [
+            ("write", "prepared writes"),
+            ("table.4.access", "a table's access"),
+        ] {
+            let answer = json!({"kind":"schema_refused","cause":"grammar","field":field});
+            let said = lay_said(&answer, &queries).unwrap();
+            assert!(
+                said.starts_with("The agent is older than the template"),
+                "{said}"
+            );
+            assert!(said.contains(what), "{said}");
+            let fault = |word: &str| {
+                format!(
+                    "the lay_schema frame was malformed: the schema file is refused: {word} at {field}: is not a member the schema file's grammar holds; lay-schema did not run"
+                )
+            };
+            assert_eq!(older_connector_said(&fault("UnknownField")), Some(said));
+            assert_eq!(older_connector_said(&fault("BadValue")), None);
+        }
+        assert_eq!(older_said("table.4.name"), None);
+        assert_eq!(
+            older_connector_said("this invoker carries no schema lay"),
+            None
+        );
         assert_eq!(
             lay_said(&json!({"kind":"schema_refused","cause":"laid"}), &queries),
             None
@@ -556,14 +611,14 @@ mod tests {
     /// **A query refused by its reading names both** a named append's table
     /// and a rule's.
     #[test]
-    fn a_query_refused_names_an_append_or_a_rule() {
+    fn a_query_refused_is_named() {
         let said = lay_said(
             &json!({"kind": "schema_refused", "cause": "grammar", "field": "query.0"}),
             &["find_docs".to_owned()],
         )
         .unwrap();
         assert!(
-            said.contains("find_docs reads a table a named append or a rule names"),
+            said.contains("reading of the query find_docs, so nothing was laid"),
             "{said}"
         );
     }

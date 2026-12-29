@@ -7,7 +7,7 @@
 use super::rule::{MATCH_BOUND, REFUSED_KINDS, RULES_BOUND, TRACE_KINDS, carried};
 use super::*;
 
-const COPY: &str = include_str!("schema-file-e2398e3f.md");
+const COPY: &str = include_str!("schema-file-8f84c962.md");
 
 /// WeaverAgent's fixtures at [`SCHEMA_FILE_READ_AT`], under
 /// `crates/weaver-types/tests/fixtures/`, and the probes that stand on the

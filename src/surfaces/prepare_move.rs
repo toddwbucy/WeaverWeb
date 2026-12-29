@@ -28,12 +28,12 @@ use std::collections::BTreeSet;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use crate::link::listener::{Act, Listener};
+use crate::link::listener::{Act, Listener, VerbError};
 use crate::link::state_install::{LayUnfit, SchemaLay, StateInstall};
 use crate::state_value::SEED_FRAME_BOUND;
 use crate::store::audit::SavePointOf;
 use crate::store::{AgentId, Store};
-use crate::surfaces::ask::{Admitted, admitted, written as said_of};
+use crate::surfaces::ask::{Admitted, Came, admitted, written as said_of};
 use crate::surfaces::prompt_box::WRITE_PENDING;
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 use crate::surfaces::tables::{
@@ -440,7 +440,7 @@ pub(crate) enum LayRefused {
 /// answer as it came where admin answered.
 pub(crate) struct LayAnswered {
     pub(crate) status: StatusCode,
-    pub(crate) came: super::ask::Came,
+    pub(crate) came: Came,
     pub(crate) said: String,
     /// **admin's object, verbatim** (Spec 6.5, act c), where admin
     /// answered: the object as the verb's own page draws it, or the text
@@ -560,6 +560,18 @@ pub(crate) async fn lay_asked(
         answer
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
+    // **An older connector refuses the file before the agent sees it**, a
+    // refusal the person can do something about and no fault of this server.
+    if let Ok(Ok(Err(VerbError::Fault(refused)))) = &asked
+        && let Some(said) = crate::surfaces::tables_refused::older_connector_said(&refused.message)
+    {
+        return Ok(LayAnswered {
+            status: StatusCode::CONFLICT,
+            came: Came::Answered,
+            said,
+            raw: None,
+        });
+    }
     // admin's object as it came, for the page that draws it verbatim.
     let raw = match &asked {
         Ok(Ok(Ok(outcome))) => outcome

@@ -103,7 +103,7 @@ pub const NONE_LAID: &str =
 pub const QUERY_REACH: &str = "This form saves the query's SQL, proved before it is saved. Its name, its parameters, translate-returns, a new query and a removal are edited in the whole file.";
 /// **What the forms do not reach yet**: a rule, a search index, a named
 /// append and the election. A form's save keeps each as saved.
-pub const RULES_IN_THE_FILE: &str = "A rule fills its table from the trace, and a named append adds a row when a behaviour row names it. A rule, a table's search index, a named append and the election are edited in the whole file; their own forms are not in this version.";
+pub const RULES_IN_THE_FILE: &str = "A rule fills its table from the trace, and a named append adds a row when a behaviour row names it. A rule, a table's search index and what the running agent may do to it, a named append, a prepared write and the election are edited in the whole file; their own forms are not in this version.";
 /// **A query that states `translate-returns`**, said on its form, which
 /// keeps it as saved (the Schema tab's words for it, and where it changes).
 pub const TRANSLATES: &str = "This query states translate-returns: its answer is put into STE before a lookup reads it. This form keeps that as saved; the whole file changes it.";
@@ -356,6 +356,8 @@ pub(crate) struct Overview {
     pub(crate) new_table_href: String,
     pub(crate) queries: Vec<PartLink>,
     pub(crate) appends: Vec<PartLink>,
+    /// The prepared writes, each said.
+    pub(crate) writes: Vec<PartLink>,
     pub(crate) rules: Vec<PartLink>,
     pub(crate) election_said: String,
     pub(crate) file_href: String,
@@ -634,6 +636,7 @@ pub(crate) async fn column(
         election: None,
         queries: Vec::new(),
         appends: Vec::new(),
+        writes: Vec::new(),
         rules: Vec::new(),
     });
     let may_write = granted.contains(WRITE_LINE);
@@ -808,11 +811,15 @@ pub(crate) async fn column(
                     .map(|(n, t)| PartLink {
                         href: at(&Item::Table(TableAt::Index(n))),
                         name: t.name.clone(),
-                        said: match searched_by(t) {
-                            Some(search) => {
-                                format!("{} columns, key {}, {search}", t.columns.len(), t.key)
-                            }
-                            None => format!("{} columns, key {}", t.columns.len(), t.key),
+                        said: {
+                            let search = searched_by(t)
+                                .map_or(String::new(), |search| format!(", {search}"));
+                            format!(
+                                "{} columns, key {}{search}. {}",
+                                t.columns.len(),
+                                t.key,
+                                file.access(&t.name).said()
+                            )
                         },
                         refused: None,
                     })
@@ -849,6 +856,16 @@ pub(crate) async fn column(
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         ),
+                        refused: None,
+                    })
+                    .collect(),
+                writes: file
+                    .writes
+                    .iter()
+                    .map(|w| PartLink {
+                        href: String::new(),
+                        name: w.name.clone(),
+                        said: w.said(),
                         refused: None,
                     })
                     .collect(),

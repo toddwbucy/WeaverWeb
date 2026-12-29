@@ -23,6 +23,7 @@ fn ten() -> SchemaFile {
         election: None,
         queries: Vec::new(),
         appends: Vec::new(),
+        writes: Vec::new(),
         rules: Vec::new(),
     }
 }
@@ -333,6 +334,46 @@ fn a_table_a_rule_fills_is_left_out() {
         vec![row(&file, "seen", 2, seen, RowSource::Typed)],
     );
     assert_eq!(sent(&rows), expected);
+}
+
+/// **A row of a table a prepared write names holds `origin` `operator`**
+/// too, as the agent's laying judges it (WeaverAgent's `prompt_seed.rs` at
+/// `8f84c962`), so the row is refused here and the install is not. A table
+/// neither an append nor a write names holds any `origin` it likes.
+///
+/// Perturbation (measured 2026-12-29): hold the appends' tables alone to it,
+/// and the row is sent.
+#[test]
+fn a_written_tables_rows_are_the_operators() {
+    let marked = crate::schema_file::access_tests::MARKED.as_bytes();
+    let marked = crate::schema_file::parse(marked).unwrap();
+    let note =
+        |origin: &str| json!({"id": 1, "rule": "a", "turn": "t", "at": "now", "origin": origin});
+    for (writes, origin, stands) in [
+        (true, "operator", true),
+        (true, "bea", false),
+        (false, "bea", true),
+    ] {
+        let mut file = ten();
+        file.tables.extend(marked.tables.clone());
+        if writes {
+            file.writes = marked.writes.clone();
+        }
+        let held = row(&file, "notes", 2, note(origin), RowSource::Typed);
+        let rows = BTreeMap::from([
+            ("routes".to_owned(), vec![approved_route(&file, 1, 1)]),
+            ("notes".to_owned(), vec![held]),
+        ]);
+        let refused = install(&file, &rows).err();
+        assert_eq!(refused.is_none(), stands, "{refused:?}");
+        if let Some(refused) = refused {
+            assert!(
+                matches!(&refused, InstallUnfit::Row { table, why, .. }
+                    if table == "notes" && why.starts_with("origin:")),
+                "{refused:?}"
+            );
+        }
+    }
 }
 
 /// The state's own bytes as WeaverAgent's `tools/template-install/frame.py`

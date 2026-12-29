@@ -400,8 +400,8 @@ pub struct ApproveView {
 /// The note over the rows of `routes`.
 pub const ROUTES_ORDER_SAID: &str = "Rules are read in order of position, and the first match wins. The agent judges at load whether each loop is laid, and whether a rule names its own uid or a group of it.";
 
-/// The note over a table some named append names.
-pub const ORIGIN_SAID: &str = "A named append adds rows to this table, and each row Install state lays holds origin operator: the agent refuses any other. A new row's origin reads operator, and a save holding any other is refused.";
+/// The note over a table some named append or prepared write names.
+pub const ORIGIN_SAID: &str = "The running agent writes rows to this table, each with its origin, and each row Install state lays holds origin operator: the agent refuses any other. A new row's origin reads operator, and a save holding any other is refused.";
 
 /// The note over a table a trace filter rule names.
 pub const RULE_SAID: &str = "A rule fills this table from the trace, and the agent takes no installed row of it, so Install state leaves the table out. A row kept here is not sent.";
@@ -586,7 +586,7 @@ impl RowsView {
         };
         let fixed = schema_file::fixed::shape(&table.name).is_some();
         let approves = fixed && schema_file::fixed_rows::approves(&table.name);
-        // **Whether some named append names the table**, read from the
+        // **Whether some append or prepared write names the table**, read from the
         // version drawn, whose rows hold `origin` `operator` (Spec 6.4).
         let version = store.schema_version(staged).await?;
         let text = version.as_ref().map(|v| v.text.as_bytes());
@@ -979,7 +979,7 @@ pub(crate) async fn closed(
 struct Resolved {
     table: Table,
     place: usize,
-    /// Whether some named append names the table.
+    /// Whether some named append or prepared write names the table.
     appended: bool,
 }
 
@@ -1025,7 +1025,7 @@ async fn resolved(
     Ok(Resolved {
         table: file.tables[place].clone(),
         place,
-        appended: file.appended(table),
+        appended: file.marks_origin(table),
     })
 }
 
@@ -1228,11 +1228,11 @@ pub async fn save(
     }
 }
 
-/// **Whether some named append of the version `text` names `table`**
+/// **Whether some append or write of the version `text` names `table`**
 /// (Spec 6.4): false where no version is drawn or its file does not parse
 /// by the rules of its day, so no origin is prefilled, noted or warned of.
 fn appended_in(text: Option<&[u8]>, table: &str) -> bool {
-    text.is_some_and(|t| schema_file::parse_saved(t).is_ok_and(|file| file.appended(table)))
+    text.is_some_and(|t| schema_file::parse_saved(t).is_ok_and(|file| file.marks_origin(table)))
 }
 
 /// **A `group` route saved past the agent's 16** (Spec 6.4): where `value`
@@ -1670,6 +1670,10 @@ mod tests {
         assert!(!appended_in(Some(b"[[table]\nname = "), "note"));
         assert!(!appended_in(None, "note"));
         assert!(!appended_in(Some(text.as_bytes()), "routes"));
+        // A table a prepared write names is held to the same origin.
+        let marked = crate::schema_file::access_tests::MARKED.as_bytes();
+        assert!(appended_in(Some(marked), "notes"));
+        assert!(!appended_in(Some(marked), "plain"));
     }
 
     fn table() -> Table {

@@ -1,10 +1,11 @@
 //! conforms: web-a-schema-file-is-the-agents-grammar-as-read
 //!
 //! **The schema file** (Spec 6.4; WeaverAgent's `weaver-types-Spec`
-//! section 2.1, held beside this module as read, `schema-file-e2398e3f.md`):
-//! `schema.toml`, the tables with their search indexes, the election, the
-//! named queries, the named appends and the trace filter rules an agent's
-//! state stands under. Weaver Web writes the file, keeps every version of
+//! section 2.1, held beside this module as read, `schema-file-8f84c962.md`):
+//! `schema.toml`, the tables with their search indexes and what a running
+//! agent may do to each, the election, the named queries, the named appends,
+//! the prepared writes and the trace filter rules an agent's state stands
+//! under. Weaver Web writes the file, keeps every version of
 //! it, and hands its bytes over at the move; admin lays it and the state member
 //! stands it. **No canonical form**: the file is its bytes as written, and
 //! its digest is the SHA-256 of those bytes, so nothing here reformats it.
@@ -20,6 +21,7 @@
 //! read, and a test fails where the reserved names, the bounds, the fixed
 //! tables' shapes, a rule's kinds or template 1 here and in the copy differ.
 
+pub mod access;
 pub mod csv;
 pub mod fixed;
 pub mod fixed_rows;
@@ -35,7 +37,7 @@ use serde_json::{Map, Value};
 use toml::Value as Toml;
 
 /// **The WeaverAgent commit the schema file's grammar was read at.**
-pub const SCHEMA_FILE_READ_AT: &str = "e2398e3faff25d3de2cdc5dd669ba3fe6cc20f4c";
+pub const SCHEMA_FILE_READ_AT: &str = "8f84c962b3a6bf2d0cf6509d5cbb27e4c113b1a7";
 
 /// The most bytes a schema file holds.
 pub const FILE_BOUND: usize = 65_536;
@@ -409,6 +411,9 @@ pub struct Table {
     pub columns: Vec<Column>,
     /// The search index the table carries, if any ([`search`]).
     pub search: Option<search::Search>,
+    /// What a running agent may do to the table, as the file states it; read
+    /// through [`SchemaFile::access`].
+    pub access: Option<access::Access>,
 }
 
 impl Table {
@@ -507,6 +512,8 @@ pub struct SchemaFile {
     pub election: Option<crate::declaration::state_election::StateElection>,
     pub queries: Vec<Query>,
     pub appends: Vec<Append>,
+    /// The prepared writes ([`access`]).
+    pub writes: Vec<access::Write>,
     /// The trace filter rules ([`rule`]).
     pub rules: Vec<rule::Rule>,
 }
@@ -523,9 +530,7 @@ impl SchemaFile {
         self.table(fixed::ROUTES).is_some()
     }
 
-    /// **Whether some named append names the table `name`**, whose rows
-    /// Install state lays with `origin` `operator`
-    /// ([`fixed_rows::judge_saved`]).
+    /// Whether some named append names the table `name`.
     pub fn appended(&self, name: &str) -> bool {
         self.appends.iter().any(|a| a.table == name)
     }
@@ -604,7 +609,9 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
     only(
         &top,
         "",
-        &["about", "table", "election", "query", "append", "rule"],
+        &[
+            "about", "table", "election", "query", "append", "write", "rule",
+        ],
     )?;
     let about = about_of(&top, "about")?;
 
@@ -669,6 +676,27 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
         appends.push(append);
     }
 
+    let mut writes: Vec<access::Write> = Vec::new();
+    let write_list = list(&top, "write")?;
+    if write_list.len() > access::WRITES_BOUND {
+        return Err(refused(
+            Word::BadValue,
+            "write",
+            format!(
+                "a schema file declares at most {} prepared writes",
+                access::WRITES_BOUND
+            ),
+        ));
+    }
+    for (n, value) in write_list.iter().enumerate() {
+        let write = access::write_of(value, &format!("write.{n}"), &tables, &|name| {
+            queries.iter().any(|q| q.name == name)
+                || appends.iter().any(|a| a.name == name)
+                || writes.iter().any(|w| w.name == name)
+        })?;
+        writes.push(write);
+    }
+
     let mut filter: Vec<rule::Rule> = Vec::new();
     for (n, entry) in rule::tables_in(&top, "", "rule", false, rule::RULES_BOUND)?
         .into_iter()
@@ -677,14 +705,25 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
         let rule = rule::rule_of(entry, &format!("rule.{n}"), &tables, &appends, &|name| {
             queries.iter().any(|q| q.name == name)
                 || appends.iter().any(|a| a.name == name)
+                || writes.iter().any(|w| w.name == name)
                 || filter.iter().any(|r| r.name == name)
         })?;
         filter.push(rule);
     }
+    let file = SchemaFile {
+        about,
+        tables,
+        election,
+        queries,
+        appends,
+        writes,
+        rules: filter,
+    };
+    access::judge(&file)?;
     // **The election with what the rules read stays within its bound**,
     // judged where the file lays a rule and nowhere else, as the agent's is.
-    if !filter.is_empty() {
-        let rendered = carried_rendering(election.as_ref(), &filter).len();
+    if !file.rules.is_empty() {
+        let rendered = carried_rendering(file.election.as_ref(), &file.rules).len();
         if rendered > ELECTION_BOUND {
             return Err(refused(
                 Word::BadValue,
@@ -696,14 +735,7 @@ fn parse_by(source: &[u8], rules: Rules) -> Result<SchemaFile, Refused> {
         }
     }
 
-    Ok(SchemaFile {
-        about,
-        tables,
-        election,
-        queries,
-        appends,
-        rules: filter,
-    })
+    Ok(file)
 }
 
 fn join(at: &str, member: &str) -> String {
@@ -779,7 +811,11 @@ fn table_of(
     taken: &dyn Fn(&str) -> bool,
 ) -> Result<Table, Refused> {
     let t = table_at(value, at)?;
-    only(t, at, &["name", "about", "key", "column", "search"])?;
+    only(
+        t,
+        at,
+        &["name", "about", "key", "column", "search", "access"],
+    )?;
     let name = name_of(t, at)?;
     if is_reserved(&name) && !(rules == Rules::OfItsDay && reserved_since_saved(&name)) {
         return Err(refused(
@@ -921,12 +957,14 @@ fn table_of(
             &|n| n == name || taken(n),
         )?),
     };
+    let access = access::access_of(t, at)?;
     Ok(Table {
         name,
         about,
         key,
         columns,
         search,
+        access,
     })
 }
 
@@ -1255,6 +1293,8 @@ fn carried_rendering(
     value.to_string()
 }
 
+#[cfg(test)]
+pub(crate) mod access_tests;
 #[cfg(test)]
 pub(crate) mod filter_tests;
 #[cfg(test)]

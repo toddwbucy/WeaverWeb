@@ -250,7 +250,7 @@ fn judge_tables<'a>(
     for table in which {
         let live: &[StateRow] = rows.get(&table.name).map(Vec::as_slice).unwrap_or(&[]);
         let fixed = fixed::shape(&table.name).is_some();
-        let appended = laid.appended(&table.name);
+        let appended = laid.marks_origin(&table.name);
         let mut groups = 0usize;
         let mut keys = std::collections::BTreeSet::new();
         let mut spellings: Vec<String> = Vec::with_capacity(live.len());
@@ -272,7 +272,7 @@ fn judge_tables<'a>(
             }
             // **The agent's two checks a row stored before them can
             // fail** (Spec 6.4): `origin` `operator` in a table an
-            // append names, and at most 16 `group` routes in the order
+            // append or a prepared write names, and at most 16 `group` routes in the order
             // sent, which is the agent's order, counted in `routes`
             // alone: another table's `caller_kind` is its own column.
             if appended || table.name == fixed::ROUTES {

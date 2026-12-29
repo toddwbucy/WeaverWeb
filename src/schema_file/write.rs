@@ -10,9 +10,10 @@
 //! spacing, its key order and its string spellings. The file is written in
 //! one fixed layout: the file's `about`, each `[[table]]` with its
 //! `[[table.column]]` entries and its `[table.search]`, `[election]`, each
-//! `[[query]]`, each `[[append]]`, then each `[[rule]]`. No form edits a
-//! search index or a rule, so what keeps them through a form's save is this
-//! writer, and a file holding one is never written without it. A query's
+//! `[[query]]`, each `[[append]]`, each `[[write]]`, then each `[[rule]]`. A
+//! table's `access` is written only where the file states it. No form edits
+//! a search index, an `access`, a prepared write or a rule, so what keeps
+//! them through a form's save is this writer, and a file holding one is never written without it. A query's
 //! `translate-returns` is written only where it is
 //! true, so a file that never states it keeps its bytes. The
 //! whole-file editor keeps the bytes as written, so a person who wants a
@@ -20,6 +21,7 @@
 
 use std::fmt::Write as _;
 
+use super::access::Write as Prepared;
 use super::rule::{Equals, Rule};
 use super::search::Search;
 use super::{Append, Column, Query, SchemaFile, Table, TableKey};
@@ -42,6 +44,9 @@ pub fn write(file: &SchemaFile) -> String {
     }
     for append in &file.appends {
         append_text(&mut out, append);
+    }
+    for prepared in &file.writes {
+        prepared_text(&mut out, prepared);
     }
     for rule in &file.rules {
         rule_text(&mut out, rule);
@@ -68,6 +73,9 @@ fn table_text(out: &mut String, table: &Table) {
         TableKey::Two([a, b]) => format!("[{}, {}]", quoted(a), quoted(b)),
     };
     let _ = writeln!(out, "key = {key}");
+    if let Some(access) = table.access {
+        let _ = writeln!(out, "access = {}", quoted(access.as_str()));
+    }
     for column in &table.columns {
         column_text(out, column);
     }
@@ -117,6 +125,19 @@ fn election_text(out: &mut String, election: &StateElection) {
         );
     }
     out.push_str("]\n");
+}
+
+fn prepared_text(out: &mut String, prepared: &Prepared) {
+    gap(out);
+    out.push_str("[[write]]\n");
+    let _ = writeln!(out, "name = {}", quoted(&prepared.name));
+    if let Some(about) = &prepared.about {
+        let _ = writeln!(out, "about = {}", quoted(about));
+    }
+    let _ = writeln!(out, "does = {}", quoted(prepared.does.as_str()));
+    let _ = writeln!(out, "table = {}", quoted(&prepared.table));
+    let takes: Vec<String> = prepared.takes.iter().map(|c| quoted(c)).collect();
+    let _ = writeln!(out, "takes = [{}]", takes.join(", "));
 }
 
 fn query_text(out: &mut String, query: &Query) {

@@ -320,8 +320,10 @@ pub fn table_of(form: &StructureForm) -> Result<Table, &'static str> {
         about: (!form.about.is_empty()).then(|| form.about.clone()),
         key,
         columns,
-        // The form holds no search index: `with_table` keeps the saved one.
+        // The form holds no search index and no `access`: `with_table` keeps
+        // the saved ones.
         search: None,
+        access: None,
     })
 }
 
@@ -428,11 +430,17 @@ pub(crate) struct StructureView {
     pub(crate) one_key: bool,
     /// The table's search index as saved, said, where it carries one.
     pub(crate) search: Option<String>,
+    /// What a running agent may do to the saved table, said; none on a new
+    /// one.
+    pub(crate) access: Option<&'static str>,
 }
 
 /// **What the Structure form keeps of a table's search index.**
 pub(crate) const SEARCH_KEPT: &str =
     "This form keeps the search index as saved; the whole file changes it.";
+
+/// **What the Structure form keeps of a table's `access`.**
+pub(crate) const ACCESS_KEPT: &str = "This form keeps that as saved; the whole file changes it.";
 
 /// **A table's search index, said** on the parts' lists and the form: its
 /// name and its columns.
@@ -532,6 +540,10 @@ pub(crate) fn structure_view(
         TableAt::Index(n) => file.tables.get(n).and_then(searched_by),
         TableAt::New => None,
     };
+    let access = match table {
+        TableAt::Index(n) => file.tables.get(n).map(|t| file.access(&t.name).said()),
+        TableAt::New => None,
+    };
     StructureView {
         table: table.word(),
         is_new: table == TableAt::New,
@@ -541,6 +553,7 @@ pub(crate) fn structure_view(
         add,
         one_key,
         search,
+        access,
     }
 }
 
@@ -806,10 +819,9 @@ pub(crate) fn saved_file(shown: &SchemaVersion) -> Result<SchemaFile, Box<Respon
 /// **The version shown with one table edited, written afresh**
 /// ([`schema_file::write`]): the table at `at` replaced by `edited`, or
 /// `edited` appended as a new table; its place and the file's text. **The
-/// form holds no search index, so the table's saved one is kept**; an edit
-/// it no longer fits, a searched column removed for one, is refused by the
-/// parse naming it. A
-/// place the version does not hold is not the form's (400).
+/// form holds no search index and no `access`, so the table's saved ones are
+/// kept**; an edit they no longer fit, a searched column removed for one, is
+/// refused by the parse naming it. A place the version does not hold is not the form's (400).
 pub(crate) fn with_table(
     shown: &SchemaVersion,
     at: TableAt,
@@ -819,6 +831,7 @@ pub(crate) fn with_table(
     let at = match at {
         TableAt::Index(n) if n < file.tables.len() => {
             edited.search = file.tables[n].search.take();
+            edited.access = file.tables[n].access;
             file.tables[n] = edited;
             n
         }

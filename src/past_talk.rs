@@ -227,8 +227,14 @@ pub(crate) fn read_run(
 #[derive(Default)]
 struct Open {
     asked: Option<String>,
-    /// Each decode's text, the last decode's first, empty where it holds none.
+    /// Each generation's text, the last one's first, empty where it holds
+    /// none. **A decode that uses tools writes one for each round**, the
+    /// words before a tool's call among them.
     said: Vec<String>,
+    /// Each decode the loop asked for, the last first.
+    decodes: Vec<Decode>,
+    /// The record lost lines of it, or a line was not carried.
+    gap: bool,
     closed: Option<String>,
     /// Whether it closed clean.
     clean: bool,
@@ -239,14 +245,24 @@ struct Open {
     broke: bool,
 }
 
+/// **One decode the loop asked for**, by its `loop.ask`, which the harness
+/// writes after the decode's own lines (`weaver-trace-Spec` section 3).
+struct Decode {
+    /// Its number in the turn, where the ask's value holds it.
+    number: Option<u64>,
+    /// The place in [`Open::said`] of what its last generation wrote, which
+    /// is its answer. A decode that failed may have none.
+    said: Option<usize>,
+}
+
 /// **The reply a clean close names** (`weaver-trace-Spec` section 3).
 #[derive(Default)]
 enum Reply {
     /// The close names none: a record from before the member stood.
     #[default]
     Unnamed,
-    /// The text of the turn's nth decode, counted from 1.
-    Decode(usize),
+    /// The answer of the turn's nth decode, counted from 1.
+    Decode(u64),
     /// The loop's own words, or why they are not drawn.
     Own(Result<String, &'static str>),
     /// The loop ended the turn with no reply.
@@ -259,7 +275,7 @@ impl Reply {
             None => Reply::Unnamed,
             Some(Value::Null) => Reply::Nothing,
             Some(reply) => match reply.get("decode").and_then(Value::as_u64) {
-                Some(n) => Reply::Decode(n as usize),
+                Some(n) => Reply::Decode(n),
                 None => Reply::Own(own_words(reply, payload.and_then(|p| p.get("reply_text")))),
             },
         }
@@ -323,12 +339,32 @@ pub(crate) const UNLOADED: &str = "the agent was unloaded before this turn ended
 const OWN: &str = "The loop answered in words of its own, and the trace keeps only their digest.";
 /// Where the words the record holds are not the ones its digest names.
 const MISMATCH: &str = "The loop answered in words of its own. The words the trace holds do not match their digest, so they are not shown.";
+/// Where the record holds no answer of the decode the close names.
+const UNTOLD: &str =
+    "The trace does not tell which of the model's texts was the answer, so none is shown.";
+/// Where the answer the close names is a message with no text.
+const WORDLESS: &str = "The model's answer held no text.";
 /// Where the loop ended the turn with no reply.
 const NOTHING: &str = "The agent chose to give no answer.";
 
 impl Open {
+    /// **Where the answer of the nth decode stands** in [`Open::said`], and
+    /// `None` where the record does not tell: by the number its ask holds,
+    /// or by its place among the asks, since an ask's long value is a digest
+    /// alone, in a turn read `whole` with no gap in it. An ask past the
+    /// loop's cap stands after every decode that ran, and shifts no place.
+    fn answer_of(&self, n: u64, whole: bool) -> Option<usize> {
+        let all = whole && !self.gap;
+        let by_number = self.decodes.iter().find(|d| d.number == Some(n));
+        let by_place = || {
+            let back = self.decodes.len().checked_sub(n as usize)?;
+            self.decodes.get(back).filter(|d| all && d.number.is_none())
+        };
+        by_number.or_else(by_place)?.said
+    }
+
     /// The turn made of what was gathered, `whole` where its start was met,
-    /// without which its decodes cannot be counted, and `last` where only
+    /// without which its asks cannot be counted, and `last` where only
     /// its run's `unload` followed it.
     fn turn(
         mut self,
@@ -343,13 +379,14 @@ impl Open {
             // Its summary went to no one, and is what there is to read of it.
             self.reply = Reply::Unnamed;
         }
-        let named = match self.reply {
-            Reply::Decode(n) if whole => self.said.len().checked_sub(n).filter(|_| n > 0),
-            _ => None,
-        };
-        let said = match named {
-            Some(place) => Some(self.said.swap_remove(place)),
-            None => self.said.into_iter().find(|text| !text.is_empty()),
+        let mut why = None;
+        let said = match self.reply {
+            Reply::Decode(n) => {
+                let place = self.answer_of(n, whole);
+                why = Some(if place.is_none() { UNTOLD } else { WORDLESS });
+                place.map(|place| self.said.swap_remove(place))
+            }
+            _ => self.said.into_iter().find(|text| !text.is_empty()),
         };
         let said = said.filter(|text| !text.is_empty());
         let nothing = matches!(self.reply, Reply::Nothing);
@@ -368,7 +405,7 @@ impl Open {
                 (_, Some(said), Some(closed)) if !self.clean => Answer::Cut { said, closed },
                 (_, Some(said), Some(_)) => Answer::Said(said),
                 (_, Some(said), None) => Answer::Part(said),
-                (_, None, Some(closed)) => Answer::Closed(closed),
+                (_, None, Some(closed)) => Answer::Closed(why.map_or(closed, str::to_owned)),
                 (_, None, None) => Answer::Open,
             },
             at,
@@ -463,6 +500,16 @@ impl Backwards {
         };
         if let Some(event) = line.get("event") {
             self.event(event);
+        } else if line.get("gap").is_some() || line.get("malformed").is_some() {
+            // Lines are missing here: no text before them is known for the
+            // answer of the ask after them, which this one stands between.
+            for held in self.open.values_mut() {
+                held.gap = true;
+                held.decodes.push(Decode {
+                    number: None,
+                    said: None,
+                });
+            }
         }
     }
 
@@ -511,12 +558,22 @@ impl Backwards {
             "message.user" => self.held(turn).asked = text_of(payload),
             "message.assistant" => {
                 let said = text_of(payload).unwrap_or_default();
-                self.held(turn).said.push(said);
+                let held = self.held(turn);
+                // The first met of a decode is its last, which is its answer.
+                if let Some(decode) = held.decodes.last_mut() {
+                    decode.said.get_or_insert(held.said.len());
+                }
+                held.said.push(said);
             }
             "loop.ask" => {
-                let cap = payload.and_then(|p| p.get("value")?.get("capped")?.as_u64());
+                let of = |name| payload.and_then(|p| p.get("value")?.get(name)?.as_u64());
+                let cap = of("capped");
                 let held = self.held(turn);
                 held.asks = true;
+                if payload.and_then(|p| p.get("ask")) == Some(&"decode".into()) {
+                    let number = of("decode");
+                    held.decodes.push(Decode { number, said: None });
+                }
                 if cap.is_some() && held.closed.as_ref() == Some(&capped_words(None)) {
                     held.closed = Some(capped_words(cap));
                 }

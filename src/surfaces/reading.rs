@@ -1634,6 +1634,7 @@ pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
         | VerbError::Lost
         | VerbError::Stalled
         | VerbError::PastAskersDeadline => StatusCode::SERVICE_UNAVAILABLE,
+        VerbError::Overtaken => StatusCode::CONFLICT,
         VerbError::Unanswered
         | VerbError::Fault(_)
         | VerbError::ServerAsksShowOnly { .. }
@@ -2158,7 +2159,7 @@ async fn held_answer(
             String::new(),
         ),
         HoldAsked::Superseded(by) => Shown::in_flight(format!(
-            "A later press asked {} for this hold, and the server asks that again instead of {line}: the panel says what it answered.",
+            "A later press asked {} for this hold, so the server sends {line} no more: the panel says what was answered.",
             by.line()
         )),
     };

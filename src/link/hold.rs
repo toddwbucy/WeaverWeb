@@ -95,6 +95,12 @@ pub struct Hold {
     pub asking: Option<HeldAnswer>,
     /// The ticket of the asking that stands, so a superseded one stops.
     pub asking_ticket: u64,
+    /// **The presses on this hold**, numbered from 1 in the order the server
+    /// took them ([`Holds::press`]).
+    pub presses: u64,
+    /// The highest number of a refusal that was sent, 0 with none: a release
+    /// of a lower number is never sent after it ([`Holds::sending`]).
+    pub refused: u64,
     /// What the last answer to this hold said, for the panel.
     pub said: Option<String>,
 }
@@ -284,6 +290,8 @@ fn held(
         replayed: event.replayed,
         asking: None,
         asking_ticket: 0,
+        presses: 0,
+        refused: 0,
         said: None,
     }))
 }
@@ -324,7 +332,13 @@ impl Holds {
     pub fn observe(&self, agent: &AgentId, seen: Seen) -> bool {
         let mut held = self.held.lock().unwrap();
         match seen {
-            Seen::Held(hold) => {
+            // **The same hold read again**, from an opening's replay, keeps
+            // its presses, so a refusal sent before it still stands before
+            // an earlier release.
+            Seen::Held(mut hold) => {
+                if let Some(h) = held.get(agent).filter(|h| h.is(&hold.run, &hold.turn)) {
+                    (hold.presses, hold.refused) = (h.presses, h.refused);
+                }
                 held.insert(agent.clone(), hold);
                 true
             }
@@ -386,6 +400,58 @@ impl Holds {
     /// The agent's hold, where one stands.
     pub fn of(&self, agent: &AgentId) -> Option<Hold> {
         self.held.lock().unwrap().get(agent).cloned()
+    }
+
+    /// **A press on the hold `run` and `turn` name**, its number, 0 where
+    /// the hold is not in view.
+    pub fn press(&self, agent: &AgentId, run: &str, turn: &str) -> u64 {
+        match self.held.lock().unwrap().get_mut(agent) {
+            Some(h) if h.is(run, turn) => {
+                h.presses += 1;
+                h.presses
+            }
+            _ => 0,
+        }
+    }
+
+    /// **The answer of press `press` at its frame** (Spec 7.10): `send` runs
+    /// under the holds' lock, so the frames of one hold leave in the order
+    /// they are judged. A refusal is sent, and ends a release asked again. A
+    /// release pressed before a refusal that was sent is not sent, whatever
+    /// it read before it came here; `false` says so.
+    pub fn sending(
+        &self,
+        agent: &AgentId,
+        (run, turn): (&str, &str),
+        answer: HeldAnswer,
+        press: u64,
+        send: impl FnOnce(),
+    ) -> bool {
+        let mut held = self.held.lock().unwrap();
+        if let Some(h) = held.get_mut(agent).filter(|h| h.is(run, turn)) {
+            match answer {
+                HeldAnswer::Release if press < h.refused => return false,
+                HeldAnswer::Release => {}
+                HeldAnswer::Refuse => {
+                    h.refused = h.refused.max(press);
+                    if h.asking == Some(HeldAnswer::Release) {
+                        h.asking = None;
+                    }
+                }
+            }
+        }
+        send();
+        true
+    }
+
+    /// Whether a refusal pressed after `press` was sent for the hold `run`
+    /// and `turn` name.
+    pub fn overtaken(&self, agent: &AgentId, run: &str, turn: &str, press: u64) -> bool {
+        self.held
+            .lock()
+            .unwrap()
+            .get(agent)
+            .is_some_and(|h| h.is(run, turn) && press < h.refused)
     }
 
     /// **Marks the hold `run` and `turn` name as asked again** for

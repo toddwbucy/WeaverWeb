@@ -13,7 +13,7 @@
 use super::admin_service::{self, HeldAnswer};
 use super::frames::{FromClient, Plane, Principal, Refusal, ToClient, VerbOutcome, capability};
 use super::held_turn::HeldTurnAnswer;
-use super::listener::VerbError;
+use super::listener::{Asker, VerbError};
 use super::tests::{Fake, Lab, Registered, SOON, person_as, position, show_answer};
 use crate::store::AgentId;
 use serde_json::json;
@@ -883,84 +883,175 @@ async fn next_answer_past_acks(fake: &mut Fake) -> (u64, HeldAnswer) {
     }
 }
 
-/// **A refusal takes a release's place in the asking again, and a release
-/// never takes a refusal's** (the Planner's review of #459, m1): a person
-/// who changes their mind while the release is asked again has the
-/// refusal asked, and the release's press is told so; a release pressed
-/// while a refusal is asked again is told which answer is asked.
-///
-/// Perturbation (measured 2026-12-16): let no answer take another's place,
-/// and the release's press is never told the refusal took it.
-#[tokio::test]
-async fn a_refusal_takes_a_releases_place_in_the_asking_again() {
-    let Some(lab) = Lab::open().await else { return };
-    lab.listener.set_hold_reask(Duration::from_millis(400));
-    let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
-    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
-    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
-        .await;
-    wait_hold(&lab, &ada.id, true).await;
-    let press = |held: HeldTurnAnswer| {
-        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
-        tokio::spawn(async move { listener.answer_hold(&person, &agent, held, SOON).await })
-    };
-    let refuse = || HeldTurnAnswer::new(HeldAnswer::Refuse, RUN, TURN).unwrap();
+/// The next frame of `want`, each frame of the other answer told `busy`.
+async fn next_of(fake: &mut Fake, want: HeldAnswer) -> u64 {
+    loop {
+        let (id, answer) = next_answer_past_acks(fake).await;
+        if answer == want {
+            return id;
+        }
+        fake.send(busy(id)).await;
+    }
+}
 
-    let released = press(release());
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
-    assert_eq!(answer, HeldAnswer::Release);
-    fake.send(busy(id)).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let refused = press(refuse());
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
-    assert_eq!(answer, HeldAnswer::Refuse);
-    fake.send(busy(id)).await;
-    let done = tokio::time::timeout(SOON, released).await.unwrap().unwrap();
-    assert!(
-        matches!(
-            done,
-            super::listener::HoldAsked::Superseded(HeldAnswer::Refuse)
-        ),
-        "{done:?}"
-    );
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
-    assert_eq!(answer, HeldAnswer::Refuse, "the refusal is asked again");
-    fake.send(busy(id)).await;
-
-    // A release pressed now is told the refusal is asked.
-    let again = press(release());
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
-    assert_eq!(answer, HeldAnswer::Release);
-    fake.send(busy(id)).await;
-    let done = tokio::time::timeout(SOON, again).await.unwrap().unwrap();
-    assert!(
-        matches!(
-            done,
-            super::listener::HoldAsked::AlreadyAsking(HeldAnswer::Refuse)
-        ),
-        "{done:?}"
-    );
-
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
-    assert_eq!(answer, HeldAnswer::Refuse);
-    fake.send(FromClient::Verb {
+/// admin's word that the turn is refused.
+fn turn_refused(id: u64, agent: &str) -> FromClient {
+    FromClient::Verb {
         id,
         outcome: Some(ran(
-            &ada.name,
+            agent,
             "refuse-turn",
             0,
             json!({"kind": "turn_refused", "run": RUN, "turn": TURN}),
         )),
         error: None,
-    })
-    .await;
-    let done = tokio::time::timeout(SOON, refused).await.unwrap().unwrap();
+    }
+}
+
+/// A turn held on `ada`, its admin-con, and a person who may answer it.
+async fn held_for_presses(lab: &Lab) -> (Registered, Fake, Asker) {
+    lab.listener.set_hold_reask(Duration::from_millis(400));
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(lab, &ada, &admin_service::lines(9), true).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+        .await;
+    wait_hold(lab, &ada.id, true).await;
+    (ada, fake, person)
+}
+
+type Pressed = tokio::task::JoinHandle<super::listener::HoldAsked>;
+
+fn press(lab: &Lab, agent: &AgentId, person: &Asker, answer: HeldAnswer) -> Pressed {
+    let (listener, agent, person) = (lab.listener.clone(), agent.clone(), person.clone());
+    let held = HeldTurnAnswer::new(answer, RUN, TURN).unwrap();
+    tokio::spawn(async move { listener.answer_hold(&person, &agent, held, SOON).await })
+}
+
+/// What the press was told.
+async fn told(pressed: Pressed) -> super::listener::HoldAsked {
+    tokio::time::timeout(SOON, pressed).await.unwrap().unwrap()
+}
+
+/// **A refusal takes a release's place in the asking again when it is sent,
+/// and a release never takes a refusal's** (the Planner's review of #459,
+/// m1, and its ruling of 2026-12-30): a release that woke, read that the
+/// asking was still its own, and stands before its frame is not sent once
+/// the refusal was; its first is answered `failed` and its press is told. A
+/// release pressed while a refusal is asked again is told which answer is
+/// asked.
+///
+/// Perturbations (measured 2026-12-30): send the release without the look
+/// at its frame, and it goes out behind the refusal; let a refusal take the
+/// place at its `busy` alone, and the same.
+#[tokio::test]
+async fn a_refusal_takes_a_releases_place_in_the_asking_again() {
+    use super::listener::{AskPoint, HoldAsked};
+    let Some(lab) = Lab::open().await else { return };
+    let (ada, mut fake, person) = held_for_presses(&lab).await;
+
+    let released = press(&lab, &ada.id, &person, HeldAnswer::Release);
+    let id = next_of(&mut fake, HeldAnswer::Release).await;
+    let (before_its_frame, go) = lab.listener.pause_ask_at(AskPoint::UnderHold);
+    fake.send(busy(id)).await;
+    tokio::time::timeout(SOON, before_its_frame.notified())
+        .await
+        .expect("the release is asked again");
+
+    // The refusal is sent and not yet answered.
+    let refused = press(&lab, &ada.id, &person, HeldAnswer::Refuse);
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Refuse);
+    go.notify_one();
+    let done = told(released).await;
     assert!(
-        matches!(&done, super::listener::HoldAsked::Answered(Ok(o)) if o.answer.as_ref().unwrap()["kind"] == "turn_refused"),
+        matches!(done, HoldAsked::Superseded(HeldAnswer::Refuse)),
+        "{done:?}"
+    );
+    let asked: Vec<Row> = records(&lab, &ada.id)
+        .await
+        .into_iter()
+        .filter(|r| r.1 == "release-turn" && r.2.is_none())
+        .collect();
+    assert_eq!(asked.len(), 2, "the release was asked twice: {asked:?}");
+    assert_eq!(
+        outcome_of(&lab, &asked[1].0).await.as_deref(),
+        Some("failed"),
+        "the ask that was not sent"
+    );
+    fake.send(busy(id)).await;
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Refuse, "the refusal is asked again");
+    fake.send(busy(id)).await;
+
+    // A release pressed now is told the refusal is asked.
+    let again = press(&lab, &ada.id, &person, HeldAnswer::Release);
+    let id = next_of(&mut fake, HeldAnswer::Release).await;
+    fake.send(busy(id)).await;
+    let done = told(again).await;
+    assert!(
+        matches!(done, HoldAsked::AlreadyAsking(HeldAnswer::Refuse)),
+        "{done:?}"
+    );
+
+    let id = next_of(&mut fake, HeldAnswer::Refuse).await;
+    fake.send(turn_refused(id, &ada.name)).await;
+    let done = told(refused).await;
+    assert!(
+        matches!(&done, HoldAsked::Answered(Ok(o)) if o.answer.as_ref().unwrap()["kind"] == "turn_refused"),
         "{done:?}"
     );
     assert_eq!(lab.listener.hold(&ada.id).unwrap().asking, None);
+}
+
+/// **A release is not sent, or sent again, behind a refusal pressed after
+/// it** (Spec 7.10), though the refusal is answered at once and never asked
+/// again: one still before its first frame, and one whose `busy` comes after
+/// the refusal was sent. A release pressed after the refusal is a new word
+/// and is sent.
+///
+/// Perturbations (measured 2026-12-30): send the release without the look at
+/// its frame, and the first goes out; ask again on `busy` with no look at the
+/// refusal, and the second is not told at its `busy`.
+#[tokio::test]
+async fn a_release_is_not_sent_behind_a_refusal_answered_at_once() {
+    use super::listener::{AskPoint, HoldAsked};
+    let Some(lab) = Lab::open().await else { return };
+    let (ada, mut fake, person) = held_for_presses(&lab).await;
+    // A gap past every wait of this test: what is told, is told at once.
+    lab.listener.set_hold_reask(Duration::from_secs(60));
+
+    let sent = press(&lab, &ada.id, &person, HeldAnswer::Release);
+    let first = next_of(&mut fake, HeldAnswer::Release).await;
+    let (before_its_frame, go) = lab.listener.pause_ask_at(AskPoint::UnderHold);
+    // Another person's, since one person's second ask is held while the
+    // first is in flight.
+    let other = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let unsent = press(&lab, &ada.id, &other, HeldAnswer::Release);
+    tokio::time::timeout(SOON, before_its_frame.notified())
+        .await
+        .expect("the second release is asked");
+    let refused = press(&lab, &ada.id, &person, HeldAnswer::Refuse);
+    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Refuse);
+    fake.send(turn_refused(id, &ada.name)).await;
+    let done = told(refused).await;
+    assert!(matches!(done, HoldAsked::Answered(Ok(_))), "{done:?}");
+
+    go.notify_one();
+    fake.send(busy(first)).await;
+    for (which, release) in [("before its frame", unsent), ("at its busy", sent)] {
+        let done = told(release).await;
+        assert!(
+            matches!(done, HoldAsked::Superseded(HeldAnswer::Refuse)),
+            "{which}: {done:?}"
+        );
+    }
+
+    let later = press(&lab, &ada.id, &person, HeldAnswer::Release);
+    let (_, answer) = next_answer_past_acks(&mut fake).await;
+    assert_eq!(answer, HeldAnswer::Release, "a new word is sent");
+    later.abort();
 }
 
 /// **A hold rebuilt from the backfill clears on the admission's unloaded

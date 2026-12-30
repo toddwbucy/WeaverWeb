@@ -1,0 +1,278 @@
+//! conforms: web-the-analysis-tab-shows-what-the-program-says
+//!
+//! **An agent's conversations, as the Analysis tab lists them** (Spec 6.7).
+//! A conversation is one run today: from a load to its unload. **Only this
+//! module knows that**, so that a conversation of its own can take a run's
+//! place in the list one day without a change to the page.
+//!
+//! The rows come from the catalog of the trace (Spec 7.13). What was said in
+//! a conversation comes from the analysis program alone ([`crate::analysis`])
+//! but for one line: which model a turn ran on and at what temperature, which
+//! the program does not give and the turn's own lines name ([`ran_on`]).
+
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::analysis::Record;
+use crate::run_bytes::RunBytes;
+use crate::store::catch::RunRow;
+use crate::store::{AgentId, Store};
+
+/// The conversations one page lists.
+pub const LISTED: usize = 20;
+/// **The most bytes of trace that are read to count a page's turns.** Past
+/// it an older conversation stands in the list without its count.
+pub const COUNTED: u64 = 64 * 1024 * 1024;
+
+/// One conversation of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    /// The run it is, by its own name.
+    pub run: String,
+    pub began: Option<DateTime<Utc>>,
+    feed: String,
+    run_n: u64,
+    pub committed: u64,
+}
+
+impl Conversation {
+    /// None where the catch holds no line that names the run, or no bytes.
+    fn of(row: RunRow) -> Option<Conversation> {
+        let began = row.started.as_deref();
+        Some(Conversation {
+            run: row.run_id.filter(|_| row.file_bytes > 0)?,
+            began: began
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|t| t.with_timezone(&Utc)),
+            feed: row.feed_id,
+            run_n: row.run_n,
+            committed: row.file_bytes,
+        })
+    }
+
+    fn bytes(&self, dir: &Path, agent: &AgentId) -> RunBytes {
+        RunBytes::of(dir, agent.as_str(), &self.feed, self.run_n)
+    }
+
+    /// Its trace, for the program to read.
+    pub(crate) fn record(&self, dir: &Path, agent: &AgentId) -> Record {
+        Record {
+            bytes: self.bytes(dir, agent),
+            committed: self.committed,
+        }
+    }
+
+    /// **What its turn ran on** ([`ran_on`]), nothing where that cannot be
+    /// read: the page draws the turn all the same.
+    pub(crate) async fn ran(&self, dir: &Path, agent: &AgentId, turn: &str) -> Ran {
+        let (bytes, committed) = (self.bytes(dir, agent), self.committed);
+        let turn = turn.to_owned();
+        let read = move || ran_on(bytes.open()?.take(committed), &turn);
+        match tokio::task::spawn_blocking(read).await {
+            Ok(Ok(ran)) => ran,
+            Ok(Err(e)) => {
+                tracing::warn!("what a turn ran on could not be read: {}", e.kind());
+                Ran::default()
+            }
+            Err(_) => Ran::default(),
+        }
+    }
+}
+
+/// A page of the list, newest first.
+pub struct Listed {
+    pub conversations: Vec<Conversation>,
+    /// The first of the page after it.
+    pub older: Option<String>,
+    /// The page starts past the newest.
+    pub newer: bool,
+}
+
+/// **The page of the list on which `run` stands**: the newest one where it
+/// stands there or none is asked for, and else the one that starts with it.
+/// None where the agent has no such conversation, or its trace was dropped.
+pub async fn listed(
+    store: &Store,
+    agent: &AgentId,
+    run: Option<&str>,
+) -> anyhow::Result<Option<Listed>> {
+    let newest = page(store, agent, None).await?;
+    let Some(run) = run else {
+        return Ok(Some(newest));
+    };
+    if newest.conversations.iter().any(|c| c.run == run) {
+        return Ok(Some(newest));
+    }
+    let Some((place, row)) = store.run_called(agent, run).await? else {
+        return Ok(None);
+    };
+    let from = page(store, agent, Some((place, row.run_n + 1))).await?;
+    let holds = from.conversations.first().is_some_and(|c| c.run == run);
+    Ok(holds.then_some(Listed {
+        newer: true,
+        ..from
+    }))
+}
+
+async fn page(
+    store: &Store,
+    agent: &AgentId,
+    mut after: Option<(i32, u64)>,
+) -> anyhow::Result<Listed> {
+    let mut conversations = Vec::new();
+    // Runs that are no conversation are passed over, so a page may take more
+    // than one read.
+    while conversations.len() <= LISTED {
+        let rows = store.runs_newest(agent, after, LISTED as i64 + 1).await?;
+        let Some((place, last)) = rows.last() else {
+            break;
+        };
+        after = Some((*place, last.run_n));
+        conversations.extend(rows.into_iter().filter_map(|(_, r)| Conversation::of(r)));
+    }
+    let older = conversations.get(LISTED).map(|c| c.run.clone());
+    conversations.truncate(LISTED);
+    Ok(Listed {
+        conversations,
+        older,
+        newer: false,
+    })
+}
+
+/// The conversations of `runs`, those that the agent has.
+pub async fn called(
+    store: &Store,
+    agent: &AgentId,
+    runs: &[String],
+) -> anyhow::Result<Vec<Conversation>> {
+    let mut found = Vec::new();
+    for run in runs {
+        let row = store.run_called(agent, run).await?;
+        found.extend(row.and_then(|(_, row)| Conversation::of(row)));
+    }
+    Ok(found)
+}
+
+/// **What a turn ran on**, by its own lines.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Ran {
+    /// The model's file, without its folders and its ending.
+    pub model: Option<String>,
+    pub temperature: Option<f64>,
+}
+
+/// **The model and the temperature that the turn `turn` names** in its
+/// `model.request` and `model.measurement`, the first of each. The program
+/// gives neither. A line is parsed only where it holds the turn's name.
+fn ran_on(trace: impl Read, turn: &str) -> io::Result<Ran> {
+    #[derive(Deserialize)]
+    struct Line {
+        event: Option<Event>,
+    }
+    #[derive(Deserialize)]
+    struct Event {
+        turn: Option<String>,
+        kind: Option<String>,
+        payload: Option<Value>,
+    }
+    let mut trace = BufReader::new(trace);
+    let name = serde_json::to_string(turn)?;
+    let mut ran = Ran::default();
+    let mut line = Vec::new();
+    while ran.model.is_none() || ran.temperature.is_none() {
+        line.clear();
+        if trace.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if !holds(&line, name.as_bytes()) {
+            continue;
+        }
+        let Ok(Line { event: Some(event) }) = serde_json::from_slice(&line) else {
+            continue;
+        };
+        if event.turn.as_deref() != Some(turn) {
+            continue;
+        }
+        let payload = event.payload.unwrap_or_default();
+        match event.kind.as_deref() {
+            Some("model.request") => {
+                let at = payload.pointer("/sampling/temperature");
+                ran.temperature = ran.temperature.or(at.and_then(Value::as_f64));
+            }
+            Some("model.measurement") => {
+                let file = payload.get("model").and_then(Value::as_str);
+                ran.model = ran.model.or_else(|| file.and_then(stem));
+            }
+            Some("turn.closed") => break,
+            _ => {}
+        }
+    }
+    Ok(ran)
+}
+
+fn holds(line: &[u8], name: &[u8]) -> bool {
+    line.windows(name.len()).any(|at| at == name)
+}
+
+/// **A model file's own name**: its folders are the appliance's, and no page
+/// shows them here.
+fn stem(file: &str) -> Option<String> {
+    let stem = Path::new(file).file_stem()?.to_str()?;
+    Some(stem.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A turn's own lines name what it ran on**, and no other turn's, one
+    /// whose name begins alike among them.
+    ///
+    /// Perturbation (measured 2026-12-30): leave the turn's name unasked, and the first turn's
+    /// model is given for the second.
+    #[test]
+    fn a_turn_names_the_model_and_the_temperature_it_ran_on() {
+        let event = |turn: &str, kind: &str, payload: &str| {
+            format!(
+                "{{\"n\":1,\"event\":{{\"turn\":\"{turn}\",\"kind\":\"{kind}\",\"payload\":{payload}}}}}\n"
+            )
+        };
+        let trace = [
+            "{\"n\":1,\"run\":{}}\n".to_owned(),
+            event(
+                "t-10",
+                "model.request",
+                r#"{"sampling":{"temperature":1.5}}"#,
+            ),
+            event("t-10", "model.measurement", r#"{"model":"/a/first.gguf"}"#),
+            event("t-1", "message.user", r#"{"content":[]}"#),
+            event(
+                "t-1",
+                "model.request",
+                r#"{"sampling":{"temperature":0.699999988079071}}"#,
+            ),
+            event(
+                "t-1",
+                "model.measurement",
+                r#"{"model":"/a/b/second-4.2.gguf"}"#,
+            ),
+            event("t-1", "turn.closed", "{}"),
+            event("t-2", "turn.closed", "{}"),
+            "not a line".to_owned(),
+        ]
+        .concat();
+        let ran = |turn| ran_on(trace.as_bytes(), turn).unwrap();
+        let second = Ran {
+            model: Some("second-4.2".to_owned()),
+            temperature: Some(0.699999988079071),
+        };
+        assert_eq!(ran("t-1"), second);
+        assert_eq!(ran("t-10").model.as_deref(), Some("first"));
+        assert_eq!(ran("t-2"), Ran::default());
+        assert_eq!(ran("t-3"), Ran::default());
+    }
+}

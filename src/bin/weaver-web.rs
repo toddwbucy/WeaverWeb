@@ -559,6 +559,15 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                 cfg: cfg.clone(),
             }),
         ))
+        // **The Analysis tab** (Spec 6.7): the past turns, as the analysis
+        // program beside this binary reads them from the trace's catch.
+        .merge(weaver_web::surfaces::script_policy(
+            weaver_web::surfaces::analysis::routes(weaver_web::surfaces::analysis::Seams::new(
+                policy.clone(),
+                weaver_web::analysis::Program::beside()?,
+                cfg.trace_store.clone(),
+            )),
+        ))
         // **The Hugging Face account and the model cache** (Spec 2.15): a
         // console setting, the client fixed at `https://huggingface.co`,
         // the seal key read from the authority's directory where it is

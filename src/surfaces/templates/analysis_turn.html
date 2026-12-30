@@ -1,0 +1,101 @@
+{#- One turn of the Analysis tab (Spec 6.7): what it ran on, what was asked,
+    what the turn did, the answer, and how unsure the model was. "Show where"
+    is an element of the browser's own, whose open state alone colours the
+    parts. `t` is a TurnView and `standing` a Standing. -#}
+<div class="the-turn">
+  {%- if let Some(ran) = t.ran %}
+  <p class="did">{{ ran }}</p>
+  {%- endif %}
+  <p class="chat-turn"><b>{{ t.asked_by }}</b>{% if let Some(asked) = t.asked %} <span>{{ asked }}</span>{% endif %}</p>
+  {%- for act in t.did %}
+  {%- match act %}
+  {%- when Act::Line with (said) %}
+  <p class="did">{{ said }}</p>
+  {%- when Act::Texts with (said, texts) %}
+  {%- if texts.is_empty() %}
+  <p class="did">{{ said }}</p>
+  {%- else %}
+  <details class="did"><summary>{{ said }}</summary>
+    {%- for (name, text) in texts %}
+    <p><b>{{ name }}</b></p><p class="said">{{ text }}</p>
+    {%- endfor %}
+  </details>
+  {%- endif %}
+  {%- when Act::Search with (search) %}
+  <details class="did"{% if search.rows.len() < 4 %} open{% endif %}><summary>{{ search.said }}</summary>
+    {%- if !search.asked.is_empty() %}
+    <p>{% for (name, value) in search.asked %}<span class="asked"><span class="mono">{{ name }}</span> {{ value }}</span> {% endfor %}</p>
+    {%- endif %}
+    {%- if !search.rows.is_empty() %}
+    <table>
+      {%- for (words, stood) in search.rows %}
+      <tr><td>{{ words }}</td><td>{{ stood }}</td></tr>
+      {%- endfor %}
+    </table>
+    {%- endif %}
+    {%- if search.more > 0 %}
+    <p>And {{ search.more }} more, in the trace.</p>
+    {%- endif %}
+  </details>
+  {%- when Act::Row with (row) %}
+  <details class="did talk-rows"><summary>{{ row.sentence() }}</summary>
+    <dl>
+      {%- for c in row.columns %}
+      <dt class="mono">{{ c.name|plain }}</dt>
+      {%- if c.moved() %}
+      <dd><b>Before</b> <span>{{ c.was.as_deref().unwrap_or("")|plain }}</span></dd>
+      <dd><b>{% if row.landed() %}After{% else %}Asked{% endif %}</b> <span>{{ c.now.as_deref().unwrap_or("")|plain }}</span></dd>
+      {%- else %}
+      <dd><span>{{ c.only()|plain }}</span></dd>
+      {%- endif %}
+      {%- endfor %}
+    </dl>
+  </details>
+  {%- endmatch %}
+  {%- endfor %}
+  <div>
+    {%- if let Some(answer) = t.answer %}
+    <p class="talk-said{% if t.own %} own{% endif %}">{% for part in answer %}{% if part.unsure %}<span class="un">{{ part.text }}</span>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+    {%- endif %}
+    {%- for note in t.notes %}
+    <p class="did took">{{ note }}</p>
+    {%- endfor %}
+    {%- if let Some(took) = t.took %}
+    <p class="did took">{{ took }}</p>
+    {%- endif %}
+  </div>
+  {%- let sure = &t.sure %}
+  {%- if let Some(words) = sure.words %}
+  <div class="sure">
+    <p>{{ words }}{% if let Some(note) = sure.note %} <small>{{ note }}</small>{% endif %}{% if let Some(why) = sure.not_named %} <small>{{ why }}</small>{% endif %}</p>
+    {%- if sure.has_where() %}
+    <details class="where"><summary class="btn"><span>Show where</span><span>Hide where</span></summary>
+      {%- for parts in sure.others %}
+      <p class="did">Unsure in this text of the model's:</p>
+      <p class="said">{% for part in parts %}{% if part.unsure %}<span class="un">{{ part.text }}</span>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+      {%- endfor %}
+    </details>
+    {%- endif %}
+  </div>
+  {%- endif %}
+  <div class="folds">
+    {%- if !t.added.is_empty() %}
+    <details><summary>What this turn added for the model</summary>
+      <p>The standing instructions and the earlier turns of this conversation may stand before it.</p>
+      {%- for text in t.added %}
+      <p class="said">{{ text }}</p>
+      {%- endfor %}
+    </details>
+    {%- endif %}
+    {%- if !standing.texts.is_empty() || standing.missing %}
+    <details><summary>Its standing instructions</summary>
+      {%- for text in standing.texts %}
+      <p class="said">{{ text }}</p>
+      {%- endfor %}
+      {%- if standing.missing %}
+      <p>The trace that Weaver Web keeps does not hold all of their words.</p>
+      {%- endif %}
+    </details>
+    {%- endif %}
+  </div>
+</div>

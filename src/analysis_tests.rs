@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::analysis::{Failed, MarkKind, Program};
+use crate::analysis::{Failed, MarkKind, Program, Record};
 use crate::test_dir::{script, tempdir};
 
 /// The program itself, where the suite is told of one: `WEAVER_ANALYSIS`
@@ -212,6 +212,66 @@ for one in "$@"; do printf '%s\n' "$one"; done > "$0.args"
     assert_eq!(read("pwd"), "/\n");
     program.ask(&args, None).await.unwrap();
     assert_eq!(read("in"), "");
+}
+
+/// **A record reaches the program as a pipe**, between the ask and its
+/// options: its committed bytes and no more, though the file holds others
+/// behind them, and more of them than a pipe holds at once. One that is
+/// missing or shorter than its row starts nothing. A program that ends
+/// without opening its pipe still ends the ask. No ask leaves its folder.
+///
+/// Perturbations (measured 2026-12-30): hand over the whole file; leave the folder; open the file
+/// without its length; wait for the pipes before the program's end.
+#[tokio::test]
+async fn a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes() {
+    let dir = tempdir().unwrap();
+    let body = r#"printf '%s\n' "$@" > "$0.args"; /bin/ls -ld "${2%/*}" "$2" > "$0.ls"
+/bin/cat "$2" > "$0.a"; /bin/cat "$3" > "$0.b"; echo '{}'"#;
+    let program = standing(&dir, body, LONG, 4096);
+    let long = "a line of the run\n".repeat(20_000);
+    let run = dir.path().join("run");
+    std::fs::write(&run, format!("{long}half a li")).unwrap();
+    let record = |path: &std::path::Path, committed: usize| Record {
+        bytes: path.to_owned().into(),
+        committed: committed as u64,
+    };
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.path().join(format!("weaver-analysis.{name}"))).unwrap()
+    };
+    let both = vec![record(&run, long.len()), record(&run, 7)];
+    let asked = program.ask_of(&["chat"], both, &["--brief"], None).await;
+    asked.unwrap();
+    assert!(read("a") == long, "{} bytes", read("a").len());
+    assert_eq!(read("b"), "a line ");
+    let args = read("args");
+    let args: Vec<&str> = args.lines().collect();
+    let [ask, first, second, option] = args[..] else {
+        panic!("{args:?}");
+    };
+    assert_eq!((ask, option), ("chat", "--brief"));
+    assert_ne!(first, second);
+    let listed = read("ls");
+    let modes: Vec<&str> = listed.lines().map(|line| &line[..10]).collect();
+    assert_eq!(modes, ["drwx------", "prw-------"], "{listed}");
+    let folder = std::path::Path::new(first).parent().unwrap();
+    assert!(!folder.exists());
+
+    // Neither a file that is gone nor one shorter than its row is asked of.
+    for (path, committed) in [(dir.path().join("gone"), 1), (run.clone(), long.len() + 10)] {
+        std::fs::remove_file(dir.path().join("weaver-analysis.args")).unwrap_or_default();
+        let one = vec![record(&path, committed)];
+        let failed = program.ask_of(&["chat"], one, &[], None).await.unwrap_err();
+        assert!(matches!(failed, Failed::Unread), "{failed:?}");
+        assert!(!dir.path().join("weaver-analysis.args").exists());
+    }
+
+    let body = r#"echo "$2" > "$0.path"; echo '{}'"#;
+    let blind = standing(&dir, body, LONG, 4096);
+    let one = vec![record(&run, long.len())];
+    blind.ask_of(&["chat"], one, &[], None).await.unwrap();
+    let path = read("path");
+    let folder = std::path::Path::new(path.trim()).parent().unwrap();
+    assert!(!folder.exists() && folder.is_absolute());
 }
 
 /// **The pinned program answers this server's first ask**: the marks there

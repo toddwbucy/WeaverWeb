@@ -307,7 +307,7 @@ fn own_words(reply: &Value, text: Option<&Value>) -> Result<String, &'static str
 /// **How a turn closed, for the person who talks** (Spec 6.6): a stop's
 /// reason in plain words (`weaver-trace-Spec` section 3, `StopReason`), and
 /// one this table does not hold as the trace spells it.
-fn talk_words(close: Option<&str>, reason: Option<&str>) -> String {
+pub(crate) fn talk_words(close: Option<&str>, reason: Option<&str>) -> String {
     let plain = match (close, reason) {
         (Some("stopped"), Some("directive")) => STOPPED,
         // A break's fault, met before its close is said, makes it LOOP_STOPPED.
@@ -321,6 +321,16 @@ fn talk_words(close: Option<&str>, reason: Option<&str>) -> String {
         _ => return closed_words(close, reason),
     };
     plain.to_owned()
+}
+
+/// The words as a sentence, which the turn's time follows.
+pub(crate) fn sentence(words: &str) -> String {
+    let words = words.trim_end_matches('.');
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), letters.as_str()),
+        None => String::new(),
+    }
 }
 
 /// A person's stop. The trace does not say whose.
@@ -343,16 +353,17 @@ pub(crate) fn capped_words(cap: Option<u64>) -> String {
 pub(crate) const UNLOADED: &str = "the agent was unloaded before this turn ended";
 
 /// Where the reply was the loop's own words and the record holds none.
-const OWN: &str = "The loop answered in words of its own, and the trace keeps only their digest.";
+pub(crate) const OWN: &str =
+    "The loop answered in words of its own, and the trace keeps only their digest.";
 /// Where the words the record holds are not the ones its digest names.
-const MISMATCH: &str = "The loop answered in words of its own. The words the trace holds do not match their digest, so they are not shown.";
+pub(crate) const MISMATCH: &str = "The loop answered in words of its own. The words the trace holds do not match their digest, so they are not shown.";
 /// Where the record holds no answer of the decode the close names.
-const UNTOLD: &str =
+pub(crate) const UNTOLD: &str =
     "The trace does not tell which of the model's texts was the answer, so none is shown.";
 /// Where the answer the close names is a message with no text.
 const WORDLESS: &str = "The model's answer held no text.";
 /// Where the loop ended the turn with no reply.
-const NOTHING: &str = "The agent chose to give no answer.";
+pub(crate) const NOTHING: &str = "The agent chose to give no answer.";
 
 impl Open {
     /// **Where the answer of the nth decode stands** in [`Open::said`], and

@@ -218,7 +218,10 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
 - **The analysis program** (Spec 7.14, `src/analysis.rs`): `install/weaver-analysis.sh <folder>`
   builds `weaver-analysis` from the one commit of WeaverAnalysis that the script pins. Its own tests
   read the program's path from `WEAVER_ANALYSIS` and print `skipped:` without it, so a whole gate
-  sets it.
+  sets it. A run's trace reaches it as a named pipe, up to the catch's last committed byte.
+- **The Analysis tab** (Spec 6.7, `src/surfaces/analysis.rs` over `src/conversations.rs`): `GET
+  /workbench/analysis/{agent}`, for whoever holds a grant on the agent, its past turns as the
+  program tells them. `src/conversations.rs` alone knows that a conversation is a run.
 - **Single test:** `cargo test --lib store::read::tests::<name>`. Add `-- --nocapture` to see
   skip notices.
 - **Compile-fail pins** are doctests in `src/store/key.rs` and `src/store/experiment.rs`. Run

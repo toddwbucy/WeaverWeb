@@ -217,8 +217,23 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         .with_state(fresh.store.clone()),
         policy.clone(),
     );
+    // **The Analysis tab**, on the rig's trace store and the program that
+    // the suite is told of.
+    let program = std::env::var_os("WEAVER_ANALYSIS").unwrap_or_default();
+    let analysis = gate::guard(
+        crate::surfaces::script_policy(crate::surfaces::analysis::routes(
+            crate::surfaces::analysis::Seams::new(
+                policy.clone(),
+                crate::analysis::Program::at(program.into()),
+                cfg.trace_store.clone(),
+            ),
+        ))
+        .with_state(fresh.store.clone()),
+        policy.clone(),
+    );
     let app = app(&fresh.store, Some(passkeys()))
         .merge(agents)
+        .merge(analysis)
         .merge(reading)
         .merge(hugging_face)
         .merge(setup);

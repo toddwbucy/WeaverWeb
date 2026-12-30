@@ -14,22 +14,33 @@
 //! [`MOST`]. A person's own words go to its standard input and never into
 //! an argument, which other accounts of the machine could read.
 //!
+//! **A run's trace is handed over as a pipe** ([`Record`]): its bytes up to
+//! the last that the catch committed, read through [`crate::run_bytes`], so
+//! the program meets no line half written and no page learns where a run
+//! lies.
+//!
 //! **Every string of an answer is data**: a person typed it, or the model
 //! wrote it. None of it enters a log line of this server's.
 
 use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Read};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::unix::pipe;
 use tokio::process::{Child, Command};
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use crate::deadline;
+use crate::run_bytes::{RunBytes, RunReader};
 
 /// The program's file, beside this server's own.
 pub const PROGRAM: &str = "weaver-analysis";
@@ -44,6 +55,9 @@ const MOST_SAID: usize = 64 * 1024;
 /// **The programs that run at once**, each with its place until its answer
 /// is read. An answer that a page holds after that is the page's to bound.
 const AT_ONCE: usize = 2;
+/// How long a pipe's writer waits before it looks again whether the program
+/// has opened it.
+const LOOKS: Duration = Duration::from_millis(2);
 
 /// **Where the program stands and what it is held to.** Cheap to clone: the
 /// clones share one count of the programs that run.
@@ -54,6 +68,106 @@ pub struct Program {
     waits: Duration,
     most: usize,
     places: Arc<Semaphore>,
+}
+
+/// **One run's trace, as the program is given it**: its bytes, and how many
+/// of them the catch committed, by its row.
+pub(crate) struct Record {
+    pub(crate) bytes: RunBytes,
+    pub(crate) committed: u64,
+}
+
+impl Record {
+    /// Held open, so that a drop meanwhile takes nothing from it. One that
+    /// holds less than its row says is refused.
+    fn open(&self) -> io::Result<Handed> {
+        let run = self.bytes.open()?;
+        if run.len()? < self.committed {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(Handed {
+            run,
+            committed: self.committed,
+        })
+    }
+}
+
+/// A [`Record`] held open.
+struct Handed {
+    run: RunReader,
+    committed: u64,
+}
+
+/// **The pipes of one ask**, by name in a folder of its own that no other
+/// account can enter. Dropped, the folder goes.
+struct Pipes {
+    folder: PathBuf,
+    paths: Vec<PathBuf>,
+}
+
+impl Pipes {
+    fn make(count: usize) -> io::Result<Pipes> {
+        let mut bytes = [0; 8];
+        getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+        let name = format!("weaver-web-{:016x}", u64::from_be_bytes(bytes));
+        let folder = std::env::temp_dir().join(name);
+        // A name that stands already, a link among them, is an error.
+        std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
+        let mut pipes = Pipes {
+            folder,
+            paths: Vec::with_capacity(count),
+        };
+        for n in 0..count {
+            let path = pipes.folder.join(format!("run-{n}"));
+            let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+            rustix::fs::mkfifoat(rustix::fs::CWD, &path, mode)?;
+            pipes.paths.push(path);
+        }
+        Ok(pipes)
+    }
+}
+
+impl Drop for Pipes {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.folder) {
+            tracing::warn!("the pipes of an ask were not removed: {}", e.kind());
+        }
+    }
+}
+
+/// **One record written into its pipe**, from when the program opens it. A
+/// program that ends without reading it all says why in its answer. A record
+/// that fails on its way sets `cut` **before the pipe closes**, so an answer
+/// about a part of a record is never taken for one about the whole.
+async fn feed(path: PathBuf, mut record: Handed, cut: Arc<AtomicBool>) {
+    let lost = |what: &str, e: io::Error, cut: &AtomicBool| {
+        tracing::error!("a run's trace was not handed to the analysis program: {what}: {e}");
+        cut.store(true, Ordering::SeqCst);
+    };
+    let to = loop {
+        match pipe::OpenOptions::new().open_sender(&path) {
+            Ok(to) => break to,
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => tokio::time::sleep(LOOKS).await,
+            Err(e) => return lost("its pipe was not opened", e, &cut),
+        }
+    };
+    let to = match to.into_blocking_fd() {
+        Ok(to) => to,
+        Err(e) => return lost("its pipe was not opened", e, &cut),
+    };
+    let written = tokio::task::spawn_blocking(move || {
+        let mut to = std::fs::File::from(to);
+        match io::copy(&mut (&mut record.run).take(record.committed), &mut to) {
+            Ok(n) if n == record.committed => {}
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
+            Ok(_) => lost("it ended early", io::ErrorKind::UnexpectedEof.into(), &cut),
+            Err(e) => lost("it was not read", e, &cut),
+        }
+    });
+    // A panic there closes the pipe early and is this ask's end.
+    if let Err(e) = written.await {
+        std::panic::resume_unwind(e.into_panic());
+    }
 }
 
 /// **An ask that was answered**: its text as it came, since a line for the
@@ -116,6 +230,8 @@ fn kind(line: &str) -> Option<Cow<'_, str>> {
 pub enum Failed {
     /// No program stands at the path.
     NotHere,
+    /// The trace of a run that the ask names could not be read, or read whole.
+    Unread,
     /// Every place was taken for as long as an ask waits. Nothing was
     /// started.
     Busy,
@@ -135,6 +251,7 @@ impl std::fmt::Debug for Failed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Failed::NotHere => write!(f, "NotHere"),
+            Failed::Unread => write!(f, "Unread"),
             Failed::Busy => write!(f, "Busy"),
             Failed::Refused { reason, why } => {
                 write!(f, "Refused({reason:?}, {} bytes)", why.len())
@@ -156,6 +273,7 @@ impl Failed {
     pub fn said(&self) -> String {
         match self {
             Failed::NotHere => "The analysis program is not installed beside Weaver Web, so nothing can be read here. The rest of Weaver Web works without it.".to_owned(),
+            Failed::Unread => "The trace of this conversation could not be read. Weaver Web's own log says why: ask who keeps the server.".to_owned(),
             Failed::Busy => "The analysis program is busy with other asks, so nothing was asked. Try again in a moment.".to_owned(),
             Failed::Refused { reason, why } => match reason.as_deref() {
                 Some(ASK_NOT_KNOWN) => "The analysis program is older than this page. Install the one that belongs to this version of Weaver Web.".to_owned(),
@@ -170,11 +288,11 @@ impl Failed {
 
 impl Program {
     /// The program beside this server's own file.
-    pub fn beside() -> std::io::Result<Program> {
+    pub fn beside() -> io::Result<Program> {
         let own = std::env::current_exe()?;
         let folder = own
             .parent()
-            .ok_or_else(|| std::io::Error::other("this server's own file has no folder"))?;
+            .ok_or_else(|| io::Error::other("this server's own file has no folder"))?;
         Ok(Program::at(folder.join(PROGRAM)))
     }
 
@@ -218,7 +336,19 @@ impl Program {
     /// an end past the bounds are a line of the log**, with the ask's name
     /// and the end alone.
     pub async fn ask(&self, args: &[&str], words: Option<&[u8]>) -> Result<Answer, Failed> {
-        let answer = self.answered(args, words).await;
+        self.ask_of(args, Vec::new(), &[], words).await
+    }
+
+    /// **One ask of `records`**, whose pipes stand between `args` and
+    /// `options`, in their order.
+    pub(crate) async fn ask_of(
+        &self,
+        args: &[&str],
+        records: Vec<Record>,
+        options: &[&str],
+        words: Option<&[u8]>,
+    ) -> Result<Answer, Failed> {
+        let answer = self.answered(args, records, options, words).await;
         let ask = args.first().copied().unwrap_or_default();
         match &answer {
             Err(Failed::Broke(how)) => {
@@ -229,19 +359,26 @@ impl Program {
                 self.within,
                 self.most
             ),
-            Ok(_) | Err(Failed::NotHere | Failed::Busy | Failed::Refused { .. }) => {}
+            Ok(_)
+            | Err(Failed::NotHere | Failed::Unread | Failed::Busy | Failed::Refused { .. }) => {}
         }
         answer
     }
 
-    async fn answered(&self, args: &[&str], words: Option<&[u8]>) -> Result<Answer, Failed> {
+    async fn answered(
+        &self,
+        args: &[&str],
+        records: Vec<Record>,
+        options: &[&str],
+        words: Option<&[u8]>,
+    ) -> Result<Answer, Failed> {
         let place = deadline::before(self.places.acquire(), Instant::now() + self.waits);
         let _place = place
             .await
             .map_err(|_| Failed::Busy)?
             .expect("never closed");
         let until = Instant::now() + self.within;
-        let ended = deadline::before(self.ended(args, words), until).await;
+        let ended = deadline::before(self.given(args, records, options, words), until).await;
         let (code, out, said) = ended.map_err(|_| Failed::PastBounds)??;
         // An answer may be large, so it is read off the server's own threads.
         tokio::task::spawn_blocking(move || read(code, out, &said))
@@ -249,18 +386,63 @@ impl Program {
             .map_err(|e| Failed::Broke(format!("its answer was not read: {e}")))?
     }
 
+    /// The program run to its end with `records` handed over.
+    async fn given(
+        &self,
+        args: &[&str],
+        records: Vec<Record>,
+        options: &[&str],
+        words: Option<&[u8]>,
+    ) -> Result<Ended, Failed> {
+        let mut list: Vec<OsString> = args.iter().map(OsString::from).collect();
+        if records.is_empty() {
+            list.extend(options.iter().map(OsString::from));
+            return self.ended(&list, words).await;
+        }
+        let opened = tokio::task::spawn_blocking(move || {
+            let opened: io::Result<Vec<Handed>> = records.iter().map(Record::open).collect();
+            opened
+        });
+        let opened = opened.await.map_err(|_| Failed::Unread)?.map_err(|e| {
+            // The kind alone: an error's text may name the run's path.
+            tracing::error!("a run's trace could not be read: {}", e.kind());
+            Failed::Unread
+        })?;
+        let pipes = Pipes::make(opened.len())
+            .map_err(|e| Failed::Broke(format!("its pipes were not made: {e}")))?;
+        list.extend(pipes.paths.iter().map(OsString::from));
+        list.extend(options.iter().map(OsString::from));
+        let cut = Arc::new(AtomicBool::new(false));
+        let each = pipes.paths.iter().cloned().zip(opened);
+        let feeds = each.map(|(path, record)| feed(path, record, cut.clone()));
+        let fed = async {
+            futures::future::join_all(feeds).await;
+            std::future::pending().await
+        };
+        // **The program's end alone ends the ask**: one that ends without
+        // opening a pipe leaves its writer waiting, which is dropped here.
+        let ended = tokio::select! {
+            ended = self.ended(&list, words) => ended,
+            never = fed => never,
+        };
+        match cut.load(Ordering::SeqCst) {
+            true => Err(Failed::Unread),
+            false => ended,
+        }
+    }
+
     /// The program run to its end: its exit code, its answer and what it
     /// said. **Dropped before the end, it is killed.**
     async fn ended(
         &self,
-        args: &[&str],
+        args: &[impl AsRef<OsStr>],
         words: Option<&[u8]>,
-    ) -> Result<(Option<i32>, Vec<u8>, Vec<u8>), Failed> {
-        let broke = |what: &str, e: std::io::Error| Failed::Broke(format!("{what}: {e}"));
+    ) -> Result<Ended, Failed> {
+        let broke = |what: &str, e: io::Error| Failed::Broke(format!("{what}: {e}"));
         let mut child = self
             .start(args, words.is_some())
             .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => Failed::NotHere,
+                io::ErrorKind::NotFound => Failed::NotHere,
                 _ => broke("it was not started", e),
             })?;
         let (stdin, stdout, stderr) =
@@ -310,7 +492,7 @@ impl Program {
         Ok((status.code(), out, said))
     }
 
-    fn start(&self, args: &[&str], words: bool) -> std::io::Result<Child> {
+    fn start(&self, args: &[impl AsRef<OsStr>], words: bool) -> io::Result<Child> {
         Command::new(&self.path)
             .args(args)
             .env_clear()
@@ -338,6 +520,9 @@ impl Program {
         answer.of("mark_kind")
     }
 }
+
+/// The program's exit code, its answer and what it said.
+type Ended = (Option<i32>, Vec<u8>, Vec<u8>);
 
 /// **What an end means** (contract section 2.8): lines at 0 or 1 are an
 /// answer, nothing at 1 is a refusal, and any other end is a failure of

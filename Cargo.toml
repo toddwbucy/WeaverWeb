@@ -188,6 +188,9 @@ rusqlite = { version = "=0.37.0", optional = true, features = ["bundled", "hooks
 # entry that is a symlink must refuse rather than be followed to a file
 # another owner can read. Already in the graph through tokio.
 libc = "0.2"
+# **The pipes that hand a run's trace to the analysis program** (Spec 7.14):
+# `mkfifoat` without `unsafe`. Already in the graph through tempfile.
+rustix = { version = "1", features = ["fs"] }
 # **The Hugging Face client** (Spec 2.15, the decisions of 2026-11-16): the
 # console reads a repository and fetches its files from huggingface.co, the
 # one outward request the server makes. `reqwest` 0.12 without its default

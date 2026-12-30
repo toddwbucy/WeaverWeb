@@ -65,6 +65,17 @@ pub(crate) fn unshown(text: &str) -> Option<String> {
     })
 }
 
+/// **A text of the trace, for a page that shows it as it stands** (Spec
+/// 6.7): without the control characters and the marks that turn a text's
+/// direction, which could make it read as what it is not. Every other
+/// character stays, a joiner that a word or a sign is spelled with among
+/// them.
+pub(crate) fn plain(text: &str) -> String {
+    let turns = |c| matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    let kept = |c: &char| matches!(c, '\t' | '\n') || !(c.is_control() || turns(*c));
+    text.chars().filter(kept).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::unshown;

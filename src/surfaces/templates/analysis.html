@@ -1,0 +1,52 @@
+{% extends "instrument.html" %}
+{% block title %}Analysis of {{ agent }} - weaver-web{% endblock %}
+{% block root %} data-theme="light"{% endblock %}
+{% block mainclass %} bench{% endblock %}
+{% block body %}
+{#- The Analysis tab (Spec 6.7): the conversations and the open one's turns,
+    the open turn as a talk, and in the foot the one main button. -#}
+<div class="bench-head">
+  <h1>{{ agent }}</h1>
+  {%- let tab = "analysis" %}
+  {% include "agent_tabs.html" %}
+</div>
+<div class="look">
+<section aria-labelledby="look-list">
+  <h2 id="look-list">Conversations</h2>
+  <div class="bench-box turns">
+    {%- if let Some(newer) = newer %}
+    <a class="talk-head" href="{{ newer }}">Newer conversations</a>
+    {%- endif %}
+    {%- for row in rows %}
+    <a class="talk-head" href="{{ row.href }}"{% if row.open.is_some() %} aria-expanded="true"{% endif %}>{{ row.began }}{% if let Some(turns) = row.turns %} <small>{{ turns }}</small>{% endif %}</a>
+    {%- if let Some(turns) = row.open %}
+    {%- for t in turns %}
+    <a class="turn-pick{% if t.here %} here{% endif %}" href="{{ t.href }}"{% if t.here %} aria-current="true"{% endif %}><time>{{ t.at }}</time><span>{{ t.label }}</span>{% if let Some(note) = t.note %}<small>{{ note }}</small>{% endif %}</a>
+    {%- endfor %}
+    {%- endif %}
+    {%- endfor %}
+    {%- if let Some(older) = older %}
+    <a class="talk-head" href="{{ older }}">Older conversations</a>
+    {%- endif %}
+  </div>
+</section>
+<section aria-labelledby="look-turn">
+  <h2 id="look-turn">{% if let Some(open) = open %}{{ open.heading }}{% else %}No turn is open{% endif %}</h2>
+  <div class="bench-box" tabindex="0" aria-labelledby="look-turn">
+    {%- for line in said %}
+    <p>{{ line }}</p>
+    {%- endfor %}
+    {%- if let Some(open) = open %}
+    {%- let t = &open.turn %}
+    {%- let standing = &open.standing %}
+    {% include "analysis_turn.html" %}
+    {%- endif %}
+  </div>
+</section>
+</div>
+<div class="bench-foot" id="bench-foot">
+  <span>Keys: Up and Down go to another turn.</span>
+  {% include "workbench_go.html" %}
+</div>
+<script src="/assets/surfaces/analysis.js" defer></script>
+{% endblock %}

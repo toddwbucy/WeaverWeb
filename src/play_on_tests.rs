@@ -89,7 +89,7 @@ async fn until(o: &Operated, said: &str) -> String {
 fn boxed(page: &str) -> Option<String> {
     let rest = page.split_once("<textarea name=\"words\"")?.1;
     let rest = rest.split_once(">\n")?.1;
-    Some(crate::loop_tests::decoded(
+    Some(crate::page_words::decoded(
         rest.split("</textarea>").next()?,
     ))
 }

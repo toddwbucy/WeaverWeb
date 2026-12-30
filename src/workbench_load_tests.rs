@@ -465,9 +465,11 @@ async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
 /// the answer or after it, and never the fault of a run before. A load
 /// with no fault of its own is said without one, once the wait has passed.
 /// The agent's page holds the latest run's, and no longer once a later run
-/// writes.
+/// writes. **The setup's page is an admin's, and draws both to a person who
+/// holds a grant on the agent alone** (Spec 2.13).
 ///
-/// Perturbations (each measured 2026-12-30): take any fault in the window,
+/// Perturbations: draw both whoever reads, and an admin with no grant reads
+/// them. (Each measured 2026-12-30) take any fault in the window,
 /// and the first load is said with the older run's line; read the window
 /// once and never wait, and the fault that came after is not said; leave
 /// admin's standard error out, and it is not on the step; read every run's
@@ -558,4 +560,12 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
     let page = until(&app, &setup, &ada, "did not pass the agent's parts").await;
     assert!(page.contains("also wrote: weaver-admin: 3000"), "{page}");
     assert!(!page.contains("wrote last"), "{page}");
+
+    // **An admin with no grant on the agent** reads the refusal alone.
+    let s = o.rig.store();
+    let gone = crate::host::grant_remove(s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(gone.ok, "{}", gone.value);
+    let page = decoded(&drawn(&app, &format!("/workbench/make/{setup}"), &ada).await);
+    assert!(page.contains("did not pass the agent's parts"), "{page}");
+    assert!(!page.contains("also wrote"), "{page}");
 }

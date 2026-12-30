@@ -50,6 +50,10 @@ pub(crate) enum Part {
 pub(crate) struct Standing {
     pub(crate) part: Part,
     pub(crate) failed: Option<(String, DateTime<Utc>)>,
+    /// **What the agent's own parts wrote of a failure**, for a person who
+    /// holds a grant on it alone (Spec 2.13): the setup's pages are an
+    /// admin's, who reads nothing of an agent's trace without one.
+    pub(crate) wrote: String,
 }
 
 /// **The builds, by setup**, in the server's memory alone.
@@ -99,7 +103,12 @@ impl Builds {
         if held.get(setup_id).is_some_and(|s| s.failed.is_none()) {
             return None;
         }
-        held.insert(setup_id.to_owned(), Standing { part, failed: None });
+        let standing = Standing {
+            part,
+            failed: None,
+            wrote: String::new(),
+        };
+        held.insert(setup_id.to_owned(), standing);
         Some(Place {
             builds: self.clone(),
             setup_id: setup_id.to_owned(),
@@ -120,6 +129,13 @@ impl Place {
     pub(super) fn at(&self, part: Part) {
         if let Some(s) = self.builds.held.lock().unwrap().get_mut(&self.setup_id) {
             s.part = part;
+        }
+    }
+
+    /// What the agent's own parts wrote, kept beside the failure that follows.
+    pub(super) fn wrote(&self, words: String) {
+        if let Some(s) = self.builds.held.lock().unwrap().get_mut(&self.setup_id) {
+            s.wrote = words;
         }
     }
 

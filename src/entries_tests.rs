@@ -442,7 +442,8 @@ pub(crate) fn fault_event(seq: u64, run: &str, wall_ms: u64, word: &str) -> From
 ///
 /// Perturbations: drop the reset check, and a reset load raises nothing;
 /// leave `changes` unread, and the second loss says nothing came back
-/// (measured 2026-12-30).
+/// (measured 2026-12-30); leave `lineage` unread, and an agent with no save
+/// point is said to have gone back to one.
 #[tokio::test]
 async fn a_reset_load_raises_data_lost_once() {
     let Some(mut o) = operated(&["show"]).await else {
@@ -458,7 +459,7 @@ async fn a_reset_load_raises_data_lost_once() {
     assert!(lost.options.is_empty());
     assert_eq!(
         lost.summary,
-        "the load reset the agent to its latest save point (forced-unload): the prior run was ended by a forced unload, without its leave save point. The load names nothing it put back, so what came after that save point may be lost"
+        "the load reset the agent to an empty state, since no save point of it stands (forced-unload): the prior run was ended by a forced unload, without its leave save point. The load names nothing it put back, so what came after it may be lost"
     );
     let id: AgentId = o.karl.parse().unwrap();
     let s = o.rig.store();
@@ -493,6 +494,7 @@ async fn a_reset_load_raises_data_lost_once() {
     );
     if let FromClient::Event { event, .. } = &mut landed {
         event.raw["payload"]["changes"] = json!({"run": "run-9", "count": 47, "sequence": 48});
+        event.raw["payload"]["lineage"] = json!({"save_point": "ab", "run": "run-8"});
     }
     o.admin_con.send(landed).await;
     let found = wait_alerts(&o.rig, &o.karl, "the second loss", |a| {
@@ -505,7 +507,7 @@ async fn a_reset_load_raises_data_lost_once() {
         .unwrap();
     assert_eq!(
         lost.summary,
-        "the load reset the agent to its latest save point (no-clean-unload): the prior run did not end in a clean unload. The load then put back 47 changes kept after that save point, the last from run run-9. A turn that had not ended is lost, and the last turn before the end may be"
+        "the load reset the agent to its latest save point (no-clean-unload): the prior run did not end in a clean unload. The load then put back 47 changes written after it, the last from run run-9. Anything later than that one is lost"
     );
     assert!(lost.detail.contains("\"count\":47"), "{}", lost.detail);
 }

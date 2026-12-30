@@ -148,9 +148,8 @@ async fn validate_then_load(
                     }
                     _ => String::new(),
                 };
-                return Err(format!(
-                    "{what} {AGAIN} The appliance's words: {words}.{beside}{last}"
-                ));
+                place.wrote(format!("{beside}{last}"));
+                return Err(format!("{what} {AGAIN} The appliance's words: {words}."));
             }
             Err(e) if crate::surfaces::ask::unconfirmed(&e) => {
                 return Err(format!(

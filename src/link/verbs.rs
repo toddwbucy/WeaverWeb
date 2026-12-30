@@ -2,7 +2,7 @@
 //! binary the operator runs on the server: `authority init` and `rotate`,
 //! `register`, `revoke` and `rotate`. Each answers one JSON object on
 //! stdout with the exit status agreeing, the shape `weaver-admin` uses, so
-//! the install script and the operator read one convention.
+//! a script and the operator read one convention.
 //!
 //! **A verb reaches a running server's live connection through the store.**
 //! The verb is the operator's own process and the listener is the server's;
@@ -352,7 +352,7 @@ async fn rotate_the_authority(
 
 /// The client config a connector reads, one per plane: its own
 /// certificate (its key is a file of its own, which `key_file` names once
-/// the install lays it), the server's certificate, the server's link address and
+/// it is placed), the server's certificate, the server's link address and
 /// the name it is verified under, the agent's name, its row's identity,
 /// and the plane.
 pub(crate) fn client_config(
@@ -402,18 +402,18 @@ pub(crate) fn client_config(
 }
 
 /// **The box's facts a connector needs, as commented placeholders**: the
-/// install fills them on the box, since the server knows none of them and
-/// none has a default. The admin plane's bounds are named with their
+/// person who places the config fills them in there, since the server knows
+/// none of them and none has a default. The admin plane's bounds are named with their
 /// defaults, to be raised where the box's own bounds are.
 fn box_facts(plane: Plane) -> &'static str {
     match plane {
         Plane::Gate => {
-            "\n# The box's facts, added on the box by the install:\n\
+            "\n# What only the agent's appliance knows, to be filled in there by hand:\n\
              # key_file = \"<this connector's key file, absolute>\"\n\
              # gate_socket = \"<the agent's gate socket>\"\n"
         }
         Plane::Admin => {
-            "\n# The box's facts, added on the box by the install:\n\
+            "\n# What only the agent's appliance knows, to be filled in there by hand:\n\
              # key_file = \"<this connector's key file, absolute>\"\n\
              # admin_socket = \"<the weaver-admin service's socket, absolute>\"\n\
              # verb_bound_secs = 960    # past the box's load bound\n\

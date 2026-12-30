@@ -1,8 +1,8 @@
 //! `weaver-web-stage --params <file> --out <dir>`: the install's staging
-//! tool (Spec 8.1, `weaver_web::stage`). It renders the units, composes the
-//! connector configs and writes them with a manifest under `<dir>`, as the
-//! operator's own user; applying them is the operator's. One JSON object on
-//! stdout, the exit status agreeing, the register verbs' shape.
+//! tool (Spec 8.1, `weaver_web::stage`). It renders the server's units and
+//! writes them with a manifest under `<dir>`, as the operator's own user;
+//! applying them is the operator's. One JSON object on stdout, the exit
+//! status agreeing, the register verbs' shape.
 
 use clap::Parser;
 use std::path::PathBuf;
@@ -10,14 +10,14 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     name = "weaver-web-stage",
-    about = "Stage the units and connector configs of an install, with a manifest, for the operator to apply."
+    about = "Stage the server's units for an install, with a manifest, for the operator to apply."
 )]
 struct Args {
     /// The parameter file, kept outside the repository (Spec 8.1).
     #[arg(long)]
     params: PathBuf,
     /// The directory to stage into: absent, or empty, the operator's own and
-    /// 0700 or tighter, since it will hold the connectors' keys.
+    /// 0700 or tighter.
     #[arg(long)]
     out: PathBuf,
 }

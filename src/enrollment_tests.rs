@@ -1787,7 +1787,7 @@ async fn the_setup_keeps_its_one_report_verbatim_a_second_run_replacing_it() {
             .await;
     assert!(registered.ok, "{}", registered.value);
     let zed = out.path().join("box-z").join("zed").join("admin-con.toml");
-    // The key file's box fact, as the install adds it.
+    // The key file's box fact, as a person fills it in.
     std::io::Write::write_all(
         &mut std::fs::OpenOptions::new().append(true).open(&zed).unwrap(),
         format!(

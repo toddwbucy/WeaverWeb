@@ -12,7 +12,8 @@
 //!
 //! **And no program turns the packages' stand-ins on**, which the tests of
 //! both ends share; the rule of whose files a connector reads has no switch
-//! at all; and the staging tool alone uses the connectors' package.
+//! at all; and nothing the server is built from names the connectors' package
+//! or links it.
 
 use std::process::Command;
 
@@ -75,14 +76,14 @@ fn the_stand_ins_leave_whose_files_a_connector_reads() {
     assert_eq!(weaver_connectors::link::client::Trust::connector().owner, 0);
 }
 
-/// **The staging tool alone uses the connectors' package** (Spec 8): it
-/// reads each config it composes with the connector's own loader. No other
+/// **Only the tests use the connectors' package** (Spec 8): the connectors
+/// are WeaverAgent's programs, and the server composes nothing for them. No
 /// file of the server names the package outside a test.
 ///
-/// Perturbation: name the package's `link::client` in any other file of the
-/// server's, and this names the file.
+/// Perturbation: name the package's `link::client` in any file of the
+/// server's outside a test, and this names the file.
 #[test]
-fn the_staging_tool_alone_uses_the_connectors() {
+fn no_server_code_uses_the_connectors() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut dirs = vec![src.clone()];
     let mut named = Vec::new();
@@ -104,7 +105,35 @@ fn the_staging_tool_alone_uses_the_connectors() {
             }
         }
     }
-    assert_eq!(named, ["stage.rs"]);
+    assert_eq!(named, Vec::<String>::new());
+}
+
+/// **The server's normal dependency graph holds no connectors** (Spec 8):
+/// the tests' build takes the package, and the same reading finds it there,
+/// so the reading can fail.
+///
+/// Perturbation: name `weaver-connectors` under `[dependencies]`, and the
+/// normal graph holds it.
+#[test]
+fn the_server_does_not_link_the_connectors() {
+    let holds = |edges: &str| {
+        let output = Command::new(env!("CARGO"))
+            .args(["tree", "--locked", "--offline", "-p", "weaver-web"])
+            .args(["-e", edges, "--prefix", "none"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("cargo runs");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line.starts_with("weaver-connectors "))
+    };
+    assert!(!holds("normal"));
+    assert!(holds("normal,dev"));
 }
 
 /// **The default graph holds the parser and SQLite**, so the measurement

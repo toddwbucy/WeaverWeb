@@ -1,137 +1,31 @@
 //! conforms: web-the-install-is-staged-unprivileged-from-named-parameters
-//! conforms: web-a-staged-backfill-is-bounded-as-admin-con-bounds-it
 //!
 //! The staging tool (Spec 8.1) against invented parameters in a temporary
-//! directory: every location, account and box fact here is made up, and
-//! nothing is placed anywhere but under the test's own directory.
+//! directory: every location and account here is made up, and nothing is
+//! placed anywhere but under the test's own directory.
 
-use crate::link::admin_con::{
-    AdminConConfig, DEFAULT_BACKFILL_BYTES, MAX_BACKFILL_BYTES, STOP_GRACE, VERB_BOUND,
-};
-use crate::link::authority::Authority;
-use crate::link::client::Trust;
-use crate::link::frames::Plane;
-use crate::link::gate_con::GateConConfig;
-use crate::link::key_config;
 use crate::stage::{self, MANIFEST_HEADER};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 fn euid() -> u32 {
     // SAFETY: geteuid takes nothing and cannot fail.
     unsafe { libc::geteuid() }
 }
 
-/// A connector config shaped as `register` writes one (`verbs::client_config`):
-/// the flat link members, then the box facts as commented placeholders. Its
-/// certificate is a real one, minted by the rig's authority, since the
-/// staging tool checks it is over the key handed over beside it.
-fn handover(agent: &str, plane: &str, certificate: &str) -> String {
-    let mut t = toml::Table::new();
-    t.insert("server".into(), "server.invalid:1".into());
-    t.insert("server_name".into(), "weaver-web".into());
-    t.insert("agent".into(), agent.into());
-    t.insert("agent_id".into(), "ag-0123456789abcdef".into());
-    t.insert("plane".into(), plane.into());
-    t.insert(
-        "server_certificate".into(),
-        "invented, not a certificate".into(),
-    );
-    t.insert("certificate".into(), certificate.into());
-    format!(
-        "# Written by `weaver-web register` on 2026-11-11. This connector's key is a file of its\n# own, handed over beside this config.\n{}\n# The box's facts, added on the box by the install:\n# key_file = \"<this connector's key file, absolute>\"\n# gate_socket = \"<the agent's gate socket>\"\n",
-        toml::to_string(&t).unwrap()
-    )
-}
-
-fn private_file(path: &Path, text: &str) {
-    use std::io::Write;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .unwrap();
-    f.write_all(text.as_bytes()).unwrap();
-}
-
-/// The temporary directory: three stand-in programs, `register`'s handover
-/// for two agents on one box (each plane's config and key), and a
-/// parameter file naming them.
+/// The temporary directory: a stand-in server program and a parameter file
+/// naming it.
 struct Rig {
     dir: tempfile::TempDir,
-    authority: Authority,
-    /// Each (agent, plane)'s certificate and key, as minted.
-    minted: RefCell<HashMap<(String, String), (String, String)>>,
 }
 
 impl Rig {
     fn new() -> Self {
         let dir = crate::test_dir::tempdir().unwrap();
-        let authority = Authority::init(&dir.path().join("authority"), "weaver-web", &[]).unwrap();
-        let rig = Rig {
-            dir,
-            authority,
-            minted: RefCell::new(HashMap::new()),
-        };
+        let rig = Rig { dir };
         std::fs::create_dir(rig.p("bin")).unwrap();
-        for p in ["weaver-web", "gate-con", "admin-con"] {
-            crate::test_dir::script(&rig.p(&format!("bin/{p}")), "exit 0\n");
-        }
-        for agent in ["a1", "a2"] {
-            let d = rig.p(&format!("handover/box1/{agent}"));
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .recursive(true)
-                .create(&d)
-                .unwrap();
-            for plane in ["gate", "admin"] {
-                rig.lay(agent, plane, agent, plane);
-            }
-        }
+        crate::test_dir::script(&rig.p("bin/weaver-web"), "exit 0\n");
         rig
-    }
-
-    /// The credential minted for `agent` on `plane`, minted at first ask.
-    fn credential(&self, agent: &str, plane: &str) -> (String, String) {
-        self.minted
-            .borrow_mut()
-            .entry((agent.to_owned(), plane.to_owned()))
-            .or_insert_with(|| {
-                let p = if plane == "gate" {
-                    Plane::Gate
-                } else {
-                    Plane::Admin
-                };
-                let c = self.authority.mint_client(agent, p).unwrap();
-                (c.certificate_pem, c.key_pem)
-            })
-            .clone()
-    }
-
-    /// The handover config for `agent` on `plane`, as `register` wrote it.
-    fn handover(&self, agent: &str, plane: &str) -> String {
-        handover(agent, plane, &self.credential(agent, plane).0)
-    }
-
-    /// Lay at `<at_agent>`'s `<at_plane>-con.toml` and `.key` the config
-    /// and key minted for `agent` on `plane`, replacing what stood.
-    fn lay(&self, at_agent: &str, at_plane: &str, agent: &str, plane: &str) {
-        let d = self.p(&format!("handover/box1/{at_agent}"));
-        let (_, key) = self.credential(agent, plane);
-        for (file, text) in [
-            (
-                d.join(format!("{at_plane}-con.toml")),
-                self.handover(agent, plane),
-            ),
-            (d.join(format!("{at_plane}-con.key")), key),
-        ] {
-            let _ = std::fs::remove_file(&file);
-            private_file(&file, &text);
-        }
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -148,11 +42,10 @@ impl Rig {
 
     fn locations(&self) -> String {
         format!(
-            "[locations]\nbinaries = \"{}\"\nunits = \"{}\"\nconfig_root = \"{}\"\nagents_root = \"{}\"\n",
+            "[locations]\nbinaries = \"{}\"\nunits = \"{}\"\nconfig_root = \"{}\"\n",
             self.s("bin"),
             self.s("units"),
-            self.s("config"),
-            self.s("agents")
+            self.s("config")
         )
     }
 
@@ -163,45 +56,9 @@ impl Rig {
         )
     }
 
-    fn connectors(&self) -> String {
-        format!(
-            "\n[connectors]\ngate_account = \"gate-acct\"\nadmin_account = \"admin-acct\"\ngate_group = \"gate-grp\"\nadmin_group = \"admin-grp\"\nadmin_path = \"{}\"\ngate_con_binary = \"{}\"\nadmin_con_binary = \"{}\"\nhandover = \"{}\"\n",
-            self.admin_path(),
-            self.s("bin/gate-con"),
-            self.s("bin/admin-con"),
-            self.s("handover")
-        )
-    }
-
-    /// `[connectors]` as an appliance image stages it: no handover.
-    fn connectors_image(&self) -> String {
-        self.connectors()
-            .replace(&format!("handover = \"{}\"\n", self.s("handover")), "")
-    }
-
-    fn admin_path(&self) -> String {
-        format!("{}:{}", self.s("path1"), self.s("path2"))
-    }
-
-    fn agent(&self, name: &str, extra: &str) -> String {
-        format!(
-            "\n[[agent]]\nbox = \"box1\"\nname = \"{name}\"\ngate_socket = \"{}\"\nadmin_socket = \"{}\"\n{extra}",
-            self.s(&format!("box/{name}/gate.sock")),
-            self.s("box/admin.sock"),
-        )
-    }
-
-    /// The whole parameter file: the server, the connectors, agent a1 on
-    /// the defaults and a2 with its own grace and verb bound.
+    /// The whole parameter file.
     fn params(&self) -> String {
-        format!(
-            "{}{}{}{}{}",
-            self.locations(),
-            self.server(),
-            self.connectors(),
-            self.agent("a1", ""),
-            self.agent("a2", "stop_grace_secs = 1500\nverb_bound_secs = 1200\n"),
-        )
+        format!("{}{}", self.locations(), self.server())
     }
 
     fn stage(&self, params: &str) -> anyhow::Result<stage::Staged> {
@@ -225,82 +82,42 @@ fn has_line(text: &str, line: &str) -> bool {
 }
 
 #[test]
-fn a_render_stages_every_unit_and_config_with_the_properties_spec_8_1_names() {
+fn a_render_stages_the_servers_units_with_the_properties_spec_8_1_names() {
     let rig = Rig::new();
     let staged = rig.stage(&rig.params()).expect("stages");
-    assert_eq!(staged.lines, 30, "10 directories and 20 files");
+    assert_eq!(staged.lines, 7, "2 directories and 5 files");
     let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
-    let agents = rig.s("agents");
-
-    let server = rig.read_staged(&format!("{units}/weaver-web.service"));
-    let gate = rig.read_staged(&format!("{units}/weaver-web-gate-con@.service"));
-    let admin = rig.read_staged(&format!("{units}/weaver-web-admin-con@.service"));
-    for (unit, account, group) in [
-        (&server, "web-acct", None),
-        (&gate, "gate-acct", Some("gate-grp")),
-        (&admin, "admin-acct", Some("admin-grp")),
+    let server = rig.read_staged(&format!("{units}/{}", stage::SERVER_UNIT));
+    for line in [
+        "User=web-acct",
+        "UMask=0077",
+        "Wants=network-online.target",
+        "After=network-online.target",
+        "Restart=on-failure",
+        "RestartSec=5",
+        "WantedBy=multi-user.target",
     ] {
-        for line in [
-            &format!("User={account}"),
-            "UMask=0077",
-            "Wants=network-online.target",
-            "After=network-online.target",
-            "Restart=on-failure",
-            "RestartSec=5",
-            "WantedBy=multi-user.target",
-        ] {
-            assert!(has_line(unit, line), "{line} missing from:\n{unit}");
-        }
-        // **A connector runs as the group its config and key are read
-        // through** (the brief of 2026-11-27, child 6); the server sets none.
-        let groups: Vec<&str> = unit.lines().filter(|l| l.starts_with("Group=")).collect();
-        match group {
-            Some(g) => assert_eq!(groups, [format!("Group={g}").as_str()], "{unit}"),
-            None => assert!(groups.is_empty(), "no Group=: {unit}"),
-        }
-        assert!(
-            unit.lines()
-                .filter(|l| !l.trim_start().starts_with('#'))
-                .all(|l| !l.contains('@')),
-            "a placeholder left in:\n{unit}"
-        );
+        assert!(has_line(&server, line), "{line} missing from:\n{server}");
     }
+    assert!(
+        !server.lines().any(|l| l.starts_with("Group=")),
+        "no Group=: {server}"
+    );
+    assert!(
+        server
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .all(|l| !l.contains('@')),
+        "a placeholder left in:\n{server}"
+    );
     assert!(has_line(
         &server,
         &format!("ExecStart={bin}/weaver-web --config {cfg}/config.toml serve")
     ));
-    assert!(has_line(
-        &gate,
-        &format!("ExecStart={bin}/gate-con --config {agents}/%i/gate/gate-con.toml")
-    ));
-    assert!(has_line(
-        &admin,
-        &format!("ExecStart={bin}/admin-con --config {cfg}/connectors/%i/admin/admin-con.toml")
-    ));
-    assert!(has_line(&admin, "KillMode=mixed"));
-    assert!(has_line(&admin, "TimeoutStopSec=1140"));
-    assert!(has_line(
-        &admin,
-        &format!("Environment=PATH={}", rig.admin_path())
-    ));
-    assert!(
-        !has_line(&gate, "KillMode=mixed"),
-        "gate-con keeps the default kill mode"
-    );
-
-    let a1 = rig.read_staged(&format!(
-        "{units}/weaver-web-admin-con@a1.service.d/stop-timeout.conf"
-    ));
-    let a2 = rig.read_staged(&format!(
-        "{units}/weaver-web-admin-con@a2.service.d/stop-timeout.conf"
-    ));
-    assert!(has_line(&a1, "[Service]") && has_line(&a1, "TimeoutStopSec=1140"));
-    assert!(has_line(&a2, "[Service]") && has_line(&a2, "TimeoutStopSec=1560"));
 }
 
-/// **The path a gate-con unit reads its config at**: `prefix`'s one line,
-/// `strip` taken off its front, or `None` where no line or more than one
-/// starts with it.
+/// **The path a unit line names**: `prefix`'s one line, `strip` taken off
+/// its front, or `None` where no line or more than one starts with it.
 fn read_at<'a>(unit: &'a str, prefix: &str, strip: &str) -> Option<&'a str> {
     let mut lines = unit.lines().filter(|l| l.starts_with(prefix));
     let line = lines.next()?;
@@ -308,161 +125,6 @@ fn read_at<'a>(unit: &'a str, prefix: &str, strip: &str) -> Option<&'a str> {
         return None;
     }
     line.strip_prefix(strip)
-}
-
-/// **gate-con starts when the loop's install lays its config, and never
-/// before, reading it at the box's layout** (Spec 8.1 and 8.2;
-/// WeaverAgent's weaver-admin-Spec section 4): the path unit's
-/// `PathExists=`, the service's `ConditionPathExists=` and its `--config`
-/// each read the one rendered path, the agent's own gate part beneath
-/// `agents_root`, `<agents_root>/%i/gate/gate-con.toml`, so the path unit
-/// starts the service on the file it reads and a start with no config is
-/// skipped and not failed; and the path unit starts that service.
-///
-/// Perturbations: point the path unit's `PathExists=`, the service's
-/// `ConditionPathExists=` or its `--config` at another file, and the three
-/// differ; drop `ConditionPathExists=`, and it is not found.
-#[test]
-fn gate_cons_path_unit_starts_its_service_when_its_config_appears() {
-    let rig = Rig::new();
-    rig.stage(&rig.params()).expect("stages");
-    let units = rig.s("units");
-    let config = format!("{}/%i/gate/gate-con.toml", rig.s("agents"));
-    let gate = rig.read_staged(&format!("{units}/{}", stage::GATE_UNIT));
-    let path = rig.read_staged(&format!("{units}/{}", stage::GATE_PATH_UNIT));
-    let read = [
-        (
-            "the path unit's PathExists=",
-            read_at(&path, "PathExists=", "PathExists="),
-        ),
-        (
-            "the service's ConditionPathExists=",
-            read_at(&gate, "ConditionPathExists=", "ConditionPathExists="),
-        ),
-        (
-            "the service's --config",
-            read_at(
-                &gate,
-                "ExecStart=",
-                &format!("ExecStart={}/gate-con --config ", rig.s("bin")),
-            ),
-        ),
-    ];
-    for (what, at) in read {
-        assert_eq!(
-            at,
-            Some(config.as_str()),
-            "{what} reads gate-con's config elsewhere:\n{gate}\n{path}"
-        );
-    }
-    for line in [
-        "[Path]",
-        "Unit=weaver-web-gate-con@%i.service",
-        "WantedBy=multi-user.target",
-    ] {
-        assert!(has_line(&path, line), "{line} missing from:\n{path}");
-    }
-    assert!(
-        path.lines()
-            .filter(|l| !l.trim_start().starts_with('#'))
-            .all(|l| !l.contains('@') || l.starts_with("Unit=weaver-web-gate-con@")),
-        "a placeholder left in:\n{path}"
-    );
-}
-
-/// **A unit's instance is the agent's name as written** (Spec 8.1): staged
-/// for an agent named with a `-`, the one character of the register's
-/// names a service manager would escape, every path the connectors' three
-/// templates read through `%i`, read as the manager reads a unit enabled by
-/// that name, is a file the stage lays; no template reads `%I`, which would
-/// unescape the `-` into a `/`; and the stage names admin-con's drop-in by
-/// the same name.
-///
-/// Perturbation (measured 2026-12-12): read admin-con's config through
-/// `%I`, and the template is named.
-#[test]
-fn the_units_read_a_dashed_agents_paths_by_its_name_as_written() {
-    let rig = Rig::new();
-    let name = "my-agent";
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(rig.p(&format!("handover/box1/{name}")))
-        .unwrap();
-    for plane in ["gate", "admin"] {
-        rig.lay(name, plane, name, plane);
-    }
-    let params = format!(
-        "{}{}{}{}",
-        rig.locations(),
-        rig.server(),
-        rig.connectors(),
-        rig.agent(name, "")
-    );
-    rig.stage(&params).expect("stages");
-    let units = rig.s("units");
-    let mut read = 0;
-    for unit in [stage::ADMIN_UNIT, stage::GATE_UNIT, stage::GATE_PATH_UNIT] {
-        let text = rig.read_staged(&format!("{units}/{unit}"));
-        assert!(!text.contains("%I"), "{unit} reads %I:\n{text}");
-        for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
-            for word in line
-                .split([' ', '='])
-                .filter(|w| w.starts_with('/') && w.contains("%i"))
-            {
-                let path = word.replace("%i", name);
-                assert!(
-                    rig.staged(&path).is_file(),
-                    "{unit}: {line} reads {path}, which the stage does not lay"
-                );
-                read += 1;
-            }
-        }
-    }
-    assert_eq!(read, 4, "admin-con's --config and gate-con's three reads");
-    assert!(
-        rig.staged(&format!(
-            "{units}/weaver-web-admin-con@{name}.service.d/stop-timeout.conf"
-        ))
-        .is_file(),
-        "the drop-in is named by the name as written"
-    );
-}
-
-#[test]
-fn admin_cons_unit_sets_nothing_the_contract_forbids() {
-    let rig = Rig::new();
-    rig.stage(&rig.params()).expect("stages");
-    let units = rig.s("units");
-    for unit in [
-        "weaver-web-admin-con@.service",
-        "weaver-web-gate-con@.service",
-        "weaver-web.service",
-    ] {
-        let text = rig.read_staged(&format!("{units}/{unit}"));
-        assert_eq!(stage::forbidden_in(&text), vec![], "{unit}");
-    }
-    // The reader itself: one plant of each of Spec 8.1's five groups is
-    // found, and a commented one is not.
-    let admin = rig.read_staged(&format!("{units}/weaver-web-admin-con@.service"));
-    for (plant, clause) in [
-        ("NoNewPrivileges=yes", "no new privileges"),
-        ("RestrictAddressFamilies=AF_INET", "no new privileges"),
-        (
-            "CapabilityBoundingSet=CAP_NET_RAW",
-            "a capability bounding set narrower than root's",
-        ),
-        ("SystemCallLog=@privileged", "a system call filter"),
-        ("ProtectSystem=strict", "a private or read-only view"),
-        ("LimitNOFILE=1024", "a resource limit"),
-    ] {
-        let planted = admin.replace("[Service]\n", &format!("[Service]\n{plant}\n"));
-        let found = stage::forbidden_in(&planted);
-        assert_eq!(found.len(), 1, "{plant}: {found:?}");
-        assert_eq!(found[0].1, clause, "{plant}");
-        let commented = admin.replace("[Service]\n", &format!("[Service]\n# {plant}\n"));
-        assert_eq!(stage::forbidden_in(&commented), vec![], "# {plant}");
-    }
 }
 
 #[test]
@@ -483,23 +145,14 @@ fn the_units_pass_the_service_managers_verifier() {
     let units = rig.s("units");
     let check = crate::test_dir::tempdir().unwrap();
     let mut files = Vec::new();
-    for (staged, as_named) in [
-        ("weaver-web.service", "weaver-web.service"),
-        (stage::AUTHORITY_INIT_UNIT, stage::AUTHORITY_INIT_UNIT),
-        (stage::DUMP_UNIT, stage::DUMP_UNIT),
-        (stage::DUMP_TIMER, stage::DUMP_TIMER),
-        (
-            "weaver-web-gate-con@.service",
-            "weaver-web-gate-con@a1.service",
-        ),
-        (
-            "weaver-web-admin-con@.service",
-            "weaver-web-admin-con@a1.service",
-        ),
-        ("weaver-web-gate-con@.path", "weaver-web-gate-con@a1.path"),
+    for unit in [
+        stage::SERVER_UNIT,
+        stage::AUTHORITY_INIT_UNIT,
+        stage::DUMP_UNIT,
+        stage::DUMP_TIMER,
     ] {
-        let to = check.path().join(as_named);
-        std::fs::copy(rig.staged(&format!("{units}/{staged}")), &to).unwrap();
+        let to = check.path().join(unit);
+        std::fs::copy(rig.staged(&format!("{units}/{unit}")), &to).unwrap();
         files.push(to);
     }
     // The verifier loads the machine's own units too and says what is wrong
@@ -530,156 +183,9 @@ fn the_units_pass_the_service_managers_verifier() {
 }
 
 #[test]
-fn a_staged_config_is_the_handover_and_the_box_facts_and_loads() {
-    let rig = Rig::new();
-    rig.stage(&rig.params()).expect("stages");
-    let (cfg, agents) = (rig.s("config"), rig.s("agents"));
-    let trust = Trust::invoking();
-    for agent in ["a1", "a2"] {
-        let gate_path = rig.staged(&format!("{agents}/{agent}/gate/gate-con.toml"));
-        let admin_path = rig.staged(&format!("{cfg}/connectors/{agent}/admin/admin-con.toml"));
-        let gate_text = std::fs::read_to_string(&gate_path).unwrap();
-        let admin_text = std::fs::read_to_string(&admin_path).unwrap();
-        assert!(
-            gate_text.starts_with(&rig.handover(agent, "gate")),
-            "the handover, unchanged"
-        );
-        assert!(
-            admin_text.starts_with(&rig.handover(agent, "admin")),
-            "the handover, unchanged"
-        );
-
-        let gate = GateConConfig::load_unkeyed(&gate_path, &trust)
-            .expect("gate-con loads its staged config");
-        assert_eq!(gate.link.agent, agent);
-        assert_eq!(gate.gate_socket, rig.p(&format!("box/{agent}/gate.sock")));
-        let admin = AdminConConfig::load_unkeyed(&admin_path, &trust)
-            .expect("admin-con loads its staged config");
-        // **Each key is staged beside its config, where key_file names it**,
-        // the handover's key unchanged, the certificate over it.
-        // gate-con's in the agent's own gate part, admin-con's beneath the
-        // config root (Spec 8.1).
-        for (plane, link, folder) in [
-            ("gate", &gate.link, format!("{agents}/{agent}/gate")),
-            (
-                "admin",
-                &admin.link,
-                format!("{cfg}/connectors/{agent}/admin"),
-            ),
-        ] {
-            let at = format!("{folder}/{plane}-con.key");
-            assert_eq!(link.key_file, PathBuf::from(&at));
-            let key = rig.read_staged(&at);
-            assert_eq!(key, rig.credential(agent, plane).1);
-            assert!(key_config::over_key(&link.certificate, &key));
-        }
-        assert_eq!(admin.link.agent, agent);
-        assert_eq!(admin.admin_socket, Some(rig.p("box/admin.sock")));
-        let (grace, bound) = if agent == "a2" {
-            (Duration::from_secs(1500), Duration::from_secs(1200))
-        } else {
-            (STOP_GRACE, VERB_BOUND)
-        };
-        assert_eq!(admin.stop_grace, grace);
-        assert_eq!(admin.verb_bound, bound);
-    }
-}
-
-/// **An agent's `backfill_bytes` is staged into its admin-con config,
-/// bounded as admin-con bounds it** (Spec 8.1): absent, the staged config
-/// carries none and admin-con takes its default; zero and admin-con's own
-/// bound each stage and load as given; one past the bound is refused naming
-/// the agent's parameter, before anything is written; and gate-con's config
-/// never carries it.
-#[test]
-fn a_staged_backfill_is_bounded_as_admin_con_bounds_it() {
-    let admin_of = |rig: &Rig, agent: &str| {
-        rig.staged(&format!(
-            "{}/connectors/{agent}/admin/admin-con.toml",
-            rig.s("config")
-        ))
-    };
-    let gate_of = |rig: &Rig, agent: &str| {
-        rig.staged(&format!("{}/{agent}/gate/gate-con.toml", rig.s("agents")))
-    };
-
-    let rig = Rig::new();
-    // Absent: no member staged, admin-con's default.
-    rig.stage(&rig.params()).expect("stages");
-    let text = std::fs::read_to_string(admin_of(&rig, "a1")).unwrap();
-    assert!(!text.contains("backfill_bytes"), "{text}");
-    let admin = AdminConConfig::load_unkeyed(&admin_of(&rig, "a1"), &Trust::invoking()).unwrap();
-    assert_eq!(admin.backfill_bytes, DEFAULT_BACKFILL_BYTES);
-
-    // Zero and the bound: staged and loaded as given.
-    for given in [0, MAX_BACKFILL_BYTES] {
-        let rig = Rig::new();
-        let params = format!(
-            "{}{}{}{}",
-            rig.locations(),
-            rig.connectors(),
-            rig.agent("a1", &format!("backfill_bytes = {given}\n")),
-            rig.agent("a2", ""),
-        );
-        rig.stage(&params)
-            .unwrap_or_else(|e| panic!("{given} stages: {e:#}"));
-        let admin =
-            AdminConConfig::load_unkeyed(&admin_of(&rig, "a1"), &Trust::invoking()).unwrap();
-        assert_eq!(admin.backfill_bytes, given, "a1 as given");
-        let other =
-            AdminConConfig::load_unkeyed(&admin_of(&rig, "a2"), &Trust::invoking()).unwrap();
-        assert_eq!(other.backfill_bytes, DEFAULT_BACKFILL_BYTES, "a2 untouched");
-        let gate = std::fs::read_to_string(gate_of(&rig, "a1")).unwrap();
-        assert!(
-            !gate.contains("backfill_bytes"),
-            "gate-con's config: {gate}"
-        );
-    }
-
-    // One past the bound: refused naming the parameter, nothing written.
-    let rig = Rig::new();
-    let params = format!(
-        "{}{}{}",
-        rig.locations(),
-        rig.connectors(),
-        rig.agent(
-            "a1",
-            &format!("backfill_bytes = {}\n", MAX_BACKFILL_BYTES + 1)
-        ),
-    );
-    let e = rig.stage(&params).expect_err("past the bound stages");
-    let words = format!("{e:#}");
-    assert!(
-        words.contains("agent a1's backfill_bytes")
-            && words.contains(&MAX_BACKFILL_BYTES.to_string()),
-        "{words}"
-    );
-    assert!(!rig.out().exists(), "a refusal leaves no directory");
-}
-
-#[test]
-fn a_handover_of_the_other_plane_or_another_agent_is_refused_and_writes_nothing() {
-    // a1's two files swapped: its gate file is minted for the admin plane.
-    let rig = Rig::new();
-    rig.lay("a1", "gate", "a1", "admin");
-    rig.lay("a1", "admin", "a1", "gate");
-    let e = rig.stage(&rig.params()).expect_err("refused");
-    assert!(format!("{e:#}").contains("does not load"), "{e:#}");
-    assert!(!rig.out().exists(), "a refusal leaves no directory");
-
-    // a1's gate file names another agent.
-    let rig = Rig::new();
-    rig.lay("a1", "gate", "zz", "gate");
-    let e = rig.stage(&rig.params()).expect_err("refused");
-    assert!(format!("{e:#}").contains("names the agent \"zz\""), "{e:#}");
-    assert!(!rig.out().exists(), "a refusal leaves no directory");
-}
-
-#[test]
 fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
     let rig = Rig::new();
     let full = rig.params();
-    let no_agents = format!("{}{}{}", rig.locations(), rig.server(), rig.connectors());
     let cases: Vec<(&str, String, &str)> = vec![
         (
             "a missing member",
@@ -712,12 +218,7 @@ fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
         (
             "a character the unit syntax reads",
             full.replace(&rig.s("config"), &format!("{} x", rig.s("config"))),
-            "which a unit or a PATH list would read",
-        ),
-        (
-            "a relative element of admin-con's PATH",
-            full.replace(&rig.admin_path(), &format!("{}:relative", rig.s("path1"))),
-            "an element of connectors.admin_path",
+            "which a unit would read",
         ),
         (
             "a database name out of its grammar",
@@ -741,62 +242,23 @@ fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
         ),
         (
             "an account out of its grammar",
-            full.replace("gate_account = \"gate-acct\"", "gate_account = \"Gate\""),
-            "is not a portable user name",
+            full.replace("account = \"web-acct\"", "account = \"Web\""),
+            "server.account \"Web\" is not a portable user name",
         ),
         (
-            "a group out of its grammar",
-            full.replace("admin_group = \"admin-grp\"", "admin_group = \"Admin\""),
-            "connectors.admin_group \"Admin\" is not a portable user name",
+            "nothing to stage",
+            rig.locations(),
+            "stages nothing: give [server]",
         ),
-        (
-            "a missing group",
-            full.replace("gate_group = \"gate-grp\"\n", ""),
-            "gate_group",
-        ),
-        (
-            "a missing agents_root",
-            full.replace(&format!("agents_root = \"{}\"\n", rig.s("agents")), ""),
-            "missing field `agents_root`",
-        ),
-        (
-            "a relative agents_root",
-            full.replace(
-                &format!("agents_root = \"{}\"", rig.s("agents")),
-                "agents_root = \"etc/weaver\"",
-            ),
-            "locations.agents_root",
-        ),
-        (
-            "a name out of its grammar",
-            full.replace("name = \"a2\"", "name = \"a/2\""),
-            "is not a box or a name",
-        ),
-        (
-            "a name twice",
-            full.replace("name = \"a2\"", "name = \"a1\""),
-            "is named twice",
-        ),
-        (
-            "an agent without [connectors]",
-            full.replace(&rig.connectors(), ""),
-            "[connectors] is missing",
-        ),
-        (
-            "a handover with no agent",
-            no_agents.clone(),
-            "connectors.handover is given and no [[agent]] is",
-        ),
-        (
-            "an agent with no handover",
-            full.replace(&rig.connectors(), &rig.connectors_image()),
-            "an [[agent]] is given and connectors.handover is missing",
-        ),
-        ("nothing to stage", rig.locations(), "stages nothing"),
         (
             "a program that is a directory",
             full.replace(&rig.s("bin/weaver-web"), &rig.s("bin")),
             "is not a regular file",
+        ),
+        (
+            "a missing program",
+            full.replace(&rig.s("bin/weaver-web"), &rig.s("bin/absent")),
+            "is missing",
         ),
         (
             "a location that is a program's destination",
@@ -809,15 +271,10 @@ fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
         (
             "a location under a program's destination",
             full.replace(
-                &format!("config_root = \"{}\"", rig.s("config")),
-                &format!("config_root = \"{}\"", rig.s("bin/admin-con/config")),
+                &format!("units = \"{}\"", rig.s("units")),
+                &format!("units = \"{}\"", rig.s("bin/weaver-web/units")),
             ),
             "lies under it",
-        ),
-        (
-            "a missing handover",
-            full.replacen("box = \"box1\"", "box = \"box9\"", 1),
-            "is missing",
         ),
     ];
     for (case, params, expect) in cases {
@@ -827,60 +284,12 @@ fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
     }
 
     // A program that is a symlink.
-    std::os::unix::fs::symlink(rig.p("bin/gate-con"), rig.p("gate-link")).unwrap();
+    std::os::unix::fs::symlink(rig.p("bin/weaver-web"), rig.p("web-link")).unwrap();
     let e = rig
-        .stage(&full.replace(&rig.s("bin/gate-con"), &rig.s("gate-link")))
+        .stage(&full.replace(&rig.s("bin/weaver-web"), &rig.s("web-link")))
         .expect_err("a symlink");
     assert!(
-        format!("{e:#}").contains("connectors.gate_con_binary")
-            && format!("{e:#}").contains("is a symlink"),
-        "{e:#}"
-    );
-    assert!(!rig.out().exists());
-
-    // A handover file that is a symlink.
-    let f = rig.p("handover/box1/a2/gate-con.toml");
-    std::fs::rename(&f, rig.p("a2-gate")).unwrap();
-    std::os::unix::fs::symlink(rig.p("a2-gate"), &f).unwrap();
-    let e = rig.stage(&full).expect_err("a symlinked handover");
-    assert!(
-        format!("{e:#}").contains("the handover file") && format!("{e:#}").contains("is a symlink"),
-        "{e:#}"
-    );
-    assert!(!rig.out().exists());
-    std::fs::remove_file(&f).unwrap();
-
-    // A handover file that is a directory.
-    std::fs::create_dir(&f).unwrap();
-    let e = rig
-        .stage(&full)
-        .expect_err("a handover that is a directory");
-    assert!(
-        format!("{e:#}").contains("the handover file")
-            && format!("{e:#}").contains("is not a regular file"),
-        "{e:#}"
-    );
-    assert!(!rig.out().exists());
-    std::fs::remove_dir(&f).unwrap();
-    std::fs::rename(rig.p("a2-gate"), &f).unwrap();
-
-    // A handover file open to others: refused, naming the mode found.
-    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let e = rig.stage(&full).expect_err("a handover open to others");
-    assert!(
-        format!("{e:#}").contains("the handover file")
-            && format!("{e:#}").contains("has mode 0644"),
-        "{e:#}"
-    );
-    assert!(!rig.out().exists());
-    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
-
-    // A handover file that is not the operator's own: the tool is handed a
-    // uid other than the file's owner, with <out> absent.
-    let e = stage::stage(&full, &rig.out(), euid() + 1).expect_err("another's handover");
-    assert!(
-        format!("{e:#}").contains("the handover file")
-            && format!("{e:#}").contains("is owned by uid"),
+        format!("{e:#}").contains("server.binary") && format!("{e:#}").contains("is a symlink"),
         "{e:#}"
     );
     assert!(!rig.out().exists());
@@ -910,230 +319,152 @@ fn every_parameter_out_of_shape_is_refused_and_writes_nothing() {
         "{e:#}"
     );
     assert_eq!(std::fs::read_dir(rig.out()).unwrap().count(), 0);
+}
 
-    // An empty private <out> stands and is used, and a refusal empties it again.
-    rig.lay("a2", "admin", "a2", "gate");
-    let e = rig
-        .stage(&full)
-        .expect_err("a2's admin file is the gate plane's");
-    assert!(format!("{e:#}").contains("does not load"), "{e:#}");
-    assert!(rig.out().exists(), "the directory that stood is kept");
+/// **A failure after the writes begin leaves `<out>` as it was found** (Spec
+/// 8.1): the units' location here has a component too long for a file
+/// system to make, which every check admits and the first staged unit meets,
+/// after `<out>` and its `files/` are made. Once with `<out>` absent, once
+/// with it standing empty.
+///
+/// Perturbation: make `clean` remove nothing, and what the run made stands.
+#[test]
+fn a_failure_after_the_writes_begin_leaves_out_as_found() {
+    for stood in [false, true] {
+        let rig = Rig::new();
+        if stood {
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(rig.out())
+                .unwrap();
+        }
+        let long = rig.s(&"u".repeat(300));
+        let e = rig
+            .stage(&rig.params().replace(&rig.s("units"), &long))
+            .expect_err("a name no file system makes");
+        assert!(
+            format!("{e:#}").contains("cannot be made"),
+            "stood {stood}: {e:#}"
+        );
+        assert_eq!(rig.out().exists(), stood, "stood {stood}");
+        if stood {
+            assert_eq!(std::fs::read_dir(rig.out()).unwrap().count(), 0);
+        }
+    }
+}
+
+/// **A parameter file written for the connectors is refused by name** (Spec
+/// 8.1): the one sentence says which members it gives and what to do, and
+/// `<out>` is not made.
+fn refused_for(rig: &Rig, params: &str, members: &str) {
+    let e = rig.stage(params).expect_err(members);
     assert_eq!(
-        std::fs::read_dir(rig.out()).unwrap().count(),
-        0,
-        "and emptied"
+        format!("{e:#}"),
+        format!(
+            "the parameter file gives {members}, which the stage no longer takes: the connectors are installed on the agent's appliance from the agent's own release (WeaverAgent), and pairing lays an agent's files; take these members out of the file"
+        )
+    );
+    assert!(
+        !rig.out().exists(),
+        "{members}: a refusal leaves no directory"
     );
 }
 
+const OLD_CONNECTORS: &str = "\n[connectors]\ngate_account = \"gate-acct\"\n";
+const OLD_AGENT: &str = "\n[[agent]]\nbox = \"box1\"\nname = \"a1\"\n";
+
+/// `params` with `agents_root` in its `[locations]`.
+fn with_agents_root(rig: &Rig) -> String {
+    rig.params().replace(
+        "[locations]\n",
+        &format!("[locations]\nagents_root = \"{}\"\n", rig.s("agents")),
+    )
+}
+
+#[test]
+fn an_old_file_with_connectors_is_refused_and_told_what_to_do() {
+    let rig = Rig::new();
+    let params = format!("{}{OLD_CONNECTORS}", rig.params());
+    refused_for(&rig, &params, "[connectors]");
+}
+
+#[test]
+fn an_old_file_with_an_agent_is_refused_and_told_what_to_do() {
+    let rig = Rig::new();
+    let params = format!("{}{OLD_AGENT}", rig.params());
+    refused_for(&rig, &params, "[[agent]]");
+}
+
+#[test]
+fn an_old_file_with_agents_root_is_refused_and_told_what_to_do() {
+    let rig = Rig::new();
+    refused_for(&rig, &with_agents_root(&rig), "locations.agents_root");
+}
+
+#[test]
+fn an_old_file_with_all_three_members_names_all_three() {
+    let rig = Rig::new();
+    let params = format!("{}{OLD_CONNECTORS}{OLD_AGENT}", with_agents_root(&rig));
+    refused_for(
+        &rig,
+        &params,
+        "[connectors], [[agent]], locations.agents_root",
+    );
+}
+
+/// **The manifest is exactly what was staged, parents first** (Spec 8.1):
+/// every directory before what stands in it, a program's source the built
+/// binary and a unit's its staged copy, each with its owner, mode and sum,
+/// and nothing else written under `<out>`. The units' location lies under
+/// the programs', so the order of the two directories is a claim.
 #[test]
 fn the_manifest_names_every_directory_and_file_parents_first() {
     use sha2::{Digest, Sha256};
     let rig = Rig::new();
-    let staged = rig.stage(&rig.params()).expect("stages");
-    let text = std::fs::read_to_string(&staged.manifest).unwrap();
-    let mut lines = text.lines();
-    assert_eq!(lines.next(), Some(MANIFEST_HEADER));
-    let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
-    let agents = rig.s("agents");
-    let locations = [bin.clone(), units.clone(), cfg.clone()];
-    // **The agent's own gate part is the agent deploy's** (Spec 8.1): the
-    // stage lays gate-con's two files into it and names no entry for it.
-    let gate_parts = [format!("{agents}/a1/gate"), format!("{agents}/a2/gate")];
-    let mut dirs: Vec<String> = Vec::new();
-    let mut files = 0;
-    for line in lines {
-        let f: Vec<&str> = line.split('\t').collect();
-        assert_eq!(f.len(), 7, "{line}");
-        let (kind, source, dest, owner, group, mode, sum) =
-            (f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
-        let parent = Path::new(dest).parent().unwrap().display().to_string();
-        // **Each connector's folder, config and key are root's, of its
-        // plane's group** (the brief of 2026-11-27, child 6).
-        let plane_group = if parent.ends_with("/gate") || dest.ends_with("/gate") {
-            "gate-grp"
-        } else if parent.ends_with("/admin") || dest.ends_with("/admin") {
-            "admin-grp"
-        } else {
-            "-"
-        };
-        match kind {
-            "dir" => {
-                let plane = dest.ends_with("/gate") || dest.ends_with("/admin");
-                assert_eq!(
-                    (source, owner, group, mode, sum),
-                    (
-                        "-",
-                        "root",
-                        if plane { plane_group } else { "-" },
-                        if plane { "0750" } else { "0755" },
-                        "-"
-                    ),
-                    "{line}"
-                );
-                assert!(
-                    locations.contains(&dest.to_owned()) || dirs.contains(&parent),
-                    "{dest} before its parent"
-                );
-                dirs.push(dest.to_owned());
-            }
-            "file" => {
-                files += 1;
-                assert!(
-                    dirs.contains(&parent) || gate_parts.contains(&parent),
-                    "{dest} before its directory"
-                );
-                let bytes = std::fs::read(source).unwrap();
-                let hex: String = Sha256::digest(&bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                assert_eq!(sum, hex, "{line}");
-                let expect = if dest.ends_with("-con.toml") || dest.ends_with("-con.key") {
-                    ("root", plane_group, "0640")
-                } else if parent == bin {
-                    ("root", "-", "0755")
-                } else {
-                    ("root", "-", "0644")
-                };
-                assert_ne!(
-                    (
-                        dest.ends_with("-con.toml") || dest.ends_with("-con.key"),
-                        plane_group
-                    ),
-                    (true, "-"),
-                    "{line}"
-                );
-                assert_eq!((owner, group, mode), expect, "{line}");
-                if parent == bin {
-                    assert_eq!(
-                        Path::new(source).parent().unwrap(),
-                        rig.p("bin"),
-                        "a program's source is the built binary"
-                    );
-                } else {
-                    assert!(
-                        source.starts_with(&rig.out().join("files").display().to_string()),
-                        "{line}"
-                    );
-                }
-            }
-            other => panic!("kind {other}"),
-        }
-    }
-    assert_eq!(dirs.len(), 10);
-    assert_eq!(files, 20);
-    for d in [
-        format!("{cfg}/connectors"),
-        format!("{cfg}/connectors/a1"),
-        format!("{cfg}/connectors/a2/admin"),
-        format!("{units}/weaver-web-admin-con@a2.service.d"),
-    ] {
-        assert!(dirs.contains(&d), "{d}");
-    }
-    // Nothing of gate-con beneath the config root, and no folder of the
-    // agent's own made here.
-    assert!(
-        !dirs
-            .iter()
-            .any(|d| d.starts_with(&agents) || d.ends_with("/gate")),
-        "{dirs:?}"
-    );
-    for gate_part in &gate_parts {
-        for file in ["gate-con.toml", "gate-con.key"] {
-            let line = format!("\t{gate_part}/{file}\troot\tgate-grp\t0640\t");
-            assert!(text.contains(&line), "{line} missing:\n{text}");
-        }
-    }
-}
-
-/// **An appliance image stages the connectors' half and nothing of an
-/// agent** (Spec 8.1; the operator's rulings of 2026-11-14): `[connectors]`
-/// with no handover and no `[[agent]]` stages the two programs, the two
-/// templates rendered with the image's accounts and locations, and the
-/// directories, and no config, drop-in, handover or server unit; the
-/// manifest is exactly these.
-#[test]
-fn an_image_stages_the_connectors_programs_and_templates_and_nothing_of_an_agent() {
-    use sha2::{Digest, Sha256};
-    let rig = Rig::new();
+    let (bin, units) = (rig.s("bin"), rig.s("bin/units"));
     let staged = rig
-        .stage(&format!("{}{}", rig.locations(), rig.connectors_image()))
-        .expect("an image stages");
-    let (bin, cfg, units) = (rig.s("bin"), rig.s("config"), rig.s("units"));
+        .stage(&rig.params().replace(&rig.s("units"), &units))
+        .expect("stages");
     let sum = |bytes: &[u8]| -> String {
         Sha256::digest(bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect()
     };
-    let program = |name: &str| {
-        let path = format!("{bin}/{name}");
-        let bytes = std::fs::read(&path).unwrap();
-        format!("file\t{path}\t{path}\troot\t-\t0755\t{}", sum(&bytes))
-    };
-    let unit = |name: &str| {
-        let destination = format!("{units}/{name}");
-        let source = rig.staged(&destination);
-        let bytes = std::fs::read(&source).unwrap();
-        format!(
-            "file\t{}\t{destination}\troot\t-\t0644\t{}",
-            source.display(),
-            sum(&bytes)
-        )
-    };
-    let expected = [
+    let program = format!("{bin}/weaver-web");
+    let names = [
+        stage::SERVER_UNIT,
+        stage::AUTHORITY_INIT_UNIT,
+        stage::DUMP_UNIT,
+        stage::DUMP_TIMER,
+    ];
+    let mut expected = vec![
         MANIFEST_HEADER.to_owned(),
         format!("dir\t-\t{bin}\troot\t-\t0755\t-"),
-        format!("dir\t-\t{cfg}\troot\t-\t0755\t-"),
         format!("dir\t-\t{units}\troot\t-\t0755\t-"),
-        format!("dir\t-\t{cfg}/connectors\troot\t-\t0755\t-"),
-        program("gate-con"),
-        program("admin-con"),
-        unit(stage::GATE_UNIT),
-        unit(stage::GATE_PATH_UNIT),
-        unit(stage::ADMIN_UNIT),
-    ]
-    .join("\n")
-        + "\n";
-    assert_eq!(std::fs::read_to_string(&staged.manifest).unwrap(), expected);
-    assert_eq!(staged.lines, 9);
-
-    let gate = rig.read_staged(&format!("{units}/{}", stage::GATE_UNIT));
-    for line in [
-        "User=gate-acct".to_owned(),
-        "Group=gate-grp".to_owned(),
         format!(
-            "ExecStart={bin}/gate-con --config {}/%i/gate/gate-con.toml",
-            rig.s("agents")
+            "file\t{program}\t{program}\troot\t-\t0755\t{}",
+            sum(&std::fs::read(&program).unwrap())
         ),
-    ] {
-        assert!(has_line(&gate, &line), "{line}: {gate}");
+    ];
+    for name in names {
+        let destination = format!("{units}/{name}");
+        let source = rig.staged(&destination);
+        expected.push(format!(
+            "file\t{}\t{destination}\troot\t-\t0644\t{}",
+            source.display(),
+            sum(&std::fs::read(&source).unwrap())
+        ));
     }
-    let admin = rig.read_staged(&format!("{units}/{}", stage::ADMIN_UNIT));
-    for line in [
-        "User=admin-acct".to_owned(),
-        "Group=admin-grp".to_owned(),
-        format!("Environment=PATH={}", rig.admin_path()),
-        "TimeoutStopSec=1140".to_owned(),
-        format!("ExecStart={bin}/admin-con --config {cfg}/connectors/%i/admin/admin-con.toml"),
-    ] {
-        assert!(has_line(&admin, &line), "{line}: {admin}");
-    }
-    let written: Vec<PathBuf> = snapshot(&rig.out()).into_iter().map(|(p, _)| p).collect();
     assert_eq!(
-        written,
-        {
-            let mut w = vec![
-                staged.manifest.clone(),
-                rig.staged(&format!("{units}/{}", stage::GATE_UNIT)),
-                rig.staged(&format!("{units}/{}", stage::GATE_PATH_UNIT)),
-                rig.staged(&format!("{units}/{}", stage::ADMIN_UNIT)),
-            ];
-            w.sort();
-            w
-        },
-        "nothing of an agent and no server unit is staged"
+        std::fs::read_to_string(&staged.manifest).unwrap(),
+        expected.join("\n") + "\n"
     );
+    let mut written = vec![staged.manifest.clone()];
+    written.extend(names.map(|name| rig.staged(&format!("{units}/{name}"))));
+    written.sort();
+    let found: Vec<PathBuf> = snapshot(&rig.out()).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(found, written, "nothing but the units and the manifest");
 }
 
 /// Every staged file under `<out>`, with its bytes, and the manifest's text.
@@ -1171,7 +502,7 @@ fn a_second_run_on_the_same_out_is_refused_and_removes_nothing_of_the_first() {
         rig.stage(&rig.params()).expect("the first run stages");
         let before = snapshot(&rig.out());
         assert!(before.len() > 1, "stood {stood}: the first run's files");
-        let e = stage::stage_checked(&params, &rig.out(), stood, euid())
+        let e = stage::stage_checked(&params, &rig.out(), stood)
             .expect_err("the second run is refused");
         assert!(
             format!("{e:#}").contains("cannot be made"),
@@ -1235,45 +566,6 @@ fn the_tool_refuses_to_run_as_root() {
     let e = stage::stage(&rig.params(), &rig.out(), 0).expect_err("root");
     assert!(format!("{e:#}").contains("never as root"), "{e:#}");
     assert!(!rig.out().exists());
-}
-
-/// **A handover key that is not its config's is refused, and nothing is
-/// written** (the brief of 2026-11-27, child 6): a key missing, a key that
-/// is not one PKCS #8 ECDSA P-256 block, and another credential's key, the
-/// certificate not over it. No refusal prints the key.
-#[test]
-fn a_handover_key_that_is_not_its_configs_is_refused_and_writes_nothing() {
-    let rig = Rig::new();
-    let key = rig.p("handover/box1/a2/gate-con.key");
-    std::fs::remove_file(&key).unwrap();
-    let e = rig.stage(&rig.params()).expect_err("a missing key");
-    assert!(
-        format!("{e:#}").contains("the handover file") && format!("{e:#}").contains("is missing"),
-        "{e:#}"
-    );
-    assert!(!rig.out().exists(), "a refusal leaves no directory");
-
-    private_file(&key, "not a key\n");
-    let e = rig.stage(&rig.params()).expect_err("not a key");
-    assert!(
-        format!("{e:#}").contains("is not one PKCS #8 ECDSA P-256 PEM block"),
-        "{e:#}"
-    );
-    assert!(!rig.out().exists(), "a refusal leaves no directory");
-
-    std::fs::remove_file(&key).unwrap();
-    let other = rig.credential("a1", "gate").1;
-    private_file(&key, &other);
-    let e = rig
-        .stage(&rig.params())
-        .expect_err("another credential's key");
-    let words = format!("{e:#}");
-    assert!(
-        words.contains("certificate is not over the key in") && words.contains("a2/gate-con.key"),
-        "{words}"
-    );
-    assert!(!words.contains("PRIVATE KEY"), "{words}");
-    assert!(!rig.out().exists(), "a refusal leaves no directory");
 }
 
 /// **The server's unit lays the directories the config's defaults name, and

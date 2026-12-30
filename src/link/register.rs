@@ -905,7 +905,7 @@ impl Store {
     }
 
     /// **Rotate both credentials** (Spec 8): new fingerprints, both live,
-    /// both planes dropped until the install script carries the new config,
+    /// both planes dropped until a person has placed the new config,
     /// the old two revoked and the listener told. Answers the fingerprints
     /// retired.
     pub async fn rotate_credentials(

@@ -1,13 +1,9 @@
 //! weaver-web: the WeaverTools suite's frontend (Spec section 1). The
 //! server (`weaver-web`) presents HTTP, holds the store and the register
 //! of agents, and listens for the two connectors over the link of Spec
-//! section 8. The connectors, gate-con and admin-con, are this crate's
-//! binaries beside the agent: gate-con (`link::gate_con`, relaying through
-//! `adapters/gate.rs`) and admin-con (`link::admin_con`, reading the trace
-//! through the weaver-admin service on the box's local socket, as the feed at
-//! the operator contract's version 11 (`link::feed_door`) and through the
-//! relay below it (`link::relay`), and answering verbs by asking the same
-//! service, `link::service_invoker`, Spec 7.2, 7.11).
+//! section 8. The connectors, gate-con and admin-con, are WeaverAgent's
+//! programs beside the agent, and this crate takes the language of the link
+//! from there (`weaver-link`).
 
 pub mod adapters;
 #[cfg(all(test, feature = "passkeys"))]

@@ -44,7 +44,7 @@ description = "The WeaverTools suite's frontend: channel, lifecycle, and trace s
 # its `x509-parser`, which the console needs to verify and sign a box's
 # requests and a box never does: on by default, required by the server
 # binary, and left out of the connectors' build without the default
-# features, which `tests/connectors_link.rs` measures. rcgen's `ring` feature
+# features, which WeaverAgent's own tests measure. rcgen's `ring` feature
 # turns on the parser's signature verification.
 # **`schema` carries SQLite** (Spec 6.4, the schema templates), `rusqlite`
 # with its bundled engine, so the version is the build's fact: the server
@@ -57,7 +57,7 @@ description = "The WeaverTools suite's frontend: channel, lifecycle, and trace s
 # table an append names is held to selecting that table's `origin` column
 # (WeaverAgent's `weaver-state-Spec` section 3). On by default, required by
 # the server binary, and left out of the connectors' build, which
-# `tests/connectors_link.rs` measures.
+# WeaverAgent's own tests measure.
 [features]
 default = ["passkeys", "enrollment", "schema"]
 passkeys = ["dep:webauthn-rs", "dep:webauthn-rs-proto"]
@@ -70,12 +70,10 @@ path = "src/bin/weaver-web.rs"
 required-features = ["passkeys", "enrollment", "schema"]
 
 [dependencies]
-# The language of the link, and the connectors, whose configs the staging
-# tool reads by the connectors' own reader (the brief of 2026-12-29). They are
-# WeaverAgent's, taken at one exact commit, which these two lines and the two
-# under `[dev-dependencies]` name alike.
+# The language of the link. It is WeaverAgent's, as the connectors are, which
+# only the tests take; both stand at one exact commit, which this line and the
+# two under `[dev-dependencies]` name alike.
 weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d" }
-weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d" }
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 askama = "0.14"
@@ -194,8 +192,7 @@ libc = "0.2"
 # features, on rustls with `ring`, the provider the link already takes, and
 # the operating system's roots, which update with the system. No HTTP/2 and
 # no charset decoding. The proxy variables are read whatever the features, so
-# the client refuses them itself (`.no_proxy()`, `tests/hugging_face_proxy.rs`). The connectors never use it, and
-# `tests/connectors_link.rs` keeps their graph free of `openssl-sys`.
+# the client refuses them itself (`.no_proxy()`, `tests/hugging_face_proxy.rs`).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream"] }
 # **The Hugging Face token's seal** (Spec 2.15): ChaCha20-Poly1305 from
 # `ring`, already in the graph through rustls and rcgen, so it adds no crate.

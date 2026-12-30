@@ -959,6 +959,10 @@ async fn rotating_closes_the_old_and_admits_the_new() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     assert!(
+        page.contains("place the new files on the agent's appliance by hand"),
+        "{page}"
+    );
+    assert!(
         old.closed().await,
         "the old credential's connection closed in the act"
     );
@@ -1584,6 +1588,9 @@ async fn retiring_closes_both_planes_and_the_row_is_never_live_again() {
     let (_, _, page) = send_as(&rig.app, "GET", "/admin/agents", None, &session).await;
     crate::surfaces::assert_framed(&page);
     assert!(page.contains("retired; register it again"), "{page}");
+    let who_lays = "Pairing an appliance lays its files for you; the files of a rotation you \
+                    place on the appliance by hand.";
+    assert!(page.contains(who_lays), "{page}");
     assert!(
         !page.contains(&format!("name=\"agent\" value=\"{id}\"")),
         "no write on it"

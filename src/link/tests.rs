@@ -1462,7 +1462,7 @@ async fn asks_are_routed_to_the_plane_that_holds_them() {
 }
 
 /// **Rotation closes both live connections in the rotating act** (Spec 8:
-/// both planes drop until the install script carries the new config, and
+/// both planes drop until a person has placed the new config, and
 /// no interleaving leaves a revoked credential relaying), and the new pair
 /// is admitted while the old one is refused.
 ///

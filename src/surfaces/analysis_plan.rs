@@ -250,6 +250,7 @@ impl Plan {
             Some("context_not_known") => "the trace does not say what the model was given after its context was emptied.".to_owned(),
             Some("record_open") => "the trace that it needs has no end. It gets one when the agent is unloaded, and never where the agent broke off before that.".to_owned(),
             Some("run_plays_on") => return "This conversation was cut from another, and it is not yet possible to go back in it.".to_owned(),
+            Some("record_past_bound") => "the trace that it needs is larger than the analysis program can read at once.".to_owned(),
             Some("record_broken") => "a part of the trace that it needs is missing.".to_owned(),
             Some("too_long") => match (&self.last_turn, last) {
                 (Some(_), Some(at)) => format!("the conversation up to here is too long. The last turn that can be began on {at}."),
@@ -290,6 +291,7 @@ mod tests {
             ("too_long", "no turn of it can be"),
             ("record_open", "has no end"),
             ("record_broken", "is missing"),
+            ("record_past_bound", "can read at once"),
             ("run_plays_on", "cut from another"),
         ] {
             let said = of(word);

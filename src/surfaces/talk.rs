@@ -536,11 +536,12 @@ fn view(turn: PastTurn, again: Option<String>) -> TurnView {
     }
 }
 
-/// **What the person may do now**: the composer's button, and the Stop's
-/// reason where it is not theirs. Presentation: each ask checks again.
+/// Why nobody can talk to an agent that a replay stands on.
 const REPLAYS: &str =
     "A replay stands on this agent. You can talk to it again once it is loaded after the replay.";
 
+/// **What the person may do now**: the composer's button, and the Stop's
+/// reason where it is not theirs. Presentation: each ask checks again.
 async fn may(
     store: &Store,
     person: &str,

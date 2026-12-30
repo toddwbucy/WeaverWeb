@@ -215,6 +215,16 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
   than six hours that no connection holds (#139), so a stopped suite's leftovers go with a
   later run. The older shape `wwt_<16 hex>` is never swept, and a database kept on purpose
   is renamed out of the shape.
+- **The analysis program** (Spec 7.14, `src/analysis.rs`): `install/weaver-analysis.sh <folder>`
+  builds `weaver-analysis` from the one commit of WeaverAnalysis that the script pins. Its own tests
+  read the program's path from `WEAVER_ANALYSIS` and print `skipped:` without it, so a whole gate
+  sets it. A run's trace reaches it as a named pipe, up to the catch's last committed byte.
+- **The Analysis tab** (Spec 6.7, `src/surfaces/analysis.rs` over `src/conversations.rs`): `GET
+  /workbench/analysis/{agent}`, for whoever holds a grant on the agent, its past turns as the
+  program tells them. `src/conversations.rs` alone knows that a conversation is a run. `POST
+  /workbench/analysis/{agent}/mark` keeps a person's marks (`analysis_press.rs` does one press,
+  `analysis_marks.rs` draws them), each line by the program, in the file of `src/marks.rs`.
+  `analysis_plan.rs` says whether a turn marked Replay can be replayed, and nothing starts one.
 - **Single test:** `cargo test --lib store::read::tests::<name>`. Add `-- --nocapture` to see
   skip notices.
 - **Compile-fail pins** are doctests in `src/store/key.rs` and `src/store/experiment.rs`. Run

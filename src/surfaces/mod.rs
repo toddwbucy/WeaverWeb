@@ -13,6 +13,11 @@ pub mod admin_table;
 pub mod agent_path;
 pub mod agents;
 pub mod alerts;
+pub mod analysis;
+mod analysis_marks;
+mod analysis_plan;
+mod analysis_press;
+mod analysis_turn;
 pub mod app_prompt;
 pub mod ask;
 pub mod build_status;
@@ -337,6 +342,7 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/surfaces/chat.js", get(chat_module))
         .route("/assets/surfaces/workbench.js", get(workbench_module))
+        .route("/assets/surfaces/analysis.js", get(analysis_module))
         .route("/assets/surfaces/workbench.css", get(workbench_motion))
         .route(
             "/assets/surfaces/prepare_import.js",
@@ -439,6 +445,16 @@ async fn workbench_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/workbench.js"),
+    )
+}
+
+/// **The Analysis tab's browser module** (Spec 6.7), one hand-written file
+/// vendored into the binary: its keys press what the page itself offers.
+async fn analysis_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/analysis.js"),
     )
 }
 

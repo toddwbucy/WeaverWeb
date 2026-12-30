@@ -56,6 +56,28 @@ async fn next(c: &mut Connector) -> ToClient {
     }
 }
 
+/// The frame `ask` sends admin-con, past any acknowledgement: waited for
+/// as long as the ask stands, which the server bounds.
+async fn sent_by<T: std::fmt::Debug>(
+    c: &mut Connector,
+    ask: &mut tokio::task::JoinHandle<T>,
+) -> ToClient {
+    let frame = async {
+        loop {
+            match c.read().await {
+                Some(ToClient::Ack { .. }) => {}
+                Some(frame) => return frame,
+                None => panic!("no frame reached admin-con"),
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        frame = frame => frame,
+        ended = ask => panic!("the ask ended with no frame to admin-con: {ended:?}"),
+    }
+}
+
 /// No frame but acknowledgements reaches admin-con within its bound.
 async fn nothing_asked(c: &mut Connector) {
     while let Some(frame) = c.recv().await {
@@ -383,9 +405,9 @@ async fn seed_sends_the_prompt_and_every_head_and_keeps_the_save_point() {
         form.clone(),
         uri.clone(),
     );
-    let answered =
+    let mut answered =
         tokio::spawn(async move { send_as(&app, "POST", &at, Some(posted), &session).await });
-    let id = match next(&mut o.admin_con).await {
+    let id = match sent_by(&mut o.admin_con, &mut answered).await {
         ToClient::SeedState {
             id,
             principal,
@@ -461,9 +483,9 @@ async fn seed_sends_the_prompt_and_every_head_and_keeps_the_save_point() {
         form.clone(),
         uri.clone(),
     );
-    let answered =
+    let mut answered =
         tokio::spawn(async move { send_as(&app, "POST", &at, Some(posted), &session).await });
-    let id = match next(&mut o.admin_con).await {
+    let id = match sent_by(&mut o.admin_con, &mut answered).await {
         ToClient::SeedState { id, .. } => id,
         other => panic!("expected the seed, got {other:?}"),
     };
@@ -491,9 +513,9 @@ async fn seed_sends_the_prompt_and_every_head_and_keeps_the_save_point() {
         form.clone(),
         uri.clone(),
     );
-    let answered =
+    let mut answered =
         tokio::spawn(async move { send_as(&app, "POST", &at, Some(posted), &session).await });
-    let id = match next(&mut o.admin_con).await {
+    let id = match sent_by(&mut o.admin_con, &mut answered).await {
         ToClient::SeedState { id, .. } => id,
         other => panic!("expected the seed, got {other:?}"),
     };

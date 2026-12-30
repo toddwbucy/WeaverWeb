@@ -1,0 +1,17 @@
+{% extends "instrument.html" %}
+{% block title %}Drop a run of {{ label }} - weaver-web{% endblock %}
+{% block body %}
+{#- **Asked before a marked run is dropped** (Spec 7.11): the drop's form
+    again, with what the person has now read in `marked`. -#}
+<h1>Drop this run?</h1>
+<p>{{ says }}</p>
+<p>{% if known %}The marks stay.{% else %}If there are any, they stay.{% endif %} After the drop nobody can read this conversation again, and no turn of it can be replayed.</p>
+<form method="post" action="/agents/{{ agent_id }}/trace/drop">
+  <input type="hidden" name="feed" value="{{ feed }}">
+  <input type="hidden" name="run" value="{{ run_n }}">
+  <input type="hidden" name="before" value="{{ before }}">
+  <input type="hidden" name="marked" value="{{ marked }}">
+  <button type="submit">Drop it</button>
+</form>
+<p class="back"><a href="{{ back }}">Keep it</a></p>
+{% endblock %}

@@ -798,6 +798,8 @@ fn with_reading(rig: &Rig) -> (axum::Router, tempfile::TempDir) {
         write_bound: Duration::from_secs(60),
         standing: None,
     };
+    let cfg = crate::agents_tests::server_config(dir.path(), listener.address());
+    let analysis = crate::agents_tests::analysis_seams(policy.clone(), &cfg);
     let reading = crate::surfaces::gate::guard(
         crate::surfaces::script_policy(crate::surfaces::reading::routes(
             crate::surfaces::reading::Seams {
@@ -806,11 +808,9 @@ fn with_reading(rig: &Rig) -> (axum::Router, tempfile::TempDir) {
                 recheck: crate::agents_tests::TEST_RECHECK,
                 asker: listener.clone(),
                 authority: authority.clone(),
-                cfg: Arc::new(crate::agents_tests::server_config(
-                    dir.path(),
-                    listener.address(),
-                )),
+                cfg: Arc::new(cfg),
             },
+            analysis,
         ))
         .with_state(rig.store().clone()),
         policy,

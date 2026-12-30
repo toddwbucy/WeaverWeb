@@ -877,6 +877,60 @@ pub(super) struct DropForm {
     run: Option<String>,
     /// The store page's `before` the drop was asked from, if any.
     before: Option<String>,
+    /// **What the person was told of the run's marks**, from the page that
+    /// asks ([`DropAsked`]): how many turns are marked, or [`NOT_KNOWN`].
+    marked: Option<String>,
+}
+
+/// In a drop's `marked`: the marks could not be read.
+const NOT_KNOWN: &str = "not-known";
+
+/// **Asked before a marked run is dropped** (Spec 7.11).
+#[derive(Template)]
+#[template(path = "trace_drop.html")]
+struct DropAsked {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    agent_id: String,
+    label: String,
+    says: String,
+    /// Whether `says` gives the number.
+    known: bool,
+    feed: String,
+    run_n: u64,
+    before: String,
+    marked: String,
+    back: String,
+}
+
+/// **What a person is told of the run's marks before it is dropped**, and
+/// the word for it that their answer carries, or none where no turn of it is
+/// marked.
+async fn marks_said(
+    analysis: &super::analysis::Seams,
+    id: &AgentId,
+    run: Option<&str>,
+) -> Option<(String, String)> {
+    match super::analysis::turns_marked(analysis, id, run?).await {
+        Ok(0) => None,
+        Ok(1) => Some((
+            "1".to_owned(),
+            "1 turn of this conversation is marked.".to_owned(),
+        )),
+        Ok(n) => Some((
+            n.to_string(),
+            format!("{n} turns of this conversation are marked."),
+        )),
+        Err(failed) => Some((
+            NOT_KNOWN.to_owned(),
+            format!(
+                "Whether turns of this conversation are marked is not known. {}",
+                super::unshown::plain(&failed.said())
+            ),
+        )),
+    }
 }
 
 /// **A person's drop of a run's trace** (Spec 7.11), in the admin writes'
@@ -885,13 +939,15 @@ pub(super) struct DropForm {
 /// record; the agent and the run resolved (unknown: 404, no record); a run
 /// not closed, dropped already, or with no `end` on an open feed, 409
 /// before any record; the server's catch not open
-/// 503; then the first record and the drop through the catch's writer for
+/// 503; **a run with marked turns is asked about, with their number**, until
+/// the form names it; then the first record and the drop through the catch's
+/// writer for
 /// the agent, which closes the record. A done drop answers 303 to the trace
 /// store's page; one the writer has not taken within [`DROP_WAIT`] answers
 /// 202, and the writer takes it later.
 pub(super) async fn drop_run(
     store: Store,
-    seams: &Seams,
+    (seams, analysis): (&Seams, &super::analysis::Seams),
     headers: HeaderMap,
     agent: String,
     form: DropForm,
@@ -962,11 +1018,11 @@ pub(super) async fn drop_run(
             Err(e) => fault(e.context("the refusal could not be recorded")),
         };
     }
-    match store.agent(&id).await {
-        Ok(Some(_)) => {}
+    let row = match store.agent(&id).await {
+        Ok(Some(row)) => row,
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
-    }
+    };
     let (run, feed_closed) = match store.run_on(&id, &feed_id, run_n).await {
         Ok(Some(found)) => found,
         Ok(None) => {
@@ -1002,6 +1058,44 @@ pub(super) async fn drop_run(
         )
             .into_response();
     };
+    let back = match before {
+        Some(place) => format!("/agents/{}/trace/store?before={place}", id.as_str()),
+        None => format!("/agents/{}/trace/store", id.as_str()),
+    };
+    // Asked again where the marks are others than the person was told of.
+    // **The number stands until the run is gone**: from before the counting
+    // it takes no mark, past this page's wait too, so none is lost unasked.
+    let run_id = run.run_id.as_deref();
+    let going = run_id.map(|run| analysis.marks.goes(&id, run));
+    let marks = marks_said(analysis, &id, run_id).await;
+    if let Some((marked, says)) = marks.filter(|(marked, _)| form.marked.as_ref() != Some(marked)) {
+        let (admin, chrome) = match (
+            store.is_admin(&session.person_id).await,
+            super::Chrome::for_agent(&store, &session.person_id, id.as_str()).await,
+        ) {
+            (Ok(admin), Ok(chrome)) => (admin, chrome),
+            (Err(e), _) | (_, Err(e)) => return fault(e),
+        };
+        let asked = DropAsked {
+            here: "agents",
+            who: session.name,
+            admin,
+            chrome,
+            agent_id: id.as_str().to_owned(),
+            label: format!("{}/{}", row.r#box, row.name),
+            says,
+            known: marked != NOT_KNOWN,
+            feed: feed_id,
+            run_n,
+            before: before.map(|place| place.to_string()).unwrap_or_default(),
+            marked,
+            back,
+        };
+        return match asked.render() {
+            Ok(html) => Html(html).into_response(),
+            Err(e) => fault(e),
+        };
+    }
     let first = match store
         .audit_first(principal, Target::Agent(id.as_str()), DROP_ACTION)
         .await
@@ -1029,13 +1123,14 @@ pub(super) async fn drop_run(
             return fault(e);
         }
     };
-    let back = match before {
-        Some(place) => format!("/agents/{}/trace/store?before={place}", id.as_str()),
-        None => format!("/agents/{}/trace/store", id.as_str()),
-    };
+    let taken = tokio::spawn(async move {
+        let done = taken.await;
+        drop(going);
+        done
+    });
     let wait = drop_wait();
     match tokio::time::timeout(wait, taken).await {
-        Ok(Ok(Ok(done))) => match (done.dropped, done.left) {
+        Ok(Ok(Ok(Ok(done)))) => match (done.dropped, done.left) {
             (Dropped::Done { .. }, None) => (
                 StatusCode::SEE_OTHER,
                 [(axum::http::header::LOCATION, back)],
@@ -1056,9 +1151,9 @@ pub(super) async fn drop_run(
                 (StatusCode::CONFLICT, "the run's trace is dropped already").into_response()
             }
         },
-        Ok(Ok(Err(e))) => fault(e),
+        Ok(Ok(Ok(Err(e)))) => fault(e),
         // The writer, stopping, closed the record and dropped the answer.
-        Ok(Err(_)) => (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response(),
+        Ok(Ok(Err(_)) | Err(_)) => (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response(),
         Err(_) => (
             StatusCode::ACCEPTED,
             format!(

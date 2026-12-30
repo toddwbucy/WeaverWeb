@@ -890,11 +890,14 @@ async fn an_admission_answered_near_its_deadline_does_not_complete_past_it() {
 
 /// **An admission's outcome tried again leaves its landing inside the
 /// deadline** (CodeRabbit on #400): the admission's `show` is answered
-/// 3.3 s into a 4 s deadline, and the store refuses every write of its
-/// outcome. The first try fails at once, the pause after it ends before
-/// the deadline and the next would not, so the tries stop there and the
-/// landing completes in time: the connection is admitted, the row carries
-/// the show, and fewer than every try was made.
+/// 2.3 s into a 4 s deadline, and the store refuses every write of its
+/// outcome. The pauses after the first two tries end before the deadline
+/// and the third would not, so the tries stop there and the landing
+/// completes in time: the connection is admitted, the row carries the show,
+/// and fewer than every try was made. **What is left after the pauses is
+/// 0.95 s**, the most that these pauses allow: it is the store's, for the
+/// tries and the landing, and at 0.45 s a stalled store failed this test
+/// once (2026-12-30).
 ///
 /// Perturbation (measured 2026-12-10): pause after every failed try, as
 /// the outcome's retry first did. Its pauses, 250, 500 and 1000 ms in a
@@ -931,7 +934,8 @@ async fn an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadlin
         .unwrap();
     let mut admin = hello(&lab, &karl, &["show"]).await;
     let id = take_show(&mut admin).await;
-    tokio::time::sleep(Duration::from_millis(3300)).await;
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    let answered = tokio::time::Instant::now();
     admin
         .send(FromClient::Verb {
             id,
@@ -940,6 +944,7 @@ async fn an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadlin
         })
         .await;
     let landed = admin.recv().await;
+    let took = answered.elapsed();
     let tries: i64 = sqlx::query_scalar("SELECT last_value FROM admission_outcome_tries")
         .fetch_one(&lab.store.pool)
         .await
@@ -953,7 +958,7 @@ async fn an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadlin
     }
     assert!(
         matches!(landed, Some(ToClient::Landed { id: l }) if l == id),
-        "the admission landed inside its deadline: {landed:?}"
+        "the admission landed inside its deadline: {landed:?}, {took:?} after the answer, {tries} tries"
     );
     assert!(
         (1..4).contains(&tries),

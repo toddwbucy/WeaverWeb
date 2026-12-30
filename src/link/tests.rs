@@ -2249,6 +2249,7 @@ pub(super) fn lab_config(lab: &Lab) -> crate::config::ServerConfig {
         operations_log: None,
         // What a config naming neither reads: absolute, and never opened here.
         model_cache: crate::config::DEFAULT_MODEL_CACHE.into(),
+        marks_dir: crate::config::DEFAULT_MARKS_DIR.into(),
         trace_store: crate::config::DEFAULT_TRACE_STORE.into(),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,
@@ -2559,6 +2560,32 @@ async fn the_listener_halts_when_its_lock_session_is_lost() {
     .await
     .expect("the store is free for the next listener");
     next.stop().await;
+}
+
+/// **A halt that nobody waits for yet is heard by the one who asks later**
+/// (Spec 7.11): the server's process waits for it only once its other doors
+/// stand, and a listener can halt before that. Where it is not heard, the
+/// process serves its pages on with no listener, and nothing restarts it.
+///
+/// Perturbation (measured 2026-12-30): in `halt`, keep the reason by `send`,
+/// which keeps nothing where nobody waits, and the wait here never ends.
+#[tokio::test]
+async fn a_halt_before_anybody_waits_is_heard_after() {
+    // The least a listener admits; the monitor's ping comes at a quarter.
+    let Some(lab) = Lab::open_with(Duration::from_secs(4)).await else {
+        return;
+    };
+    sqlx::query("SELECT pg_terminate_backend($1)")
+        .bind(lab.listener.lock_pid())
+        .execute(&lab.store.pool)
+        .await
+        .unwrap();
+    // The monitor's next ping halts the listener.
+    lab.listener.monitor_ended().await;
+    let why = tokio::time::timeout(SOON, lab.listener.halted())
+        .await
+        .expect("a halt that is over is answered at once");
+    assert!(why.contains("lock was lost"), "{why}");
 }
 
 /// **The config's server name must be the authority's**: a client config
@@ -3328,6 +3355,7 @@ fn a_staging_entry_swapped_before_the_publish_is_refused() {
         operations_log: None,
         // What a config naming neither reads: absolute, and never opened here.
         model_cache: crate::config::DEFAULT_MODEL_CACHE.into(),
+        marks_dir: crate::config::DEFAULT_MARKS_DIR.into(),
         trace_store: crate::config::DEFAULT_TRACE_STORE.into(),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,

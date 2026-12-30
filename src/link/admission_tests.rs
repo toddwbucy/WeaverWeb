@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use super::client::HELLO_SECS;
-use super::frames::{FromClient, Plane, Refusal};
+use super::frames::{FromClient, Plane, Refusal, ToClient};
 use super::tests::{Lab, Registered};
 use crate::deadline::hold::{self, Point};
 
@@ -122,14 +122,26 @@ async fn a_hello_whose_admission_commits_past_its_deadline_leaves_no_live_entry(
     lab.listener.set_hello_answer_bound(BOUND);
     let karl = lab.register("karl").await;
 
-    let held = hold::arm(Point::Admit);
-    let mut fake = lab.connect(&karl.gate).await;
-    fake.send(gate_hello(&karl)).await;
-    fake.expect_refusal(Refusal::StoreUnavailable).await;
-    assert!(
-        !lab.listener.connected(&karl.id, Plane::Gate),
-        "no entry stands for the credential after the refusal"
-    );
+    // A hello whose deadline passed before its admission came to the hold
+    // says nothing about the commit, and is said again.
+    let until = tokio::time::Instant::now() + crate::test_hold::CEILING;
+    let held = loop {
+        let held = hold::arm(Point::Admit);
+        let mut fake = lab.connect(&karl.gate).await;
+        fake.send(gate_hello(&karl)).await;
+        fake.expect_refusal(Refusal::StoreUnavailable).await;
+        assert!(
+            !lab.listener.connected(&karl.id, Plane::Gate),
+            "no entry stands for the credential after the refusal"
+        );
+        if held.reached() {
+            break held;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no hello's admission came to its hold"
+        );
+    };
     assert!(
         !held.let_go(),
         "the commit was never sent: the hold was not let go at the deadline"
@@ -140,5 +152,18 @@ async fn a_hello_whose_admission_commits_past_its_deadline_leaves_no_live_entry(
     assert!(!row.gate.connected, "the commit was never sent: {row:?}");
     drop(held);
 
-    let _again = lab.admit(&karl, Plane::Gate).await;
+    // The next hello is admitted; one refused for the deadline alone is
+    // said again.
+    let until = tokio::time::Instant::now() + crate::test_hold::CEILING;
+    loop {
+        let mut again = lab.connect(&karl.gate).await;
+        again.send(gate_hello(&karl)).await;
+        match again.recv().await {
+            Some(ToClient::HelloAnswer { .. }) => break,
+            Some(ToClient::Refusal {
+                reason: Refusal::StoreUnavailable,
+            }) if tokio::time::Instant::now() < until => {}
+            other => panic!("expected the hello answer, got {other:?}"),
+        }
+    }
 }

@@ -234,6 +234,25 @@ impl Rig {
         panic!("the run {run} did not end within 20 s");
     }
 
+    /// The run is `Done` with exit 0, or a failure that names all the
+    /// answer records of its end and whether the stand-in got as far as
+    /// writing its arguments.
+    #[track_caller]
+    fn assert_done(&self, ended: &Answer) {
+        assert!(
+            matches!(
+                ended,
+                Answer::Run {
+                    state: RunState::Done,
+                    exit: Some(0),
+                    ..
+                }
+            ),
+            "the run did not end Done: the stand-in ran: {}; the answer: {ended:?}",
+            self.bin.join("args.out").exists()
+        );
+    }
+
     async fn sent(&self, ask: serde_json::Value) -> String {
         match self.ask(ask).await {
             Answer::Sent { run, .. } => run,
@@ -307,17 +326,16 @@ async fn a_run_is_sent_and_answers_what_it_wrote() {
         }))
         .await;
     assert!(run.starts_with("cr-") && run.len() == 19, "{run}");
+    let ended = rig.ended(&run).await;
+    rig.assert_done(&ended);
     let Answer::Run {
-        state,
-        exit,
         files,
         prompt_sha256,
         ..
-    } = rig.ended(&run).await
+    } = ended
     else {
         panic!("not a run");
     };
-    assert_eq!((state, exit), (RunState::Done, Some(0)));
     assert_eq!(
         prompt_sha256,
         Some(crate::claude::run::prompt_sha256(
@@ -711,10 +729,11 @@ async fn what_a_run_wrote_is_listed_without_following_a_link() {
     let run = rig
         .sent(serde_json::json!({"ask": "send", "message": "m"}))
         .await;
-    let Answer::Run { state, files, .. } = rig.ended(&run).await else {
+    let ended = rig.ended(&run).await;
+    rig.assert_done(&ended);
+    let Answer::Run { files, .. } = ended else {
         panic!("not a run");
     };
-    assert_eq!(state, RunState::Done);
     assert!(
         outside.join("x").exists(),
         "the stand-in wrote through the link"
@@ -772,17 +791,7 @@ async fn a_run_that_exits_leaves_nothing_of_its_group() {
         .await;
     let pid = sleeping(&rig).await;
     let ended = rig.ended(&run).await;
-    assert!(
-        matches!(
-            ended,
-            Answer::Run {
-                state: RunState::Done,
-                exit: Some(0),
-                ..
-            }
-        ),
-        "{ended:?}"
-    );
+    rig.assert_done(&ended);
     assert!(gone(pid).await, "the left process outlived its run's end");
     rig.mode("ok");
     let next = rig
@@ -1584,10 +1593,11 @@ async fn a_turn_runs_in_the_agents_folder_and_answers_its_events_after_since() {
             "session": SESSION,
         }))
         .await;
-    let Answer::Run { state, files, .. } = rig.ended(&run).await else {
+    let ended = rig.ended(&run).await;
+    rig.assert_done(&ended);
+    let Answer::Run { files, .. } = ended else {
         panic!("not a run");
     };
-    assert_eq!(state, RunState::Done);
     let folder = rig.drafts.join(AGENT);
     assert_eq!(
         std::fs::read_to_string(rig.bin.join("cwd.out"))

@@ -1000,7 +1000,6 @@ async fn the_admissions_show_is_answered_during_a_long_replay() {
     let invoker = Service::new(&["show"], "idle");
     let started = tokio::time::Instant::now();
     let mut con = Running::start(config(&path), invoker.clone());
-    con.wait("admitted", |s| s.admitted).await;
     let until = started + Duration::from_secs(120);
     while lab.listener.acknowledged(&id).map(|p| p.offset) != Some(trace.len()) {
         assert!(
@@ -1010,6 +1009,9 @@ async fn the_admissions_show_is_answered_during_a_long_replay() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // Read once the replay is through: the hello follows the opening's read
+    // of the whole file, which no short wait of the test's covers.
+    con.wait("admitted", |s| s.admitted).await;
     assert!(
         started.elapsed() > silence,
         "the replay must outlast the silence bound for this test to say anything: {:?}",
@@ -1510,6 +1512,9 @@ async fn an_opening_waits_for_the_invocation_in_flight() {
         Err(VerbError::Fault(fault)) => assert_eq!(fault.kind, VerbFault::UNKNOWN),
         other => panic!("expected the unknown fault, got {other:?}"),
     }
+    // The load had started when its ask was answered, so it has ended this
+    // long after.
+    let load_over = tokio::time::Instant::now() + Duration::from_secs(7);
     trace.relay.start();
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(
@@ -1517,6 +1522,7 @@ async fn an_opening_waits_for_the_invocation_in_flight() {
         Some(false),
         "the opening was taken while the load ran"
     );
+    tokio::time::sleep_until(load_over).await;
     wait_door(&lab, &id, true).await;
     lab.wait_for(&id, "the opening's show after the load", |a| {
         a.load_state.as_deref() == Some("idle")
@@ -2496,7 +2502,7 @@ async fn the_openings_bound_keeps_a_reserve_for_the_verification() {
     let invoker = Service::new(&["show"], "idle");
     let mut cfg = config(&path);
     cfg.boundary_bound = Duration::from_secs(2);
-    let started = tokio::time::Instant::now();
+    let dials = trace.relay.counts.connections.load(Ordering::SeqCst);
     let mut con = Running::start(cfg, invoker.clone());
     con.wait("admitted again", |s| s.admitted).await;
     // A record written now reaches the window live only once an opening has
@@ -2506,10 +2512,12 @@ async fn the_openings_bound_keeps_a_reserve_for_the_verification() {
         ns(e).contains(&9_999_999)
     })
     .await;
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "caught up after {:?}",
-        started.elapsed()
+    // The first attempt is two dials, the read and the verification; a
+    // failed one dials again.
+    assert_eq!(
+        trace.relay.counts.connections.load(Ordering::SeqCst) - dials,
+        2,
+        "the door did not open on the first attempt"
     );
     trace.relay.counts.chunk_pause_ms.store(0, Ordering::SeqCst);
     verb(&lab.listener, &id, "show").await.unwrap();
@@ -2540,10 +2548,9 @@ async fn failed_verifications_move_the_openings_toward_the_servers_position() {
     let invoker = Service::new(&["show"], "idle");
     let mut cfg = config(&path);
     cfg.boundary_bound = Duration::from_secs(2);
-    let mut con = Running::start(cfg, invoker.clone());
-    con.wait("admitted again", |s| s.admitted).await;
-    // A record written now reaches the window live only once an opening has
-    // caught up at the server's position.
+    let con = Running::start(cfg, invoker.clone());
+    // A record written now lies past the server's position, so it reaches
+    // the window only once an opening has caught up there.
     trace.append(9_999_999, "turn");
     let until = tokio::time::Instant::now() + Duration::from_secs(20);
     while !ns(&window(&lab, &id)).contains(&9_999_999) {

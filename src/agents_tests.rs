@@ -685,6 +685,17 @@ impl Connector {
         let _ = self.writer.flush().await;
     }
 
+    /// **The next frame, on no clock of the test's**, or `None` where the
+    /// server closed the connection: for a caller that waits on a signal of
+    /// its own beside it.
+    pub(crate) async fn read(&mut self) -> Option<ToClient> {
+        let mut line = String::new();
+        match self.reader.read_line(&mut line).await {
+            Ok(0) | Err(_) => None,
+            Ok(_) => serde_json::from_str(line.trim_end()).ok(),
+        }
+    }
+
     pub(crate) async fn recv(&mut self) -> Option<ToClient> {
         let mut line = String::new();
         match tokio::time::timeout(Duration::from_secs(5), self.reader.read_line(&mut line)).await {
@@ -1102,22 +1113,6 @@ async fn a_rotation_stalled_before_its_commit_is_not_made() {
     let before = gate_fingerprint().await;
     WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
 
-    let held = hold::arm(Point::AdminWrite);
-    let (status, _, page) = rig
-        .post("/admin/agents/rotate", form(&[("agent", &id)]), &session)
-        .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
-    assert!(page.contains("the write was not made"), "{page}");
-    assert!(Rig::handles(&page).is_empty(), "no config handed over");
-    assert!(!held.let_go(), "the COMMIT was never sent");
-    let after = held.settled(gate_fingerprint, |f| f != &before).await;
-    assert_eq!(after, before, "the row keeps its gate credential");
-    drop(held);
-    let mut old = Connector::dial(&old_config).await;
-    assert!(
-        matches!(old.recv().await, Some(ToClient::HelloAnswer { .. })),
-        "the old credential still admits"
-    );
     let count = |what: &'static str| {
         let id = id.clone();
         async move {
@@ -1130,7 +1125,39 @@ async fn a_rotation_stalled_before_its_commit_is_not_made() {
             .await
         }
     };
-    assert_eq!(count("answers IS NULL AND refusal IS NULL").await, 1);
+    // A rotation whose bound passed before it came to its hold says
+    // nothing about the COMMIT, and is posted again.
+    let until = tokio::time::Instant::now() + crate::test_hold::CEILING;
+    let (held, firsts, status, page) = loop {
+        let firsts = count("answers IS NULL AND refusal IS NULL").await;
+        let held = hold::arm(Point::AdminWrite);
+        let (status, _, page) = rig
+            .post("/admin/agents/rotate", form(&[("agent", &id)]), &session)
+            .await;
+        if status != StatusCode::SERVICE_UNAVAILABLE || held.reached() {
+            break (held, firsts, status, page);
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no rotation came to its hold"
+        );
+    };
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+    assert!(page.contains("the write was not made"), "{page}");
+    assert!(Rig::handles(&page).is_empty(), "no config handed over");
+    assert!(!held.let_go(), "the COMMIT was never sent");
+    let after = held.settled(gate_fingerprint, |f| f != &before).await;
+    assert_eq!(after, before, "the row keeps its gate credential");
+    drop(held);
+    let mut old = Connector::dial(&old_config).await;
+    assert!(
+        matches!(old.recv().await, Some(ToClient::HelloAnswer { .. })),
+        "the old credential still admits"
+    );
+    assert_eq!(
+        count("answers IS NULL AND refusal IS NULL").await,
+        firsts + 1
+    );
     assert_eq!(count("outcome IS NOT NULL").await, 0);
 }
 

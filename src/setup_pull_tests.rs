@@ -1548,6 +1548,15 @@ async fn a_files_ask_waits_out_the_last_files_claim() {
     );
 }
 
+/// Lets every kept arrival go as the test ends, passed or failed.
+struct LetGo(std::sync::Arc<crate::test_hold::Hold>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
 /// **A stalled models disk cannot pile opens past the bound** (Spec 8.3;
 /// #258's second review; synchronised in its fourth): with the setup's
 /// deadline at 300 ms and the next four asks' cache opens kept in their
@@ -1572,6 +1581,7 @@ async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
         .set_setup_answer_bound(Duration::from_millis(300));
     let opens = rig.listener().open_hold();
     opens.keep(TRANSFERS_IN_FLIGHT as u64);
+    let _let_go = LetGo(opens.clone());
     rig.listener().stall_next_setup_ask();
     for n in 1..=TRANSFERS_IN_FLIGHT {
         refused_past(&config, &blob, "the cache's open", || {
@@ -1583,8 +1593,21 @@ async fn a_stalled_disk_cannot_pile_opens_past_the_bound() {
     // decides whether its thread had started.
     opens.arrival(TRANSFERS_IN_FLIGHT as u64).await;
     assert_eq!(rig.listener().opens_free(), 0, "four opens still run");
+    // An ask the deadline ends before the open's permit is read is asked
+    // again, so long as it started no open.
+    let until = tokio::time::Instant::now() + CEILING;
+    let fifth = loop {
+        let fifth = refusal(ask_pull(&config, &blob, 0).await);
+        if fifth != Refusal::StoreUnavailable || opens.arrived() > TRANSFERS_IN_FLIGHT as u64 {
+            break fifth;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no fifth ask came to the open's permit within {CEILING:?}"
+        );
+    };
     assert_eq!(
-        refusal(ask_pull(&config, &blob, 0).await),
+        fifth,
         Refusal::Busy,
         "no open starts beside four stalled ones"
     );

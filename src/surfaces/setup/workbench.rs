@@ -1315,7 +1315,7 @@ struct Part {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PartState {
+pub(in crate::surfaces) enum PartState {
     Done,
     Now,
     Waits,
@@ -1323,7 +1323,7 @@ enum PartState {
 }
 
 impl PartState {
-    fn word(self) -> &'static str {
+    pub(in crate::surfaces) fn word(self) -> &'static str {
         match self {
             PartState::Done => "done",
             PartState::Now => "now",
@@ -1332,7 +1332,7 @@ impl PartState {
         }
     }
 
-    fn hue(self) -> &'static str {
+    pub(in crate::surfaces) fn hue(self) -> &'static str {
         match self {
             PartState::Done => "ok",
             PartState::Now => "hold flight",

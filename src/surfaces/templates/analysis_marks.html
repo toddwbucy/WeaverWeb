@@ -34,7 +34,7 @@
     <p class="now-kept" role="status">{{ done }}</p>
     {%- endif %}
     {%- if let Some(plan) = marks.plan %}
-    <p class="plan">{{ plan }}</p>
+    <p class="plan">{{ plan.said }}{% if plan.offered %} <a href="{{ replay_to }}">Replay to here</a>{% endif %}</p>
     {%- endif %}
     {%- if let Some(open) = marks.open %}
     <input type="hidden" name="open" value="{{ open.mark }}">

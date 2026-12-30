@@ -15,7 +15,7 @@ use crate::trace_settings_tests::{catch_on, drop_records};
 use crate::verbs_tests::Operated;
 use crate::{host, test_dir};
 
-const READY: &str = "This turn can be replayed. No replay starts from this page yet.";
+const READY: &str = "This turn can be replayed. Replay to here";
 pub(crate) const THIRD: &str = "2026-12-29T08:00:00.000Z-a1-0000000000000003";
 
 /// The first run of the talk under another name, with the members that a
@@ -126,7 +126,8 @@ exit 1
         o.rig.trace_store(),
         crate::marks::Marks::at(o.rig.marks_dir()),
     );
-    o.rig.app = crate::surfaces::analysis::routes(seams).with_state(o.rig.store().clone());
+    o.rig.app = crate::surfaces::analysis::routes(seams, o.rig.listener.clone())
+        .with_state(o.rig.store().clone());
     holds(
         &page(&o, &turn(SECOND, "t-1")).await,
         &[

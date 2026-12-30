@@ -11597,10 +11597,28 @@ impl Inner {
 
     /// What the agent says of a replay, kept as the last word.
     fn saw_replay(&self, agent: &AgentId, replay: crate::replay_ask::Named) {
-        let at = tokio::time::Instant::now();
-        let seen = crate::replay_ask::Seen { at, replay };
         self.replays_seen.send_modify(|all| {
+            let seen = crate::replay_ask::Seen::after(all.get(agent), replay);
             all.insert(agent.clone(), seen);
+        });
+    }
+
+    /// **What a line of a replay's own trace says of the one that stands**
+    /// (Spec 7.16), so that nobody need ask the agent for a turn's count.
+    fn told_of_replay(&self, agent: &AgentId, event: &TraceEvent) {
+        self.replays_seen.send_if_modified(|all| {
+            let Some(seen) = all.get_mut(agent) else {
+                return false;
+            };
+            let crate::replay_ask::Named::Stands(stands) = &seen.replay else {
+                return false;
+            };
+            let Some(told) = stands.told(event.kind.as_deref(), &event.raw) else {
+                return false;
+            };
+            *seen =
+                crate::replay_ask::Seen::after(Some(seen), crate::replay_ask::Named::Stands(told));
+            true
         });
     }
 
@@ -11704,6 +11722,9 @@ impl Inner {
         // stands.
         if kind.as_deref() == Some("unload") && !own && !behind {
             self.saw_replay(agent, crate::replay_ask::Named::None);
+        }
+        if !own && !behind {
+            self.told_of_replay(agent, &event);
         }
         if kind.as_deref() == Some("load")
             && own

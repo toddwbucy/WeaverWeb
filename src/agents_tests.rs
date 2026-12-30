@@ -238,8 +238,11 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         policy.clone(),
     );
     let analysis = gate::guard(
-        crate::surfaces::script_policy(crate::surfaces::analysis::routes(marking.clone()))
-            .with_state(fresh.store.clone()),
+        crate::surfaces::script_policy(crate::surfaces::analysis::routes(
+            marking.clone(),
+            listener.clone(),
+        ))
+        .with_state(fresh.store.clone()),
         policy.clone(),
     );
     let app = app(&fresh.store, Some(passkeys()))

@@ -28,12 +28,16 @@ pub struct Report {
     /// The second trace's session. A stream made anew has another, which
     /// [`Came::Stands`] names.
     pub session: String,
+    /// The agent ran, and the person was told that it is unloaded first.
+    pub unloads: bool,
     pub step: watch::Receiver<Step>,
 }
 
 /// **How far a replay's ask came.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
+    /// The agent is unloaded, since a replay needs its model.
+    Unloading,
     /// The analysis program plans it and makes its stream.
     Making,
     /// It is asked of the agent, whose model loads once the stream is there.
@@ -41,7 +45,27 @@ pub enum Step {
     /// Its answer was lost, and the agent's next `show` tells what became of
     /// it.
     Lost,
-    Came(Came),
+    /// What became of it, and the stage it had come to.
+    Came(Stage, Came),
+}
+
+/// **The stages of a replay's start**, in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    Unload,
+    Make,
+    Load,
+}
+
+impl Step {
+    pub fn stage(&self) -> Stage {
+        match self {
+            Step::Unloading => Stage::Unload,
+            Step::Making => Stage::Make,
+            Step::Asked | Step::Lost => Stage::Load,
+            Step::Came(stage, _) => *stage,
+        }
+    }
 }
 
 /// **What became of the ask**, which is not how the replay ends.
@@ -60,8 +84,25 @@ pub enum Came {
     NotKnown,
 }
 
-/// **The server's one place for a replay**, and the last one of each agent, in
-/// memory alone.
+/// **An agent loaded again after its replay**, and how far that came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Again {
+    /// The replay's run ends first.
+    Unloading,
+    Loading,
+    Loaded,
+    /// It stopped, at the unload or at the load, and why.
+    Failed(Stage, String),
+}
+
+impl Again {
+    fn ended(&self) -> bool {
+        matches!(self, Again::Loaded | Again::Failed(..))
+    }
+}
+
+/// **The server's one place for a replay**, the last one of each agent, and
+/// the load that follows it, in memory alone.
 #[derive(Clone, Default)]
 pub struct Replays(Arc<Mutex<Held>>);
 
@@ -69,6 +110,7 @@ pub struct Replays(Arc<Mutex<Held>>);
 struct Held {
     now: Option<AgentId>,
     last: HashMap<AgentId, Report>,
+    again: HashMap<AgentId, watch::Receiver<Again>>,
 }
 
 /// The place, given back when it is dropped.
@@ -89,12 +131,34 @@ impl Replays {
         }
         held.now = Some(report.agent.clone());
         held.last.insert(report.agent.clone(), report.clone());
+        held.again.remove(&report.agent);
         Ok(Place(self.clone()))
     }
 
     /// The last replay asked of `agent` since this server started.
     pub fn last(&self, agent: &AgentId) -> Option<Report> {
         self.0.lock().unwrap().last.get(agent).cloned()
+    }
+
+    /// **The load after a replay begins**, or none where one runs. One whose
+    /// task is gone has ended, whatever it said last.
+    pub fn load_again(&self, agent: &AgentId, from: Again) -> Option<watch::Sender<Again>> {
+        let mut held = self.0.lock().unwrap();
+        if let Some(runs) = held.again.get(agent)
+            && !runs.borrow().ended()
+            && runs.has_changed().is_ok()
+        {
+            return None;
+        }
+        let (step, seen) = watch::channel(from);
+        held.again.insert(agent.clone(), seen);
+        Some(step)
+    }
+
+    /// How far the last load after a replay came.
+    pub fn again(&self, agent: &AgentId) -> Option<Again> {
+        let held = self.0.lock().unwrap();
+        held.again.get(agent).map(|seen| seen.borrow().clone())
     }
 }
 
@@ -103,6 +167,25 @@ impl Replays {
 pub struct Seen {
     pub at: Instant,
     pub replay: Named,
+    /// The last replay that came to an outcome, kept past its unload.
+    pub ended: Option<Stands>,
+}
+
+impl Seen {
+    /// What the agent says now, after what it said before.
+    pub(crate) fn after(before: Option<&Seen>, replay: Named) -> Seen {
+        let over = |named: &Named| match named {
+            Named::Stands(stands) if stands.outcome.is_some() => Some(stands.clone()),
+            _ => None,
+        };
+        let ended = over(&replay)
+            .or_else(|| before.and_then(|seen| over(&seen.replay).or_else(|| seen.ended.clone())));
+        Seen {
+            at: Instant::now(),
+            replay,
+            ended,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +206,27 @@ pub struct Stands {
     pub turns: u64,
     pub done: u64,
     pub outcome: Option<Outcome>,
+}
+
+impl Stands {
+    /// **What a line of its own trace says of it**: a turn that closed was fed
+    /// whole, and `replay.closed` holds the outcome (`weaver-diagnostic-Spec`
+    /// section 3). None where the line changes nothing, or is another's.
+    pub(crate) fn told(&self, kind: Option<&str>, raw: &Value) -> Option<Stands> {
+        if raw.get("session")?.as_str()? != self.session || self.outcome.is_some() {
+            return None;
+        }
+        let mut told = self.clone();
+        match kind? {
+            "turn.closed" if told.done < told.turns => told.done += 1,
+            "replay.closed" => {
+                let outcome = raw.pointer("/payload/outcome")?;
+                told.outcome = Some(Outcome::deserialize(outcome).ok()?);
+            }
+            _ => return None,
+        }
+        Some(told)
+    }
 }
 
 /// How a replay ended, by the contract's word, with what stands beside it.
@@ -169,6 +273,7 @@ mod tests {
             run: "r".to_owned(),
             turn: "t-1".to_owned(),
             session: "replay-0000000000000001".to_owned(),
+            unloads: false,
             step: watch::channel(Step::Making).1,
         }
     }

@@ -34,15 +34,20 @@ use crate::{analysis_tests::installed, host};
 
 const LINES: [&str; 2] = ["show", "replay"];
 
-fn id(o: &Operated) -> AgentId {
+pub(crate) fn id(o: &Operated) -> AgentId {
     o.karl.parse().unwrap()
 }
 
 /// The rig with a conversation whose turn `t-2` is marked for a replay and can
 /// be replayed, its admin-con stating `replay`.
 async fn marked(test: &str) -> Option<Operated> {
+    marked_over(test, &LINES).await
+}
+
+/// As [`marked`], the connection's ceiling holding `lines`.
+pub(crate) async fn marked_over(test: &str, lines: &[&str]) -> Option<Operated> {
     installed(test)?;
-    let o = operated_saying(&LINES, &[capability::REPLAY]).await?;
+    let o = operated_saying(lines, &[capability::REPLAY]).await?;
     talk_laid(&o).await;
     laid(&o, 3, THIRD, &replayable(THIRD), "").await;
     let press = form_of(THIRD, "t-2", &[("press", "replay")]);
@@ -71,6 +76,7 @@ async fn begun_of(o: &Operated, turn: &str) -> Result<Report, String> {
             agent,
             conversation: found.unwrap().remove(0),
             turn: turn.to_owned(),
+            unloads: false,
         },
     )
     .await
@@ -78,10 +84,10 @@ async fn begun_of(o: &Operated, turn: &str) -> Result<Report, String> {
 
 /// What became of it, within ten seconds.
 async fn came(report: &mut Report) -> Came {
-    let end = |step: &Step| matches!(step, Step::Came(_));
+    let end = |step: &Step| matches!(step, Step::Came(..));
     let step = tokio::time::timeout(Duration::from_secs(10), report.step.wait_for(end)).await;
     match step.expect("it comes to an end").unwrap().clone() {
-        Step::Came(came) => came,
+        Step::Came(_, came) => came,
         other => panic!("{other:?}"),
     }
 }
@@ -97,7 +103,7 @@ async fn asked(o: &Operated, stream: Stream) -> Result<Enqueued, VerbError> {
 }
 
 /// The next frame that asks or carries something.
-async fn next(o: &mut Operated) -> ToClient {
+pub(crate) async fn next(o: &mut Operated) -> ToClient {
     loop {
         match o.admin_con.recv().await.expect("a frame") {
             ToClient::Landed { .. } | ToClient::Ack { .. } => {}
@@ -107,7 +113,7 @@ async fn next(o: &mut Operated) -> ToClient {
 }
 
 /// The next frame is a replay's ask: its id, its session and its digest.
-async fn ask_of(o: &mut Operated) -> (u64, String, String) {
+pub(crate) async fn ask_of(o: &mut Operated) -> (u64, String, String) {
     match next(o).await {
         ToClient::Replay {
             id,
@@ -130,7 +136,7 @@ async fn part_of(o: &mut Operated, ask: u64, n: u64) -> Vec<u8> {
     }
 }
 
-async fn says(o: &mut Operated, id: u64, said: Result<VerbOutcome, &str>) {
+pub(crate) async fn says(o: &mut Operated, id: u64, said: Result<VerbOutcome, &str>) {
     let (outcome, error) = match said {
         Ok(outcome) => (Some(outcome), None),
         Err(kind) => {
@@ -162,7 +168,7 @@ async fn shows(o: &mut Operated, replay: Value) {
     says(o, id, Ok(answer("show", state, 0))).await;
 }
 
-fn replaying(session: &str, run: &str, through: u64) -> Value {
+pub(crate) fn replaying(session: &str, run: &str, through: u64) -> Value {
     let source = json!({"session": "garden", "run": run, "through": through});
     json!({"kind": "replaying", "session": session, "source": source,
            "run": format!("{run}-replay"), "turns": through})
@@ -195,7 +201,7 @@ async fn a_replay_reaches_the_agent_whole() {
     let stands = replaying(&report.session, THIRD, 2);
     laid.service.with(|s| s.replay_answer = (0, stands));
     let second = begun(&o).await.unwrap_err();
-    assert!(second.contains("Another replay"), "{second}");
+    assert!(second.contains("bea has a replay made ready"), "{second}");
 
     let stands = Came::Stands {
         session: report.session.clone(),
@@ -461,11 +467,8 @@ async fn an_answer_that_is_none_is_followed() {
         }
     }
 
-    let mut report = begun_of(&o, "t-1").await.unwrap();
-    match came(&mut report).await {
-        Came::Refused(why) => assert!(why.contains("not marked"), "{why}"),
-        other => panic!("{other:?}"),
-    }
+    let refused = begun_of(&o, "t-1").await.unwrap_err();
+    assert!(refused.contains("not marked"), "{refused}");
     let (frames, _) = o.admin_con.frames_within(Duration::from_millis(100)).await;
     assert!(frames.is_empty(), "{frames:?}");
 }
@@ -532,7 +535,12 @@ async fn a_stream_that_was_refused_is_made_anew() {
     says(&mut o, first, Ok(refused)).await;
     let (again, other, _) = ask_of(&mut o).await;
     assert_ne!(name, other);
-    assert!(begun(&o).await.unwrap_err().contains("Another replay"));
+    assert!(
+        begun(&o)
+            .await
+            .unwrap_err()
+            .contains("bea has a replay made ready")
+    );
     let stands = replaying(&other, THIRD, 2);
     says(&mut o, again, Ok(answer("replay", stands, 0))).await;
     match came(&mut report).await {

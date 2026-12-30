@@ -191,6 +191,8 @@ mod reading_tests;
 pub mod replay_ask;
 #[cfg(all(test, feature = "passkeys"))]
 mod replay_ask_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_page_tests;
 pub mod replay_stream;
 #[cfg(all(test, feature = "passkeys"))]
 mod replay_stream_tests;

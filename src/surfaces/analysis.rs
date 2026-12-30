@@ -29,7 +29,7 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use super::analysis_marks::{Judged, Listed as Marked, MarksView, Pressed};
-use super::analysis_plan::planned;
+use super::analysis_plan::{Planned, planned};
 use super::analysis_press::{every, judged_of, press};
 use super::analysis_turn::{Act, Exchange, RunLine, Standing, TurnView};
 use super::gate::{Policy, Session};
@@ -38,6 +38,7 @@ use super::setup::workbench::Go;
 use crate::analysis::{Answer, Failed, MarkKind, Program, Record};
 use crate::conversations::{self, COUNTED, Conversation, Listed};
 use crate::deadline;
+use crate::link::listener::Listener;
 use crate::marks::Marks;
 use crate::replay_ask::Replays;
 use crate::store::{AgentId, Store};
@@ -95,9 +96,9 @@ impl Seams {
 /// drawn, each letter written as nine at the worst.
 const FORM_MOST: usize = 1024 * 1024;
 
-pub fn routes(seams: Seams) -> Router<Store> {
+pub fn routes(seams: Seams, asker: Listener) -> Router<Store> {
     let marking = seams.clone();
-    Router::new()
+    super::analysis_replaying::routes(seams.clone(), asker)
         .route(
             "/workbench/analysis/{agent}",
             get(
@@ -195,6 +196,8 @@ struct AnalysisPage {
 #[template(path = "analysis_marks.html")]
 struct Side {
     to: String,
+    /// The page of a replay up to the open turn.
+    replay_to: String,
     run: String,
     turn: String,
     marks: MarksView,
@@ -360,6 +363,7 @@ impl Side {
     fn of(id: &AgentId, run: &str, turn: &str, list: &Marked) -> Side {
         Side {
             to: format!("/workbench/analysis/{}/mark", id.as_str()),
+            replay_to: super::analysis_replaying::to(id, run, turn),
             run: run.to_owned(),
             turn: turn.to_owned(),
             marks: MarksView::default(),
@@ -394,7 +398,7 @@ struct Beside {
     list: Marked,
     /// Whether `list` holds the open conversation's marks to its trace.
     held: bool,
-    plan: Option<String>,
+    plan: Option<Planned>,
 }
 
 impl Beside {

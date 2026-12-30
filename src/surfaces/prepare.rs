@@ -625,11 +625,9 @@ fn tie_of(agent: &str, entry: Option<&str>, rows: &[Row]) -> Option<Tie> {
     let row = rows.iter().find(|r| r.entry_id == entry)?;
     Some(Tie {
         name: row.key.clone(),
-        card: String::new(),
-        part: false,
         kind: "Entry",
         clear: format!("{}#claude", database_href(agent)),
-        entry: Some(row.entry_id.clone()),
+        entry: row.entry_id.clone(),
     })
 }
 
@@ -985,7 +983,7 @@ pub async fn database(
 }
 
 /// **The rule under Claude Code's title on this page** (Spec 6.4).
-pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you, and a drawing of the loop is kept as a proposal, which no page accepts now. Nothing reaches the agent until Seed, or Assemble, Install and Reload.";
+pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you. Nothing reaches the agent until Seed, or Assemble, Install and Reload.";
 
 /// **The page, or the entries' box where htmx asked, read for a reader**
 /// at `status` with `said`: a person without a grant meets the unknown

@@ -137,12 +137,7 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     let (status, answer) = post_turn(
         &app,
         &o.karl,
-        &[
-            ("message", "Draft put_turn."),
-            ("context", ""),
-            ("object", "put_turn"),
-            ("card", "process gate decoder\r\n"),
-        ],
+        &[("message", "Draft put_turn."), ("context", "")],
         &o.ada_session,
     )
     .await;
@@ -158,10 +153,6 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     );
     *turns.hold.lock().unwrap() = false;
     assert!(answer.contains("<pre>Draft put_turn.</pre>"), "{answer}");
-    assert!(
-        answer.contains("<span class=\"kind\">about</span> <span class=\"mono\">put_turn</span>"),
-        "{answer}"
-    );
     let field = tag_of(&answer, "composer-message");
     assert!(field.contains("hx-swap-oob=\"true\""), "{field}");
     // The first turn's answer clears the column's empty line, out of band.
@@ -824,12 +815,7 @@ async fn a_turn_carries_the_agents_facts() {
     let (status, answer) = post_turn(
         &app,
         &o.karl,
-        &[
-            ("message", "Draft put_turn."),
-            ("context", ""),
-            ("object", "put_turn"),
-            ("card", "process gate decoder\r\n"),
-        ],
+        &[("message", "Draft put_turn."), ("context", "notes.txt")],
         &o.ada_session,
     )
     .await;
@@ -853,8 +839,7 @@ async fn a_turn_carries_the_agents_facts() {
         NO_RECORD.to_owned(),
         NO_LOOP.to_owned(),
         "Its objects: none yet.".to_owned(),
-        "Selected on the Loop page: the object put_turn, whose card is in the context above."
-            .to_owned(),
+        "Selected: nothing.".to_owned(),
     ] {
         assert!(facts.contains(&words), "{words}: {facts}");
     }

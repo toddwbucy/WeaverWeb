@@ -1,10 +1,8 @@
-//! conforms: web-a-selection-ties-claude-code-to-its-object
 //! conforms: web-a-drawn-cards-empty-ends-are-its-wires
 //!
 //! **A drawn card, its object and Claude Code** (Spec 6.3; act J3, child
 //! 3), against the real router with the switch on and the services one
-//! fake at its socket: a send tied to a card carries it as a named text;
-//! the drafts saved as the drawn card's object, tested and assembled from
+//! fake at its socket: the drafts saved as the drawn card's object, tested and assembled from
 //! the panes page's routes; and what the save takes from the wires, with
 //! its refusals. No test starts a service, Claude Code or a Python.
 
@@ -19,7 +17,6 @@ use crate::loop_object_surface_tests::{LEGS, PYTHON, RUN, TEST, tested, url_enco
 use crate::store::loop_object::{Card, Symbol};
 use crate::store::test_rows::{draw, wire};
 use crate::store::{AgentId, Store};
-use crate::surfaces::claude_code_pages::card_text_name;
 use crate::verbs_tests::{Operated, operated};
 
 /// The rig: ada holding admin and operator on karl, bea operator alone.
@@ -99,59 +96,6 @@ fn draft(symbol: &str, from: &str, to: &str, legs: &str) -> String {
         ("version", "0"),
         ("run", ""),
     ])
-}
-
-/// **A send tied to a card carries it first**: the composer's members
-/// `object` and `card` give Claude Code the card first in the run's
-/// context, under its name, the person's own context after it and the
-/// agent's facts after that; the turn keeps the card's name as its chip.
-///
-/// Perturbation: drop the card from the send, and the context's first
-/// text is not the card's.
-#[tokio::test]
-async fn a_send_tied_to_a_card_carries_it_first() {
-    let Some(o) = rigged().await else {
-        return;
-    };
-    let s = o.rig.store().clone();
-    let karl: AgentId = o.karl.parse().unwrap();
-    draw(&s, &o.bea, &karl, 0, "put_turn", &card()).await;
-    let fake = serving().await;
-    let app = switched_on(&o, &fake);
-    let text = card().text().unwrap();
-    let turn = format!("/agents/{}/claude/turn", o.karl);
-    let body = format!(
-        "message=Write+its+Python+and+test.&context=notes.md&object=put_turn&card={}",
-        url_encoded(&text)
-    );
-    let (status, _, answer) = send_as(&app, "POST", &turn, Some(body), &o.ada_session).await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
-    // The turn rides with the selection's chip (child 5c).
-    let chip: Option<String> = sqlx::query_scalar("SELECT chip FROM claude_turn")
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-    assert_eq!(chip.as_deref(), Some("put_turn"));
-    // The prepared state is laid before the send (Spec 6.4).
-    let seen = fake.seen();
-    let laid: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
-    assert_eq!(laid["ask"], "lay_state");
-    let asked: serde_json::Value = serde_json::from_str(&seen[1]).unwrap();
-    assert_eq!(asked["ask"], "send");
-    assert_eq!(
-        asked["context"][0]["text"]["name"],
-        card_text_name("put_turn")
-    );
-    assert_eq!(asked["context"][0]["text"]["text"], text.as_str());
-    // The person's own context stays, after the card (the review of
-    // 2026-12-04).
-    assert_eq!(asked["context"][1]["file"], "notes.md");
-    // Then the agent's facts (Spec 2.16).
-    assert_eq!(
-        asked["context"][2]["text"]["name"],
-        crate::surfaces::claude_context::AGENT_TEXT
-    );
-    assert_eq!(asked["context"].as_array().unwrap().len(), 3);
 }
 
 /// **From a drawn card to an assembled loop**: the drafts saved as the

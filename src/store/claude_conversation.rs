@@ -109,7 +109,7 @@ impl TurnPage {
     /// The page's name in a sentence.
     pub fn said(self) -> &'static str {
         match self {
-            TurnPage::Loop => "the Loop page or the agent's Claude Code page",
+            TurnPage::Loop => "the agent's Claude Code page",
             TurnPage::Prepare => "the Prepare state page",
         }
     }
@@ -640,47 +640,29 @@ impl Store {
         dropped: u64,
         files: &[Written],
     ) -> anyhow::Result<bool> {
-        self.claude_turn_end_proposed(
-            open,
-            end,
-            dropped,
-            files,
-            &crate::store::loop_proposal::Outcome::None,
-        )
-        .await
-    }
-
-    /// **A turn's end with the diagram its run proposed** (Spec 2.16 and
-    /// 6.3, migration `0061`): as [`Store::claude_turn_end`], the proposal,
-    /// where the run wrote one of its shape, kept in the end's own
-    /// transaction, so a turn ends with its proposal or without either.
-    pub async fn claude_turn_end_proposed(
-        &self,
-        open: &OpenTurn,
-        end: TurnEnd,
-        dropped: u64,
-        files: &[Written],
-        proposed: &crate::store::loop_proposal::Outcome,
-    ) -> anyhow::Result<bool> {
-        self.claude_turn_end_read(open, end, dropped, files, proposed, None)
+        self.claude_turn_end_read(open, end, dropped, files, None)
             .await
     }
 
-    /// **A turn's end with what its run wrote for the board and the
-    /// prepared state** (Spec 2.16, 6.3 and 6.4, migrations `0061` and
-    /// `0069`): as [`Store::claude_turn_end_proposed`], and Claude Code's
-    /// state file read back taken in the end's own transaction, each item
-    /// landed over its head or held over another, and what became of the
-    /// file kept, so a turn ends with all of it or none.
+    /// **A turn's end with what its run wrote for the prepared state**
+    /// (Spec 2.16 and 6.4, migration `0069`): as [`Store::claude_turn_end`],
+    /// and Claude Code's state file read back taken in the end's own
+    /// transaction, each item landed over its head or held over another, and
+    /// what became of the file kept, so a turn ends with all of it or none.
+    /// A drawing file the run listed is refused in the same transaction
+    /// (`loop_proposal::keep_refused`).
     pub async fn claude_turn_end_read(
         &self,
         open: &OpenTurn,
         end: TurnEnd,
         dropped: u64,
         files: &[Written],
-        proposed: &crate::store::loop_proposal::Outcome,
         state: Option<&crate::store::state_proposal::ReadBack>,
     ) -> anyhow::Result<bool> {
+        let drawing = end != TurnEnd::Lost
+            && files
+                .iter()
+                .any(|f| f.path == crate::store::loop_proposal::DRAWING_FILE);
         let files = serde_json::to_value(end_files(files))?;
         let mut tx = self.pool.begin().await?;
         let events: i64 =
@@ -705,7 +687,9 @@ impl Store {
             tx.rollback().await?;
             return Ok(false);
         }
-        crate::store::loop_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, proposed).await?;
+        if drawing {
+            crate::store::loop_proposal::keep_refused(&mut tx, &open.agent, &open.turn_id).await?;
+        }
         if let Some(state) = state {
             crate::store::state_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, state)
                 .await?;

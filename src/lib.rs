@@ -225,6 +225,8 @@ mod transfer_link_tests;
 mod transition_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod verbs_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod ways_to_a_loop_tests;
 #[cfg(test)]
 mod wire_test_tests;
 #[cfg(all(test, feature = "passkeys"))]

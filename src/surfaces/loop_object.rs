@@ -311,10 +311,10 @@ fn read_bytes(answer: Answer, which: &str) -> Result<Vec<u8>, Said> {
     }
 }
 
-/// **What a save under a name no step bears is refused with** (the board
-/// as the business process, child 5).
-pub const NO_STEP_DRAWN: &str =
-    "No step drawn for this agent bears this name, and no page draws a step now.";
+/// **What a save or a draft under a name no step bears is refused with**,
+/// here and on the drafts page (`loop_hand`): no page draws a step, so no
+/// object of a new name is made here (the operator's word of 2026-12-30).
+pub const NO_STEP_DRAWN: &str = "This loop has no step of this name. No new step can be made here. Change a step that is here, or save a whole loop as a wire file.";
 
 /// A refusal of the pair's: 422, nothing saved.
 fn unsaved(why: impl std::fmt::Display) -> Said {

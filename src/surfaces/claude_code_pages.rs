@@ -73,15 +73,6 @@ pub const HOOKS_SAID: &str = "What does not hold for a hooks session: the column
 pub const PANEL: &str = "/admin/claude-code";
 pub const CREDENTIAL: &str = "/admin/claude-code/credential";
 
-/// **The fixed pieces and ports a selection may name**, in the board's
-/// order (the board as the harness): the gate, the SPU and its ports (the
-/// decoder's, an adapter's and STE100's), the tee and state. A word this
-/// board does not draw, the harness's or an old connector's among them,
-/// selects nothing.
-pub(crate) const SELECTABLE: [&str; 7] = [
-    "gate", "spu", "decoder", "adapter", "ste100", "tee", "state",
-];
-
 /// The pages' routes, each answer kept by no cache.
 pub(super) fn routes(seams: Seams) -> Router<Store> {
     macro_rules! page {
@@ -223,106 +214,22 @@ struct SendForm {
     /// Paths of the drafts folder, one a line.
     #[serde(default)]
     context: String,
-    /// **The object the send is tied to** (Spec 6.3, act J3, child 3): the
-    /// name of the object or drawn card selected on the Loop page's board,
-    /// or none.
-    #[serde(default)]
-    object: String,
-    /// Its card in the card's own grammar, sent with the message as the
-    /// text [`card_text_name`] names.
-    #[serde(default)]
-    card: String,
-    /// The piece of the platform the send is tied to, by its word, or none.
-    #[serde(default)]
-    part: String,
 }
 
-/// The refusal of a tie: a name not of an object's shape, a card without a
-/// name or a name without a card.
-pub const NOT_A_TIE: &str = "A send tied to an object names the object by an object's rule and carries its card, or carries neither; a send tied to a piece of the platform names one of the board's pieces and no object.";
-
-/// **The name a tied piece of the platform's card goes under**, in the
-/// run's context.
-pub fn part_text_name(part: &str) -> String {
-    format!("{PART_TEXT}{part}")
-}
-
-const PART_TEXT: &str = "the contract card of the platform's ";
-
-/// **The piece of the platform a turn rides with**: the one a tied send's
-/// contract card names, first in its context.
-pub fn part_of(context: &[Context]) -> Option<&'static str> {
-    match context.first()? {
-        Context::Text { name, .. } => {
-            let part = name.strip_prefix(PART_TEXT)?;
-            SELECTABLE.iter().find(|p| **p == part).copied()
-        }
-        Context::File(_) => None,
-    }
-}
-
-/// **The name a tied send's card goes under**, in the run's context.
-pub fn card_text_name(object: &str) -> String {
-    format!("{CARD_TEXT}{object}")
-}
-
-const CARD_TEXT: &str = "the card of the object ";
-
-/// **The chip a turn rides with** (Spec 6.3): the object a tied send's
-/// card names, first in its context, where the name is an object's.
-pub fn chip_of(context: &[Context]) -> Option<String> {
-    match context.first()? {
-        Context::Text { name, .. } => name
-            .strip_prefix(CARD_TEXT)
-            .filter(|object| crate::store::loop_object::check_name(object).is_ok())
-            .map(str::to_owned),
-        Context::File(_) => None,
-    }
-}
-
-/// **A send as the strip's forms make it**: the message, the drafts
-/// folder's files one a line, and the selection's tie, the card first in
-/// the context; `agent` the agent whose conversation it is a turn of.
+/// **A send as the strip's forms make it**: the message and the drafts
+/// folder's files one a line; `agent` the agent whose conversation it is a
+/// turn of.
 pub(crate) fn send_ask(
     message: String,
     files: &str,
-    object: &str,
-    card: &str,
-    part: &str,
     agent: Option<String>,
 ) -> Result<ConsoleAsk, &'static str> {
-    let mut context: Vec<Context> = files
+    let context: Vec<Context> = files
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|path| Context::File(path.to_owned()))
         .collect();
-    match (object, card, part) {
-        ("", "", "") => {}
-        // **A piece of the platform**: its contract card is the server's
-        // own, built from the carried copies, never the browser's text.
-        ("", "", part) => {
-            let part = SELECTABLE.iter().find(|p| **p == part).ok_or(NOT_A_TIE)?;
-            context.insert(
-                0,
-                Context::Text {
-                    name: part_text_name(part),
-                    text: super::claude_context::part_card(part),
-                },
-            );
-        }
-        (object, card, "") if !card.trim().is_empty() => {
-            crate::store::loop_object::check_name(object).map_err(|_| NOT_A_TIE)?;
-            context.insert(
-                0,
-                Context::Text {
-                    name: card_text_name(object),
-                    text: card.replace("\r\n", "\n"),
-                },
-            );
-        }
-        _ => return Err(NOT_A_TIE),
-    }
     Ok(ConsoleAsk::Claude(Ask::Send {
         message,
         context,
@@ -336,14 +243,7 @@ pub(crate) fn send_ask(
 
 impl Asked for SendForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
-        send_ask(
-            self.message,
-            &self.context,
-            &self.object,
-            &self.card,
-            &self.part,
-            None,
-        )
+        send_ask(self.message, &self.context, None)
     }
 }
 
@@ -918,50 +818,5 @@ impl IntoAsk for ConsoleAsk {
 impl<F: Fn() -> ConsoleAsk> IntoAsk for F {
     fn into_ask(self) -> ConsoleAsk {
         self()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// **A tied send carries the card as a named text**, first in the
-    /// context; a send with neither field is untied; a name without a card,
-    /// a card without a name or a name of another shape is refused.
-    ///
-    /// Perturbation: send the card after the files, and it is not first.
-    #[test]
-    fn a_tied_send_carries_the_objects_card() {
-        let send = |object: &str, card: &str| {
-            SendForm {
-                message: "Write it.".into(),
-                context: "notes.md\n".into(),
-                object: object.into(),
-                card: card.into(),
-                part: String::new(),
-            }
-            .ask()
-        };
-        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) =
-            send("put_turn", "process gate decoder\r\nleg\r\n")
-        else {
-            panic!("a tied send is an ask");
-        };
-        assert!(
-            matches!(&context[0], Context::Text { name, text }
-                if *name == card_text_name("put_turn") && text == "process gate decoder\nleg\n"),
-            "{context:?}"
-        );
-        assert!(matches!(&context[1], Context::File(path) if path == "notes.md"));
-        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) = send("", "") else {
-            panic!("an untied send is an ask");
-        };
-        assert_eq!(context.len(), 1);
-        for (object, card) in [("put_turn", ""), ("", "a card"), ("Put", "a card")] {
-            assert!(
-                matches!(send(object, card), Err(NOT_A_TIE)),
-                "{object} {card}"
-            );
-        }
     }
 }

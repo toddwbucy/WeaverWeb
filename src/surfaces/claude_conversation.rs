@@ -791,8 +791,8 @@ pub struct TurnBox {
     /// **What became of the state file the run wrote** (Spec 6.4): its
     /// status word and hue and its words, none where it wrote none.
     pub state: Option<(&'static str, &'static str, String)>,
-    /// Where each outcome lives: the Loop page, which draws the proposed
-    /// diagram, and the Prepare state page, which draws the entries.
+    /// Where each outcome links: the agent's Claude Code page and the
+    /// Prepare state page, which draws the entries.
     pub loop_href: String,
     pub prepare_href: String,
     /// **The page the box stands on**, whose word its re-read carries.
@@ -847,9 +847,9 @@ pub fn asked_from_said(page: TurnPage) -> &'static str {
     }
 }
 
-/// **A turn's proposal kept**, in its box.
+/// **A drawing an older turn kept**, in its box.
 pub const PROPOSAL_KEPT_SAID: &str =
-    "Its proposed diagram was kept. No page draws, accepts or discards it now.";
+    "A drawing was kept with this turn. No page draws it any more.";
 
 /// **A turn's proposal in its box**: the word, its hue and the words.
 pub fn proposal_line(
@@ -1013,25 +1013,18 @@ impl TurnBox {
     }
 }
 
-/// **The composer's tie to the selection** (act J3, child 3): the selected
-/// object's or drawn card's name and its card's text, carried by the
-/// composer and sent with the message.
+/// **The composer's tie to the selection**: the entry selected on the
+/// Prepare state page, carried by the composer and sent with the message.
 #[derive(Debug, Clone)]
 pub(crate) struct Tie {
     pub(crate) name: String,
-    pub(crate) card: String,
-    /// **A piece of the platform** (Todd's walk of main, 2026-12-08, item
-    /// 4): the send names it alone, and the server carries its contract
-    /// card.
-    pub(crate) part: bool,
-    /// The chip's word: an object, or a drawn card.
+    /// The chip's word.
     pub(crate) kind: &'static str,
     /// The chip's removal: the page's address with no selection, so it
     /// needs no script.
     pub(crate) clear: String,
-    /// **A state entry**, on the Prepare state page: its identity, which
-    /// the send carries in place of an object and its card.
-    pub(crate) entry: Option<String>,
+    /// **The state entry's identity**, which the send carries.
+    pub(crate) entry: String,
 }
 
 /// What Claude Code's tab says where the switch is off.
@@ -1478,20 +1471,12 @@ async fn drawn(
 }
 
 /// **The composer's form**: the message, the drafts folder's files to read
-/// with it, and the selection's tie, as the strip's send carries them.
+/// with it, and the selected state entry, as the strip's send carries them.
 #[derive(Deserialize)]
 pub(super) struct TurnForm {
     message: String,
     #[serde(default)]
     context: String,
-    #[serde(default)]
-    object: String,
-    #[serde(default)]
-    card: String,
-    /// **The piece of the platform the send is tied to** (Todd's walk of
-    /// main, 2026-12-08, item 4), by its word, or none.
-    #[serde(default)]
-    part: String,
     /// **The page the composer stands on** (migration `0070`): `loop` or
     /// `prepare`, the Loop page's where a form names none.
     #[serde(default)]
@@ -1516,13 +1501,7 @@ fn asked_from(form: &TurnForm) -> Result<AskedFrom, &'static str> {
     };
     let entry = match form.entry.as_str() {
         "" => None,
-        entry
-            if page == TurnPage::Prepare
-                && crate::store::state_proposal::is_entry_id(entry)
-                && form.object.is_empty()
-                && form.card.is_empty()
-                && form.part.is_empty() =>
-        {
+        entry if page == TurnPage::Prepare && crate::store::state_proposal::is_entry_id(entry) => {
             Some(entry.to_owned())
         }
         _ => return Err(NOT_A_PAGE),
@@ -1574,15 +1553,8 @@ async fn post_turn(
     let htmx = super::reading::in_place(&headers);
     let ask = match form {
         Ok(Form(f)) => asked_from(&f).and_then(|from| {
-            super::claude_code_pages::send_ask(
-                f.message,
-                &f.context,
-                &f.object,
-                &f.card,
-                &f.part,
-                Some(agent.clone()),
-            )
-            .map(|ask| (ask, from))
+            super::claude_code_pages::send_ask(f.message, &f.context, Some(agent.clone()))
+                .map(|ask| (ask, from))
         }),
         Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),
     };

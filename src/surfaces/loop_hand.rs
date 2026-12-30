@@ -41,6 +41,7 @@
 //!   that version's own ([`Store::record_object_test`]); otherwise nothing
 //!   is recorded, and the page says so.
 
+pub use super::loop_object::NO_STEP_DRAWN;
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
@@ -75,10 +76,6 @@ pub const DRAFT_REFUSED_ACTION: &str = "draft by hand";
 /// What a person without `operator` is told.
 pub const OPERATOR_ONLY: &str =
     "only a person holding operator on the agent reads, writes or tests its drafts";
-/// **A name no drawn step and no saved object bears** (the board as the
-/// business process): a draft is written for a step drawn for the agent.
-pub const NO_STEP_DRAWN: &str =
-    "No step drawn for this agent bears this name, and no page draws a step now.";
 /// The form's refusal.
 pub const NOT_THE_DRAFT_FORM: &str =
     "The form names the file (wire or test), the digest the page showed and the text, each once.";

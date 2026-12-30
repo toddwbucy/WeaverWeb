@@ -224,13 +224,15 @@ fn asks(fake: &Fake) -> Vec<String> {
 /// **Code needs a drawn step, for a new save** (the board as the business
 /// process, child 5): a pair saved under a name no standing step bears is
 /// refused, 422, before anything is read, with no record and nothing
-/// saved, saying no step drawn bears the name and no page draws one
-/// now; a step removed is no standing step. Once the step is drawn
+/// saved, saying the loop has no step of the name and that no new step can
+/// be made here, which the Loop page says beside its objects and beside the
+/// save of a draft too; a step removed is no standing step. Once the step is drawn
 /// the pair saves, and an object saved before stands: its next version
 /// saves with its step removed.
 ///
-/// Perturbation: allow a save without a step, and the first post reads
-/// the drafts and saves.
+/// Perturbations: allow a save without a step, and the first post reads
+/// the drafts and saves; take the sentence off one of the page's two panes,
+/// and it is found once.
 #[tokio::test]
 async fn code_needs_a_drawn_step_for_a_new_save() {
     use crate::surfaces::loop_object::NO_STEP_DRAWN;
@@ -253,6 +255,12 @@ async fn code_needs_a_drawn_step_for_a_new_save() {
     assert!(fake.seen().is_empty(), "nothing was read");
     assert!(heads(&o).await.is_empty());
     assert_eq!(records(s.clone()).await, before, "no record");
+    let uri = format!("/agents/{}/loop/panes", o.karl);
+    let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let said = "No new step can be made here. Change a step that is here, or save a whole loop as a wire file.";
+    assert_eq!(decoded(&page).matches(said).count(), 2, "{page}");
+    assert!(NO_STEP_DRAWN.ends_with(said));
 
     step_drawn(&o, "put_turn", LEGS).await;
     let (status, body) = post(&app, &o, &objects(&o), form(LEGS, 0, "")).await;

@@ -4007,23 +4007,20 @@ prompt** (migration `0054`), versioned on its own: what follows holds of each, a
 numbered within its mode, a restore naming a version of its own mode, and the way back
 going to its own mode's shipped text. **The repository's `src/claude/app-prompt.md` is the
 app mode's shipped text** (`run::APP_PROMPT`) and `src/claude/app-prompt-development.md`
-the development mode's (`run::DEVELOPMENT_APP_PROMPT`). **Both modes' shipped texts carry
-the board's rules** (CodeRabbit on #384 and the planning seat's note of 2026-12-08): the
-development text holds the application's section "The board comes first" whole, after its
-drafts and before the source it may read, the person who draws and accepts named the
-developer, as that deployment names them (`both_prompts_carry_the_boards_rules`). **The
-gate's two ends are said as a save writes them** (CodeRabbit on #384, round 5): both texts,
-and the note's wires (`WIRES_SAID`), tell Claude Code that an object's card writes
-`turn-in` and `turn-ends`, as the drafts' save takes them from the wires, and that `gate` is
-the older word for either, which the board still reads (section 6.3), never to be written
-now (`the_gate_ends_are_said_as_a_save_writes_them`; putting back the sentence that wrote
-either as `gate`, in a prompt or in the note, fails it, each measured 2026-12-08). **Both texts say
+the development mode's (`run::DEVELOPMENT_APP_PROMPT`). **Both modes' shipped texts say which
+objects Claude Code may work on** (the operator's word of 2026-12-30: no page draws a step,
+so no object of a new name can be saved): an object the loop has, or one written for a step
+that the note lists with no code yet; a new kind of loop is one wire file, which a person
+saves; and a file `proposed-diagram.json` is refused. The development text holds the
+application's section "Which objects you may work on" whole, after its drafts and before the
+source it may read, the person named the developer, as that deployment names them
+(`both_prompts_say_which_objects_may_be_worked_on`,
+`the_app_prompt_says_which_objects_may_be_worked_on`). **Both texts say
 the console stands on two pages as one conversation** (the Prepare console, 2026-12-11,
-child 3; section 6.4): the agent's Claude Code page (the Loop page in the texts, the word
-`loop` below) and the Prepare state page, the note's `Asked from:`
-line naming the page and what is selected on it, the rest of the note the same whichever
-page asked, and both files read back from either, the development text naming the developer
-where the application's names the operator
+child 3; section 6.4): the agent's Claude Code page and the Prepare state page, the note's
+`Asked from:` line naming the page and what is selected on it, the rest of the note the same
+whichever page asked, and `proposed-state.json` read back from either, the development text
+naming the developer where the application's names the operator
 (`both_prompts_say_the_console_stands_on_two_pages`). A saved
 version of a prompt keeps its own text, so it carries the change only once it is edited.
 The
@@ -4060,7 +4057,8 @@ memory, and why its surroundings are shaped as they are. Written for a
 peer, the app mode's says what WeaverTools and Weaver Web are, what an agent appliance and its parts
 are (the gate, the decoder, state and the trace), what a loop and its objects are, Claude
 Code's place (draft pairs in the agent's folder, reaching the agent only through the
-operator's Assemble, Apply and Reload; the Talk tab a different conversation), what a good
+operator's Assemble, Install and Reload; the agent's Talk page a different conversation),
+which objects it may work on, what a good
 draft is and how its test is judged, and why its surroundings are shaped as they are.
 **The agent's facts follow on standard input** (`surfaces::claude_context`): every turn
 carries, after the person's own context and before the last turn's tests, one named text,
@@ -4076,76 +4074,49 @@ state file, no value among them, or that no entry is declared; its saved loop an
 was assembled from or that none is
 saved, **the agent's system prompt saved in Weaver Web** by its version and full SHA-256, or
 that the shipped default stands with none saved, never its text (the operator's word of
-2026-12-08; section 6.3), the drawing's wires standing, **each by its number** (section 6.3, the board as
-the harness) with its two ends, ports named, and its way out's label: a flow from turn in
-or a step to a step or turn ends, turn in and turn ends said as the gate's two ends of a
-pass, where it starts and where its reply goes; a call, from a step to the SPU's decoder
-port, said to be the `decode` ask; a write, from a step to state, the `write` ask, its
-value crossing the tee whole; a read, from state to a step, the `read` or `recall` ask; and
-the tee's wire to state, what it keeps; with the order that the code name each wire by its
-number in a comment where it makes the call, **the SPU's ports** (the decoder's solid, each
-declared adapter's and STE100's dashed, each with why it is not callable yet, and the
-classifier and residency as the harness's own), **where the agent has run** (one the
-register's row has ever seen loaded: a load's loop recorded, migration `0043`, or a tuple a
-load wrote and no unload cleared) the sentence that it has, and that Claude Code names
-what a drawn change touches before Assemble (the Planner's answer of 2026-12-08), the
-work list (each standing step and object in its state against its code as the board shows
-it, section 6.3: the steps drawn with no code yet first, each with the order to write its
-one Python pair, then code that says otherwise with its differences, then code no step
-drew, then the steps drawn and coded; with no step drawn, that there is nothing to code;
-each difference the board names between a card's `decode`, `write` or `read` asks and its
-wires said with the step, section 6.3),
-each object at its head with its legs, the asks its legs name with what answers each and
-the contracts behind it (`surfaces::step_contracts::landing`, the step's Contract card's
-words) or its flag where the loop contract's closed list holds it not, and its tests, each
-drawn card at its newest version with its symbol, its two ends or the words for an end its
-wires rule, its legs or that none is drawn yet, its asks the same way, and the words that it
-has no code yet, **and for a card leaving an end empty the ends its wires give it**, by the
-drafts' save's own rule (section 6.3; CodeRabbit on #384, round 4): the from end of the
-lowest-numbered flow wire into it and the to end of the lowest-numbered flow wire out of
-it, over the wires standing whose ends stand, each written as the wire and the saved card
-write it, `turn-in` and `turn-ends` for the gate's two ends, a call, a write or a read
-never its line, every other flow wire in and out named, since an object's card holds one
-end each way
-(a drawn card whose name an object bears is said once, as the object), where each object
-and drawn card stands on the Loop page's board (its name's latest place, the centre of its
-symbol in the board's units, x rightward from the board's left edge and y downward from its
-top, each 0 to 8000, those words said once before the items, as the facts still say though no
-page draws the Board now; an item no person placed said
-to stand where the board lays it out), and what is selected: the object or drawn card, said
-as which it is, or **a fixed piece or a port** (the page's `part`, section 6.3), said by
-its name and kind with each contract behind it by its document ID and
-what crosses it (Todd's walk of main, 2026-12-08, item 4). A send tied to a piece names the
-piece alone, one of the board's selectable pieces or refused, and the server carries the
-piece's contract card first in the context, "the contract card of the platform's" and the
-piece, built from the contracts' carried copies (`surfaces::contracts::card_lines`), never
-from the browser's text. **The page asked from opens the note** (the Prepare console,
-2026-12-11; section 6.4), so the tail's cut reaches it last (CodeRabbit on #431): "Asked
-from:" the Loop page or the Prepare state page,
-one conversation standing on both and the facts the same set on either, so Claude Code never
-reasons from stale facts about the half it was not shown. On the Prepare state page what is
-selected is the entry the send is tied to, said by its key "among the prepared state below",
-or nothing, in the line after it, and the Loop page's selection is not said; the Loop page's
-selection stays at the tail, cut first, as below. A send's form names its page, `loop`
-or `prepare`, a form naming none the Loop page's, as every form before the page was
-carried; an entry tie is taken only from the Prepare state page and beside no object, card
-or piece, and only for one of the agent's live entries, read at the send, else refused before
-any record with its sentence. **The turn records its page** (`claude_turn.page`, migration
-`0070`, `loop` or `prepare`); a row saved before it has none and is read as the Loop page's,
-where every earlier turn was asked. Its chip is the entry's key. Both files are read back
-whichever page asked: a turn from the Loop page may propose state, which lands or is held on
-the Prepare state page, and a turn from the Prepare state page may propose a drawing, which is
-kept and drawn by no page. The note is at most 32 KiB and never more than the room the person's own
-context leaves in the
-run's bound, as the send counts it, cut saying so; under 256 bytes of room it is left out
-and the send goes as the person wrote it. **It is cut from its tail**: the selection's line
-first, since the selected item's card already rides first in the context, then the drawn
-cards from the last, then the objects from the last, an item's place going with it, then
-the work list and the wires, then the loop, then the prepared state, which is written
-whole (at most 32 entries of one line, their held changes and one sentence of at most
-4,096 bytes), then the facts above it. The objects stand before the drawn cards, since an object
-is what a loop is assembled from and a drawn card is only its card. No object or drawn
-card past the bound is written. **The reference folder**: before each run `weaver-claude` lays
+2026-12-08; section 6.3), **what a step can call of the SPU** (the decoder, which the
+`decode` ask calls, with its adapter; each other declared adapter and STE100 as not callable
+yet, each with why; the classifier and residency, which no ask reaches), **where the agent has
+run** (one the register's row has ever seen loaded: a load's loop recorded, migration `0043`,
+or a tuple a load wrote and no unload cleared) the sentence that it has, and that Claude Code
+names what a change touches before Assemble (the Planner's answer of 2026-12-08), each object
+at its head with its legs, the asks its legs name with what answers each and the contracts
+behind it (`surfaces::step_contracts::landing`) or its flag where the loop contract's closed
+list holds it not, and its tests, and **the steps with no code yet**, drawn before the Board
+went, under a heading that counts them and says an object can be saved under each of their
+names: each at its newest version with its symbol, its two ends or the words for an end its
+wires rule, its legs or that none is drawn yet, its asks the same way, **and for a step leaving
+an end empty the ends its wires give it**, by the drafts' save's own rule (section 6.3;
+CodeRabbit on #384, round 4): the from end of the lowest-numbered flow wire into it and the to
+end of the lowest-numbered flow wire out of it, over the wires standing whose ends stand, each
+written as the wire and the saved card write it, `turn-in` and `turn-ends` for the gate's two
+ends, a call, a write or a read never its line, every other flow wire in and out named, since
+an object's card holds one end each way (a step whose name an object bears is said once, as the
+object; a name a save refuses is left out of the steps and its refusal said), and what is
+selected. No wire, work list, place or drawing is said, since no page draws one. **The page
+asked from opens the note** (the Prepare console, 2026-12-11; section 6.4), so the tail's cut
+reaches it last (CodeRabbit on #431): "Asked from:" the agent's Claude Code page or the Prepare
+state page, one conversation standing on both and the facts the same set on either, so Claude
+Code never reasons from stale facts about the half it was not shown. On the Prepare state page
+what is selected is the entry the send is tied to, said by its key "among the prepared state
+below", or nothing, in the line after it; asked from the Claude Code page, "Selected: nothing."
+stands at the tail, cut first. A send's form names its page, `loop` or `prepare`, a form naming
+none the Claude Code page's (`loop`), as every form before the page was carried; an entry tie is
+taken only from the Prepare state page and only for one of the agent's live entries, read at the
+send, else refused before any record with its sentence. **The turn records its page**
+(`claude_turn.page`, migration `0070`, `loop` or `prepare`); a row saved before it has none and
+is read as `loop`, where every earlier turn was asked. Its chip is the entry's key.
+`proposed-state.json` is read back whichever page asked: a turn from the Claude Code page may
+propose state, which lands or is held on the Prepare state page. The note is at most 32 KiB and
+never more than the room the person's own context leaves in the run's bound, as the send counts
+it, cut saying so; under 256 bytes of room it is left out and the send goes as the person wrote
+it. **It is cut from its tail**: the selection's line first, then the steps with no code from
+the last, then the objects from the last, then what a step can call with where the agent has
+run, then the system prompt and the loop, then the prepared state, which is written whole (at
+most 32 entries of one line, their held changes and one sentence of at most 4,096 bytes), then
+the facts above it. The objects stand before the steps, since an object is what a loop is
+assembled from. No object or step past the bound is written. **The reference folder**: before
+each run `weaver-claude` lays
 `reference/` in the run's folder, walked without following a link, holding read-only
 copies (mode 0444) of the board, the stand-in and the loop contract's text
 (`weaver-harness-loop-contract.md`, WeaverAgent's at `cffb87ef`, carried byte for byte in
@@ -4186,77 +4157,17 @@ is a list of objects each holding `primitive` and `why`, both strings; a file of
 other shape is answered as unreadable, never as an empty list. This is this document's
 election of 2026-11-30, and the Loop act may widen it.
 
-**A proposed diagram** (the board as the agent's business process, child 7; migration
-`0061`, `src/store/loop_proposal.rs`). Claude Code's way to the drawing is a proposal, never
-a write: a run may write the one file `proposed-diagram.json` at the agent's folder's root,
-one JSON object of exactly the members `steps`, a list of one to 32 objects each holding
-`name` (an object's name, said once, never a fixed piece's word `state`, `tee`, `spu`,
-`harness`, `gate`, `decoder` or `trace`, section 6.3), `symbol` (`process`, `decision` or `in_out`) and
-optionally `x` and `y` together, each 0 to 8000 in the board's units, and optionally
-`wires`, a list of at most 64 objects each holding `from` (`turn-in`, `state` or a step of
-the proposal), `to` (a step of the proposal, `turn-ends`, `spu.decoder` or `state`), the two
-different, of a kind section 6.3 admits (a call and a write from a step alone, a read to a
-step alone, no wire from or to the tee) and never `turn-in` straight to `turn-ends`, and
-optionally
-`label`; at most 16 KiB. **A label is a way out's, on a flow alone** (the Planner's answer
-of 2026-12-10, D5, on the operator's walk, where Claude Code labelled a call `decode, T=0`
-and the whole file was refused): a flow's label keeps a way out's rule, a letter or digit
-first, then letters, digits, spaces, `_` and `-`, at most 32 characters, and refuses the file
-whole where it breaks it; a label on a call, a write or a read is left out, the proposal
-kept without it and the wire named in words ("Wire 2 is a call and carried a label; ...").
-A wire the board's own form draws keeps any label its form took, and a stored wire is read
-as saved. **A proposal kept before** the fixed pieces' words,
-the tee's wire and the wire kinds were refused (CodeRabbit on #384) is read by the rule it
-was kept under, so it is still drawn and can be discarded: a step's name by an object's
-rule, and a wire's ends either as above or as before the wire kinds, `turn-in` only as a
-`from`, `turn-ends` only as a `to`, every other end a step's name, the two different and
-never `turn-in` straight to `turn-ends`, so a step named `harness` or `state` wired from
-`turn-in` still stands. Accepting it never writes a step named for a fixed piece, a wire at
-the tee or a wire whose ends the rule above refuses: each is left with its sentence, so
-that piece alone is refused and the whole writes the rest. **A kept wire naming a step the
-accept leaves is left with it** (CodeRabbit on #384, round 4), whatever its ends: by the
-rule it was kept under it names that step, never the fixed piece or a step of the board of
-the name, so a wire from a kept step `state` to another step is never written as a read
-wire from state, and it is said as naming the step. **A
-wire joins only the steps its proposal placed** (CodeRabbit on #384, round 5): every end of
-a proposal's wire that is no fixed piece's is one of its steps, so where a step of the
-board bears that name and was drawn otherwise, the accept leaves the proposal's step as
-drawn before and its wire with it, said as naming that step, and never joins the wire to
-the board's step; a step the proposal placed, in an earlier act or in the same one, is
-joined. **A kept label on a call, a write or a read is read as saved** (rule B): the page
-offers the wire with it, and an accept writes the wire without it and says so among what it
-left, the wire itself written, so a piece holding it is not refused for it. **The server
-reads it when the turn ends**: where the
-run's files list the file, the follow asks weaver-claude's `read` for it, the follow's own
-read and unrecorded, before the turn's end is written, and keeps it, where it is of the
-shape and of the size and SHA-256 the run's files listed for it, in its one spelling (`loop_proposal`, one row for the turn, its digest checked by
-the store) in the end's own transaction, so a turn ends with its proposal or without
-either. **A file not of the shape is kept as nothing**, refused whole and logged, as is one
-read otherwise than the run listed it and one the service does not answer; the drawing
-never sees it. **A refused file is said, with why** (the operator's walk of 2026-12-10,
-item 8, where a refusal went only to the server's log, so the board drew nothing, the
-operator saw nothing and Claude Code believed it had proposed; migration `0067`,
-`loop_proposal_said`, one append-only row for the turn in the end's own transaction):
-`refused` with the refusal's sentence, Weaver Web's own (the shape's rule, "The proposal
-file changed after the turn's run listed it, so none of it is kept.", or "Weaver Web could
-not read the proposal file back from the agent's folder, so none of it is kept."), and
-`kept` with each label left out where any was; at most 1,024 bytes, cut at a character's
-edge. It is said in three places: **beside the board**, a status bar "Claude Code's proposal
-of turn N was refused, so none of it is drawn:" and why, for the latest turn that wrote the
-file, until a later turn's file is kept, and on a standing proposal's bar what was left out
-when it was kept; **in the turn's box** in the Claude column, "proposal refused" and why, or
-"proposed" and that it was kept over the board for the operator, with what was left out; and
-**to Claude Code**, in the agent's facts of each later turn, that its latest file, at turn N,
-was refused and why, or that its proposal of turn N stands, not yet the drawing, with what was
-left out (cut with the wires, section 6.3's order). **A file Weaver Web could not read back is
-said as not read, never as a file refused** (CodeRabbit on #411): the service not answering,
-or answering otherwise than the file, is the read's failure, so the bar says the proposal
-"was not read back", the box says "proposal not read" in the hold hue, and the facts ask the
-file written again with no fix of it. A turn ended before `0067` has no row and its proposal,
-if any, is read as it was kept. The app prompt says the file's shape, the label's rule, that
-a refused file is said and where, and that only what the operator accepts becomes the
-drawing. What a person does with a
-proposal is section 6.3's.
+**A drawing file is not taken** (`src/store/loop_proposal.rs`; the operator's word of
+2026-12-30). No page draws a step, so Weaver Web reads no drawing of a loop. A run that lists
+`proposed-diagram.json` at the agent's folder's root is never asked for the file: the turn's
+end, in its own transaction, keeps one row in `loop_proposal_said` (migration `0067`) with the
+outcome `refused` and "Weaver Web reads no drawing of a loop any more, so the file was not
+taken.", so the file is not dropped in silence. The turn's box says it; the agent's facts do
+not. A turn that ended `lost` keeps no row. **The rows older turns hold stay** (migrations
+`0061` and `0067`, `loop_proposal` and `loop_proposal_said`), and each turn's box still says
+them: "proposed" and "A drawing was kept with this turn. No page draws it any more.", with what
+was left out; "proposal refused" and why; or "proposal not read" in the hold hue for a file
+Weaver Web could not read back (CodeRabbit on #411).
 
 **The conversation is the agent's, kept** (the Planner's rulings of 2026-12-04; migration
 `0052`, `src/store/claude_conversation.rs`, `src/claude/follow.rs`). An agent has one
@@ -7501,11 +7412,15 @@ and its Claude Code strip; `?board=open` now answers 303 to the data cycle. Its 
 (sketches, place, wires, remove, undo and proposal) are served no more. **From then no page
 writes** `loop_sketch`, `loop_place`, `loop_wire`, `loop_wire_number`, `loop_removal`,
 `loop_undo` or the acts on proposals (`loop_proposal_act`). No table or row is dropped, and
-the store's writes stay. The rows are still read: by Claude Code's facts and drawing (section
+the store's writes stay. The rows are still read: by Claude Code's facts (section
 2.16), by an object's save, which needs a drawn step and takes a card's empty ends from the
 wires, and by Assemble, which refuses a removed step. A new name therefore takes no code
-until something draws its step. Claude Code's proposals are still read back and kept, and
-no page accepts or discards one.
+until something draws its step, and the Loop page says so: "No new step can be made here.
+Change a step that is here, or save a whole loop as a wire file." A drawing file Claude Code
+writes is not taken (section 2.16). **Three ways to a loop** stand, each held by one test from
+end to end (`src/ways_to_a_loop_tests.rs`): a template of the library's installed on a new
+agent; a wire file saved as a version, installed and read back; and an object the loop has,
+changed by hand, tested, saved anew, tested and assembled.
 
 **This section holds three things.** The records of the drawing; the objects and the
 assembler; and the panes page as it stands.
@@ -7532,25 +7447,20 @@ removal act no removal, to be an end. Each write re-checks the session, the `ope
 and its target inside its transaction. A place (`loop_place`, migration `0050`; a fixed
 piece's by migration `0062`) is read by name, the latest appended.
 
-**Drawing against code**, as Claude Code's facts and the work list say it: a step is drawn
-with no code yet; drawn and coded; coded, but the code says otherwise, each difference
-named; or **code no step drew**, an object whose name no standing step bears. **Code needs a
-drawn step**: saving a draft as an object whose name no step of the agent bears is refused
-422, with no record and before Claude Code is asked anything; a name an object version bears
-saves its next version, its step removed or not. An object's step is the latest drawn card
-of its name whose latest removal act is not a removal (`Store::drawn_steps`); its code is
-held against that card (`loop_object::differences`): the symbol and each end the two cards
-draw differently, then the scan's findings. **A card's asks and its wires agree**: a card
-asking `decode` whose step has no call wire to the decoder's port, or a call wire from a step
-whose card asks no `decode`, is a difference named, and so for `write` with a write wire and
-for `read` or `recall` with a read wire (`loop_diagram::asks_against_wires`).
+**Code needs a drawn step**: saving a draft as an object, or opening its drafts, under a name no
+step of the agent bears is refused 422, with no record and before Claude Code is asked anything:
+"This loop has no step of this name. No new step can be made here. Change a step that is here,
+or save a whole loop as a wire file." A name an object version bears saves its next version, its
+step removed or not. An object's step is the latest drawn card of its name whose latest removal
+act is not a removal (`Store::drawn_steps`).
 
-**What Claude Code is told of a fixed piece and a step's asks** (`surfaces::contracts`,
-`surfaces::step_contracts`): a piece's contracts, each by its document ID, status and
-version, from the copy Weaver Web carries, byte for byte from WeaverAgent's main `28631568`
-(the organ channel's from `982f5264`); `weaver-gate-world-contract` is named and not carried,
-since it names a box's own accounts and groups. Each ask of a step's legs is named with what
-answers it and the contracts behind it, as `weaver-harness-loop-contract` section 2.2 says.
+**What Claude Code is told of a step's asks** (`surfaces::contracts`,
+`surfaces::step_contracts`): each ask of a step's legs is named with what answers it and the
+contracts behind it, as `weaver-harness-loop-contract` section 2.2 says, each contract by its
+document ID, status and version, from the copy Weaver Web carries, byte for byte from
+WeaverAgent's main `28631568` (the organ channel's from `982f5264`);
+`weaver-gate-world-contract` is named and not carried, since it names a box's own accounts and
+groups.
 
 **The system prompt's box** stands on the Prepare state page (the prompt box, child 3;
 `surfaces::prompt_box`). Setting up an agent is administrative, so the prompt goes
@@ -7725,15 +7635,16 @@ update, a delete and a truncate refused by trigger:
   before the rule. **A step is never named for a fixed piece** (CodeRabbit on #384,
   rounds 1 and 5): `state`, `tee`, `spu`, `harness`, `gate`, `decoder` and `trace` are
   refused at an object's save, a drawn card's (the name box, the plain form and the full
-  form) and a proposal's step alike, since a wire naming `state` or `tee` reads the fixed
+  form) alike, since a wire naming `state` or `tee` reads the fixed
   piece's end, one naming `spu` or `harness` is refused, and a card's end naming `gate`,
   `decoder` or `trace`, the card's older words, is read as the gate, the decoder's port
   and state, so a card whose end its wires took from a step of one of those names would
   meet the fixed piece and never the step. The gate's two ends as a wire writes them,
   `turn-in` and `turn-ends`, and the SPU's ports, `spu.decoder` among them, fit no
   object's name by its shape. A step saved under one of the seven before the rule stays
-  in the record, and Claude Code's work
-  list names it a difference first; and **a card whose wires would take an end from it** is
+  in the record, and Claude Code's note
+  leaves it out of the names it offers and says why; and **a card whose wires would take an
+  end from it** is
   refused 422 at the save, the answer saying which end and why, while an end a card writes
   itself is its own, read as before. **No rename exists** (#384, round 2): the supported recovery
   for a
@@ -7788,10 +7699,8 @@ stands on its name and its symbol alone** (the Planner's headless drive of 2026-
 place a step, wire it, add its asks later): either end may be empty, since the wires rule
 a step's connections, and it may hold no leg yet (`Card::check_step`). An end that is
 written is still a field. In Claude Code's facts a step with both ends left empty is said
-to have its "ends by its wires", and in its work list a step with no leg is "drawn, no
-asks or code yet".
-Code held against such a step is not compared on what the step leaves open, its ends and
-its asks. An object's own card still needs both ends and one leg at least. An object version needs its Python
+to have its "ends by its wires", and a step with no leg is said to have none yet.
+An object's own card still needs both ends and one leg at least. An object version needs its Python
 and its test, so a card drawn before them is a row of its own, `loop_sketch`, one row
 per version of a name, by its `dr-` identity, append only by trigger, its card in the
 object's own grammar (above), its digest checked by the schema. A decision is drawn and
@@ -7802,18 +7711,10 @@ grant, refuses a name an object took since, and inserts the version at that name
 one only where the head is the version read. No page posts one now. A step's name is checked
 by an object's rule.
 
-**Claude Code's proposal** (section 2.16, migration `0061`). A proposal stands while it is
-the agent's latest and no act has discarded it or accepted the whole of it. No page draws
-one; a turn's box and Claude Code's facts say whether its file was kept or refused. The
-store keeps the accept and the discard (`Store::act_on_proposal`): an accept writes the
-person's own drawn cards, places and wires, each naming the proposal, leaving each piece it
-cannot write and saying why; a discard is a record that writes nothing of the drawing; each
-is a row of `loop_proposal_act`. No page reaches either now.
-
-**A send may tie Claude Code to an object** (act J3, child 3; section 2.16). A send
-carrying `object` and `card` (both or neither, the name by an object's rule, else 400 with no
-ask) gives Claude Code the card first in the run's context, as the text named `the card of
-the object <name>`, before any file named, and the turn keeps the name as its chip.
+**A send ties Claude Code to nothing of the loop** (the operator's word of 2026-12-30): a send
+carries no object, card or piece, since no page offers one; the one tie is a state entry, from
+the Prepare state page (section 2.16). A turn stored with an object's name as its chip still
+draws it.
 
 **A draft takes its card's empty ends from its wires** (CodeRabbit on #384, round 3): a step
 drawn with no ends takes its start from the from end of the lowest-numbered flow wire into
@@ -7830,8 +7731,9 @@ page, where the `claude_code` switch is on, is **the agent's conversation with C
 of 2026-12-05, child 5c;
 `src/surfaces/claude_conversation.rs`; section 2.16): a log of turns drawn from the store,
 so a page's load asks weaver-claude nothing, and for a person holding the admin grant one
-composer. **Each turn is one box**: its writer, the message and the chip of the object it
-rode with, its start and **the page it was asked from** ("asked from the Loop page or the
+composer. **Each turn is one box**: its writer, the message and the chip of what it
+rode with, an entry or, on an older turn, an object, its start and **the page it was asked
+from** ("asked from the Loop page or the
 agent's Claude Code page", which keep one word, the first of them gone since, or "asked from
 the Prepare state page"; the operator's answer of 2026-12-11), then Claude's reply as the store
 holds it: **the
@@ -7852,8 +7754,8 @@ at the turn's end its state and the files the run wrote, each offering Read to a
 then the test of each draft pair among them (section 2.16; child 5d), its end and its exit
 and time or why it was not tested, its output folded; while a pair awaits its test the
 ended box says so and keeps re-reading itself, for at most 15 minutes after the end.
-**Both outcomes are said, each linked to the page that draws it**, on whichever page the box
-stands (the Prepare console, 2026-12-11): the proposal's line (section 2.16) with "On the
+**Both outcomes are said, each with its link**, on whichever page the box
+stands (the Prepare console, 2026-12-11): a drawing file's line (section 2.16) with "On the
 agent's Claude Code page" and the state file's (section 6.4) with "On the Prepare state page". The
 re-read
 names the page the box stands on (`?page=`, `loop` where it names none, another word
@@ -7867,7 +7769,7 @@ its memory of the turns above and began a new session here. The transcript above
 and where the latest session has no turn yet, that the next message begins one. The
 latest 64 turns are drawn, with a line where earlier ones are kept. **The composer** posts
 `POST /agents/{agent}/claude/turn`: the message, the files of the drafts folder to read
-with it, and the selection's tie, the ask core's `send` naming the agent, recorded as every
+with it, and the selected entry, the ask core's `send` naming the agent, recorded as every
 ask is; through htmx its answer is the new turn's box, appended to the log, with the
 composer's message field replaced out of band, empty, so a sent message is not sent again
 by accident, and the conversation's first turn's answer deleting, out of band, the line
@@ -8598,16 +8500,6 @@ to: web-a-step-stands-on-its-name-and-symbol-alone
 ```
 
 ```graph
-node: web-a-selection-ties-claude-code-to-its-object
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-a-selection-ties-claude-code-to-its-object
-```
-
-```graph
 node: web-a-drawn-cards-empty-ends-are-its-wires
 kind: assertion
 tag: perturbation
@@ -8638,59 +8530,50 @@ to: web-the-system-prompt-is-saved-in-weaver-web
 ```
 
 ```graph
-node: web-the-note-carries-the-wires-and-the-work-list
+node: web-the-note-names-the-objects-and-the-steps-without-code
 kind: assertion
 tag: perturbation
 
 edge: asserts
 from: weaver-web
-to: web-the-note-carries-the-wires-and-the-work-list
+to: web-the-note-names-the-objects-and-the-steps-without-code
 ```
 
 ```graph
-node: web-a-selected-fixtures-contract-reaches-claude-code
+node: web-the-note-says-what-a-step-can-call-and-whether-the-agent-has-run
 kind: assertion
 tag: perturbation
 
 edge: asserts
 from: weaver-web
-to: web-a-selected-fixtures-contract-reaches-claude-code
+to: web-the-note-says-what-a-step-can-call-and-whether-the-agent-has-run
 ```
 
 ```graph
-node: web-a-proposal-is-claude-codes-until-a-person-accepts-it
+node: web-a-drawing-file-is-not-taken
 kind: assertion
 tag: perturbation
 
 edge: asserts
 from: weaver-web
-to: web-a-proposal-is-claude-codes-until-a-person-accepts-it
+to: web-a-drawing-file-is-not-taken
 ```
 
 ```graph
-node: web-a-proposal-file-not-of-its-shape-is-kept-as-nothing
+node: web-three-ways-to-a-loop-are-held-end-to-end
 kind: assertion
 tag: perturbation
 
 edge: asserts
 from: weaver-web
-to: web-a-proposal-file-not-of-its-shape-is-kept-as-nothing
-```
-
-```graph
-node: web-an-accepted-proposal-is-the-persons-own-act-naming-it
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-an-accepted-proposal-is-the-persons-own-act-naming-it
+to: web-three-ways-to-a-loop-are-held-end-to-end
 ```
 
 **Planned by the board as the harness** (child 1, 2026-12-08). The assertions below are that
 act's that still stand; those of the Board's drawing left with the Board on 2026-12-30.
 
-Their children: `web-a-wire-joins-the-ends-its-kind-admits`, child 3; `web-every-wire-has-a-number-never-reused`, child 3; `web-the-note-carries-the-wires-numbers-and-ports`, child 6; `web-a-cards-asks-and-its-wires-agree`, child 6.
+Their children: `web-a-wire-joins-the-ends-its-kind-admits`, child 3; 
+`web-every-wire-has-a-number-never-reused`, child 3.
 
 ```graph
 node: web-a-wire-joins-the-ends-its-kind-admits
@@ -8710,26 +8593,6 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-every-wire-has-a-number-never-reused
-```
-
-```graph
-node: web-the-note-carries-the-wires-numbers-and-ports
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-the-note-carries-the-wires-numbers-and-ports
-```
-
-```graph
-node: web-a-cards-asks-and-its-wires-agree
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-a-cards-asks-and-its-wires-agree
 ```
 
 **Planned by the one agent page** (the act of 2026-12-15, its Spec as act 1). The assertions
@@ -8908,7 +8771,7 @@ difference between the two (the `similar` crate, the Planner's answer) and lands
 confirm, which is the same save over the head then standing. **A person's draft has its first
 record**; no value enters a record, a log line or an error.
 
-**Claude Code writes a draft as it writes a proposal** (section 2.16): each turn lays the
+**Claude Code writes a draft of the state** (section 2.16): each turn lays the
 heads in a read-only `state/` folder; Claude Code writes `proposed-state.json`, each item
 naming an entry and the head version it read; the server reads it back at the turn's end.
 **Its write is the turn's own**, made in the turn's end with no first record of its own, and
@@ -8927,7 +8790,7 @@ Discard are plain forms for a grant carrying `seed`, in the admin writes' order,
 on already or of a retired entry answering as unknown (404) with no record. **The file**
 (`store::state_proposal`) is a JSON list of at most 32 items, each exactly `entry` (an entry's
 identity), `read` (the head version its value was made over, 0 for none) and `value`, no entry
-named twice; it is read back as the proposal is, only where the run listed it and only at the
+named twice; it is read back only where the run listed it and only at the
 size and digest listed, and at most the service's read bound of 1 MiB. A file not of that
 shape, read otherwise than listed, or not read back is refused whole; otherwise each value is
 checked by the write grammar on its own, and an item whose value it refuses, whose entry is
@@ -8951,8 +8814,8 @@ on, the Claude Code panel (`claude_panel.html`, section 6.3)
 stands after the three panes, the agent's one conversation drawn from the store on each
 page, its label "edits the loop and the state" and its rule under the title, "Prepares this
 agent's state and edits its loop's files: a change of state lands as the entry's next draft
-or is held here for you, and a drawing of the loop is kept as a proposal, which no page
-accepts now. Nothing reaches the agent until Seed, or Assemble, Install and Reload.". The
+or is held here for you. Nothing reaches the agent until Seed, or Assemble, Install and
+Reload.". The
 composer posts the page `prepare`. **The entry chip**: for a person holding the admin grant, each
 entry's box
 links "Ask Claude Code about" its key, the page with `entry` (its identity) in the query;
@@ -17418,7 +17281,7 @@ ran.
 | Claude Code's `proposed-state.json` is read back at its turn's end only as its run listed it: an item made over its head lands as the next version, source `claude`, naming its turn and the person whose turn it was; one made over another head is held; a value the grammar refuses, an entry not live and a value not of its shape land nothing; a file not of its shape or read otherwise than listed is refused whole; what became of each file is one row, said on the page in Weaver Web's sentences, never quoting the file | `src/prepare_tests.rs`, `claude_codes_state_file_lands_holds_and_says_what_landed_nothing`: land every item whatever head it was made over, and turn 3's item lands as version 3 rather than held; take a file read otherwise than listed, and turn 4's item lands; `src/store/state_proposal.rs`, `a_file_not_of_its_shape_is_refused_whole_and_each_value_on_its_own`: take an entry named twice, and the file naming it twice parses; refuse the file for one value the grammar refuses, and the file of the shape is refused (each measured 2026-12-11) |
 | each turn's agent's prepared state is laid before its send by `lay_state` asks that each name every live entry and carry the files that fit under the line bound; each ask stands on its own, a retired entry's file removed at the first, and a laying refused refuses the turn | `src/claude/laying.rs`, `a_laying_splits_under_the_bound_each_ask_naming_every_live_entry`: name in each ask only the entries it carries, and the second ask's live set misses the first's; `src/claude_tests.rs`, `the_prepared_state_is_laid_by_asks_that_each_name_every_live_entry`: keep every file whatever `live` names, and the retired entry's file stands; remove what the ask does not carry rather than what `live` does not name, and the second ask removes the first's files; `src/prepare_tests.rs`, `a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send`: send the turn whatever the laying answered, and the refused laying's turn is sent (each measured 2026-12-11) |
 | each turn's note to Claude Code carries the agent's prepared state, before the loop's line so the tail's cut reaches it late, with no value; the fake harness may start a pass with the prepared state preloaded | `src/prepare_tests.rs`, `the_turns_note_carries_the_prepared_state_early_and_no_value`: write the prepared state after the selection's line, at the note's tail, and it stands after the loop's; `src/wire_test_tests.rs`, `a_pass_starts_with_the_prepared_state_preloaded`: preload nothing (the pin moved with it), and the read finds neither head (each measured 2026-12-11) |
-| `web-the-console-stands-on-the-loop-page-and-the-prepare-page-as-one-conversation`: the Claude Code panel stands on the Prepare state page and the agent's Claude Code page as the agent's one conversation, each turn recording which of the two it was asked from (`loop` for the Claude Code page, as a row before `0070` reads), its facts naming that page and, on the Prepare state page, the entry tied to the send, an entry tie refused from the Claude Code page, beside an object or piece, or for no live entry; each box says the page and both outcomes, each linked to its page; on the Prepare state page an ended turn's re-read carries the entries pane's note out of band and the Claude Code page's none; the Prepare state page's panel keeps its width (sections 2.16, 6.3, 6.4) | `src/prepare_console_tests.rs`, `the_panel_on_prepare_draws_the_one_conversation_and_records_its_page`: record every turn as the Loop page's, and the turn posted from Prepare reads `loop`; `an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts`: name no page in the facts, and the send carries no "Asked from" line; `a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note`: carry the note whatever the page, and the Loop page's re-read carries it; `src/surfaces/claude_conversation.rs`, `the_entries_note_stands_for_an_ended_turn_on_prepare_alone` (the rule `drawn` sets the note by, whatever `posted`): drop `!running` from it, and a running turn's box carries the note; `an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts` also pins the page and the entry at the note's head in the least room; `src/surfaces/columns.rs`, `a_write_applies_one_change_and_refuses_any_other` (each measured 2026-12-11) |
+| `web-the-console-stands-on-the-loop-page-and-the-prepare-page-as-one-conversation`: the Claude Code panel stands on the Prepare state page and the agent's Claude Code page as the agent's one conversation, each turn recording which of the two it was asked from (`loop` for the Claude Code page, as a row before `0070` reads), its facts naming that page and, on the Prepare state page, the entry tied to the send, an entry tie refused from the Claude Code page, or for no live entry; each box says the page and both outcomes, each linked to its page; on the Prepare state page an ended turn's re-read carries the entries pane's note out of band and the Claude Code page's none; the Prepare state page's panel keeps its width (sections 2.16, 6.3, 6.4) | `src/prepare_console_tests.rs`, `the_panel_on_prepare_draws_the_one_conversation_and_records_its_page`: record every turn as the Loop page's, and the turn posted from Prepare reads `loop`; `an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts`: name no page in the facts, and the send carries no "Asked from" line; `a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note`: carry the note whatever the page, and the Loop page's re-read carries it; `src/surfaces/claude_conversation.rs`, `the_entries_note_stands_for_an_ended_turn_on_prepare_alone` (the rule `drawn` sets the note by, whatever `posted`): drop `!running` from it, and a running turn's box carries the note; `an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts` also pins the page and the entry at the note's head in the least room; `src/surfaces/columns.rs`, `a_write_applies_one_change_and_refuses_any_other` (each measured 2026-12-11) |
 | Agent stands on the setup's rail after Confirm, the last step, in the place of Prepare state and the Loop (act 2a), opening the agent page where the person may open it and the setup's Agent step otherwise, and Confirm's Next and a passed check of the model lead to the agent page with its database open (sections 6.2, 6.3, 6.4) | perturbations in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid`: put Agent before Confirm, and the database's rail is out of order; in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: lead Confirm's Next to the agent page's loop, and the foot's Next is not the database (each measured 2026-12-15); and the row of an admin holding no role on the paired agent |
 | each of the System prompt box's writes answers in the box where htmx posted it, at 200 with its outcome above it, a refusal by its words alone drawn as the box with the words above and a refused Save's text kept as typed, a plain post keeping its own status | perturbation in `src/prompt_box_tests.rs`, `each_write_answers_in_the_box_where_htmx_posted_it`: answer htmx at the write's own status, and the unchanged save comes back 422, which the page's htmx does not swap; answer a bare refusal by its words alone, and the observer's typed text is lost; drop Save's `hx-post`, and its form is not the box's (each measured 2026-12-10) |
 | Seed on the Prepare state page sends the system prompt's latest saved version and every live entry's head, in the order first declared, as section 8.14's frame through admin-con's `seed_state` at version 6, a verb ask by `seed` with no new grant line: offered only where the grant carrying `seed`, a connected admin-con stating `seed`, the ceiling, a load state read and unloaded and no transition hold, each refusal its first failing condition in one short line; refused before any record or frame with no prompt saved, an entry valueless or not of its shape (422), a change held for a confirm (409), or the frame past 262,144 bytes, said beside the disabled button (422); refused stale (409) where the prompt's version or the frame's digest is not the page's; the frame checked again by admin-con's intake and its invoker before a byte reaches the service, and never sent to a service below version 6 or by a connection that did not state `seed`; the record keeps the prompt's version, digest and length and each entry's versions, key, digest and length in order, and the answer's save point, never a value; admin's `state_seeded` is checked at the door against what was sent, entries in order, and admin's refusal naming `entries` is said in Weaver Web's sentence (sections 6.4, 7.2, 7.7) | perturbations, each measured 2026-12-11: in `crates/weaver-link/src/state_value.rs`, `a_seeds_frame_is_written_and_read_as_the_contract_writes_it`: write a space after a value's colon, and the frame is not the contract's 162 bytes; in `src/link/state_seed.rs`, `a_seed_is_the_contracts_frame_and_names_each_entry`: keep each entry's digest over the frame, and the entries' digests are not the transcript's; `a_seed_that_cannot_be_sent_is_refused_when_it_is_made`: drop the frame's bound in `StateSeed::new`, and the five values are read back refused rather than past the bound; in `crates/weaver-connectors/src/link/service_seed_tests.rs`, against the fake service: `version_6_names_version_5s_sixteen_lines`: open at 5, and the version pin fails; `the_seed_is_carried_as_sent_and_answered_as_admin_wrote_it`: send the seed as an `install_prompt`, and the service answers `prompt_seeded` over the whole frame; `a_seed_is_checked_before_a_byte_is_sent`: drop the frame's check in `seed_state`, and the null value reaches the service; `a_version_5_service_is_sent_no_seed`: drop `Sent::needs`'s arm for the seed, and its line reaches the version 5 service, which refuses it `ask_malformed`; in `src/link/admin_con_tests.rs`, `admin_con_carries_the_states_seed_at_version_6`: drop the frame's rule at admin-con's intake, and the null value reaches the invoker, refused by its own check rather than as a malformed frame; in `src/prepare_seed_tests.rs`: `seeds_offer_is_its_first_failing_condition`: offer Seed on a connection that did not state `seed`, and the version 5 row is offered; `seed_sends_the_prompt_and_every_head_and_keeps_the_save_point`: drop the digest's comparison, and the stale post is asked of admin-con; give the connection's `record_outcome` no save point (measured 2026-12-18), and the answer's row is missing; compare the answer's entries as a set at the door, and the swapped answer is taken; `a_seed_past_the_frames_bound_is_refused_before_it_is_sent`: drop the frame's bound in `StateSeed::new`, and the page says the frame is refused rather than past the bound; `a_seed_goes_only_to_a_connection_that_stated_seed`: drop the `seed` capability's check in `connection_check`, and the seed is asked of the version 5 connection; in `src/prepare_tests.rs`, `seed_is_refused_while_a_change_is_held`: drop the held change's check in `prepared`, and the post is refused as stale instead |
@@ -17455,7 +17318,7 @@ ran.
 | an object's version is never changed or removed (section 6.3) | perturbation in `src/store/loop_object_tests.rs`, `an_object_version_is_never_changed_or_removed`: drop migration `0046`'s row trigger, and an update of a version's test lands (measured 2026-12-03) |
 | an object's hash covers its card, its Python and its test, and the schema holds every digest to its text (section 6.3) | perturbations in `src/store/loop_object.rs`, `the_objects_hash_covers_every_part`: leave the card's digest out of the hash, and a change to a leg's keeps entry alone no longer changes it; and in `src/store/loop_object_tests.rs`, `an_object_version_is_never_changed_or_removed`: loosen migration `0046`'s `loop_object_hash_is_its_parts`, and a row naming a hash not its parts' lands (each measured 2026-12-03) |
 | a draft pair is saved as an object only where the asks its Python makes are the asks its legs name, only where neither file holds a carriage return, and, where a run is named, only where that run wrote the exact pair (section 6.3) | perturbations in `src/loop_object_surface_tests.rs`, `a_pair_whose_asks_are_not_its_legs_saves_nothing`: skip the scan, and a Python asking `fullness` beside a card naming only the turn saves; take the run's prompt without checking the files it wrote, and a run that wrote other bytes saves; fold a draft's CRLF as a wire file's save does, and the CRLF Python saves. `a_draft_pair_is_saved_as_an_object_naming_its_runs_prompt`: read no run where one is named, and the version names no prompt. `an_object_save_or_test_without_operator_asks_nothing`: drop the `operator` check, and an observer's save is not refused. `the_object_pane_and_its_paths_stand_only_where_the_switch_is_on`: draw the pane outside the switch's condition, and the page with the switch off draws it. In `src/store/loop_object.rs`, `the_python_and_its_legs_are_read_against_each_other`: drop the check of a leg's ask the Python never makes, and that card passes; take the dot only right after `board`, and a call with a space before the dot goes unseen; take a `board.ask` literal without checking what follows it, and a conditional first argument passes (each measured 2026-12-03) |
-| an object's name is never one the assembled file or its runner already holds, nor a Python builtin, at its save and again at assembly; a step is never named `state`, `tee`, `spu`, `harness`, `gate`, `decoder` or `trace`, at an object's save, a drawn card's and a proposal's step, and `turn-in` and `turn-ends` fit no step's name by its shape, while one saved before stays in reach and is named a difference against its wires (section 6.3) | perturbations in `src/store/loop_object.rs`, `an_objects_name_is_checked`: drop the reserved names, and an object named `board` or `json` passes; drop the builtins, and an object named `len` passes. In `src/store/loop_assembly.rs`, `an_object_named_after_a_builtin_is_not_assembled`: drop the name rule from the assembler, and an object `len` beside a `put_turn` calling `len(text)` assembles. In `src/wire_test_tests.rs`, `every_builtin_of_the_runners_python_is_reserved`: leave `len` off the list, and the runner's Python names a builtin the rule does not reserve (each measured 2026-12-03); in `src/store/loop_object.rs`, `a_step_is_never_named_for_a_fixed_piece`: drop the fixed words from the step's rule, and a drawn card named `state` is checked; name no difference, and the step named `tee` agrees with its wires; in `src/store/loop_proposal.rs`, `a_proposal_draws_no_tee_wire_and_names_no_step_for_a_fixed_piece`: check a proposal's step by an object's rule alone, and the step named `state` parses (CodeRabbit on #384) |
+| an object's name is never one the assembled file or its runner already holds, nor a Python builtin, at its save and again at assembly; a step is never named `state`, `tee`, `spu`, `harness`, `gate`, `decoder` or `trace`, at an object's save and a drawn card's, and `turn-in` and `turn-ends` fit no step's name by its shape, while one saved before stays in reach and Claude Code's note says why it is not offered (sections 6.3, 2.16) | perturbations in `src/store/loop_object.rs`, `an_objects_name_is_checked`: drop the reserved names, and an object named `board` or `json` passes; drop the builtins, and an object named `len` passes. In `src/store/loop_assembly.rs`, `an_object_named_after_a_builtin_is_not_assembled`: drop the name rule from the assembler, and an object `len` beside a `put_turn` calling `len(text)` assembles. In `src/wire_test_tests.rs`, `every_builtin_of_the_runners_python_is_reserved`: leave `len` off the list, and the runner's Python names a builtin the rule does not reserve (each measured 2026-12-03); in `src/store/loop_object.rs`, `a_step_is_never_named_for_a_fixed_piece`: drop the fixed words from the step's rule, and a drawn card named `state` is checked; in `src/claude_context_tests.rs`, `a_step_named_for_a_fixed_piece_is_said_with_why`: list every step, and the refused name is offered |
 | an object's tests are said with each test's Python and time, the last test said as the pass only where it passed (section 6.3) | perturbation in `src/claude_context_tests.rs`, `an_objects_tests_are_said_with_each_ones_python`: take the last test as the pass where the two share their time, and a failure in the pass's millisecond is said as a pass (measured 2026-12-03) |
 | an object's pass is recorded only against its own files, and a pass is exit 0 (section 6.3) | perturbations in `src/store/loop_object_tests.rs`, `a_test_is_recorded_only_against_its_versions_files`: drop migration `0047`'s insert trigger, and a row naming a test digest not the version's lands; and in `src/loop_object_surface_tests.rs`, `an_objects_pass_is_recorded_only_against_its_own_files`: record the runner's answer without comparing its digests to the version's, and the test of other bytes reaches the insert, answered 500 by the trigger and not 409 (each measured 2026-12-03) |
 | the same objects in the same order assemble the same bytes, the file naming each object version's hash, and an assembled file runs as a wire file that stops calling objects once the pass has ended (section 6.3) | perturbations in `src/store/loop_assembly.rs`, `the_same_objects_in_the_same_order_give_the_same_bytes`: leave the object versions' hashes out of the docstring, and two lists differing only in a keeps entry give the same bytes; `what_the_file_needs_of_each_object_is_checked`: skip the top-level check, and an object holding a constant at its top level assembles; and in `src/wire_test_tests.rs`, `an_assembled_file_runs_as_a_wire_file`, three objects assembled and run by the runner against the pre-push check's stand-in: write `on_turn` without its `board.ended` check, and the object after the turn asks and raises (each measured 2026-12-03) |
@@ -17472,14 +17335,11 @@ ran.
 | what the stack's second review of 2026-12-05 fixed: the agent's folder checked for a planted file through the directory its check held, and what the run wrote found by walking that directory; the files at the folder's root answered first; the tests run and the send's wait counting one set, the pairs among the files the end keeps; a send waiting for the last turn's end as for its tests, saying why and when; a test's result written again after it landed ending with no second outcome; Read again keeping the run's agent (sections 2.16, 6.3) | perturbations, each measured 2026-12-05: in `src/claude/run.rs`, `the_folder_held_is_the_one_checked_and_listed`: check the agent's folder by its path, and the planted file in the folder held is not refused; list by the path, and the file the run wrote in the folder held is not found; `a_runs_root_files_are_answered_first`: keep the files in their walk's order, and the pair past the deep files is left out; in `src/claude_conversation_tests.rs`, `the_tests_run_and_the_wait_count_one_set`: schedule the pairs of every file listed, and 257 are scheduled where the end keeps 256; `a_tests_result_written_again_after_it_landed_ends`: write the failed outcome whenever the row stood, and the write again errs on the one-outcome index; in `src/claude_column_tests.rs`, `a_send_waits_for_the_last_turns_end`: await nothing of a turn with no end, and the second send reaches weaver-claude; `a_turns_stop_keeps_its_agents_folder`: take no agent from Read again's form, and its answer's Read form names none |
 | the app prompt on every run, the agent's facts after the person's context, the reference folder readable and never written, Glob and Grep within the working folder (section 2.16, 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `a_run_is_sent_and_answers_what_it_wrote`: drop the app prompt's flag, and the line carries none; `the_reference_folder_is_laid_before_every_run_and_never_a_draft`: lay nothing, and the copies are not there; write a copy only where it is missing, and the changed stand-in stands at the run; in `src/claude_column_tests.rs`, `a_turn_carries_the_agents_facts`: push no facts, and the send's context holds none; in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: pin the contract wrongly, and its copy fails it |
 | the stack's third review of 2026-12-05: a matching reference copy read-only again, each laying staged under its own name with its mode set on the descriptor, and the agent's facts within the room the person's context leaves (section 2.16) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `the_reference_folder_is_laid_before_every_run_and_never_a_draft`: leave a matching copy's mode, and the writable copy stays writable; in `src/claude_column_tests.rs`, `the_agents_facts_take_the_room_the_persons_context_leaves`: give the facts their whole bound whatever the room, and the context sent passes the run's. Two concurrent layings and a narrow umask have no test: the first needs two sends racing to the same folder, and the second changes the process's umask under every test thread |
-| the agent's facts carry each drawn card at its newest version with its legs and that it has no code yet, a drawn card whose name an object bears said once as the object, each object's and drawn card's latest place on the board in the board's units, a selected drawn card said as a drawn card, and the note cut from its tail within its bound, the drawn cards cut before the objects (section 2.16) | perturbations, each measured 2026-12-07, in `src/claude_context_tests.rs`: `a_drawn_card_reaches_the_note`: write no drawn card's lines, and the note holds none; `a_placed_item_says_its_place`: read no places, and every item is said as not placed; `a_drawn_card_that_became_an_object_is_said_once`: drop `Store::sketch_heads`' leaving out of a name an object bears, and the name is said twice; `a_selected_drawn_card_is_said_as_selected`: say every selection as an object, and the drawn card is said as an object; `the_bound_holds_with_drawn_cards_and_places`: hand the note back unbounded, and it passes its room; write the drawn cards before the objects, and the object is cut |
-| the agent's facts carry the drawing's wires standing, each by its number with its ends, ports named, and its label and the work list, each step's state against its code with the steps drawn and not coded first and the order to write one pair each, each drawn card's and object's asks with what answers each and their contracts, and for a card leaving an end empty the ends its wires give it by the drafts' save's own rule, the lowest-numbered flow wire in and out over the wires whose ends stand, `turn-in` and `turn-ends` written as the saved card writes them, a read wire drawn first never its start (section 2.16) | perturbation in `src/claude_context_tests.rs`, `the_note_carries_the_wires_and_the_states`, measured 2026-12-08: read no wires and no states, and the note holds neither; take the first wire of any kind in drawn order with the gate written `gate`, as the stack's head did, and the bare step's ends are read from state (measured 2026-12-08, CodeRabbit on #384, round 4); code no step drew is said to save its next version under its own name, never to need a drawn step (CodeRabbit on #370) |
-| every wire has a number, the agent's highest plus one, written in the wire's own transaction under a per-agent drawing lock into the append-only `loop_wire_number`; a wire saved before migration `0063` is numbered by `seq` within its agent, removed ones included; a number never changes and is never reused, a removed wire keeps its number undrawn, an undo brings the same number back, a changed end is a new wire with a new number naming the one it replaced, and the number is said in Claude Code's note (sections 6.3, 2.16) | perturbations in `src/store/loop_diagram_tests.rs`, `every_wire_has_a_number_never_reused`: take the agent's count of standing wires plus one, and the wire drawn after a removal takes a number already held; write the replaced number as none, and the changed end names no wire; `two_wires_added_at_once_take_two_numbers`: drop the drawing lock, and two of sixteen additions at once read one highest and the second is refused by the table's uniqueness; in `src/migration_0063_tests.rs`, `migration_0063_numbers_the_wires_already_drawn`: number by the wire's identity rather than `seq`, or leave removed wires out, and the numbers do not follow the order laid; in `src/loop_proposal_tests.rs`, `accepting_writes_the_operators_acts_naming_the_proposal`: write an accepted wire with no number, and it is read as none (each measured 2026-12-08); in Claude Code's note, `src/claude_context_tests.rs`, `the_note_carries_the_wires_numbers_and_ports`: drop the wire's number, and no line names wire 2 (measured 2026-12-08, child 6) |
-| a card's `decode`, `write` and `read` asks and its step's call, write and read wires agree, each disagreement a difference named; the note says where the agent has run and asks Claude Code to name what a drawn change touches before Assemble, and gives the SPU's ports solid and dashed with why (sections 6.3, 2.16) | perturbations, each measured 2026-12-08 (child 6 of the board as the harness): in `src/store/loop_diagram.rs`, `a_cards_asks_and_its_wires_agree`: take a flow for a call, and a card asking `decode` with a flow out of it is said to have its call; hold a read wire at its from end, and the step it reads into is said to have none; in `src/claude_context_tests.rs`, `the_work_list_names_where_a_cards_asks_and_its_wires_differ`: build the work list with no wires, and the call wire drawn still leaves the step's `decode` said as unwired; `the_note_says_where_the_agent_has_run`: read the loop that ran alone and not the tuple, and the agent with a tuple is said not to have run; `the_note_carries_the_wires_numbers_and_ports`: drop the wire's number, and no line names wire 2; draw the adapter's port solid, and it is not said dashed; leave out the order to comment, and the note holds none; `the_app_prompt_carries_the_boards_rules`: leave the proposal's fixed ends out of the app prompt, and it names no `spu.decoder` end |
-| a selected fixed piece or port reaches Claude Code's facts with its contracts, and a send tied to it carries its contract card first, built by the server from the carried copies, a piece not on the board refused (sections 2.16, 6.3) | perturbation in `src/claude_context_tests.rs`, `a_selected_fixtures_contract_reaches_the_facts`, measured 2026-12-08: say nothing selected for a piece, and the note names no contract |
-| a proposal file not of its shape is refused whole and kept as nothing, and one of its shape is kept with its turn's end in its one spelling (section 2.16) | perturbations, each measured 2026-12-08: in `src/store/loop_proposal.rs`, `a_proposal_not_of_its_shape_is_refused_whole`, and in `src/loop_proposal_tests.rs`, `a_proposal_file_not_of_its_shape_is_kept_as_nothing`: take any JSON as a proposal, and the malformed files parse and the second turn's is kept. A proposal file's read answered with anything but a file keeps nothing and the turn's end still lands: `a_proposal_read_answered_with_an_error_keeps_nothing`, against the fake weaver-claude answering the read with a refusal: keep a proposal on that answer, and one is kept (measured 2026-12-08). A proposal file read otherwise than its run listed it keeps nothing: `a_proposal_read_otherwise_than_listed_keeps_nothing`: skip the check against the listing, and the read's proposal is kept (CodeRabbit on #370) |
-| a refused proposal file is said with why in its turn's box and in the agent's facts of the next turn, until a later file is kept; a label on a call, a write or a read is left out with a word and the proposal kept, a flow's label keeping its rule, and a kept proposal's such label read as saved and left out of an accept's write (sections 2.16, 6.3) | perturbations, each measured 2026-12-10: in `src/loop_proposal_tests.rs`, `a_refused_proposal_is_said_in_its_box_and_to_claude_code`: keep no row for a refused file, and no refusal is read; leave the refusal out of the note, and the second send's facts hold none; `a_label_on_a_call_is_left_out_and_the_proposal_kept`: check every label by a way out's rule, and nothing is kept; keep the words out of the row, and the box does not say it; `a_kept_label_on_a_call_is_left_out_of_the_accept`: write a kept label whatever the wire's kind, and the call is written labelled; in `src/store/loop_proposal.rs`, `a_label_off_a_flow_is_left_out_and_the_file_kept`: drop a flow's label too, and `yes` is gone |
-| accepting a proposal, whole or one piece, writes the person's own drawn cards, places and wires, each naming the proposal, each act audited as the person's, an observer refused with one record, a piece accepted twice refused, and a discard a record that draws nothing (section 6.3) | perturbation in `src/loop_proposal_tests.rs`, `accepting_writes_the_operators_acts_naming_the_proposal`, measured 2026-12-08: write the drawn card with no link to the proposal, and its row names none; the whole that left a piece answers 200 saying what it left: answer it as a plain write, and the accept is 204 with nothing said (CodeRabbit on #370); a wire joins only the steps its proposal placed, earlier or in the same act, a proposal's step a board's step bears left with its wire, each said: in `a_proposals_step_a_board_step_bears_is_left_with_its_wires`, drop the check of who drew a step, and the wire alone is written against the board's step; with `src/store/loop_proposal.rs` as at the stack's head, the same (each measured 2026-12-08, CodeRabbit on #384, round 5) |
+| the agent's facts carry each object at its head with its legs, asks and last test, then each step with no code yet, drawn before the Board went, at its newest version, under a heading that says an object can be saved under its name, a step whose name an object bears said once as the object, a name a save refuses left out with its sentence, a step's empty ends as its wires give them by the drafts' save's own rule, `turn-in` and `turn-ends` written as the saved card writes them and a read wire never its start, no wire, work list, place or drawing, and the note cut from its tail within its bound, the steps cut before the objects (section 2.16) | perturbations in `src/claude_context_tests.rs`: `a_step_with_no_code_reaches_the_note`: write no step's lines, and the note holds none; `a_step_that_became_an_object_is_said_once`: drop the leaving out of a name an object bears, and the name is said twice; `a_step_named_for_a_fixed_piece_is_said_with_why`: list every step, and the refused name is offered; `a_steps_empty_ends_are_said_as_its_wires_give_them`: take the first wire of any kind in drawn order, and the start is read from state; `the_bound_holds_with_objects_and_steps`: write the steps before the objects, and the object is cut |
+| the note says what a step can call of the SPU, from the declaration saved under the agent's name: the decoder by the `decode` ask with its adapter, the other adapters and STE100 not callable yet with why, the classifier and residency reached by no ask; and it says where the agent has run and asks Claude Code to name what a change touches before Assemble (section 2.16) | perturbations in `src/claude_context_tests.rs`: `the_note_says_what_a_step_can_call`: say the adapter callable, and its line is not found; `the_note_says_where_the_agent_has_run`: read the loop that ran alone and not the tuple, and the agent with a tuple is said not to have run; and in the app prompts, `the_app_prompt_says_which_objects_may_be_worked_on`: leave the drawing file's line out, and it is not found |
+| every wire has a number, the agent's highest plus one, written in the wire's own transaction under a per-agent drawing lock into the append-only `loop_wire_number`; a wire saved before migration `0063` is numbered by `seq` within its agent, removed ones included; a number never changes and is never reused, a removed wire keeps its number undrawn, an undo brings the same number back, a changed end is a new wire with a new number naming the one it replaced (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `every_wire_has_a_number_never_reused`: take the agent's count of standing wires plus one, and the wire drawn after a removal takes a number already held; write the replaced number as none, and the changed end names no wire; `two_wires_added_at_once_take_two_numbers`: drop the drawing lock, and two of sixteen additions at once read one highest and the second is refused by the table's uniqueness; in `src/migration_0063_tests.rs`, `migration_0063_numbers_the_wires_already_drawn`: number by the wire's identity rather than `seq`, or leave removed wires out, and the numbers do not follow the order laid (each measured 2026-12-08) |
+| a drawing file a run lists is never read back: the turn ends with the outcome `refused` and its sentence, said in its box, and a turn stored before still draws its kept, refused or not-read drawing and its object's chip (section 2.16) | perturbations in `src/loop_proposal_tests.rs`: `a_drawing_file_is_refused_and_never_read`: write no refusal at the turn's end, and no row holds the sentence; `an_older_turns_drawing_and_tie_are_still_drawn`: leave the kept line out of the box, and it is not found |
+| three ways to a loop each go from end to end through the pages: a template of the library's to its installed loop on a new agent; a wire file saved as a version, refused where it holds a NUL, installed and read back; and an object the loop has, changed by hand, tested, saved as its next version, tested and assembled into a new head (section 6.3) | perturbations in `src/ways_to_a_loop_tests.rs`: `every_template_takes_a_new_agent_to_an_installed_loop`: offer the list's first loop whatever schema is laid, and the template's loop is not the one shown; `a_wire_file_is_saved_checked_installed_and_read_back`: let the save's check pass a NUL, and the post is answered as a fault; hand admin-con other bytes, and they differ from the text; `an_object_of_a_loop_is_changed_and_assembled_again`: take a step with no code alone as a name's standing, and the drafts page is refused; read each object's first version as its head, and version 2 is not the head |
 | the app prompt edited on IAM's Claude Code page in append-only audited versions, sent with every send in use at its start, its digest on the turn, given to a run in a file of its own and never on the line (section 2.16, 8.4) | perturbations, each measured 2026-12-05: in `src/claude_code_tests.rs`, `the_app_prompt_is_edited_on_the_page_in_audited_versions`: skip the version check, and the stale save lands; keep the text the browser sent, and the stored text holds its carriage returns; in `src/claude_column_tests.rs`, `every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest`: send no app prompt, and the send carries none; in `src/claude_tests.rs`, `a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own`: give every run the shipped text, and the file holds it, not the text sent; `a_run_is_given_the_app_prompt_the_console_sent_in_a_file_of_its_own` too: follow a link where the app prompts' folder stands, and the sweep removes the file it names; draw the editor's text in use from a read of its own apart from its versions' (`in_use_of` answering the shipped text always), and the page test's saved text is not in the field |
 | Claude Code's two modes: switched on IAM's Claude Code page in append-only audited versions for an admin alone, app in a fresh install; each mode's own app prompt, numbered and restored within it; each send carrying the mode in use and its app prompt, a switch beginning a fresh session said in the transcript; each mode's command line, development's with no safe mode, `bypassPermissions` and the denials, app's denying WebSearch; a mode the config does not admit refused before any program runs, and a config admitting app alone where it names none (sections 2.16, 6.3 and 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `each_mode_runs_its_own_command_line`: admit every mode, and the development send runs under an app-only config; keep safe mode in development, and its line holds `--safe-mode`; `a_config_naming_no_modes_admits_app_alone`: drop the check that `modes` admits app, and a config admitting development alone passes; in `src/claude_code_tests.rs`, `the_mode_is_switched_on_the_page_and_each_mode_keeps_its_app_prompt`: skip the switch's version check, and the stale switch lands; number the versions across modes, and the development mode's first save is not version 1; in `src/claude_column_tests.rs`, `every_send_carries_the_mode_and_a_switch_begins_a_fresh_session`: continue the latest session whatever its mode, and the turn after the switch continues the app session; say the lost-session notice at every new session, and the switch's notice is missing; send no mode, and the send after the switch carries app; in `src/claude_column_tests.rs`, `a_send_refused_in_a_mode_not_admitted_opens_no_session`: open the switch's session before the send, and the turn after the switch back begins an empty session's next; `a_sends_mode_and_app_prompt_are_the_stores_whatever_the_ask_named`: keep the mode and app prompt the ask named, at the core's reset and its fill alike, and the send carries development; a session's mode recorded on it and one opening order (migration `0057`): `first_turns_in_two_modes_never_share_a_session` (give every send that opens a session one fixed session, or send a session other than the one the turn opens, or draw the session under the agent's reservation held to the handler's end, each measured 2026-12-11), `a_refused_first_send_opens_no_session` (open the first session with the conversation, as app), `a_session_whose_answer_was_lost_is_never_resumed` (held by two guards: open the first session with the conversation in the mode in use and resume a session where no turn ran whatever its mode), the send's mode and app prompt read in one statement (`claude_send_start`; read app mode's prompt whatever the mode, and the switch test's development send carries app's), a provenance not readable (decode it strictly, and a send answered with a number writes no turn), a provenance not named and an app turn's memory (draw no line for one not named; bind the digests in every mode), `a_stop_never_depends_on_the_mode` (read the send's start for every ask), `two_sends_after_one_switch_each_record_the_session_they_ran_in` (send a session other than the one the turn opens, or give every send that opens a session one fixed session, or draw the session under the agent's reservation held to the handler's end, each measured 2026-12-11), `a_lost_sessions_next_and_a_turns_opening_never_deadlock` (insert the lost session's next without the conversation's lock: deadlock detected; the turn opens only once the recovery is seen waiting), and the switch test (record every session as app, and the turn after the switch opens yet another) |
 | both app prompts say the console stands on the Loop page and the Prepare state page as one conversation, the note's `Asked from:` line, the note the same whichever page asked and both files read back from either (sections 2.16, 6.4) | `src/claude/run.rs`, `both_prompts_say_the_console_stands_on_two_pages`: drop the passage from the development text, and the test fails (measured 2026-12-11) |
@@ -17487,7 +17347,6 @@ ran.
 | `memory` reading Claude Code's user-level memory and, with an agent, the files of its memory of that agent's folder, never following a link and carrying text within its bounds; the two views, the shared on IAM's Claude Code page and the agent's in the Claude Code panel, each its page's post at its load, one ask and one record, the text escaped, for the admin alone (sections 2.16 and 6.3) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `memory_reads_claudes_memory_read_only`: follow links, and the link's target is read through it; carry text past the bound, and the large file's text is answered; in `src/claude_column_tests.rs`, `claudes_memory_is_shown_read_only_in_two_views`: draw the shared memory in the agent's view, and the agent's file is missing; escape nothing, and the text is markup; drop the panel's hook, and the page loads no view; drop IAM's, and its page loads none; in `src/claude_tests.rs`, `memory_reads_claudes_memory_read_only` too: follow a linked memory folder, and its files are listed; leave `cut` unset for a file's text past its bound, and the answer says nothing was left out; in `src/claude_column_tests.rs`, `claudes_memory_is_shown_read_only_in_two_views` too: answer the bare fragment without htmx, and the post has no page or way back |
 | each contract Claude Code's facts name is carried byte for byte at WeaverAgent's main `28631568` (the organ channel's at `982f5264`), its digest, document ID, status and version checked against the copy, or, the gate-world contract alone, named and said not carried with why (section 6.3) | perturbations in `src/surfaces/contracts.rs`, `every_carried_copy_is_the_document_at_its_pin`: change one byte of a carried copy, and its digest fails |
 | a step stands on its name and its symbol alone: its ends and legs may be empty; code held against it is not compared on its ends or asks; an object's card still needs both ends and a leg (section 6.3) | perturbation in `src/store/loop_object.rs`, `a_steps_card_stands_on_its_symbol_alone`: compare a coded end against an empty drawn end, or asks against a step with no legs, and a difference is named (measured 2026-12-08) |
-| a proposal kept before the fixed pieces' words, the tee's wire and the wire kinds were refused is read by the rule it was kept under, standing and discarded, a step named `harness` or `state` wired from `turn-in` among them; accepting its step named for a fixed piece, its wire at the tee or its wire the wire kinds refuse alone is refused 422 with the piece's sentence and writes nothing, and accepting the whole writes every other piece and leaves those, each said; a kept wire naming a step the accept leaves is left with it, whatever its ends, so the wire from a kept step `state` to another step is never written as a read wire from state (section 2.16) | perturbations in `src/loop_proposal_tests.rs`, `a_kept_proposal_of_the_older_rule_still_stands`: read a kept proposal by the new file's rule, and its read fails; write a kept step named for a fixed piece, and a card named `tee` is drawn (each measured 2026-12-08, CodeRabbit on #384); read a kept file's ends by today's rule alone, and the test fails, as it does on the stack's head before the fix; write a kept wire the wire kinds refuse, and the test fails (each measured 2026-12-08, CodeRabbit on #384, round 3); in `src/loop_proposal_tests.rs`, `a_kept_wire_from_a_kept_step_state_is_left_with_it`: read a wire naming a refused step by its ends alone, as the stack's head did, and the wire alone is refused with another sentence and the whole writes it as a read wire from state |
 | an end a drawn card leaves empty is its wires': the lowest-numbered flow wire into it gives its start and the lowest-numbered flow wire out of it its end, read at the save, never stored on the card; a card its wires do not complete refused 422 with its start, its end and a leg together before either read, the form checking the card's shape alone; the filled card is checked whole, its length among it, a card the wires make too long refused 422 with the bound's sentence and never a fault; a card whose wires would take an end from a step named for a fixed piece refused; a step placed with no ends, its asks then drawn, wired from `turn-in` and to `turn-ends`, takes the save and lands an object from `turn-in` to `turn-ends`, its own card keeping its ends empty (section 6.3) | perturbations in `src/loop_tie_tests.rs`: `a_step_with_no_ends_takes_its_draft_by_its_wires`: take no end from the wires at the save, and the last save is refused; write the filled ends onto the step's card at the save, and the test fails; `a_card_too_long_once_its_wires_fill_it_is_refused_as_input`: take the filled card without checking it whole, and the save answers 500; `a_card_wired_from_a_step_named_for_a_fixed_piece_is_refused`: take every end the wires give, and the save lands (each measured 2026-12-08, CodeRabbit on #384, rounds 3 to 5) |
 | each ask a step's legs name is said with what answers it and the contracts behind it, as the carried loop contract's closed list and its words say, the list a constant held to the copy's table; an ask outside the list flagged, `classify` and `score` as the harness's own (section 6.3) | perturbations in `src/surfaces/step_contracts.rs`, `the_closed_list_is_the_carried_copys_table`: write `decode` in `shape`'s place, and it fails; `each_ask_lands_where_the_carried_loop_contract_says`: land `decode` on the state member's contract, and it fails; `an_ask_outside_the_closed_list_is_flagged`: give every ask a landing, and `turn` is not flagged |
 | the setup's last step is named Agent and opens the agent page once Confirm stands and the box is paired, the data cycle since 2026-12-24 (section 6.5, act (e), R0), the page's rail marking it (section 6.3; named Loop until act 2a) | perturbation in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid`: leave the step on the setup's Agent step, and the rail's Agent links no agent page (measured 2026-12-03 as the Loop tab, and 2026-12-15 as Agent) |
@@ -17498,13 +17357,12 @@ ran.
 | the Prepare state page's panel stands beside its panes where the panes' floor, the 16px gap and the panel's floor fit, the stylesheet's query naming exactly that width and `columns.js` holding the same floor, ceiling and step (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_band_counts_the_gap_and_the_floors_are_one_set`: start the second column at 2096px, and the stylesheet names no band at 2108px |
 | the Claude Code panel's log scrolls in its own box, a file read beside it in its own, and the gap shows nothing at rest (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_panels_log_scrolls_in_its_own_box`: take the log's `overflow-y`, and it fails (measured 2026-12-30) |
 | a move keeps the name's place, the last appended standing whatever the clock, never changed or removed and bounded to the board, its record naming the name and the place, the move re-checking the `operator` grant inside its write, and a name nothing on the drawing bears refused (section 6.3) | perturbations in `src/store/loop_place_tests.rs`, `a_move_is_kept_and_the_latest_stands`: read the earliest move, and the name stands at its first place; read by the time, and a row ahead of the clock stands over a later move; `a_move_is_never_changed_or_removed`: let the row trigger refuse a delete alone, and the update lands; `a_move_rechecks_the_operator_grant`: skip the re-check, and the move lands after the grant is removed (each measured 2026-12-04) |
-| a wire joins two ends its kind admits, each standing on the agent's drawing: a flow from turn in or a step to a step or turn ends, a call from a step to the decoder's port, a write from a step to state, a read from state to a step, the tee's wire to state; `spu`, `harness`, a dashed port, a call or a write not from a step, a tee wire to anything but state and any other wire between two fixed pieces refused with a sentence and no record; a way out's label kept; an end no step bears, or a removed one, refused 422 with no record; a second tee wire while one stands refused with its sentence, a changed end or a wire after the first's removal taking its place; a proposal's wire at the tee refused whole (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `each_pair_of_ends_is_its_one_kind_or_refused`: let a call start at turn in, and its pair is admitted (measured 2026-12-30); in `src/store/loop_diagram_tests.rs`, `a_wire_joins_the_ends_its_kind_admits`: check a fixed piece's end as a step, and the call to the decoder's port is refused as not standing; in `src/store/loop_proposal.rs`, `a_proposal_not_of_its_shape_is_refused_whole`: hold a fixed piece's end to the proposal's steps, and its call to the decoder's port is refused (each measured 2026-12-08); in `src/store/loop_diagram_tests.rs`, `the_tee_keeps_one_wire`: drop the standing tee wire's check, and the second tee wire is drawn; in `src/store/loop_proposal.rs`, `a_proposal_draws_no_tee_wire_and_names_no_step_for_a_fixed_piece`: drop the tee's refusal, and the tee's wire to state parses (CodeRabbit on #384) |
+| a wire joins two ends its kind admits, each standing on the agent's drawing: a flow from turn in or a step to a step or turn ends, a call from a step to the decoder's port, a write from a step to state, a read from state to a step, the tee's wire to state; `spu`, `harness`, a dashed port, a call or a write not from a step, a tee wire to anything but state and any other wire between two fixed pieces refused with a sentence and no record; a way out's label kept; an end no step bears, or a removed one, refused 422 with no record; a second tee wire while one stands refused with its sentence, a changed end or a wire after the first's removal taking its place (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `each_pair_of_ends_is_its_one_kind_or_refused`: let a call start at turn in, and its pair is admitted (measured 2026-12-30); in `src/store/loop_diagram_tests.rs`, `a_wire_joins_the_ends_its_kind_admits`: check a fixed piece's end as a step, and the call to the decoder's port is refused as not standing (each measured 2026-12-08); in `src/store/loop_diagram_tests.rs`, `the_tee_keeps_one_wire`: drop the standing tee wire's check, and the second tee wire is drawn |
 | a removal is a recorded act, never a deletion: a removed drawn card leaves the drawing and comes back once restored, a removed object's code stays, every wire, removal and undo is never changed or removed, each write re-checks the `operator` grant inside its transaction (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `a_removed_drawn_card_leaves_the_board_and_code_stays`: let the drawn cards' read ignore removals, and the removed card stays on the board; `the_drawings_records_are_never_changed_or_removed`: let `0060`'s row trigger refuse a delete alone, and the removal's update lands; `each_drawing_write_rechecks_the_operator_grant`: let the re-check pass whatever the person's grants, and the wire lands after the grant is removed (each measured 2026-12-08) |
 | an undo reverses the person's own last act on the drawing and undoing again walks back: a wire added is removed, a removal restored, a move answered by the place before it and a first move refused, a drawn card's first version removed as a step and a later one given way to the version before it saved as the next (section 6.3) | perturbation in `src/store/loop_diagram_tests.rs`, `an_undo_reverses_the_persons_own_last_act`: let a row an undo wrote be the act a later undo takes, and the second undo reverses the first instead of walking back (measured 2026-12-08) |
-| code needs a drawn step for a new save: a draft pair saved under a name no object version of the agent bears and no standing step bears is refused 422 after the agent is resolved and before Claude Code is asked anything, with no record and nothing saved, saying no step drawn bears the name and no page draws one now; a step removed is no standing step, and an object saved before saves its next version (section 6.3) | perturbation in `src/loop_object_surface_tests.rs`, `code_needs_a_drawn_step_for_a_new_save`: allow a save without a step, and the first post reads the drafts and saves |
+| code needs a drawn step for a new save: a draft pair saved under a name no object version of the agent bears and no standing step bears is refused 422 after the agent is resolved and before Claude Code is asked anything, with no record and nothing saved, saying the loop has no step of the name and that no new step can be made here, which the Loop page says on its two panes; a step removed is no standing step, and an object saved before saves its next version (section 6.3) | perturbation in `src/loop_object_surface_tests.rs`, `code_needs_a_drawn_step_for_a_new_save`: allow a save without a step, and the first post reads the drafts and saves; take the sentence off one of the page's two panes, and it is found once |
 | a draft is written by hand only over the bytes shown: the draft page reads a drawn step's pair through `read` and saves one file through `write`, carrying the digest shown or `absent`, the browser's CRLF folded to LF and a lone carriage return refused; a file changed since answers 409 with it as it stands and the person's text beside it, nothing written and nothing recorded, the check made at the rename so a writer between them is never overwritten; every save that wrote nothing keeps the person's text, read-only where the file's editor does not stand; a file holding a carriage return or a NUL is offered no editor; a name no step bears is 422 and a person without `operator` 404 or 403 with one record, each before any ask; a `write` posted to the ask's path is 400 with nothing dialed; the drafts' paths stand with the column off; a test from the page is recorded only against the head version's own files (sections 2.16 and 6.3) | perturbations, each measured 2026-12-12: in `src/claude_tests.rs`, `a_write_lands_only_over_the_bytes_shown`: treat every expected digest as holding, and the stale write overwrites the file; in `src/loop_hand_tests.rs`, `a_first_save_makes_the_file_and_the_page_names_its_writer`: drop the fold of CRLF, and the save is refused; `a_file_changed_since_shown_is_answered_409_with_it_as_it_stands`: answer `changed` 422 as the other refusals, and the conflict draws nothing; `a_test_from_the_page_is_recorded_only_against_the_heads_own_files`: record against the head whatever the digests, and the second test is not answered that nothing was recorded; `a_draft_needs_a_drawn_step_and_operator`: take any name, and the page answers 200 where no step is drawn; `the_ask_path_refuses_a_write`: let the ask's path take a write, and it answers 200 and the service writes; `the_drafts_paths_stand_with_the_column_off`: mount the draft page with the column alone, and it answers 404; `a_file_that_is_not_text_is_offered_no_editor`: offer an editor for a file that is not text, and its form stands; `a_save_that_wrote_nothing_keeps_the_persons_text`: answer the service's other refusals as plain text, and the person's text is gone; in `src/claude/drafts.rs`, `a_writer_between_the_check_and_the_rename_is_never_overwritten`: rename plainly over the name after the early check, and both writes land over the second writer's bytes; `a_third_writer_between_the_swaps_is_kept`: remove the staging name after any swap back, and the third writer's file is gone; in `src/loop_hand_tests.rs`, `the_ask_path_refuses_a_write`: key the path of every ask in `0071`, and a read of a 4,000-byte path answers 500 with no row |
 | a draft's file names who last wrote it from the server's own records: a person's save here where a `draft_write` row names the path and the bytes it holds, a column turn where its run listed them, the turn only where its run began after the person's save, a turn still running where no record names them, else "changed outside Weaver Web"; a write answered with a digest not of the text sent records no person, and the database holds no `draft_write` row naming another ask's facts; a person's save made while a run ran is out of the run's files, in an object's provenance and in the turn's end and its tests (sections 2.16 and 6.3) | perturbations, each measured 2026-12-12: in `src/loop_hand_tests.rs`, `a_file_changed_since_shown_is_answered_409_with_it_as_it_stands`: match the person's save by the path alone, and a file written outside since reads as saved by the person; `a_column_turns_files_name_the_turn` (in `src/claude_column_tests.rs`): match the turn's files by the path alone, and other bytes read as the turn's; `a_write_answered_with_other_bytes_records_no_person`: record the answered digest unchecked, and a row is written; in `src/store/draft_write.rs`, `the_later_writer_is_named`: name the turn whenever it ended later, and a save made during its run reads as the turn's; in `src/loop_hand_tests.rs`, `a_save_while_a_turn_runs_is_the_persons`: name no running turn, and the bytes read as changed outside; keep the turn's files whole, and the person's file is listed as the turn's; `a_draft_write_row_names_only_its_own_writes_facts`: drop the composite reference, and a row naming a read's ask is taken; in `src/surfaces/loop_object.rs`, `a_run_is_not_credited_with_a_persons_save`: take the run's files whole, and a pair the person wrote is credited to the run |
-| a send carrying an object's name and card gives Claude Code the card first in the run's context under its name, the turn keeping the name, and a send with a name and no card, or a card and no name, is refused with no ask (sections 2.16, 6.3) | perturbations in `src/loop_tie_tests.rs`, `a_send_tied_to_a_card_carries_it_first`: drop the card from the send, and it is not first; in `src/surfaces/claude_code_pages.rs`, `a_tied_send_carries_the_objects_card`: send the card after the files, and it is not first (each measured 2026-12-04) |
 | a removed step is never assembled: a post naming it is refused 422 with nothing saved, and once restored it is assembled (section 6.3) | perturbation in `src/loop_assemble_tests.rs`, `a_removed_step_is_not_assembled`: drop the route's check, and the post saves |
 | a written card's legs hold no bar character, which the forms split a leg's members on, and a stored card reads back whatever it holds (section 6.3) | perturbation in `src/store/loop_object.rs`, `a_written_cards_legs_hold_no_bar`: drop the check, and a keeps entry holding a bar is written (measured 2026-12-04) |
 | with no loop saved the panes' wire file is empty, since Weaver Web holds no default loop, beside the sentence that no loop is saved (section 6.3) | perturbation in `src/loop_tests.rs`, `a_page_with_no_loop_saved_offers_an_empty_wire_file`: draw any text where no head is saved, and the textarea is not empty |

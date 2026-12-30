@@ -1209,7 +1209,8 @@ async fn a_busy_answer_is_asked_again_until_a_final_answer() {
 #[tokio::test]
 async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
     let Some(lab) = Lab::open().await else { return };
-    lab.listener.set_hold_reask(Duration::from_millis(300));
+    // Room for the hold's end to be read before the next ask.
+    lab.listener.set_hold_reask(Duration::from_millis(1500));
     let ada = lab.register("ada").await;
     let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
@@ -1222,6 +1223,13 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
     };
     let id = next_held_past_acks(&mut fake).await;
     fake.send(busy(id)).await;
+    // The hold ends once the asking again has begun: a `busy` read with no
+    // hold in view is the answer as it came.
+    let until = tokio::time::Instant::now() + SOON;
+    while lab.listener.hold(&ada.id).unwrap().asking.is_none() {
+        assert!(tokio::time::Instant::now() < until, "never asked again");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     fake.send(turn_path(
         210,
         RUN,

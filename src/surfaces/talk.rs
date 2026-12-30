@@ -445,7 +445,7 @@ fn in_window(events: &[TraceEvent], turn: &TurnKey) -> Option<PastTurn> {
 /// **The gate's reason where an answer does not fit its one message**
 /// (`weaver-gate-world-contract` section 3): the turn closed clean, and the
 /// trace holds the answer whole.
-const TOO_LONG: &str = "the answer is too long to send in one message";
+pub(super) const TOO_LONG: &str = "the answer is too long to send in one message";
 /// How that is said where the whole answer stands above.
 const WHOLE_HERE: &str = "The answer is whole here. It was too long to send to the one who asked.";
 
@@ -1094,7 +1094,7 @@ fn cap_of(reason: &str) -> Option<u64> {
 /// **How the gate's close is said** (Spec 6.6): the reasons a person meets
 /// in plain words, with what to do, and any other as the agent spells it
 /// (`weaver-gate-world-contract` section 3).
-fn close_said(kind: &str, reason: Option<&str>) -> String {
+pub(super) fn close_said(kind: &str, reason: Option<&str>) -> String {
     if let Some(cap) = reason.filter(|_| kind == "stopped").and_then(cap_of) {
         return format!(
             "{} Ask for less at once, or install the loop again with a higher limit.",

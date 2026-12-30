@@ -937,11 +937,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     match held(
         listener.clone(),
         agent.clone(),
-        Asker {
-            session_id,
-            person_id: ada_id.clone(),
-            hooks: None,
-        },
+        Asker::session(session_id, ada_id.clone()),
     )
     .await
     {
@@ -978,11 +974,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         held(
             listener.clone(),
             agent.clone(),
-            Asker {
-                session_id,
-                person_id: ada_id.clone(),
-                hooks: None,
-            }
+            Asker::session(session_id, ada_id.clone())
         )
         .await,
         Err(VerbError::CheckOwed { .. })
@@ -1025,11 +1017,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
 
     let asking = {
         let (listener, agent) = (listener.clone(), agent.clone());
-        let asker = Asker {
-            session_id,
-            person_id: ada_id.clone(),
-            hooks: None,
-        };
+        let asker = Asker::session(session_id, ada_id.clone());
         tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
     };
     let load = verb_named(&mut admin_con, "load").await;
@@ -1071,11 +1059,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     assert_eq!(s.load_held(agent.as_str()).await.unwrap(), None);
     let asking = {
         let (listener, agent) = (listener.clone(), agent.clone());
-        let asker = Asker {
-            session_id,
-            person_id: ada_id.clone(),
-            hooks: None,
-        };
+        let asker = Asker::session(session_id, ada_id.clone());
         tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
     };
     let load = verb_named(&mut admin_con, "load").await;
@@ -1109,11 +1093,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     assert_eq!(s.load_held(agent.as_str()).await.unwrap(), None);
     let asking = {
         let (listener, agent) = (listener.clone(), agent.clone());
-        let asker = Asker {
-            session_id,
-            person_id: ada_id.clone(),
-            hooks: None,
-        };
+        let asker = Asker::session(session_id, ada_id.clone());
         tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
     };
     let load = verb_named(&mut admin_con, "load").await;
@@ -1150,11 +1130,7 @@ async fn a_check_goes_only_to_a_connection_that_stated_check() {
     .fetch_one(&s.pool)
     .await
     .unwrap();
-    let asker = Asker {
-        session_id,
-        person_id: bea_id,
-        hooks: None,
-    };
+    let asker = Asker::session(session_id, bea_id);
     let karl: AgentId = o.karl.parse().unwrap();
     match o
         .rig

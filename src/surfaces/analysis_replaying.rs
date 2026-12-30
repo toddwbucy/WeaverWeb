@@ -303,11 +303,7 @@ impl Page {
             words: press.words.clone().map(Words),
         };
         let to = address(&id, "", &ask, None);
-        let by = Asker {
-            session_id: session.session_id,
-            person_id: session.person_id,
-            hooks: None,
-        };
+        let by = Asker::session(session.session_id, session.person_id);
         let Some(admission) = self.asker.admit_ask(&by.person_id) else {
             let shed = VerbError::Shed.to_string();
             return (StatusCode::SERVICE_UNAVAILABLE, shed).into_response();

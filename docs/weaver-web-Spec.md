@@ -1076,7 +1076,9 @@ five minutes is that with margin.
 **Every request that changes state carries an `Origin` equal to the
 configured origin**, exactly one such header, or is refused before its
 handler: every method but `GET` and `HEAD`, over the whole app, the
-fallback included, beside `SameSite=Strict`. **With no origin configured,
+fallback included, beside `SameSite=Strict`. **The programs' door alone
+stands outside it** (section 2.18): no browser asks there, and it reads no
+cookie. **With no origin configured,
 nothing that changes state is served**, since nothing can sign in without
 one. **The refusal has a way back** (the Planner's brief of 2026-11-28, on
 the operator's walk of 2026-11-27, where Weaver Web opened at another
@@ -5184,8 +5186,51 @@ state and its times. **Neither its text nor the reply is kept there**: both are 
 agent's trace. One at most is under way for each program, which the schema holds. A day is a day in
 UTC, counted from the rows.
 
+**The door** (`surfaces::program_door`) stands at `/programs/v1/`, **outside the `Origin` check and
+reading no cookie**: no browser asks there, so nothing of a person's session can be spent by
+another site. Who asks is known by the key in one `Authorization` header alone. A program has two
+places, so a third ask at once is `busy`. The sixth wrong key of a minute from one address, and each
+after it, is answered two seconds late, and at most 32 answers are held back so at once. Past those
+the answer is `busy`, at once, so the slowing never fills the memory. A good key is never slowed.
+
+**A message takes the ask that a person's turn takes** (`Listener::ask_as_person`), with the same
+places, the same first record and the same bounds. What is its own:
+
+- **Who asks is checked under the ask's hold**: the entry stands, on that agent, with the key it
+  asked by, its owner is enabled, and the owner's grants there carry `turn`. The door judged the
+  same before, so that a refused ask leaves no record. The check under the hold decides, and its
+  refusal is one record of the program's.
+- **Its row is written after the first record and before the frame**, behind a lock on the entry's
+  own row, where its number, the message under way and the day's count are judged for the last
+  time. So two asks of one number send one message, and a frame that left always has its row.
+- **One whose frame never left gives its number back**, before its program hears that nothing was
+  sent. Where the row could not be taken back the number stays used, and it is not sent.
+- **A program asks a message and nothing else.** The one place that places an ask refuses any other
+  act of a program, and a program's message by anybody else.
+- **Its run is judged once more at the frame**, after every wait: the run that the program named is
+  the one that is loaded, by the agent's last word, and it takes messages. So one that was let in
+  goes to no run that was loaded since. What the agent did and Weaver Web had not heard of by then
+  is told by the gate's answer, which names the run of the turn: another run's turn is never the
+  message's, and the message is `not_known`.
+- **It waits for the first message of a talk that plays on**, as every other turn does (section
+  6.8).
+
+**What the agent refuses is read from its row and its last word.** `loaded` is said only while both
+connectors stand, since one alone either cannot say how the agent stands or cannot take a message.
+The run that is loaded has the name that the agent's last `show` gave it, or that its own `load`
+gave since. A `load` that landed late, by the time in its run's name, changes nothing: it counts only
+for a run newer than every one that was heard of. The name is not known from the time admin-con is
+gone, or the agent says that it is on its way up or down, until the agent names it again, and no
+message goes then.
+
+**What came of a message** is written from the gate's answer: its close, or a fault that proves that
+the message never reached the agent. Any other end of the wait leaves it `not_known`, which can
+still change.
+
 **The assertions** are named here, and each is enforced with its `conforms:` header and its section
-9 row by the pull request that builds it. The entry's enforces
+9 row by the pull request that builds it. The door's enforces
+`web-a-programs-message-goes-once-or-not-at-all` and `web-a-refusal-of-a-program-has-one-word`. The
+entry's enforces
 `web-a-program-is-its-owners-and-no-more` and `web-a-programs-key-is-shown-once`.
 
 ## 3. The write path
@@ -18023,6 +18068,8 @@ ran.
 | each unit template carries every directive section 8.4 requires | owed to child 5 |
 | a program is its owner's: who may not talk to the agent neither sees nor makes one, its owner alone changes it, its owner or an admin ends it, and each write asks for the right again in its own transaction (section 2.18, `web-a-program-is-its-owners-and-no-more`) | tests in `src/programs_tests.rs`, each fault planted and measured 2026-12-30: let a role that carries no `turn` see the page, and `only_who_may_talk_to_the_agent_sees_and_makes_its_programs` fails; make a program without asking the right in the transaction, change another's, or let anyone end one, and `the_store_checks_the_right_and_the_bound_by_itself` fails; leave out the record of a refusal to another person, ask the owner's end for a right on the agent, send an owner without a right back to a page that is not theirs, or leave out that an agent is retired, and `its_owner_changes_a_program_and_its_owner_or_an_admin_ends_it` fails; let an owner without a right change their program, or say that a disabled owner's may talk, and `the_store_checks_the_right_and_the_bound_by_itself` fails; hide the agent's link while its gate is away, or a program from the Agents list of an owner without a right, or show there one whose owner has it, and `an_owner_finds_their_programs_with_the_agent_away_and_with_no_right` fails; take a line separator in a name, and `a_name_and_a_days_count_are_judged_before_any_record` fails |
 | a program's key is shown once under `no-store` and kept as its digest, a new one ends the old, and no record holds either (section 2.18, `web-a-programs-key-is-shown-once`) | `a_key_is_shown_once_and_a_new_one_ends_the_old` in `src/programs_tests.rs`, measured 2026-12-30: serve the key's page without `no-store`, or renew it at a version the page did not read, and it fails |
+| a program's message goes to its agent once or not at all: its row is written after the ask's first record and before its frame, one number sends one message, one whose frame never left gives its number back, and who may ask is checked again under the ask's hold (section 2.18, `web-a-programs-message-goes-once-or-not-at-all`) | tests in `src/program_door_tests.rs`, each fault planted and measured 2026-12-30: leave a message's row where its frame never left, or let the same ask pass while the first is on its way, and `a_message_that_never_left_gives_its_number_back` fails; take a number, a second message or one past the day's count without judging it in the write, and `the_store_judges_a_message_as_it_writes_it` fails; judge neither the message under way nor the day's count, and `one_is_under_way_and_the_day_is_counted` fails; leave out the check of the key and the entry under the hold, and `the_right_is_asked_again_at_the_ask` fails; judge the run at the door alone, and `a_message_never_goes_to_another_run` fails; keep the run's name when admin-con is gone, and `an_agent_out_of_reach_takes_nothing` fails; take a turn of another run for the message's, and `a_line_that_broke_is_no_end` fails; let a program ask a verb, a bare turn or another's message, and `a_program_asks_its_own_message_and_nothing_else` fails; take a run's name from a `load` that landed late, or from none, and `a_loads_own_line_names_the_run` fails |
+| each refusal of a program's ask is one word of its contract's table, judged in the table's order, with nothing sent (section 2.18, `web-a-refusal-of-a-program-has-one-word`) | tests in `src/surfaces/program_door.rs` and `src/program_door_tests.rs`, each fault planted and measured 2026-12-30: `each_refusal_has_a_word_of_its_own` holds the words, the statuses and the order to the contract's table; let a program ask whose owner may not, and `the_key_and_the_owners_right_come_first` fails; send to another run than the one named, or to one that never takes a message, and `the_agent_refuses_by_how_it_stands` fails; take a list for an object, and `a_body_is_exactly_the_contracts` fails; let a third ask in, and `a_third_ask_at_once_is_busy` fails; answer every wrong key at once, and `wrong_keys_from_one_address_are_slowed` fails |
 
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `crates/weaver-connectors/src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |

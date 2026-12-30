@@ -148,11 +148,7 @@ pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>
             .await
             .unwrap();
     }
-    Asker {
-        session_id,
-        person_id,
-        hooks: None,
-    }
+    Asker::session(session_id, person_id)
 }
 
 pub(super) fn position(offset: u64) -> Position {

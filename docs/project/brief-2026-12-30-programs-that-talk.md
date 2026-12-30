@@ -40,12 +40,15 @@ program at its next ask,** with no row to change.
    its person and the program's identity beside. The pages: a list on the agent's page for who may
    talk to it, and four writes, make, renew the key, set the day's count, end. A key is shown once
    under `no-store`, as a token is. An admin may end any.
-2. **The door.** `/programs/v1/`, by the key in its header alone. Wrong keys are slowed for each
-   address as sign-in's are. The routes stand outside the `Origin` check, since no browser asks them
-   and they read no cookie: **a request with a cookie and no key is refused as one with no key.**
-   `GET talk` and `POST messages`, with the contract's words in the contract's order. The number,
-   the run and the text's digest are written in the same commit as the ask's first record, before
-   the frame, so a message goes once or not at all.
+2. **The door.** `/programs/v1/`, by the key in its header alone. **Wrong keys are slowed for each
+   address by a rule of the door's own**, since the sign-in slows none by address today: five in a
+   minute are answered at once, and each after them waits two seconds. The addresses are counted in
+   memory, and so are the answers held back, each up to a bound. The routes stand outside the
+   `Origin` check, since no browser asks them and they read no cookie: **a request with a cookie
+   and no key is refused as one with no key.** `GET talk` and `POST messages`, with the contract's
+   words in the contract's order. The number, the run and the text's digest are written after the
+   ask's first record and before its frame, so a message goes once or not at all: a first record
+   without its row sent nothing.
 3. **What came of it.** `GET messages/<number>` with `wait`. The state's end from the ask's answer,
    from the trace where the answer was lost, and `not_known` else. At a start, the messages without
    an end are looked for in the trace by run, digest and time. **One match alone is taken.**

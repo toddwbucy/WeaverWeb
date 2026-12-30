@@ -1,7 +1,7 @@
 # A program that talks to an agent - contract
 
-**Status:** DRAFT of 2026-12-30, version 1. The operator approved what it does on that day. No code
-stands yet. Its times and sizes may still move before the code is merged, and nothing else should.
+**Status:** DRAFT of 2026-12-30, version 1. The operator approved what it does on that day. Its times
+and sizes may still move before the code is merged, and nothing else should.
 
 This page is all that the author of a program needs. A **program** here is any program of yours that
 wants to send messages to one agent and read its replies.
@@ -157,7 +157,7 @@ as section 4 says.
 | `busy` | 503 | more than two asks at once, or the server has no room now | after 2 seconds |
 | `program_ended` | 403 | its owner or an admin ended the program | no |
 | `owner_may_not` | 403 | its owner may not talk to this agent any more | no, until a person changes that |
-| `malformed` | 400 | the ask is not of this page's shape | no, mend it |
+| `malformed` | 400 | the ask is not of this page's shape, or its body has more than 1048576 bytes | no, mend it |
 | `text_too_long` | 400 | with `bytes` and `most` | with a shorter text |
 | `number_unknown` | 404 | asked for a number that was never sent | no |
 | `number_used` | 409 | the number stands with another run or text | with a higher number |

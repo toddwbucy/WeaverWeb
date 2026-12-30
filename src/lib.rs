@@ -19,6 +19,9 @@ pub mod alerting;
 mod alerting_deadline_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod alerts_tests;
+pub mod analysis;
+#[cfg(test)]
+mod analysis_tests;
 pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;

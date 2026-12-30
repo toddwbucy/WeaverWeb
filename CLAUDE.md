@@ -215,6 +215,10 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
   than six hours that no connection holds (#139), so a stopped suite's leftovers go with a
   later run. The older shape `wwt_<16 hex>` is never swept, and a database kept on purpose
   is renamed out of the shape.
+- **The analysis program** (Spec 7.14, `src/analysis.rs`): `install/weaver-analysis.sh <folder>`
+  builds `weaver-analysis` from the one commit of WeaverAnalysis that the script pins. Its own tests
+  read the program's path from `WEAVER_ANALYSIS` and print `skipped:` without it, so a whole gate
+  sets it.
 - **Single test:** `cargo test --lib store::read::tests::<name>`. Add `-- --nocapture` to see
   skip notices.
 - **Compile-fail pins** are doctests in `src/store/key.rs` and `src/store/experiment.rs`. Run

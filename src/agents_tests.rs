@@ -226,6 +226,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
                 policy.clone(),
                 crate::analysis::Program::at(program.into()),
                 cfg.trace_store.clone(),
+                crate::marks::Marks::at(cfg.marks_dir.clone()),
             ),
         ))
         .with_state(fresh.store.clone()),
@@ -370,6 +371,10 @@ impl Rig {
     /// temporary directory and never the default.
     pub(crate) fn trace_store(&self) -> std::path::PathBuf {
         server_config(self.dir.path(), self.listener.address()).trace_store
+    }
+
+    pub(crate) fn marks_dir(&self) -> std::path::PathBuf {
+        server_config(self.dir.path(), self.listener.address()).marks_dir
     }
 
     /// **The authority's folder the rig's config names**, a folder of its

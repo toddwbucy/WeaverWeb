@@ -16,12 +16,12 @@ use crate::passkeys_tests::authenticator;
 use crate::verbs_tests::{Operated, operated};
 
 const TALK: &str = include_str!("../tests/fixtures/a-garden-talk.ndjson");
-const FIRST: &str = "2026-12-20T09:15:00.000Z-a1-0000000000000001";
-const SECOND: &str = "2026-12-28T16:40:00.000Z-a1-0000000000000002";
+pub(crate) const FIRST: &str = "2026-12-20T09:15:00.000Z-a1-0000000000000001";
+pub(crate) const SECOND: &str = "2026-12-28T16:40:00.000Z-a1-0000000000000002";
 
 /// The feed lines of a run whose events are `events`, each chained to the
 /// line before it, ended by an `end` line where `ended`.
-fn chained(run: &str, events: &[&str], ended: bool) -> String {
+pub(crate) fn chained(run: &str, events: &[&str], ended: bool) -> String {
     let started = &run[..24];
     let head = format!(r#""run":{{"started":"{started}","on_full":"mark_gap","buffer":33554432}}"#);
     let of_events = events.iter().map(|event| format!(r#""event":{event}"#));
@@ -38,7 +38,7 @@ fn chained(run: &str, events: &[&str], ended: bool) -> String {
 }
 
 /// The events of one run of the talk.
-fn events(run: &str) -> Vec<&'static str> {
+pub(crate) fn events(run: &str) -> Vec<&'static str> {
     let named = format!(r#""run":"{run}""#);
     let of_run = |line: &&str| line[..120].contains(&named);
     TALK.lines().filter(of_run).collect()
@@ -46,7 +46,7 @@ fn events(run: &str) -> Vec<&'static str> {
 
 /// A run laid as the catch lays one: its row, and its file with `after`
 /// behind the bytes that the row commits.
-async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after: &str) {
+pub(crate) async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after: &str) {
     let feed = "tf-00000000000000f1";
     sqlx::query(
         "INSERT INTO trace.feed (feed_id, agent_id, instance, place) \
@@ -80,7 +80,7 @@ async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after: &str) {
 
 /// The rig with both runs of the talk, or none where the suite has no
 /// database or no program.
-async fn talked(test: &str) -> Option<Operated> {
+pub(crate) async fn talked(test: &str) -> Option<Operated> {
     installed(test)?;
     let o = operated(&["show"]).await?;
     for (run_n, run) in [(1, FIRST), (2, SECOND)] {
@@ -89,19 +89,19 @@ async fn talked(test: &str) -> Option<Operated> {
     Some(o)
 }
 
-async fn asked(o: &Operated, query: &str, session: &str) -> (StatusCode, String) {
+pub(crate) async fn asked(o: &Operated, query: &str, session: &str) -> (StatusCode, String) {
     let uri = format!("/workbench/analysis/{}{query}", o.karl);
     let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, session).await;
     (status, page)
 }
 
-async fn page(o: &Operated, query: &str) -> String {
+pub(crate) async fn page(o: &Operated, query: &str) -> String {
     let (status, page) = asked(o, query, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{query}: {page}");
     page
 }
 
-fn turn(run: &str, turn: &str) -> String {
+pub(crate) fn turn(run: &str, turn: &str) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("run", run)
         .append_pair("turn", turn)
@@ -110,7 +110,7 @@ fn turn(run: &str, turn: &str) -> String {
 }
 
 /// The words of `page` between its tags, one space between two of them.
-fn words(page: &str) -> String {
+pub(crate) fn words(page: &str) -> String {
     let mut out = String::new();
     for piece in page.split('<').skip(1) {
         out.push_str(piece.split_once('>').map_or("", |(_, text)| text));
@@ -120,14 +120,14 @@ fn words(page: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn holds(page: &str, all: &[&str]) {
+pub(crate) fn holds(page: &str, all: &[&str]) {
     let said = words(page);
     for one in all {
         assert!(said.contains(one), "{one:?} is not in: {said}");
     }
 }
 
-fn lacks(page: &str, none: &[&str]) {
+pub(crate) fn lacks(page: &str, none: &[&str]) {
     let said = words(page);
     for one in none {
         assert!(!said.contains(one), "{one:?} is in: {said}");

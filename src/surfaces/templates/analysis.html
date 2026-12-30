@@ -18,10 +18,10 @@
     <a class="talk-head" href="{{ newer }}">Newer conversations</a>
     {%- endif %}
     {%- for row in rows %}
-    <a class="talk-head" href="{{ row.href }}"{% if row.open.is_some() %} aria-expanded="true"{% endif %}>{{ row.began }}{% if let Some(turns) = row.turns %} <small>{{ turns }}</small>{% endif %}</a>
+    <a class="talk-head" href="{{ row.href }}"{% if row.open.is_some() %} aria-expanded="true"{% endif %}>{{ row.began }}{% if let Some(turns) = row.turns %} <small>{{ turns }}</small>{% endif %} <small{% if row.open.is_some() %} id="look-open-marked"{% endif %}>{{ row.marked }}</small></a>
     {%- if let Some(turns) = row.open %}
     {%- for t in turns %}
-    <a class="turn-pick{% if t.here %} here{% endif %}" href="{{ t.href }}"{% if t.here %} aria-current="true"{% endif %}><time>{{ t.at }}</time><span>{{ t.label }}</span>{% if let Some(note) = t.note %}<small>{{ note }}</small>{% endif %}</a>
+    <a class="turn-pick{% if t.here %} here{% endif %}" href="{{ t.href }}"{% if t.here %} aria-current="true"{% endif %}><time>{{ t.at }}</time><span>{{ t.label }}</span>{% if let Some(note) = t.note %}<small>{{ note }}</small>{% endif %}<small{% if t.here %} id="look-here-marks"{% endif %}>{{ t.marks }}</small></a>
     {%- endfor %}
     {%- endif %}
     {%- endfor %}
@@ -43,9 +43,17 @@
     {%- endif %}
   </div>
 </section>
+{%- if let Some(side) = side %}
+{{ side|safe }}
+{%- else %}
+<section class="look-marks" aria-labelledby="look-marks-title">
+  <h2 id="look-marks-title">Your marks</h2>
+  <div class="bench-box"><p>Open a turn to mark it.</p></div>
+</section>
+{%- endif %}
 </div>
 <div class="bench-foot" id="bench-foot">
-  <span>Keys: Up and Down go to another turn.</span>
+  <span>Keys: Up and Down go to another turn, N writes a note, Escape leaves a box.</span>
   {% include "workbench_go.html" %}
 </div>
 <script src="/assets/surfaces/analysis.js" defer></script>

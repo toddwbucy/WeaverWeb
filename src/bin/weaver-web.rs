@@ -566,6 +566,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                 policy.clone(),
                 weaver_web::analysis::Program::beside()?,
                 cfg.trace_store.clone(),
+                weaver_web::marks::Marks::at(cfg.marks_dir.clone()),
             )),
         ))
         // **The Hugging Face account and the model cache** (Spec 2.15): a

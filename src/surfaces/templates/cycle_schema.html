@@ -2,9 +2,10 @@
     version, the staged one and the one laid, each with its source; on
     `open=schema` the library with Load this version, a GET that changes
     nothing, the version's parts as links, the two Adds of the fixed
-    tables, Stage this version, New template and Lay the schema; on a part, its form. Every form is a plain post that says
-    which of two acts it is, a save or an ask of the agent, and one that
-    does not apply is drawn disabled with its reason, never hidden. A save
+    tables, Stage this version, New template and Lay the schema; on a part,
+    its form. Every form is a plain post that says which of two acts it is,
+    a save or an ask of the agent, and one that does not apply is drawn
+    disabled with its reason, never hidden. A save
     form and the version picker are marked `data-keep`, and a save form
     `data-unsaved` where it holds what a refused save typed, so a turn
     drawn in place keeps it (cycle.js). The
@@ -70,6 +71,7 @@
     <button type="submit" class="verb">Add the vocabulary tables</button>
   </form>
   {%- endif %}
+  <p class="note">{{ s.save_act }}</p>
   <p class="note">{{ o.fixed_said }}</p>
   <p class="crumb">Named queries</p>
   <ul class="schema-list" id="schema-queries">

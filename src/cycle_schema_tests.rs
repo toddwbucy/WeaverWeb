@@ -29,7 +29,7 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_schema::{
     FILE_PATH, FIXED_PATH, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID, NEW_PATH, NO_SUCH_PART,
     NONE_LAID, NONE_STAGED, NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE, RULES_IN_THE_FILE, SAVE_ACT,
-    STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH, TRANSLATES,
+    STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH, TRANSLATES, UNREADABLE,
 };
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::{Fixed, NOT_GRANTED};
@@ -209,6 +209,24 @@ fn disabled(label: &str, id: &str, why: &str) -> String {
     format!(
         "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"{id}\">{label}</button><span class=\"why\" id=\"{id}\">{why}</span>"
     )
+}
+
+/// **What pressing the form `id` sends**, read from the page: its address,
+/// and its hidden fields as a body.
+fn drawn(page: &str, id: &str) -> (String, String) {
+    let held = |tag: &str, name: &str| {
+        let from = tag.split_once(&format!(" {name}=\"")).unwrap().1;
+        from.split_once('"').unwrap().0.to_owned()
+    };
+    let mark = page.find(&format!(" id=\"{id}\"")).expect(id);
+    let form = &page[page[..mark].rfind("<form").unwrap()..];
+    let form = &form[..form.find("</form>").unwrap()];
+    let fields: Vec<String> = form
+        .split("<input type=\"hidden\"")
+        .skip(1)
+        .map(|tag| format!("{}={}", held(tag, "name"), held(tag, "value")))
+        .collect();
+    (held(form, "action"), fields.join("&"))
 }
 
 /// **Every select of a form the script keeps marks one option**, as the
@@ -1039,6 +1057,15 @@ async fn the_fixed_tables_are_added_from_the_column() {
         let offered = format!("<button type=\"submit\" class=\"verb\">{label}</button>");
         assert!(page.contains(&offered), "{label}: {page}");
     }
+    for (form, which) in [
+        ("schema-routes-form", "routes"),
+        ("schema-vocabulary-form", "vocabulary"),
+    ] {
+        let sent = (fixed_at.clone(), add(first, 2, which).unwrap());
+        assert_eq!(drawn(&page, form), sent);
+        let above = &page[..page.find(form).unwrap()];
+        assert!(above.contains(NEW_AGENT_SAID), "{form}: {page}");
+    }
 
     let (status, headers, body) = plain(&r, "POST", &fixed_at, add(first, 2, "routes"), &bea).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
@@ -1078,6 +1105,13 @@ async fn the_fixed_tables_are_added_from_the_column() {
         let added = shape.name != schema_file::fixed::QUERIES;
         assert_eq!(file.table(shape.name).is_some(), added, "{}", shape.name);
     }
+    let (_, _, page) = plain(&r, "GET", &column(&r, "schema", &v4), None, &bea).await;
+    let held = Fixed::Vocabulary.held();
+    let off = disabled("Add the vocabulary tables", "schema-vocabulary-why", held);
+    assert!(page.contains(&off), "{page}");
+    let (status, _, page) = plain(&r, "POST", &fixed_at, add(&v4, 4, "vocabulary"), &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(page.contains(held), "{page}");
 
     let (status, _, body) = plain(&r, "POST", &fixed_at, add(first, 4, "routes"), &r.cay).await;
     assert_eq!(
@@ -1103,6 +1137,48 @@ async fn the_fixed_tables_are_added_from_the_column() {
     );
 }
 
+/// **A version that does not read under today's rules offers no act that
+/// would read it** (Spec 6.5, act c): both Adds and New template stand
+/// disabled with the reason, and a New template of it is refused.
+///
+/// Perturbation (measured 2026-12-30): offer New template on such a
+/// version, and the disabled one is not found.
+///
+/// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[tokio::test]
+async fn a_version_that_does_not_read_offers_no_add_and_no_template() {
+    let Some(r) = rigged().await else {
+        return;
+    };
+    let old = "sv-00000000000000aa";
+    sqlx::query(
+        "INSERT INTO schema_version (version_id, schema_id, version, text, sha256, bytes, source) \
+         SELECT $1, $2, 3, t, encode(sha256(convert_to(t, 'UTF8')), 'hex'), octet_length(t), \
+         'template' FROM (SELECT 'no schema'::text AS t) x",
+    )
+    .bind(old)
+    .bind(TEMPLATE_1_SCHEMA)
+    .execute(&r.o.rig.store().pool)
+    .await
+    .unwrap();
+    let bea = r.o.bea_session.clone();
+    let (status, _, page) = plain(&r, "GET", &column(&r, "schema", old), None, &bea).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for (label, id) in [
+        ("Add routes", "schema-routes-why"),
+        ("Add the vocabulary tables", "schema-vocabulary-why"),
+        ("Make the template", "schema-new-why"),
+    ] {
+        assert!(
+            page.contains(&disabled(label, id, UNREADABLE)),
+            "{label}: {page}"
+        );
+    }
+    let form = format!("name=Mine&from={old}");
+    let (status, _, page) = plain(&r, "POST", &at(&r, NEW_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+}
+
 /// **A new template is made from the version loaded** (Spec 6.5, act c): its
 /// version 1 the bytes of that version and not of the newest, and the column
 /// opens on it; a name taken is refused 409 with the name kept; an observer
@@ -1123,6 +1199,16 @@ async fn a_new_template_is_made_from_the_column() {
     let new_at = at(&r, NEW_PATH);
     let form = |name: &str| Some(format!("name={name}&from={TEMPLATE_1_VERSION}"));
     let before = records_of(&s, &[NEW]).await.len();
+    let (_, _, page) = plain(
+        &r,
+        "GET",
+        &column(&r, "schema", TEMPLATE_1_VERSION),
+        None,
+        &bea,
+    )
+    .await;
+    let sent = (new_at.clone(), format!("from={TEMPLATE_1_VERSION}"));
+    assert_eq!(drawn(&page, "schema-new-form"), sent);
     let (status, headers, body) = plain(&r, "POST", &new_at, form("Nodes"), &bea).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let made = led_to(&headers);
@@ -1137,7 +1223,7 @@ async fn a_new_template_is_made_from_the_column() {
     );
     assert_eq!(version.based_on.as_deref(), Some(TEMPLATE_1_VERSION));
     let (_, _, page) = plain(&r, "GET", &column(&r, "schema", &made), None, &bea).await;
-    assert!(page.contains("<span>Nodes</span>"), "{page}");
+    assert!(page.contains("Loaded: Nodes v1 "), "{page}");
 
     let (status, _, page) = plain(&r, "POST", &new_at, form("nodes"), &bea).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");

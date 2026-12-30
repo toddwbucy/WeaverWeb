@@ -92,7 +92,7 @@ pub const STAGE_ACT: &str = "Staging writes Weaver Web's store and reaches no ag
 pub const LAY_ACT: &str = "Lay the schema asks the agent, and is answered only while the agent is down. It hands the staged version's file to the agent once: no lay replaces a schema laid.";
 /// Beside the Adds of the fixed tables: what they write, and what a lay
 /// needs.
-pub const FIXED_SAID: &str = "Every laid schema declares routes, and the eight vocabulary tables come together or not at all. An Add saves the next version, written whole as a form's save, each table in the one shape every agent holds.";
+pub const FIXED_SAID: &str = "Every laid schema declares routes, and the eight vocabulary tables come together or not at all. An Add saves the next version with the tables in the one shape that every agent holds. It writes the whole file afresh, without the file's comments or layout.";
 /// Beside New template: what it makes.
 pub const NEW_ACT: &str = "A new template starts as version 1 with the bytes of the version loaded. It writes Weaver Web's store and reaches no agent.";
 /// A form the person's grants do not carry.
@@ -866,7 +866,7 @@ pub(crate) async fn column(
                 routes_why: fixed_why(Fixed::Routes),
                 vocabulary_why: fixed_why(Fixed::Vocabulary),
                 fixed_said: FIXED_SAID,
-                new_why: (!may_write).then_some(NOT_IN_ROLES),
+                new_why: (!may_write).then_some(NOT_IN_ROLES).or(unreadable),
                 new_act: NEW_ACT,
                 new_name: kept.new_name.clone().unwrap_or_default(),
                 queries: file

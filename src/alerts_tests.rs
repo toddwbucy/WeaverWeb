@@ -11,17 +11,17 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::admin_tests::{form, send_as, signed_in};
-use crate::agents_tests::Rig;
+use crate::agents_tests::{Connector, Rig};
 use crate::alerting::Failure;
 use crate::host;
-use crate::link::frames::{FromClient, Plane, TurnFault, VerbOutcome};
+use crate::link::frames::{FromClient, Plane, Position, TurnFault, VerbOutcome};
 use crate::link::listener::AskPoint;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::alerts::{Alert, AlertKind, Raise};
 use crate::verbs_tests::{
-    Operated, SAID, admitted_admin, ask, assert_fragment, close, dial_gate, no_frame, operated,
-    operated_with, place, send_hx, take_turn, take_verb,
+    Operated, SAID, admitted_admin, answer, ask, assert_fragment, close, dial_gate, no_frame,
+    operated, operated_with, place, readmitted_admin, send_hx, take_turn, take_verb,
 };
 
 /// The agent's alerts, open first, newest first.
@@ -1090,7 +1090,7 @@ async fn wait_body(
 /// gate-con down" on karl's page, which re-fetches it as karl's, and on no
 /// page about no one agent; karl's row on the Agents list reads
 /// "gate-con down", then "connected" once gate-con is admitted, "admin-con
-/// down" once admin-con is cut, and "offline" once both are, as the
+/// down" once admin-con is cut, and "not connected" once both are, as the
 /// register reads it to the admin; the fragment
 /// says admin-con's banner and clears once it is admitted again. A person
 /// holding no grant sees none of it, and a page from before the scoping,
@@ -1099,7 +1099,7 @@ async fn wait_body(
 /// Perturbations (measured 2026-12-10): drop the grant scoping of the
 /// unavailable planes, and a person holding no grant sees karl's banners;
 /// draw every granted agent's banners on an agent's page, and jane's page
-/// carries karl's; read "offline" as "connected", and the row with neither
+/// carries karl's; read "not connected" as "connected", and the row with neither
 /// plane connected reads connected.
 #[tokio::test]
 async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows() {
@@ -1154,8 +1154,8 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
     let (_, _, list) = send_as(&app, "GET", "/agents", None, &bea).await;
     assert!(row(&list, "gate-con down", "hold"), "{list}");
     assert!(
-        list.contains("box-b/jane</a>") && !row(&list, "offline", "hold"),
-        "jane offline, karl not: {list}"
+        list.contains("box-b/jane</a>") && !row(&list, "not connected", "hold"),
+        "jane not connected, karl otherwise: {list}"
     );
     let (_, _, theirs) = send_as(&app, "GET", &banners, None, &dan).await;
     assert!(!theirs.contains("unavailable"), "{theirs}");
@@ -1207,13 +1207,22 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
         b.contains("gate-con down")
     })
     .await;
-    wait_body(&app, &bea, "/agents", "karl offline", |b| {
-        row(b, "offline", "hold")
+    wait_body(&app, &bea, "/agents", "karl not connected", |b| {
+        row(b, "not connected", "hold") && karls(b).contains("</span> last heard 20")
     })
     .await;
     // The register says the same of the row, to the admin.
     let (_, _, register) = send_as(&app, "GET", "/admin/agents", None, &ada).await;
-    assert!(row(&register, "offline", "hold"), "{register}");
+    assert!(row(&register, "not connected", "hold"), "{register}");
+    // And its own page says what of it is not known, on the page and in the
+    // fragment that it reads again.
+    for uri in [karl_page.clone(), format!("{karl_page}/run")] {
+        let (_, _, page) = send_as(&app, "GET", &uri, None, &bea).await;
+        assert!(
+            page.contains("<tr><th>Now</th><td><span class=\"status hold\">not connected</span> Its machine is off, or cannot be reached, or its connectors do not run. Weaver Web cannot tell which."),
+            "{uri}: {page}"
+        );
+    }
     let again = admitted_admin(&admin_config, &["show"]).await;
     wait_body(&app, &bea, &banners, "the admin banner gone", |b| {
         !b.contains("admin-con down")
@@ -1404,6 +1413,255 @@ async fn an_answer_refused_at_the_door_raises_its_acts_unknown() {
         "{found:#?}"
     );
     let _ = placed.await.unwrap();
+}
+
+/// The row's load state set as if admin's word had landed, with a
+/// transition beside it where `moving`.
+async fn stand(rig: &Rig, karl: &str, state: Option<&str>, moving: bool) {
+    sqlx::query(
+        "UPDATE agent SET load_state = $2, in_transition_at = \
+         CASE WHEN $3 THEN now() END WHERE agent_id = $1",
+    )
+    .bind(karl)
+    .bind(state)
+    .bind(moving)
+    .execute(&rig.store().pool)
+    .await
+    .unwrap();
+}
+
+/// The teardown of a plane's connection, waited for on the row.
+async fn down(rig: &Rig, karl: &str, plane: Plane) {
+    let id: AgentId = karl.parse().unwrap();
+    for _ in 0..500 {
+        let row = rig.store().agent(&id).await.unwrap().unwrap();
+        let up = match plane {
+            Plane::Admin => row.admin.connected,
+            Plane::Gate => row.gate.connected,
+        };
+        if !up {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{plane} still connected");
+}
+
+/// An answer of admin's to an ask, from the fake admin-con.
+async fn say(c: &mut Connector, id: u64, verb: &str, object: serde_json::Value, exit: i32) {
+    c.send(FromClient::Verb {
+        id,
+        outcome: Some(answer(verb, object, exit)),
+        error: None,
+    })
+    .await;
+}
+
+/// The one `lost_contact` alert on `plane`, once it counts `count` losses,
+/// and never more.
+async fn losses(rig: &Rig, karl: &str, plane: &str, count: i32, what: &str) {
+    let one = |a: &Alert| a.kind == "lost_contact" && a.subject == plane;
+    let found = wait_alerts(rig, karl, what, |a| {
+        a.iter().any(|x| one(x) && x.occurrences >= count)
+    })
+    .await;
+    let counted: Vec<_> = found.iter().filter(|a| one(a)).collect();
+    assert_eq!(counted.len(), 1, "{what}: {found:#?}");
+    assert_eq!(counted[0].occurrences, count, "{what}");
+}
+
+/// **Contact lost with an agent at rest raises nothing** (Spec 2.14; the
+/// Planner's answer of 2026-12-30), on either plane, gate-con's a moment
+/// after admin-con's too, and after a `load` that admin refused. The one
+/// worker applies in order and the last loss is a loud one, a `load` in
+/// flight, whose own `unknown` is raised after it, so once that stands every
+/// loss before it was applied, and the count is exact.
+///
+/// Perturbations (measured 2026-12-30): raise each loss, and the agent at
+/// rest raises; read no present reading, and gate-con's loss after
+/// admin-con's is silent under the `load` that is loud here; pass over a
+/// refusal, and the loss after the refused `load` raises.
+#[tokio::test]
+async fn contact_lost_with_an_agent_at_rest_raises_nothing() {
+    let Some(o) = operated(&["show", "load"]).await else {
+        return;
+    };
+    let gate = dial_gate(&o).await;
+    let Operated {
+        rig,
+        karl,
+        admin_config,
+        gate_config,
+        admin_con,
+        bea_session,
+        ..
+    } = o;
+    stand(&rig, &karl, Some("unloaded"), false).await;
+    drop(gate);
+    down(&rig, &karl, Plane::Gate).await;
+    let gate = Connector::redial(&gate_config, &[], false).await;
+    drop(admin_con);
+    down(&rig, &karl, Plane::Admin).await;
+    drop(gate);
+    down(&rig, &karl, Plane::Gate).await;
+
+    let mut c = readmitted_admin(&admin_config, &["show", "load"]).await;
+    stand(&rig, &karl, Some("unloaded"), false).await;
+    let asked = ask(&rig, &bea_session, &karl, "load");
+    let (id, _, _) = take_verb(&mut c).await;
+    say(&mut c, id, "load", json!({"kind": "not_ready"}), 1).await;
+    let _ = asked.await.unwrap();
+    drop(c);
+    down(&rig, &karl, Plane::Admin).await;
+
+    let mut c = readmitted_admin(&admin_config, &["show", "load"]).await;
+    stand(&rig, &karl, Some("unloaded"), false).await;
+    let asked = ask(&rig, &bea_session, &karl, "load");
+    let _ = take_verb(&mut c).await;
+    drop(c);
+    let _ = asked.await.unwrap();
+    let found = wait_alerts(&rig, &karl, "the load's unknown", |a| {
+        a.iter().any(|x| x.kind == "unknown" && x.subject == "load")
+    })
+    .await;
+    let lost: Vec<_> = found
+        .iter()
+        .filter(|a| a.kind == "lost_contact")
+        .map(|a| (a.subject.as_str(), a.occurrences))
+        .collect();
+    assert_eq!(lost, [("admin", 1)], "{found:#?}");
+}
+
+/// **Contact lost raises its alert wherever the agent may be up** (Spec
+/// 2.14): loaded; in transition; a state never read; and the row reading
+/// `unloaded` where that is not known to be so: a `load` answered whose
+/// state no `show` has read, an admission whose `show` did not answer, a
+/// ceiling that grants no `show`, admin's word that could not be written,
+/// the trace's door just opened, gate-con lost while admin-con runs a
+/// `load`, a `show` that went before the `load`, a teardown the store
+/// did not take, and a `replay` on its way. Each loss is counted once and every one is loud, so a count is
+/// reached by its own loss alone.
+///
+/// Perturbations (measured 2026-12-30): take the row alone for the present
+/// reading, count no `load` or no `replay`, let the door's opening or the failed write leave
+/// the reading, order a `show` and a `load` by when they were asked, forget
+/// that admin-con left where its teardown was not written, or read a
+/// transition or a state never read as at rest, and
+/// the loss of each goes unsaid.
+#[tokio::test]
+async fn contact_lost_where_the_agent_may_be_up_is_raised() {
+    let Some(o) = operated(&["show", "load"]).await else {
+        return;
+    };
+    let gate = dial_gate(&o).await;
+    let Operated {
+        rig,
+        karl,
+        admin_config,
+        admin_con,
+        bea_session,
+        ..
+    } = o;
+    let both = ["show", "load"];
+    let rest = Some("unloaded");
+
+    // Loaded, in transition, never read.
+    let mut c = admin_con;
+    for (count, state, moving) in [(1, Some("idle"), false), (2, rest, true), (3, None, false)] {
+        stand(&rig, &karl, state, moving).await;
+        drop(c);
+        losses(&rig, &karl, "admin", count, &format!("{state:?} {moving}")).await;
+        c = readmitted_admin(&admin_config, &both).await;
+    }
+
+    // gate-con lost while admin-con runs a load, then the load answered and
+    // no `show` after it.
+    stand(&rig, &karl, rest, false).await;
+    let asked = ask(&rig, &bea_session, &karl, "load");
+    let (id, _, _) = take_verb(&mut c).await;
+    drop(gate);
+    losses(&rig, &karl, "gate", 1, "gate-con lost during a load").await;
+    say(&mut c, id, "load", json!({"kind": "loaded"}), 0).await;
+    let _ = asked.await.unwrap();
+    drop(c);
+    losses(&rig, &karl, "admin", 4, "a load answered").await;
+
+    // An admission whose `show` did not answer.
+    let mut c = Connector::redial(&admin_config, &both, false).await;
+    let _ = take_verb(&mut c).await;
+    drop(c);
+    losses(&rig, &karl, "admin", 5, "the admission's show unanswered").await;
+
+    // A ceiling that grants no `show`.
+    drop(readmitted_admin(&admin_config, &["load"]).await);
+    losses(&rig, &karl, "admin", 6, "no show granted").await;
+
+    // Admin's word that the agent is up, which the store did not take.
+    let mut c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    let (listener, id) = (rig.listener.clone(), karl.parse::<AgentId>().unwrap());
+    let shown = tokio::spawn(async move { listener.verb(&id, "show").await });
+    let (id, _, _) = take_verb(&mut c).await;
+    rig.listener.fail_next_land();
+    let up = json!({"kind": "state", "state": "idle"});
+    say(&mut c, id, "show", up, 0).await;
+    let _ = shown.await.unwrap();
+    losses(&rig, &karl, "admin", 7, "a state that was not written").await;
+
+    // The trace's door opened, as a run's start opens it.
+    let mut c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    c.send(FromClient::Door {
+        open: true,
+        wall_ms: chrono::Utc::now().timestamp_millis() as u64,
+        tail: Some(Position {
+            generation: "1:1".into(),
+            offset: 100,
+            digest: "0".repeat(64),
+        }),
+    })
+    .await;
+    let _ = take_verb(&mut c).await;
+    drop(c);
+    losses(&rig, &karl, "admin", 8, "the door opened").await;
+
+    // A `show` that went before the `load`, though it was asked after it.
+    let mut c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    let (reached, release) = rig.listener.pause_ask_at(AskPoint::UnderHold);
+    let asked = ask(&rig, &bea_session, &karl, "load");
+    reached.notified().await;
+    let (listener, id) = (rig.listener.clone(), karl.parse::<AgentId>().unwrap());
+    let shown = tokio::spawn(async move { listener.verb(&id, "show").await });
+    let (id, verb, _) = take_verb(&mut c).await;
+    assert_eq!(verb, "show");
+    let down = json!({"kind": "state", "state": "unloaded"});
+    say(&mut c, id, "show", down, 0).await;
+    let _ = shown.await.unwrap();
+    release.notify_one();
+    let (_, verb, _) = take_verb(&mut c).await;
+    assert_eq!(verb, "load");
+    drop(c);
+    losses(&rig, &karl, "admin", 9, "a show that went before the load").await;
+    let _ = asked.await.unwrap();
+
+    // A teardown the store did not take: raised, and admin-con is gone, so
+    // the reading grows old from there.
+    let c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    let id = karl.parse::<AgentId>().unwrap();
+    assert!(rig.listener.at_rest(&id, Duration::ZERO));
+    rig.listener.fail_next_teardown();
+    drop(c);
+    losses(&rig, &karl, "admin", 10, "a teardown that was not written").await;
+    assert!(!rig.listener.at_rest(&id, Duration::ZERO));
+
+    // A replay loads the agent too.
+    let c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    rig.listener.went(&id, "replay");
+    drop(c);
+    losses(&rig, &karl, "admin", 11, "a replay on its way").await;
 }
 
 /// **A plane's loss is ordered before the restoration that follows it**:

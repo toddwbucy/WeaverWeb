@@ -664,7 +664,7 @@ async fn one_live_connection_per_credential() {
     let uninstalled = std::cell::Cell::new(false);
     let landed = lab
         .store
-        .teardown(&karl.id, Plane::Admin, live - 1, || uninstalled.set(true))
+        .teardown(&karl.id, Plane::Admin, live - 1, |_| uninstalled.set(true))
         .await
         .unwrap();
     assert!(!landed, "a stale teardown writes nothing");

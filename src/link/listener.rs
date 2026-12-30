@@ -2568,6 +2568,9 @@ struct Inner {
     /// again** (Spec 2.14), until the redial takes it. In memory alone: a
     /// server that ended since was down, and that is an outage.
     own_closes: Mutex<HashMap<(AgentId, Plane), tokio::time::Instant>>,
+    /// **Whether each agent's state read last is the present one** (Spec
+    /// 2.14), so contact lost with one at rest raises nothing.
+    rest: super::rest::Rest,
     /// **The agents a build waits on** (Spec 6.6): their empty ceiling is
     /// read again at the first step, whatever step the retry stands at.
     soon: super::checks::Soon,
@@ -3050,6 +3053,7 @@ impl Listener {
                 asked_transfers: crate::link::transfers::Transfers::default(),
                 regrants: Mutex::new(HashMap::new()),
                 own_closes: Mutex::new(HashMap::new()),
+                rest: Default::default(),
                 soon: super::checks::Soon::default(),
                 #[cfg(test)]
                 confirm_bound_ms: AtomicU64::new(0),
@@ -4195,6 +4199,19 @@ impl Listener {
         self.inner.fault_next_entry.store(true, Ordering::Relaxed);
     }
 
+    /// Whether the agent is known to be at rest (`link::rest`).
+    #[cfg(test)]
+    pub(crate) fn at_rest(&self, agent: &AgentId, within: Duration) -> bool {
+        self.inner.rest.known(agent, within)
+    }
+
+    /// An ask of `verb` as gone to the agent, with no frame of it.
+    #[cfg(test)]
+    pub(crate) fn went(&self, agent: &AgentId, verb: &str) {
+        let id = self.inner.next_ask.fetch_add(1, Ordering::Relaxed);
+        self.inner.sends(agent, verb, id, || ());
+    }
+
     /// Make the next teardown's store write fail, once.
     #[cfg(test)]
     pub fn fail_next_teardown(&self) {
@@ -5229,8 +5246,11 @@ impl Inner {
                 stall.notified().await;
             }
         }
-        match tokio::time::timeout(self.silence, tx.send(make(id))).await {
-            Ok(Ok(())) => unsent.disarm(),
+        match tokio::time::timeout(self.silence, tx.reserve()).await {
+            Ok(Ok(permit)) => {
+                self.sends(agent, verb, id, || permit.send(make(id)));
+                unsent.disarm();
+            }
             Ok(Err(_)) => return Err(AskError::NotConnected),
             Err(_) => {
                 tracing::warn!(
@@ -5933,7 +5953,9 @@ impl Inner {
             if let Act::Replay(ask) = &act {
                 crossings.begin(id, ask);
             }
-            permit.send(act.frame(id, &asker.person_id));
+            self.sends(agent, verb, id, || {
+                drop(permit.send(act.frame(id, &asker.person_id)));
+            });
         }
         unsent.disarm();
         // **The commit is bounded too**: past the deadline the transaction
@@ -6345,7 +6367,11 @@ impl Inner {
     async fn reconcile_teardowns(&self) {
         let pending: Vec<(AgentId, Plane, i64)> = self.failed_teardowns.lock().unwrap().clone();
         for (agent, plane, incarnation) in pending {
-            match self.store.teardown(&agent, plane, incarnation, || {}).await {
+            match self
+                .store
+                .teardown(&agent, plane, incarnation, |_| {})
+                .await
+            {
                 Ok(landed) => {
                     tracing::info!(
                         "{agent} ({plane}) incarnation {incarnation}: the deferred teardown {}",
@@ -6789,6 +6815,20 @@ impl Inner {
         }
     }
 
+    /// **An ask's frame put into its connection's channel by `send`**, a
+    /// `load`'s with the number that every ask drawn from then on is past,
+    /// so a `show` is known to be read after it (`link::rest`). A `replay`
+    /// loads the agent too. A refused one may have loaded it first, so its
+    /// refusal ends no doubt, as a refused `load`'s does.
+    fn sends(&self, agent: &AgentId, verb: &str, id: u64, send: impl FnOnce()) {
+        if matches!(verb, LOAD | REPLAY) {
+            let drawn = || self.next_ask.fetch_add(1, Ordering::Relaxed);
+            self.rest.load_sent(agent, id, send, drawn);
+        } else {
+            send();
+        }
+    }
+
     fn next_arrival(&self) -> i64 {
         self.arrival.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -6862,6 +6902,10 @@ impl Inner {
 async fn send(tx: &mpsc::Sender<ToClient>, frame: ToClient) {
     let _ = tokio::time::timeout(Duration::from_secs(5), tx.send(frame)).await;
 }
+
+/// The verb that takes an agent from rest.
+const LOAD: &str = "load";
+const REPLAY: &str = "replay";
 
 /// Why a connection closes when its `show`'s first record could not be
 /// written: the audit's, named so.
@@ -9845,6 +9889,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // closed with a typed refusal so the reconnect asks again.
         let mut admission_show: Option<(u64, tokio::time::Instant)> = None;
         if plane == Plane::Admin {
+            inner.rest.admitted(&agent.agent_id);
             inner.windows.ensure(agent.agent_id.as_str());
             if inner.windows.has_events(agent.agent_id.as_str()) {
                 inner
@@ -10116,7 +10161,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                         )
                                         .await
                                         {
-                                            Bounded::Done(unloaded) => !unloaded,
+                                            // The row reads so of the run
+                                            // that ended, and a `load` no
+                                            // `show` has answered for may
+                                            // have begun another.
+                                            Bounded::Done(unloaded) => {
+                                                !unloaded || inner.rest.load_open(&agent.agent_id)
+                                            }
                                             Bounded::TimedOut => true,
                                             // The bound took the close's one
                                             // signal, so it ends the
@@ -10807,6 +10858,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         && let Some(said) = outcome.answer.as_ref()
                     {
                         let kind = said.get("kind").and_then(|k| k.as_str());
+                        if verb == LOAD && outcome.exit_code == Some(1) {
+                            inner
+                                .rest
+                                .load_refused(&agent.agent_id, id, kind.unwrap_or_default());
+                        }
                         if verb == "show"
                             && kind == Some("state")
                             && said.get("state").and_then(|s| s.as_str()) == Some("unloaded")
@@ -10970,6 +11026,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         reason = "the store was unavailable";
                         break;
                     }
+                    if landing == Landing::Observation && !answer.in_transition() {
+                        inner.rest.shown(&agent.agent_id, id);
+                    }
                     if is_admission {
                         if landing == Landing::Observation {
                             admission_show = None;
@@ -11124,6 +11183,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             };
                             break;
                         }
+                    }
+                    if open {
+                        inner.rest.overtaken(&agent.agent_id);
                     }
                     caught_up = !open || feeds;
                     boundary = tail;
@@ -11466,10 +11528,16 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // lock** (Spec 2.14): a new admission of this plane is decided under
     // that lock too, so its restoration is queued after this loss and the
     // one worker applies them in that order. Not for the server's own
-    // closes.
+    // closes, and **not for an agent at rest** (the Planner's answer of
+    // 2026-12-30): one that is not loaded loses nothing with its machine,
+    // which a person shuts down by hand. The row's word counts only where it
+    // is known to be the present one (`link::rest`).
     let removed = std::sync::atomic::AtomicBool::new(false);
-    let lose = || {
+    let lose = |at_rest: bool| {
         if SERVERS_OWN_CLOSES.contains(&reason) {
+            return;
+        }
+        if at_rest && inner.rest.known(&agent.agent_id, inner.silence * 2) {
             return;
         }
         let connector = match plane {
@@ -11494,11 +11562,14 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             },
         ));
     };
-    let uninstall = || {
+    let uninstall = |at_rest: bool| {
         let mine = inner.remove_if_mine(&key, incarnation);
         removed.store(mine, Ordering::Relaxed);
         if mine {
-            lose();
+            lose(at_rest);
+            if plane == Plane::Admin {
+                inner.rest.left(&agent.agent_id);
+            }
         }
     };
     // **Teardown bound to the incarnation, under the row's lock** (Spec 8):
@@ -11533,6 +11604,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             tracing::error!(
                 "link from {peer}: teardown could not be written, deferred until the store answers: {e:#}"
             );
+            // The row was not read, so the agent is not known to be at rest.
+            let lose = || {
+                lose(false);
+                if plane == Plane::Admin {
+                    inner.rest.left(&agent.agent_id);
+                }
+            };
             if inner.remove_after_error(&key, incarnation, &lose).await {
                 removed.store(true, Ordering::Relaxed);
             }
@@ -12098,6 +12176,9 @@ impl Inner {
     /// Whether the store took the observation or ordered it below the one
     /// it holds; false only where the write failed.
     async fn land(&self, agent: &AgentId, observation: Observation) -> bool {
+        // **A write that does not land leaves the row behind the agent**
+        // (Spec 2.14), so what was read before it stands only once it has.
+        let read = self.rest.overtaken(agent);
         #[cfg(test)]
         if self.fault_next_land.swap(false, Ordering::Relaxed) {
             tracing::error!("{agent}: a test fault made this store write fail");
@@ -12114,8 +12195,10 @@ impl Inner {
             .land_observation(agent, &observation, self.epoch, arrival)
             .await
         {
-            Ok(true) => {
-                if let Some(state) = &observation.load_state {
+            Ok(landed) => {
+                if !landed {
+                    tracing::debug!("{agent}: an observation ordered below the stored one");
+                } else if let Some(state) = &observation.load_state {
                     let mut all = self.stood.lock().unwrap();
                     let stood = all.entry(agent.clone()).or_default();
                     let now = Some(tokio::time::Instant::now());
@@ -12124,10 +12207,7 @@ impl Inner {
                         false => stood.ran = now,
                     }
                 }
-                true
-            }
-            Ok(false) => {
-                tracing::debug!("{agent}: an observation ordered below the stored one");
+                self.rest.stands(agent, read);
                 true
             }
             Err(e) => {

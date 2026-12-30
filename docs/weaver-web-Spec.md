@@ -1193,10 +1193,15 @@ them apart (the review of the stack on 2026-11-28). An admin's row opens the age
 and once paired its Models page, confirmed or not; an agent no setup
 names opens its own page where the admin holds a grant on it, and its row
 on the register where not. **The state word**, in this order: `retired`,
-no plane's credential live; `in transition`; the load state where it is not
-`unloaded`; the setup's step, `waiting for its appliance`, `paired`,
-`declaring` once a model is picked or the placement kept, `confirmed`;
-`unloaded`; `registered`. **A load state or a transition is said only
+no plane's credential live; `in transition`; `loaded`, any load state but
+`unloaded`; the step of a setup that is open, `waiting for its appliance`,
+`paired`, `declaring` once a model is picked or the placement kept;
+`ready`, where the load state is `unloaded`; `confirmed`, a confirmed setup
+whose agent named no state yet; `registered`. **While admin-con
+is not connected a state is only the last word**, and is said so: `loaded
+when last heard`, `not loaded when last heard`, `in transition when last
+heard` (the operator's approval of 2026-12-30). A row that is "not connected"
+says when it was last heard, the end of the later of its connections. **A load state or a transition is said only
 under a grant**, as the register page shows no agent's state (section
 2.13): without one, the word comes from the register and the setup alone.
 An agent's open alerts stand beside its word as a fail status under a grant,
@@ -3193,13 +3198,36 @@ written or at the teardown:
   reason, "closed by revocation, rotation or halt") and a row naming another
   connection raise nothing; a duplicate's refusal is never admitted and has
   no teardown. The connector dropping, a silent peer, a malformed frame, the
-  store unavailable and an admission left incomplete each raise it. An
-  admission of the plane notes the restoration on the open alert, which
-  stays until acknowledged. **The loss is raised where the connection's
-  entry comes out, under the row's lock**, and a new admission of the plane
-  is decided under that lock too, so a restoration is queued after the loss
-  it restores and the one worker applies them in that order; a note dropped
-  on a full queue drops alone and reorders nothing;
+  store unavailable and an admission left incomplete each raise it. **An
+  agent known to be at rest raises none** (the Planner's answer of
+  2026-12-30, on the operator's approval of that day): nothing is lost with
+  its machine, which a person may shut down by hand, and its row says "not
+  connected" with the last word's time. It is known to be at rest where the
+  load state is `unloaded`, no transition stands, and that reading is the
+  present one (`link::rest`, in memory alone): this server landed a `show`'s
+  state on admin-con's last connection, and since then no `load` was sent
+  but one that admin refused, the trace's door did not open, and no write to
+  the row failed. A `show` sent after a `load` ends its doubt, by the order
+  of the two on the connection and not by when they were asked. A `replay`
+  loads the agent and is a `load` here, but its refusal ends no doubt, since
+  the agent may have been loaded before it. Under a feed
+  no door opens at a load, so a run's end asks a `show` while that doubt
+  stands (section 7.11). A refusal
+  that says the agent runs or that another invocation holds it ends the
+  reading. With admin-con gone, the reading counts for gate-con's loss
+  during two silence bounds more, since a machine shut down takes both
+  connections, each found silent in its own time. Everywhere else the state
+  is not known and the loss is raised, so nothing goes away in silence, a
+  ceiling without `show` raising each one. **What this cannot see**: a
+  `load` run from the agent's machine while the trace's door stays closed,
+  or while admin-con is down, within those two bounds. An alert that stands
+  from before is left as it is. An admission of the plane notes the
+  restoration on the open alert, which stays until acknowledged. **The loss
+  is raised where the connection's entry comes out, under the row's lock**,
+  and a new admission of the plane is decided under that lock too, so a
+  restoration is queued after the loss it restores and the one worker
+  applies them in that order; a note dropped on a full queue drops alone and
+  reorders nothing;
 - `save_point_missed`: the prompt of ruling 2, read from admin's object by
   allow-list: an `unload` refused `save_point_not_taken` whose `missed` is
   `answer`, `finished` or `member_dead`;
@@ -3479,11 +3507,29 @@ other plane, the banner stands there as elsewhere.
 of a different agent): **an agent's status stands on its own rows**
 instead, the Agents list, the register and a setup's pairing rows, one
 word in its status hue from the register row: "connected" (`ok`);
-"offline" where no live plane is connected, "admin-con down" or "gate-con
+"not connected" where no live plane is, "admin-con down" or "gate-con
 down" where one is not (each `hold`); "admin alone", or "admin alone,
 admin-con down" as a fault (section 8); "paired, setup running" (`ok`,
 section 2.12) until either connector's service is first admitted; nothing
 for a retired row.
+**An agent is ready, loaded or not connected, and its page says which of it is
+known** (the operator's approval of 2026-12-30): the first row of the page's
+Load state pane, "Now", one word and one sentence, read again with the pane.
+A connector stands on the agent's machine, so a connected one shows that the
+machine runs. Under a connected admin-con the word is "ready" where the
+agent is not loaded, "loaded" where it is, each with the time it was last
+read at, "in transition", or "connected" where no state was read yet. A
+state read before admin-con connected again stands until the next reading,
+which the `show` of the admission brings where the ceiling grants it. With
+gate-con alone the word is "admin-con down": the machine runs, and nothing
+reads the agent's state. With neither it is "not connected", and the page
+says: "Its machine is off, or cannot be reached, or its connectors do not
+run. Weaver Web cannot tell which." Nothing that this server reads tells
+them apart (section 10). A plane with no live credential is said, since its
+connector could not call in; an agent paired and never heard of says that,
+and nothing of its machine. Where admin-con is not connected the last word
+stands beside, a state or a transition, with its
+time. Contact lost with an agent that was not loaded raises no alert (above).
 A retired agent's planes hold no live credential and show none, and
 nothing shows of an agent the person holds no grant on. The banner is
 derived from the register at the read and clears by itself once the plane
@@ -13062,7 +13108,9 @@ is held here at the feed's `end` line: where the row does not read `unloaded` on
 taken, no `unload` having landed before it, the server asks `show`, under the conditions of a
 door's close and with its re-asks. A run whose worker died, or that the harness ended, writes
 no `unload`, and without this the row would read as loaded until the next connection (measured
-on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`).
+on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`). It asks too where the
+row reads `unloaded` and a `load` was sent that no `show` has answered for: the row may read so of
+the run before, and only the answer ends that doubt (section 2.14).
 
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored
@@ -17694,7 +17742,9 @@ ran.
 | an authorization refusal raises no alert, and no alert is raised on behalf of a person holding no grant on the agent | perturbation in `src/alerts_tests.rs`: raise a `refused` alert for no grant or a grant without the verb, past the authorization's gate as well (either guard alone holds), and a refused person's ask raises one; raise a system refusal whether or not the authorization stood, and a person holding no grant whose ask stalls before the check raises a `refused` alert and an operations-log line on the agent |
 | the server's own `show` in flight at a teardown raises no `unknown` | perturbation in `src/alerts_tests.rs`: keep it among the in-flight unknowns, and a cut with the server's `show` in flight raises an `unknown` beside the lost contact |
 | choosing a prompt's option without a grant answers as an unknown agent | perturbation in `src/alerts_tests.rs`: resolve the alert before the grant check, and a person holding no grant tells a real prompt from an unknown one |
-| a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, offline, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "offline" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time; on the Workbench's pages of the agent being made: draw the never-connected gate-con's banner, and `/availability` with `making` carries it; draw no banner there at all, and jane's admin-con is not said; leave the Load step's page out, and `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come` in `src/workbench_load_tests.rs` finds the banner (each measured 2026-12-28) |
+| an agent is said as ready, loaded or not connected, on the list and on its page; its state is the present one only under a connected admin-con and the last word else; with no connector the page says that a machine that is off, one that cannot be reached and one whose connectors stopped are not told apart | perturbation in `src/surfaces/mod.rs`, `an_agent_is_ready_loaded_or_not_connected`: take admin-con as connected always, on the page or on the list, and an agent that is off reads ready or loaded; leave gate-con out, and a machine that runs reads as one that may be off; say that the machine is off, and the page claims what nobody knows; drop the list's grant, and a state is said to a person holding none; leave a running setup, a revoked admin-con, the last word's transition or the present one's time out, and that case fails; and in `src/navigation_tests.rs`: keep a confirmed setup's step as the list's word, and an unloaded agent never reads ready (each measured 2026-12-30) |
+| contact lost with an agent known to be at rest raises no alert, and one that is loaded, in transition, never read or not known to be at rest does (section 2.14) | perturbations, each measured 2026-12-30: in `src/alerts_tests.rs` `contact_lost_with_an_agent_at_rest_raises_nothing`, raise each loss, or pass over a refused `load`; `contact_lost_where_the_agent_may_be_up_is_raised`, take the row alone for the present reading, count no `load` or no `replay`, let the door's opening or a failed write leave the reading, or read a transition or a state never read as at rest; and in `src/link/rest.rs` `a_reading_stands_until_something_overtakes_it`, leave the reading over an admission, forget that a `load` stood before another, take a refusal by a run that stands as no doubt, keep a refused `load`'s doubt, let a `show` sent before the `load` end it, or read past the bound after admin-con left; also in `src/alerts_tests.rs`, order a `show` and a `load` by when they were asked, or forget that admin-con left where its teardown was not written; and in `src/link/catch_tests.rs` `a_run_that_ends_with_no_unload_is_read_by_show`, ask nothing at a clean `end` under an open `load` |
+| a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, not connected, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "not connected" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time; on the Workbench's pages of the agent being made: draw the never-connected gate-con's banner, and `/availability` with `making` carries it; draw no banner there at all, and jane's admin-con is not said; leave the Load step's page out, and `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come` in `src/workbench_load_tests.rs` finds the banner (each measured 2026-12-28) |
 | a fragment's re-fetch leaves the session's last use as it was | perturbation in `src/alerts_tests.rs`, `a_poll_leaves_the_sessions_last_use_as_it_was`, over the banners, the connectors and Run's panes: refresh the last use at a background read, or read Run's panes through the page's session read, and a poll moves it, so an open tab holds an idle session open |
 | the agent page's load state and verbs are one fragment, re-fetched every 15 s through the grant scoping | perturbation, in `src/transition_tests.rs`, `the_run_panes_re_read_by_themselves`, against the real listener and a fake admin-con: the page wraps both panes in the fragment's trigger; the fragment is the page's own panes, kept from every cache; a state written between two fetches shows at the second, its warnings with it; a person holding no grant reads 404, a malformed identity 400, an ended session 401; drop the trigger from the page, drop the grant check, or render the fragment from another view, and the case fails |
 | an answer refused at the door leaves its act's outcome unknown, and raises its alert | perturbation in `src/alerts_tests.rs`: leave the refused answer's ask out of the teardown's drain, on the admin plane or on the gate plane, and a `load` answered naming another verb, or a turn answered with both a close and a fault, raises only the lost contact |

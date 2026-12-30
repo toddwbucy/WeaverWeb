@@ -6,6 +6,7 @@
     <div class="body flush">
     <table>
       <tbody>
+      <tr><th>Now</th><td><span class="status {{ run.now.hue }}">{{ run.now.word }}</span> {{ run.now.said }}</td></tr>
       <tr><th>Load state</th><td>{{ run.load_state }}</td></tr>
       {%- if !run.transition.is_empty() %}
       <tr><th>Transition</th><td>{{ run.transition }}</td></tr>
@@ -20,7 +21,7 @@
       </tbody>
     </table>
     </div>
-    <footer>The row's facts, each with its own date. Nothing here is inferred from the link being up.</footer>
+    <footer>The first row joins the connectors as they stand with the last state read. The others are the row's facts, each with its own date, and none of those is inferred from a connector being up.</footer>
   </section>
   <section class="pane">
     <header><h2>Verbs</h2><span class="backing built">built</span><span class="source">admin-con, the ceiling it declared</span></header>

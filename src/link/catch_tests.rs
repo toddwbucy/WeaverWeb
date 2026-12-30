@@ -3308,7 +3308,8 @@ async fn said_state(r: &mut Rig, id: u64, state: &str) {
 /// Perturbations (each measured 2026-12-28): ask nothing at an `end`, and
 /// the row reads `active` of an agent that is gone; ask at every `end`, and
 /// a clean unload is asked after; ask whatever the hello stated, and the
-/// older admin-con is asked.
+/// older admin-con is asked. Measured 2026-12-30: ask nothing at a clean
+/// `end` under an open `load`, and the agent is never known to be at rest.
 #[tokio::test]
 async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     let Some(mut r) = rig().await else { return };
@@ -3399,6 +3400,27 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     assert_eq!(shows(&seen), 0, "{seen:?}");
     let agent = r.lab.agent(&r.karl.id).await;
     assert_eq!(agent.state_source.as_deref(), Some("event"), "{agent:?}");
+
+    // Under a `load` that no `show` answered for, the row's `unloaded` may be
+    // of the run before it, so a clean `end` asks too, and the agent is
+    // known to be at rest from its answer on.
+    const HOUR: Duration = Duration::from_secs(3600);
+    r.lab.listener.went(&r.karl.id, "load");
+    let again = [
+        RUN.to_owned(),
+        told(1, "r4", "load"),
+        told(2, "r4", "unload"),
+        END.to_owned(),
+    ];
+    let again = chain(12, &sha256_hex(&clean[3]), &again);
+    for (n, bytes) in (12..).zip(&again) {
+        r.send(I01, n, bytes).await;
+    }
+    let id = shown_asked(&mut r).await;
+    assert!(!r.lab.listener.at_rest(&r.karl.id, HOUR));
+    said_state(&mut r, id, "unloaded").await;
+    taken_all(&mut r).await;
+    assert!(r.lab.listener.at_rest(&r.karl.id, HOUR));
 }
 
 /// **A connection revoked while a run's end is read is closed there** (Spec

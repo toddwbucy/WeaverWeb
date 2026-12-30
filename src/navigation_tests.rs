@@ -312,7 +312,9 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
 /// list every open setup as a row of its own, paired ones too, and the
 /// count of rows fails, since a paired agent is one row; sort the retired
 /// ivan before the live one, and the order fails; drop the retired row's
-/// note, and it is missing.
+/// note, and it is missing; keep a confirmed setup's step as the word
+/// (measured 2026-12-30), and an unloaded mara reads confirmed and not
+/// ready.
 #[tokio::test]
 async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration() {
     let Some(rig) = rig().await else {
@@ -391,8 +393,9 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     };
     // **An agent's row carries its status** beside its word (Spec 2.14, the
     // operator's walk of 2026-12-10): no connector stands in this rig, so
-    // every agent reads offline; a waiting setup and a retired row carry none.
-    let off = |state: &str| format!("{state} <span class=\"status hold\">offline</span>");
+    // every agent reads as not connected, and
+    // mara's state as the last word of it; a waiting setup and a retired row carry none.
+    let off = |state: &str| format!("{state} <span class=\"status hold\">not connected</span>");
     let retired = format!(
         "<td><a href=\"/admin/agents\">box-d/ivan</a> <span class=\"mono\">retired, {ivan}</span></td>\n      <td>retired</td>"
     );
@@ -428,7 +431,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
             talked(
                 &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
-                &off("loaded"),
+                &off("loaded when last heard"),
                 &mara,
             ),
             row(
@@ -455,6 +458,38 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         "{body}"
     );
 
+    // **A made agent reads ready, and not its setup's last step**: a
+    // confirmed setup stands under it for good. Not connected, its state is
+    // the last word.
+    for (connected, state, status) in [
+        (true, "ready", "gate-con down"),
+        (false, "not loaded when last heard", "not connected"),
+    ] {
+        sqlx::query(
+            "UPDATE agent SET load_state = 'unloaded', admin_connected = $2 WHERE agent_id = $1",
+        )
+        .bind(&mara)
+        .bind(connected)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+        let list = page(&rig.app, "/agents", &ada).await;
+        in_order(
+            &list,
+            &[talked(
+                &format!("/setup/{}/models", setups["mara"]),
+                "box-mara/mara",
+                &format!("{state} <span class=\"status hold\">{status}</span>"),
+                &mara,
+            )],
+        );
+    }
+    sqlx::query("UPDATE agent SET load_state = 'loaded' WHERE agent_id = $1")
+        .bind(&mara)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+
     // Without a grant mara's word comes from its setup, confirmed; with
     // one on jane, jane's row opens its page and says its load state.
     let revoked = host::grant_remove(s, &ada_id, "observer", Some(&mara), None).await;
@@ -468,7 +503,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
             talked(
                 &format!("/agents/{jane}"),
                 "box-c/jane",
-                &off("loaded"),
+                &off("loaded when last heard"),
                 &jane,
             ),
             row(
@@ -487,7 +522,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         body.contains(&talked(
             &format!("/agents/{mara}"),
             "box-mara/mara",
-            &off("loaded"),
+            &off("loaded when last heard"),
             &mara
         )),
         "{body}"

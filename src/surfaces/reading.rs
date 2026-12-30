@@ -457,10 +457,12 @@ struct ListRow {
     href: String,
     state: String,
     /// **Its status** (Spec 2.14): where its planes stand, from the
-    /// register row, so an agent switched off reads offline here and is
+    /// register row, so an agent switched off reads as not connected here and is
     /// no banner on another agent's page. None for an open setup with no
     /// row, or a retired agent.
     presence: Option<super::Presence>,
+    /// When it was last heard, on a row that is not connected.
+    heard: Option<String>,
     /// Its open alerts, on an agent the person holds a grant on.
     alerts: i64,
     /// **The open requests a session staged that the person may carry
@@ -484,40 +486,63 @@ pub const STRANDED: &str = "a staged request no one here can carry out";
 /// under a grant** (Spec 2.13): without one the word comes from the
 /// register and the setup alone, as the register page shows no agent's
 /// state. In order: retired; in transition; the load state where it is
-/// not `unloaded`; the setup's step (waiting for its appliance, paired,
-/// declaring, confirmed); `unloaded`; registered.
+/// not `unloaded`, as `loaded`; the setup's step while it is open (waiting
+/// for its appliance, paired, declaring); `ready`; confirmed; registered.
+/// **While admin-con is not connected a state is the last word and says
+/// so**, "loaded when last heard", and none reads as `ready` (the operator's
+/// approval of 2026-12-30).
 pub(crate) fn state_word(
     agent: Option<&Agent>,
     setup: Option<(&crate::store::setup::Setup, bool)>,
     granted: bool,
 ) -> String {
-    let load = agent
-        .filter(|_| granted)
-        .and_then(|a| a.load_state.as_deref());
+    // A machine paired in another's place has not been heard of: the row's
+    // state is of the one before it.
+    let granted = granted && !agent.is_some_and(|a| a.setup_running);
+    let loaded = agent.filter(|_| granted).and_then(super::loaded);
+    let up = agent.is_some_and(super::admin_up);
     if let Some(a) = agent {
         if a.gate.state != CredentialState::Live && a.admin.state != CredentialState::Live {
             return "retired".to_owned();
         }
         if granted && a.in_transition_at.is_some() {
-            return "in transition".to_owned();
+            return if up {
+                "in transition"
+            } else {
+                "in transition when last heard"
+            }
+            .to_owned();
         }
     }
-    if let Some(state) = load.filter(|s| *s != "unloaded") {
-        return state.replace('_', " ");
-    }
-    if let Some((setup, declared)) = setup {
-        return if setup.in_pairing_step() {
-            "waiting for its appliance"
-        } else if setup.state == "confirmed" {
-            "confirmed"
-        } else if declared {
-            "declaring"
+    if loaded == Some(true) {
+        return if up {
+            "loaded"
         } else {
-            "paired"
+            "loaded when last heard"
         }
         .to_owned();
     }
-    load.map_or_else(|| "registered".to_owned(), |s| s.replace('_', " "))
+    if let Some((setup, declared)) = setup {
+        let step = if setup.in_pairing_step() {
+            Some("waiting for its appliance")
+        } else if setup.state == "confirmed" {
+            None
+        } else if declared {
+            Some("declaring")
+        } else {
+            Some("paired")
+        };
+        if let Some(step) = step {
+            return step.to_owned();
+        }
+    }
+    match (loaded, up) {
+        (Some(_), true) => "ready",
+        (Some(_), false) => "not loaded when last heard",
+        (None, _) if setup.is_some() => "confirmed",
+        (None, _) => "registered",
+    }
+    .to_owned()
 }
 
 /// **A transition standing, as the pages say it** (Spec 2.12): with no
@@ -635,6 +660,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     href,
                     state: state_word(Some(a), setup, granted),
                     presence: super::presence(a),
+                    heard: super::last_heard(a).map(when),
                     alerts: if granted { open_on(id) } else { 0 },
                     staged: if granted { staged_on(id) } else { 0 },
                     staged_href: format!("/agents/{id}/cycle?open=staged"),
@@ -659,6 +685,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     href: super::setup::declaration_href(setup),
                     state: state_word(None, Some((setup, *declared)), false),
                     presence: None,
+                    heard: None,
                     alerts: 0,
                     staged: 0,
                     staged_href: String::new(),
@@ -739,6 +766,8 @@ struct AgentPage {
 /// warning never outlives the reading it was drawn from.
 struct RunView {
     agent_id: String,
+    /// Where the agent stands, and what of it is not known (Spec 2.14).
+    now: super::Standing,
     load_state: String,
     tuple: String,
     constituents: String,
@@ -867,6 +896,7 @@ impl RunView {
         RunView {
             grants_again,
             agent_id: row.agent_id.as_str().to_owned(),
+            now: super::standing(row),
             load_state: row
                 .load_state
                 .as_ref()

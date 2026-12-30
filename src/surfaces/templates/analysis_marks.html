@@ -37,6 +37,9 @@
     {%- if let Some(plan) = marks.plan %}
     <p class="plan">{{ plan.said }}{% if plan.offered %} <a href="{{ replay_to }}">Replay to here</a>{% endif %}</p>
     {%- endif %}
+    {%- if let Some(play_on) = play_on %}
+    <p class="plan">Take this message anew, in other words if you like, and talk on from there. <a href="{{ play_on }}">Play on from here</a></p>
+    {%- endif %}
     {%- if let Some(open) = marks.open %}
     <input type="hidden" name="open" value="{{ open.mark }}">
     {%- for one in open.boxes %}

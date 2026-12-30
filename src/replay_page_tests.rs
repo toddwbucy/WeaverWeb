@@ -21,7 +21,7 @@ use crate::verbs_tests::{Operated, answer, records};
 
 const LINES: [&str; 4] = ["show", "replay", "unload", "load"];
 
-async fn get(o: &Operated, uri: &str, session: &str) -> (StatusCode, String) {
+pub(crate) async fn get(o: &Operated, uri: &str, session: &str) -> (StatusCode, String) {
     let (status, _, page) = send_as(&o.rig.app, "GET", uri, None, session).await;
     (status, page)
 }

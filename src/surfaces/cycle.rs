@@ -1106,7 +1106,7 @@ pub(crate) async fn page_said(
         opened
     };
     let (mark_class, mark) = mark_said(row.load_state.as_deref());
-    let chat_why = match super::analysis_replaying::stands(&seams.asker, &id) {
+    let chat_why = match super::analysis_replaying::holds_talk(&seams.asker, &id) {
         true => Some(TALK_REPLAYS),
         false => talk_said(
             row.admin_alone(),

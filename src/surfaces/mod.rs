@@ -16,6 +16,7 @@ pub mod alerts;
 pub mod analysis;
 mod analysis_marks;
 mod analysis_plan;
+mod analysis_play_on;
 mod analysis_press;
 pub mod analysis_replay;
 mod analysis_replayed;

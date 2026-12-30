@@ -1822,6 +1822,9 @@ async fn act(
     }
 }
 
+/// Why a turn is not taken while the first one of a talk that plays on waits.
+const FIRST_WAITS: &str = "this agent goes on with a talk from an earlier turn, and the first message of it is still on its way. Send yours once that one has gone";
+
 /// **The ask itself, as [`act`] and the Workbench's Talk place it** (Spec
 /// 2.13, 6.6): every check, the record and the answer, or the refusal drawn
 /// for the pane that asked.
@@ -1894,6 +1897,18 @@ pub(super) async fn asked(
         Ok(None) => return Err(refusal_of(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned())),
         Err(e) => return Err(fault(e)),
     };
+    // **The first message of a talk that plays on goes before any other**
+    // (Spec 6.8). Said to who may send one alone; the ask itself refuses
+    // anybody else, as at any time.
+    if turn && seams.asker.waits_first(&id) {
+        match store.verbs_on(&session.person_id, &id).await {
+            Ok(verbs) if verbs.contains("turn") => {
+                return Err(refusal_of(StatusCode::CONFLICT, FIRST_WAITS.to_owned()));
+            }
+            Ok(_) => {}
+            Err(e) => return Err(fault(e)),
+        }
+    }
     let asker = Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),

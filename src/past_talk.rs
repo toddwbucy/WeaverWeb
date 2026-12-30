@@ -23,6 +23,7 @@ use serde_json::Value;
 use crate::cycle::closed_words;
 use crate::row_change::{self, Came, RowChange};
 use crate::run_bytes::RunBytes;
+use crate::store::catch::RunRow;
 use crate::store::{AgentId, Store};
 
 /// The turns a page opens on.
@@ -127,6 +128,25 @@ pub async fn read(store: &Store, dir: &Path, agent: &AgentId) -> anyhow::Result<
     read_within(store, dir, agent, BOUNDS).await
 }
 
+/// **The latest turns of one run**, for a talk that is in no list of the
+/// agent's conversations: one that plays on from an earlier turn.
+pub async fn of_run(dir: &Path, agent: &AgentId, run: &RunRow) -> anyhow::Result<Option<PastRun>> {
+    let bytes = RunBytes::of(dir, agent.as_str(), run);
+    let (committed, run_n) = (run.file_bytes, run.run_n);
+    let read = move || read_run(bytes, run_n, committed, TURNS, MOST, CHUNK);
+    let found = tokio::task::spawn_blocking(read).await;
+    let found = found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))?;
+    Ok((!found.turns.is_empty()).then(|| PastRun {
+        began: began(run),
+        turns: found.turns,
+    }))
+}
+
+fn began(run: &RunRow) -> Option<DateTime<Utc>> {
+    let started = DateTime::parse_from_rfc3339(run.started.as_deref()?);
+    started.ok().map(|t| t.with_timezone(&Utc))
+}
+
 /// [`read`] within `bounds`.
 pub(crate) async fn read_within(
     store: &Store,
@@ -171,11 +191,7 @@ pub(crate) async fn read_within(
             past.unread |= found.unread;
             if !found.turns.is_empty() {
                 past.runs.push(PastRun {
-                    began: run
-                        .started
-                        .as_deref()
-                        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                        .map(|t| t.with_timezone(&Utc)),
+                    began: began(&run),
                     turns: found.turns,
                 });
             }

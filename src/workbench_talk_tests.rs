@@ -743,7 +743,29 @@ async fn talk_opens_on_the_past_for_every_person_with_a_grant() {
         let next = page[at..].find(words);
         at += next.unwrap_or_else(|| panic!("{words:?}: {page}")) + words.len();
     }
-    assert!(page.contains("may not remember these turns"), "{page}");
+    // What the agent does with earlier turns is said of a loop Weaver Web
+    // knows, and of no other.
+    let chat = &crate::template_library::TEMPLATES[0];
+    assert!(!page.contains(chat.remembers), "{page}");
+    let ran = |sha256: String| {
+        sqlx::query("UPDATE agent SET loop_ran = $1, loop_ran_at = now() WHERE agent_id = $2")
+            .bind(sha256)
+            .bind(&o.karl)
+            .execute(&s.pool)
+    };
+    ran(chat.loop_sha256.to_owned()).await.unwrap();
+    crate::prepare_move_tests::laid(&o, crate::store::schema::TEMPLATE_1_V2_VERSION).await;
+    let page = talk(&o, &cara_session).await;
+    assert!(
+        !page.contains(chat.remembers),
+        "over another schema: {page}"
+    );
+    crate::prepare_move_tests::laid(&o, chat.version_id).await;
+    let page = talk(&o, &cara_session).await;
+    assert!(page.contains(chat.remembers), "{page}");
+    ran("ab".repeat(32)).await.unwrap();
+    let page = talk(&o, &cara_session).await;
+    assert!(!page.contains(chat.remembers), "{page}");
     assert!(page.contains("whose roles carry turn"), "{page}");
     let link = format!(r#"href="/workbench/talk/{}""#, o.karl);
     for uri in ["/agents".to_owned(), format!("/agents/{}", o.karl)] {

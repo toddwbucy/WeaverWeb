@@ -1,6 +1,6 @@
 //! conforms: web-a-turn-is-drawn-live-through-one-trace-reader
 //! conforms: web-a-read-mark-is-a-query-ask
-//! conforms: web-an-event-no-record-marks-is-trace-only
+//! conforms: web-an-unmarked-event-says-what-state-keeps
 //! conforms: web-a-loop-write-is-drawn-landing-as-an-entry
 //!
 //! **The data cycle's reading of the trace** (Spec 6.5, act b): the one
@@ -16,9 +16,9 @@
 //! 2026-12-17): read by the loop, from a `loop.ask` whose `ask` is `query`;
 //! written by the loop, from a `state.write`, its entry drawn in the State
 //! lane's entries card ([`entries`]); a row the loop asked to add, change or
-//! remove; and trace only, every other event. The caught mark arrives with
-//! WeaverAgent's filter (act f), since no behaviour row of the harness's
-//! appends or matches yet.
+//! remove; and every other event, which says what the state keeps of it by
+//! the election its run was loaded with ([`Kept`]). The caught mark arrives
+//! with WeaverAgent's filter (act f).
 //!
 //! What each kind is read for is Spec 6.5's table, from WeaverAgent's
 //! `weaver-trace-Spec` section 3. A member the record lacks is `None`, which
@@ -31,6 +31,9 @@ use tokio::sync::broadcast;
 
 use crate::row_change::{Came, Did};
 use crate::traceview::{RING_CAP, TraceEvent, TraceViews};
+
+mod kept;
+pub use kept::{Election, Kept};
 
 /// **The sentence over a turn whose start has left the window** (Spec 6.5).
 pub const START_LEFT: &str = "The start of this turn has left the window: 10,000 events are kept.";
@@ -158,6 +161,12 @@ impl Reader {
             .find(|e| e.kind.as_deref() == Some("load") && e.run.as_deref() == Some(run))
     }
 
+    /// **What a run's state keeps**: the election its `load` names. None
+    /// where the window does not hold that `load`, or it names none.
+    pub fn election_of(&self, agent: &str, run: Option<&str>) -> Option<Election> {
+        self.load_of(agent, run?).as_ref().and_then(Election::of)
+    }
+
     /// **The latest `load` event the window holds** of the agent, whatever
     /// its run: the load the agent's loops are read against (Spec 6.5, act
     /// d).
@@ -251,9 +260,22 @@ pub enum Mark {
     /// A row of a declared table the loop asked for: a `state.append`,
     /// `state.change` or `state.remove`, written before it ran.
     Row { did: Did, table: Option<String> },
-    /// "no rule catches it, so it stays in the trace only".
-    TraceOnly,
+    /// "no rule makes a row of it; state keeps its content": every other
+    /// event, with what the state keeps of it.
+    Other {
+        /// A rule of the operator's reads events of its kind, so whether one
+        /// made a row of it is not known until the caught mark is built.
+        ruled: bool,
+        kept: Kept,
+    },
 }
+
+/// The mark of an event that no other mark is for, before the election is
+/// read.
+const OTHER: Mark = Mark::Other {
+    ruled: false,
+    kept: Kept::Unknown,
+};
 
 impl Mark {
     /// The mark's word, its class on the page.
@@ -261,14 +283,24 @@ impl Mark {
         match self {
             Mark::Read { .. } => "read",
             Mark::Written { .. } | Mark::Row { .. } => "written",
-            Mark::TraceOnly => "trace-only",
+            Mark::Other { .. } => "other",
         }
     }
 
     /// The mark's sentence.
     pub fn said(&self) -> String {
         match self {
-            Mark::TraceOnly => "no rule catches it, so it stays in the trace only".to_owned(),
+            Mark::Other { ruled, kept } => {
+                let rule = match (kept, ruled) {
+                    // Which rules the run had is not known either.
+                    (Kept::Unknown, _) => return kept.said(),
+                    (_, true) => {
+                        "a rule reads events of this kind, and this page cannot say yet whether one made a row of it"
+                    }
+                    (_, false) => "no rule makes a row of it",
+                };
+                format!("{rule}; {}", kept.said())
+            }
             Mark::Row { did, table } => format!(
                 "the loop asked to {}, and the change_state ask after it says what came of it",
                 did.asked(table.as_deref().unwrap_or("absent"))
@@ -422,8 +454,14 @@ pub fn enter(held: &mut Vec<Entry>, event: &TraceEvent) -> bool {
 pub type Reads = BTreeMap<String, Vec<String>>;
 
 /// **An event's card**, its time taken from `start_ms`, the turn's
-/// `turn.started` `wall_ms`.
-pub fn card(event: &TraceEvent, start_ms: Option<i64>, reads: &Reads) -> Card {
+/// `turn.started` `wall_ms`. `election` is its run's, from
+/// [`Reader::election_of`].
+pub fn card(
+    event: &TraceEvent,
+    start_ms: Option<i64>,
+    reads: &Reads,
+    election: Option<&Election>,
+) -> Card {
     let raw_text = match &event.raw {
         Value::Null => String::new(),
         raw => raw.to_string(),
@@ -435,7 +473,7 @@ pub fn card(event: &TraceEvent, start_ms: Option<i64>, reads: &Reads) -> Card {
             kind: None,
             line: reason.clone(),
             members: Vec::new(),
-            mark: Mark::TraceOnly,
+            mark: OTHER,
             replayed: event.replayed,
             gap: Some(reason.clone()),
             raw: raw_text,
@@ -448,7 +486,10 @@ pub fn card(event: &TraceEvent, start_ms: Option<i64>, reads: &Reads) -> Card {
         _ => None,
     };
     let kind = event.kind.as_deref().unwrap_or("");
-    let (line, members, mark) = read_kind(kind, raw, reads);
+    let (line, members, mut mark) = read_kind(kind, raw, reads);
+    if let (Mark::Other { ruled, kept }, Some(election)) = (&mut mark, election) {
+        (*ruled, *kept) = (election.ruled(kind), election.kept(event));
+    }
     Card {
         seq: event.seq,
         at_ms,
@@ -465,7 +506,7 @@ pub fn card(event: &TraceEvent, start_ms: Option<i64>, reads: &Reads) -> Card {
 /// **What one kind is read for** (Spec 6.5's table): the card's line, the
 /// members read, and the mark.
 fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Mark) {
-    let trace_only = Mark::TraceOnly;
+    let other = OTHER;
     match kind {
         "turn.started" => {
             let m = vec![
@@ -481,7 +522,7 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
                 or_absent(&m[1]),
                 or_absent(&m[3])
             );
-            (line, m, trace_only)
+            (line, m, other)
         }
         "message.user"
         | "message.assistant"
@@ -490,13 +531,9 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
         | "message.restored" => {
             let m = vec![member(raw, "role", "role")];
             let line = format!("a {} message", or_absent(&m[0]));
-            (line, m, trace_only)
+            (line, m, other)
         }
-        "model.request" => (
-            "a prompt went to the model".to_owned(),
-            Vec::new(),
-            trace_only,
-        ),
+        "model.request" => ("a prompt went to the model".to_owned(), Vec::new(), other),
         "model.output" => {
             let m = vec![
                 member(raw, "emission", "emission"),
@@ -507,7 +544,7 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
                 one_line(&or_absent(&m[0])),
                 or_absent(&m[1])
             );
-            (line, m, trace_only)
+            (line, m, other)
         }
         "loop.ask" => loop_ask(raw, reads),
         "state.append" | "state.change" | "state.remove" => {
@@ -547,7 +584,7 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
             });
             let m = vec![("tables", tables)];
             let line = format!("the tables {} were cleared", or_absent(&m[0]));
-            (line, m, trace_only)
+            (line, m, other)
         }
         "match" => {
             let m = vec![
@@ -567,12 +604,12 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
                 or_absent(&m[2]),
                 or_absent(&m[0])
             );
-            (line, m, trace_only)
+            (line, m, other)
         }
         "turn.path" => {
             let m = vec![member(raw, "state", "state")];
             let line = format!("the answer was {}", or_absent(&m[0]));
-            (line, m, trace_only)
+            (line, m, other)
         }
         "turn.closed" => {
             let m = vec![
@@ -581,10 +618,10 @@ fn read_kind(kind: &str, raw: &Value, reads: &Reads) -> (String, Vec<Member>, Ma
                 member(raw, "cause", "cause"),
             ];
             let line = closed_words(m[0].1.as_deref(), m[1].1.as_deref());
-            (line, m, trace_only)
+            (line, m, other)
         }
-        "" => ("an event naming no kind".to_owned(), Vec::new(), trace_only),
-        other => (other.to_owned(), Vec::new(), trace_only),
+        "" => ("an event naming no kind".to_owned(), Vec::new(), other),
+        unread => (unread.to_owned(), Vec::new(), other),
     }
 }
 
@@ -625,7 +662,7 @@ fn loop_ask(raw: &Value, reads: &Reads) -> (String, Vec<Member>, Mark) {
             digest: value_digest,
         }
     } else {
-        Mark::TraceOnly
+        OTHER
     };
     if ask.1.as_deref() == Some("change_state") {
         let payload = raw.get("payload").unwrap_or(&Value::Null);

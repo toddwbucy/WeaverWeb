@@ -36,9 +36,6 @@ use crate::traceview::TraceEvent;
 
 /// The composer's button.
 const SEND: &str = "Send";
-/// What stands above the past: the page remembers more than the agent may.
-const MAY_NOT_REMEMBER: &str =
-    "The agent may not remember these turns: its loop decides what it keeps.";
 /// Where no feed of the agent's trace was ever caught.
 const NOT_KEPT: &str = "No past turn is drawn: this agent's appliance has not sent Weaver Web a trace yet. It does once it is connected.";
 /// Where a file of the trace could not be read.
@@ -652,6 +649,16 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             .ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
         let past = past_talk::read(&store, &seams.cfg.trace_store, &id).await?;
         let kept = store.latest_feed(&id).await?.is_some();
+        // Said of the loop that serves, and of one Weaver Web knows alone:
+        // what another loop does with earlier turns is its writer's to say.
+        // Its queries look through its own schema, so over another schema
+        // laid nothing is said of it either.
+        let (ran, _) = store.loop_ran(&id).await?;
+        let laid = store.schema_laid(&id).await?.map(|laid| laid.version_id);
+        let remembers = ran
+            .and_then(|sha256| crate::template_library::of_loop(&sha256))
+            .filter(|template| laid.as_deref() == Some(template.version_id))
+            .map(|template| template.remembers);
         let shared = store.shared_turn().await?.iter().any(|a| a == id.as_str());
         let admin = store.is_admin(&session.person_id).await?;
         let (tabs, side) = stands(&store, &session.person_id, &row).await?;
@@ -661,17 +668,21 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
         let lost = lost_said(&store, &session.person_id, &row, &events).await?;
         Ok::<_, anyhow::Error>((
-            row, past, kept, shared, admin, side, tabs, chrome, go, no_stop, granted, lost,
+            row, past, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop, granted,
+            lost,
         ))
     };
-    let (row, past, kept, shared, admin, side, tabs, chrome, go, no_stop, granted, lost) =
+    let (row, past, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop, granted, lost) =
         match read.await {
             Ok(read) => read,
             Err(e) => return fault(e),
         };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row);
-    let (runs, past_said) = drawn_past(past, kept, id.as_str(), running.as_ref(), &events);
+    let (runs, mut past_said) = drawn_past(past, kept, id.as_str(), running.as_ref(), &events);
+    if !runs.is_empty() {
+        past_said.extend(remembers);
+    }
     let page = TalkPage {
         here: if admin { "workbench" } else { "agents" },
         who: session.name,
@@ -713,12 +724,8 @@ fn drawn_past(
     if past.unread {
         said.push(UNREAD);
     }
-    if past.runs.is_empty() {
-        if !kept {
-            said.push(NOT_KEPT);
-        }
-    } else {
-        said.push(MAY_NOT_REMEMBER);
+    if past.runs.is_empty() && !kept {
+        said.push(NOT_KEPT);
     }
     let drawn = |turn: PastTurn| {
         let runs = running == Some(&turn.key);

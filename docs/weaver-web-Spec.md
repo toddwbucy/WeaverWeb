@@ -10811,7 +10811,29 @@ This stands until s124's store of the trace holds the turn whole.
 | read by the loop | "the loop read {tables} through {query}, {n} rows back" | a `loop.ask` whose `payload.ask` is `query`: `payload.arguments.name` the query, `payload.value.rows` counted, `payload.value.more` said where true |
 | written by the loop | "the loop wrote the entry {key} through the tee" | a `state.write` record: its `payload.key`, its value `payload.value`, drawn in the State lane's entries card |
 | a row the loop asked for | "the loop asked to add a row to {table} (or to change a row of it, or to remove a row from it), and the change_state ask after it says what came of it", under the word "written by the loop" | a `state.append`, `state.change` or `state.remove` record: its `payload.table` |
-| trace only | "no rule catches it, so it stays in the trace only" | every other event |
+| what state keeps | "no rule makes a row of it; " and one of: "state keeps its {members}", "state keeps all of it", "state keeps that it happened, and none of its words", "it stays in the trace only" | every other event, by the election its run was loaded with (below) |
+
+**What state keeps of an event** (2026-12-30) is said by the election, which the `load` event of
+the event's own run names as `tee`, and by no look into the state. Until this date the page said
+of every such event that it stays in the trace only, which is false wherever a kind is elected:
+the Chat template elects every kind, and the content of what a person and the agent say. The rule
+is WeaverAgent's (`weaver-trace-Spec` section 11, and `distill` in `weaver-trace` at the commit
+`Cargo.toml` pins):
+
+- a `save_point` and an `admin.act` never reach state;
+- a `state.write`, `state.clear`, `state.append`, `state.change`, `state.remove`,
+  `conversation.set`, `message.restored`, and a `message.system` of no turn reach it whole;
+- a `turn.path` and a `match` reach it, where their kind crosses, with none of their words;
+- a `turn.started` reaches it with its `source`, `loop` and `conversation`, those that stand;
+- any other event reaches it where `all_kinds` is true, its kind is in `keys`, or its kind is in
+  `carried`, with those of the elected paths that its payload holds. The card names them.
+
+A load that says it had no state member (`state_member` false) kept nothing. **Of a kind that
+`carried` names, a rule of the operator's reads the events**, and the page says that it cannot say
+yet whether one made a row of this one, which the caught mark will. **Where the window does not
+hold the run's `load`, or that names no election, the page says that what state keeps is not
+known here**, and claims nothing of rules. The pill's word is "kept in state", "noted in state"
+(that it happened), "trace only" or "not known".
 
 **Where a caught mark comes from.** From the agent's own record, never from Weaver Web
 running a rule: WeaverAgent's trace Spec (`weaver-trace-Spec` section 3, at the act head
@@ -10857,7 +10879,7 @@ never a blank.
 The envelope's `run`, `turn`, `sequence`, `kind`, `subsystem`, `causal_parent` and
 `wall_ms` are read on every event. A card opened shows the event's JSON as it came, in
 `pre.raw`. A query's `match` (`action_kind` `named-query`) is a behaviour row's action, not
-the loop's read, and is marked as its record says, trace only.
+the loop's read, and is marked as any other event, by what state keeps of it.
 
 **The filter as the agent holds it today.** The operator's filter is a rule that runs on
 every event as it lands, and WeaverAgent writes its Spec next (the operator's ruling of
@@ -11325,7 +11347,7 @@ the Prepare state page stands until act (e) removes it.
 **Planned by the data cycle** (the operator's ruling of 2026-12-17). Act (a) is this
 section. Act (b) is the view-only page: the address, the four lanes and the band, a live
 turn through the cycle's trace reader, the marks that exist today (read by the loop,
-written by the loop with the State lane's entries card, trace only) and what each kind
+written by the loop with the State lane's entries card, what state keeps) and what each kind
 reads. Act (c) is editing in place. Act (d) builds the faces the operator approved on
 2026-12-18 (a conversation per routes position,
 Install tables, named loops) on this page, after WeaverAgent's act S15-B reaches its main.
@@ -11357,7 +11379,7 @@ the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, 
 `web-a-caught-mark-is-the-agents-state-append`, f;
 `web-a-read-mark-is-a-query-ask`, b;
 `web-a-loop-write-is-drawn-landing-as-an-entry`, b;
-`web-an-event-no-record-marks-is-trace-only`, b;
+`web-an-unmarked-event-says-what-state-keeps`, b;
 `web-a-rule-saved-says-first-it-makes-a-new-agent`, c;
 `web-the-cycle-edits-in-its-left-column-and-its-lanes-carry-links-alone`, c;
 `web-the-loops-text-is-saved-in-place-over-the-head-read`, c;
@@ -11403,13 +11425,13 @@ to: web-a-read-mark-is-a-query-ask
 ```
 
 ```graph
-node: web-an-event-no-record-marks-is-trace-only
+node: web-an-unmarked-event-says-what-state-keeps
 kind: assertion
 tag: perturbation
 
 edge: asserts
 from: weaver-web
-to: web-an-event-no-record-marks-is-trace-only
+to: web-an-unmarked-event-says-what-state-keeps
 ```
 
 ```graph
@@ -11829,8 +11851,13 @@ turns its page placed.
   it, so it is known by what it lacks: the last turn before its run's `unload`, closed clean with
   no reply, holding no `loop.ask` and no fault of the loop's. One that its bound cut, and one read
   before the `unload` stands, is not marked.
-- **It stands beside what the agent remembers and says so**: "The agent may not remember
-  these turns: its loop decides what it keeps."
+- **What the agent does with earlier conversations is said of a loop Weaver Web knows, and of no
+  other** (2026-12-30): where the loop that ran at the last load is a template's, by its digest,
+  and the schema laid is that template's too, since its queries look through it, the template's
+  own words stand above the past. The Chat template's: "The agent can look into its
+  earlier conversations. Begin a message with /remember and say what to look for." Of another
+  loop nothing is said. Until this date every agent's page said that the agent may not remember
+  these turns, which a person reads as a no.
 - **A turn's text still enters no record of this server's**: no row, no log line and no
   error holds it. It stands in the trace, where the agent wrote it.
 - An agent whose trace was never caught draws none and says why. A turn no close ends says so
@@ -18789,7 +18816,7 @@ ran.
 | a channel's conversation on the Loop lane (section 6.5, act d): the channels are the positions the stored `routes` rows hold and nothing else, a set the trace records of another channel not drawn; opening them asks nothing; each says the conversation the window's latest serving run records, its opening's sets, each later change and each turn's `conversation`, the last word standing, a `null` clearing and an absent member saying nothing, a `Seeding` run passed over and a serving run's turn writes not taken for one; a channel none names has no conversation, and a run whose `load` has left the window, a tail of it alone in the window or after the serving run's `load`, cannot be told; a set naming no `conversation` says nothing; a set kept and not yet on the record is said beside it until a load's opening records it, and where the record cannot tell, as one it cannot confirm; after an `install-state`, `install-tables` or `restore` answered `ok`, and only at `ok`, each channel whose last set was kept before it is said emptied, the kept sets and the emptying read at one snapshot, and the button sets each such channel again to its last kept conversation, never a refused one, one at a time, a refusal of one by this server said beside its channel and the next asked; admin's answer is said by its exit, kept at 0, refused at 1 (`invocation_in_flight` in the lock's words), not known at any other; sent and not confirmed is 502, past the silence bound 202 naming each channel asked, the asks running on past it; the heading says the channels were set again only where admin kept every set asked, and one channel's set is headed as one; the set is drawn where `set-conversation` is granted, its channel a choice from the rows, the observer's post refused with its one record and nothing sent, whatever the channel; a channel no route holds, a conversation out of the grammar or a form of another shape is 400, framed, with no frame and no record | perturbations in `src/cycle_channels_tests.rs`, measured 2026-12-18 and again on the rebased tree on 2026-12-19: `the_channels_are_the_routes_positions_and_nothing_else`: draw the channels from the trace's sets too, and channel 9 is drawn; `the_conversation_is_the_serving_runs_last_word`: keep each channel's first word, and channel 0 reads `a`; `what_the_record_cannot_tell_is_said_so`: say a run with no load in the window has no conversation, and the channel does not say it cannot tell; take only a `turn.started` for a run's sign, and a `conversation.set` alone is said no run; draw a kept setting only beside a record, and it is not said where the record cannot tell; drop `seeding_mark`'s turn test, and the serving run with a turn's write is taken for a `Seeding` run; read only the serving run (CodeRabbit on #484), and a later run's set after its `load` shows the serving run's word; take a set naming no `conversation` for a `null`, and it clears the channel; `a_kept_setting_shows_until_the_record_shows_it`: say the kept setting whatever the record shows, and it stands beside the load that took it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: read the last set whether or not it was kept, and channel 5's last kept conversation is said to be the refused one; `the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing`: draw the set whatever the grants, and the observer's column offers it; take a field the form does not carry, or a body on set-again, and the set is asked or set-again says nothing was emptied; answer a channel no route holds as plain text, and the page is not framed; judge the channel whatever the grants, and the observer's set of channel 7 is 400 with no record; `src/cycle_routes_tests.rs`, `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read`: draw the channels' link without the turn, and it names none; measured 2026-12-19: `a_sets_answer_is_said_by_its_exit`: say "not kept" at every exit but 0, and exit 2 is said refused; `sent_and_not_confirmed_is_502_and_past_the_wait_202`: answer 200 where every set was unconfirmed, and the page is not 502; cancel the sets' task at the silence bound (CodeRabbit on #484), and channel 4 is never asked; `a_refusal_of_set_agains_first_channel_lists_them_all`: return at the first refusal, and channel 4 is not listed; `each_emptying_line_empties_at_its_ok_and_set_again_skips_a_later_set`: drop `install-state` or `install-tables` from `EMPTYING`, and its emptying is not said; drop the emptying read's `ok` filter, and the refused `restore` is said; drop set-again's filter by the emptying's time, and the channel set after it is asked again; `the_kept_and_the_emptying_are_read_at_one_snapshot` (CodeRabbit on #484): read at `READ COMMITTED`, and the emptying is read without the keep after it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: head every answer as set again, and the page whose channel 4 was not kept is headed so (2026-12-20); `a_refusal_of_set_agains_first_channel_lists_them_all`: head a single set by set-again's headings, and its refusal says the channels were not set again (2026-12-20) |
 | the tables installed alone from the State lane (section 6.5, act d): the form is drawn where `install-tables` is granted, disabled saying so where installs are switched off (the post 403), offered where the agent is down with what it sends and what it does, drawn with nothing asked and no record, disabled with its reason where the agent is loaded; the observer sees no form and the grant's lack; the install sends the rows Install state sends for the nine tables and `queries` alone, `routes`' approved row spelled as Install state spells it and a table outside the ten not sent; a form of another shape is 400 and one not the install the page showed 409, each with no frame and no record, and the observer's post is refused with its one record, its stale form and its install that cannot be made now 403 with one record each, never 409 or 422, the page saying the grant's lack and nothing of the tables; a refusal before any ask is framed under "Refused here", never under admin's answer, the 409 and the 422 alike; at exit 0 the page names the save point, what was kept and that the channels were emptied, linking the channels' column; a save point this server did not keep is said not kept, and one kept that cannot be read back is said not checked, never not kept; `save_point_not_taken` and `malformed` are said not known, never as the rows refused; a check's refusal names its table, its row by key and its column; the heading says the tables installed only at exit 0, an answer otherwise headed as answered, a 502 or a 202 as asked with no answer read, and a refusal before any ask (admin-con away: 503) as not asked, under "Refused here"; sent and not confirmed is 502, past the server's wait 202 with this page's own sentence; the State lane's links keep the turn shown; the latest tables-form run's clear and each turnless write after it are drawn from the trace, an earlier run's and a turn's write not; a chrome that cannot be read once admin has answered leaves the answer page drawn, never a fault | perturbations in `src/cycle_tables_tests.rs` unless named, each with the dates it was measured: `the_install_form_is_drawn_where_granted_and_the_agent_is_down`: offer the form whatever the load state, and the loaded agent's is not disabled (2026-12-18, 2026-12-19); `the_install_sends_the_rows_install_state_sends`: build the install from no rows, and none can be made, the stale form answered 422 where 409 is due (2026-12-18, 2026-12-19); answer the stale form as plain text, and the page is not framed (2026-12-19); `a_published_save_point_is_shown_and_the_channels_are_said_emptied`: drop the emptied sentence from the answer, and the page does not say it (2026-12-18, 2026-12-19); `a_save_point_not_kept_or_not_read_back_is_said`: read a failed read back as unkept, and the unreadable install's page says it was not kept (2026-12-19); leave an unkept save point unsaid, and the page does not say it was not kept (2026-12-19); `a_refusal_at_the_leave_is_said_not_known`: say them as any other refusal, and the page does not say not known (2026-12-18, 2026-12-19); head every answer as installed, and these pages are headed so, the 502's below too (2026-12-20); `a_check_refusal_names_its_table_row_and_column`: say it without the rows sent, and the row is not named by its key (2026-12-18, 2026-12-19); `an_unconfirmed_install_is_502_past_the_wait_202_and_one_not_made_now_422`: answer every refusal as the link's busy, past the shared answer mapping's 502, and the page is not 502; give the 202 the box's sentence, and the page tells the person to read a box it has not; draw a refusal before any ask under admin's answer, and the 422 is (each 2026-12-20); `the_clear_and_each_row_laid_are_drawn_from_the_trace`: draw every write of the run, and the turn's write is drawn (2026-12-18, 2026-12-19); `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read` in `src/cycle_routes_tests.rs`: link the State lane's tables without the turn shown, and the tables' link drops the turn (2026-12-19); `an_install_refused_before_any_ask_is_headed_not_asked`: class a refusal before the ask as unanswered, and the page is headed asked with no answer read (2026-12-20); `the_grant_of_install_tables_is_judged_before_the_form_and_the_install`: judge the grant on `show`, a line the observer holds, and the observer's stale form is answered 409 (2026-12-20); `an_installs_outcome_is_drawn_though_the_chrome_cannot_be_read`: answer a failed chrome read with a fault, and the page is a 500 (2026-12-20) |
 | where the tables' install is disabled because the agent is loaded, its reason is followed by a plain link to the agent's own page, where Load and Unload stand, and the data cycle page holds no verb form; a form disabled for another reason carries no such link (section 6.5) | `the_install_form_is_drawn_where_granted_and_the_agent_is_down` in `src/cycle_tables_tests.rs`: drop the link from `cycle_page.html`, and it fails "no link to the agent's page beside the reason" (measured 2026-12-24) |
-| every other event is marked trace only, a `match` among them until the caught mark arrives with WeaverAgent's filter; a row the loop asked to add, change or remove is marked written, and its ask says what came of it (section 6.5) | perturbations in `src/cycle/tests.rs`: `an_event_no_record_marks_is_trace_only`: mark a `match` read, and its card is no longer trace only; `a_row_the_loop_asked_for_is_marked_and_its_ask_says_what_came_of_it`: mark the three trace only, or say every `change_state` as landed, and it fails (measured 2026-12-29) |
+| every other event says what the state keeps of it, by the election its run's `load` names, a `match` among them until the caught mark arrives with WeaverAgent's filter, and nothing is claimed where that `load` is not held; a row the loop asked to add, change or remove is marked written, and its ask says what came of it (section 6.5) | perturbations in `src/cycle/tests.rs`: `an_unmarked_event_says_what_the_state_keeps`: say that a kind not elected by name stays in the trace only, keep a member the event does not hold, or pass over `carried`, and it fails (measured 2026-12-30); `a_row_the_loop_asked_for_is_marked_and_its_ask_says_what_came_of_it`: mark the three trace only, or say every `change_state` as landed, and it fails (measured 2026-12-29) |
 | the recorded exchanges of the trace's feed are WeaverAgent's as `SOURCE.txt` names them, each file's bytes its derived digest, every row's file present and every file its row (section 7.11) | `every_fixture_is_the_one_source_names` in `crates/weaver-connectors/src/link/fake_feed.rs`: change one byte of a fixture, and it fails (measured 2026-12-20) |
 | every recorded trace connection at version 11 reads through admin-con's client as the service sent it, each line's bytes exactly (section 7.11) | `every_recorded_feed_reads_through_the_client_as_it_was_sent` in `src/link/feed_tests.rs`: hand on a line parsed and written again, and it fails at I01's first line, its members written back in another order (measured 2026-12-20) |
 | a feed line crosses the link in parts of at most 1 MiB and joins byte for byte (section 7.11) | `a_long_line_crosses_the_link_in_parts` in `src/link/feed_tests.rs`: send a line whole in one part, and its frame passes the link's 4 MiB line and the connection ends (measured 2026-12-20) |

@@ -18,6 +18,7 @@
 //!   page judges its content (422, no record); [`save_next`] writes the
 //!   first record and the save over the newest number the page read, in a
 //!   task bounded until its commit is sent.
+//! - **A new template's steps**: [`new_asked`].
 //! - **A staging's steps**: [`stage_asked`], and [`stage_said`] for what a
 //!   staging that did not land answers.
 //! - **The Structure form's view** ([`structure_view`]), which both pages'
@@ -31,7 +32,7 @@ use axum::response::{IntoResponse, Response};
 use crate::schema_file::{self, COLUMNS_BOUND, Column, ColumnType, SchemaFile, Table, TableKey};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::schema::{
-    SAVE, STAGE, SchemaVersion, SchemaWrote, StageWrote, VersionSource, WRITE_LINE,
+    NEW, SAVE, STAGE, SchemaVersion, SchemaWrote, StageWrote, VersionSource, WRITE_LINE, name_fits,
 };
 use crate::store::{AgentId, Store};
 use crate::surfaces::gate::Session;
@@ -361,6 +362,17 @@ pub fn parse_new(body: &[u8]) -> Result<(String, String), &'static str> {
 pub enum Fixed {
     Routes,
     Vocabulary,
+}
+
+impl Fixed {
+    /// **What a version that declares them already is said to do**: why an
+    /// Add of them is refused.
+    pub fn held(self) -> &'static str {
+        match self {
+            Fixed::Routes => "This version declares routes already.",
+            Fixed::Vocabulary => "This version declares the eight vocabulary tables already.",
+        }
+    }
 }
 
 /// **The Add form**: `version`, the version shown, `read`, the newest
@@ -892,6 +904,65 @@ pub(crate) async fn save_next(
         closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
     })
     .await
+}
+
+/// **A new template's steps** (Spec 2.13, 6.4), for both pages: the
+/// session, the grant ([`NEW`], target the new template), the version
+/// `from` resolved (unknown 404, no record), the name judged (no record),
+/// then the first record and the template, its version 1 `from`'s bytes.
+/// What came of it, with the identity of that version.
+pub(crate) async fn new_asked(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    id: &AgentId,
+    from: &str,
+    name: &str,
+) -> Result<(SchemaWrote, String), Response> {
+    let session = session_of(store, &seams.policy, headers).await?;
+    let schema_id = store.mint_key("sc").await.map_err(fault)?;
+    let version_id = store.mint_key("sv").await.map_err(fault)?;
+    granted(
+        store,
+        &session.person_id,
+        id,
+        Target::Schema(&schema_id),
+        NEW,
+    )
+    .await?;
+    let source = match store.schema_version(from).await {
+        Ok(Some(source)) => source,
+        Ok(None) => return Err(not_found()),
+        Err(e) => return Err(fault(e)),
+    };
+    if !name_fits(name) {
+        return Ok((SchemaWrote::BadName, version_id));
+    }
+    let (store, id, name) = (store.clone(), id.clone(), name.to_owned());
+    let made = version_id.clone();
+    let wrote = super::admin::step_four_with(&seams.policy, async move {
+        let first = store
+            .state_first(&session.person_id, Target::Schema(&schema_id), NEW)
+            .await
+            .map_err(|e| fault(e.context("the first record could not be written")))?;
+        let wrote = store
+            .new_schema(
+                session.session_id,
+                &session.person_id,
+                &id,
+                &schema_id,
+                &name,
+                &version_id,
+                &source.text,
+                VersionSource::File,
+                Some(&source.version_id),
+                &first,
+            )
+            .await;
+        closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
+    })
+    .await?;
+    Ok((wrote, made))
 }
 
 /// **A staging's steps** (Spec 2.13, 6.4), for both pages: the session,

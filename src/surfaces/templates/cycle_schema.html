@@ -1,8 +1,8 @@
 {#- **The schema, edited in place** (Spec 6.5, act c, item 2): the loaded
     version, the staged one and the one laid, each with its source; on
     `open=schema` the library with Load this version, a GET that changes
-    nothing, the version's parts as links, Stage this version and Lay the
-    schema; on a part, its form. Every form is a plain post that says
+    nothing, the version's parts as links, the two Adds of the fixed
+    tables, Stage this version, New template and Lay the schema; on a part, its form. Every form is a plain post that says
     which of two acts it is, a save or an ask of the agent, and one that
     does not apply is drawn disabled with its reason, never hidden. A save
     form and the version picker are marked `data-keep`, and a save form
@@ -49,6 +49,28 @@
     {%- endfor %}
     <li><a href="{{ o.new_table_href }}">New table</a></li>
   </ul>
+  <p class="note read">{{ s.new_agent_said }}</p>
+  {%- if let Some(why) = o.routes_why %}
+  <p><button type="submit" class="verb" disabled aria-describedby="schema-routes-why">Add routes</button><span class="why" id="schema-routes-why">{{ why }}</span></p>
+  {%- else %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/fixed" id="schema-routes-form">
+    <input type="hidden" name="version" value="{{ s.version_id }}">
+    <input type="hidden" name="read" value="{{ s.read }}">
+    <input type="hidden" name="which" value="routes">
+    <button type="submit" class="verb">Add routes</button>
+  </form>
+  {%- endif %}
+  {%- if let Some(why) = o.vocabulary_why %}
+  <p><button type="submit" class="verb" disabled aria-describedby="schema-vocabulary-why">Add the vocabulary tables</button><span class="why" id="schema-vocabulary-why">{{ why }}</span></p>
+  {%- else %}
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/fixed" id="schema-vocabulary-form">
+    <input type="hidden" name="version" value="{{ s.version_id }}">
+    <input type="hidden" name="read" value="{{ s.read }}">
+    <input type="hidden" name="which" value="vocabulary">
+    <button type="submit" class="verb">Add the vocabulary tables</button>
+  </form>
+  {%- endif %}
+  <p class="note">{{ o.fixed_said }}</p>
   <p class="crumb">Named queries</p>
   <ul class="schema-list" id="schema-queries">
     {%- for part in o.queries %}
@@ -100,6 +122,17 @@
     {%- endif %}
   </form>
   <p class="note">{{ s.stage_act }}</p>
+  <p class="crumb">New template</p>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/new" id="schema-new-form" data-keep{% if !o.new_name.is_empty() %} data-unsaved{% endif %}>
+    <input type="hidden" name="from" value="{{ s.version_id }}">
+    <label class="field">Its name <input type="text" name="name" value="{{ o.new_name }}" maxlength="100" required spellcheck="false" autocomplete="off"></label>
+    {%- if let Some(why) = o.new_why %}
+    <button type="submit" class="verb" disabled aria-describedby="schema-new-why">Make the template</button><span class="why" id="schema-new-why">{{ why }}</span>
+    {%- else %}
+    <button type="submit" class="verb">Make the template</button>
+    {%- endif %}
+  </form>
+  <p class="note">{{ o.new_act }}</p>
   <p class="crumb">Lay the schema</p>
   {%- if let Some(total) = o.lay.total %}
   <p class="note read" id="schema-lay-total">{{ total }}</p>

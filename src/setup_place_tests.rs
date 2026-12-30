@@ -1972,6 +1972,82 @@ async fn setup_describe_reads_every_member_in_one_snapshot() {
     );
 }
 
+/// **A describe that meets a write of the agent's row is read again** (Spec
+/// 8.3, #585): its snapshot stands and its lock waits behind a write of the
+/// row, as an admission's is, and once that commits the describe is answered
+/// and never refused.
+///
+/// Perturbation: answer the first reading as it came, and it is the
+/// database's refusal, "could not serialize access due to concurrent update".
+#[tokio::test]
+async fn a_describe_that_meets_a_write_of_its_row_is_read_again() {
+    let Some((rig, _fake, _, _cache)) = rig_boxed(true, Arc::new(Reported::default())).await else {
+        return;
+    };
+    let s = rig.store();
+    let (_, setup) = setup_of(&rig, "karl").await;
+    let fingerprint = "2".repeat(64);
+    let (karl, _) = s
+        .register_agent(
+            "box-a",
+            "karl",
+            None,
+            &"1".repeat(64),
+            &fingerprint,
+            &"3".repeat(64),
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE agent_setup SET agent_id = $1, paired_as = 'pair', paired_at = now() \
+         WHERE setup_id = $2",
+    )
+    .bind(karl.as_str())
+    .bind(&setup)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+
+    let mut writer = s.pool.begin().await.unwrap();
+    sqlx::query("UPDATE agent SET name = name WHERE agent_id = $1")
+        .bind(karl.as_str())
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let asked = {
+        let (s, karl, fingerprint) = (s.clone(), karl.clone(), fingerprint.clone());
+        tokio::spawn(async move { s.described(&karl, &fingerprint).await })
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                 AND query LIKE 'SELECT name FROM agent %FOR SHARE')",
+            )
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+            if waits {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the describe waits behind the row's write");
+    writer.commit().await.unwrap();
+
+    let described = tokio::time::timeout(Duration::from_secs(30), asked)
+        .await
+        .expect("the describe ends")
+        .unwrap()
+        .expect("a write of the row is no fault of the ask")
+        .expect("the credential is live and the setup linked");
+    assert_eq!(described.agent, "karl");
+    assert_eq!(described.agent_id, karl.as_str());
+}
+
 /// A source whose store fails to answer.
 struct Failing;
 

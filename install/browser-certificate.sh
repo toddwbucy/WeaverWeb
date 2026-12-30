@@ -204,7 +204,9 @@ sign() {
   [ -z "$first" ] || [ -n "$GROUP" ] || stop "no pair stands yet, so --group must name the group that reads the key."
   [ -n "$first" ] || [ -z "$GROUP" ] || stop "a pair stands, and its group is kept. Leave --group out."
   # Never past the authority's own end, where every browser would refuse it.
-  left=$(( ($(date -d "$(ends "$ROOT")" +%s) - $(date +%s)) / 86400 ))
+  # openssl counts the days from when it signs, later than now, so ten minutes
+  # are left for that.
+  left=$(( ($(date -d "$(ends "$ROOT")" +%s) - $(date +%s) - 600) / 86400 ))
   days=$CERTIFICATE_DAYS; [ "$left" -ge "$days" ] || days=$left
   [ "$days" -ge 1 ] || stop "the authority has ended. Make a new one in a new folder."
   local new cert_new key_new; new=$(mktemp -d "$DIR/new.XXXXXX")

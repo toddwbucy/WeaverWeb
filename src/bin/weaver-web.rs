@@ -719,8 +719,10 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     let programs = weaver_web::surfaces::program_door::routes(
         weaver_web::surfaces::program_door::Door::new(link.clone()),
     );
-    let app = weaver_web::surfaces::gate::guard(instrument, policy)
-        .merge(programs.with_state(store.clone()));
+    let app = weaver_web::surfaces::program_door::beside(
+        programs.with_state(store.clone()),
+        weaver_web::surfaces::gate::guard(instrument, policy),
+    );
     // The listener halting itself (its lock session lost) ends the process,
     // so the operator's supervisor restarts it into a clean start.
     let halting = link.clone();

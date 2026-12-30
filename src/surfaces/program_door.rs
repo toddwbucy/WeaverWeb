@@ -182,6 +182,14 @@ pub fn routes(door: Door) -> Router<Store> {
         .layer(DefaultBodyLimit::max(BODY_MOST))
 }
 
+/// **The door beside the whole app**, whose `Origin` check stands over every
+/// path but the door's own routes: one that nothing serves is the app's to
+/// answer, beneath `/programs/v1/` too. Merging the two would give it to the
+/// door, which checks no `Origin`.
+pub fn beside(door: Router, app: Router) -> Router {
+    door.fallback_service(app)
+}
+
 /// **Why an ask is refused**, in the order of the contract's section 7, which
 /// is the order they are judged in.
 #[derive(Debug, Clone, PartialEq, Eq)]

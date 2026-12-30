@@ -908,3 +908,48 @@ async fn the_store_judges_a_message_as_it_writes_it() {
     let no_reply = |n| (n, "no_reply".to_owned());
     assert_eq!(states, [no_reply(2), no_reply(3)]);
 }
+
+/// **The app's `Origin` check stands over all but the door's own routes**, a
+/// path that nothing serves among them.
+///
+/// Perturbation: merge the door into the app, and a POST to no route is a 404
+/// that no check was asked about.
+#[tokio::test]
+async fn only_the_doors_own_routes_stand_outside_the_origin_check() {
+    let Some(r) = rig(5).await else { return };
+    let link = r.o.rig.listener.address();
+    let cfg = crate::agents_tests::server_config(r.o.rig.trace_store().as_path(), link);
+    let policy = crate::surfaces::gate::Policy::from_config(&cfg);
+    let page = axum::Router::new().route("/page", axum::routing::any(async || "the page"));
+    let app = crate::surfaces::gate::guard(page, policy);
+    let app = crate::surfaces::program_door::beside(r.door.clone(), app);
+    let status = async |method: &str, path: &str| {
+        let asked = Request::builder().method(method).uri(path);
+        let asked = asked.body(Body::empty()).unwrap();
+        app.clone().oneshot(asked).await.unwrap().status()
+    };
+    for path in [
+        "/page",
+        "/nowhere",
+        "/programs/v1/nowhere",
+        "/programs/v1",
+        "/",
+    ] {
+        assert_eq!(status("POST", path).await, StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(status("GET", "/page").await, StatusCode::OK);
+    for path in ["/nowhere", "/programs/v1/nowhere"] {
+        assert_eq!(status("GET", path).await, StatusCode::NOT_FOUND, "{path}");
+    }
+    // The door's own: the key is asked for, and no `Origin`.
+    for (method, path) in [
+        ("POST", "/programs/v1/messages"),
+        ("GET", "/programs/v1/talk"),
+    ] {
+        assert_eq!(
+            status(method, path).await,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+    }
+}

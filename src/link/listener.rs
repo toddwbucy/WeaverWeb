@@ -2483,6 +2483,9 @@ struct Inner {
     /// again** (Spec 2.14), until the redial takes it. In memory alone: a
     /// server that ended since was down, and that is an outage.
     own_closes: Mutex<HashMap<(AgentId, Plane), tokio::time::Instant>>,
+    /// **Whether each agent's state read last is the present one** (Spec
+    /// 2.14), so contact lost with one at rest raises nothing.
+    rest: super::rest::Rest,
     /// **The agents a build waits on** (Spec 6.6): their empty ceiling is
     /// read again at the first step, whatever step the retry stands at.
     soon: super::checks::Soon,
@@ -2958,6 +2961,7 @@ impl Listener {
                 asked_transfers: crate::link::transfers::Transfers::default(),
                 regrants: Mutex::new(HashMap::new()),
                 own_closes: Mutex::new(HashMap::new()),
+                rest: Default::default(),
                 soon: super::checks::Soon::default(),
                 #[cfg(test)]
                 confirm_bound_ms: AtomicU64::new(0),
@@ -5036,6 +5040,9 @@ impl Inner {
                             keeps: None,
                         },
                     );
+                    if verb == LOAD {
+                        self.rest.load_asked(agent, id);
+                    }
                     (
                         conn.tx.clone(),
                         conn.pending.clone(),
@@ -5719,6 +5726,9 @@ impl Inner {
                             keeps,
                         },
                     );
+                    if verb == LOAD {
+                        self.rest.load_asked(agent, id);
+                    }
                     (
                         conn.pending.clone(),
                         conn.asks.clone(),
@@ -6665,6 +6675,9 @@ impl Inner {
 async fn send(tx: &mpsc::Sender<ToClient>, frame: ToClient) {
     let _ = tokio::time::timeout(Duration::from_secs(5), tx.send(frame)).await;
 }
+
+/// The verb that takes an agent from rest.
+const LOAD: &str = "load";
 
 /// Why a connection closes when its `show`'s first record could not be
 /// written: the audit's, named so.
@@ -9599,6 +9612,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // closed with a typed refusal so the reconnect asks again.
         let mut admission_show: Option<(u64, tokio::time::Instant)> = None;
         if plane == Plane::Admin {
+            inner.rest.admitted(&agent.agent_id);
             inner.windows.ensure(agent.agent_id.as_str());
             if inner.windows.has_events(agent.agent_id.as_str()) {
                 inner
@@ -10508,6 +10522,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         && let Some(said) = outcome.answer.as_ref()
                     {
                         let kind = said.get("kind").and_then(|k| k.as_str());
+                        if verb == LOAD && outcome.exit_code == Some(1) {
+                            inner
+                                .rest
+                                .load_refused(&agent.agent_id, id, kind.unwrap_or_default());
+                        }
                         if verb == "show"
                             && kind == Some("state")
                             && said.get("state").and_then(|s| s.as_str()) == Some("unloaded")
@@ -10671,6 +10690,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         reason = "the store was unavailable";
                         break;
                     }
+                    if landing == Landing::Observation && !answer.in_transition() {
+                        inner.rest.shown(&agent.agent_id, id);
+                    }
                     if is_admission {
                         if landing == Landing::Observation {
                             admission_show = None;
@@ -10825,6 +10847,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             };
                             break;
                         }
+                    }
+                    if open {
+                        inner.rest.overtaken(&agent.agent_id);
                     }
                     caught_up = !open || feeds;
                     boundary = tail;
@@ -11169,18 +11194,14 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // one worker applies them in that order. Not for the server's own
     // closes, and **not for an agent at rest** (the Planner's answer of
     // 2026-12-30): one that is not loaded loses nothing with its machine,
-    // which a person shuts down by hand. An ask of a person's in flight here
-    // may be moving it, so it is not at rest.
+    // which a person shuts down by hand. The row's word counts only where it
+    // is known to be the present one (`link::rest`).
     let removed = std::sync::atomic::AtomicBool::new(false);
     let lose = |at_rest: bool| {
         if SERVERS_OWN_CLOSES.contains(&reason) {
             return;
         }
-        let moved = || {
-            let asks = asks.lock().unwrap();
-            asks.values().any(|asked| asked.principal != "server")
-        };
-        if at_rest && !moved() {
+        if at_rest && inner.rest.known(&agent.agent_id, inner.silence * 2) {
             return;
         }
         let connector = match plane {
@@ -11210,6 +11231,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         removed.store(mine, Ordering::Relaxed);
         if mine {
             lose(at_rest);
+            if plane == Plane::Admin {
+                inner.rest.left(&agent.agent_id);
+            }
         }
     };
     // **Teardown bound to the incarnation, under the row's lock** (Spec 8):
@@ -11758,6 +11782,9 @@ impl Inner {
     /// Whether the store took the observation or ordered it below the one
     /// it holds; false only where the write failed.
     async fn land(&self, agent: &AgentId, observation: Observation) -> bool {
+        // **A write that does not land leaves the row behind the agent**
+        // (Spec 2.14), so what was read before it stands only once it has.
+        let read = self.rest.overtaken(agent);
         #[cfg(test)]
         if self.fault_next_land.swap(false, Ordering::Relaxed) {
             tracing::error!("{agent}: a test fault made this store write fail");
@@ -11774,9 +11801,11 @@ impl Inner {
             .land_observation(agent, &observation, self.epoch, arrival)
             .await
         {
-            Ok(true) => true,
-            Ok(false) => {
-                tracing::debug!("{agent}: an observation ordered below the stored one");
+            Ok(landed) => {
+                if !landed {
+                    tracing::debug!("{agent}: an observation ordered below the stored one");
+                }
+                self.rest.stands(agent, read);
                 true
             }
             Err(e) => {

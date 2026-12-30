@@ -302,9 +302,10 @@ pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
             ),
         };
     }
-    let more = match admin_live {
-        true => String::new(),
-        false => format!(" Also, {revoked}"),
+    let more = match (admin_live, gate_live) {
+        (false, _) => format!(" Also, {revoked}"),
+        (_, false) => " Also, gate-con has no live credential, so it cannot call in.".to_owned(),
+        _ => String::new(),
     };
     stands(
         "not connected",
@@ -2058,6 +2059,12 @@ mod presence_tests {
             );
             assert!(stands.said.starts_with(starts), "{}", stands.said);
         }
+        let half = row(plane(Live, false), plane(Revoked, false));
+        let said = super::standing(&half).said;
+        assert!(
+            said.ends_with("Also, gate-con has no live credential, so it cannot call in."),
+            "{said}"
+        );
         // Paired and never heard of: nothing is said of its machine.
         let new = Agent {
             setup_running: true,
@@ -2066,6 +2073,15 @@ mod presence_tests {
         let stands = super::standing(&new);
         assert_eq!(stands.word, "paired, setup running");
         assert!(!stands.said.contains("off"), "{}", stands.said);
+        // A replaced machine: the row's state is the old one's, said nowhere.
+        let replaced = Agent {
+            setup_running: true,
+            ..agent(false, false, Some("active"), false)
+        };
+        assert_eq!(
+            super::reading::state_word(Some(&replaced), None, true),
+            "registered"
+        );
         let gone = row(plane(Revoked, false), plane(Revoked, false));
         assert_eq!(super::standing(&gone).word, "retired");
     }

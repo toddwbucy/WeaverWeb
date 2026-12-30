@@ -44,6 +44,7 @@ pub mod prompt_box;
 pub mod register;
 #[cfg(feature = "enrollment")]
 pub mod request;
+mod rest;
 pub mod state_install;
 pub mod state_seed;
 pub mod transfers;

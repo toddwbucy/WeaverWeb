@@ -484,16 +484,19 @@ pub const STRANDED: &str = "a staged request no one here can carry out";
 /// under a grant** (Spec 2.13): without one the word comes from the
 /// register and the setup alone, as the register page shows no agent's
 /// state. In order: retired; in transition; the load state where it is
-/// not `unloaded`, as `loaded`; the setup's step while it is open (waiting for
-/// its appliance, paired, declaring); `ready`; confirmed; registered. **While admin-con is
-/// not connected a state is the last word and says so**, "loaded when last
-/// heard", and none reads as `ready` (the operator's approval of
-/// 2026-12-30).
+/// not `unloaded`, as `loaded`; the setup's step while it is open (waiting
+/// for its appliance, paired, declaring); `ready`; confirmed; registered.
+/// **While admin-con is not connected a state is the last word and says
+/// so**, "loaded when last heard", and none reads as `ready` (the operator's
+/// approval of 2026-12-30).
 pub(crate) fn state_word(
     agent: Option<&Agent>,
     setup: Option<(&crate::store::setup::Setup, bool)>,
     granted: bool,
 ) -> String {
+    // A machine paired in another's place has not been heard of: the row's
+    // state is of the one before it.
+    let granted = granted && !agent.is_some_and(|a| a.setup_running);
     let loaded = agent.filter(|_| granted).and_then(super::loaded);
     let up = agent.is_some_and(super::admin_up);
     if let Some(a) = agent {

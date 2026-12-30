@@ -159,6 +159,8 @@ const TURNS_MOST: usize = 12;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct CycleQuery {
+    /// The run of `turn`, since turn names begin again in each run.
+    run: Option<String>,
     turn: Option<String>,
     open: Option<String>,
     /// **The schema version the schema's column loads** (act c), read only
@@ -171,6 +173,7 @@ impl CycleQuery {
     /// latest turn.
     pub fn opening(open: &str) -> Self {
         Self {
+            run: None,
             turn: None,
             open: Some(open.to_owned()),
             version: None,
@@ -181,6 +184,7 @@ impl CycleQuery {
     /// version `version`, following the latest turn.
     pub fn opening_version(open: &str, version: Option<&str>) -> Self {
         Self {
+            run: None,
             turn: None,
             open: Some(open.to_owned()),
             version: version.map(str::to_owned),
@@ -190,6 +194,7 @@ impl CycleQuery {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct StreamQuery {
+    run: Option<String>,
     turn: Option<String>,
     follow: Option<String>,
     after: Option<u64>,
@@ -316,7 +321,7 @@ pub(crate) struct CardView {
 fn card_view(agent: &str, turn: Option<&str>, card: &Card, open_seq: Option<u64>) -> CardView {
     let mut href = format!("/agents/{agent}/cycle?");
     if let Some(turn) = turn {
-        href.push_str(&format!("turn={}&", enc(turn)));
+        href.push_str(&format!("{turn}&"));
     }
     href.push_str(&format!("open=event:{}", card.seq));
     CardView {
@@ -623,35 +628,60 @@ fn enc(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
-/// The page's address with `turn` and `open`.
+/// **The members that name a turn** in an address: its run, where it has
+/// one, and its name.
+pub(crate) fn turn_members(run: Option<&str>, turn: &str) -> String {
+    match run {
+        Some(run) => format!("run={}&turn={}", enc(run), enc(turn)),
+        None => format!("turn={}", enc(turn)),
+    }
+}
+
+/// The page's address with `turn`, a turn's [`turn_members`], and `open`.
 fn href(agent: &str, turn: Option<&str>, open: &str) -> String {
     let mut href = format!("/agents/{agent}/cycle?");
     if let Some(turn) = turn {
-        href.push_str(&format!("turn={}&", enc(turn)));
+        href.push_str(&format!("{turn}&"));
     }
     href.push_str(&format!("open={}", enc(open)));
     href
 }
 
-/// The window's turns, latest first, each with its link.
-fn turns_of(agent: &str, held: &[TraceEvent], shown: Option<&str>) -> Vec<(String, String, bool)> {
-    let mut seen: Vec<String> = Vec::new();
+/// The window's turns, latest first, each with its link. **A turn is its
+/// run's**: two of one name are two, each then said with the time it began,
+/// or with its run where the record gives no time. `shown` is the run and
+/// name of the turn drawn.
+fn turns_of(
+    agent: &str,
+    held: &[TraceEvent],
+    shown: Option<(Option<&str>, &str)>,
+) -> Vec<(String, String, bool)> {
+    let mut seen: Vec<(Option<&str>, &str, Option<i64>)> = Vec::new();
     for e in held.iter().rev() {
         if e.kind.as_deref() == Some("turn.started")
-            && let Some(t) = &e.turn
-            && !seen.contains(t)
+            && let Some(t) = e.turn.as_deref()
         {
-            seen.push(t.clone());
+            let run = e.run.as_deref().or_else(|| cycle::latest_run(held, t));
+            if seen.iter().any(|(r, s, _)| *r == run && *s == t) {
+                continue;
+            }
+            seen.push((run, t, e.raw.get("wall_ms").and_then(Value::as_i64)));
             if seen.len() == TURNS_MOST {
                 break;
             }
         }
     }
-    seen.into_iter()
-        .map(|t| {
-            let link = format!("/agents/{agent}/cycle?turn={}", enc(&t));
-            let here = shown == Some(t.as_str());
-            (t, link, here)
+    seen.iter()
+        .map(|&(run, t, wall)| {
+            let alike = seen.iter().filter(|(_, s, _)| *s == t).count() > 1;
+            let began = wall.and_then(chrono::DateTime::from_timestamp_millis);
+            let said = match (alike, began, run) {
+                (true, Some(at), _) => format!("{t}, {}", at.format("%Y-%m-%d %H:%M:%S UTC")),
+                (true, None, Some(run)) => format!("{t}, run {run}"),
+                _ => t.to_owned(),
+            };
+            let link = format!("/agents/{agent}/cycle?{}", turn_members(run, t));
+            (said, link, shown == Some((run, t)))
         })
         .collect()
 }
@@ -745,7 +775,7 @@ pub(crate) async fn page_said(
     };
 
     let reader = Reader::new(seams.windows.clone());
-    let turn = reader.turn(id.as_str(), query.turn.as_deref());
+    let turn = reader.turn_of(id.as_str(), query.run.as_deref(), query.turn.as_deref());
     let following = query.turn.is_none();
     let load = turn
         .events
@@ -762,7 +792,11 @@ pub(crate) async fn page_said(
         .and_then(|s| s.parse::<u64>().ok());
     // **Every link names the turn shown**, so what it opens is still there
     // after the page draws a later turn.
-    let shown = turn.id.as_deref();
+    let at = turn
+        .id
+        .as_deref()
+        .map(|t| turn_members(turn.run.as_deref(), t));
+    let shown = at.as_deref();
     let cards: Vec<(Card, CardView)> = turn
         .events
         .iter()
@@ -987,6 +1021,7 @@ pub(crate) async fn page_said(
         Some(item) => {
             let around = super::cycle_schema::Around {
                 agent: &agent,
+                run: query.turn.as_ref().and(turn.run.as_deref()),
                 turn: query.turn.as_deref(),
                 granted: &granted,
                 row: &row,
@@ -1072,8 +1107,8 @@ pub(crate) async fn page_said(
     let held = super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now());
     let window_held = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let mut stream = format!("/agents/{agent}/cycle/stream?after={}", turn.cursor);
-    if let Some(t) = shown {
-        stream.push_str(&format!("&turn={}", enc(t)));
+    if let Some(at) = shown {
+        stream.push_str(&format!("&{at}"));
     }
     if following {
         stream.push_str("&follow=1");
@@ -1091,7 +1126,11 @@ pub(crate) async fn page_said(
         mark_class,
         planes: crate::surfaces::reading::planes_of(&seams.asker, &row),
         turn: turn.id.clone(),
-        turns: turns_of(&agent, &window_held, shown),
+        turns: turns_of(
+            &agent,
+            &window_held,
+            turn.id.as_deref().map(|t| (turn.run.as_deref(), t)),
+        ),
         follow_href: format!("/agents/{agent}/cycle"),
         following,
         start_left: match (&turn.id, turn.events.is_empty(), turn.started) {
@@ -1458,9 +1497,13 @@ async fn stream(
     let Some(live_rx) = reader.subscribe(id.as_str()) else {
         return fault(anyhow::anyhow!("a live window ensured is not there"));
     };
-    let turn = reader.turn(id.as_str(), query.turn.as_deref());
+    let turn = reader.turn_of(id.as_str(), query.run.as_deref(), query.turn.as_deref());
     let mut start = cycle::start_ms(&turn);
     let shown = turn.id.clone();
+    // The shown turn's run, taken from its first event to state one where
+    // the window held none as the stream opened.
+    let mut run = turn.run.clone();
+    let mut at = shown.as_deref().map(|t| turn_members(run.as_deref(), t));
     let mut whole = turn.events.is_empty() || turn.started;
     // The entries the page drew, from the writes at or below `after`.
     let mut held = Vec::new();
@@ -1474,7 +1517,7 @@ async fn stream(
     for e in turn.events.iter().filter(|e| e.seq > after) {
         first.push(card_event(
             &agent,
-            shown.as_deref(),
+            at.as_deref(),
             &cycle::card(e, start, &reads),
         ));
         wrote |= cycle::enter(&mut held, e);
@@ -1484,19 +1527,19 @@ async fn stream(
     // its entries card resumes past the card, and the entries card carries
     // no id of its own, so the browser may hold the card before it.
     if wrote || (last_id.is_some() && !held.is_empty()) {
-        first.push(entries_event(&agent, shown.as_deref(), &held, whole));
+        first.push(entries_event(&agent, at.as_deref(), &held, whole));
     }
     // **A turn begun between the page and the stream** (Spec 6.5): its
     // `turn.started` landed before the subscription, so where the page
     // follows the latest turn and the window's latest is another, the
     // stream names it at once, as after a lag, and the page draws it.
     if follow {
-        let latest = reader.turn(id.as_str(), None).id;
-        if latest.is_some() && latest != shown {
+        let latest = reader.turn(id.as_str(), None);
+        if latest.id.is_some() && (&latest.run, &latest.id) != (&run, &shown) {
             first.push(
                 SseEvent::default()
                     .event("turn")
-                    .data(latest.unwrap_or_default()),
+                    .data(latest.id.unwrap_or_default()),
             );
         }
     }
@@ -1517,12 +1560,12 @@ async fn stream(
             // the window's sequence may skip, so neither counts the loss.
             Landed::Lagged(_) => {
                 if follow {
-                    let latest = reader.turn(&key, None).id;
-                    if latest.is_some() && latest != shown {
+                    let latest = reader.turn(&key, None);
+                    if latest.id.is_some() && (&latest.run, &latest.id) != (&run, &shown) {
                         return vec![
                             SseEvent::default()
                                 .event("turn")
-                                .data(latest.unwrap_or_default()),
+                                .data(latest.id.unwrap_or_default()),
                         ];
                     }
                 }
@@ -1530,7 +1573,12 @@ async fn stream(
                 if reader.oldest(&key).is_some_and(|oldest| oldest > last + 1) {
                     sent.push(lost_mark());
                 }
-                let now = reader.turn(&key, shown.as_deref());
+                let now = reader.turn_of(&key, run.as_deref(), shown.as_deref());
+                // As from a landed event: the run just read is this view's.
+                if run.is_none() && now.run.is_some() {
+                    run = now.run.clone();
+                    at = shown.as_deref().map(|t| turn_members(run.as_deref(), t));
+                }
                 let sent_to = last;
                 for e in now.events.iter().filter(|e| e.seq > sent_to) {
                     if e.kind.as_deref() == Some("turn.started") {
@@ -1538,14 +1586,14 @@ async fn stream(
                     }
                     sent.push(card_event(
                         &agent,
-                        shown.as_deref(),
+                        at.as_deref(),
                         &cycle::card(e, start, &reads),
                     ));
                     last = last.max(e.seq);
                 }
                 held = cycle::entries(&now.events);
                 whole = now.events.is_empty() || now.started;
-                sent.push(entries_event(&agent, shown.as_deref(), &held, whole));
+                sent.push(entries_event(&agent, at.as_deref(), &held, whole));
                 return sent;
             }
         };
@@ -1556,11 +1604,23 @@ async fn stream(
         if event.mark.is_some() {
             return vec![card_event(
                 &agent,
-                shown.as_deref(),
+                at.as_deref(),
                 &cycle::card(event, start, &reads),
             )];
         }
-        let ours = event.turn.is_some() && event.turn == shown;
+        let ours = event.turn.is_some()
+            && event.turn == shown
+            && match (event.run.as_deref(), run.as_deref()) {
+                (Some(stated), Some(run)) => stated == run,
+                (Some(stated), None) => {
+                    run = Some(stated.to_owned());
+                    at = shown.as_deref().map(|t| turn_members(Some(stated), t));
+                    true
+                }
+                (None, _) => shown
+                    .as_deref()
+                    .is_some_and(|t| reader.runless_is_of(&key, run.as_deref(), t)),
+            };
         if !ours {
             let next =
                 follow && event.kind.as_deref() == Some("turn.started") && event.turn.is_some();
@@ -1578,11 +1638,11 @@ async fn stream(
         }
         let mut sent = vec![card_event(
             &agent,
-            shown.as_deref(),
+            at.as_deref(),
             &cycle::card(event, start, &reads),
         )];
         if cycle::enter(&mut held, event) {
-            sent.push(entries_event(&agent, shown.as_deref(), &held, whole));
+            sent.push(entries_event(&agent, at.as_deref(), &held, whole));
         }
         sent
     };

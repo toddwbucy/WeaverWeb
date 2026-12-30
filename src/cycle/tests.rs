@@ -367,3 +367,53 @@ fn a_row_the_loop_asked_for_is_marked_and_its_ask_says_what_came_of_it() {
         assert_eq!(c.line, format!("the loop asked change_state: {said}"));
     }
 }
+
+/// An event of the turn `t1` of `run`, or of no run.
+fn of_run(seq: u64, run: Option<&str>) -> TraceEvent {
+    let mut e = ev(seq, Some("t1"), "model.output", 0, json!({}));
+    e.run = run.map(str::to_owned);
+    e
+}
+
+/// **An event naming no run is a turn's only where one run is in
+/// question**, and a run asked for and not held takes none.
+///
+/// Perturbations (2026-12-29): give a runless event to every turn of its
+/// name, and two runs each draw it; take it for a run the window does not
+/// hold, and that run's turn is not empty; keep a run asked for with no
+/// turn, and the latest turn reads as that run's.
+#[test]
+fn a_runless_event_is_drawn_only_where_one_run_is_in_question() {
+    let windows = TraceViews::new();
+    let reader = Reader::new(windows.clone());
+    let seqs = |run: Option<&str>| -> Vec<u64> {
+        reader
+            .turn_of("a", run, Some("t1"))
+            .events
+            .iter()
+            .map(|e| e.seq)
+            .collect()
+    };
+    windows.ingest("a", of_run(1, None));
+    assert_eq!(seqs(None), [1], "no run stated at all, as before");
+    assert!(
+        seqs(Some("gone")).is_empty(),
+        "a run asked for that no event states"
+    );
+    windows.ingest("a", of_run(2, Some("r1")));
+    assert_eq!(seqs(None), [1, 2]);
+    assert_eq!(seqs(Some("r1")), [1, 2]);
+    assert!(seqs(Some("gone")).is_empty());
+    windows.ingest("a", of_run(3, Some("r2")));
+    assert_eq!(seqs(None), [3], "the latest run's alone");
+    assert_eq!(seqs(Some("r1")), [2]);
+    assert_eq!(
+        reader.turn_of("a", None, Some("t1")).run.as_deref(),
+        Some("r2")
+    );
+    // A run with no turn named is not asked for.
+    assert_eq!(
+        reader.turn_of("a", Some("r1"), None).run.as_deref(),
+        Some("r2")
+    );
+}

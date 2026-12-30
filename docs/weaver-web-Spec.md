@@ -10733,8 +10733,10 @@ follows the design system (`docs/design/system/README.md`).
 
 **The page's address** is `GET /agents/{agent}/cycle`, a view of the Agent tab beside the
 database and the board in its rail, under the agent page's grant rule (section 6.3: an agent
-without a grant answers 404, as an unknown one). `turn=<turn>` selects a turn of the window;
-without it the page opens on the latest turn and follows the next as it starts. **The Agent tab
+without a grant answers 404, as an unknown one). `run=<run>&turn=<turn>` selects a turn of the
+window, since turn names begin again in each run. `turn=<turn>` alone selects that turn of the
+latest run holding one, and without `turn` the page opens on the latest turn and follows the
+next as it starts. **The Agent tab
 opens on it** since act (e)'s first stage (R0, 2026-12-24, below): the setup's rail's Agent step
 and the setup's Agent pane link this address where they linked the loop's, and the rail lists
 the data cycle, the database and the board, the ring's link gone from it. Since R1 (2026-12-24,
@@ -10770,10 +10772,12 @@ address and the window below stand on the operator's word of 2026-12-17.
 - **The band**: lit while a query's read is the event shown, naming the query and the
   tables it read.
 
-**A turn, live.** A turn is the events whose envelope's `turn` names it, from its
+**A turn, live.** A turn is the events whose envelope's `run` and `turn` name it, from its
 `turn.started` to its `turn.closed`, as the listener's window holds them (section 2.13's
 live view: the trace read through the trace door, held in `TraceViews`, at most 10,000
-events an agent). The page reads them through one seam, the cycle's trace reader, which
+events an agent). An event naming no `run` is the turn's only where one run of the window holds
+a turn of that name. The list of turns says two of one name apart by the time each began. The
+page reads them through one seam, the cycle's trace reader, which
 gives the window's events of a turn and those that land after; s125 moves that reader to
 the trace's stream and nothing else on the page changes. The server marks each event and
 sends its card; the browser draws what it is sent (the design system's standing positions).

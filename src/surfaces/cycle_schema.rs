@@ -403,6 +403,7 @@ pub(crate) struct SchemaColumn {
     /// The column's own address, which a page drawn at a post's names for
     /// a turn drawn in place.
     pub(crate) address: String,
+    pub(crate) run: Option<String>,
     pub(crate) turn: Option<String>,
     pub(crate) version_id: String,
     /// The newest number the save forms carry.
@@ -567,6 +568,8 @@ pub(crate) fn lay_why(
 /// What the column reads of the page around it.
 pub(crate) struct Around<'a> {
     pub(crate) agent: &'a str,
+    /// The run of `turn`.
+    pub(crate) run: Option<&'a str>,
     pub(crate) turn: Option<&'a str>,
     pub(crate) granted: &'a BTreeSet<String>,
     pub(crate) row: &'a Agent,
@@ -586,6 +589,7 @@ pub(crate) async fn column(
 ) -> anyhow::Result<Result<SchemaColumn, Response>> {
     let Around {
         agent,
+        run,
         turn,
         granted,
         row,
@@ -683,10 +687,8 @@ pub(crate) async fn column(
     let at = |item: &Item| {
         let mut link = href(agent, item, &loaded.version_id);
         if let Some(turn) = turn {
-            link.push_str(&format!(
-                "&turn={}",
-                url::form_urlencoded::byte_serialize(turn.as_bytes()).collect::<String>()
-            ));
+            link.push('&');
+            link.push_str(&crate::surfaces::cycle::turn_members(run, turn));
         }
         link
     };
@@ -694,6 +696,7 @@ pub(crate) async fn column(
         crumb: "The schema",
         title: format!("{schema_name} v{}", loaded.version),
         address: href(agent, item, &loaded.version_id),
+        run: run.map(str::to_owned),
         turn: turn.map(str::to_owned),
         version_id: loaded.version_id.clone(),
         read: kept.read.unwrap_or(newest),

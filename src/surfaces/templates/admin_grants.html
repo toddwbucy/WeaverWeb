@@ -116,7 +116,7 @@
     <tr>
       <td>{{ program.name }}</td>
       <td>{{ program.owner_name }}{% if !program.owner_may %} <span class="status fail">may not talk to the agent now, so the program cannot either</span>{% endif %}</td>
-      <td>{{ program.agent }}</td>
+      <td>{{ program.agent }}{% if program.agent_retired %} <span class="pill">agent retired</span>{% endif %}</td>
       <td><form method="post" action="/admin/programs/end"><input type="hidden" name="program" value="{{ program.program_id }}"><button type="submit">End it</button></form></td>
     </tr>
     {% endfor %}

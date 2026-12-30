@@ -570,17 +570,22 @@ async fn end(
     // Its owner ends it with or without a right on the agent. Anyone else is
     // refused as for the other writes.
     let its_owners = match store.program(&program).await {
-        Ok(row) => row.is_some_and(|p| {
+        Ok(row) => row.filter(|p| {
             p.owner == session.person_id && p.agent_id == agent && p.ended_at.is_none()
         }),
         Err(e) => return fault(e),
     };
-    if !its_owners
+    // Without a right the agent's programs are no page of theirs, and the
+    // Agents list is where the end was offered.
+    let back = match &its_owners {
+        Some(p) if !p.owner_may => "/agents".to_owned(),
+        _ => format!("/agents/{agent}/programs"),
+    };
+    if its_owners.is_none()
         && let Err(answer) = owners(&store, policy, &headers, &agent, &program, END).await
     {
         return answer;
     }
-    let back = format!("/agents/{agent}/programs");
     ended(store, policy, session, program, back).await
 }
 

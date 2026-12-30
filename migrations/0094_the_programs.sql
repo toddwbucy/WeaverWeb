@@ -59,6 +59,8 @@ CREATE TABLE program_message (
     AND state IN ('waiting', 'answered', 'no_reply', 'stopped', 'refused', 'not_known')
   ),
   why TEXT CHECK (why IS NULL OR length(why) BETWEEN 1 AND 1024),
+  -- What cut the reply short, by the gate's own word, none for a whole one.
+  cut TEXT CHECK (cut IS NULL OR (cut IN ('length', 'capacity') AND state = 'answered')),
   sent_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   ended_at TIMESTAMPTZ,
   PRIMARY KEY (program_id, number),

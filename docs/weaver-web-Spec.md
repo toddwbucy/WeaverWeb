@@ -2899,7 +2899,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   assertion whose signature failed proving no principal and being audited
   never; `server` for the server
   acting on its own behalf, access to the host for the host, each method
-  belonging to one principal alone), its target and its action, and when.
+  belonging to one principal alone, a program's its key, section 2.18), its target and its action, and when.
   **The records are rows of a table of their own that store triggers keep
   append-only against this crate's code paths**: no statement this crate
   issues, the server's or a host command's, can update, delete or truncate a
@@ -5158,7 +5158,8 @@ owner, one agent, the most messages it may send in a day, and a key.
   `no-store`, and stands in no address, log line or record. A new key takes the old one's place in
   the same commit, so one key at most is known.
 - **Two programs that stand on one agent never share a name**, compared as persons' names are, since
-  a talk's page names a program by it. A name has at most 64 characters and no control character.
+  a talk's page names a program by it. A name has at most 64 characters, and none that breaks a
+  line, turns its direction or is not seen.
   At most 32 stand on one agent.
 - **An ended program stays as a row, with its numbers, and never works again.** Its name is free.
 
@@ -5168,7 +5169,9 @@ talk to the agent. It offers four writes, each in the admin writes' order (secti
 identity transaction that asks for the right again: **make** one, whose maker is its owner; a **new
 key**; the **day's count**; and its **end**. The owner alone changes a program. The owner may end it
 with or without a right on the agent, and **an admin may end any** from the roles page, holding no
-grant on its agent. An end carries no version, since it is never too late.
+grant on its agent. An end carries no version, since it is never too late. An owner whose right
+ended cannot open the agent's programs, so the Agents list shows them those programs, each with its
+end. The agent's page links to its programs for whoever holds `turn`, whatever is connected.
 
 **The record.** `program` is a target of the audit, for those four writes, each a person's by
 session. It is the audit's fourth principal too, for a message: the method is `program key`, the
@@ -18018,7 +18021,7 @@ ran.
 | a token's check is "Check by one turn", saying it spends one turn of the subscription, a key's says "accepted" and not "works", and the value enters no page | perturbation in `src/claude_code_tests.rs`, `the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value`: a token eleven months old drawn with its warning and "Check by one turn"; a key set and drawn with "Check" and the "accepted, not works" note; the value in the fake's line alone, in no answer, row or audit record; label the token's button "Check", and it fails (measured 2026-11-30) |
 | each of Claude Code's two units carries every directive of section 8.4 with the value it names, and the other unit's alone not at all | perturbation in `src/claude_units_tests.rs`: `weaver_claudes_unit_carries_every_directive_spec_8_4_names` and `weaver_wire_tests_unit_carries_every_directive_spec_8_4_names` read each template; drop `PrivateNetwork=yes` from the wire test's unit, loosen its `RestrictAddressFamilies` to the claude unit's, give the claude unit `PrivateNetwork=yes`, or turn `MemoryDenyWriteExecute` on, and it fails; put the claude unit back at `UMask=0077`, or drop `SupplementaryGroups=` from the wire test's unit, and it fails (measured 2026-12-01). `each_unit_renders_from_its_parameters_and_refuses_one_unfilled`: every parameter filled leaves none, and one left out is refused naming it (each measured 2026-11-30) |
 | each unit template carries every directive section 8.4 requires | owed to child 5 |
-| a program is its owner's: who may not talk to the agent neither sees nor makes one, its owner alone changes it, its owner or an admin ends it, and each write asks for the right again in its own transaction (section 2.18, `web-a-program-is-its-owners-and-no-more`) | tests in `src/programs_tests.rs`, each fault planted and measured 2026-12-30: let a role that carries no `turn` see the page, and `only_who_may_talk_to_the_agent_sees_and_makes_its_programs` fails; make a program without asking the right in the transaction, change another's, or let anyone end one, and `the_store_checks_the_right_and_the_bound_by_itself` fails; leave out the record of a refusal to another person, or ask the owner's end for a right on the agent, and `its_owner_changes_a_program_and_its_owner_or_an_admin_ends_it` fails |
+| a program is its owner's: who may not talk to the agent neither sees nor makes one, its owner alone changes it, its owner or an admin ends it, and each write asks for the right again in its own transaction (section 2.18, `web-a-program-is-its-owners-and-no-more`) | tests in `src/programs_tests.rs`, each fault planted and measured 2026-12-30: let a role that carries no `turn` see the page, and `only_who_may_talk_to_the_agent_sees_and_makes_its_programs` fails; make a program without asking the right in the transaction, change another's, or let anyone end one, and `the_store_checks_the_right_and_the_bound_by_itself` fails; leave out the record of a refusal to another person, ask the owner's end for a right on the agent, send an owner without a right back to a page that is not theirs, or leave out that an agent is retired, and `its_owner_changes_a_program_and_its_owner_or_an_admin_ends_it` fails; let an owner without a right change their program, or say that a disabled owner's may talk, and `the_store_checks_the_right_and_the_bound_by_itself` fails; hide the agent's link while its gate is away, or a program from the Agents list of an owner without a right, or show there one whose owner has it, and `an_owner_finds_their_programs_with_the_agent_away_and_with_no_right` fails; take a line separator in a name, and `a_name_and_a_days_count_are_judged_before_any_record` fails |
 | a program's key is shown once under `no-store` and kept as its digest, a new one ends the old, and no record holds either (section 2.18, `web-a-programs-key-is-shown-once`) | `a_key_is_shown_once_and_a_new_one_ends_the_old` in `src/programs_tests.rs`, measured 2026-12-30: serve the key's page without `no-store`, or renew it at a version the page did not read, and it fails |
 
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |

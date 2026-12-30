@@ -229,8 +229,13 @@ async fn its_owner_changes_a_program_and_its_owner_or_an_admin_ends_it() {
     let key = format!("{uri}/{program}/key");
     let (status, _, _) = post(&app, &key, &[("version", &version)], &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _, _) = post(&app, &format!("{uri}/{program}/end"), &[], &session).await;
+    // The agent's page is not theirs to open, and the store still names it.
+    let without = async |who: &str| s.programs_without_a_right(who).await.unwrap().len();
+    assert_eq!((without(&bea).await, without(&cal).await), (1, 0));
+    let (status, headers, _) = post(&app, &format!("{uri}/{program}/end"), &[], &session).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "its owner may still end it");
+    assert_eq!(headers[header::LOCATION], "/agents", "a page of theirs");
+    assert_eq!(without(&bea).await, 0);
     assert_eq!(
         audited(s, &bea, "program", &program, "program end").await,
         (1, 1, 0)
@@ -244,6 +249,15 @@ async fn its_owner_changes_a_program_and_its_owner_or_an_admin_ends_it() {
     assert_eq!(status, StatusCode::FORBIDDEN, "an admin's write alone");
     let (_, _, page) = send_as(&app, "GET", "/admin/grants", None, &admins).await;
     assert!(page.contains(&second) && !page.contains(&program), "{page}");
+    assert!(!page.contains("agent retired"), "{page}");
+    sqlx::query("UPDATE agent SET gate_state = 'revoked', admin_state = 'revoked'")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let (_, _, page) = send_as(&app, "GET", "/admin/grants", None, &admins).await;
+    let row = &page[page.find("<td>Example</td>").expect("the program's row")..];
+    let row = &row[..row.find("</tr>").unwrap()];
+    assert!(row.contains("agent retired"), "{row}");
     let end = [("program", second.as_str())];
     let (status, _, _) = post(&app, "/admin/programs/end", &end, &admins).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -272,6 +286,8 @@ async fn a_name_and_a_days_count_are_judged_before_any_record() {
     for (name, day) in [
         ("", "5"),
         ("two\nlines", "5"),
+        ("two\u{2028}lines", "5"),
+        ("turned\u{202e}about", "5"),
         (long.as_str(), "5"),
         ("example", "0"),
         ("example", "100001"),
@@ -362,6 +378,24 @@ async fn the_store_checks_the_right_and_the_bound_by_itself() {
         s.end_program(other, none, &program).await.unwrap(),
         Err(Refusal::AuthorityGone)
     );
+    // **Its owner's own change asks for their right again**, and a disabled
+    // owner's program may not talk.
+    let owners_may = async || s.program(&program).await.unwrap().unwrap().owner_may;
+    let run = async |sql: &'static str| {
+        sqlx::query(sql).bind(&bea).execute(&s.pool).await.unwrap();
+    };
+    assert!(owners_may().await);
+    run("UPDATE person SET enabled = false WHERE person_id = $1").await;
+    assert!(!owners_may().await, "a disabled owner may not");
+    run("UPDATE person SET enabled = true WHERE person_id = $1").await;
+    assert!(owners_may().await);
+    run("UPDATE role_grant SET revoked_at = now() WHERE person_id = $1").await;
+    let before = key_digest(s, &program).await;
+    let renewed = s.renew_program_key(by, none, &program, version).await;
+    assert_eq!(renewed.unwrap().map(|_| ()), Err(Refusal::AuthorityGone));
+    let set = s.set_program_day(by, none, &program, version, 9).await;
+    assert_eq!(set.unwrap(), Err(Refusal::AuthorityGone));
+    assert_eq!(key_digest(s, &program).await, before, "the key stands");
     sqlx::query("UPDATE session SET closed_at = now() WHERE session_id = $1")
         .bind(session_id)
         .execute(&s.pool)
@@ -463,4 +497,52 @@ async fn the_schema_holds_the_programs_records_together() {
         2,
         "a day in UTC"
     );
+}
+
+/// **An owner always finds the way to their programs**: the agent's page links
+/// to them with its gate not connected, and once the owner's right is gone the
+/// Agents list shows them, each with its end, to the owner alone.
+#[tokio::test]
+async fn an_owner_finds_their_programs_with_the_agent_away_and_with_no_right() {
+    let Some(o) = crate::verbs_tests::operated(&["show"]).await else {
+        return;
+    };
+    let (app, s) = (&o.rig.app, o.rig.store().clone());
+    let read = async |uri: &str, session: &str| {
+        let (status, _, page) = send_as(app, "GET", uri, None, session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        page
+    };
+    let agent = format!("/agents/{}", o.karl);
+    let link = format!("href=\"{agent}/programs\"");
+    let page = read(&agent, &o.bea_session).await;
+    assert!(page.contains("No turn"), "the gate is away: {page}");
+    assert!(page.contains(&link), "{page}");
+
+    let program = s.mint_key("pg").await.unwrap();
+    sqlx::query(
+        "INSERT INTO program (program_id, agent_id, name, name_key, owner, key_digest, day_most) \
+         VALUES ($1, $2, 'example', 'example', $3, $4, 5)",
+    )
+    .bind(&program)
+    .bind(&o.karl)
+    .bind(&o.bea)
+    .bind(digest("a key"))
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let end = format!("action=\"{agent}/programs/{program}/end\"");
+    let page = read("/agents", &o.bea_session).await;
+    assert!(!page.contains(&program), "the right stands: {page}");
+    sqlx::query("UPDATE role SET verbs = array_remove(verbs, 'turn') WHERE name = 'operator'")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let page = read(&agent, &o.bea_session).await;
+    assert!(!page.contains(&link), "no right, no link: {page}");
+    let page = read("/agents", &o.bea_session).await;
+    crate::surfaces::assert_framed(&page);
+    assert!(page.contains(&end), "{page}");
+    let page = read("/agents", &o.ada_session).await;
+    assert!(!page.contains(&program), "no program of theirs: {page}");
 }

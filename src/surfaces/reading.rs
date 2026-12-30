@@ -578,6 +578,8 @@ struct ListPage {
     admin: bool,
     chrome: super::Chrome,
     rows: Vec<ListRow>,
+    /// The person's programs on agents they may not talk to now.
+    programs: Vec<crate::store::programs::Program>,
 }
 
 /// **The Agents list** (Spec 2.8; the operator's words of 2026-11-27), the
@@ -616,12 +618,14 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
             } else {
                 Vec::new()
             },
+            store.programs_without_a_right(&session.person_id).await?,
         ))
     };
-    let (readable, admin, agents, setups, open, chrome, staged, stranded) = match read.await {
-        Ok(read) => read,
-        Err(e) => return fault(e),
-    };
+    let (readable, admin, agents, setups, open, chrome, staged, stranded, programs) =
+        match read.await {
+            Ok(read) => read,
+            Err(e) => return fault(e),
+        };
     let staged_on = |agent: &str| {
         staged
             .iter()
@@ -701,6 +705,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
         admin,
         chrome,
         rows: rows.into_iter().map(|(_, row)| row).collect(),
+        programs,
     })
     .render()
     {
@@ -739,6 +744,8 @@ struct AgentPage {
     /// 15 s.
     run: RunView,
     turn_form: bool,
+    /// The person's roles carry `turn` here, whatever is connected.
+    may_talk: bool,
     shared: bool,
     chrome: super::Chrome,
     /// The two connectors, re-fetched every 15 s.
@@ -1338,7 +1345,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     // is connected, and **the shared-conversation note** where more than
     // one enabled person holds `turn` on the agent, by the grants page's
     // own query, one definition (Spec 2.13).
-    let turn_form = granted.contains("turn") && row.gate.connected;
+    let may_talk = granted.contains("turn");
+    let turn_form = may_talk && row.gate.connected;
     let shared = match store.shared_turn().await {
         Ok(shared) => shared.iter().any(|agent| agent == id.as_str()),
         Err(e) => return fault(e),
@@ -1474,6 +1482,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         run,
         trace,
         turn_form,
+        may_talk,
         shared,
         chrome,
         planes: planes_of(&seams.asker, &row),

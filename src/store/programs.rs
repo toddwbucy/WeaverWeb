@@ -49,6 +49,8 @@ pub struct Program {
     pub owner_name: String,
     /// Whether its owner is enabled and may talk to the agent now.
     pub owner_may: bool,
+    /// Whether the agent is retired, no credential of it live.
+    pub agent_retired: bool,
     pub day_most: i32,
     pub key_made_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -89,13 +91,21 @@ fn new_key() -> Key {
 }
 
 /// **A program's name as given**, trimmed, by the rule of a person's name,
-/// and with no control character, since it stands within a line that says who
-/// spoke.
+/// and with nothing that breaks a line or turns its direction, since it stands
+/// within a line that says who spoke.
 pub fn program_name(name: &str) -> Result<String, String> {
     let name =
         given_name(name).map_err(|why| why.replace("a person's name", "a program's name"))?;
-    if name.chars().any(char::is_control) {
-        return Err("a program's name holds no line break or other control character".to_owned());
+    let unseen = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{61c}' | '\u{feff}')
+    };
+    if name.chars().any(unseen) {
+        return Err(
+            "a program's name holds no line break, control character or other sign that is not seen"
+                .to_owned(),
+        );
     }
     if name.chars().count() > NAME_MOST {
         return Err(format!(
@@ -121,6 +131,7 @@ const ENTRY: &str = "SELECT g.program_id, g.agent_id, a.box || '/' || a.name AS 
      p.enabled AND EXISTS (SELECT 1 FROM role_grant r JOIN role o ON o.name = r.role \
        WHERE r.person_id = g.owner AND r.agent_id = g.agent_id AND r.revoked_at IS NULL \
        AND 'turn' = ANY (o.verbs)) AS owner_may, \
+     (a.gate_state <> 'live' AND a.admin_state <> 'live') AS agent_retired, \
      (SELECT count(*) FROM program_message m WHERE m.program_id = g.program_id \
        AND m.sent_at >= date_trunc('day', now(), 'UTC')) AS today, \
      (SELECT max(m.sent_at) FROM program_message m WHERE m.program_id = g.program_id) \
@@ -137,6 +148,7 @@ fn read(r: &sqlx::postgres::PgRow) -> Program {
         owner: r.get("owner"),
         owner_name: r.get("owner_name"),
         owner_may: r.get("owner_may"),
+        agent_retired: r.get("agent_retired"),
         day_most: r.get("day_most"),
         key_made_at: r.get("key_made_at"),
         ended_at: r.get("ended_at"),
@@ -207,6 +219,19 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.iter().map(read).collect())
+    }
+
+    /// **The person's programs that stand on an agent they may not talk to
+    /// now**, by agent and name: its owner may end each, and the agent's own
+    /// page is not theirs to open.
+    pub async fn programs_without_a_right(&self, person: &str) -> anyhow::Result<Vec<Program>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{ENTRY} WHERE g.ended_at IS NULL AND g.owner = $1 ORDER BY agent, g.name_key"
+        )))
+        .bind(person)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(read).filter(|p| !p.owner_may).collect())
     }
 
     /// A program by its identity, ended or not.

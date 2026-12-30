@@ -63,6 +63,16 @@ async fn asking_is_live(
     .await?)
 }
 
+/// Whether the database refused a snapshot's lock because another transaction
+/// wrote the row since (SQLSTATE 40001).
+fn written_since(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<sqlx::Error>()
+        .and_then(|e| e.as_database_error())
+        .and_then(|d| d.code())
+        .as_deref()
+        == Some("40001")
+}
+
 impl Store {
     /// **`setup describe`'s answer** (Spec 8.3) for the row whose live admin
     /// credential asks: refused `not_live` where the credential no longer is,
@@ -71,16 +81,29 @@ impl Store {
     /// laying and the SSH keys, so a pick changed and confirmed while the
     /// answer is read never gives the box one model's sizes with another's
     /// laying.
+    ///
+    /// **A snapshot that the row left behind is taken again** (#585): every
+    /// close and admission of the agent's connection writes its row, and the
+    /// database refuses the snapshot's lock on a row written since. The
+    /// answer writes nothing, so it is read anew, each time only after
+    /// another transaction's commit, within its asker's deadline.
     pub async fn described(
         &self,
         agent_id: &AgentId,
         fingerprint: &str,
     ) -> anyhow::Result<Result<Described, Refusal>> {
-        self.described_held(agent_id, fingerprint, None).await
+        loop {
+            match self.described_held(agent_id, fingerprint, None).await {
+                Err(e) if written_since(&e) => {
+                    tracing::debug!(agent = %agent_id.as_str(), "a describe is read again: {e:#}");
+                }
+                answered => return answered,
+            }
+        }
     }
 
-    /// `described`, with a test's hold between the picks' read and the
-    /// tuple's: `reached` is sent there, and the read waits on `go`.
+    /// One reading of `described`, with a test's hold between the picks' read
+    /// and the tuple's: `reached` is sent there, and the read waits on `go`.
     pub(crate) async fn described_held(
         &self,
         agent_id: &AgentId,

@@ -15,8 +15,8 @@ use crate::loop_tests::decoded;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
 use crate::store::schema::TEMPLATE_1_V2_VERSION;
-use crate::verbs_tests::{Operated, dial_gate, operated_saying, take_verb};
-use crate::workbench_build_tests::{built, lay_picked, parts, read_again, until};
+use crate::verbs_tests::{Operated, ask, dial_gate, operated_saying, take_verb};
+use crate::workbench_build_tests::{ASKED_ALREADY, built, lay_picked, parts, read_again, until};
 use crate::workbench_tests::{drawn, open_step};
 
 const CEILING: [&str; 5] = ["show", "lay-schema", "install-loop", "validate", "load"];
@@ -194,6 +194,12 @@ async fn the_loop_step_installs_the_text_it_showed() {
         fields(&field(&page, "sha256"), &field(&page, "head"), "5"),
     );
     let id = install_asked(&mut o, bare.text, 5).await;
+    // A second press before the answer sends nothing, and says what to do.
+    let now = decoded(&drawn(&app, &page_at, &ada).await);
+    let again = fields(bare.sha256, &field(&now, "head"), "5");
+    let (status, _, body) = send_as(&app, "POST", &post_at, Some(again), &ada).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains(ASKED_ALREADY), "{body}");
     let refusal = json!({"kind": "loop_refused", "cause": "digest"});
     o.admin_con.send(said(id, "install-loop", refusal, 1)).await;
     let (status, _, body) = pressed.await.unwrap();
@@ -577,4 +583,134 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
     let page = decoded(&drawn(&app, &format!("/workbench/make/{setup}"), &ada).await);
     assert!(page.contains("did not pass the agent's parts"), "{page}");
     assert!(!page.contains("also wrote"), "{page}");
+}
+
+/// The `validate` in flight passed and the `load` after it refused since the
+/// agent runs: the step's page then.
+async fn refused_again(o: &mut Operated, app: &axum::Router, setup: &str, by: &str) -> String {
+    let (id, _, _) = take_verb(&mut o.admin_con).await;
+    let done = json!({"kind": "validated"});
+    o.admin_con.send(said(id, "validate", done, 0)).await;
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "load");
+    let runs = json!({"kind": "agent_running"});
+    o.admin_con.send(said(id, "load", runs, 1)).await;
+    until(app, setup, by, "Press Unload first").await
+}
+
+/// **A load refused since the agent runs says to unload first, and offers
+/// it** (Spec 6.6): the step names Unload in words before admin's own, and
+/// its button beside them asks the person's `unload`, whose answer stands in
+/// a place of its own. Ended well, the failure is said no more. An unload
+/// that ended otherwise says to read the agent's page, and one that stopped
+/// at its save point says that the page asks. Where the connection takes no
+/// unload, no button stands and the words say who presses it.
+///
+/// Perturbations (each measured 2026-12-30): mark no load as refused so, and
+/// no button stands; offer the button whatever the ceiling carries, and it
+/// stands over a connection that takes none; keep the failure past the
+/// unload, and the step still draws it, from the step and from the agent's
+/// page alike.
+#[tokio::test]
+async fn a_load_refused_since_the_agent_runs_offers_the_unload() {
+    let with = [&CEILING[..], &["unload"]].concat();
+    for ceiling in [&with[..], &CEILING] {
+        let caps = [capability::LOOP, capability::NAMED, capability::MOVE];
+        let Some(mut o) = operated_saying(ceiling, &caps).await else {
+            return;
+        };
+        let (setup, karl) = laid(&mut o).await;
+        looped(&mut o, &setup).await;
+        started(&o, &karl).await;
+        let (app, ada) = (o.rig.app.clone(), o.ada_session.clone());
+        let at = format!("/workbench/make/{setup}");
+        let (status, _, body) = send_as(
+            &app,
+            "POST",
+            &format!("{at}/load"),
+            Some(String::new()),
+            &ada,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let page = refused_again(&mut o, &app, &setup, &ada).await;
+        assert_eq!(parts(&page), ["done", "stopped", "waits"], "{page}");
+        assert!(page.contains("words: agent_running."), "{page}");
+        let button = format!(r#"hx-post="{at}/unload""#);
+        let offered = ceiling.contains(&"unload");
+        assert_eq!(
+            page.matches(&button).count(),
+            usize::from(offered),
+            "{page}"
+        );
+        let told = page.contains("You cannot press Unload here");
+        assert_eq!(told, !offered, "{page}");
+        if !offered {
+            continue;
+        }
+
+        for (kind, exit, words) in [
+            ("out_of_order", 1, "words: out_of_order"),
+            (
+                "save_point_not_taken",
+                1,
+                "Its page asks you what to do next",
+            ),
+            (
+                "unloaded",
+                0,
+                "The agent is unloaded. Press Validate and load now.",
+            ),
+        ] {
+            let pressed = posted(&o, format!("{at}/unload"), "verb=unload".to_owned());
+            let (id, verb, _) = take_verb(&mut o.admin_con).await;
+            assert_eq!(verb, "unload");
+            let answer = json!({"kind": kind, "missed": "answer"});
+            o.admin_con.send(said(id, "unload", answer, exit)).await;
+            let (status, _, body) = pressed.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(decoded(&body).contains(words), "{kind}: {body}");
+            let page = decoded(&drawn(&app, &at, &ada).await);
+            assert_eq!(page.contains("Press Unload first"), exit != 0, "{page}");
+        }
+
+        // The same from the agent's page: its unload ends the words too.
+        let (status, _, body) = send_as(
+            &app,
+            "POST",
+            &format!("{at}/load"),
+            Some(String::new()),
+            &ada,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let page = refused_again(&mut o, &app, &setup, &ada).await;
+        assert!(page.contains(&button), "{page}");
+        let pressed = ask(&o.rig, &ada, &o.karl, "unload");
+        let (id, _, _) = take_verb(&mut o.admin_con).await;
+        let answer = json!({"kind": "unloaded"});
+        o.admin_con.send(said(id, "unload", answer, 0)).await;
+        assert_eq!(pressed.await.unwrap().0, StatusCode::OK);
+        let page = decoded(&drawn(&app, &at, &ada).await);
+        assert!(!page.contains("Press Unload first"), "{page}");
+
+        // The person's own `validate` in flight from the agent's page: the
+        // step's sends nothing, and says what to do (Spec 2.13).
+        let first = ask(&o.rig, &ada, &o.karl, "validate");
+        let (id, _, _) = take_verb(&mut o.admin_con).await;
+        let (status, _, body) = send_as(
+            &app,
+            "POST",
+            &format!("{at}/load"),
+            Some(String::new()),
+            &ada,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let page = until(&app, &setup, &ada, ASKED_ALREADY).await;
+        assert_eq!(parts(&page), ["stopped", "waits", "waits"], "{page}");
+        let done = json!({"kind": "validated"});
+        o.admin_con.send(said(id, "validate", done, 0)).await;
+        assert_eq!(first.await.unwrap().0, StatusCode::OK);
+    }
 }

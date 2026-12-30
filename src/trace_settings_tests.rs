@@ -628,7 +628,8 @@ async fn page_of(o: &Operated) -> String {
 /// (Spec 7.11): exit 1 with `descriptors_unusable` and no member naming
 /// the service's word is one sentence; a member naming `busy`, `stopping`
 /// or `buffer_full` names it, `busy` by whether the catch caught the run's
-/// `end`; any other answer says nothing of the feed.
+/// `end`; any other answer says nothing of the feed. One naming
+/// `agent_running` says to unload first (Spec 2.13).
 ///
 /// Perturbation: read the word from the answer's `kind` alone. No member
 /// then names it, every refusal is said as the one sentence, and the case
@@ -677,6 +678,11 @@ async fn a_load_refused_is_said_in_weaver_webs_words() {
         ),
         (json!({"kind": "not_idle", "word": "busy"}), 1, None),
         (json!({"kind": "loaded"}), 0, None),
+        (
+            json!({"kind": "agent_running"}),
+            1,
+            Some("It must be unloaded first, then loaded again."),
+        ),
     ];
     for (object, exit, said) in cases.clone() {
         let asked = ask(&o.rig, &o.bea_session, &o.karl, "load");

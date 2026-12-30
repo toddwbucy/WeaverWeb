@@ -29,7 +29,7 @@ use tokio::sync::mpsc;
 #[cfg(test)]
 use crate::deadline::hold::{self, Point};
 use crate::deadline::{self, Passed};
-use crate::store::alerts::{Claimed, Raise};
+use crate::store::alerts::{Claimed, Quiet, Raise};
 use crate::store::{AgentId, Store};
 
 /// **How many failures wait for the worker** before a raise drops one.
@@ -53,6 +53,9 @@ pub struct Failure {
     pub outcome: &'static str,
     /// The reason's fields, as the log line carries them.
     pub reason: serde_json::Value,
+    /// **No alert where the agent has never declared a grant** (Spec 2.14):
+    /// the line stands alone and says why.
+    pub once_granted: bool,
 }
 
 /// **A connector's entry, as the server took it** (Spec 2.14; act 12, PR
@@ -278,9 +281,17 @@ async fn work(
                 }
             }
             Note::Failure(failure) => {
-                let alert = raised(&store, &failure.raise).await;
+                let quiet = if failure.once_granted && never_granted(&store, &failure.raise).await {
+                    Some(Quiet::NeverGranted.said())
+                } else {
+                    None
+                };
+                let alert = match quiet {
+                    Some(_) => None,
+                    None => raised(&store, &failure.raise).await,
+                };
                 if let Some(path) = &log {
-                    write_line(path, &failure, alert.as_deref()).await;
+                    write_line(path, &failure, alert.as_deref(), quiet).await;
                 }
             }
         }
@@ -312,11 +323,34 @@ async fn raised(store: &Store, raise: &Raise) -> Option<String> {
     }
 }
 
+/// Whether the raise's agent is known to have never declared a grant. Where
+/// that cannot be read the answer is no, so the alert is raised.
+async fn never_granted(store: &Store, raise: &Raise) -> bool {
+    let until = tokio::time::Instant::now() + STORE_BOUND;
+    match deadline::before(store.ever_granted(&raise.agent), until).await {
+        Ok(Ok(ever)) => !ever,
+        Ok(Err(e)) => {
+            tracing::error!(
+                "{}: whether it ever declared a grant could not be read: {e:#}",
+                raise.agent
+            );
+            false
+        }
+        Err(Passed) => {
+            tracing::error!(
+                "{}: whether it ever declared a grant was not read within {STORE_BOUND:?}",
+                raise.agent
+            );
+            false
+        }
+    }
+}
+
 /// **One JSON line per failure**, the file opened per write with append, so
 /// a rotation needs no signal. A line that cannot be written is logged at
 /// error and the worker goes on.
-async fn write_line(path: &PathBuf, failure: &Failure, alert: Option<&str>) {
-    let line = serde_json::json!({
+async fn write_line(path: &PathBuf, failure: &Failure, alert: Option<&str>, quiet: Option<&str>) {
+    let mut line = serde_json::json!({
         "time": chrono::Utc::now().to_rfc3339(),
         "agent": failure.raise.agent.as_str(),
         "plane": failure.plane,
@@ -329,7 +363,15 @@ async fn write_line(path: &PathBuf, failure: &Failure, alert: Option<&str>) {
         "reason": failure.reason,
         "alert": alert,
     });
+    say_quiet(&mut line, quiet);
     append(path, line).await;
+}
+
+/// Why the line's failure raised no alert, where that was decided.
+fn say_quiet(line: &mut serde_json::Value, quiet: Option<&str>) {
+    if let Some(quiet) = quiet {
+        line["quiet"] = quiet.into();
+    }
 }
 
 /// One line appended to the operations log, a failure logged at error.
@@ -452,6 +494,7 @@ async fn apply(mut claimed: Claimed, log: Option<&PathBuf>, alerts: &Alerts) -> 
     };
     let mut alert = claimed.row.alert_id.clone();
     if alert.is_none()
+        && claimed.row.quiet.is_none()
         && let Some(raise) = &effect.raise
     {
         #[cfg(test)]
@@ -461,7 +504,7 @@ async fn apply(mut claimed: Claimed, log: Option<&PathBuf>, alerts: &Alerts) -> 
         alert = claimed.raise(raise, fail_record).await?;
     }
     if let Some(path) = log {
-        let line = serde_json::json!({
+        let mut line = serde_json::json!({
             "time": chrono::Utc::now().to_rfc3339(),
             "agent": effect.agent.as_str(),
             "plane": effect.plane,
@@ -470,6 +513,7 @@ async fn apply(mut claimed: Claimed, log: Option<&PathBuf>, alerts: &Alerts) -> 
             "entry": effect.entry,
             "alert": alert,
         });
+        say_quiet(&mut line, claimed.row.quiet.as_deref());
         #[cfg(test)]
         let written = if alerts.fail_line.swap(false, Ordering::Relaxed) {
             Err(std::io::Error::other("a test fault failed an entry's line"))

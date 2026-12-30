@@ -1044,7 +1044,7 @@ input[type=file] { font: var(--type-control); }
 .cycle-card.replayed { color: var(--dim); }
 .cycle-card.gap { background: repeating-linear-gradient(135deg, var(--inset) 0 6px, var(--panel) 6px 12px); border-top: 1px dashed var(--dim); border-bottom: 1px dashed var(--dim); }
 .mark-read { border-color: var(--accent); background: var(--accent-soft); }
-.mark-trace-only { color: var(--dim); }
+.mark-other { color: var(--dim); }
 .mark-written { border-color: var(--accent); }
 .cycle-entries { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--line); }
 .cycle-entries h3 { margin: 0 0 var(--space-1); font: var(--type-cell); }

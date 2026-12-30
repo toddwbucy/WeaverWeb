@@ -88,7 +88,11 @@ async fn operated_on(
     let gate_config = rig.take_config(&handles, 0, &ada_session).await;
     let admin_con = match capabilities {
         Some(stated) => {
-            admitted(Connector::dial_saying(&config, ceiling, Some(stated), None).await).await
+            admitted(
+                Connector::dial_saying(&config, ceiling, Some(stated), None).await,
+                ceiling,
+            )
+            .await
         }
         None => admitted_admin(&config, ceiling).await,
     };
@@ -111,32 +115,36 @@ async fn operated_on(
 /// An admin-con dialed with the config and admitted: the hello, the
 /// admission's `show` answered idle, and `caught_up`.
 pub(crate) async fn admitted_admin(config: &str, ceiling: &[&str]) -> Connector {
-    admitted(Connector::dial_with(config, ceiling).await).await
+    admitted(Connector::dial_with(config, ceiling).await, ceiling).await
 }
 
 /// As [`admitted_admin`], dialed again past the teardown of the
 /// connection just dropped ([`Connector::redial`]).
 pub(crate) async fn readmitted_admin(config: &str, ceiling: &[&str]) -> Connector {
-    admission(Connector::redial(config, ceiling, false).await).await
+    admission(Connector::redial(config, ceiling, false).await, ceiling).await
 }
 
 /// As [`readmitted_admin`], an admin-con older than the first capability
 /// (Spec 8), its hello stating none.
 pub(crate) async fn readmitted_older_admin(config: &str, ceiling: &[&str]) -> Connector {
-    admission(Connector::redial(config, ceiling, true).await).await
+    admission(Connector::redial(config, ceiling, true).await, ceiling).await
 }
 
-async fn admitted(mut admin_con: Connector) -> Connector {
+async fn admitted(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
     assert!(matches!(
         admin_con.recv().await,
         Some(ToClient::HelloAnswer { .. })
     ));
-    admission(admin_con).await
+    admission(admin_con, ceiling).await
 }
 
 /// The admission after the hello's answer: its `show` answered idle, and
-/// `caught_up`.
-async fn admission(mut admin_con: Connector) -> Connector {
+/// `caught_up`. A ceiling that grants no `show` is asked none.
+async fn admission(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
+    if !ceiling.contains(&"show") {
+        admin_con.send(FromClient::CaughtUp).await;
+        return admin_con;
+    }
     let show = match admin_con.recv().await {
         Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
         other => panic!("expected the admission's show, got {other:?}"),

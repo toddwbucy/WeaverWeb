@@ -54,6 +54,8 @@ pub(crate) struct Standing {
     /// holds a grant on it alone (Spec 2.13): the setup's pages are an
     /// admin's, who reads nothing of an agent's trace without one.
     pub(crate) wrote: String,
+    /// The load was refused since the agent runs, which an unload ends.
+    pub(crate) runs: bool,
 }
 
 /// **The builds, by setup**, in the server's memory alone.
@@ -91,6 +93,11 @@ impl Builds {
         }
     }
 
+    /// The load refused since the agent ran, with its time.
+    pub(super) fn ran_already(&self, setup_id: &str) -> Option<(String, DateTime<Utc>)> {
+        self.standing(setup_id).filter(|s| s.runs)?.failed
+    }
+
     /// Where the setup's build stands, where one runs or stopped.
     pub(crate) fn standing(&self, setup_id: &str) -> Option<Standing> {
         self.held.lock().unwrap().get(setup_id).cloned()
@@ -107,6 +114,7 @@ impl Builds {
             part,
             failed: None,
             wrote: String::new(),
+            runs: false,
         };
         held.insert(setup_id.to_owned(), standing);
         Some(Place {
@@ -136,6 +144,13 @@ impl Place {
     pub(super) fn wrote(&self, words: String) {
         if let Some(s) = self.builds.held.lock().unwrap().get_mut(&self.setup_id) {
             s.wrote = words;
+        }
+    }
+
+    /// The load is refused since the agent runs: the step offers the unload.
+    pub(super) fn runs_already(&self) {
+        if let Some(s) = self.builds.held.lock().unwrap().get_mut(&self.setup_id) {
+            s.runs = true;
         }
     }
 

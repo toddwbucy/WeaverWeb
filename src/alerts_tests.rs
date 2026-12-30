@@ -1028,6 +1028,7 @@ async fn a_full_queue_drops_and_counts_and_never_holds_the_door() {
                         principal: "server".into(),
                         outcome: "failed",
                         reason: json!({}),
+                        once_granted: false,
                     });
                 }
             }),

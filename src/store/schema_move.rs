@@ -81,6 +81,24 @@ impl Store {
         }))
     }
 
+    /// **Whether an `unload` or a `force-unload` of the agent ended well
+    /// after `since`** (Spec 6.6), by its record, whoever asked it here.
+    pub async fn unloaded_since(
+        &self,
+        agent: &AgentId,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM audit o JOIN audit f ON o.answers = f.audit_id \
+             WHERE f.target_id = $1 AND f.action IN ('unload', 'force-unload') \
+             AND o.outcome = 'ok' AND o.at > $2)",
+        )
+        .bind(agent.as_str())
+        .bind(since)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// **Whether the agent's state stands installed** (Spec 6.6): an install
     /// judged against the version `laid` was answered `ok`, or the agent has
     /// loaded once, which one with no route refuses.

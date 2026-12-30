@@ -403,7 +403,11 @@ impl Holds {
     }
 
     /// **A press on the hold `run` and `turn` name**, its number, 0 where
-    /// the hold is not in view.
+    /// the hold is not in view. A refusal of number 0 marks nothing, so a
+    /// release of number 0 may still follow it. Only two presses around a
+    /// restart of the server can meet in this way: a person presses from a
+    /// page that shows the hold, and with no hold in view nothing is asked
+    /// again.
     pub fn press(&self, agent: &AgentId, run: &str, turn: &str) -> u64 {
         match self.held.lock().unwrap().get_mut(agent) {
             Some(h) if h.is(run, turn) => {

@@ -319,6 +319,7 @@ pub async fn save_point_then_unload(
                 principal: asker.person_id.clone(),
                 outcome: "failed",
                 reason: serde_json::json!({ "unconfirmed": outcome.answer }),
+                once_granted: false,
             });
         }
         steps.push(Step {

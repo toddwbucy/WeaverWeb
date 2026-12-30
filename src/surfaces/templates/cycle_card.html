@@ -11,6 +11,6 @@
   {%- if !c.members.is_empty() %}
   <p class="said">{% for (name, value) in c.members %}{{ name }}: {% if let Some(v) = value %}{{ v }}{% else %}<span class="absent">absent</span>{% endif %}{% if !loop.last %}; {% endif %}{% endfor %}</p>
   {%- endif %}
-  <p class="said"><span class="pill {% if c.mark_word == "read" %}mark-read{% else if c.mark_word == "written" %}mark-written{% else %}mark-trace-only{% endif %}">{{ c.mark_label }}</span> {{ c.mark_said }}{% if c.replayed %} <span class="status hold">replayed</span>{% endif %}</p>
+  <p class="said"><span class="pill {% if c.mark_word == "read" %}mark-read{% else if c.mark_word == "written" %}mark-written{% else %}mark-other{% endif %}">{{ c.mark_label }}</span> {{ c.mark_said }}{% if c.replayed %} <span class="status hold">replayed</span>{% endif %}</p>
   {%- endif %}
 </li>

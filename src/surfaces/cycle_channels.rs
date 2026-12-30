@@ -55,7 +55,8 @@ use crate::link::listener::{Act, ConversationSet};
 use crate::store::identity::is_agent_id;
 use crate::store::{AgentId, Store};
 use crate::surfaces::ask::{
-    Admitted, Came as Answer, Heads, admitted, in_its_words, refused_answer, unconfirmed,
+    Admitted, Came as Answer, Heads, admitted, asked_already, in_its_words, refused_answer,
+    unconfirmed,
 };
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 
@@ -581,7 +582,7 @@ async fn asked(
             }
             said.push((
                 channel,
-                format!("not asked: {refused}"),
+                asked_already(&refused).unwrap_or_else(|| format!("not asked: {refused}")),
                 Came::Refused(status),
             ));
         }

@@ -42,9 +42,9 @@ use crate::link::gate_enrollment::{Console, Gate, Installed};
 use crate::link::listener::LoopInstall;
 #[cfg(feature = "enrollment")]
 use crate::store::loop_text::LoopVersion;
-#[cfg(feature = "enrollment")]
-use crate::surfaces::ask::carried;
 use crate::surfaces::ask::{Admitted, admitted, in_its_words, refused_answer, unconfirmed};
+#[cfg(feature = "enrollment")]
+use crate::surfaces::ask::{asked_already, carried};
 #[cfg(feature = "enrollment")]
 use crate::surfaces::cycle_loops::{
     GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
@@ -294,7 +294,7 @@ pub async fn install(
                 (
                     refusal_status(&refused),
                     false,
-                    format!("not installed: {refused}"),
+                    asked_already(&refused).unwrap_or_else(|| format!("not installed: {refused}")),
                     false,
                     gate_said(&Gate::NotAsked),
                 )

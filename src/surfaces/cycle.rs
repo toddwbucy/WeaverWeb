@@ -336,10 +336,10 @@ fn card_view(agent: &str, turn: Option<&str>, card: &Card, open_seq: Option<u64>
             .map(|(name, value)| (*name, value.as_deref().map(cycle::one_line)))
             .collect(),
         mark_word: card.mark.word(),
-        mark_label: match card.mark {
+        mark_label: match &card.mark {
             Mark::Read { .. } => "read by the loop",
             Mark::Written { .. } | Mark::Row { .. } => "written by the loop",
-            Mark::TraceOnly => "trace only",
+            Mark::Other { kept, .. } => kept.label(),
         },
         mark_said: card.mark.said(),
         replayed: card.replayed,
@@ -789,6 +789,7 @@ pub(crate) async fn page_said(
     let empty_reads = Reads::new();
     let reads = laid.as_ref().map(|(_, l)| &l.reads).unwrap_or(&empty_reads);
     let start = cycle::start_ms(&turn);
+    let election = load.as_ref().and_then(cycle::Election::of);
     let held = cycle::entries(&turn.events);
     let open = query.open.as_deref().unwrap_or("");
     let open_seq = open
@@ -805,7 +806,7 @@ pub(crate) async fn page_said(
         .events
         .iter()
         .map(|e| {
-            let c = cycle::card(e, start, reads);
+            let c = cycle::card(e, start, reads, election.as_ref());
             let v = card_view(&agent, shown, &c, open_seq);
             (c, v)
         })
@@ -947,7 +948,7 @@ pub(crate) async fn page_said(
         .and_then(|seq| cards.iter().find(|(c, _)| c.seq == seq))
         .and_then(|(c, _)| match &c.mark {
             Mark::Read { .. } => Some(c.mark.said()),
-            Mark::Written { .. } | Mark::Row { .. } | Mark::TraceOnly => None,
+            Mark::Written { .. } | Mark::Row { .. } | Mark::Other { .. } => None,
         });
     let opened = match opened(
         &store,
@@ -1508,6 +1509,9 @@ async fn stream(
     // the window held none as the stream opened.
     let mut run = turn.run.clone();
     let mut at = shown.as_deref().map(|t| turn_members(run.as_deref(), t));
+    // A run's `load` lands before its turns, so what is read as the run is
+    // known stays true while the view is open.
+    let mut election = reader.election_of(id.as_str(), run.as_deref());
     let mut whole = turn.events.is_empty() || turn.started;
     // The entries the page drew, from the writes at or below `after`.
     let mut held = Vec::new();
@@ -1522,7 +1526,7 @@ async fn stream(
         first.push(card_event(
             &agent,
             at.as_deref(),
-            &cycle::card(e, start, &reads),
+            &cycle::card(e, start, &reads, election.as_ref()),
         ));
         wrote |= cycle::enter(&mut held, e);
     }
@@ -1586,6 +1590,7 @@ async fn stream(
                 if run.is_none() && now.run.is_some() {
                     run = now.run.clone();
                     at = shown.as_deref().map(|t| turn_members(run.as_deref(), t));
+                    election = reader.election_of(&key, run.as_deref());
                 }
                 let sent_to = last;
                 for e in now.events.iter().filter(|e| e.seq > sent_to) {
@@ -1595,7 +1600,7 @@ async fn stream(
                     sent.push(card_event(
                         &agent,
                         at.as_deref(),
-                        &cycle::card(e, start, &reads),
+                        &cycle::card(e, start, &reads, election.as_ref()),
                     ));
                     last = last.max(e.seq);
                 }
@@ -1614,7 +1619,7 @@ async fn stream(
             return vec![card_event(
                 &agent,
                 at.as_deref(),
-                &cycle::card(event, start, &reads),
+                &cycle::card(event, start, &reads, election.as_ref()),
             )];
         }
         let ours = event.turn.is_some()
@@ -1624,6 +1629,7 @@ async fn stream(
                 (Some(stated), None) => {
                     run = Some(stated.to_owned());
                     at = shown.as_deref().map(|t| turn_members(Some(stated), t));
+                    election = reader.election_of(&key, Some(stated));
                     true
                 }
                 (None, _) => shown
@@ -1659,7 +1665,7 @@ async fn stream(
         let mut sent = vec![card_event(
             &agent,
             at.as_deref(),
-            &cycle::card(event, start, &reads),
+            &cycle::card(event, start, &reads, election.as_ref()),
         )];
         if cycle::enter(&mut held, event) {
             loose |= is_loose(event);

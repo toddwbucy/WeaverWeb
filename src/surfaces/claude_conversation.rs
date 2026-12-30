@@ -30,8 +30,10 @@
 //! - **One panel** (act of 2026-12-11, child 1): the column is
 //!   [`ClaudePanel`], drawn by `claude_panel.html`, which a page includes
 //!   from its member `claude`, and filled by [`conversation_of`]. The Loop
-//!   page is the one that includes it today; its strip keeps the tabs and
-//!   Talk to the agent's tab.
+//!   page includes it in its strip, which keeps the tabs and Talk to the
+//!   agent's tab.
+//! - **Its own page**, `GET /admin/claude-code/agents/{agent}`: the panel
+//!   alone, read and written by the same people, with no tie.
 
 use askama::Template;
 use axum::Router;
@@ -95,7 +97,7 @@ pub const NOT_ADMITTED: &str = "Development mode is switched on, but weaver-clau
 /// The mode's path, posted by the column's load.
 pub const MODE: &str = "/admin/claude-code/mode";
 /// **The shared memory's path**, posted by IAM's Claude Code page at its
-/// load; with `/{agent}`, the agent's memory, posted by the Loop page's.
+/// load; with `/{agent}`, the agent's memory, posted by the panel's.
 pub const MEMORY: &str = "/admin/claude-code/memory";
 
 /// **What the memory's view says first** (Spec 2.16): where the memory is
@@ -239,7 +241,7 @@ async fn memory_view(
     }
     let of_agent = agent.is_some();
     let back = match &agent {
-        Some(agent) => super::loop_grid::board_href(agent),
+        Some(agent) => talk_href(agent),
         None => super::claude_code_pages::PANEL.to_owned(),
     };
     let answer = super::claude_code::asked(
@@ -382,8 +384,18 @@ pub const EARLIER: &str = "Earlier turns are kept and not shown here.";
 /// The routes, mounted with the ask core's where the switch is on.
 pub(super) fn routes(seams: Seams) -> Router<Store> {
     let (turn_seams, post_seams, mode_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let (shared_seams, agent_seams) = (seams.clone(), seams);
+    let (shared_seams, agent_seams) = (seams.clone(), seams.clone());
+    let talk_seams = seams;
     Router::new()
+        .route(
+            TALK,
+            get(
+                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                    let seams = talk_seams.clone();
+                    async move { no_store(talk(store, &seams, headers, agent).await) }
+                },
+            ),
+        )
         .route(
             MEMORY,
             post(move |State(store): State<Store>, headers: HeaderMap| {
@@ -830,7 +842,7 @@ pub fn state_line(said: Option<(String, String)>) -> Option<(&'static str, &'sta
 /// **A turn's page in its box.**
 pub fn asked_from_said(page: TurnPage) -> &'static str {
     match page {
-        TurnPage::Loop => "asked from the Loop page",
+        TurnPage::Loop => "asked from the Loop page or the agent's Claude Code page",
         TurnPage::Prepare => "asked from the Prepare state page",
     }
 }
@@ -1025,6 +1037,97 @@ pub(crate) struct Tie {
 /// What Claude Code's tab says where the switch is off.
 pub(crate) const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
 
+/// **The talk page's path** (Spec 2.16): an agent's conversation on a page
+/// of its own.
+const TALK: &str = "/admin/claude-code/agents/{agent}";
+
+/// The talk page of `agent`.
+pub(crate) fn talk_href(agent: &str) -> String {
+    TALK.replace("{agent}", agent)
+}
+
+/// **The panel's rule** on the Loop page and the talk page (the unified
+/// design's LoopWide).
+pub const CLAUDE_RULES: &str =
+    "Edits this loop's files. Changes reach the agent only through Assemble, Apply and Reload.";
+
+/// **The same rule on the agent's Claude Code page**, which stands apart from
+/// the loop and its three buttons.
+const TALK_RULES: &str = "Edits the files of this agent's loop. Changes reach the agent only through Assemble, Apply and Reload on the Loop page.";
+
+#[derive(Template)]
+#[template(path = "claude_talk.html")]
+struct TalkPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    agent_id: String,
+    label: String,
+    claude: ClaudePanel,
+}
+
+/// **The talk page**, read as the Loop page is: a grant on the agent reads
+/// it, the admin grant writes, and a load asks weaver-claude nothing. It is
+/// mounted only where the switch is on.
+async fn talk(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
+    let (session, id, _) =
+        match super::reading::readable(&store, &seams.policy, &headers, &agent).await {
+            Ok(read) => read,
+            Err(answer) => return answer,
+        };
+    let row = match store.agent(&id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return super::reading::not_found(),
+        Err(e) => return fault(e),
+    };
+    let (admin, chrome) = match (
+        store.is_admin(&session.person_id).await,
+        super::Chrome::for_agent(&store, &session.person_id, &agent).await,
+    ) {
+        (Ok(admin), Ok(chrome)) => (admin, chrome),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    let conversation = match conversation_of(
+        &store,
+        &session.person_id,
+        &id,
+        &agent,
+        admin,
+        TurnPage::Loop,
+    )
+    .await
+    {
+        Ok(Some(view)) => view,
+        Ok(None) => return super::reading::not_found(),
+        Err(e) => return fault(e),
+    };
+    let claude = ClaudePanel::of(
+        &agent,
+        TALK_RULES,
+        STRIP_OFF,
+        true,
+        admin,
+        None,
+        conversation,
+        TurnPage::Loop,
+    )
+    .held_by_hooks(hooks_hold(&store, &agent).await);
+    let page = TalkPage {
+        here: "agents",
+        who: session.name,
+        admin,
+        chrome,
+        label: format!("{}/{}", row.r#box, row.name),
+        agent_id: agent,
+        claude,
+    };
+    match page.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
+}
+
 /// **The Claude Code panel** (Spec 6.3, 2.16): one component, drawn by
 /// `claude_panel.html` on each page that includes it from a member named
 /// `claude`. It is the agent's one conversation with Claude Code: the head
@@ -1047,6 +1150,9 @@ pub(crate) struct ClaudePanel {
     pub(crate) conversation: ConversationView,
     /// Whether the person writes to it: the admin grant.
     pub(crate) writes: bool,
+    /// **Whether a turn's Read and Stop answer here**: the admin grant, also
+    /// where the hooks hold the agent, whose earlier turns keep the two.
+    pub(crate) answers: bool,
     /// The line a reader without the admin grant reads under the log.
     pub(crate) read_only: &'static str,
     pub(crate) no_turn: &'static str,
@@ -1090,6 +1196,7 @@ impl ClaudePanel {
             tie: if on && admin { tie } else { None },
             conversation,
             writes: on && admin,
+            answers: on && admin,
             read_only: READ_ONLY,
             no_turn: NO_TURN_YET,
             earlier_said: EARLIER,
@@ -1103,8 +1210,9 @@ impl ClaudePanel {
 
 impl ClaudePanel {
     /// **The panel where the hooks hold the agent** (Spec 2.17): it says so,
-    /// in [`hooks_hold`]'s words, and holds no form, since the column sends
-    /// nothing for the agent; the conversation's log stands.
+    /// in [`hooks_hold`]'s words, and holds no composer, since the column
+    /// sends nothing for the agent. The conversation's log stands, with its
+    /// turns' Read and Stop.
     pub(crate) fn held_by_hooks(mut self, said: Option<&'static str>) -> ClaudePanel {
         if let Some(said) = said {
             self.held = Some(said);
@@ -1116,7 +1224,7 @@ impl ClaudePanel {
 }
 
 /// **What the column says where the hooks hold the agent** (Spec 2.17).
-pub const HOOKS_HOLD_PANEL: &str = "The hooks hold this agent: an outside session, the operator's own Claude Code, works in its folder, so this column sends nothing for it. An operator switches it back on the admin's Claude Code page.";
+pub const HOOKS_HOLD_PANEL: &str = "The hooks hold this agent: an outside session, the operator's own Claude Code, works in its folder, so nothing is sent to Claude Code for it here. An operator switches it back on the admin's Claude Code page.";
 
 /// **What the panel says where the hooks hold the agent**, none where the
 /// column does: an admin's force-close is said with its remedy (Spec 2.17).
@@ -1453,7 +1561,8 @@ pub const RELOAD_FIRST: &str =
 pub const SEND_AGAIN: &str = "Claude Code lost its memory of this conversation's session. The next message begins a new session: send it again.";
 
 /// **A turn posted**: the core's send naming the agent; its answer the new
-/// turn's box through htmx, else the Loop page again.
+/// turn's box through htmx, else the page it was asked from, the talk page
+/// standing for the Loop page.
 async fn post_turn(
     store: Store,
     seams: &Seams,
@@ -1489,7 +1598,7 @@ async fn post_turn(
     };
     let page = from.page;
     let back = match page {
-        TurnPage::Loop => format!("{}#strip", super::loop_grid::board_href(&agent)),
+        TurnPage::Loop => format!("{}#claude", talk_href(&agent)),
         TurnPage::Prepare => format!("{}#claude", super::prepare::database_href(&agent)),
     };
     let answer = asked_then_from(

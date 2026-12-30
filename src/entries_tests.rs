@@ -416,12 +416,34 @@ fn load_event(seq: u64, reset: Option<serde_json::Value>) -> FromClient {
     }
 }
 
+/// The trace's `fault` of `run` at `wall_ms`: the model's process ended,
+/// with `word` its last line.
+pub(crate) fn fault_event(seq: u64, run: &str, wall_ms: u64, word: &str) -> FromClient {
+    let account = json!({"organ": "spu", "death": "channel closed", "last_word": word});
+    let case = "organ_death_observed";
+    FromClient::Event {
+        position: Position {
+            generation: "g-1".into(),
+            offset: seq * 100,
+            digest: format!("d{seq}"),
+        },
+        replayed: false,
+        event: crate::last_words::tests::fault(seq, run, wall_ms, case, account),
+    }
+}
+
 /// **A load that reset the agent is a loss that already happened**: the
 /// trace's `load` event carrying `reset` raises `data_lost`, with no
 /// options, naming the reason, once however often the event is read; a
 /// load with no reset raises nothing.
 ///
-/// Perturbation: drop the reset check, and a reset load raises nothing.
+/// **What the load put back is said where it names it** (`changes`), and
+/// where it names nothing, nothing is said to have come back.
+///
+/// Perturbations: drop the reset check, and a reset load raises nothing;
+/// leave `changes` unread, and the second loss says nothing came back
+/// (measured 2026-12-30); leave `lineage` unread, and an agent with no save
+/// point is said to have gone back to one.
 #[tokio::test]
 async fn a_reset_load_raises_data_lost_once() {
     let Some(mut o) = operated(&["show"]).await else {
@@ -435,7 +457,10 @@ async fn a_reset_load_raises_data_lost_once() {
     assert_eq!(lost.subject, "reset of run-1");
     assert_eq!(lost.source, "trace");
     assert!(lost.options.is_empty());
-    assert!(lost.summary.contains("forced unload"), "{}", lost.summary);
+    assert_eq!(
+        lost.summary,
+        "the load reset the agent to an empty state, since no save point of it stands (forced-unload): the prior run was ended by a forced unload, without its leave save point. The load names nothing it put back, so what came after it may be lost"
+    );
     let id: AgentId = o.karl.parse().unwrap();
     let s = o.rig.store();
     let alert = s.alerts_on(&id, 10).await.unwrap()[0].clone();
@@ -461,6 +486,30 @@ async fn a_reset_load_raises_data_lost_once() {
         1,
         "{all:#?}"
     );
+
+    // A load that says what it landed over the save point.
+    let mut landed = load_event(
+        4,
+        Some(json!({"prior_run": "run-9", "reason": "no-clean-unload"})),
+    );
+    if let FromClient::Event { event, .. } = &mut landed {
+        event.raw["payload"]["changes"] = json!({"run": "run-9", "count": 47, "sequence": 48});
+        event.raw["payload"]["lineage"] = json!({"save_point": "ab", "run": "run-8"});
+    }
+    o.admin_con.send(landed).await;
+    let found = wait_alerts(&o.rig, &o.karl, "the second loss", |a| {
+        a.iter().any(|a| a.subject == "reset of run-9")
+    })
+    .await;
+    let lost = found
+        .iter()
+        .find(|a| a.subject == "reset of run-9")
+        .unwrap();
+    assert_eq!(
+        lost.summary,
+        "the load reset the agent to its latest save point (no-clean-unload): the prior run did not end in a clean unload. The load then put back 47 changes written after it, the last from run run-9. Anything later than that one is lost"
+    );
+    assert!(lost.detail.contains("\"count\":47"), "{}", lost.detail);
 }
 
 /// **The backlog is bounded, its drops counted and reported**: past

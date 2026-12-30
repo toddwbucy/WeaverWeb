@@ -87,6 +87,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/hugging_face/pull.rs", "work", Reads),   // the idle puller's wait for its wake
     ("src/hugging_face/pull.rs", "download", Reads), // a read of a file's body
     ("src/hugging_face/pull.rs", "fetch", Reads),  // a fetch's answer, its body not read
+    ("src/last_words.rs", "of_load", Reads),       // the window's next event, after a load refused
     ("src/link/catch.rs", "send", Channel), // the catch's frames, owed and sent again where one waits past it
     ("src/link/exchange.rs", "run", Socket), // the box's word, under the authority lock
     ("src/link/gate_enrollment.rs", "within", Reads), // the agent's enrollment lock, a mutex in memory

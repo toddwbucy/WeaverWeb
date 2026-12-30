@@ -303,7 +303,8 @@ async fn lost_contact_raises_one_alert_and_a_revocation_none() {
     })
     .await;
     assert!(
-        found[0].summary.contains("may still be running"),
+        found[0].summary.contains("may still be running")
+            && found[0].summary.contains("dropped by gate-con"),
         "{}",
         found[0].summary
     );

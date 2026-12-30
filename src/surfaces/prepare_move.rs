@@ -446,6 +446,9 @@ pub(crate) struct LayAnswered {
     /// answered: the object as the verb's own page draws it, or the text
     /// admin sent where that was no object.
     pub(crate) raw: Option<String>,
+    /// **What admin wrote beside an install's refusal** (Spec 6.6), as a
+    /// line to follow `said`; empty where `said` is already in its words.
+    pub(crate) wrote: String,
 }
 
 /// **Lay schema's steps and its ask** (Spec 6.4, 7.9), for the Schema tab
@@ -570,6 +573,7 @@ pub(crate) async fn lay_asked(
             came: Came::Answered,
             said,
             raw: None,
+            wrote: String::new(),
         });
     }
     // admin's object as it came, for the page that draws it verbatim.
@@ -610,6 +614,7 @@ pub(crate) async fn lay_asked(
             came,
             said,
             raw,
+            wrote: String::new(),
         }),
         Err(answer) => Err(LayRefused::Answer(*answer)),
     }
@@ -783,6 +788,7 @@ pub(crate) async fn install_asked(
         answer
     });
     let asked = tokio::time::timeout(seams.asker.silence(), task).await;
+    let wrote = std::cell::OnceCell::new();
     match said_of(
         asked,
         |outcome| {
@@ -801,7 +807,13 @@ pub(crate) async fn install_asked(
                 None => said,
             }
         },
-        |outcome| crate::surfaces::tables_refused::install_refusal_said(outcome, &keys),
+        |outcome| {
+            let said = crate::surfaces::tables_refused::install_refusal_said(outcome, &keys);
+            if said == crate::surfaces::prepare::seed_refusal_said(outcome) {
+                let _ = wrote.set(crate::last_words::beside("The appliance", outcome));
+            }
+            said
+        },
         INSTALL_NOT_CONFIRMED,
         WRITE_PENDING,
     ) {
@@ -810,6 +822,7 @@ pub(crate) async fn install_asked(
             came,
             said,
             raw: None,
+            wrote: wrote.into_inner().unwrap_or_default(),
         }),
         Err(answer) => Err(LayRefused::Answer(*answer)),
     }

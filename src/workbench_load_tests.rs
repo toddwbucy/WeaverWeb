@@ -1,5 +1,6 @@
 //! conforms: web-the-workbenchs-loop-step-installs-the-text-it-showed
 //! conforms: web-the-workbench-loads-only-what-validated
+//! conforms: web-a-refused-start-shows-the-parts-last-words
 //!
 //! The Workbench's Loop and Load (Spec 6.6), against the real listener and
 //! a fake admin-con. No test reaches an agent.
@@ -456,4 +457,115 @@ async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert_eq!(to, Some(page_at.clone()));
+}
+
+/// **A load refused says what admin wrote beside its answer, and what the
+/// agent's process wrote last** (Spec 6.6), each on a line of its own: that
+/// load's own fault, known by its time, whether it crossed the link before
+/// the answer or after it, and never the fault of a run before. A load
+/// with no fault of its own is said without one, once the wait has passed.
+/// The agent's page holds the latest run's, and no longer once a later run
+/// writes. **The setup's page is an admin's, and draws both to a person who
+/// holds a grant on the agent alone** (Spec 2.13).
+///
+/// Perturbations: draw both whoever reads, and an admin with no grant reads
+/// them. (Each measured 2026-12-30) take any fault in the window,
+/// and the first load is said with the older run's line; read the window
+/// once and never wait, and the fault that came after is not said; leave
+/// admin's standard error out, and it is not on the step; read every run's
+/// for the agent's page, and the older line stands there still.
+#[tokio::test]
+async fn a_load_refused_says_what_its_parts_wrote_last() {
+    use crate::entries_tests::fault_event;
+    use crate::link::frames::Took;
+    let Some(mut o) = operated_saying(
+        &CEILING,
+        &[capability::LOOP, capability::NAMED, capability::MOVE],
+    )
+    .await
+    else {
+        return;
+    };
+    let (setup, karl) = laid(&mut o).await;
+    looped(&mut o, &setup).await;
+    started(&o, &karl).await;
+    let (app, ada) = (o.rig.app.clone(), o.ada_session.clone());
+    let post_at = format!("/workbench/make/{setup}/load");
+    let refused_at = |id: u64, verb: &str, started_ms: u64| {
+        let mut refused = said(id, verb, json!({"kind": "no_residency"}), 1);
+        if let FromClient::Verb { outcome, .. } = &mut refused {
+            let outcome = outcome.as_mut().unwrap();
+            outcome.stderr = Some(format!("weaver-admin: {started_ms} <b>\n"));
+            outcome.took = Some(Took {
+                started_ms,
+                elapsed_ms: 100,
+            });
+        }
+        refused
+    };
+    let agents = format!("/agents/{}", o.karl);
+
+    o.admin_con
+        .send(fault_event(1, "run-1", 500, "an old line"))
+        .await;
+    for (n, started_ms, before) in [
+        (2, 1_000, None),
+        (3, 2_000, Some(true)),
+        (4, 3_000, Some(false)),
+    ] {
+        let (status, _, body) = send_as(&app, "POST", &post_at, Some(String::new()), &ada).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let (id, _, _) = take_verb(&mut o.admin_con).await;
+        let done = json!({"kind": "validated"});
+        o.admin_con.send(said(id, "validate", done, 0)).await;
+        let (id, verb, _) = take_verb(&mut o.admin_con).await;
+        assert_eq!(verb, "load");
+        let word = format!("line {n}");
+        let own = fault_event(n, &format!("run-{n}"), started_ms + 50, &word);
+        let answer = refused_at(id, "load", started_ms);
+        match before {
+            None => o.admin_con.send(answer).await,
+            Some(true) => {
+                o.admin_con.send(own).await;
+                o.admin_con.send(answer).await;
+            }
+            Some(false) => {
+                o.admin_con.send(answer).await;
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                o.admin_con.send(own).await;
+            }
+        }
+        let page = until(&app, &setup, &ada, &format!("weaver-admin: {started_ms}")).await;
+        assert_eq!(parts(&page), ["done", "stopped", "waits"], "{page}");
+        let wrote = format!(
+            "The appliance's words: no_residency.\nThe appliance also wrote: weaver-admin: {started_ms} <b>"
+        );
+        assert!(decoded(&page).contains(&wrote), "{page}");
+        let last = format!("\nThe model's process wrote last: {word}<");
+        assert_eq!(page.contains(&last), before.is_some(), "{n}: {page}");
+        assert!(!page.contains("an old line"), "{page}");
+
+        let run = decoded(&drawn(&app, &agents, &ada).await);
+        let (row, old) = ("<tr><th>Last words</th>", "wrote last: an old line");
+        assert!(run.contains(row), "{run}");
+        assert_eq!(run.contains(old), before.is_none(), "{n}: {run}");
+        assert_eq!(run.contains(&word), before.is_some(), "{n}: {run}");
+    }
+
+    // **A `validate` refused starts nothing**: admin's words alone.
+    let (status, _, body) = send_as(&app, "POST", &post_at, Some(String::new()), &ada).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (id, _, _) = take_verb(&mut o.admin_con).await;
+    o.admin_con.send(refused_at(id, "validate", 3_000)).await;
+    let page = until(&app, &setup, &ada, "did not pass the agent's parts").await;
+    assert!(page.contains("also wrote: weaver-admin: 3000"), "{page}");
+    assert!(!page.contains("wrote last"), "{page}");
+
+    // **An admin with no grant on the agent** reads the refusal alone.
+    let s = o.rig.store();
+    let gone = crate::host::grant_remove(s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(gone.ok, "{}", gone.value);
+    let page = decoded(&drawn(&app, &format!("/workbench/make/{setup}"), &ada).await);
+    assert!(page.contains("did not pass the agent's parts"), "{page}");
+    assert!(!page.contains("also wrote"), "{page}");
 }

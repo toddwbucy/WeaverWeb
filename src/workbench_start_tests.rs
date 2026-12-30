@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::admin_tests::form;
 use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{ToClient, capability};
+use crate::link::frames::{FromClient, ToClient, capability};
 use crate::link::state_install::TablesEntry;
 use crate::loop_library::LOOPS;
 use crate::loop_tests::decoded;
@@ -218,12 +218,18 @@ async fn a_new_agent_starts_with_a_route_a_person_approved() {
     assert_eq!(of("routes"), json!([route]));
     assert_eq!(of("entries"), json!([]));
     let refusal = json!({"kind": "agent_running"});
-    o.admin_con
-        .send(said(id, "install-state", refusal, 1))
-        .await;
+    let mut refused = said(id, "install-state", refusal, 1);
+    if let FromClient::Verb { outcome, .. } = &mut refused {
+        outcome.as_mut().unwrap().stderr = Some("weaver-admin: wait a minute\n".into());
+    }
+    o.admin_con.send(refused).await;
     let (status, _, body) = pressed.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("agent_running"), "{body}");
+    assert!(
+        body.contains("The appliance also wrote: weaver-admin: wait a minute"),
+        "{body}"
+    );
     assert!(
         body.contains("then press Approve and install again"),
         "{body}"

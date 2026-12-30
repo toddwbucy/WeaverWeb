@@ -9479,7 +9479,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // before the connection's first event is read (Spec 7.2, 2.12).
     let acknowledged = inner.acknowledged(&agent.agent_id);
     // Why the connection ended, for the window's mark.
-    let mut reason = "dropped by admin-con";
+    let mut reason = match plane {
+        Plane::Admin => "dropped by admin-con",
+        Plane::Gate => "dropped by gate-con",
+    };
     'serve: {
         if let Err(why) = enqueue(
             &tx,
@@ -11439,15 +11442,41 @@ impl Inner {
                 "no-clean-unload" => "the prior run did not end in a clean unload",
                 _ => "the prior run did not end cleanly",
             };
+            // **What the load put back over the save point**, where it says so
+            // (`toddwbucy/WeaverAgent`, weaver-trace-Spec section 3): an older
+            // agent, or a load that landed nothing, has no `changes`, and
+            // then nothing is said to have come back. What came after the
+            // last change landed may be one turn or many, since the file
+            // stands short where its writer stopped.
+            let member = |name| payload.as_ref().and_then(|p| p.get(name));
+            let to = match member("lineage") {
+                Some(_) => "its latest save point",
+                None => "an empty state, since no save point of it stands",
+            };
+            let changes = member("changes");
+            let landed = changes.and_then(|c| {
+                let count = c.get("count")?.as_u64().filter(|n| *n > 0)?;
+                Some((count, cut(c.get("run")?.as_str()?, 48)))
+            });
+            let after = match &landed {
+                Some((count, run)) => format!(
+                    "The load then put back {count} change{} written after it, the last from run {run}. Anything later than that one is lost",
+                    if *count == 1 { "" } else { "s" }
+                ),
+                None => "The load names nothing it put back, so what came after it may be lost"
+                    .to_owned(),
+            };
+            let mut detail = reset.clone();
+            if let (Some(members), Some(changes)) = (detail.as_object_mut(), changes) {
+                members.insert("changes".to_owned(), changes.clone());
+            }
             self.alerts.raise(Failure {
                 raise: Raise {
                     agent: agent.clone(),
                     kind: AlertKind::DataLost,
                     subject: format!("reset of {}", cut(prior, 48)),
-                    summary: format!(
-                        "the load reset the agent to its latest save point ({why}): {said}, and its state since that save point is lost"
-                    ),
-                    detail: reset.to_string(),
+                    summary: format!("the load reset the agent to {to} ({why}): {said}. {after}"),
+                    detail: detail.to_string(),
                     first: None,
                     options: Vec::new(),
                     source: "trace",
@@ -11456,7 +11485,7 @@ impl Inner {
                 plane: "admin",
                 principal: "server".to_owned(),
                 outcome: "data_lost",
-                reason: serde_json::json!({ "reset": reset }),
+                reason: serde_json::json!({ "reset": reset, "changes": changes }),
             });
         }
         // **A held turn, read from its trace** (Spec 6.3, 7.10): a `held`

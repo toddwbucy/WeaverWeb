@@ -92,6 +92,7 @@ mod hugging_face_tests;
 pub use weaver_link::journal;
 #[cfg(all(test, feature = "passkeys"))]
 mod keys_tests;
+pub mod last_words;
 pub mod link;
 pub mod listen;
 #[cfg(test)]

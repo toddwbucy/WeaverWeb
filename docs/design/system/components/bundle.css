@@ -127,6 +127,7 @@ tr:last-child td { border-bottom: 0; }
 .stream li.replayed { color: var(--dim); }
 .stream li.mark { color: var(--fg); background: repeating-linear-gradient(135deg, var(--inset) 0 6px, var(--panel) 6px 12px); border-top: 1px dashed var(--dim); border-bottom: 1px dashed var(--dim); }
 .stream li.mark .seq::before { content: "mark"; }
+td.lines { white-space: pre-line; overflow-wrap: anywhere; }
 pre.raw { margin: 0; padding: var(--space-3); background: var(--inset); border-top: 1px solid var(--line-soft); font: var(--type-id); white-space: pre-wrap; }
 
 /* ---- controls ---- */
@@ -887,7 +888,7 @@ body:has(> .bench) { display: flex; flex-direction: column; height: 100dvh; over
 .bench-steps li.here b { font-weight: 600; }
 .bench-stage { min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-1) var(--gutter) var(--space-3); background: var(--bg); }
 .bench-stage > h2 { margin: 0; font: var(--type-title); font-size: 26px; }
-.bench-stage > #refusal > .note { margin: 0; color: var(--fg); font-size: 17px; }
+.bench-stage > #refusal > .note { margin: 0; color: var(--fg); font-size: 17px; white-space: pre-line; overflow-wrap: anywhere; }
 .bench-box { min-width: 0; min-height: 0; margin: 0; padding: var(--space-4) var(--space-5); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .bench-box > :first-child { margin-top: 0; }
 .bench-box > :last-child { margin-bottom: 0; }
@@ -938,7 +939,7 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 .bench-compare p { margin: 0; line-height: 1.4; }
 .bench-parts { display: grid; gap: var(--space-4); margin: 0; padding: 0 0 0 var(--space-6); font: var(--type-prose); }
 .bench-parts b { font-weight: 600; }
-.bench-parts p { margin: var(--space-1) 0 0; color: var(--dim); }
+.bench-parts p { margin: var(--space-1) 0 0; color: var(--dim); white-space: pre-line; overflow-wrap: anywhere; }
 .bench-parts progress { display: block; width: min(100%, 520px); height: 10px; margin: var(--space-2) 0 var(--space-1); accent-color: var(--on); }
 .bench-parts small { font: var(--type-cell); color: var(--dim); }
 .bench-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-5); margin: 0; }

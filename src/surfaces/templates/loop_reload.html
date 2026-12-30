@@ -18,7 +18,7 @@
     <thead><tr><th>Step</th><th>Recorded as</th><th>Status</th></tr></thead>
     <tbody>
     {%- for step in steps %}
-    <tr><td>{{ step.verb }}</td><td>{{ step.first }}</td><td>{{ step.status }}</td></tr>
+    <tr><td>{{ step.verb }}</td><td>{{ step.first }}</td><td{% if step.status.contains('\n') %} class="lines"{% endif %}>{{ step.status }}</td></tr>
     {%- endfor %}
     </tbody>
   </table>

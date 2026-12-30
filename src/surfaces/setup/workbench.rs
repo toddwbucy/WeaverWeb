@@ -1500,12 +1500,21 @@ async fn loading(
     }
     let standing = seams.builds.standing(&setup.setup_id);
     let running = standing.as_ref().is_some_and(|s| s.failed.is_none());
+    // **The agent's own words take a grant on it** (Spec 2.13), which an
+    // admin's setup pages do not.
+    let wrote = match &standing {
+        Some(s) if !s.wrote.is_empty() => match store.roles_on(person, agent).await?.is_empty() {
+            true => "",
+            false => s.wrote.as_str(),
+        },
+        _ => "",
+    };
     let part = |name, at: At, said: &str| {
         let here = standing.as_ref().filter(|s| s.part == at);
         let (state, said) = match (&standing, here) {
             _ if past.loaded => (PartState::Done, String::new()),
             (_, Some(s)) => match &s.failed {
-                Some((why, _)) => (PartState::Failed, why.clone()),
+                Some((why, _)) => (PartState::Failed, format!("{why}{wrote}")),
                 None => (PartState::Now, said.to_owned()),
             },
             (Some(s), None) if s.part > at && s.part <= At::Load => {

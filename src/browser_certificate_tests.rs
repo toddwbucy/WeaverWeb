@@ -553,7 +553,9 @@ fn a_make_that_failed_can_be_run_again() {
 /// it ends before that authority, and the script says that a new one is due.
 ///
 /// Perturbation (measured 2026-12-29): sign for the full term whatever the
-/// authority's end, and the certificate ends after it.
+/// authority's end, and the certificate ends after it. (Measured 2026-12-30)
+/// Leave no time between the days' count and the signing, with a pause of a
+/// second planted there, and it ends a second after it.
 #[test]
 fn no_certificate_outlives_its_authority() {
     let host = Host::new();

@@ -372,8 +372,7 @@ pub struct WireCard {
     pub contracts: Vec<Vec<(&'static str, String)>>,
 }
 
-/// **A wire's card** from the wire and what the tee keeps, in words (the
-/// agent's state election as declared, or the ruled default).
+/// **A wire's card** from the wire and what the tee keeps, in words.
 pub fn wire_card(w: &crate::store::loop_diagram::Wire, tee_keeps: &str) -> WireCard {
     use crate::store::loop_diagram::{TURN_ENDS, TURN_IN, WireKind, end_said, kind_of};
     let gate: &[&str] = &[

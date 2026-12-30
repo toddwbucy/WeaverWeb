@@ -430,9 +430,8 @@ pub struct Board {
     pub spu: Spu,
     pub tee: Tee,
     pub state: Cylinder,
-    /// **What the tee keeps**, in words: the agent's state election as
-    /// declared, or the ruled default; said by the tee's wire to state,
-    /// which only an operator draws (child 3).
+    /// **What the tee keeps**, in words: what the laid schema elects; said
+    /// by the tee's wire to state, which only an operator draws (child 3).
     pub tee_keeps: String,
     /// **The board's foot**: where its words stand under, past state.
     pub foot: i32,
@@ -1776,7 +1775,7 @@ pub fn wire_href(page: &str, id: &str) -> String {
 /// name and its symbol's centre (act J3, child 2): a placed row is drawn
 /// there, with a line from each end it declares that the board draws, a
 /// platform part or another row, to its symbol and on. Each fixture stands
-/// at its fixed place and the tee keeps the ruled default; see
+/// at its fixed place and the tee keeps what the laid schema elects; see
 /// [`lay_out_with`].
 pub fn lay_out(
     objects: &[Placed<'_>],
@@ -1789,7 +1788,7 @@ pub fn lay_out(
 ) -> Board {
     let platform = Platform {
         fixtures: &[],
-        keeps: crate::surfaces::loop_parts::TEE_RULED_DEFAULT,
+        keeps: crate::surfaces::loop_parts::TEE_KEEPS,
         declared: None,
     };
     lay_out_with(
@@ -2958,8 +2957,8 @@ mod tests {
 
     /// **The driven case** (the Planner's headless drive of 2026-12-08): an
     /// agent with nothing saved, one step dropped right of the gate in the
-    /// loop's room with no ends and no asks, its name `draft_reply`, the
-    /// ruled default kept by the tee; `wire` draws the tee's wire to state.
+    /// loop's room with no ends and no asks, its name `draft_reply`;
+    /// `wire` draws the tee's wire to state.
     fn driven(at: (i32, i32), made: Made, wire: bool) -> Board {
         let card = Sketched {
             sketch_id: "dr-1",
@@ -2973,7 +2972,7 @@ mod tests {
         let declared = declared(&[("m.gguf", None)]);
         let platform = Platform {
             fixtures: &[],
-            keeps: crate::surfaces::loop_parts::TEE_RULED_DEFAULT,
+            keeps: crate::surfaces::loop_parts::TEE_KEEPS,
             declared: Some(&declared),
         };
         let mut board = lay_out_with(
@@ -3106,7 +3105,7 @@ mod tests {
     }
 
     /// **What the tee keeps stands clear of a dropped step** (the Planner's
-    /// headless drive of 2026-12-08, where "keeps: the ruled default..."
+    /// headless drive of 2026-12-08, where what the tee keeps
     /// ran through the step): on the driven board with the step dropped
     /// beside the tee, the tee's wire's words meet neither the step's
     /// symbol nor any line of its words, though under the wire's middle
@@ -3119,7 +3118,7 @@ mod tests {
         let board = driven(BESIDE_THE_TEE, Made::Unsaved, true);
         let w = &board.wires[0];
         assert!(
-            w.keeps.starts_with("keeps: the ruled default"),
+            w.keeps.starts_with("keeps: what the laid schema"),
             "{}",
             w.keeps
         );
@@ -3181,7 +3180,7 @@ mod tests {
         let declared = declared(&[("m.gguf", None)]);
         let platform = Platform {
             fixtures,
-            keeps: crate::surfaces::loop_parts::TEE_RULED_DEFAULT,
+            keeps: crate::surfaces::loop_parts::TEE_KEEPS,
             declared: Some(&declared),
         };
         lay_out_with(&[], cards, places, &platform, made, "a model", None, "/p")
@@ -4584,7 +4583,7 @@ mod tests {
         assert!(!on_edge(last_point(&o.leg_out), t), "{}", o.leg_out);
         assert_eq!(
             board.tee_keeps,
-            format!("keeps: {}", crate::surfaces::loop_parts::TEE_RULED_DEFAULT)
+            format!("keeps: {}", crate::surfaces::loop_parts::TEE_KEEPS)
         );
     }
 

@@ -516,11 +516,9 @@ struct GridPage {
     /// Contract's first, the objects list under it.
     harness_card: Option<PartPanel>,
     /// **Details** (the operator's walk 3 of 2026-12-08): a saved object's
-    /// script, or the tee's and state's election as declared, read only;
-    /// neither where the selection has nothing to set, and the column then
-    /// stands folded to its rail, saying so.
+    /// script, read only; none where the selection has nothing to set, and
+    /// the column then stands folded to its rail, saying so.
     details_script: Option<loop_details::Script>,
-    details_election: Option<loop_details::Election>,
     details_empty: bool,
     /// **Whether the draft page is the person's to use** (the operator's
     /// rulings 2 and 3 of 2026-12-12): the drafts' paths mounted, whatever
@@ -529,8 +527,6 @@ struct GridPage {
     /// then linked to it.
     drafts_by_hand: bool,
     nothing_to_set: &'static str,
-    under_decision: &'static str,
-    decision_whose: &'static str,
     /// **The selected step's wires and its removal** (child 3).
     wiring: Option<Wiring>,
     /// **The selected step's Contract card** (child 6): its name and each
@@ -1131,13 +1127,13 @@ pub(crate) async fn page(
     if let Err(e) = &named {
         tracing::error!(agent = %id.as_str(), "the board could not read the declaration saved under the name: {e:#}");
     }
-    let keeps = loop_parts::tee_keeps(&named);
+    let keeps = loop_parts::TEE_KEEPS;
     // **What the declaration says of the fixed pieces** (the board as the
     // harness): its decoders and its adapters.
     let declared = crate::surfaces::loop_board::Declared::of(&named);
     let platform = Platform {
         fixtures: &fixtures,
-        keeps: &keeps,
+        keeps,
         declared: declared.as_ref(),
     };
     let mut board = lay_out_with(
@@ -1570,8 +1566,8 @@ pub(crate) async fn page(
         Some("decoder") => Some(loop_parts::decoder_panel(&record, record_said, &row)),
         Some("ste100") => Some(loop_parts::ste100_panel()),
         Some("adapter") => Some(loop_parts::adapter_panel()),
-        Some("state") => Some(loop_parts::state_panel(&named, PROMPT_IN_THE_BOX)),
-        Some("tee") => Some(loop_parts::tee_panel(&named)),
+        Some("state") => Some(loop_parts::state_panel(&agent, PROMPT_IN_THE_BOX)),
+        Some("tee") => Some(loop_parts::tee_panel(&agent)),
         Some(_) => None,
         None => None,
     };
@@ -1634,16 +1630,8 @@ pub(crate) async fn page(
     let harness_card = (!picked_any).then(|| loop_parts::harness_panel(&row));
     // **What Details shows** (Spec 6.3; the operator's walk 3 of
     // 2026-12-08), in Contract's order of the selection: a fixed piece
-    // first, then a saved object. The tee and state show the election as
-    // declared; a saved object its head's script and the version whose
-    // test last passed where that is another; anything else nothing.
-    let details_election = match (part, &part_panel) {
-        (Some(piece @ ("tee" | "state")), Some(_)) => Some(loop_details::election(
-            if piece == "tee" { "tee" } else { "state" },
-            &named,
-        )),
-        _ => None,
-    };
+    // first, then a saved object: its head's script and the version whose
+    // test last passed where that is another. Anything else has nothing.
     let details_script = match (&part_panel, picked) {
         (None, Some((o, _, _, _))) => {
             let head = head_of(&o.name).map(|(h, _, _)| h).unwrap_or(o);
@@ -1655,7 +1643,7 @@ pub(crate) async fn page(
         }
         _ => None,
     };
-    let details_empty = details_election.is_none() && details_script.is_none();
+    let details_empty = details_script.is_none();
     let claude = ClaudePanel::of(
         &agent,
         CLAUDE_RULES,
@@ -1734,12 +1722,9 @@ pub(crate) async fn page(
         part_panel,
         harness_card,
         details_script,
-        details_election,
         details_empty,
         drafts_by_hand: drafts,
         nothing_to_set: loop_details::NOTHING_TO_SET,
-        under_decision: loop_details::UNDER_DECISION,
-        decision_whose: loop_details::DECISION_WHOSE,
         wiring,
         step_card,
         wire_panel,

@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 
 use super::Go;
 use super::build::{Builds, Part, Place};
+use crate::last_words;
 use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::store::{AgentId, Store};
 use crate::surfaces::reading::Seams as Reading;
@@ -138,10 +139,17 @@ async fn validate_then_load(
                         "{what} The text of its query {name} does not run on the schema laid. Correct that row of queries on the agent's Prepare state page, approve it and install the tables. Then press the button again."
                     ));
                 }
-                return Err(format!(
-                    "{what} {AGAIN} The appliance's words: {}.",
-                    crate::surfaces::ask::in_its_words(&outcome)
-                ));
+                let words = crate::surfaces::ask::in_its_words(&outcome);
+                let beside = last_words::beside("The appliance", &outcome);
+                // A `validate` starts nothing, so no part of the agent ended.
+                let last = match part {
+                    Part::Load => {
+                        last_words::of_load(listener.windows(), agent.as_str(), &outcome).await
+                    }
+                    _ => String::new(),
+                };
+                place.wrote(format!("{beside}{last}"));
+                return Err(format!("{what} {AGAIN} The appliance's words: {words}."));
             }
             Err(e) if crate::surfaces::ask::unconfirmed(&e) => {
                 return Err(format!(

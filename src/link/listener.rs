@@ -930,6 +930,9 @@ pub enum VerbError {
     /// do not read as a store or a queue the listener's bound found slow
     /// (#517).
     PastAskersDeadline,
+    /// **A refusal pressed after this release was sent before it** (Spec
+    /// 7.10): the release was not sent, and its first is answered `failed`.
+    Overtaken,
     /// The server is taking no more asks now, or none more of this
     /// person's: nothing was asked and nothing recorded.
     Shed,
@@ -995,6 +998,10 @@ impl std::fmt::Display for VerbError {
             VerbError::PastAskersDeadline => write!(
                 f,
                 "the ask was not made by its asker's deadline, which came before the server's own bound; nothing was asked"
+            ),
+            VerbError::Overtaken => write!(
+                f,
+                "a refusal pressed since was sent first, so the release was not sent"
             ),
             VerbError::Shed => write!(
                 f,
@@ -1066,7 +1073,7 @@ pub enum Act {
     /// **A held turn released or refused** (the operator contract's section
     /// 8.17): the answer, and the run and turn the trace's `Held` record
     /// names, in one `held_turn`, by `release-turn` or `refuse-turn`.
-    HeldTurn(HeldTurnAnswer),
+    HeldTurn(HeldTurnAnswer, u64),
     /// **A laid loop read back by name** (Spec 7.12; the contract's section
     /// 8.9, version 10), by `read-loop`, the name checked when it was made.
     ReadNamedLoop(LoopName),
@@ -1392,7 +1399,7 @@ impl Act {
             | Act::SeedState(_)
             | Act::LaySchema(_)
             | Act::InstallState(_)
-            | Act::HeldTurn(_)
+            | Act::HeldTurn(..)
             | Act::ReadNamedLoop(_)
             | Act::ListLoops
             | Act::RemoveLoop(..)
@@ -1460,7 +1467,7 @@ impl Act {
                 version: lay.version,
                 origin: lay.version_id.clone(),
             },
-            Act::HeldTurn(held) => Expect::HeldAnswered {
+            Act::HeldTurn(held, _) => Expect::HeldAnswered {
                 kind: match held.answer {
                     crate::link::admin_service::HeldAnswer::Release => "turn_released",
                     crate::link::admin_service::HeldAnswer::Refuse => "turn_refused",
@@ -1507,7 +1514,7 @@ impl Act {
             }
             Act::SeedState(_) => Some(Needs::Seed),
             Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
-            Act::HeldTurn(_) | Act::InstallTables(_) => Some(Needs::Hold),
+            Act::HeldTurn(..) | Act::InstallTables(_) => Some(Needs::Hold),
             Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
             Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(..) => Some(Needs::Named),
             Act::SetConversation(_) => Some(Needs::Conversation),
@@ -1566,7 +1573,7 @@ impl Act {
                     entries: install.entries().to_vec(),
                 })
             }
-            Act::HeldTurn(held) => Some(Beside::Held(held.clone())),
+            Act::HeldTurn(held, _) => Some(Beside::Held(held.clone())),
             _ => None,
         }
     }
@@ -1589,7 +1596,7 @@ impl Act {
             Act::SeedState(_) => "seed",
             Act::LaySchema(_) => "lay-schema",
             Act::InstallState(_) => "install-state",
-            Act::HeldTurn(held) => held.line(),
+            Act::HeldTurn(held, _) => held.line(),
             Act::ReadNamedLoop(_) | Act::ListLoops => "read-loop",
             Act::RemoveLoop(..) => "remove-loop",
             Act::SetConversation(_) => "set-conversation",
@@ -1751,7 +1758,7 @@ impl Act {
                 sha256,
                 bytes: WireBytes::of(&bytes),
             },
-            Act::HeldTurn(HeldTurnAnswer { answer, run, turn }) => ToClient::HeldTurn {
+            Act::HeldTurn(HeldTurnAnswer { answer, run, turn }, _) => ToClient::HeldTurn {
                 id,
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
@@ -3969,6 +3976,17 @@ impl Listener {
         })
     }
 
+    /// Whether an ask of this person's stands on the agent's connection of
+    /// the plane. It is put there and sent with no wait between.
+    #[cfg(test)]
+    pub fn asked_on(&self, agent: &AgentId, plane: Plane, person_id: &str) -> bool {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), plane)).is_some_and(|c| {
+            let asks = c.asks.lock().unwrap();
+            asks.values().any(|a| a.principal == person_id)
+        })
+    }
+
     /// Make the next verb's outcome wait `delay` before its write, once.
     #[cfg(test)]
     pub fn delay_next_outcome(&self, delay: Duration) {
@@ -4451,14 +4469,28 @@ impl Listener {
     /// first record stand the line, the run and the turn. admin's answer is
     /// awaited without a bound. A refusal at exit 1 (`not_held`,
     /// `unanswered` and the others) is the outcome as it came, `failed`.
+    /// The ask is a press of its own ([`crate::link::hold::Holds::press`]).
     pub async fn held_turn_for_person(
         &self,
         asker: &Asker,
         agent: &AgentId,
         held: HeldTurnAnswer,
     ) -> Result<VerbOutcome, VerbError> {
+        let press = self.inner.holds.press(agent, held.run(), held.turn());
+        self.held_turn_of_press(asker, agent, held, press).await
+    }
+
+    /// [`Listener::held_turn_for_person`] for the press of number `press`: a
+    /// release that a later refusal overtook is [`VerbError::Overtaken`].
+    async fn held_turn_of_press(
+        &self,
+        asker: &Asker,
+        agent: &AgentId,
+        held: HeldTurnAnswer,
+        press: u64,
+    ) -> Result<VerbOutcome, VerbError> {
         let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::HeldTurn(held))
+        self.ask_as_person(admission, asker, agent, Act::HeldTurn(held, press))
             .await?
             .answer()
             .await
@@ -4483,8 +4515,9 @@ impl Listener {
     /// it. A `busy` while another press already asks again for the same
     /// hold is [`HoldAsked::AlreadyAsking`], asked no more by this one,
     /// save a refusal while a release is asked again: the refusal takes
-    /// its place as the safer answer, and the release's asking ends
-    /// [`HoldAsked::Superseded`] at its next wake. The asking ends too at
+    /// its place as the safer answer. **It takes it when it is sent**: no
+    /// release pressed before it is sent after it, and that release's asking
+    /// ends [`HoldAsked::Superseded`]. The asking ends too at
     /// the deadline and 30 s by the agent's clock, or, where the record
     /// names `hold_ms`, at the read and `hold_ms` and 30 s by the server's
     /// ([`crate::link::hold::Hold::asks_at`]).
@@ -4497,6 +4530,7 @@ impl Listener {
     ) -> HoldAsked {
         let (tell, told) = oneshot::channel();
         let (me, asker, agent) = (self.clone(), asker.clone(), agent.clone());
+        let press = self.inner.holds.press(&agent, held.run(), held.turn());
         {
             // **No task after the stop** (the Planner's review of #459): the
             // stop sets this flag under the workers' lock before it drains
@@ -4507,7 +4541,9 @@ impl Listener {
                 return HoldAsked::Answered(Err(VerbError::Lost));
             }
             let task =
-                tokio::spawn(async move { me.ask_hold_again(asker, agent, held, tell).await });
+                tokio::spawn(
+                    async move { me.ask_hold_again(asker, agent, held, press, tell).await },
+                );
             let mut tasks = self.inner.tasks.lock().unwrap();
             tasks.retain(|t| !t.is_finished());
             tasks.push(task);
@@ -4528,8 +4564,10 @@ impl Listener {
         asker: Asker,
         agent: AgentId,
         held: HeldTurnAnswer,
+        press: u64,
         tell: oneshot::Sender<HoldAsked>,
     ) {
+        use crate::link::admin_service::HeldAnswer;
         use crate::link::hold::{Start, Still};
         let holds = &self.inner.holds;
         let (run, turn, answer) = (held.run().to_owned(), held.turn().to_owned(), held.answer());
@@ -4543,9 +4581,18 @@ impl Listener {
         };
         loop {
             let asked = self
-                .held_turn_for_person(&asker, &agent, held.clone())
+                .held_turn_of_press(&asker, &agent, held.clone(), press)
                 .await;
+            // **Overtaken at its frame, or while its `busy` was on its way**:
+            // asked no more.
             let busy = matches!(&asked, Err(VerbError::Fault(f)) if f.kind == VerbFault::BUSY);
+            if matches!(&asked, Err(VerbError::Overtaken))
+                || busy
+                    && answer == HeldAnswer::Release
+                    && holds.overtaken(&agent, &run, &turn, press)
+            {
+                return ended(&mut tell, HoldAsked::Superseded(HeldAnswer::Refuse));
+            }
             let within = busy
                 && holds
                     .of(&agent)
@@ -5660,7 +5707,20 @@ impl Inner {
         }
         // **The enqueue, through the slot reserved before the hold**: no
         // wait, so nothing of the peer runs under the hold.
-        permit.send(act.frame(id, &asker.person_id));
+        // **A held turn's answer is judged at its frame** (Spec 7.10), since
+        // everything it read before is several trips to the store old: a
+        // release a later refusal overtook is not sent, and `Unsent` answers
+        // its first `failed`.
+        if let Act::HeldTurn(held, press) = &act {
+            let (press, held) = (*press, held.clone());
+            let named = (held.run(), held.turn());
+            let send = || drop(permit.send(act.frame(id, &asker.person_id)));
+            if !self.holds.sending(agent, named, held.answer(), press, send) {
+                return Err(VerbError::Overtaken);
+            }
+        } else {
+            permit.send(act.frame(id, &asker.person_id));
+        }
         unsent.disarm();
         // **The commit is bounded too**: past the deadline the transaction
         // is dropped, its lock ending with it, and the ask stands enqueued.
@@ -9430,7 +9490,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // before the connection's first event is read (Spec 7.2, 2.12).
     let acknowledged = inner.acknowledged(&agent.agent_id);
     // Why the connection ended, for the window's mark.
-    let mut reason = "dropped by admin-con";
+    let mut reason = match plane {
+        Plane::Admin => "dropped by admin-con",
+        Plane::Gate => "dropped by gate-con",
+    };
     'serve: {
         if let Err(why) = enqueue(
             &tx,
@@ -11390,15 +11453,41 @@ impl Inner {
                 "no-clean-unload" => "the prior run did not end in a clean unload",
                 _ => "the prior run did not end cleanly",
             };
+            // **What the load put back over the save point**, where it says so
+            // (`toddwbucy/WeaverAgent`, weaver-trace-Spec section 3): an older
+            // agent, or a load that landed nothing, has no `changes`, and
+            // then nothing is said to have come back. What came after the
+            // last change landed may be one turn or many, since the file
+            // stands short where its writer stopped.
+            let member = |name| payload.as_ref().and_then(|p| p.get(name));
+            let to = match member("lineage") {
+                Some(_) => "its latest save point",
+                None => "an empty state, since no save point of it stands",
+            };
+            let changes = member("changes");
+            let landed = changes.and_then(|c| {
+                let count = c.get("count")?.as_u64().filter(|n| *n > 0)?;
+                Some((count, cut(c.get("run")?.as_str()?, 48)))
+            });
+            let after = match &landed {
+                Some((count, run)) => format!(
+                    "The load then put back {count} change{} written after it, the last from run {run}. Anything later than that one is lost",
+                    if *count == 1 { "" } else { "s" }
+                ),
+                None => "The load names nothing it put back, so what came after it may be lost"
+                    .to_owned(),
+            };
+            let mut detail = reset.clone();
+            if let (Some(members), Some(changes)) = (detail.as_object_mut(), changes) {
+                members.insert("changes".to_owned(), changes.clone());
+            }
             self.alerts.raise(Failure {
                 raise: Raise {
                     agent: agent.clone(),
                     kind: AlertKind::DataLost,
                     subject: format!("reset of {}", cut(prior, 48)),
-                    summary: format!(
-                        "the load reset the agent to its latest save point ({why}): {said}, and its state since that save point is lost"
-                    ),
-                    detail: reset.to_string(),
+                    summary: format!("the load reset the agent to {to} ({why}): {said}. {after}"),
+                    detail: detail.to_string(),
                     first: None,
                     options: Vec::new(),
                     source: "trace",
@@ -11407,7 +11496,7 @@ impl Inner {
                 plane: "admin",
                 principal: "server".to_owned(),
                 outcome: "data_lost",
-                reason: serde_json::json!({ "reset": reset }),
+                reason: serde_json::json!({ "reset": reset, "changes": changes }),
             });
         }
         // **A held turn, read from its trace** (Spec 6.3, 7.10): a `held`

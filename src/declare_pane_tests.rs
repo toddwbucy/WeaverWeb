@@ -305,11 +305,21 @@ async fn a_load_the_agent_reports_is_set_beside_the_head() {
         ("the residual readout election", "equal"),
         ("the surprisal election", "equal"),
         ("the turn context", "not in this report"),
-        ("the state election", "equal"),
+        (
+            "the state election",
+            "not compared (reported every kind with its envelope, no key paths)",
+        ),
         ("the store", "equal"),
     ] {
         assert_eq!(part(&rows, name).1, against, "{name}");
     }
+    // The laid schema holds the election, and the pane leads to its page.
+    assert_eq!(
+        part(&rows, "the state election").0,
+        "nothing (the schema laid on the agent elects it)"
+    );
+    let link = format!("href=\"/agents/{karl}/cycle?open=election\"");
+    assert_eq!(p.matches(&link).count(), 1, "{p}");
 
     // The harness's load event: the turn context is in it, the artifact not.
     load(
@@ -341,7 +351,11 @@ async fn a_load_the_agent_reports_is_set_beside_the_head() {
         part(&rows, "SPU box 1, the decoder").1,
         "not in this report"
     );
-    assert_eq!(part(&rows, "the state election").1, "equal");
+    assert!(
+        part(&rows, "the state election")
+            .1
+            .starts_with("not compared (reported ")
+    );
 }
 
 /// **The prompt is shown by its length, and its digest to an admin alone**:
@@ -649,4 +663,22 @@ async fn a_head_lookup_that_fails_leaves_the_agent_page_standing() {
         !page.contains("/declarations"),
         "nothing offers a retired screen on a lookup that failed: {page}"
     );
+}
+
+/// **A saved declaration that names a state election is compared by it**, and
+/// the pane then leads nowhere else for it.
+///
+/// Perturbation: link to the laid schema's page whatever the declaration
+/// names, and the pane does.
+#[tokio::test]
+async fn a_declared_state_election_is_compared_and_not_linked_away() {
+    let Some((rig, ada, bea, karl)) = setting().await else {
+        return;
+    };
+    let named = [("store", "sqlite"), ("state_election.all_kinds", "true")];
+    save(rig.store(), &ada, None, posted(&named, &[])).await;
+    load(rig.store(), &karl, show_of("decoder-a"), "show").await;
+    let p = pane(&page_of(&rig.app, &karl, &bea).await);
+    assert_eq!(part(&parts(&p), "the state election").1, "equal", "{p}");
+    assert!(!p.contains("open=election"), "{p}");
 }

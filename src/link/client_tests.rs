@@ -7,8 +7,8 @@ use super::Authority;
 use super::client::{Connect, Link};
 use super::frames::{FromClient, Plane, Refusal};
 use super::gate_con::{self, GateConConfig};
-use super::listener::{Act, Listener, TurnError, TurnText};
-use super::tests::{Lab, SILENCE, SOON, lab_config, operator};
+use super::listener::{Act, Asker, Listener, TurnError, TurnText};
+use super::tests::{Lab, SILENCE, SOON, lab_config, operator, sent};
 use crate::adapters::gate::{GateClose, LINE_BOUND};
 use crate::store::AgentId;
 use serde_json::json;
@@ -65,9 +65,19 @@ async fn installed(
 /// serial guard forever.
 async fn turn(listener: &Listener, id: &AgentId, text: &str) -> Result<GateClose, TurnError> {
     let asker = operator(listener.store(), id).await;
+    turn_by(listener, &asker, id, text).await
+}
+
+/// [`turn`] by a person made before it, for a test that times the ask.
+async fn turn_by(
+    listener: &Listener,
+    asker: &Asker,
+    id: &AgentId,
+    text: &str,
+) -> Result<GateClose, TurnError> {
     tokio::time::timeout(
         Duration::from_secs(20),
-        listener.turn_for_person(&asker, id, text),
+        listener.turn_for_person(asker, id, text),
     )
     .await
     .unwrap_or_else(|_| panic!("the turn {text:?} was never answered"))
@@ -509,9 +519,11 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
     con.wait("admitted", |s| s.admitted).await;
     first_turn(&lab, &id, "answer").await.unwrap();
 
+    let person = operator(lab.listener.store(), &id).await;
+    let waits = person.person_id.clone();
     let listener = lab.listener.clone();
     let asked = id.clone();
-    let running = tokio::spawn(async move { turn(&listener, &asked, "hold:800").await });
+    let running = tokio::spawn(async move { turn(&listener, &asked, "hold:3000").await });
     let until = tokio::time::Instant::now() + SOON;
     while gate.now() == 0 {
         assert!(
@@ -522,7 +534,8 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
     }
     let listener = lab.listener.clone();
     let asked = id.clone();
-    let queued = tokio::spawn(async move { turn(&listener, &asked, "never").await });
+    let queued = tokio::spawn(async move { turn_by(&listener, &person, &asked, "never").await });
+    sent(&lab.listener, &waits, &id, Plane::Gate).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let _ = con.stop.send(true);
 
@@ -531,7 +544,7 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
         other => panic!("expected not_started, got {other:?}"),
     }
     let close = running.await.unwrap().unwrap();
-    assert_eq!(close.text.as_deref(), Some("hold:800"));
+    assert_eq!(close.text.as_deref(), Some("hold:3000"));
     assert!(
         !gate
             .seen

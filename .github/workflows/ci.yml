@@ -104,12 +104,20 @@ jobs:
         run: |
           sql() { docker exec "$PG" psql -U postgres -v ON_ERROR_STOP=1 -c "$1"; }
           sql "ALTER SYSTEM SET max_connections = 300"
+          # No commit waits for the runner's disk. That is safe here alone: the
+          # database goes with the job, and nothing reads it after a crash.
+          for setting in fsync synchronous_commit full_page_writes; do
+            sql "ALTER SYSTEM SET $setting = off"
+          done
           sql "CREATE ROLE ci LOGIN CREATEDB"
           sql "CREATE DATABASE weaver_web OWNER ci"
           sql "CREATE DATABASE weaver_startup OWNER ci"
           docker restart "$PG"
           for attempt in $(seq 60); do
-            docker exec "$PG" pg_isready -h 127.0.0.1 -U postgres && exit 0
+            if docker exec "$PG" pg_isready -h 127.0.0.1 -U postgres; then
+              sql "SELECT name, setting FROM pg_settings WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes', 'max_connections')"
+              exit 0
+            fi
             sleep 1
           done
           echo "::error::PostgreSQL did not come back"

@@ -28,6 +28,9 @@
       <span>{{ row.name }}</span> <span class="pill">v{{ row.newest }}</span>
       <form method="get" action="/agents/{{ agent_id }}/cycle" class="schema-load" data-keep>
         <input type="hidden" name="open" value="schema">
+        {%- if let Some(run) = s.run %}
+        <input type="hidden" name="run" value="{{ run }}">
+        {%- endif %}
         {%- if let Some(shown) = s.turn %}
         <input type="hidden" name="turn" value="{{ shown }}">
         {%- endif %}

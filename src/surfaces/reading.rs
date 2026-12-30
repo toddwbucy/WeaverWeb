@@ -763,6 +763,9 @@ struct RunView {
     /// **The unload's risk under `hold` while the lines are not taken**
     /// (Spec 7.11, contract section 8.5.5), said beside the verbs.
     unload_risk: Option<&'static str>,
+    /// **What the parts of the agent's latest run wrote last** (Spec 6.6),
+    /// each a sentence, where a fault on its trace says so.
+    last_words: Vec<String>,
 }
 
 impl RunView {
@@ -925,6 +928,7 @@ impl RunView {
             verbs,
             state_table_at: super::admin_table::STATE_TABLE_READ_AT,
             unload_risk: None,
+            last_words: Vec::new(),
         }
     }
 }
@@ -1215,6 +1219,7 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         Err(e) => return fault(e),
     };
     let mut run = RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id));
+    run.last_words = crate::last_words::standing(seams.asker.windows(), id.as_str());
     run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,
         Err(e) => return fault(e),
@@ -1362,7 +1367,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
                 ),
                 (
                     crate::link::listener::FORCE_UNLOAD,
-                    "Force-unload (loses the state since the last published save point)",
+                    "Force-unload (what came after the last published save point may be lost)",
                     carries("force-unload"),
                 ),
             ]
@@ -1408,6 +1413,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         &granted,
         seams.asker.asks_show_at_close(&row.agent_id),
     );
+    run.last_words = crate::last_words::standing(seams.asker.windows(), id.as_str());
     run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,
         Err(e) => return fault(e),
@@ -1634,6 +1640,7 @@ pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
         | VerbError::Lost
         | VerbError::Stalled
         | VerbError::PastAskersDeadline => StatusCode::SERVICE_UNAVAILABLE,
+        VerbError::Overtaken => StatusCode::CONFLICT,
         VerbError::Unanswered
         | VerbError::Fault(_)
         | VerbError::ServerAsksShowOnly { .. }
@@ -2158,7 +2165,7 @@ async fn held_answer(
             String::new(),
         ),
         HoldAsked::Superseded(by) => Shown::in_flight(format!(
-            "A later press asked {} for this hold, and the server asks that again instead of {line}: the panel says what it answered.",
+            "A later press asked {} for this hold, so the server sends {line} no more: the panel says what was answered.",
             by.line()
         )),
     };

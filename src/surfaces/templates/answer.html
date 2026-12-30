@@ -13,7 +13,7 @@
     <p>The unload stopped at its save point (missed: {{ missed }}). The run stands at rest, its gate lowered, and nothing is lost yet.</p>
     <ul>
       <li>Save point, then unload: the unload is asked only once the save point is taken and read back to its manifest line.</li>
-      <li>Force-unload: loses the state since the last published save point.</li>
+      <li>Force-unload: what came after the last published save point may be lost.</li>
     </ul>
     <p><a href="/agents/{{ answer.agent_id }}">Choose on {{ answer.label }}'s page</a>, where its alert stands and the options your roles and the connection's ceiling carry are offered.</p>
   </dialog>

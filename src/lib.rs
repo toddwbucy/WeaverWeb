@@ -92,6 +92,7 @@ mod hugging_face_tests;
 pub use weaver_link::journal;
 #[cfg(all(test, feature = "passkeys"))]
 mod keys_tests;
+pub mod last_words;
 pub mod link;
 pub mod listen;
 #[cfg(test)]
@@ -133,6 +134,8 @@ mod migration_0038_tests;
 mod migration_0063_tests;
 #[cfg(test)]
 mod migration_0077_tests;
+#[cfg(test)]
+mod migration_0089_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -165,6 +168,7 @@ mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
 pub mod row_change;
+pub(crate) mod run_bytes;
 pub mod schema_file;
 #[cfg(all(test, feature = "passkeys"))]
 mod setup_adapter_tests;
@@ -216,6 +220,10 @@ mod test_hold;
 mod test_log;
 #[cfg(test)]
 mod timeouts_tests;
+pub mod trace_facts;
+#[cfg(test)]
+mod trace_facts_tests;
+pub(crate) mod trace_reader;
 #[cfg(all(test, feature = "passkeys"))]
 mod trace_settings_tests;
 pub use weaver_link::traceview;

@@ -125,7 +125,7 @@ async fn the_page_says_the_trace_state_and_the_services_answer() {
     }
     answered(&o, OnFull::Hold, 64 * MIB, 64 * MIB).await;
     sqlx::query(
-        "UPDATE trace_setting SET on_full = 'mark_gap', buffer = $2, version = 1, \
+        "UPDATE trace.setting SET on_full = 'mark_gap', buffer = $2, version = 1, \
          set_by = $3, set_at = now(), set_record = 'au-0000000000000002' WHERE agent_id = $1",
     )
     .bind(&o.karl)
@@ -539,7 +539,7 @@ async fn the_store_page_lists_the_feeds_runs_and_breaks() {
         ),
     ] {
         sqlx::query(
-            "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash, joined, closed_at) \
+            "INSERT INTO trace.feed (feed_id, agent_id, instance, place, last_n, last_hash, joined, closed_at) \
              VALUES ($1, $2, $3, $4, $5, repeat('a', 64), $6, CASE WHEN $4 = 1 THEN now() END)",
         )
         .bind(feed)
@@ -553,7 +553,7 @@ async fn the_store_page_lists_the_feeds_runs_and_breaks() {
         .unwrap();
     }
     sqlx::query(
-        "INSERT INTO trace_run (feed_id, run_n, buffer, on_full, started, run_id, first_prev, last_n, \
+        "INSERT INTO trace.run (feed_id, run_n, buffer, on_full, started, run_id, first_prev, last_n, \
          end_reason, end_hash, closed, file_bytes) VALUES \
          ('tf-00000000000000a1', 2, 67108864, 'hold', '2026-12-21T10:00:00Z', 'run-ended-0001', repeat('b', 64), 8, 'unloaded', repeat('c', 64), true, 4096), \
          ('tf-00000000000000a2', 1, 50331648, 'mark_gap', NULL, 'run-open-0002', repeat('d', 64), 3, NULL, NULL, false, 512)",
@@ -562,7 +562,7 @@ async fn the_store_page_lists_the_feeds_runs_and_breaks() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO trace_break (feed_id, n, kind, said) VALUES \
+        "INSERT INTO trace.break (feed_id, n, kind, said) VALUES \
          ('tf-00000000000000a1', 5, 'gap', 'the agent dropped 4 lines (900 bytes) while its buffer was full')",
     )
     .execute(pool)
@@ -640,7 +640,7 @@ async fn a_load_refused_is_said_in_weaver_webs_words() {
     };
     let pool = o.rig.store().pool.clone();
     sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash) \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, last_n, last_hash) \
          VALUES ('tf-00000000000000b1', $1, '00000000000000b1', 1, 3, repeat('a', 64))",
     )
     .bind(&o.karl)
@@ -648,7 +648,7 @@ async fn a_load_refused_is_said_in_weaver_webs_words() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+        "INSERT INTO trace.run (feed_id, run_n, first_prev, last_n) \
          VALUES ('tf-00000000000000b1', 1, repeat('b', 64), 3)",
     )
     .execute(&pool)
@@ -700,7 +700,7 @@ async fn a_load_refused_is_said_in_weaver_webs_words() {
         }
     }
     // The run's end caught: `busy` is another reason.
-    sqlx::query("UPDATE trace_run SET closed = true WHERE feed_id = 'tf-00000000000000b1'")
+    sqlx::query("UPDATE trace.run SET closed = true WHERE feed_id = 'tf-00000000000000b1'")
         .execute(&pool)
         .await
         .unwrap();
@@ -862,7 +862,7 @@ async fn the_store_page_is_bounded() {
     };
     let pool = &o.rig.store().pool;
     sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, joined) \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, joined) \
          SELECT 'tf-' || lpad(to_hex(p), 16, '0'), $1, lpad(to_hex(p), 16, '0'), p, \
          CASE WHEN p = 1 THEN NULL ELSE 'joined' END FROM generate_series(1, 22) p",
     )
@@ -872,7 +872,7 @@ async fn the_store_page_is_bounded() {
     .unwrap();
     let latest = "tf-0000000000000016";
     sqlx::query(
-        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+        "INSERT INTO trace.run (feed_id, run_n, first_prev, last_n) \
          SELECT $1, r, repeat('b', 64), r FROM generate_series(1, 102) r",
     )
     .bind(latest)
@@ -880,7 +880,7 @@ async fn the_store_page_is_bounded() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO trace_break (feed_id, n, kind, said) \
+        "INSERT INTO trace.break (feed_id, n, kind, said) \
          SELECT $1, b, 'gap', 'break number ' || b || '.' FROM generate_series(1, 103) b",
     )
     .bind(latest)
@@ -1002,7 +1002,7 @@ const B2: &str = "tf-00000000000000b2";
 async fn two_feeds(o: &Operated, dir: &std::path::Path) {
     let pool = &o.rig.store().pool;
     sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash, last_body, \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, last_n, last_hash, last_body, \
          feed_bytes, joined, closed_at) VALUES \
          ($1, $3, '00000000000000b1', 1, 6, repeat('a', 64), 'event', 5, NULL, now()), \
          ($2, $3, '00000000000000b2', 2, 9, repeat('f', 64), 'event', 3, 'No loss seen', NULL)",
@@ -1014,7 +1014,7 @@ async fn two_feeds(o: &Operated, dir: &std::path::Path) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n, end_reason, end_hash, closed, \
+        "INSERT INTO trace.run (feed_id, run_n, first_prev, last_n, end_reason, end_hash, closed, \
          file_bytes) VALUES \
          ($1, 2, repeat('b', 64), 3, 'unloaded', repeat('c', 64), false, 7), \
          ($1, 4, repeat('d', 64), 6, NULL, NULL, true, 9), \
@@ -1191,7 +1191,7 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
     );
     assert!(file(B1, "feed.ndjson").exists() && file(B1, "run-4.ndjson").exists());
     let (by, record): (Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT dropped_by, dropped_record FROM trace_run WHERE feed_id = $1 AND run_n = 2",
+        "SELECT dropped_by, dropped_record FROM trace.run WHERE feed_id = $1 AND run_n = 2",
     )
     .bind(B1)
     .fetch_one(pool)
@@ -1251,7 +1251,7 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
 
     // B2's last run, ended: the open feed keeps its own file whole.
     sqlx::query(
-        "UPDATE trace_run SET end_reason = 'unloaded', end_hash = repeat('e', 64) \
+        "UPDATE trace.run SET end_reason = 'unloaded', end_hash = repeat('e', 64) \
          WHERE feed_id = $1 AND run_n = 5",
     )
     .bind(B2)
@@ -1306,7 +1306,7 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let dropped: bool = sqlx::query_scalar(
-        "SELECT dropped_at IS NOT NULL FROM trace_run WHERE feed_id = $1 AND run_n = 2",
+        "SELECT dropped_at IS NOT NULL FROM trace.run WHERE feed_id = $1 AND run_n = 2",
     )
     .bind(B1)
     .fetch_one(&o.rig.store().pool)
@@ -1389,7 +1389,7 @@ async fn the_store_page_says_where_the_only_copy_stands_on_every_opening() {
     };
     let empty = open(uri.clone()).await;
     sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash) \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, last_n, last_hash) \
          VALUES ('tf-00000000000000b1', $1, '00000000000000b1', 1, 2, repeat('a', 64))",
     )
     .bind(&o.karl)

@@ -40,6 +40,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 
+use crate::last_words;
 use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
@@ -751,7 +752,11 @@ pub async fn unload_then_load(
         first,
         status: match &answered {
             Ok(outcome) if unloaded => answer_said(outcome),
-            Ok(outcome) => format!("{}; no load sent", answer_said(outcome)),
+            Ok(outcome) => format!(
+                "{}; no load sent{}",
+                answer_said(outcome),
+                last_words::beside("admin", outcome)
+            ),
             Err(e) => format!("{e}; no load sent"),
         },
         refused: None,
@@ -785,13 +790,21 @@ pub async fn unload_then_load(
     steps.push(match asked {
         Ok(enqueued) => {
             let first = enqueued.first.clone();
+            let status = match enqueued.answer().await {
+                Ok(outcome) if outcome.exit_code == Some(0) => answer_said(&outcome),
+                // A start that failed is said with what its parts wrote last.
+                Ok(outcome) => {
+                    let (said, views) = (answer_said(&outcome), listener.windows());
+                    let beside = last_words::beside("admin", &outcome);
+                    let words = last_words::of_load(views, agent.as_str(), &outcome).await;
+                    format!("{said}{beside}{words}")
+                }
+                Err(e) => e.to_string(),
+            };
             Step {
                 verb: "load".into(),
                 first,
-                status: match enqueued.answer().await {
-                    Ok(outcome) => answer_said(&outcome),
-                    Err(e) => e.to_string(),
-                },
+                status,
                 refused: None,
             }
         }

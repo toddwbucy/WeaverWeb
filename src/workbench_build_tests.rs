@@ -240,7 +240,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     rig.checks.takes_as(Some(false));
     let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    until(app, &lena, &ada, "Update the appliance").await;
+    until(app, &lena, &ada, "Start or update that service").await;
     rig.checks.takes_as(Some(true));
     assert_eq!(asked(), 1);
 

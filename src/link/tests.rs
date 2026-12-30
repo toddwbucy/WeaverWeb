@@ -84,6 +84,30 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
     person_as(store, agent, Some("operator")).await
 }
 
+/// **Wait until the person's ask is sent to the agent's connector**: a stop
+/// before that finds no connection to answer it. Its first record is no sign
+/// of it, since that commits before the frame is sent, and neither is a fixed
+/// wait from the spawn: the ask is several commits, and on a busy machine
+/// they take longer.
+///
+/// What follows is not seen from here: the frame's way over the link, and the
+/// connector taking it. So a caller that stops the connector over a waiting
+/// ask still gives it a moment after this.
+///
+/// Perturbation (measured 2026-12-30): wait for the first record, and hold
+/// the frame back 700 ms after it; the three tests that stop a connector over
+/// an ask then find it lost.
+pub(super) async fn sent(listener: &Listener, person_id: &str, agent: &AgentId, plane: Plane) {
+    let until = tokio::time::Instant::now() + SOON;
+    while !listener.asked_on(agent, plane, person_id) {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the ask was never sent"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// **A person holding `role` on the agent, or no grant on it**, enabled,
 /// with a session opened on a passkey of theirs; written as `operator`'s.
 pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>) -> Asker {

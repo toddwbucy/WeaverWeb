@@ -484,7 +484,7 @@ pub(super) async fn choose(
                     let first = enqueued.first.clone();
                     let status = match enqueued.answer().await {
                         Ok(outcome) if outcome.exit_code == Some(0) => {
-                            "admin's answer: forced; the state since the last published save point is lost".to_owned()
+                            "admin's answer: forced; where no save point could be taken first, an alert at the next load says what came back".to_owned()
                         }
                         Ok(_) => "admin's refusal".to_owned(),
                         Err(e) => e.to_string(),

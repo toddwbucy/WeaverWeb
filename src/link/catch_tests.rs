@@ -7,6 +7,7 @@ use super::frames::{FromClient, Plane, ToClient, capability};
 use super::tests::{Fake, Lab, Registered, SOON};
 use crate::link::admin_service::sha256_hex;
 use crate::store::catch::{BreakRow, FeedRow, join_said};
+use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -759,7 +760,7 @@ async fn a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing() {
 /// caught; an instance with no line caught stands as a feed row.
 ///
 /// Perturbation: in `Store::open_feed`, leave the earlier feed's runs open
-/// (skip the `UPDATE trace_run`). The run then reads not closed, and its
+/// (skip the `UPDATE trace.run`). The run then reads not closed, and its
 /// assertion fails.
 ///
 /// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
@@ -782,7 +783,7 @@ async fn a_new_instance_closes_the_feed_and_is_joined_to_it() {
         (2, Some("an unknown number of lines"), 0)
     );
     let before: (Option<String>, Option<i64>, Option<String>) = sqlx::query_as(
-        "SELECT before_feed, before_last_n, before_last_hash FROM trace_feed WHERE feed_id = $1",
+        "SELECT before_feed, before_last_n, before_last_hash FROM trace.feed WHERE feed_id = $1",
     )
     .bind(&two.feed_id)
     .fetch_one(&rig.lab.store.pool)
@@ -1159,13 +1160,13 @@ async fn the_catalog_keeps_its_rows() {
     rig.send(I01, 2, &line(2, ZEROS, RUN)).await;
     rig.stored(I01, 2).await;
     for statement in [
-        "DELETE FROM trace_break",
-        "UPDATE trace_break SET said = 'x'",
-        "TRUNCATE trace_break",
-        "DELETE FROM trace_run",
-        "TRUNCATE trace_run CASCADE",
-        "DELETE FROM trace_feed",
-        "TRUNCATE trace_feed CASCADE",
+        "DELETE FROM trace.break",
+        "UPDATE trace.break SET said = 'x'",
+        "TRUNCATE trace.break",
+        "DELETE FROM trace.run",
+        "TRUNCATE trace.run CASCADE",
+        "DELETE FROM trace.feed",
+        "TRUNCATE trace.feed CASCADE",
     ] {
         let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
             .execute(&rig.lab.store.pool)
@@ -1194,6 +1195,7 @@ async fn a_commit_written_again_keeps_its_breaks_once() {
     let id = store.mint_key("tf").await.unwrap();
     let (row, _, _) = store.open_feed(&id, &rig.karl.id, I01).await.unwrap();
     let commit = crate::store::catch::Commit {
+        points: Vec::new(),
         last: Some((1, "a".repeat(64), "feed".to_owned(), chrono::Utc::now())),
         feed_bytes: Some(10),
         runs: Vec::new(),
@@ -1601,7 +1603,7 @@ async fn a_cut_back_that_failed_is_cut_again_before_a_write() {
         "CREATE FUNCTION {refuse}() RETURNS trigger AS $$ BEGIN \
          IF NEW.feed_id = '{id}' THEN RAISE EXCEPTION 'refused for the test'; END IF; \
          RETURN NEW; END $$ LANGUAGE plpgsql; \
-         CREATE TRIGGER {refuse} BEFORE UPDATE ON trace_feed \
+         CREATE TRIGGER {refuse} BEFORE UPDATE ON trace.feed \
          FOR EACH ROW EXECUTE FUNCTION {refuse}();",
         id = row.feed_id
     )))
@@ -1627,7 +1629,7 @@ async fn a_cut_back_that_failed_is_cut_again_before_a_write() {
     // The trigger first: while the file stays read only no try writes, so
     // the first try after both commits.
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DROP TRIGGER {refuse} ON trace_feed; DROP FUNCTION {refuse}();"
+        "DROP TRIGGER {refuse} ON trace.feed; DROP FUNCTION {refuse}();"
     )))
     .execute(&rig.lab.store.pool)
     .await
@@ -2021,6 +2023,62 @@ async fn at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again() 
         runs(rig.lab.store.runs_of_feed(&row.feed_id).await.unwrap()),
         [(2, 4, Some("closed".to_owned()), ended), (5, 6, None, open)]
     );
+}
+
+/// **A run that the next `run` line closed is open again where the feed is
+/// set back into it** (Spec 7.11), so its lines that come again go to its own
+/// file and row, never to the feed's.
+///
+/// Run 2 has no `end`, and run 5's `run` line closed it. Lines 4 to 6 are cut
+/// from their files, as after a commit whose answer was lost.
+///
+/// Perturbation: in `Catch::open_inner`, leave `closed` on the row of a run
+/// set back. Line 4 then goes to the feed's own file.
+///
+/// conforms: web-the-catch-keeps-each-line-once-and-says-each-break
+#[tokio::test]
+async fn at_start_a_run_closed_by_the_next_and_set_back_into_is_open_again() {
+    let bodies = [
+        feed(I01),
+        RUN.into(),
+        event(1),
+        event(2),
+        RUN.into(),
+        event(3),
+    ];
+    let lines = chain(1, ZEROS, &bodies);
+    let Some(rig) = caught(&lines).await else {
+        return;
+    };
+    let feed_id = rig.feed().await.feed_id;
+    let two = rig.file(&feed_id, "run-2.ndjson");
+    let five = rig.file(&feed_id, "run-5.ndjson");
+    cut(&two, with_newlines(&lines[1..3]).len() as u64);
+    cut(&five, 0);
+    let runs = || async {
+        let rows = rig.lab.store.runs_of_feed(&feed_id).await.unwrap();
+        let row = |r: &crate::store::catch::RunRow| (r.run_n, r.last_n, r.closed);
+        rows.iter().map(row).collect::<Vec<_>>()
+    };
+    assert_eq!(runs().await, [(2, 4, true), (5, 6, false)]);
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert_eq!(runs().await, [(2, 3, false), (5, 5, false)]);
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    for (i, bytes) in lines.iter().enumerate().skip(2) {
+        catch
+            .line(&rig.karl.id, I01, i as u64 + 1, bytes.clone())
+            .await
+            .unwrap();
+    }
+    rig.wait_feed("line 6 stored again", |r| r.last_n == 6)
+        .await;
+    assert!(rig.breaks(&feed_id).await.is_empty());
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..4]));
+    assert_eq!(std::fs::read(&five).unwrap(), with_newlines(&lines[4..6]));
+    assert_eq!(runs().await, [(2, 4, true), (5, 6, false)]);
 }
 
 /// A catch opened on the rig's store and folder, as at a server's start.
@@ -2457,7 +2515,7 @@ async fn mark_dropped(rig: &Rig, feed_id: &str, run_n: u64) {
     .await
     .unwrap();
     let marked = sqlx::query(
-        "UPDATE trace_run SET dropped_by = $3, dropped_at = now(), \
+        "UPDATE trace.run SET dropped_by = $3, dropped_at = now(), \
          dropped_record = 'au-00000000000000d1' WHERE feed_id = $1 AND run_n = $2",
     )
     .bind(feed_id)
@@ -2559,7 +2617,7 @@ async fn at_start_a_dropped_runs_file_is_gone_by_its_row() {
 
     // **A drop is never undone.**
     let undone = sqlx::query(
-        "UPDATE trace_run SET dropped_at = NULL, dropped_by = NULL, dropped_record = NULL \
+        "UPDATE trace.run SET dropped_at = NULL, dropped_by = NULL, dropped_record = NULL \
          WHERE feed_id = $1 AND run_n = 2",
     )
     .bind(&row.feed_id)
@@ -2573,7 +2631,7 @@ async fn at_start_a_dropped_runs_file_is_gone_by_its_row() {
         "first_prev = repeat('0', 64)",
     ] {
         let changed = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE trace_run SET {change} WHERE feed_id = $1 AND run_n = 2"
+            "UPDATE trace.run SET {change} WHERE feed_id = $1 AND run_n = 2"
         )))
         .bind(&row.feed_id)
         .execute(&rig.lab.store.pool)
@@ -2581,10 +2639,10 @@ async fn at_start_a_dropped_runs_file_is_gone_by_its_row() {
         assert!(changed.is_err(), "{change}: {changed:?}");
     }
     let written = sqlx::query(
-        "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n, end_reason, end_hash, \
+        "INSERT INTO trace.run (feed_id, run_n, first_prev, last_n, end_reason, end_hash, \
          dropped_by, dropped_at, dropped_record) SELECT feed_id, 20, repeat('0', 64), 20, \
          'closed', repeat('0', 64), dropped_by, now(), 'au-00000000000000d2' \
-         FROM trace_run WHERE feed_id = $1 AND run_n = 2",
+         FROM trace.run WHERE feed_id = $1 AND run_n = 2",
     )
     .bind(&row.feed_id)
     .execute(&rig.lab.store.pool)
@@ -2723,13 +2781,13 @@ async fn a_feeds_close_takes_its_own_file_once_every_run_is_dropped() {
 
     // A feed's own drop is never changed, and no feed is written with one.
     let changed =
-        sqlx::query("UPDATE trace_feed SET own_dropped_hash = repeat('0', 64) WHERE feed_id = $1")
+        sqlx::query("UPDATE trace.feed SET own_dropped_hash = repeat('0', 64) WHERE feed_id = $1")
             .bind(&first.feed_id)
             .execute(&rig.lab.store.pool)
             .await;
     assert!(changed.is_err(), "{changed:?}");
     let written = sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place, last_n, last_hash, joined, \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, last_n, last_hash, joined, \
          closed_at, own_dropped_n, own_dropped_hash, own_dropped_body) VALUES \
          ('tf-00000000000000ee', $1, '00000000000000ee', 99, 1, repeat('0', 64), 'x', now(), \
          1, repeat('0', 64), 'end')",
@@ -3325,4 +3383,716 @@ async fn a_state_that_stopped_is_kept_on_its_run() {
         let held = store.runs_of_feed(&row.feed_id).await.unwrap();
         assert_eq!(held[0].state_lost, kept, "set back to line {last_n}");
     }
+}
+
+/// A save point's digest, made of one hex digit.
+fn d(c: char) -> String {
+    c.to_string().repeat(64)
+}
+
+/// The time line `n` carries, in milliseconds.
+fn at_ms(n: u64) -> u64 {
+    1_800_000_000_000 + n
+}
+
+/// An event body of line `n` with its payload.
+fn told(n: u64, kind: &str, payload: serde_json::Value) -> String {
+    let event = json!({"kind": kind, "run": "r1", "sequence": n.to_string(),
+        "wall_ms": at_ms(n), "payload": payload});
+    format!(r#""event":{event}"#)
+}
+
+fn loaded_from(n: u64, digest: &str) -> String {
+    told(
+        n,
+        "load",
+        json!({"lineage": {"save_point": digest, "run": "r0", "sequence": "40", "turn": 3}}),
+    )
+}
+
+fn saved(n: u64, digest: &str) -> String {
+    told(
+        n,
+        "save_point",
+        json!({"save_point": digest, "run": "r1", "sequence": n.to_string(), "turn": 1,
+            "name": format!("{n}.save-point"), "cause": {"uid": 1}}),
+    )
+}
+
+/// One run that says everything: lines 3 to 5 are its `load`, its
+/// `save_point` and its `unload`.
+fn says_all() -> Vec<Vec<u8>> {
+    let load = told(
+        3,
+        "load",
+        json!({"lineage": {"save_point": d('a'), "run": "r0", "sequence": "40", "turn": 3},
+            "reset": {"prior_run": "r0", "reason": "no-clean-unload"},
+            "changes": {"run": "r0", "count": 12, "sequence": 345}}),
+    );
+    chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            load,
+            saved(4, &d('b')),
+            told(5, "unload", json!({})),
+            END.into(),
+        ],
+    )
+}
+
+/// Each of the agent's runs' rows, by its `run` line: what its lines said,
+/// and whether it is read. The database is shared and keeps other tests'
+/// rows, so every read here is of this rig's agent alone.
+async fn said(rig: &Rig) -> Vec<Value> {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_array(run_n, load_line, left(from_save_point, 1), reset_run, \
+         reset_reason, changes_run, changes_count, changes_sequence, left(last_save_point, 1), \
+         last_save_point_line, unload_line, (extract(epoch FROM unload_at) * 1000)::bigint, \
+         facts_read) FROM trace.run JOIN trace.feed USING (feed_id) WHERE agent_id = $1 \
+         ORDER BY run_n",
+    )
+    .bind(rig.karl.id.as_str())
+    .fetch_all(&rig.lab.store.pool)
+    .await
+    .unwrap()
+}
+
+/// The list, by digest: the digit, its making, its position, its hearing.
+async fn listed(rig: &Rig) -> Vec<Value> {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_array(left(digest, 1), made_run, made_line, made_name, \
+         (extract(epoch FROM made_at) * 1000)::bigint, covers_run, covers_sequence, covers_turn, \
+         heard_run, heard_line) FROM trace.save_point WHERE agent_id = $1 ORDER BY digest",
+    )
+    .bind(rig.karl.id.as_str())
+    .fetch_all(&rig.lab.store.pool)
+    .await
+    .unwrap()
+}
+
+/// A rig whose catch stored `lines`.
+async fn caught(lines: &[Vec<u8>]) -> Option<Rig> {
+    let mut rig = rig().await?;
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, lines.len() as u64).await;
+    Some(rig)
+}
+
+/// **A run's row and the list are filled in the lines' own commit** (Spec
+/// 7.13): as each line is acknowledged, what it says is stored.
+///
+/// Perturbation: in `commit_catch`, leave out the loop over `commit.points`.
+/// The list is then empty.
+#[tokio::test]
+async fn a_lines_facts_are_stored_with_the_line() {
+    let Some(mut rig) = rig().await else { return };
+    let lines = says_all();
+    rig.instance(I01).await;
+    let load = json!([2, 3, "a", "r0", "no-clean-unload", "r0", 12, 345]);
+    let heard = json!(["a", null, null, null, null, "r0", 40, 3, 2, 3]);
+    let made = json!(["b", 2, 4, "4.save-point", at_ms(4), "r1", 4, 1, null, null]);
+    for (i, bytes) in lines.iter().enumerate() {
+        let n = i as u64 + 1;
+        rig.send(I01, n, bytes).await;
+        rig.stored(I01, n).await;
+        let row = said(&rig).await.pop();
+        let row = row.as_ref().map(|r| r.as_array().unwrap().clone());
+        let list = listed(&rig).await;
+        match n {
+            1 => assert_eq!(row, None),
+            _ => {
+                let row = row.unwrap();
+                if n >= 3 {
+                    assert_eq!(row[..8], load.as_array().unwrap()[..], "line {n}");
+                }
+                let (last, line) = if n >= 4 {
+                    (json!("b"), json!(4))
+                } else {
+                    (Value::Null, Value::Null)
+                };
+                assert_eq!((&row[8], &row[9]), (&last, &line), "line {n}");
+                let (unload, at) = if n >= 5 {
+                    (json!(5), json!(at_ms(5)))
+                } else {
+                    (Value::Null, Value::Null)
+                };
+                assert_eq!((&row[10], &row[11]), (&unload, &at), "line {n}");
+                assert_eq!(row[12], json!(true), "a new run is read");
+            }
+        }
+        match n {
+            1 | 2 => assert!(list.is_empty(), "line {n}: {list:?}"),
+            3 => assert_eq!(list, std::slice::from_ref(&heard)),
+            _ => assert_eq!(list, [heard.clone(), made.clone()], "line {n}"),
+        }
+    }
+}
+
+/// **A member not of its shape is left out, and no line blocks the catch**
+/// (Spec 7.13): each line here is stored.
+///
+/// Perturbation: in `trace_facts::digest`, take any string. The row then
+/// breaks its check, and the lines are never stored.
+#[tokio::test]
+async fn a_member_of_no_shape_is_left_out_and_the_line_is_stored() {
+    let load = told(
+        3,
+        "load",
+        json!({"lineage": {"save_point": "XYZ"}, "reset": {"prior_run": "r0"},
+            "changes": {"run": "r0", "count": "99999999999999999999", "sequence": 1}}),
+    );
+    let unnamed = told(
+        4,
+        "save_point",
+        json!({"save_point": d('b'), "name": "a/b"}),
+    );
+    let late = format!(
+        r#""event":{{"kind":"unload","run":"r1","wall_ms":{}}}"#,
+        u64::MAX
+    );
+    let lines = chain(
+        1,
+        ZEROS,
+        &[feed(I01), RUN.into(), load, unnamed, late, END.into()],
+    );
+    let Some(rig) = caught(&lines).await else {
+        return;
+    };
+    assert_eq!(
+        said(&rig).await,
+        [json!([
+            2, 3, null, null, null, null, null, null, null, null, null, null, true
+        ])]
+    );
+    assert!(listed(&rig).await.is_empty());
+}
+
+/// **The same commit written twice changes nothing** (Spec 7.11): a commit
+/// whose answer was lost is written again.
+///
+/// Perturbation: in `keep_point`, leave out `ON CONFLICT .. DO NOTHING`. The
+/// second commit then fails.
+#[tokio::test]
+async fn a_commit_of_facts_written_again_changes_nothing() {
+    let lines = says_all();
+    let Some(rig) = caught(&lines).await else {
+        return;
+    };
+    let feed_id = rig.feed().await.feed_id;
+    let runs = rig.lab.store.runs_of_feed(&feed_id).await.unwrap();
+    let mut facts = crate::trace_facts::RunFacts::default();
+    let points: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, bytes)| {
+            let line: Value = serde_json::from_slice(bytes).unwrap();
+            let point = facts.line(i as u64 + 1, line.get("event")?)?;
+            Some((2, point))
+        })
+        .collect();
+    assert_eq!(points.len(), 2);
+    assert_eq!(facts, runs[0].facts, "the row reads back as it was said");
+    let before = (said(&rig).await, listed(&rig).await);
+    let commit = crate::store::catch::Commit {
+        runs,
+        points,
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        rig.lab.store.commit_catch(&feed_id, &commit).await.unwrap();
+        assert_eq!((said(&rig).await, listed(&rig).await), before);
+    }
+}
+
+/// Set the feed back so that each run of `ends` ends at the line beside it.
+async fn set_back(rig: &Rig, feed_id: &str, last_n: u64, ends: &[(u64, u64)]) {
+    let runs = rig.lab.store.runs_of_feed(feed_id).await.unwrap();
+    let rows: Vec<_> = ends
+        .iter()
+        .map(|(run_n, end)| {
+            let mut run = runs.iter().find(|r| r.run_n == *run_n).unwrap().clone();
+            (run.last_n, run.end_reason, run.end_hash) = (*end, None, None);
+            run
+        })
+        .collect();
+    let last = Some((last_n, ZEROS.to_owned(), "event".to_owned()));
+    rig.lab
+        .store
+        .rewind_feed(feed_id, last, 1, &rows)
+        .await
+        .unwrap();
+}
+
+/// **A set-back takes back what the lines past the new end said, and only
+/// that** (Spec 7.13), and a run whose last save point went is unread again.
+///
+/// Perturbation: in `rewind_feed`, leave `facts_read` as it is, or leave out
+/// `unsay_points`; each fails at line 3.
+#[tokio::test]
+async fn a_set_back_takes_back_what_the_lines_past_the_end_said() {
+    let Some(rig) = caught(&says_all()).await else {
+        return;
+    };
+    let feed_id = rig.feed().await.feed_id;
+    let all = said(&rig).await.remove(0);
+    // Each step empties more of the row, by its members' places.
+    for (end, emptied, is_read, kept) in [
+        (5, 0..0, true, 2),
+        (4, 10..12, true, 2),
+        (3, 8..12, false, 1),
+        (2, 1..12, false, 0),
+    ] {
+        let mut row = all.clone();
+        for place in emptied {
+            row[place] = Value::Null;
+        }
+        row[12] = json!(is_read);
+        set_back(&rig, &feed_id, end, &[(2, end)]).await;
+        assert_eq!(said(&rig).await, [row], "set back to line {end}");
+        assert_eq!(listed(&rig).await.len(), kept, "set back to line {end}");
+    }
+}
+
+/// Three runs: at lines 2, 6 and 12. Save point `b` is heard of at 7 and made
+/// at 4 and again at 8; `c` is heard of at 3 and made at 9; `d` is made at 10
+/// and heard of at 13.
+fn twice_and_heard() -> Vec<Vec<u8>> {
+    chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            loaded_from(3, &d('c')),
+            saved(4, &d('b')),
+            END.into(),
+            RUN.into(),
+            loaded_from(7, &d('b')),
+            saved(8, &d('b')),
+            saved(9, &d('c')),
+            saved(10, &d('d')),
+            END.into(),
+            RUN.into(),
+            loaded_from(13, &d('d')),
+        ],
+    )
+}
+
+fn made_at(digest: &str, run: u64, line: u64, seq: u64, turn: u64, heard: Value) -> Value {
+    let covers = if seq == 40 { "r0" } else { "r1" };
+    json!([
+        digest,
+        run,
+        line,
+        format!("{line}.save-point"),
+        at_ms(line),
+        covers,
+        seq,
+        turn,
+        heard.get(0),
+        heard.get(1)
+    ])
+}
+
+/// **A save point is one row** (Spec 7.13): the first making stands, whether
+/// it was heard of before or after, and each run's row names the last it
+/// made. A set-back takes from a row only the part past the end, and no other
+/// delete and no truncate is let through.
+///
+/// Perturbation: in `keep_point`, leave out `AND (s.made_line IS NULL OR ..)`
+/// with its comparison, and `b`'s making moves to line 8. Perturbation: drop
+/// the trigger `save_point_refuses_delete` from migration `0089`, and the
+/// delete goes through.
+#[tokio::test]
+async fn a_save_point_made_twice_or_heard_of_is_one_row() {
+    let Some(rig) = caught(&twice_and_heard()).await else {
+        return;
+    };
+    let b = made_at("b", 2, 4, 4, 1, json!([6, 7]));
+    let c = made_at("c", 6, 9, 9, 1, json!([2, 3]));
+    let d_row = made_at("d", 6, 10, 10, 1, json!([12, 13]));
+    assert_eq!(listed(&rig).await, [b.clone(), c.clone(), d_row]);
+    let lasts: Vec<Value> = said(&rig)
+        .await
+        .iter()
+        .map(|r| json!([r[0], r[8], r[9]]))
+        .collect();
+    assert_eq!(
+        lasts,
+        [
+            json!([2, "b", 4]),
+            json!([6, "d", 10]),
+            json!([12, null, null])
+        ]
+    );
+    let delete = format!(
+        "DELETE FROM trace.save_point WHERE agent_id = '{}'",
+        rig.karl.id
+    );
+    for statement in [delete.as_str(), "TRUNCATE trace.save_point"] {
+        let refused = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&rig.lab.store.pool)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("the trace catalog keeps its rows"),
+            "{statement}: {refused}"
+        );
+    }
+    let feed_id = rig.feed().await.feed_id;
+    set_back(&rig, &feed_id, 12, &[(12, 12)]).await;
+    let unheard = made_at("d", 6, 10, 10, 1, json!([]));
+    assert_eq!(listed(&rig).await, [b.clone(), c, unheard]);
+    set_back(&rig, &feed_id, 8, &[(6, 8), (12, 12)]).await;
+    let unmade = json!(["c", null, null, null, null, "r1", 9, 1, 2, 3]);
+    assert_eq!(listed(&rig).await, [b, unmade]);
+}
+
+/// Make the agent's every run unread and empty, as a run caught before
+/// migration `0089` stands, and its list empty.
+async fn forget(rig: &Rig) {
+    let agent = rig.karl.id.as_str();
+    let list = format!("DELETE FROM trace.save_point WHERE agent_id = '{agent}'");
+    let runs = format!(
+        "UPDATE trace.run SET facts_read = false, load_line = NULL, from_save_point = NULL, \
+         reset_run = NULL, reset_reason = NULL, changes_run = NULL, changes_count = NULL, \
+         changes_sequence = NULL, last_save_point = NULL, last_save_point_line = NULL, \
+         unload_line = NULL, unload_at = NULL \
+         WHERE feed_id IN (SELECT feed_id FROM trace.feed WHERE agent_id = '{agent}')"
+    );
+    let mut tx = rig.lab.store.pool.begin().await.unwrap();
+    for statement in [
+        "ALTER TABLE trace.save_point DISABLE TRIGGER save_point_refuses_delete",
+        list.as_str(),
+        "ALTER TABLE trace.save_point ENABLE TRIGGER save_point_refuses_delete",
+        runs.as_str(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+/// The agent's runs the reader has yet to read, oldest first.
+async fn unread(rig: &Rig) -> Vec<crate::store::catch::UnreadRun> {
+    let mut runs = rig.lab.store.unread_runs().await.unwrap();
+    runs.retain(|r| r.agent_id == rig.karl.id.as_str());
+    runs
+}
+
+const QUICK: crate::trace_reader::Pace = crate::trace_reader::Pace {
+    step: 64,
+    pause: Duration::from_millis(1),
+    every: Duration::from_secs(3600),
+    paused: None,
+};
+
+async fn read_pass(rig: &Rig) {
+    let (_stop, mut stopping) = tokio::sync::watch::channel(false);
+    crate::trace_reader::pass(&rig.lab.store, rig.dir.path(), QUICK, &mut stopping).await;
+}
+
+/// Each run's `run` line and whether it is read.
+async fn read_marks(rig: &Rig) -> Vec<(u64, bool)> {
+    said(rig)
+        .await
+        .iter()
+        .map(|r| (r[0].as_u64().unwrap(), r[12].as_bool().unwrap()))
+        .collect()
+}
+
+/// **An old run is read once, to the same row and list the catch writes**
+/// (Spec 7.13), and a run still open is left alone.
+///
+/// Perturbation: in `unread_runs`, leave out the test that the run is
+/// finished, and run 12 is read. Perturbation: give the reader's `Scan::take`
+/// a `RunFacts` of its own for each line, and the rows differ. Perturbation:
+/// in `unread_runs`, leave out `NOT r.facts_read`, and the runs read are
+/// listed again.
+#[tokio::test]
+async fn an_old_run_is_read_to_what_the_catch_writes() {
+    let Some(rig) = caught(&twice_and_heard()).await else {
+        return;
+    };
+    let (mut rows, list) = (said(&rig).await, listed(&rig).await);
+    forget(&rig).await;
+    read_pass(&rig).await;
+    // Run 12 has no end and no run after it: its row waits, and its `load`
+    // is not yet heard.
+    rows[2] = json!([
+        12, null, null, null, null, null, null, null, null, null, null, null, false
+    ]);
+    assert_eq!(said(&rig).await, rows);
+    let mut heard_later = list;
+    heard_later[2] = made_at("d", 6, 10, 10, 1, json!([]));
+    assert_eq!(listed(&rig).await, heard_later);
+    // A row once read is not listed again.
+    assert!(unread(&rig).await.is_empty());
+}
+
+/// **The first making stands whatever order the runs are read in** (Spec
+/// 7.13): the catch may have listed a newer run before an old one is read.
+///
+/// Perturbation: in `keep_point`, run the insert alone, and `b`'s making
+/// stays at the run read first.
+#[tokio::test]
+async fn an_older_making_read_later_takes_the_row() {
+    let Some(rig) = caught(&twice_and_heard()).await else {
+        return;
+    };
+    let b = listed(&rig).await.remove(0);
+    forget(&rig).await;
+    let mut runs = unread(&rig).await;
+    runs.reverse();
+    let lines = twice_and_heard();
+    for run in runs {
+        let mut facts = crate::trace_facts::RunFacts::default();
+        let points: Vec<_> = (run.run_n..=run.last_n)
+            .filter_map(|n| {
+                let line: Value = serde_json::from_slice(&lines[n as usize - 1]).unwrap();
+                facts.line(n, line.get("event")?)
+            })
+            .collect();
+        assert!(
+            rig.lab
+                .store
+                .keep_read(&run, &facts, &points)
+                .await
+                .unwrap()
+        );
+    }
+    assert_eq!(listed(&rig).await[0], b);
+}
+
+/// **A dropped run is left alone, and a run whose file is missing or short
+/// stays unread while the next one is read** (Spec 7.13).
+///
+/// Perturbation: in `Scan::step`, take the file's end for the row's length,
+/// and the short run is marked read. Perturbation: in `pass`, return at a
+/// file that does not open, and run 12 stays unread.
+#[tokio::test]
+async fn a_run_that_cannot_be_read_stays_unread_and_the_next_is_read() {
+    let mut lines = twice_and_heard();
+    lines.extend(chain(14, &sha256_hex(&lines[12]), &[END.into()]));
+    let Some(rig) = caught(&lines).await else {
+        return;
+    };
+    let feed_id = rig.feed().await.feed_id;
+    forget(&rig).await;
+    mark_dropped(&rig, &feed_id, 6).await;
+    let two = rig.file(&feed_id, "run-2.ndjson");
+    let whole = std::fs::read(&two).unwrap();
+    std::fs::remove_file(&two).unwrap();
+    read_pass(&rig).await;
+    assert_eq!(read_marks(&rig).await, [(2, false), (6, false), (12, true)]);
+    std::fs::write(&two, &whole[..whole.len() - 1 - END.len()]).unwrap();
+    read_pass(&rig).await;
+    assert_eq!(read_marks(&rig).await[0], (2, false));
+    std::fs::write(&two, &whole).unwrap();
+    read_pass(&rig).await;
+    assert_eq!(read_marks(&rig).await, [(2, true), (6, false), (12, true)]);
+}
+
+/// **A later run whose lines the feed no longer holds finishes nothing**
+/// (Spec 7.13): after a set-back the earlier run's lines come again.
+///
+/// Perturbation: in `unread_runs`, leave out `l.run_n <= f.last_n`.
+#[tokio::test]
+async fn a_row_past_the_feeds_end_finishes_no_run() {
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1), RUN.into()]);
+    let Some(rig) = caught(&lines).await else {
+        return;
+    };
+    let feed_id = rig.feed().await.feed_id;
+    forget(&rig).await;
+    // The catch closed run 2 at the next `run` line: without that mark, the
+    // later run alone finishes it.
+    sqlx::query("UPDATE trace.run SET closed = false WHERE feed_id = $1")
+        .bind(&feed_id)
+        .execute(&rig.lab.store.pool)
+        .await
+        .unwrap();
+    let runs = unread(&rig).await;
+    assert_eq!(runs.iter().map(|r| r.run_n).collect::<Vec<_>>(), [2]);
+    set_back(&rig, &feed_id, 3, &[(4, 4)]).await;
+    assert!(unread(&rig).await.is_empty());
+}
+
+/// **A commit made again after the reader filled the row leaves the run to be
+/// read again** (Spec 7.13): the first landed though its answer was lost, and
+/// the second knows nothing of what the run's earlier lines said, be it its
+/// load, a save point or its unload.
+///
+/// Perturbations (measured 2026-12-30): in `commit_catch`, leave `facts_read`
+/// as it is, or leave out any one of its three conditions; the run's facts
+/// are gone and it is never read again.
+#[tokio::test]
+async fn a_commit_made_again_over_a_read_row_leaves_it_to_be_read() {
+    for line in [
+        told(3, "load", json!({})),
+        saved(3, &d('b')),
+        told(3, "unload", json!({})),
+    ] {
+        let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), line, END.into()]);
+        let Some(rig) = caught(&lines).await else {
+            return;
+        };
+        let feed_id = rig.feed().await.feed_id;
+        let all = (said(&rig).await, listed(&rig).await);
+        forget(&rig).await;
+        let commit = crate::store::catch::Commit {
+            runs: rig.lab.store.runs_of_feed(&feed_id).await.unwrap(),
+            ..Default::default()
+        };
+        let store = &rig.lab.store;
+        store.commit_catch(&feed_id, &commit).await.unwrap();
+        read_pass(&rig).await;
+        assert_eq!((said(&rig).await, listed(&rig).await), all);
+        store.commit_catch(&feed_id, &commit).await.unwrap();
+        read_pass(&rig).await;
+        assert_eq!((said(&rig).await, listed(&rig).await), all);
+    }
+}
+
+/// **A row that changed under the reader is not written** (Spec 7.13).
+///
+/// Perturbation: in `keep_read`, leave out `AND last_n = $3`, or
+/// `AND file_bytes = $4`, and its change is written over.
+#[tokio::test]
+async fn a_row_changed_under_the_reader_is_not_written() {
+    let Some(rig) = caught(&says_all()).await else {
+        return;
+    };
+    forget(&rig).await;
+    let run = unread(&rig).await.remove(0);
+    let before = (said(&rig).await, listed(&rig).await);
+    let facts = crate::trace_facts::RunFacts {
+        load_line: Some(3),
+        ..Default::default()
+    };
+    let mut moved = run.clone();
+    moved.last_n -= 1;
+    let mut grown = run.clone();
+    grown.file_bytes -= 1;
+    for stale in [moved, grown] {
+        assert!(!rig.lab.store.keep_read(&stale, &facts, &[]).await.unwrap());
+        assert_eq!((said(&rig).await, listed(&rig).await), before);
+    }
+    assert!(rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
+    assert!(!rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
+    // Dropped after it was listed.
+    forget(&rig).await;
+    mark_dropped(&rig, &run.feed_id, run.run_n).await;
+    assert!(!rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
+}
+
+/// **A stop in the middle of a run leaves it unread** (Spec 7.13), and does
+/// not wait for the pause.
+///
+/// Perturbation: in `trace_reader::read`, pause without watching for the
+/// stop, and the pass does not end in time.
+#[tokio::test]
+async fn a_stop_in_the_middle_leaves_the_run_unread() {
+    let Some(rig) = caught(&says_all()).await else {
+        return;
+    };
+    forget(&rig).await;
+    static PAUSED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+    let (stop, mut stopping) = tokio::sync::watch::channel(false);
+    let (store, dir) = (rig.lab.store.clone(), rig.dir.path().to_owned());
+    let pace = crate::trace_reader::Pace {
+        step: 1,
+        pause: Duration::from_secs(600),
+        paused: Some(&PAUSED),
+        ..QUICK
+    };
+    let pass = tokio::spawn(async move {
+        crate::trace_reader::pass(&store, &dir, pace, &mut stopping).await;
+    });
+    let paused = tokio::time::timeout(SOON, PAUSED.acquire()).await;
+    let _paused = paused.expect("the pass reaches its first pause").unwrap();
+    stop.send_replace(true);
+    tokio::time::timeout(SOON, pass)
+        .await
+        .expect("the stop ends the pass")
+        .unwrap();
+    assert_eq!(read_marks(&rig).await, [(2, false)]);
+    assert!(listed(&rig).await.is_empty());
+}
+
+/// **The reader rests between two runs, and its task ends at the stop** (Spec
+/// 7.13), though the stop came in a pass's rest and not in the wait between
+/// passes.
+///
+/// Perturbation: in `trace_reader::pass`, leave out the rest after a run, and
+/// run 6 is read at once. Perturbation: in `stopped_within`, wait for
+/// `changed()`, and the task sleeps on after the stop.
+#[tokio::test]
+async fn the_reader_rests_between_runs_and_its_task_ends_at_the_stop() {
+    let Some(rig) = caught(&twice_and_heard()).await else {
+        return;
+    };
+    forget(&rig).await;
+    // The store is shared with the tests before this one: their runs are no
+    // part of this pass.
+    sqlx::query("UPDATE trace.run SET facts_read = true WHERE feed_id <> $1")
+        .bind(&rig.feed().await.feed_id)
+        .execute(&rig.lab.store.pool)
+        .await
+        .unwrap();
+    let (stop, stopping) = tokio::sync::watch::channel(false);
+    let pace = crate::trace_reader::Pace {
+        step: u64::MAX,
+        pause: Duration::from_secs(600),
+        ..QUICK
+    };
+    let (store, dir) = (rig.lab.store.clone(), rig.dir.path().to_owned());
+    let task = tokio::spawn(crate::trace_reader::run(store, dir, pace, stopping));
+    let one = [(2, true), (6, false), (12, false)];
+    wait_marks(&rig, &one).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(read_marks(&rig).await, one);
+    stop.send_replace(true);
+    tokio::time::timeout(SOON, task)
+        .await
+        .expect("the stop ends the task")
+        .unwrap();
+    assert_eq!(read_marks(&rig).await, one);
+}
+
+/// Wait until the runs' marks are `wanted`.
+async fn wait_marks(rig: &Rig, wanted: &[(u64, bool)]) {
+    let until = tokio::time::Instant::now() + SOON;
+    while read_marks(rig).await != wanted {
+        assert!(tokio::time::Instant::now() < until, "never {wanted:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// **The server's own start reads the old runs** (Spec 7.13), with nothing
+/// else asking for it.
+///
+/// Perturbation: in `Catch::open`, leave out the spawn of the reader.
+#[tokio::test]
+async fn the_servers_start_reads_the_old_runs() {
+    let Some(rig) = caught(&twice_and_heard()).await else {
+        return;
+    };
+    forget(&rig).await;
+    let cfg = Config {
+        dir: rig.dir.path().to_owned(),
+        agent_bytes: super::catch::AGENT_BYTES,
+        total_bytes: 1 << 30,
+    };
+    rig.lab.listener.catch_into(cfg).await.unwrap();
+    wait_marks(&rig, &[(2, true), (6, true), (12, false)]).await;
 }

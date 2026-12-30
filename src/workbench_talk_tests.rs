@@ -949,7 +949,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     let _gate = dial_gate(&o).await;
     state_is(&o, "idle").await;
     sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place) \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place) \
          VALUES ('tf-00000000000000f1', $1, '00000000000000f1', 1)",
     )
     .bind(&o.karl)
@@ -958,7 +958,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     .unwrap();
     let begins = async |run_n: i64| {
         sqlx::query(
-            "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+            "INSERT INTO trace.run (feed_id, run_n, first_prev, last_n) \
              VALUES ('tf-00000000000000f1', $1, repeat('0', 64), $1 + 6)",
         )
         .bind(run_n)
@@ -974,7 +974,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     assert!(page.contains(r#"id="talk-lost""#), "{page}");
     assert!(!page.contains("memory lost"), "{page}");
 
-    sqlx::query("UPDATE trace_run SET state_lost = 5 WHERE run_n = 2")
+    sqlx::query("UPDATE trace.run SET state_lost = 5 WHERE run_n = 2")
         .execute(&s.pool)
         .await
         .unwrap();
@@ -1020,7 +1020,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     // **The agent reads loaded before the catalog names its new run**: the
     // window's run says that the loss is over.
     state_is(&o, "idle").await;
-    sqlx::query("UPDATE trace_run SET run_id = 'run-1' WHERE run_n = 2")
+    sqlx::query("UPDATE trace.run SET run_id = 'run-1' WHERE run_n = 2")
         .execute(&s.pool)
         .await
         .unwrap();
@@ -1196,4 +1196,90 @@ async fn a_changed_row_is_drawn_under_the_answer_with_its_old_and_its_new() {
             assert_eq!(more, rows == 21, "{drawn}");
         }
     }
+}
+
+/// **An answer too long to send is whole on Talk, and the page says so**
+/// (Spec 6.6), at once where the trace came first and in its own place where
+/// the gate's close did. Where no whole answer is drawn, and for any other
+/// reason, the turn is said as stopped.
+///
+/// Perturbations: say it whatever the trace holds, and the first draw of the
+/// late turn says that a missing answer is whole; leave `long` out of the
+/// address, and the late answer comes with no word of it; take any reason for
+/// this one, and a turn that a person stopped is called whole; take a part of
+/// an answer for the whole, and it is called whole; draw the place only where
+/// an answer stands, and a close whose answer the trace does not tell is said
+/// by nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_too_long_to_send_is_said_to_be_whole_where_it_is() {
+    const WHOLE: &str = "The answer is whole here. It was too long to send to the one who asked.";
+    const STOPPED: &str = "Stopped: the answer is too long to send in one message.";
+    let Some(o) = operated(&["show", "stop"]).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let long = format!("BEGIN{}FINISH", "x".repeat(49_500));
+    let lines = |t: &str, seq: u64, reply: Value| {
+        landed(&o, seq, t, "turn.started", json!({"request": SAID}));
+        if reply.get("decode").is_some() {
+            landed(&o, seq + 1, t, "message.assistant", text(&long));
+            let ask = json!({"ask": "decode", "value": {"decode": 1}});
+            landed(&o, seq + 2, t, "loop.ask", ask);
+        }
+        let closed = json!({"close": "clean", "reply": reply});
+        landed(&o, seq + 3, t, "turn.closed", closed);
+    };
+    const LONG: &str = "the answer is too long to send in one message";
+    const BY_HAND: &str = "the operator stopped the turn";
+    let decoded_reply = json!({"decode": 1});
+    let own_reply = json!({"text_sha256": "ab".repeat(32)});
+    // The trace does not tell which text was the answer.
+    let untold = json!({"decode": 2});
+    for (t, seq, reply, late, why, whole) in [
+        ("t-1", 1, &decoded_reply, false, LONG, true),
+        ("t-2", 11, &decoded_reply, true, LONG, true),
+        ("t-3", 21, &own_reply, false, LONG, false),
+        ("t-4", 31, &own_reply, true, LONG, false),
+        ("t-5", 41, &decoded_reply, false, BY_HAND, false),
+        ("t-6", 51, &untold, false, LONG, false),
+    ] {
+        let placed = posted(&o, "turn", form(&[("text", SAID)]));
+        let (id, _) = take_turn(&mut gate).await;
+        if !late {
+            lines(t, seq, reply.clone());
+        }
+        let close = close("stopped", None, Some(why), None);
+        gate_closes(&mut gate, id, ("run-1", t), close).await;
+        let (_, _, body) = placed.await.unwrap();
+        let mut drawn = decoded(&body);
+        if late {
+            assert!(
+                drawn.contains(STOPPED) && !drawn.contains(WHOLE),
+                "{t}: {drawn}"
+            );
+            lines(t, seq, reply.clone());
+            let uris = asks(&body, "turn");
+            assert_eq!(uris.len(), 1, "{t}: {drawn}");
+            drawn = decoded(&read_at(&o, &uris[0]).await.2);
+        }
+        assert_eq!(drawn.contains(WHOLE), whole, "{t}");
+        assert_eq!(drawn.contains(STOPPED), !whole && t != "t-5", "{t}");
+        assert_eq!(drawn.contains("Stopped by a person."), t == "t-5", "{t}");
+        if whole {
+            let at = |words: &str| drawn.find(words).expect("on the page");
+            assert!(at("FINISH</p>") < at(WHOLE), "{t}: under the answer");
+        }
+    }
+
+    // **A part of the answer is no whole one**: its close is not read yet.
+    let placed = posted(&o, "turn", form(&[("text", SAID)]));
+    let (id, _) = take_turn(&mut gate).await;
+    landed(&o, 61, "t-7", "turn.started", json!({"request": SAID}));
+    landed(&o, 62, "t-7", "message.assistant", text("the first part"));
+    let close = close("stopped", None, Some(LONG), None);
+    gate_closes(&mut gate, id, ("run-1", "t-7"), close).await;
+    let drawn = decoded(&placed.await.unwrap().2);
+    assert!(drawn.contains("the first part"), "{drawn}");
+    assert!(drawn.contains(STOPPED) && !drawn.contains(WHOLE), "{drawn}");
 }

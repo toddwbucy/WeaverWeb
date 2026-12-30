@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use super::{AgentId, Store};
+use crate::trace_facts::{Changes, Point, Reset, RunFacts};
 
 /// One feed's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,8 @@ pub struct RunRow {
     /// **The first line that says the agent's state stopped** (migration
     /// `0088`), none where no line of the run does.
     pub state_lost: Option<u64>,
+    /// **What the run's lines say** (Spec 7.13, migration `0089`).
+    pub facts: RunFacts,
     /// **Who dropped the run's trace and when** (migration `0082`): its file
     /// is then gone by its row, which is kept.
     pub dropped: Option<RunDrop>,
@@ -120,6 +123,8 @@ pub struct Commit {
     pub feed_bytes: Option<u64>,
     pub runs: Vec<RunRow>,
     pub breaks: Vec<BreakRow>,
+    /// What the lines say of save points, each with its run's `run` line.
+    pub points: Vec<(u64, Point)>,
     pub idle: Option<(u64, DateTime<Utc>)>,
 }
 
@@ -197,6 +202,7 @@ fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
         closed: row.get("closed"),
         file_bytes: row.get::<i64, _>("file_bytes") as u64,
         state_lost: row.get::<Option<i64>, _>("state_lost").map(|v| v as u64),
+        facts: facts_of(row),
         dropped: match (
             row.get::<Option<String>, _>("dropped_by"),
             row.get::<Option<DateTime<Utc>>, _>("dropped_at"),
@@ -212,6 +218,154 @@ fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
             _ => None,
         },
     }
+}
+
+fn facts_of(row: &sqlx::postgres::PgRow) -> RunFacts {
+    let n = |c: &str| row.get::<Option<i64>, _>(c).map(|v| v as u64);
+    let text = |c: &str| row.get::<Option<String>, _>(c);
+    RunFacts {
+        load_line: n("load_line"),
+        from_save_point: text("from_save_point"),
+        reset: text("reset_run")
+            .zip(text("reset_reason"))
+            .map(|(run, reason)| Reset { run, reason }),
+        changes: text("changes_run").and_then(|run| {
+            Some(Changes {
+                run,
+                count: n("changes_count")?,
+                sequence: n("changes_sequence")?,
+            })
+        }),
+        last_save_point: text("last_save_point").zip(n("last_save_point_line")),
+        unload: n("unload_line").zip(row.get::<Option<DateTime<Utc>>, _>("unload_at")),
+    }
+}
+
+/// The facts' columns, in the order [`bind_facts`] binds them.
+const FACT_COLUMNS: &str = "load_line, from_save_point, reset_run, reset_reason, changes_run, \
+     changes_count, changes_sequence, last_save_point, last_save_point_line, unload_line, unload_at";
+
+type Query<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
+
+fn bind_facts<'q>(query: Query<'q>, f: &'q RunFacts) -> Query<'q> {
+    let n = |v: u64| v as i64;
+    query
+        .bind(f.load_line.map(n))
+        .bind(&f.from_save_point)
+        .bind(f.reset.as_ref().map(|r| &r.run))
+        .bind(f.reset.as_ref().map(|r| &r.reason))
+        .bind(f.changes.as_ref().map(|c| &c.run))
+        .bind(f.changes.as_ref().map(|c| n(c.count)))
+        .bind(f.changes.as_ref().map(|c| n(c.sequence)))
+        .bind(f.last_save_point.as_ref().map(|p| &p.0))
+        .bind(f.last_save_point.as_ref().map(|p| n(p.1)))
+        .bind(f.unload.map(|u| n(u.0)))
+        .bind(f.unload.map(|u| u.1))
+}
+
+/// **One line's word of a save point, into the list** (Spec 7.13), in the
+/// transaction that names the line. A save point is one row: the earliest
+/// making and the earliest hearing stand, by the feed's place and the line,
+/// so a line written twice changes nothing. A making's position replaces a
+/// hearing's; a hearing fills only what is empty.
+async fn keep_point(
+    tx: &mut sqlx::PgConnection,
+    feed_id: &str,
+    run_n: u64,
+    point: &Point,
+) -> anyhow::Result<()> {
+    let (run_n, line) = (run_n as i64, point.line as i64);
+    let (name, at) = point.made.clone().unzip();
+    let sequence = point.sequence.map(|v| v as i64);
+    let turn = point.turn.map(|v| v as i64);
+    let (insert, update) = if point.made.is_some() {
+        (
+            "INSERT INTO trace.save_point (agent_id, digest, made_feed, made_run, made_line, \
+             made_name, made_at, covers_run, covers_sequence, covers_turn) \
+             SELECT agent_id, $2, $1, $3, $4, $5, $6, $7, $8, $9 FROM trace.feed \
+             WHERE feed_id = $1 ON CONFLICT (agent_id, digest) DO NOTHING",
+            "UPDATE trace.save_point s SET made_feed = $1, made_run = $3, made_line = $4, \
+             made_name = $5, made_at = $6, covers_run = coalesce($7, s.covers_run), \
+             covers_sequence = coalesce($8, s.covers_sequence), \
+             covers_turn = coalesce($9, s.covers_turn) FROM trace.feed f \
+             WHERE f.feed_id = $1 AND s.agent_id = f.agent_id AND s.digest = $2 \
+             AND (s.made_line IS NULL OR (f.place, $4) < \
+             ((SELECT place FROM trace.feed WHERE feed_id = s.made_feed), s.made_line))",
+        )
+    } else {
+        (
+            "INSERT INTO trace.save_point (agent_id, digest, heard_feed, heard_run, heard_line, \
+             covers_run, covers_sequence, covers_turn) \
+             SELECT agent_id, $2, $1, $3, $4, $7, $8, $9 FROM trace.feed \
+             WHERE feed_id = $1 AND $5::text IS NULL AND $6::timestamptz IS NULL \
+             ON CONFLICT (agent_id, digest) DO NOTHING",
+            "UPDATE trace.save_point s SET heard_feed = $1, heard_run = $3, heard_line = $4, \
+             covers_run = coalesce(s.covers_run, $7), \
+             covers_sequence = coalesce(s.covers_sequence, $8), \
+             covers_turn = coalesce(s.covers_turn, $9) FROM trace.feed f \
+             WHERE f.feed_id = $1 AND s.agent_id = f.agent_id AND s.digest = $2 \
+             AND $5::text IS NULL AND $6::timestamptz IS NULL \
+             AND (s.heard_line IS NULL OR (f.place, $4) < \
+             ((SELECT place FROM trace.feed WHERE feed_id = s.heard_feed), s.heard_line))",
+        )
+    };
+    for statement in [insert, update] {
+        sqlx::query(statement)
+            .bind(feed_id)
+            .bind(&point.digest)
+            .bind(run_n)
+            .bind(line)
+            .bind(&name)
+            .bind(at)
+            .bind(&point.run)
+            .bind(sequence)
+            .bind(turn)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// **The lines past a set-back's ends, taken back from the list** (Spec
+/// 7.13), after the runs' rows carry their new ends: a row both of whose
+/// lines are gone is removed, and another loses only the part that is. The
+/// position it covers stays: it is the save point's own, and the line that is
+/// left names the same bytes.
+async fn unsay_points(tx: &mut sqlx::PgConnection, feed_id: &str) -> anyhow::Result<()> {
+    const PAST: &str = "(SELECT last_n FROM trace.run r WHERE r.feed_id = p.";
+    let made = format!("p.made_line > {PAST}made_feed AND r.run_n = p.made_run)");
+    let heard = format!("p.heard_line > {PAST}heard_feed AND r.run_n = p.heard_run)");
+    for statement in [
+        format!(
+            "DELETE FROM trace.save_point p WHERE (p.made_feed = $1 OR p.heard_feed = $1) \
+             AND (p.made_line IS NULL OR {made}) AND (p.heard_line IS NULL OR {heard})"
+        ),
+        format!(
+            "UPDATE trace.save_point p SET made_feed = NULL, made_run = NULL, made_line = NULL, \
+             made_name = NULL, made_at = NULL WHERE p.made_feed = $1 AND {made}"
+        ),
+        format!(
+            "UPDATE trace.save_point p SET heard_feed = NULL, heard_run = NULL, \
+             heard_line = NULL WHERE p.heard_feed = $1 AND {heard}"
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(feed_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// **A finished run whose file has not been read** (Spec 7.13), as it stood
+/// when it was chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadRun {
+    pub agent_id: String,
+    pub feed_id: String,
+    pub run_n: u64,
+    pub last_n: u64,
+    pub file_bytes: u64,
 }
 
 /// **The join's sentence** (Spec 7.11): what Weaver Web saw of the lines
@@ -256,7 +410,7 @@ impl Store {
     /// carries on, and the one each opening of the plane names.
     pub async fn latest_feeds(&self) -> anyhow::Result<Vec<FeedRow>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT DISTINCT ON (agent_id) {FEED_COLUMNS} FROM trace_feed \
+            "SELECT DISTINCT ON (agent_id) {FEED_COLUMNS} FROM trace.feed \
              ORDER BY agent_id, place DESC"
         )))
         .fetch_all(&self.pool)
@@ -267,7 +421,7 @@ impl Store {
     /// The agent's latest feed, none where it has none.
     pub async fn latest_feed(&self, agent: &AgentId) -> anyhow::Result<Option<FeedRow>> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {FEED_COLUMNS} FROM trace_feed WHERE agent_id = $1 \
+            "SELECT {FEED_COLUMNS} FROM trace.feed WHERE agent_id = $1 \
              ORDER BY place DESC LIMIT 1"
         )))
         .bind(agent.as_str())
@@ -285,7 +439,7 @@ impl Store {
         before: Option<i32>,
     ) -> anyhow::Result<(Vec<FeedRow>, bool)> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {FEED_COLUMNS} FROM trace_feed WHERE agent_id = $1 \
+            "SELECT {FEED_COLUMNS} FROM trace.feed WHERE agent_id = $1 \
              AND ($2::integer IS NULL OR place < $2) ORDER BY place DESC LIMIT $3"
         )))
         .bind(agent.as_str())
@@ -314,7 +468,7 @@ impl Store {
             "SELECT * FROM (SELECT r.*, p.name AS dropped_name, \
              row_number() OVER (PARTITION BY r.feed_id ORDER BY r.run_n DESC) AS shown, \
              count(*) OVER (PARTITION BY r.feed_id) AS every \
-             FROM trace_run r LEFT JOIN person p ON p.person_id = r.dropped_by \
+             FROM trace.run r LEFT JOIN person p ON p.person_id = r.dropped_by \
              WHERE r.feed_id = ANY($1::text[])) runs \
              WHERE shown <= $2 ORDER BY feed_id, run_n",
         )
@@ -343,7 +497,7 @@ impl Store {
             "SELECT feed_id, n, kind, said, bytes, sha256, every FROM (SELECT b.*, \
              row_number() OVER (PARTITION BY feed_id ORDER BY break_id DESC) AS shown, \
              count(*) OVER (PARTITION BY feed_id) AS every \
-             FROM trace_break b WHERE feed_id = ANY($1::text[])) breaks \
+             FROM trace.break b WHERE feed_id = ANY($1::text[])) breaks \
              WHERE shown <= $2 ORDER BY feed_id, break_id",
         )
         .bind(feeds)
@@ -370,7 +524,7 @@ impl Store {
         limit: i64,
     ) -> anyhow::Result<Vec<(i32, RunRow)>> {
         let rows = sqlx::query(
-            "SELECT r.*, f.place FROM trace_run r JOIN trace_feed f USING (feed_id) \
+            "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
              WHERE f.agent_id = $1 AND r.dropped_at IS NULL \
              AND ($2::integer IS NULL OR (f.place, r.run_n) < ($2, $3::bigint)) \
              ORDER BY f.place DESC, r.run_n DESC LIMIT $4",
@@ -392,7 +546,7 @@ impl Store {
     /// agent's next load begins another run, which says nothing of it.
     pub async fn state_lost(&self, agent: &AgentId) -> anyhow::Result<Option<Option<String>>> {
         let newest: Option<(bool, Option<String>)> = sqlx::query_as(
-            "SELECT r.state_lost IS NOT NULL, r.run_id FROM trace_run r JOIN trace_feed f USING (feed_id) \
+            "SELECT r.state_lost IS NOT NULL, r.run_id FROM trace.run r JOIN trace.feed f USING (feed_id) \
              WHERE f.agent_id = $1 ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
         )
         .bind(agent.as_str())
@@ -404,7 +558,7 @@ impl Store {
     /// Every feed, for the start's cut back.
     pub async fn every_feed(&self) -> anyhow::Result<Vec<FeedRow>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {FEED_COLUMNS} FROM trace_feed ORDER BY agent_id, place"
+            "SELECT {FEED_COLUMNS} FROM trace.feed ORDER BY agent_id, place"
         )))
         .fetch_all(&self.pool)
         .await?;
@@ -413,7 +567,7 @@ impl Store {
 
     /// The feed's runs, by their `run` line.
     pub async fn runs_of_feed(&self, feed_id: &str) -> anyhow::Result<Vec<RunRow>> {
-        let rows = sqlx::query("SELECT * FROM trace_run WHERE feed_id = $1 ORDER BY run_n")
+        let rows = sqlx::query("SELECT * FROM trace.run WHERE feed_id = $1 ORDER BY run_n")
             .bind(feed_id)
             .fetch_all(&self.pool)
             .await?;
@@ -429,8 +583,8 @@ impl Store {
         run_n: u64,
     ) -> anyhow::Result<Option<(RunRow, bool)>> {
         let row = sqlx::query(
-            "SELECT r.*, f.closed_at IS NOT NULL AS feed_closed FROM trace_run r \
-             JOIN trace_feed f USING (feed_id) \
+            "SELECT r.*, f.closed_at IS NOT NULL AS feed_closed FROM trace.run r \
+             JOIN trace.feed f USING (feed_id) \
              WHERE f.agent_id = $1 AND r.feed_id = $2 AND r.run_n = $3",
         )
         .bind(agent.as_str())
@@ -485,7 +639,7 @@ impl Store {
             return Ok(Dropped::AuthorityGone);
         }
         let feed = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {FEED_COLUMNS} FROM trace_feed WHERE feed_id = $1 AND agent_id = $2 FOR UPDATE"
+            "SELECT {FEED_COLUMNS} FROM trace.feed WHERE feed_id = $1 AND agent_id = $2 FOR UPDATE"
         )))
         .bind(feed_id)
         .bind(agent.as_str())
@@ -494,7 +648,7 @@ impl Store {
         .as_ref()
         .map(feed_of);
         let run =
-            sqlx::query("SELECT * FROM trace_run WHERE feed_id = $1 AND run_n = $2 FOR UPDATE")
+            sqlx::query("SELECT * FROM trace.run WHERE feed_id = $1 AND run_n = $2 FOR UPDATE")
                 .bind(feed_id)
                 .bind(i64::try_from(run_n)?)
                 .fetch_optional(&mut *tx)
@@ -513,7 +667,7 @@ impl Store {
             return Ok(Dropped::NotClosed);
         }
         sqlx::query(
-            "UPDATE trace_run SET dropped_by = $3, dropped_at = clock_timestamp(), \
+            "UPDATE trace.run SET dropped_by = $3, dropped_at = clock_timestamp(), \
              dropped_record = $4 WHERE feed_id = $1 AND run_n = $2",
         )
         .bind(feed_id)
@@ -541,11 +695,11 @@ impl Store {
         feed_id: &str,
     ) -> anyhow::Result<Option<u64>> {
         let taken: Option<i64> = sqlx::query_scalar(
-            "UPDATE trace_feed SET own_dropped_n = last_n, own_dropped_hash = last_hash, \
+            "UPDATE trace.feed SET own_dropped_n = last_n, own_dropped_hash = last_hash, \
              own_dropped_body = coalesce(last_body, 'line'), feed_bytes = 0 \
              WHERE feed_id = $1 AND last_n >= 1 AND own_dropped_n IS NULL \
-             AND EXISTS (SELECT 1 FROM trace_run WHERE feed_id = $1) \
-             AND NOT EXISTS (SELECT 1 FROM trace_run WHERE feed_id = $1 AND dropped_at IS NULL) \
+             AND EXISTS (SELECT 1 FROM trace.run WHERE feed_id = $1) \
+             AND NOT EXISTS (SELECT 1 FROM trace.run WHERE feed_id = $1 AND dropped_at IS NULL) \
              RETURNING last_n",
         )
         .bind(feed_id)
@@ -557,7 +711,7 @@ impl Store {
     /// The feed's breaks, in the order kept.
     pub async fn breaks_of_feed(&self, feed_id: &str) -> anyhow::Result<Vec<BreakRow>> {
         let rows = sqlx::query(
-            "SELECT n, kind, said, bytes, sha256 FROM trace_break WHERE feed_id = $1 \
+            "SELECT n, kind, said, bytes, sha256 FROM trace.break WHERE feed_id = $1 \
              ORDER BY break_id",
         )
         .bind(feed_id)
@@ -606,7 +760,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         let before = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {FEED_COLUMNS} FROM trace_feed WHERE agent_id = $1 \
+            "SELECT {FEED_COLUMNS} FROM trace.feed WHERE agent_id = $1 \
              ORDER BY place DESC LIMIT 1"
         )))
         .bind(agent.as_str())
@@ -626,9 +780,9 @@ impl Store {
                 );
             }
             let closed = sqlx::query_as::<_, (i64, bool)>(
-                "SELECT r.run_n, r.run_n <= f.last_n FROM trace_run r \
-                 JOIN trace_feed f ON f.feed_id = r.feed_id \
-                 WHERE r.feed_id = (SELECT before_feed FROM trace_feed WHERE feed_id = $1) \
+                "SELECT r.run_n, r.run_n <= f.last_n FROM trace.run r \
+                 JOIN trace.feed f ON f.feed_id = r.feed_id \
+                 WHERE r.feed_id = (SELECT before_feed FROM trace.feed WHERE feed_id = $1) \
                  AND r.closed AND r.end_reason IS NULL ORDER BY r.run_n",
             )
             .bind(feed_id)
@@ -638,8 +792,8 @@ impl Store {
             .map(|(n, caught)| (n as u64, caught))
             .collect();
             let own: Option<String> = sqlx::query_scalar(
-                "SELECT feed_id FROM trace_feed WHERE feed_id = \
-                 (SELECT before_feed FROM trace_feed WHERE feed_id = $1) \
+                "SELECT feed_id FROM trace.feed WHERE feed_id = \
+                 (SELECT before_feed FROM trace.feed WHERE feed_id = $1) \
                  AND own_dropped_n IS NOT NULL",
             )
             .bind(feed_id)
@@ -664,14 +818,14 @@ impl Store {
                 )
                 .await?;
                 sqlx::query(
-                    "UPDATE trace_feed SET closed_at = clock_timestamp() \
+                    "UPDATE trace.feed SET closed_at = clock_timestamp() \
                      WHERE feed_id = $1 AND closed_at IS NULL",
                 )
                 .bind(&b.feed_id)
                 .execute(&mut *tx)
                 .await?;
                 closed = sqlx::query_scalar::<_, i64>(
-                    "UPDATE trace_run SET closed = true \
+                    "UPDATE trace.run SET closed = true \
                      WHERE feed_id = $1 AND end_reason IS NULL AND NOT closed RETURNING run_n",
                 )
                 .bind(&b.feed_id)
@@ -694,7 +848,7 @@ impl Store {
             }
         };
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO trace_feed (feed_id, agent_id, instance, place, before_feed, \
+            "INSERT INTO trace.feed (feed_id, agent_id, instance, place, before_feed, \
              before_last_n, before_last_hash, joined) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              RETURNING {FEED_COLUMNS}"
         )))
@@ -720,7 +874,7 @@ impl Store {
         let mut added = 0;
         for b in breaks {
             added += sqlx::query(
-                "INSERT INTO trace_break (feed_id, n, kind, said, bytes, sha256) \
+                "INSERT INTO trace.break (feed_id, n, kind, said, bytes, sha256) \
                  VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
             )
             .bind(feed_id)
@@ -757,7 +911,7 @@ impl Store {
             None => (0, None, None),
         };
         sqlx::query(
-            "UPDATE trace_feed SET last_n = $2, last_hash = $3, last_body = $4, \
+            "UPDATE trace.feed SET last_n = $2, last_hash = $3, last_body = $4, \
              feed_bytes = $5 WHERE feed_id = $1",
         )
         .bind(feed_id)
@@ -769,8 +923,22 @@ impl Store {
         .await?;
         for run in runs {
             sqlx::query(
-                "UPDATE trace_run SET last_n = $3, end_reason = $4, end_hash = $5, \
-                 file_bytes = $6, state_lost = CASE WHEN state_lost <= $3 THEN state_lost END \
+                "UPDATE trace.run SET last_n = $3, end_reason = $4, end_hash = $5, \
+                 file_bytes = $6, closed = $7, \
+                 state_lost = CASE WHEN state_lost <= $3 THEN state_lost END, \
+                 load_line = CASE WHEN load_line <= $3 THEN load_line END, \
+                 from_save_point = CASE WHEN load_line <= $3 THEN from_save_point END, \
+                 reset_run = CASE WHEN load_line <= $3 THEN reset_run END, \
+                 reset_reason = CASE WHEN load_line <= $3 THEN reset_reason END, \
+                 changes_run = CASE WHEN load_line <= $3 THEN changes_run END, \
+                 changes_count = CASE WHEN load_line <= $3 THEN changes_count END, \
+                 changes_sequence = CASE WHEN load_line <= $3 THEN changes_sequence END, \
+                 facts_read = facts_read AND coalesce(last_save_point_line <= $3, true), \
+                 last_save_point = CASE WHEN last_save_point_line <= $3 THEN last_save_point END, \
+                 last_save_point_line = \
+                 CASE WHEN last_save_point_line <= $3 THEN last_save_point_line END, \
+                 unload_line = CASE WHEN unload_line <= $3 THEN unload_line END, \
+                 unload_at = CASE WHEN unload_line <= $3 THEN unload_at END \
                  WHERE feed_id = $1 AND run_n = $2",
             )
             .bind(feed_id)
@@ -779,11 +947,79 @@ impl Store {
             .bind(&run.end_reason)
             .bind(&run.end_hash)
             .bind(run.file_bytes as i64)
+            .bind(run.closed)
             .execute(&mut *tx)
             .await?;
         }
+        unsay_points(&mut tx, feed_id).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// **The runs to read** (Spec 7.13), oldest first: unread, not dropped,
+    /// and finished, so no line can still come. A later run finishes an
+    /// earlier one only where its `run` line is within what the feed holds:
+    /// a feed set back keeps the later run's row while the earlier one's
+    /// lines come again.
+    pub async fn unread_runs(&self) -> anyhow::Result<Vec<UnreadRun>> {
+        let rows = sqlx::query(
+            "SELECT f.agent_id, r.feed_id, r.run_n, r.last_n, r.file_bytes FROM trace.run r \
+             JOIN trace.feed f USING (feed_id) \
+             WHERE NOT r.facts_read AND r.dropped_at IS NULL \
+             AND (r.end_reason IS NOT NULL OR r.closed OR f.closed_at IS NOT NULL \
+             OR EXISTS (SELECT 1 FROM trace.run l WHERE l.feed_id = r.feed_id \
+             AND l.run_n > r.run_n AND l.run_n <= f.last_n)) \
+             ORDER BY f.began_at, f.agent_id, f.place, r.run_n",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| UnreadRun {
+                agent_id: r.get("agent_id"),
+                feed_id: r.get("feed_id"),
+                run_n: r.get::<i64, _>("run_n") as u64,
+                last_n: r.get::<i64, _>("last_n") as u64,
+                file_bytes: r.get::<i64, _>("file_bytes") as u64,
+            })
+            .collect())
+    }
+
+    /// **What a run's whole file says** (Spec 7.13), in place of what its
+    /// row said, with the list, in one transaction; nothing where the row
+    /// is no longer the one read. Answers whether it was written.
+    pub async fn keep_read(
+        &self,
+        run: &UnreadRun,
+        facts: &RunFacts,
+        points: &[Point],
+    ) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let update = format!(
+            "UPDATE trace.run SET ({FACT_COLUMNS}, facts_read) = \
+             ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true) \
+             WHERE feed_id = $1 AND run_n = $2 AND last_n = $3 AND file_bytes = $4 \
+             AND dropped_at IS NULL AND NOT facts_read"
+        );
+        let query = sqlx::query(sqlx::AssertSqlSafe(update))
+            .bind(&run.feed_id)
+            .bind(run.run_n as i64)
+            .bind(run.last_n as i64)
+            .bind(run.file_bytes as i64);
+        if bind_facts(query, facts)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            == 0
+        {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        for point in points {
+            keep_point(&mut tx, &run.feed_id, run.run_n, point).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// **One commit of the catch** (Spec 7.11): in one transaction, the
@@ -794,7 +1030,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         if let Some((n, hash, body, at)) = &commit.last {
             sqlx::query(
-                "UPDATE trace_feed SET last_n = $2, last_hash = $3, last_body = $4, last_at = $5 \
+                "UPDATE trace.feed SET last_n = $2, last_hash = $3, last_body = $4, last_at = $5 \
                  WHERE feed_id = $1",
             )
             .bind(feed_id)
@@ -806,7 +1042,7 @@ impl Store {
             .await?;
         }
         if let Some(bytes) = commit.feed_bytes {
-            sqlx::query("UPDATE trace_feed SET feed_bytes = $2 WHERE feed_id = $1")
+            sqlx::query("UPDATE trace.feed SET feed_bytes = $2 WHERE feed_id = $1")
                 .bind(feed_id)
                 .bind(bytes as i64)
                 .execute(&mut *tx)
@@ -814,7 +1050,7 @@ impl Store {
         }
         if let Some((next, at)) = commit.idle {
             sqlx::query(
-                "UPDATE trace_feed SET last_idle_next = $2, last_idle_at = $3 WHERE feed_id = $1",
+                "UPDATE trace.feed SET last_idle_next = $2, last_idle_at = $3 WHERE feed_id = $1",
             )
             .bind(feed_id)
             .bind(next as i64)
@@ -823,34 +1059,53 @@ impl Store {
             .await?;
         }
         for run in &commit.runs {
-            sqlx::query(
-                "INSERT INTO trace_run (feed_id, run_n, buffer, on_full, started, run_id, \
-                 first_prev, last_n, end_reason, end_hash, closed, file_bytes, state_lost) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+            // **A new run's row is read**: the catch takes each of its
+            // lines. A row that stood unread stays so. **One that says more
+            // than this commit knows is unread again**: a commit that landed
+            // though its answer was lost is made again, and the reader may
+            // have filled the row between the two.
+            let insert = format!(
+                "INSERT INTO trace.run AS r (feed_id, run_n, buffer, on_full, started, run_id, \
+                 first_prev, last_n, end_reason, end_hash, closed, file_bytes, state_lost, \
+                 {FACT_COLUMNS}, facts_read) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
+                 $17, $18, $19, $20, $21, $22, $23, $24, true) \
                  ON CONFLICT (feed_id, run_n) DO UPDATE SET run_id = EXCLUDED.run_id, \
                  last_n = EXCLUDED.last_n, end_reason = EXCLUDED.end_reason, \
                  end_hash = EXCLUDED.end_hash, closed = EXCLUDED.closed, \
-                 file_bytes = EXCLUDED.file_bytes, state_lost = EXCLUDED.state_lost",
-            )
-            .bind(&run.feed_id)
-            .bind(run.run_n as i64)
-            .bind(run.buffer.map(|v| v as i64))
-            .bind(&run.on_full)
-            .bind(&run.started)
-            .bind(&run.run_id)
-            .bind(&run.first_prev)
-            .bind(run.last_n as i64)
-            .bind(&run.end_reason)
-            .bind(&run.end_hash)
-            .bind(run.closed)
-            .bind(run.file_bytes as i64)
-            .bind(run.state_lost.map(|v| v as i64))
-            .execute(&mut *tx)
-            .await?;
+                 file_bytes = EXCLUDED.file_bytes, state_lost = EXCLUDED.state_lost, \
+                 ({FACT_COLUMNS}) = (EXCLUDED.load_line, EXCLUDED.from_save_point, \
+                 EXCLUDED.reset_run, EXCLUDED.reset_reason, EXCLUDED.changes_run, \
+                 EXCLUDED.changes_count, EXCLUDED.changes_sequence, EXCLUDED.last_save_point, \
+                 EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at), \
+                 facts_read = r.facts_read \
+                 AND (r.load_line IS NULL OR EXCLUDED.load_line IS NOT NULL) \
+                 AND (r.last_save_point_line IS NULL \
+                 OR EXCLUDED.last_save_point_line IS NOT NULL) \
+                 AND (r.unload_line IS NULL OR EXCLUDED.unload_line IS NOT NULL)"
+            );
+            let query = sqlx::query(sqlx::AssertSqlSafe(insert))
+                .bind(&run.feed_id)
+                .bind(run.run_n as i64)
+                .bind(run.buffer.map(|v| v as i64))
+                .bind(&run.on_full)
+                .bind(&run.started)
+                .bind(&run.run_id)
+                .bind(&run.first_prev)
+                .bind(run.last_n as i64)
+                .bind(&run.end_reason)
+                .bind(&run.end_hash)
+                .bind(run.closed)
+                .bind(run.file_bytes as i64)
+                .bind(run.state_lost.map(|v| v as i64));
+            bind_facts(query, &run.facts).execute(&mut *tx).await?;
+        }
+        for (run_n, point) in &commit.points {
+            keep_point(&mut tx, feed_id, *run_n, point).await?;
         }
         for b in &commit.breaks {
             sqlx::query(
-                "INSERT INTO trace_break (feed_id, n, kind, said, bytes, sha256) \
+                "INSERT INTO trace.break (feed_id, n, kind, said, bytes, sha256) \
                  VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
             )
             .bind(feed_id)

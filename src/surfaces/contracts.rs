@@ -7,9 +7,11 @@
 //! version, what crosses it and where Weaver Web read it.
 //!
 //! **Read from copies Weaver Web carries**, taken byte for byte from
-//! WeaverAgent's main at [`PINNED_AT`], each pinned below by its SHA-256 so
-//! a drifted copy fails a test. The loop contract is the copy section 2.16
-//! already carries (identical at both commits). **One document is not
+//! WeaverAgent's main at [`PINNED_AT`], the organ channel's at
+//! [`RENAMED_AT`], each pinned below by its SHA-256 so a drifted copy fails
+//! a test. The loop contract is the copy section 2.16
+//! already carries (identical at its commit and at [`PINNED_AT`]). **One
+//! document is not
 //! carried**: `weaver-gate-world-contract` names a box's own accounts and
 //! groups, which this repository does not hold (its hard boundaries), so its card cites it by ID and WeaverAgent's digest
 //! and says why. Nothing here is read at run time from WeaverAgent: Weaver
@@ -17,8 +19,12 @@
 
 use crate::claude::fixtures;
 
-/// The WeaverAgent commit every copy and digest below is taken from.
+/// The WeaverAgent commit the copies and digests below are taken from.
 pub const PINNED_AT: &str = "286315685d0954bda9848a4d9d0b18a2b5c47091";
+
+/// The WeaverAgent commit that renamed the harness crate to the
+/// coordinator, where a copy that differs only by that rename is read.
+pub const RENAMED_AT: &str = "982f5264bc1bcbb4f77d9d2b562c8d9804bcf37f";
 
 /// **One contract as the board says it**.
 #[derive(Debug)]
@@ -35,7 +41,9 @@ pub struct Contract {
     pub crosses: &'static str,
     /// The copy Weaver Web carries, else none.
     pub copy: Option<&'static [u8]>,
-    /// The document's SHA-256 at [`PINNED_AT`].
+    /// The WeaverAgent commit the copy and digest are taken from.
+    pub commit: &'static str,
+    /// The document's SHA-256 at [`Contract::commit`].
     pub sha256: &'static str,
     /// Why no copy is carried, where none is.
     pub not_carried: Option<&'static str>,
@@ -54,6 +62,7 @@ pub const CONTRACTS: [Contract; 11] = [
         version: None,
         crosses: "one request line in and one close line out per turn, the gate relaying them opaquely between the world and the harness",
         copy: None,
+        commit: PINNED_AT,
         sha256: "3b444ecda16f4f3c91ad2f697e9a005e6a9b8548528c8969fffa5c14e306341e",
         not_carried: Some(GATE_WORLD_NOT_CARRIED),
     },
@@ -66,6 +75,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-harness-gate-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "b6929d5ce1fe05bdb01e72adeec564cf0457184fb351115a3cf6fe21e5189fb5",
         not_carried: None,
     },
@@ -76,6 +86,7 @@ pub const CONTRACTS: [Contract; 11] = [
         version: Some("weaver-loop/3"),
         crosses: "the frames hello, pass, ask, return and refuse over one socket pair; the loop asks from a closed list of eleven and the harness answers",
         copy: Some(fixtures::CONTRACT),
+        commit: PINNED_AT,
         sha256: "10ded9256f867a3d003daefa40317cf1d96798f0b26317e40cd6f5979c8cc6c3",
         not_carried: None,
     },
@@ -88,7 +99,8 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-organ-channel.md"
         )),
-        sha256: "f902605bf82889caa683e081a247716a1cfd4e95a7411eb013084fe2ac78e149",
+        commit: RENAMED_AT,
+        sha256: "006eb4fede663733fe094e94cda72bb81d23aeb11af0beaa7ce1c4f65ff923e1",
         not_carried: None,
     },
     Contract {
@@ -100,6 +112,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-harness-spu-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "ff3927f0f6a714377cb293247b295c798be7b7bb670b5f25baec56b8afa99c3d",
         not_carried: None,
     },
@@ -112,6 +125,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-harness-spu-decode-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "3d65047c617fd6bfced5d3dd56086358650ee62e9d4d34b2c6bdaa53c62f3cda",
         not_carried: None,
     },
@@ -124,6 +138,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-harness-spu-classify-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "4a66ee1feb594169b7e4468beaf271e2706ab36d921ba57626d9876ed6e462b5",
         not_carried: None,
     },
@@ -136,6 +151,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-harness-spu-ste100-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "daeaf539591d3a28389ed1c5851a27f7aa5adab09eff2494520af64b1a9b3968",
         not_carried: None,
     },
@@ -148,6 +164,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-harness-state-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "9e952cf8fa342d0bae6a6389c3c96fefa30fd32ed79fb4763cf5c9e6fdcc98bd",
         not_carried: None,
     },
@@ -160,6 +177,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-harness-trace-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "c63756516d97a62a2ba355fbb6804c85b816e50122ea851f37a38dbcdca17a35",
         not_carried: None,
     },
@@ -172,6 +190,7 @@ pub const CONTRACTS: [Contract; 11] = [
         copy: Some(include_bytes!(
             "../../tests/fixtures/contracts/weaver-admin-harness-contract.md"
         )),
+        commit: PINNED_AT,
         sha256: "428dbf3c167a95fd3414d3c4fb57942d2990401f6dde3986ad61d7862d7ef052",
         not_carried: None,
     },
@@ -181,7 +200,7 @@ pub const CONTRACTS: [Contract; 11] = [
 /// agent's business process): each passage the card cites, its document,
 /// its section and its words, quoted only as the carried copy says them
 /// (a test finds each in its copy, its line breaks read as spaces).
-pub const TEE_CITES: [(&str, &str, &str); 3] = [
+pub const TEE_CITES: [(&str, &str, &str); 2] = [
     (
         "weaver-harness-loop-contract",
         "section 2.2",
@@ -191,11 +210,6 @@ pub const TEE_CITES: [(&str, &str, &str); 3] = [
         "weaver-harness-loop-contract",
         "section 2.2",
         "Nothing enters state except off the tee",
-    ),
-    (
-        "weaver-admin-harness-contract",
-        "section 5",
-        "the state election the tee applies, resolved to the ruled default where the declaration is silent",
     ),
 ];
 
@@ -257,12 +271,12 @@ pub fn card_lines(c: &Contract) -> Vec<(&'static str, String)> {
                 None => format!(
                     "the copy Weaver Web carries, WeaverAgent {} at {}, sha256 {short}",
                     c.path,
-                    &PINNED_AT[..8]
+                    &c.commit[..8]
                 ),
                 Some(why) => format!(
                     "{why}; WeaverAgent {} at {}, sha256 {short}",
                     c.path,
-                    &PINNED_AT[..8]
+                    &c.commit[..8]
                 ),
             },
         ),
@@ -326,6 +340,12 @@ mod tests {
             }
         }
         assert_eq!(carried, 10);
+        let organ = contract("weaver-organ-channel").expect("listed");
+        assert!(
+            card_lines(organ)
+                .iter()
+                .any(|(_, v)| v.contains(" at 982f5264, "))
+        );
         assert_eq!(
             contract("weaver-harness-loop-contract").map(|c| c.sha256),
             Some(fixtures::CONTRACT_SHA256)

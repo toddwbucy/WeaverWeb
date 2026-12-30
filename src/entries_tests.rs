@@ -416,12 +416,34 @@ fn load_event(seq: u64, reset: Option<serde_json::Value>) -> FromClient {
     }
 }
 
+/// The trace's `fault` of `run` at `wall_ms`: the model's process ended,
+/// with `word` its last line.
+pub(crate) fn fault_event(seq: u64, run: &str, wall_ms: u64, word: &str) -> FromClient {
+    let account = json!({"organ": "spu", "death": "channel closed", "last_word": word});
+    let case = "organ_death_observed";
+    FromClient::Event {
+        position: Position {
+            generation: "g-1".into(),
+            offset: seq * 100,
+            digest: format!("d{seq}"),
+        },
+        replayed: false,
+        event: crate::last_words::tests::fault(seq, run, wall_ms, case, account),
+    }
+}
+
 /// **A load that reset the agent is a loss that already happened**: the
 /// trace's `load` event carrying `reset` raises `data_lost`, with no
 /// options, naming the reason, once however often the event is read; a
 /// load with no reset raises nothing.
 ///
-/// Perturbation: drop the reset check, and a reset load raises nothing.
+/// **What the load put back is said where it names it** (`changes`), and
+/// where it names nothing, nothing is said to have come back.
+///
+/// Perturbations: drop the reset check, and a reset load raises nothing;
+/// leave `changes` unread, and the second loss says nothing came back
+/// (measured 2026-12-30); leave `lineage` unread, and an agent with no save
+/// point is said to have gone back to one.
 #[tokio::test]
 async fn a_reset_load_raises_data_lost_once() {
     let Some(mut o) = operated(&["show"]).await else {
@@ -435,7 +457,10 @@ async fn a_reset_load_raises_data_lost_once() {
     assert_eq!(lost.subject, "reset of run-1");
     assert_eq!(lost.source, "trace");
     assert!(lost.options.is_empty());
-    assert!(lost.summary.contains("forced unload"), "{}", lost.summary);
+    assert_eq!(
+        lost.summary,
+        "the load reset the agent to an empty state, since no save point of it stands (forced-unload): the prior run was ended by a forced unload, without its leave save point. The load names nothing it put back, so what came after it may be lost"
+    );
     let id: AgentId = o.karl.parse().unwrap();
     let s = o.rig.store();
     let alert = s.alerts_on(&id, 10).await.unwrap()[0].clone();
@@ -461,6 +486,30 @@ async fn a_reset_load_raises_data_lost_once() {
         1,
         "{all:#?}"
     );
+
+    // A load that says what it landed over the save point.
+    let mut landed = load_event(
+        4,
+        Some(json!({"prior_run": "run-9", "reason": "no-clean-unload"})),
+    );
+    if let FromClient::Event { event, .. } = &mut landed {
+        event.raw["payload"]["changes"] = json!({"run": "run-9", "count": 47, "sequence": 48});
+        event.raw["payload"]["lineage"] = json!({"save_point": "ab", "run": "run-8"});
+    }
+    o.admin_con.send(landed).await;
+    let found = wait_alerts(&o.rig, &o.karl, "the second loss", |a| {
+        a.iter().any(|a| a.subject == "reset of run-9")
+    })
+    .await;
+    let lost = found
+        .iter()
+        .find(|a| a.subject == "reset of run-9")
+        .unwrap();
+    assert_eq!(
+        lost.summary,
+        "the load reset the agent to its latest save point (no-clean-unload): the prior run did not end in a clean unload. The load then put back 47 changes written after it, the last from run run-9. Anything later than that one is lost"
+    );
+    assert!(lost.detail.contains("\"count\":47"), "{}", lost.detail);
 }
 
 /// **The backlog is bounded, its drops counted and reported**: past
@@ -748,10 +797,13 @@ async fn an_alert_and_its_record_on_the_row_are_one() {
 /// **The drain is fair**: a row that failed is never chosen ahead of a row
 /// not tried since. Seventy rows whose every failure is slow, a batch of
 /// them outlasting the first backoffs, sit ahead of another run's entry,
-/// which is applied within a few batches.
+/// which is applied before thirty of them have failed again. **The tries
+/// are counted and no clock judges them**, so a slow machine reads as slow
+/// and never as unfair.
 ///
-/// Perturbation: choose due rows by their identity alone, and the slow
-/// failures are chosen again ahead of it, batch after batch.
+/// Perturbation (measured 2026-12-30): choose due rows by their identity
+/// alone, and the slow failures are chosen again ahead of it, batch after
+/// batch, past the count.
 #[tokio::test]
 async fn the_drain_is_fair_to_a_row_behind_slow_failures() {
     let Some(mut o) = operated(&["show"]).await else {
@@ -761,6 +813,8 @@ async fn the_drain_is_fair_to_a_row_behind_slow_failures() {
         .listener
         .alerts()
         .poison_run_slowly(RUN, Duration::from_millis(80));
+    // Every row stands in the inbox before the drainer takes the first.
+    let held = o.rig.listener.alerts().stall_worker().await;
     for seq in 1..=70 {
         send_entry(
             &mut o.admin_con,
@@ -778,13 +832,27 @@ async fn the_drain_is_fair_to_a_row_behind_slow_failures() {
             entry: json!({"kind": "probe", "message": "fresh"}),
         })
         .await;
-    let until = tokio::time::Instant::now() + Duration::from_secs(10);
-    while entry_lines(&o.rig).is_empty() {
+    // The bound ends a drainer that does nothing; fairness is the count's.
+    let until = tokio::time::Instant::now() + Duration::from_secs(60);
+    let inbox = async || -> (i64, i64) {
         assert!(
             tokio::time::Instant::now() < until,
-            "the fresh entry starved behind the slow failures"
+            "the inbox stood still or never filled"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        sqlx::query_as("SELECT count(*), coalesce(sum(attempts), 0)::bigint FROM entry_inbox")
+            .fetch_one(&o.rig.store().pool)
+            .await
+            .unwrap()
+    };
+    while inbox().await.0 < 71 {}
+    drop(held);
+    while entry_lines(&o.rig).is_empty() {
+        let tries = inbox().await.1;
+        assert!(
+            tries < 100,
+            "the fresh entry starved behind the slow failures, {tries} tries"
+        );
     }
     assert_eq!(entry_lines(&o.rig)[0]["entry"]["message"], "fresh");
 }

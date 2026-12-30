@@ -588,9 +588,8 @@
 {#- **Details** (Spec 6.3; the operator's walk 3 of 2026-12-08, "this is
     why the columns are foldable and resizeable"): what is set on the
     selection, read only. A saved object's script, the head's Python and
-    test and the version whose test last passed where that is another; the
-    tee's and state's election as declared, with the line that how their
-    schema is set is under decision. Nothing is staged here: no form but
+    test and the version whose test last passed where that is another.
+    Nothing is staged here: no form but
     the column's own fold (the Planner's hold of 2026-12-08). With nothing
     to set the column is its rail alone, saying so, with no open form and
     no drawer, whatever the browser keeps. -#}
@@ -606,25 +605,7 @@
 <aside class="loop-details" id="loop-details" aria-label="Details: what is set on the selection">
   <header class="column-head"><h2>Details</h2><form method="post" action="/loop/columns" class="column-fold"><input type="hidden" name="fold" value="details"><input type="hidden" name="back" value="{{ back }}"><button type="submit" aria-label="Fold Details">Fold</button></form></header>
   <div class="column-body">
-  {%- if let Some(e) = details_election %}
-  <details class="loop-box" open id="election">
-    <summary>State election <span class="pill">{{ e.piece }}</span></summary>
-    <div class="body flush"><table><tbody>
-      {%- if let Some(said) = e.said %}
-      <tr><th>election</th><td>{{ said }}</td></tr>
-      {%- else %}
-      <tr><th>all_kinds</th><td class="mono">{{ e.all_kinds }}</td></tr>
-      {%- for (kind, paths) in e.kinds %}
-      <tr><th class="mono">{{ kind }}</th><td class="mono">{{ paths }}</td></tr>
-      {%- endfor %}
-      {%- endif %}
-      <tr><th>read from</th><td>{{ e.from }}</td></tr>
-    </tbody></table>
-    <p class="note read body">{{ under_decision }}</p>
-    <p class="note read body">{{ decision_whose }}</p>
-    </div>
-  </details>
-  {%- else if let Some(sc) = details_script %}
+  {%- if let Some(sc) = details_script %}
   <details class="loop-box" open id="script">
     <summary>Script <span class="pill">{{ sc.name }}</span> <span class="pill">version {{ sc.head.version }}, the head</span></summary>
     <div class="body">

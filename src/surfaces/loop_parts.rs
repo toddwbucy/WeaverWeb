@@ -17,10 +17,7 @@
 //! fact Weaver Web cannot know is said so, never guessed. Every read is
 //! the Loop page's own, under its one grant check; nothing here writes.
 
-use crate::declaration::Document;
-use crate::declaration::state_election::StateElection;
 use crate::link::register::Agent;
-use crate::store::declarations::Saved;
 use crate::surfaces::reading::when;
 
 /// **The fixed pieces and ports a selection may name**, in the board's
@@ -379,13 +376,19 @@ pub const LOADED_NONE: &str = "not reported: no show has answered with the agent
 pub const TEE_WHOLE: &str = "a write's value crosses the tee whole, whatever the election";
 /// Where that is read from.
 pub const TEE_FROM: &str = "weaver-harness-loop-contract section 2.2, the copy carried";
-/// Where the store and the election are read from.
-pub const DECLARED_FROM: &str = "the declaration saved under this name";
-/// What the state panel says where no declaration is saved under the name.
-pub const NO_DECLARATION: &str = "No declaration is saved under this name, so Weaver Web holds no state store or election for this agent: an agent's declaration is its setup, which does not carry them.";
-/// What it says where the saved head could not be read.
-pub const DECLARATION_UNREAD: &str =
-    "The declaration saved under this name could not be read just now.";
+/// **Where the state election stands** (the operator's ruling of 2026-12-11):
+/// in the schema laid on the agent, and never in its declaration.
+pub const ELECTION_LAID: &str = "what the schema laid on the agent elects; no declaration sets it";
+/// Where that is read from.
+pub const ELECTION_LAID_FROM: &str = "weaver-types-Spec section 2.1, in words";
+/// The link's words to the page that reads the laid schema's election.
+pub const ELECTION_LINK: &str = "What the tee keeps, on the data cycle page";
+/// **What the tee keeps, in its line on the board**.
+pub const TEE_KEEPS: &str = "what the laid schema elects";
+/// The state store every agent has.
+pub const STATE_STORE: &str = "SQLite, the one engine: every agent has a state member";
+/// Where that is read from.
+pub const STATE_STORE_FROM: &str = "weaver-types-Spec section 2, in words";
 /// Where the system prompt's status is read from.
 pub const PROMPT_FROM: &str = "admin's read-prompt, the operator contract's version 4";
 
@@ -470,70 +473,21 @@ pub fn decoder_panel(
     PartPanel::of("decoder", facts, None)
 }
 
-/// **An election in words**, as the declaration's rendering spells it.
-pub fn election_said(election: &StateElection) -> String {
-    if election.is_default() {
-        return "every kind, with its envelope (the default)".to_owned();
-    }
-    let kinds = election
-        .keys
-        .iter()
-        .map(|k| {
-            if k.paths.is_empty() {
-                k.kind.clone()
-            } else {
-                format!("{} (paths {})", k.kind, k.paths.join(", "))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    if election.all_kinds {
-        format!("every kind, with its envelope; these kinds' key paths too: {kinds}")
-    } else if kinds.is_empty() {
-        "no kind".to_owned()
-    } else {
-        format!("only these kinds: {kinds}")
-    }
+/// The link from the tee's and state's cards to the election.
+pub(crate) fn election_link(agent: &str) -> Option<(String, &'static str)> {
+    Some((
+        format!("/agents/{agent}/cycle?open=election"),
+        ELECTION_LINK,
+    ))
 }
 
-/// **State's panel**: the store and the election from the declaration
-/// saved under the agent's name (`named`, the agent page's own read), what a
-/// write carries across the tee, and the system prompt's status.
-pub fn state_panel(named: &anyhow::Result<Option<Saved>>, prompt_said: &str) -> PartPanel {
-    let mut facts = match named {
-        Ok(Some(saved)) => match Document::read_saved(&saved.body) {
-            Ok(document) => {
-                let from = format!("{DECLARED_FROM}, version {}", saved.version);
-                let election = match (&document.state_election, document.store.word()) {
-                    (Some(election), _) => election_said(election),
-                    (None, "none") => "none: the store none takes no election".to_owned(),
-                    (None, _) => "not declared: admin resolves it to the default, every kind with its envelope".to_owned(),
-                };
-                vec![
-                    fact("the state store", document.store.word(), from.clone()),
-                    fact("the state election, the kinds teed", election, from),
-                ]
-            }
-            Err(_) => vec![Fact {
-                what: "the state store and election",
-                value: DECLARATION_UNREAD.to_owned(),
-                from: DECLARED_FROM.to_owned(),
-                known: false,
-            }],
-        },
-        Ok(None) => vec![Fact {
-            what: "the state store and election",
-            value: NO_DECLARATION.to_owned(),
-            from: DECLARED_FROM.to_owned(),
-            known: false,
-        }],
-        Err(_) => vec![Fact {
-            what: "the state store and election",
-            value: DECLARATION_UNREAD.to_owned(),
-            from: DECLARED_FROM.to_owned(),
-            known: false,
-        }],
-    };
+/// **State's panel**: its store, where its election stands, what a write
+/// carries across the tee, and the system prompt's status.
+pub fn state_panel(agent: &str, prompt_said: &str) -> PartPanel {
+    let mut facts = vec![
+        fact("the state store", STATE_STORE, STATE_STORE_FROM),
+        fact("the state election", ELECTION_LAID, ELECTION_LAID_FROM),
+    ];
     facts.push(fact("what crosses the tee", TEE_WHOLE, TEE_FROM));
     facts.push(Fact {
         what: "the system prompt",
@@ -541,7 +495,7 @@ pub fn state_panel(named: &anyhow::Result<Option<Saved>>, prompt_said: &str) -> 
         from: PROMPT_FROM.to_owned(),
         known: false,
     });
-    PartPanel::of("state", facts, None)
+    PartPanel::of("state", facts, election_link(agent))
 }
 
 /// **The trace door as admin-con last reported it**, on the harness's
@@ -574,35 +528,10 @@ pub const TEE_IS_FROM: &str = "weaver-harness-loop-contract section 2.2 and weav
 /// **What Weaver Web cannot know of the tee on the running agent.**
 pub const TEE_UNKNOWN: &str = "Weaver Web cannot know it: whether a tee stands on the running agent, whether it was lost, and what it took. Admin's show names none of them, and no door carries them to this server.";
 
-/// **What the tee keeps, in its line on the board and on its panel**: the
-/// agent's state election as the declaration saved under its name states
-/// it, the ruled default where none is declared, nothing under the store
-/// `none`, and said as unread where the declaration could not be read.
-pub fn tee_keeps(named: &anyhow::Result<Option<Saved>>) -> String {
-    match named {
-        Ok(Some(saved)) => match Document::read_saved(&saved.body) {
-            Ok(document) => match (&document.state_election, document.store.word()) {
-                (Some(election), _) => election_said(election),
-                (None, "none") => "nothing: the store none takes no election".to_owned(),
-                (None, _) => TEE_RULED_DEFAULT.to_owned(),
-            },
-            Err(_) => TEE_UNREAD.to_owned(),
-        },
-        Ok(None) => TEE_RULED_DEFAULT.to_owned(),
-        Err(_) => TEE_UNREAD.to_owned(),
-    }
-}
-
-/// The tee's words where no election is declared.
-pub const TEE_RULED_DEFAULT: &str = "the ruled default, every kind with its envelope";
-/// The tee's words where the declaration could not be read.
-pub const TEE_UNREAD: &str = "not read just now";
-
 /// **The tee's panel** (child 8): what it is, the passages its contracts
-/// say of it, quoted from the copies carried, what the board checks (the
-/// election as declared under the agent's name, `named`) and what it
-/// cannot know.
-pub fn tee_panel(named: &anyhow::Result<Option<Saved>>) -> PartPanel {
+/// say of it, quoted from the copies carried, where its election stands and
+/// what the board cannot know.
+pub fn tee_panel(agent: &str) -> PartPanel {
     let mut facts = vec![fact("what it is", TEE_IS, TEE_IS_FROM)];
     for (id, section, words) in crate::surfaces::contracts::TEE_CITES {
         facts.push(fact(
@@ -611,13 +540,11 @@ pub fn tee_panel(named: &anyhow::Result<Option<Saved>>) -> PartPanel {
             format!("{id} {section}, the copy carried"),
         ));
     }
-    let declared = matches!(named, Ok(Some(_)));
-    facts.push(Fact {
-        what: "what the board checks: the state election as declared",
-        value: tee_keeps(named),
-        from: DECLARED_FROM.to_owned(),
-        known: declared,
-    });
+    facts.push(fact(
+        "the state election",
+        ELECTION_LAID,
+        ELECTION_LAID_FROM,
+    ));
     facts.push(fact("what crosses the tee", TEE_WHOLE, TEE_FROM));
     facts.push(Fact {
         what: "what it does on the running agent",
@@ -625,7 +552,7 @@ pub fn tee_panel(named: &anyhow::Result<Option<Saved>>) -> PartPanel {
         from: SEAM_UNKNOWN_FROM.to_owned(),
         known: false,
     });
-    PartPanel::of("tee", facts, None)
+    PartPanel::of("tee", facts, election_link(agent))
 }
 
 #[cfg(test)]
@@ -698,34 +625,6 @@ mod tests {
         assert_eq!(
             part_href("/agents/ag-1/loop?strip=talk", "decoder"),
             "/agents/ag-1/loop?strip=talk&part=decoder#board"
-        );
-    }
-
-    /// **An election in words**: the default, a list of kinds alone, and
-    /// every kind with key paths.
-    #[test]
-    fn an_election_is_said_as_declared() {
-        use crate::declaration::state_election::ElectedKind;
-        assert_eq!(
-            election_said(&StateElection::agents_default()),
-            "every kind, with its envelope (the default)"
-        );
-        let only = StateElection {
-            all_kinds: false,
-            keys: vec![
-                ElectedKind {
-                    kind: "turn".to_owned(),
-                    paths: vec![],
-                },
-                ElectedKind {
-                    kind: "decode".to_owned(),
-                    paths: vec!["text".to_owned()],
-                },
-            ],
-        };
-        assert_eq!(
-            election_said(&only),
-            "only these kinds: turn; decode (paths text)"
         );
     }
 }

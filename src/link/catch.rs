@@ -23,9 +23,11 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use crate::alerting::{Alerts, Failure};
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::ToClient;
+use crate::run_bytes::RunBytes;
 use crate::store::alerts::{AlertKind, Raise};
 use crate::store::catch::{BreakRow, Commit, Dropped, RunRow};
 use crate::store::{AgentId, Store};
+use crate::trace_facts::{Point, RunFacts, run_name};
 use crate::traceview::{TraceEvent, TraceViews, parse_line};
 
 /// Line 1's `prev`: 64 zeros.
@@ -249,6 +251,8 @@ enum Item {
         hash: String,
         body: String,
         run: Option<Box<RunRow>>,
+        /// What the line says of a save point, written with it.
+        point: Option<Box<Point>>,
     },
     Break(String, BreakRow),
     Idle(String, u64, DateTime<Utc>),
@@ -325,8 +329,9 @@ fn path_of(dir: &Path, agent_id: &str, feed_id: &str, file: File) -> PathBuf {
     }
 }
 
-/// **A run's file**, for a reader of the trace's files outside the catch
-/// (`past_talk`): the one place the layout is stated stays [`path_of`].
+/// **A run's file**, for [`crate::run_bytes`], through which every reader
+/// outside the catch reads it (Spec 7.13): the one place the layout is stated
+/// stays [`path_of`].
 pub(crate) fn run_file(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) -> PathBuf {
     path_of(dir, agent_id, feed_id, File::Run(run_n))
 }
@@ -334,13 +339,6 @@ pub(crate) fn run_file(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) ->
 /// A string member of `v`, none where absent or not a string.
 fn text<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|m| m.as_str())
-}
-
-/// A run identity kept on the catalog: printable, at most 128 bytes.
-fn run_identity(event: &serde_json::Value) -> Option<String> {
-    let run = text(event, "run")?;
-    (!run.is_empty() && run.len() <= 128 && !run.chars().any(char::is_control))
-        .then(|| run.to_owned())
 }
 
 /// Whether the line is the fault an agent writes where its state stopped.
@@ -390,7 +388,13 @@ impl Catch {
         alerts: Alerts,
         windows: TraceViews,
     ) -> anyhow::Result<Self> {
-        Self::open_inner(store, cfg, alerts, windows, RETRY, ASK_SETTLES).await
+        let (reads, dir, stopping) = (store.clone(), cfg.dir.clone(), windows.stopping());
+        let catch = Self::open_inner(store, cfg, alerts, windows, RETRY, ASK_SETTLES).await?;
+        // **Old traces are read behind the catch** (Spec 7.13), by a task
+        // that neither the start nor the stop waits for.
+        let pace = crate::trace_reader::PACE;
+        tokio::spawn(crate::trace_reader::run(reads, dir, pace, stopping));
+        Ok(catch)
     }
 
     /// A test's catch, with its own retry and settle bounds.
@@ -831,7 +835,7 @@ impl Catch {
             New,
             Held(Arc<Vec<u8>>),
             Digest(String),
-            Filed(PathBuf),
+            Filed(RunBytes),
             /// **A line a drop took** (Spec 7.11): its file is gone by its
             /// row, so it is not compared, and never read as one the catch
             /// never held.
@@ -867,7 +871,20 @@ impl Catch {
                     .unwrap_or(File::Feed);
                 match file {
                     File::Run(r) if f.dropped.contains(&r) => Again::Dropped,
-                    _ => Again::Filed(path_of(&self.inner.cfg.dir, id.as_str(), &f.feed_id, file)),
+                    File::Run(r) => Again::Filed(RunBytes::of(
+                        &self.inner.cfg.dir,
+                        id.as_str(),
+                        &f.feed_id,
+                        r,
+                    )),
+                    // The feed's own file is no run's, and is never packed
+                    // (Spec 7.13): it is read where it stands.
+                    File::Feed => Again::Filed(RunBytes::from(path_of(
+                        &self.inner.cfg.dir,
+                        id.as_str(),
+                        &f.feed_id,
+                        file,
+                    ))),
                 }
             }
         };
@@ -883,7 +900,11 @@ impl Catch {
             }
             Again::Held(held) => Some(Some(held.as_slice() == bytes.as_slice())),
             Again::Digest(digest) => Some(Some(sha256_hex(&bytes) == digest)),
-            Again::Filed(path) => Some(read_line(&path, n).await.map(|held| held == bytes)),
+            // A file that is missing and one that cannot be read both count
+            // as not holding the line.
+            Again::Filed(filed) => {
+                Some(filed.line(n).await.ok().flatten().map(|held| held == bytes))
+            }
         };
         if let Some(same) = same {
             // **A line below the highest held that no file holds** is one
@@ -1007,6 +1028,7 @@ impl Catch {
         let body = body_name(value.as_ref());
         let member = value.as_ref().and_then(|v| v.get(&body));
         let mut file = f.run.as_ref().map_or(File::Feed, |r| File::Run(r.run_n));
+        let mut point = None;
         match (body.as_str(), member) {
             ("run", Some(run)) => {
                 if let Some(mut open) = f.run.take() {
@@ -1027,6 +1049,7 @@ impl Catch {
                         hash: String::new(),
                         body: String::new(),
                         run: Some(Box::new(open)),
+                        point: None,
                     });
                 }
                 f.on_full = text(run, "on_full").map(str::to_owned).or(f.on_full.take());
@@ -1052,6 +1075,7 @@ impl Catch {
                     closed: false,
                     file_bytes: 0,
                     state_lost: None,
+                    facts: RunFacts::default(),
                     dropped: None,
                 });
                 file = File::Run(n);
@@ -1061,7 +1085,10 @@ impl Catch {
                     && run.run_id.is_none()
                     && text(event, "kind") == Some("load")
                 {
-                    run.run_id = run_identity(event);
+                    run.run_id = run_name(event.get("run"));
+                }
+                if let Some(run) = &mut f.run {
+                    point = run.facts.line(n, event).map(Box::new);
                 }
                 if let Some(run) = &mut f.run
                     && run.state_lost.is_none()
@@ -1163,6 +1190,7 @@ impl Catch {
             hash,
             body,
             run,
+            point,
         });
         agent.wake.notify_one();
         Ok(out)
@@ -1542,10 +1570,13 @@ async fn recover_feed(
                 row.file_bytes = length(&path);
                 match tails.get(&path).and_then(|t| t.as_ref()) {
                     Some((n, ..)) if run.run_n <= to => {
+                        // **Open again**, whether its `end` or the next
+                        // `run` line had closed it: its lines come again.
                         if run.last_n > *n {
                             row.last_n = *n;
                             row.end_reason = None;
                             row.end_hash = None;
+                            row.closed = false;
                         }
                     }
                     // A run that starts past the line the files
@@ -1555,6 +1586,7 @@ async fn recover_feed(
                         row.last_n = run.run_n;
                         row.end_reason = None;
                         row.end_hash = None;
+                        row.closed = false;
                         row.file_bytes = 0;
                     }
                 }
@@ -1829,33 +1861,6 @@ fn whole_lines(bytes: &[u8]) -> Vec<Numbered> {
             Some((v.get("n")?.as_u64()?, line.to_vec()))
         })
         .collect()
-}
-
-/// **A line held in a file**, found by its number, for comparing one that
-/// came again: none where the file does not hold it. Read a line at a
-/// time, so what is held in memory is one line, never the file: a run's
-/// file can be gigabytes. The line at the highest stored, the one a new
-/// connection carries again, is compared by its digest and never read.
-async fn read_line(path: &Path, n: u64) -> Option<Vec<u8>> {
-    let file = tokio::fs::File::open(path).await.ok()?;
-    let mut reader = tokio::io::BufReader::new(file);
-    let head = format!("{{\"n\":{n},");
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let read = tokio::io::AsyncBufReadExt::read_until(&mut reader, b'\n', &mut line)
-            .await
-            .ok()?;
-        if read == 0 {
-            return None;
-        }
-        if line.starts_with(head.as_bytes()) {
-            if line.last() == Some(&b'\n') {
-                line.pop();
-            }
-            return Some(line);
-        }
-    }
 }
 
 /// **The catch's frames to admin-con**, each waiting at most the send
@@ -2290,6 +2295,7 @@ async fn write(
                     hash,
                     body,
                     run,
+                    point,
                     ..
                 } => {
                     let path = path_of(dir, agent.id.as_str(), &feed_id, *file);
@@ -2390,6 +2396,9 @@ async fn write(
                     if let Some(run) = run {
                         runs.retain(|r| r.run_n != run.run_n);
                         runs.push(run.as_ref().clone());
+                        if let Some(point) = point {
+                            commit.points.push((run.run_n, point.as_ref().clone()));
+                        }
                     }
                 }
                 Item::Break(_, b) => commit.breaks.push(b.clone()),

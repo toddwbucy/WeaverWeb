@@ -12150,7 +12150,8 @@ works for one that is unloaded, away or retired. It writes a person's marks and 
 **On the left are the conversations**, the newest first, 20 to a page, and under the open one its
 turns. A conversation is one run today, from a load to its unload. One module alone knows that
 (`src/conversations.rs`), so that a conversation of its own can take a run's place. A run whose
-trace was dropped is not listed. An older conversation opens on a page that begins with it. Each
+trace was dropped is not listed, and neither is a replay (section 7.13). An older conversation opens
+on a page that begins with it. Each
 says when it began and how many turns it holds. **The counts of one page read at most 64 MiB of
 trace**, the open one always among it, and one past that stands without its count, as every other
 does where the ask for the page is refused, passes a bound or meets a trace that cannot be read.
@@ -15147,7 +15148,30 @@ command that gives it, so nothing is half moved. Weaver Web keeps the list in tw
     run, the count and the last sequence number, WeaverAgent's #966);
   - the last save point it made, and its line;
   - the line of its `unload`, and the time that line carries;
+  - that it is a replay, below, with the run and the turn it was made from;
   - and whether every line of it has been read for this.
+
+**A replay is a run and no conversation** (2026-12-30). An agent can feed a recorded run again, or
+play on from a turn of one (WeaverAgent's admin-operator contract, section 8.21), and its trace
+comes in as every run's does. The end of the run's name says which, `-replay` or `-play-on`, and
+every line carries the name, so one line is enough. A run that carries `replay.opened` or
+`replay.identity` is a replay whatever its name, and one whose `load` names `built_from` was played
+on. `replay.identity` and `built_from` name the run it was made from and the last turn taken from
+it. The answers of a run that is fed again are the recorded text, also where the model chose
+otherwise, so **no page shows them as new ones**. A run that is played on says new words, and leaves
+the agent's own state and its line of runs as they were. It belongs beside the run it was cut from
+and in no list of the agent's conversations. A row from before this is marked by its run's name
+alone:
+
+| Reader of a run's row | What it does with a replay |
+|---|---|
+| The conversations of the Analysis tab (section 6.7) | Leaves it out of the list and of the count. Its address is one that is not there |
+| The past talk (section 6.6) | Passes it over |
+| The word that an agent's state stopped (section 6.6) | Passes it over, so what was said before it stands. While the replay itself is loaded, nothing is said |
+| The live window (section 7.11), and the pages that read it | Takes the `load` and the `unload` of a run that is fed again and no other line, by its name alone. The catch keeps each. A run that is played on serves, so its lines are taken |
+| The alert of a load that lost what came before (section 2.14) | Raises none. The agent's own next load lands what still waits, and says what is lost |
+| The trace store page (section 7.11) | Lists it and says what it replays. A person drops it as any other |
+| The packs, below | As any run. It makes no save point, so it is never a pack's last |
 
 **A save point made twice is one row**: a run that changed nothing makes the bytes again and so the
 digest again. The row keeps the first making, and each run's row names the last one it made. **A
@@ -15501,6 +15525,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-marks-file-has-one-writer-and-only-grows
+
+node: web-a-replay-is-no-conversation
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-is-no-conversation
 ```
 
 ## 8. Placement and the link
@@ -19273,6 +19305,7 @@ ran.
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
 | a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
+| a replay's trace is stored as every run's is and shown as no conversation: a run's row says that it is one, by its name on any line, by its own `replay.opened` or `replay.identity` or by the `built_from` of its `load`, with the run and the turn it was made from; the Analysis tab's list, a conversation's address, the past talk and the word that a state stopped pass it over, the live window takes no line of a run that is fed again but its `load` and its `unload`, no alert says that its load lost anything, and the trace store page lists it and says what it replays (sections 6.7 and 7.13) | perturbations: in `src/trace_facts_tests.rs` `a_replay_is_told_from_a_conversation`, look at no name, or take no `replay.opened` or no `built_from`; in `src/link/catch_tests.rs` `a_replay_is_stored_and_is_no_conversation`, leave a replay in the newest runs, in the run called by a name or in the state that stopped, or give the live window every event, or none that is played on; `at_start_a_replays_lines_are_taken_again_and_not_shown_live`, give the window every event; in `src/workbench_talk_tests.rs` `a_lost_memory_is_said_until_the_next_load`, let a replay end the loss for good, or not while it stands; in `src/entries_tests.rs` `a_reset_load_raises_data_lost_once`, raise it for a replay's load; in `src/analysis_tab_tests.rs` `a_replay_is_not_listed`, leave it in the newest runs; and in `src/trace_settings_tests.rs` `the_store_page_says_that_a_run_is_a_replay`, say nothing of it |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

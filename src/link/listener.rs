@@ -73,6 +73,7 @@ use crate::store::alerts::{
 use crate::store::audit::{self, PersonMethod, Target};
 use crate::store::identity::session_stands;
 use crate::store::{AgentId, Store};
+use crate::trace_facts::ReplayKind;
 use crate::traceview::{TraceEvent, TraceViews};
 use chrono::{DateTime, Utc};
 use std::borrow::Cow;
@@ -11510,8 +11511,12 @@ impl Inner {
         // reset it to its latest save point (`weaver-trace` `event.rs` at
         // `toddwbucy/WeaverAgent` `ba3eb4e`). Read by allow-list, live or
         // replayed, and raised **once ever per prior run**, so a replay or a
-        // backfill of the same event raises nothing again.
+        // backfill of the same event raises nothing again. **The `load` of a
+        // recorded run that is fed again or played on loses nothing** (Spec
+        // 7.13): the agent's own next load lands what still waits.
+        let own = event.run.as_deref().and_then(ReplayKind::named).is_none();
         if kind.as_deref() == Some("load")
+            && own
             && let Some(reset) = payload.as_ref().and_then(|p| p.get("reset"))
             && let Some(prior) = reset.get("prior_run").and_then(|r| r.as_str())
         {
@@ -11651,7 +11656,7 @@ impl Inner {
         {
             return Err(event);
         }
-        self.windows.ingest(agent.as_str(), event);
+        self.show_live(agent, event);
         Ok(())
     }
 
@@ -11674,7 +11679,7 @@ impl Inner {
                         tracing::warn!(
                             "{agent}: a caught event's landing failed; the event enters the window"
                         );
-                        self.windows.ingest(agent.as_str(), event);
+                        self.show_live(agent, event);
                     }
                 }
                 crate::link::catch::Out::Send(frame) => send(tx, frame).await,
@@ -11682,6 +11687,13 @@ impl Inner {
             }
         }
         ended
+    }
+
+    /// The event into the agent's live window, where the window takes it.
+    fn show_live(&self, agent: &AgentId, event: TraceEvent) {
+        if crate::link::catch::is_shown_live(&event) {
+            self.windows.ingest(agent.as_str(), event);
+        }
     }
 
     /// Whether the row reads `unloaded` already; one the store cannot read

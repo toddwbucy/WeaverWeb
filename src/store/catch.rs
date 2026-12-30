@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use super::{AgentId, Store};
-use crate::trace_facts::{Changes, Point, Reset, RunFacts};
+use crate::trace_facts::{Changes, Point, Replay, ReplayKind, Reset, RunFacts};
 
 /// One feed's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,17 +238,26 @@ fn facts_of(row: &sqlx::postgres::PgRow) -> RunFacts {
         }),
         last_save_point: text("last_save_point").zip(n("last_save_point_line")),
         unload: n("unload_line").zip(row.get::<Option<DateTime<Utc>>, _>("unload_at")),
+        replay: text("replay")
+            .as_deref()
+            .and_then(ReplayKind::of_word)
+            .map(|kind| Replay {
+                kind,
+                source: text("replayed_run").zip(n("replayed_through")),
+            }),
     }
 }
 
 /// The facts' columns, in the order [`bind_facts`] binds them.
 const FACT_COLUMNS: &str = "load_line, from_save_point, reset_run, reset_reason, changes_run, \
-     changes_count, changes_sequence, last_save_point, last_save_point_line, unload_line, unload_at";
+     changes_count, changes_sequence, last_save_point, last_save_point_line, unload_line, unload_at, \
+     replay, replayed_run, replayed_through";
 
 type Query<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
 
 fn bind_facts<'q>(query: Query<'q>, f: &'q RunFacts) -> Query<'q> {
     let n = |v: u64| v as i64;
+    let source = f.replay.as_ref().and_then(|r| r.source.as_ref());
     query
         .bind(f.load_line.map(n))
         .bind(&f.from_save_point)
@@ -261,6 +270,9 @@ fn bind_facts<'q>(query: Query<'q>, f: &'q RunFacts) -> Query<'q> {
         .bind(f.last_save_point.as_ref().map(|p| n(p.1)))
         .bind(f.unload.map(|u| n(u.0)))
         .bind(f.unload.map(|u| u.1))
+        .bind(f.replay.as_ref().map(|r| r.kind.word()))
+        .bind(source.map(|s| &s.0))
+        .bind(source.map(|s| n(s.1)))
 }
 
 /// **One line's word of a save point, into the list** (Spec 7.13), in the
@@ -525,7 +537,7 @@ impl Store {
     ) -> anyhow::Result<Vec<(i32, RunRow)>> {
         let rows = sqlx::query(
             "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
-             WHERE f.agent_id = $1 AND r.dropped_at IS NULL \
+             WHERE f.agent_id = $1 AND r.dropped_at IS NULL AND r.replay IS NULL \
              AND ($2::integer IS NULL OR (f.place, r.run_n) < ($2, $3::bigint)) \
              ORDER BY f.place DESC, r.run_n DESC LIMIT $4",
         )
@@ -542,7 +554,8 @@ impl Store {
     }
 
     /// **The agent's run that calls itself `run`**, with its feed's place,
-    /// where its trace still stands. A dropped one has no file.
+    /// where its trace still stands. A dropped one has no file, and a replay
+    /// is no conversation (Spec 7.13).
     pub async fn run_called(
         &self,
         agent: &AgentId,
@@ -551,6 +564,7 @@ impl Store {
         let row = sqlx::query(
             "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
              WHERE f.agent_id = $1 AND r.run_id = $2 AND r.dropped_at IS NULL \
+             AND r.replay IS NULL \
              ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
         )
         .bind(agent.as_str())
@@ -562,11 +576,13 @@ impl Store {
 
     /// **Whether the agent's newest run says that its state stopped** (Spec
     /// 6.6), with that run's identity where its `load` was caught. The
-    /// agent's next load begins another run, which says nothing of it.
+    /// agent's next load begins another run, which says nothing of it. A
+    /// replay is passed over: it leaves the agent as it was.
     pub async fn state_lost(&self, agent: &AgentId) -> anyhow::Result<Option<Option<String>>> {
         let newest: Option<(bool, Option<String>)> = sqlx::query_as(
             "SELECT r.state_lost IS NOT NULL, r.run_id FROM trace.run r JOIN trace.feed f USING (feed_id) \
-             WHERE f.agent_id = $1 ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
+             WHERE f.agent_id = $1 AND r.replay IS NULL \
+             ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
         )
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
@@ -1016,7 +1032,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let update = format!(
             "UPDATE trace.run SET ({FACT_COLUMNS}, facts_read) = \
-             ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true) \
+             ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, true) \
              WHERE feed_id = $1 AND run_n = $2 AND last_n = $3 AND file_bytes = $4 \
              AND dropped_at IS NULL AND NOT facts_read"
         );
@@ -1088,7 +1104,7 @@ impl Store {
                  first_prev, last_n, end_reason, end_hash, closed, file_bytes, state_lost, \
                  {FACT_COLUMNS}, facts_read) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22, $23, $24, true) \
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, true) \
                  ON CONFLICT (feed_id, run_n) DO UPDATE SET run_id = EXCLUDED.run_id, \
                  last_n = EXCLUDED.last_n, end_reason = EXCLUDED.end_reason, \
                  end_hash = EXCLUDED.end_hash, closed = EXCLUDED.closed, \
@@ -1096,7 +1112,8 @@ impl Store {
                  ({FACT_COLUMNS}) = (EXCLUDED.load_line, EXCLUDED.from_save_point, \
                  EXCLUDED.reset_run, EXCLUDED.reset_reason, EXCLUDED.changes_run, \
                  EXCLUDED.changes_count, EXCLUDED.changes_sequence, EXCLUDED.last_save_point, \
-                 EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at), \
+                 EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at, \
+                 EXCLUDED.replay, EXCLUDED.replayed_run, EXCLUDED.replayed_through), \
                  facts_read = r.facts_read \
                  AND (r.load_line IS NULL OR EXCLUDED.load_line IS NOT NULL) \
                  AND (r.last_save_point_line IS NULL \

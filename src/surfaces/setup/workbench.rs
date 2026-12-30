@@ -287,6 +287,15 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
         .route(
             &format!("/workbench/make/{{setup}}/{START_SLUG}"),
             agent_route(lays.clone(), Step::Load, true),
+        )
+        .route(
+            "/workbench/make/{setup}/unload",
+            post(
+                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
+                    let seams = lays.clone();
+                    async move { unload_pressed(store, &seams, headers, &setup).await }
+                },
+            ),
         );
     #[cfg(feature = "enrollment")]
     let router = router.route(MAKE, pair_route(seams.clone()));
@@ -1300,6 +1309,9 @@ struct Part {
     /// What it waits for, what it found, or why it stopped.
     said: String,
     progress: Option<super::models::Progress>,
+    /// **The unload offered beside a load refused since the agent runs**:
+    /// the agent it is asked of.
+    unload: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1374,6 +1386,7 @@ async fn building(
             state,
             said,
             progress: None,
+            unload: None,
         }
     };
     let mut ready = Part {
@@ -1381,6 +1394,7 @@ async fn building(
         state: PartState::Done,
         said: String::new(),
         progress: None,
+        unload: None,
     };
     let mut held = None;
     if open {
@@ -1498,6 +1512,13 @@ async fn loading(
     if past.loaded {
         seams.builds.settled(&setup.setup_id);
     }
+    // **A load refused since the agent ran is said no more once an unload
+    // ended**, whoever asked it and from whichever page.
+    if let Some((_, at)) = seams.builds.ran_already(&setup.setup_id)
+        && store.unloaded_since(agent, at).await?
+    {
+        seams.builds.settled(&setup.setup_id);
+    }
     let standing = seams.builds.standing(&setup.setup_id);
     let running = standing.as_ref().is_some_and(|s| s.failed.is_none());
     // **The agent's own words take a grant on it** (Spec 2.13), which an
@@ -1509,12 +1530,25 @@ async fn loading(
         },
         _ => "",
     };
+    // The unload a load refused `agent_running` asks for: offered where the
+    // person can ask it, and otherwise who can.
+    let (unload, told) = match &standing {
+        Some(s) if s.runs && !past.loaded => {
+            let granted = store.verbs_on(person, agent).await?;
+            let row = store.agent(agent).await?;
+            match row.is_some_and(|row| load::unloads(&granted, &row)) {
+                true => (Some(agent.as_str().to_owned()), ""),
+                false => (None, NO_UNLOAD),
+            }
+        }
+        _ => (None, ""),
+    };
     let part = |name, at: At, said: &str| {
         let here = standing.as_ref().filter(|s| s.part == at);
         let (state, said) = match (&standing, here) {
             _ if past.loaded => (PartState::Done, String::new()),
             (_, Some(s)) => match &s.failed {
-                Some((why, _)) => (PartState::Failed, format!("{why}{wrote}")),
+                Some((why, _)) => (PartState::Failed, format!("{why}{told}{wrote}")),
                 None => (PartState::Now, said.to_owned()),
             },
             (Some(s), None) if s.part > at && s.part <= At::Load => {
@@ -1527,6 +1561,7 @@ async fn loading(
             state,
             said,
             progress: None,
+            unload: unload.clone().filter(|_| state == PartState::Failed),
         }
     };
     let mut line = Part {
@@ -1534,6 +1569,7 @@ async fn loading(
         state: PartState::Waits,
         said: String::new(),
         progress: None,
+        unload: None,
     };
     if past.loaded {
         line.state = if past.talks {
@@ -1737,6 +1773,30 @@ async fn build_pressed(
         Err(why) => (StatusCode::CONFLICT, why).into_response(),
     }
 }
+
+/// **The press of Load's Unload** (Spec 6.6), answered in its own place.
+async fn unload_pressed(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    setup_id: &str,
+) -> Response {
+    if let Err(answer) = writes(&store, seams, &headers, setup_id, "unload").await {
+        return answer;
+    }
+    let (_, setup) = match super::declaration_read(&store, seams, &headers, setup_id).await {
+        Ok(read) => read,
+        Err(answer) => return answer,
+    };
+    let (Some(agent), Some(reading)) = (agent_of(&setup), seams.reading.as_ref()) else {
+        return super::refused(&super::Refusal::SetupUnpaired);
+    };
+    load::unload(&store, reading, &headers, &agent).await
+}
+
+/// Said beside a load refused since the agent runs, where this page cannot
+/// ask the unload.
+const NO_UNLOAD: &str = " You cannot press Unload here: your roles on this agent, or what the appliance takes now, do not carry it. A person who can presses it on the agent's page.";
 
 /// Load's first screen in an address: its post and its read again.
 const START_SLUG: &str = "start";

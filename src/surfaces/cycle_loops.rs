@@ -75,7 +75,7 @@ use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
 use crate::store::loop_request::{Kind, Refused, Request as LoopRequest, is_request_id};
 use crate::surfaces::ask::{
-    Admitted, Came, Heads, admitted, in_its_words, refused_answer, unconfirmed,
+    Admitted, Came, Heads, admitted, asked_already, in_its_words, refused_answer, unconfirmed,
 };
 use crate::surfaces::reading::{Seams, fault, refusal_status, session_of};
 use crate::surfaces::unshown::unshown;
@@ -1013,7 +1013,7 @@ async fn ask(
             (
                 refusal_status(&refused),
                 false,
-                format!("not asked: {refused}"),
+                asked_already(&refused).unwrap_or_else(|| format!("not asked: {refused}")),
                 Came::NotAsked,
             )
         }

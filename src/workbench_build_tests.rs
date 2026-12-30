@@ -410,6 +410,9 @@ fn offered(page: &str, version_id: &str) -> String {
     value[..value.find('"').unwrap()].to_owned()
 }
 
+/// What a press says that met the same person's own, not yet answered.
+pub(crate) const ASKED_ALREADY: &str = "This press sent nothing. Load the page again in a few seconds, and press once more if it is still to do.";
+
 /// **The version picked from State's list laid on karl**, as a person picks
 /// it.
 pub(crate) async fn lay_picked(o: &mut Operated, setup: &str, picked: &str) {
@@ -441,7 +444,8 @@ pub(crate) async fn lay_picked(o: &mut Operated, setup: &str, picked: &str) {
 /// is picked here; one press stages it over another version staged before
 /// and asks one lay of it, as the person; admin's refusal is drawn on the
 /// step and the step stays; the next press stages nothing again; and once
-/// laid the step is done, by its name in the strip, and Loop opens. A
+/// laid the step is done, by its name in the strip, and Loop opens. A second
+/// press before the answer says to load the page again (Spec 2.13). A
 /// version outside the list, and a staging that moved since the page was
 /// read, ask no lay. A person whose grants carry no lay finds the button
 /// held with its reason.
@@ -619,6 +623,10 @@ async fn state_stages_the_schema_picked_and_then_lays_it() {
     let pressed = post(first.to_owned());
     let (id, _, _) = lay_asked(&mut o).await;
     assert_eq!(staged_by().await, before);
+    // A second press before the answer sends nothing, and says what to do.
+    let (status, _, body) = post(first.to_owned()).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains(ASKED_ALREADY), "{body}");
     let bytes = s
         .schema_version(TEMPLATE_1_V2_VERSION)
         .await

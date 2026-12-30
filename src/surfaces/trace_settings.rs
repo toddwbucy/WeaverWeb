@@ -1098,7 +1098,12 @@ pub(crate) fn busy_said(open: anyhow::Result<bool>) -> String {
     }
 }
 
-/// **What the page says of a load the service refused** (Spec 7.11,
+/// What the agent's page says of a load refused `agent_running` (Spec 2.13),
+/// whose Verbs offer the unload where the roles and the ceiling carry it.
+const RUNS_ALREADY: &str = "The agent runs already, or a part of a run that broke off still stands, so nothing was loaded. It must be unloaded first, then loaded again. The agent's page offers unload among its verbs where your roles carry it. Where it does not, ask a person whose roles do.";
+
+/// **What the page says of a load refused** `agent_running`, **or by the
+/// service** (Spec 7.11,
 /// contract sections 8.2 and 8.5.5), with what the operator does: one
 /// sentence for `descriptors_unusable`, and the service's word named only
 /// where one of the answer's members is one of its three. `None` for any
@@ -1111,6 +1116,10 @@ pub(super) async fn load_refusal_said(
 ) -> Option<String> {
     if verb != "load" || outcome.exit_code != Some(1) {
         return None;
+    }
+    // An unload ends a standing run and what a broken one left alike.
+    if super::ask::runs_already(outcome) {
+        return Some(RUNS_ALREADY.to_owned());
     }
     let answer = outcome.answer.as_ref()?.as_object()?;
     if answer.get("kind").and_then(|k| k.as_str()) != Some("descriptors_unusable") {

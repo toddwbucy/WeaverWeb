@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
@@ -16,7 +17,9 @@ use super::build::{Builds, Part, Place};
 use crate::last_words;
 use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::store::{AgentId, Store};
-use crate::surfaces::reading::Seams as Reading;
+use crate::surfaces::ask::{asked_already, runs_already};
+use crate::surfaces::reading::{Asking, Seams as Reading, asked};
+use crate::surfaces::talk::{ForcedFragment, drawn_html};
 
 /// **How long a load that ended waits for the agent's row to say so**: the
 /// answer lands nothing on the row, which the trace's own event moves.
@@ -122,9 +125,10 @@ async fn validate_then_load(
         let outcome = match asked {
             Ok(enqueued) => enqueued.answer().await,
             Err(refused) => {
-                return Err(format!(
-                    "The {verb} was not asked. {RETRY} The reason: {refused}."
-                ));
+                return Err(match asked_already(&refused) {
+                    Some(said) => format!("The {verb} was not asked again. {said}"),
+                    None => format!("The {verb} was not asked. {RETRY} The reason: {refused}."),
+                });
             }
         };
         match outcome {
@@ -149,6 +153,12 @@ async fn validate_then_load(
                     _ => String::new(),
                 };
                 place.wrote(format!("{beside}{last}"));
+                if part == Part::Load && runs_already(&outcome) {
+                    place.runs_already();
+                    return Err(format!(
+                        "{what} It says that the agent runs already, or that a part of a run that broke off still stands. Press Unload first, then press Validate and load again. The appliance's words: {words}."
+                    ));
+                }
                 return Err(format!("{what} {AGAIN} The appliance's words: {words}."));
             }
             Err(e) if crate::surfaces::ask::unconfirmed(&e) => {
@@ -171,4 +181,52 @@ async fn validate_then_load(
         }
         tokio::time::sleep(LOOK).await;
     }
+}
+
+/// **Whether the step offers the unload**: the person's grants on the agent
+/// and the connection's ceiling both carry it. The ask checks both again.
+pub(super) fn unloads(
+    granted: &std::collections::BTreeSet<String>,
+    row: &crate::link::register::Agent,
+) -> bool {
+    granted.contains("unload")
+        && crate::surfaces::reading::live_ceiling(row)
+            .iter()
+            .any(|v| v == "unload")
+}
+
+/// **The unload a load refused `agent_running` offers** (Spec 6.6): the
+/// person's own `unload`, with its record, its answer in plain words. Ended
+/// well, the load's failure is said no more, which the step reads from the
+/// record of it (`Store::unloaded_since`).
+pub(super) async fn unload(
+    store: &Store,
+    seams: &Reading,
+    headers: &HeaderMap,
+    agent: &AgentId,
+) -> Response {
+    let verb = Asking::Verb("unload".to_owned());
+    let shown = match asked(store, seams, headers, agent.as_str(), verb).await {
+        Ok(placed) => placed.shown,
+        Err(refused) => return refused,
+    };
+    let ok = shown.exit == Some(0);
+    let look = "Open the agent's page and read how it stands before you load it.";
+    let said = match &shown.outcome {
+        _ if ok => "The agent is unloaded. Press Validate and load now.".to_owned(),
+        _ if shown.missed.is_some() => "The unload stopped before the end, since the agent's last save point could not be taken. The agent still runs. Its page asks you what to do next.".to_owned(),
+        Some(outcome) => format!(
+            "The unload did not end as it should. {look} The appliance's words: {}.",
+            crate::surfaces::ask::in_its_words(outcome)
+        ),
+        None if shown.status == StatusCode::ACCEPTED => format!(
+            "The unload is asked and not answered within {} s. {look}",
+            seams.asker.silence().as_secs()
+        ),
+        None => format!(
+            "It is not known whether the agent was unloaded. {look} What was said: {}.",
+            shown.kind
+        ),
+    };
+    drawn_html(shown.status, ForcedFragment { ok, said }.render())
 }

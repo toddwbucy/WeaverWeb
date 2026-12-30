@@ -188,6 +188,9 @@ mod prepare_tests;
 mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
+pub mod replay_stream;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_stream_tests;
 pub mod row_change;
 pub(crate) mod run_bytes;
 pub mod schema_file;

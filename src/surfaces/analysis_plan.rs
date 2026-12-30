@@ -20,8 +20,9 @@ use crate::store::{AgentId, Store};
 /// The mark that asks for a replay, by the contract.
 const REPLAY: &str = "replay";
 /// The name and the device that the plan is asked with. No replay begins
-/// under them, so they are nobody's.
-const NOBODYS: [&str; 4] = ["--as", "a-plan", "--devices", "0"];
+/// under them, so they are nobody's. The name is as long as a real one, since
+/// its length counts in the size that the plan judges.
+const NOBODYS: [&str; 4] = ["--as", crate::replay_stream::NOBODYS, "--devices", "0"];
 
 /// One line `replay`.
 #[derive(Deserialize)]

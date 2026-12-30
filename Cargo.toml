@@ -130,6 +130,10 @@ caseless = "0.2"
 # crate and no other.
 similar = { version = "3.2", default-features = false, features = ["text"] }
 unicode-normalization = "0.1"
+# **A pack's runs are compressed with gzip** (Spec 7.13, by the measurement that
+# section states). The pure Rust backend, `miniz_oxide`, so nothing of C is
+# linked. It adds five small crates and no other.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Every bearer the server issues is read from the operating system's random
 # source (design section 6). getrandom directly, already in the tree through
 # rand: the source itself, with no generator between it and the bearer.

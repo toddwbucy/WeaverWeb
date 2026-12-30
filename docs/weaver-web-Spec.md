@@ -15221,14 +15221,34 @@ packed, with its reason.** A pack never covers up a loss.
 
 **One pack is one plain tar file.** It holds `manifest.json` first, then each run's file,
 compressed by itself, under a name that says its feed and its number, since each feed counts its
-runs anew. Any machine opens it with `tar` and one more standard program, without Weaver Web. The
-program that compresses is not decided, and the manifest names it.
+runs anew. Any machine opens it with `tar` and `gzip`, without Weaver Web (`src/pack.rs`).
+
+**The program is gzip, by a measurement of 2026-12-30** on the longest single runs of a real model
+that this work had, which are experiments' prompts and no person's talk, each in pieces as below.
+The rule stood before it: zstd only where it leaves half or less of what gzip leaves. At its
+strongest it leaves 72 to 80 percent. Bytes:
+
+| Run | Plain | gzip 6 | gzip 9 | zstd 3 | zstd 9 | zstd 19 |
+|---|---|---|---|---|---|---|
+| 830 turns | 9412774 | 2010355 | 2047387 | 1778505 | 1626944 | 1444699 |
+| 165 turns | 1762922 | 293367 | 300814 | 276670 | 258045 | 233384 |
+| 87 turns | 1025717 | 220727 | 225232 | 194490 | 184416 | 165637 |
+
+The manifest names the program all the same.
 
 **A run is compressed in pieces**, each of whole lines, at most 4 MiB of them or one line where a
-line is longer, each piece complete by itself and all one after another. Both programs in question
-read such a file as one. The manifest gives for each piece its first line, where it begins, its
+line is longer, each piece complete by itself and all one after another. `gzip` reads such a file
+as one. The manifest gives for each piece its first line, where it begins, its
 length and its length unpacked. So a reader that wants a run's last turns, or one line of it,
-unpacks the pieces it needs and never a run of gigabytes.
+unpacks the pieces it needs and never a run of gigabytes. A run of no bytes has no piece, and its
+entry is one empty member, since `gzip` refuses a file of none.
+
+**A pack is checked whenever it is opened**, before any run of it is read: the format and the
+program, names that are safe in a path, each run once, pieces that follow each other and add up to
+their run, each entry's header, which is made again and compared whole, and the file's end. A
+piece that does not unpack to its length is an error of its own. **No error holds a word of a
+run.** What these do not see, a manifest that was changed and still agrees, the SHA-256 of the
+whole pack does.
 
 **A feed's own file, `feed.ndjson`, is never packed.** It stays loose, and goes with the feed's
 last run as section 7.11 says. A packed run is still one of the feed's, and one whose pack was
@@ -15312,9 +15332,7 @@ packed. A test fails where a second place builds the path of a run's file.
 **WeaverAnalysis reads no pack.** Weaver Web gives it the plain bytes of each whole run through the
 one function: one pipe for each run, each with a writer of its own, or one run alone on standard
 input. A rebuild needs every run back along its chain, so it may need several packs, and Weaver
-Web refuses it in words, naming the pack, where one of them is deleted. **No page gives
-`replay-plan` or `replay-result` a pipe yet**: as WeaverAnalysis stands on 2026-12-29 the two hang
-on one, and its next act mends that.
+Web refuses it in words, naming the pack, where one of them is deleted.
 
 **Deleting a pack** is a person's act, an `operator` holder's as a drop is, and it says what goes
 with it. It is written in this order:
@@ -15325,6 +15343,10 @@ with it. It is written in this order:
 | 2 | The file is removed, and each loose file of its runs that still stands, and the folders are synced | The row, and some files or none | Sees "being deleted", reports no loss, and goes on with step 3 |
 | 3 | **One transaction:** the row says "deleted", and that the mark at the agent is still to go, and the audit has its outcome | The mark | Goes on with step 4 |
 | 4 | The mark is taken off once the agent is connected, and the row says so | Nothing | Nothing |
+
+**A pack may hold the run whose `load` carries a prompt that later runs stand under.** Without it no
+turn of those runs can be replayed. So the page that deletes a pack, or drops such a run, says so
+first and names the later runs.
 
 From step 1 no reader opens the pack, and the page says "being deleted". **To every reader the runs
 of a deleted pack are dropped runs** (section 7.11): their rows stay, with who and when, no start
@@ -15349,6 +15371,11 @@ three:
 
 Where a run has no `unload` line and the load after it has no `reset`, or cannot be read since its
 run was dropped, the words are "nothing says how this run ended".
+
+**A load may fail before it says anything of the crash**, and leaves a short run that a later
+load's `reset` leads back through. Such runs stand between the crashed run and the one whose
+`load` said so, go into that same pack with them, and the manifest names them beside the crashed
+run. A rebuild needs them all.
 
 **The crashed run goes into one pack with the run whose `load` said so**, whichever of the three it
 is, and never into another. Where its changes were landed, the save point that seals the pack holds
@@ -15533,6 +15560,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-replay-is-no-conversation
+
+node: web-a-pack-opens-whole-or-not-at-all
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-pack-opens-whole-or-not-at-all
 ```
 
 ## 8. Placement and the link
@@ -19302,6 +19337,7 @@ ran.
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
 | the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit; `a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes`, hand over the whole file, leave the folder, take the answer of a record that was cut, or wait for a program that never opens the pipe |
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, a part line of a dead server is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
+| a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
 | a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |

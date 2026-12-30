@@ -155,6 +155,9 @@ mod migration_0090_tests;
 mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod navigation_tests;
+pub mod pack;
+#[cfg(test)]
+mod pack_tests;
 #[cfg(feature = "passkeys")]
 pub mod passkeys;
 #[cfg(all(test, feature = "passkeys"))]

@@ -12229,6 +12229,11 @@ words, what each takes the place of and what may be written with it are the prog
 - **A turn that takes no mark says why**, in the program's sentence, and has no button.
 - One person's presses are done one after the other, since the agent's file is held from the
   reading of what stands until the last line is on the disk.
+- **A turn that is marked Replay says whether it can be replayed**, by whomever it is marked, in
+  the plan that the program gives (`replay-plan`). The page starts none and says so. Where the
+  program names earlier conversations that hold the standing instructions (`runs_not_held`), it is
+  asked once more with them, and where the trace of those is not kept, that is why. Each word of
+  the contract's list has a sentence here, and a later word shows the program's.
 
 The keys 1 to 9 press the mark that shows the number, U takes the open one back, N goes to its
 note, and in a box every key is the box's own until Escape. While a press is on its way the boxes
@@ -12252,6 +12257,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-mark-is-one-press-and-no-words-are-lost
+
+node: web-a-replay-is-planned-and-not-started
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-is-planned-and-not-started
 ```
 
 ## 7. The seams
@@ -14865,7 +14878,11 @@ the agent, audited as the other operator writes are:
   run's line that comes again is said as dropped, never compared or said as one the catch
   never held; and the store's page says who dropped the run and when. **This manual drop
   is the first form of the operator's keep-or-drop setting**: the retention rule of section
-  7.13 stands beside it, under the same audit.
+  7.13 stands beside it, under the same audit. **A run with marked turns (section 7.14) is
+  asked about first**: "3 turns of this conversation are marked.", and that they can be neither
+  read nor replayed after it. Nothing is recorded or dropped before the person answers, the
+  answer carries the number that they were told, and another number is asked about anew. Where
+  the marks cannot be read, the page says that and asks too. The marks themselves stay.
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -19231,6 +19248,7 @@ ran.
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, a part line of a dead server is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
+| a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

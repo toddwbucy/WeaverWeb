@@ -160,7 +160,7 @@ pub(super) async fn every(seams: &Seams, file: &Path) -> Result<Vec<Judged>, Fai
     answer.of("mark")
 }
 
-fn spelled(file: &Path) -> Result<&str, Failed> {
+pub(super) fn spelled(file: &Path) -> Result<&str, Failed> {
     file.to_str()
         .ok_or_else(|| Failed::Broke("the marks file's path is no text".to_owned()))
 }

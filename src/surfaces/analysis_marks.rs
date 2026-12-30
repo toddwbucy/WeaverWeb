@@ -21,7 +21,7 @@ use crate::analysis::{Failed, MarkKind, MarkText};
 pub(super) struct Judged {
     pub state: String,
     /// Why one is refused, as a fixed word and as a sentence.
-    reason: Option<String>,
+    pub reason: Option<String>,
     why: Option<String>,
     pub mark: Mark,
 }
@@ -219,6 +219,8 @@ pub(super) struct MarksView {
     pub done: Option<String>,
     pub failed: Option<String>,
     pub question: Option<Question>,
+    /// Whether the turn can be replayed, where it is marked so.
+    pub plan: Option<String>,
     pub others: Vec<Other>,
 }
 
@@ -369,6 +371,7 @@ impl MarksView {
             done: pressed.done,
             failed: pressed.failed.as_deref().map(plain),
             question,
+            plan: None,
             others: judged
                 .iter()
                 .filter(|j| j.mark.turn == turn)

@@ -7,10 +7,11 @@
 //! list alone is the catalog's ([`crate::conversations`]).
 //!
 //! **On the right are the marks** ([`super::analysis_marks`]), which a press
-//! makes ([`super::analysis_press`]). The page starts no replay and asks the
+//! makes ([`super::analysis_press`]), and whether a turn marked Replay can be
+//! replayed ([`super::analysis_plan`]). The page starts no replay and asks the
 //! agent nothing, so it works for an agent that is unloaded, away or retired.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +29,7 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use super::analysis_marks::{Judged, Listed as Marked, MarksView, Pressed};
+use super::analysis_plan::planned;
 use super::analysis_press::{every, judged_of, press};
 use super::analysis_turn::{Act, Exchange, RunLine, Standing, TurnView};
 use super::gate::{Policy, Session};
@@ -219,7 +221,7 @@ fn began(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
     }
 }
 
-fn wall(ms: Option<i64>) -> Option<DateTime<Utc>> {
+pub(super) fn wall(ms: Option<i64>) -> Option<DateTime<Utc>> {
     ms.and_then(DateTime::from_timestamp_millis)
 }
 
@@ -327,9 +329,11 @@ async fn mark(
         };
         return Ok(whole_page(store, seams, session, id, ask, Some((status, pressed))).await);
     }
-    let (judged, list) = marks_of(seams, &id, &kinds, Some(&conversation)).await;
+    let open = Some((&conversation, turn.as_str()));
+    let Beside { judged, list, plan } = marks_of(&store, seams, &id, &kinds, open).await;
     let mut side = Side::of(&id, run, turn, &list);
     side.marks = drawn(&kinds, judged, turn, &session, None, pressed);
+    side.marks.plan = plan;
     side.swapped = true;
     Ok(answered(status, side.render()))
 }
@@ -371,32 +375,77 @@ fn drawn(
     }
 }
 
-/// **The marks of the open conversation, held to its trace, and what the
-/// list says of every one**, by the file alone. A list without them says
-/// nothing of marks: the column says why.
+/// **What the marks file says beside the open turn**: the marks of its
+/// conversation, held to the trace; what the list says of every one, by the
+/// file alone; and the plan of a replay, where the turn is marked so. A list
+/// without marks says nothing of them: the column says why.
+struct Beside {
+    judged: Result<Vec<Judged>, Failed>,
+    list: Marked,
+    plan: Option<String>,
+}
+
+impl Beside {
+    fn failed(failed: Failed) -> Beside {
+        Beside {
+            judged: Err(failed),
+            list: Marked::default(),
+            plan: None,
+        }
+    }
+}
+
 async fn marks_of(
+    store: &Store,
     seams: &Seams,
     id: &AgentId,
     kinds: &[MarkKind],
-    open: Option<&Conversation>,
-) -> (Result<Vec<Judged>, Failed>, Marked) {
+    open: Option<(&Conversation, &str)>,
+) -> Beside {
     let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
     let file = match file {
         Ok(Ok(file)) => file,
-        Err(_) => return (Err(Failed::Busy), Marked::default()),
+        Err(_) => return Beside::failed(Failed::Busy),
         Ok(Err(e)) => {
             tracing::error!("an agent's marks could not be read: {}", e.kind());
-            let how = "the marks file could not be read".to_owned();
-            return (Err(Failed::Broke(how)), Marked::default());
+            return Beside::failed(Failed::NoMarks);
         }
     };
     let list = every(seams, file.path()).await;
     let list = list.map_or(Marked::default(), |all| Marked::of(kinds, &all));
-    let judged = match open {
-        Some(open) => judged_of(seams, id, open, file.path()).await,
-        None => Ok(Vec::new()),
+    let Some((conversation, turn)) = open else {
+        return Beside {
+            judged: Ok(Vec::new()),
+            list,
+            plan: None,
+        };
     };
-    (judged, list)
+    let judged = judged_of(seams, id, conversation, file.path()).await;
+    let plan = match &judged {
+        Ok(judged) => planned(store, seams, id, conversation, turn, file.path(), judged).await,
+        Err(_) => None,
+    };
+    Beside { judged, list, plan }
+}
+
+/// **How many turns of `run` are marked**, by whomever, or why that is not
+/// known. The marks file alone says it, and an agent without a mark needs no
+/// program.
+pub(super) async fn turns_marked(seams: &Seams, id: &AgentId, run: &str) -> Result<usize, Failed> {
+    let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
+    let broke = |e: std::io::Error| {
+        tracing::error!("an agent's marks could not be read: {}", e.kind());
+        Failed::NoMarks
+    };
+    let file = file.map_err(|_| Failed::Busy)?.map_err(broke)?;
+    let held = tokio::fs::metadata(file.path()).await.map_err(broke)?;
+    if held.len() == 0 {
+        return Ok(0);
+    }
+    let all = every(seams, file.path()).await?;
+    let turns = all.iter().filter(|j| j.stands() && j.mark.run == run);
+    let turns: HashSet<&str> = turns.map(|j| j.mark.turn.as_str()).collect();
+    Ok(turns.len())
 }
 
 /// The page, with what a press left to say.
@@ -533,9 +582,15 @@ async fn draw(
         }
     }
     let now = Utc::now();
-    let (judged, list) = match kinds.is_empty() {
-        true => (Ok(Vec::new()), Marked::default()),
-        false => marks_of(seams, id, &kinds, open).await,
+    let picked = turns.as_ref().zip(place);
+    let picked = picked.map(|(turns, place)| turns[place].turn.as_str());
+    let Beside { judged, list, plan } = match kinds.is_empty() {
+        true => Beside {
+            judged: Ok(Vec::new()),
+            list: Marked::default(),
+            plan: None,
+        },
+        false => marks_of(store, seams, id, &kinds, open.zip(picked)).await,
     };
     let mut side = None;
     let mut opened = None;
@@ -547,6 +602,7 @@ async fn draw(
             pressed
         });
         beside.marks = drawn(&kinds, judged, &turn.turn, person, turn.no_mark(), pressed);
+        beside.marks.plan = plan;
         side = Some(beside);
         match read_turn(store, seams, id, conversation, &turn.turn).await? {
             Ok((standing, exchange)) => {

@@ -19,7 +19,7 @@ fn form(fields: &[(&str, &str)]) -> String {
     form_of(SECOND, "t-1", fields)
 }
 
-fn form_of(run: &str, turn: &str, fields: &[(&str, &str)]) -> String {
+pub(crate) fn form_of(run: &str, turn: &str, fields: &[(&str, &str)]) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .append_pair("run", run)
         .append_pair("turn", turn)
@@ -33,7 +33,11 @@ async fn pressed_by(o: &Operated, session: &str, form: String) -> (StatusCode, S
     (status, text)
 }
 
-async fn answered(o: &Operated, session: &str, form: String) -> (StatusCode, HeaderMap, String) {
+pub(crate) async fn answered(
+    o: &Operated,
+    session: &str,
+    form: String,
+) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
         .method("POST")
         .uri(format!("/workbench/analysis/{}/mark", o.karl))
@@ -50,14 +54,14 @@ async fn answered(o: &Operated, session: &str, form: String) -> (StatusCode, Hea
     (status, headers, text)
 }
 
-async fn pressed(o: &Operated, fields: &[(&str, &str)]) -> String {
+pub(crate) async fn pressed(o: &Operated, fields: &[(&str, &str)]) -> String {
     let (status, column) = pressed_by(o, &o.bea_session, form(fields)).await;
     assert_eq!(status, StatusCode::OK, "{fields:?}: {column}");
     column
 }
 
 /// The lines of the agent's marks file.
-fn kept(o: &Operated) -> Vec<serde_json::Value> {
+pub(crate) fn kept(o: &Operated) -> Vec<serde_json::Value> {
     let file = o.rig.marks_dir().join(format!("{}.ndjson", o.karl));
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let lines = text.lines().map(serde_json::from_str);

@@ -1232,6 +1232,7 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 .look-marks kbd { flex: none; min-width: 24px; padding: 1px 5px; border: 1px solid currentColor; border-radius: var(--r-ctl); font: var(--type-id); font-size: 14px; text-align: center; }
 .look-marks .not-kept { color: var(--fail-word); }
 .look-marks .now-kept { color: var(--ok-text); font: var(--type-cell); }
+.look-marks .plan { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-ctl); font: var(--type-cell); }
 .look-marks label { font: var(--type-label); color: var(--fg); }
 .look-marks textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: var(--type-prose); resize: vertical; }
 .look-marks .row { gap: var(--space-2); }
@@ -1243,7 +1244,7 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 @media (min-width: 2200px) {
   .look { grid-template-columns: 680px minmax(0, 1fr) 760px; gap: var(--space-6); }
   .mark-row button { min-height: 76px; font-size: 24px; }
-  .look-marks label, .look-marks .now-kept, .look-marks .other small { font-size: 21px; line-height: 32px; }
+  .look-marks label, .look-marks .now-kept, .look-marks .plan, .look-marks .other small { font-size: 21px; line-height: 32px; }
   .look-marks textarea { font-size: 23px; }
   .look-marks .row button { min-height: 52px; font-size: 21px; }
   .look-marks h3 { font-size: 26px; line-height: 34px; }

@@ -2,7 +2,8 @@
 //!
 //! **The server's side of the connectors' measurements** (design section 2).
 //! What gate-con and admin-con link, and what their package's graph holds, is
-//! read beside them, in `crates/weaver-connectors/tests/connectors_link.rs`.
+//! read beside them, in WeaverAgent's
+//! `crates/weaver-connectors/tests/connectors_link.rs`.
 //! Here stand the two that show those measurements can fail: the server's
 //! binary links `libcrypto`, so `ldd` is read; and the server's graph holds
 //! the parser and SQLite, so the graph is.
@@ -34,8 +35,9 @@ fn the_server_links_libcrypto() {
 }
 
 /// **No program's build turns `stand-ins` on**: the feature stands in no
-/// normal dependency of the three packages. The tests' build turns it on, and
-/// the same reading finds it there, so the reading can fail.
+/// normal dependency of the server or of the agent's two packages. The tests'
+/// build turns it on, and the same reading finds it there, so the reading can
+/// fail.
 ///
 /// Perturbation: name the feature in the `weaver-link` line of any package's
 /// `[dependencies]`, and this names the package.

@@ -84,6 +84,34 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
     person_as(store, agent, Some("operator")).await
 }
 
+/// **Wait until the person's one ask of the agent stands on record.** The
+/// ask is put to the connection before its first record commits, so a stop
+/// after this never comes before it. A fixed wait from the spawn did: the ask
+/// is several commits, and on a busy machine they take longer.
+///
+/// Perturbation (measured 2026-12-30): return at once, and hold the ask back
+/// 700 ms, a turn 500 ms; the three tests that stop a connector over an ask
+/// then find no connection, or no answer.
+pub(super) async fn on_record(store: &Store, person_id: &str, agent: &AgentId) {
+    let until = tokio::time::Instant::now() + SOON;
+    while !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM audit WHERE person_id = $1 AND target_id = $2 \
+         AND answers IS NULL AND refusal IS NULL)",
+    )
+    .bind(person_id)
+    .bind(agent.as_str())
+    .fetch_one(&store.pool)
+    .await
+    .unwrap()
+    {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the ask never came on record"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// **A person holding `role` on the agent, or no grant on it**, enabled,
 /// with a session opened on a passkey of theirs; written as `operator`'s.
 pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>) -> Asker {

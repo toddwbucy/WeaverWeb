@@ -39,6 +39,7 @@ use crate::analysis::{Answer, Failed, MarkKind, Program, Record};
 use crate::conversations::{self, COUNTED, Conversation, Listed};
 use crate::deadline;
 use crate::marks::Marks;
+use crate::replay_ask::Replays;
 use crate::store::{AgentId, Store};
 
 /// **The pages drawn at once.** A page holds its answers while it reads them,
@@ -73,6 +74,7 @@ pub struct Seams {
     pub program: Program,
     pub trace_store: PathBuf,
     pub marks: Marks,
+    pub(crate) replays: Replays,
     pages: Arc<Semaphore>,
 }
 
@@ -83,6 +85,7 @@ impl Seams {
             program,
             trace_store,
             marks,
+            replays: Replays::default(),
             pages: Arc::new(Semaphore::new(PAGES)),
         }
     }

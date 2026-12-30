@@ -1502,8 +1502,8 @@ pub(super) struct Placed {
 /// asks (Spec 7.6), without the move's two lines, which the schema's
 /// page alone asks (Spec 7.9), without a held turn's two answers,
 /// which go by the `held_turn` frame alone (the operator contract's
-/// section 8.17), and without the faces' three lines, each asked by a
-/// frame of its own (Spec 7.12); never by the page's plain forms.
+/// section 8.17), without the faces' three lines, each asked by a
+/// frame of its own (Spec 7.12), and without a replay (Spec 7.16); never by the page's plain forms.
 fn lifecycle(verb: &str) -> bool {
     verb != "turn"
         && !crate::store::identity::LOOP_LINES.contains(&verb)
@@ -1512,6 +1512,7 @@ fn lifecycle(verb: &str) -> bool {
         && !crate::store::identity::MOVE_LINES.contains(&verb)
         && !crate::store::identity::HOLD_LINES.contains(&verb)
         && !crate::store::identity::FACE_LINES.contains(&verb)
+        && !crate::store::identity::REPLAY_LINES.contains(&verb)
         && VOCABULARY.contains(&verb)
 }
 

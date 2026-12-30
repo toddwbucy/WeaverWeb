@@ -2376,7 +2376,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   adds `install-tables`, `set-conversation` and `remove-loop` to `operator`
   alone where it holds exactly `0076`'s nineteen, an `operator` an admin
   narrowed or widened left as it stands, an observer's rule granting none;
-  each
+  and at its version 13 (section 7.16) migration `0093` adds `replay` to
+  `operator` alone where it holds exactly `0079`'s twenty-two, on the same
+  rule, an observer's rule granting none; each
   an authored row whose
   verbs the admin may change within the vocabulary above; server-wide,
   `admin`, which governs the connections (the register verbs), the who and
@@ -12454,8 +12456,8 @@ process parsing arguments which arrived over a network is where a CVE comes
 from: the server sends admin-con an abstract verb and a principal, and
 admin-con sends the service the verb among the lines of the version its
 connection opened at, eight at version 1, twenty-three at version 10
-(section 7.12) and twenty-four at version 13 (section 7.15), and the principal for its record, which the service runs as
-fixed lines alone. The invoker is one
+(section 7.12) and twenty-four at version 13 (section 7.16), and the principal for its record, which
+the service runs as fixed lines alone. The invoker is one
 module, `crates/weaver-connectors/src/link/service_invoker.rs`, over the socket's client of the
 paragraph below, and `tests/no_privilege.rs` pins that nothing in the
 repository invokes privilege, per section 9.
@@ -13307,7 +13309,7 @@ root lines beside the eight, `install-loop` and `read-loop`:
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
 **admin-con opens at version 13, and falls back below it.** Each control connection opens naming
-version 13 (a replay, section 7.15). A service that
+version 13 (a replay, section 7.16). A service that
 speaks an earlier version alone refuses `version_unknown`, naming the versions it speaks.
 admin-con then opens at the highest of them below 13 that it speaks, which 12 is not, for the
 life of that service's start, which
@@ -13621,7 +13623,7 @@ section is checked again then.
 is WeaverAgent's kept transcript of its service, versions 1 to 11 (contract section 8.10),
 byte for byte at WeaverAgent's main `3d54fb6d`: 228 lines, SHA-256
 `e151b42a35c953644eef317b651c1a1859feca8f518f3b5e3e1d952264f8da3b`. Its pin is a test.
-admin-con speaks version 13 (section 7.15), as the transcript's service does, whose one
+admin-con speaks version 13 (section 7.16), as the transcript's service does, whose one
 opening refused `version_unknown` asks 12. Every connector line this
 repository's types can say is said byte for byte, the contract's deliberate refusals alone
 excepted; every service line parses to this
@@ -15618,8 +15620,10 @@ fed, the **stream**, and sends it over the link (`weaver-link-Spec`, section 5).
 30 seconds and at most 64 MiB, which is the ask's own bound too. The program's `chat` names the
 run's session and the earlier runs that hold its standing instructions, and their traces are handed
 over with it. What the stream holds is the program's to say, and a refusal is shown in its words.
-**A stream does not say that its turn can be replayed**: the program leaves a turn that was stopped
-out of it and refuses nothing. The plan of section 6.7 says it, and is asked again before a start.
+**A stream does not say that its turn can be replayed**: the program leaves a turn in which the
+model was asked nothing out of it and refuses nothing. A turn that a person stopped while the model
+wrote is in it. The plan of section 6.7 says which turn can be replayed, and is asked again before a
+start.
 
 **It holds everything that was said, so it stands in memory alone.** It enters no disk, no log and no
 audit record. Those name the run, the turn, the bytes and the digest.
@@ -15630,7 +15634,7 @@ section 6.7 is asked under a name of the same length, since the length counts in
 
 **It crosses the link in parts of 1 MiB**, the last what remains.
 
-**Nothing sends a stream yet.** The ask over the link is a later piece.
+Section 7.16 is the ask that carries it.
 
 ```graph
 node: web-a-replays-stream-is-the-programs-and-stays-in-memory
@@ -15640,6 +15644,87 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-replays-stream-is-the-programs-and-stays-in-memory
+```
+
+### 7.16 The ask of a replay
+
+**A replay is a person's ask by the line `replay`** (`src/surfaces/analysis_replay.rs`, over
+`Listener::ask_as_person`), admitted and checked as every ask is, each refusal one record. Its line
+joins the vocabulary and an unedited `operator` (section 2.13), and it is no plain verb on the page
+or in a `verb` frame. **The grant is read before anything is made** and again at the ask, since a
+stream is large and the server has one place for it. What ends it before the ask, as a plan that
+says no, is no ask and writes no record. **No page begins one yet.** The page is a later piece.
+
+**It is offered only where the agent's appliance takes one.** admin-con's hello states `replay`, and
+its ceiling holds the line. Without the word, the appliance is older than replays. With the word and
+without the line, the agent was made before replays came, and the rule that lets this server ask
+must be laid anew on its appliance. Each case has a sentence of its own.
+
+**The plan is asked again first**, under the name that the replay will have, and then the stream is
+made. The page's plan may be old, and a name counts in a stream's size.
+
+**One replay at a time is made and asked in the whole server** (`src/replay_ask.rs`), since its
+stream stands in memory until it is answered. A second person is told so. The place is free once the
+answer is there or is lost, while the replay itself goes on.
+
+**The ask goes first and the parts after it** (`src/link/replay_crossing.rs`; `weaver-link-Spec`
+section 5). The frame `replay` names the source, the new session, the stream's bytes and digest, and
+elects nothing beside the tokens. `go_on` is null. admin-con answers `replay_held` with the count of
+parts it holds, 0 before the first, and only then does the next part go. So every other frame of the
+link waits behind one part at most. A count that is not the number of parts sent is refused as
+malformed and closes the connection. One that comes more than 30 seconds after its part gets no
+further part, and admin-con's own bound ends the ask.
+
+**No record, alert, log line or page holds a word of what was said by way of an answer.** The root
+program's detail beside a refusal, its `stderr`, may quote a line of the stream, so the server lets
+it go as the answer lands, and shows the refusal's own members alone. Beside the ask's first record
+stand the run, the turn, the new session, the bytes and the digest (`replay_ask`, migration `0093`).
+
+**The answer is read as the link's table says:**
+
+- **`replaying`** stands only where it names the session and the source that were sent, a run whose
+  name ends in `-replay` and at least one turn. Any other is outside the contract's shape: it closes
+  the connection and is a lost answer.
+- **A refusal** is shown in a sentence: the agent runs, another command holds it, the model or the
+  size of its context is not the recorded one, or a word that admin names.
+- **`not_started`** goes once more, the same stream under a new ask, since nothing read it.
+- **A refusal by cause `frame`, `digest` or `stream`** goes once more too, with the stream made anew
+  under another name: a name that the root program has read is not used again. A second time ends
+  either.
+- **A lost answer** (`unknown`, `fault`, or a connection that ended) is no refusal. The agent's next
+  `show` says whether a replay stands under the session's name. It is waited for 20 minutes, and the
+  server asks for one itself every 30 seconds while admin-con is connected, since a `show` that is
+  answered in transition says nothing.
+
+**What an agent says of a replay is kept in memory**, the last word of each agent: the member
+`replay` of `show`, whoever asked it, and a `replaying`. The replay's own unload ends it. After a
+restart the admission's `show` says it anew. A member that does not read is a replay of which no
+more is known.
+
+```graph
+node: web-a-replay-crosses-the-link-part-by-part
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-crosses-the-link-part-by-part
+
+node: web-a-replay-is-asked-as-the-link-says
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-is-asked-as-the-link-says
+
+node: web-one-replay-is-made-at-a-time
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-one-replay-is-made-at-a-time
 ```
 
 ## 8. Placement and the link
@@ -15994,7 +16079,8 @@ service opened at version 6. The eighth is `move`: the connector takes the
 `lay_schema` and `install_state` frames of section 7.9, and states it only where
 its service opened at version 8 or later. The ninth is `hold`: the connector takes the `held_turn`
 and `install_tables` frames of section 7.10, and states it only where its service opened
-at version 9. The server holds
+at version 9. `replay` says that it takes the `replay` and `replay_part` frames of section 7.16, and
+it states it only where its service opened at version 13. The server holds
 the answers with the live connection, fixed for its life, as it holds the
 ceiling.
 
@@ -16051,6 +16137,10 @@ the service's `on_full`, `buffer` and `ceiling`; `refused`, the service's word a
 `buffer_refused`, the ceiling it names; or a fault, admin-con's own, where no answer came
 within its bound. It is sent only where the hello stated `feed`, and admin-con answers it
 outside its invocation slot.
+
+**A replay rides the admin plane as its own frames at version 13** (section 7.16): from the server,
+`replay`, the ask, and `replay_part`, one part of its stream, at most 1 MiB in base64; from
+admin-con, `replay_held`, and then the one `verb` frame that answers the ask.
 
 ```graph
 node: web-server-never-asks-a-verb-outside-the-ceiling
@@ -19413,6 +19503,9 @@ ran.
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
 | a stop after any step of a pack's making loses no line and is gone on with, a pack that cannot be made leaves its runs loose, the reason without a word of a run, and no file but one that may hold the only whole copy of a run, a damaged run is not packed, one hand is at an agent's packs at a time, and the loose files go only for a pack that is whole, each at the length that was packed (section 7.13) | perturbations in `src/packing_tests.rs`: `a_stop_after_any_step_is_gone_on_with`, take no notice of a file that was renamed, or name no run's row; `a_pack_that_cannot_be_made_says_why_and_leaves_the_runs`, follow no line's hash, look at no line's number, or leave the files; `the_loose_files_go_for_a_whole_pack_alone`, read no SHA-256, or remove a file of another length; `a_second_try_leaves_a_sealed_pack_alone`, remove the files before the row is looked at; `a_run_of_no_lines_is_packed`, open the file of every run; `a_pack_that_is_not_there_gives_its_runs_back`, take a loose file by its length alone, leave a file that is another, or refuse a pack that step 7 was done for; `a_pack_that_is_not_made_costs_no_line`, take every file for one that is not needed, or for one that is; `one_hand_is_at_an_agents_packs_at_a_time`, take the folder without its lock; `a_runs_numbers_and_its_last_line_are_followed`, follow the next number alone, take one too low, look at no hole, or name no hash after the run; and `an_open_run_and_a_broken_one_are_not_begun`, begin either |
 | a replay's stream is the program's own, up to its turn and no further, under a name drawn for it alone, its size and digest are of the bytes that cross in parts of 1 MiB, and none of its words stand on a disk, in a log or in an error (section 7.15) | perturbations in `src/replay_stream_tests.rs`: `a_stream_is_made_up_to_its_turn`, hand the conversation over alone, draw no name, take one turn more, name the digest of other bytes, or write the text where the stream is logged; `a_stream_that_is_not_made_says_why`, read a turn's number where there is none; and `a_stream_is_cut_as_the_link_says`, cut parts of another size |
+| a replay crosses the link one part at a time (section 7.16): the ask names the stream's size and digest, a part goes only once the count before it is held, a `show` goes between two parts, a count that no part made closes the connection, and nothing is owed after the answer | perturbations: in `src/replay_ask_tests.rs` `the_parts_go_one_at_a_time`, take a count that no part made, send two parts at once, send the first part again, or name another digest, and `an_answer_that_is_none_is_followed`, keep the stream after its answer; and in `src/link/replay_crossing.rs` `a_part_held_too_late_gets_no_other`, leave the time unread |
+| a replay is asked as the link says (section 7.16): only of an admin-con that stated `replay` and whose ceiling and the person's grant hold the line, with the run, the turn, the bytes and the digest beside its first record and none of its words, `replaying` taken only where it names what was sent, the same stream once more after `not_started` and one made anew after a refusal of the stream, what the root program says beside its word in no alert, a lost answer settled by the agent's next `show`, and the word given to an unedited `operator` alone (section 2.13) | perturbations: in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, name another digest in the record; `a_replay_is_not_asked_where_none_can_be`, ask an admin-con that did not state the word; `a_replay_is_not_begun_without_its_grant`, leave the grant to the ask; `an_answer_that_names_another_replay_is_not_taken`, take any `replaying`; `an_answer_that_is_none_is_followed`, ask no second time, read a lost answer as a refusal, take any replay that stands for ours, take no unload or any run's for the replay's, or make a stream with no plan; and `a_stream_that_was_refused_is_made_anew`, send the same stream again, keep the refusal's `stderr`, or leave out the name of the replay that stands; in `src/surfaces/analysis_replay.rs` `every_answer_is_read_as_the_link_says`, read `unknown` as a refusal, or `not_started` as lost; in `src/replay_ask.rs` `an_answer_says_whether_a_replay_stands`, read a member that does not read as none; and in `src/verbs_tests.rs` `the_plain_forms_never_offer_or_take_the_loops_lines`, count the line among the plain verbs, and in `src/store/identity_tests.rs` `the_unedited_operator_gains_a_replays_line_and_an_edited_one_is_left`, give the word to a narrowed or a widened `operator` |
+| one replay is made at a time in the whole server (section 7.16): a second is told so whichever agent it is for, and the place is free after the answer | perturbations: in `src/replay_ask.rs` `one_replay_has_the_place`, give a place for each agent, or give none back; and in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, keep the place |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
 | a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |

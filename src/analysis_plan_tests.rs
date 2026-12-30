@@ -16,11 +16,11 @@ use crate::verbs_tests::Operated;
 use crate::{host, test_dir};
 
 const READY: &str = "This turn can be replayed. No replay starts from this page yet.";
-const THIRD: &str = "2026-12-29T08:00:00.000Z-a1-0000000000000003";
+pub(crate) const THIRD: &str = "2026-12-29T08:00:00.000Z-a1-0000000000000003";
 
 /// The first run of the talk under another name, with the members that a
 /// replay feeds again and the talk leaves out.
-fn replayable(run: &str) -> String {
+pub(crate) fn replayable(run: &str) -> String {
     let more = [
         (FIRST, run),
         (

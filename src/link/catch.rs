@@ -27,7 +27,7 @@ use crate::run_bytes::RunBytes;
 use crate::store::alerts::{AlertKind, Raise};
 use crate::store::catch::{BreakRow, Commit, Dropped, RunRow};
 use crate::store::{AgentId, Store};
-use crate::trace_facts::{Point, RunFacts, run_name};
+use crate::trace_facts::{Point, ReplayKind, RunFacts, run_name};
 use crate::traceview::{TraceEvent, TraceViews, parse_line};
 
 /// Line 1's `prev`: 64 zeros.
@@ -357,6 +357,16 @@ fn window_event(n: u64, event: &serde_json::Value, replayed: bool) -> TraceEvent
     ev
 }
 
+/// **Whether the live window takes an event** (Spec 7.13): of a replay its
+/// `load` and its `unload` alone, since its recorded text would stand there as
+/// a new answer. Its file has the rest. Its `load` says that the run before is
+/// over. A run that is played on serves, and what it says is new.
+pub(crate) fn is_shown_live(event: &TraceEvent) -> bool {
+    let run = event.run.as_deref();
+    run.and_then(ReplayKind::named) != Some(ReplayKind::Replay)
+        || matches!(event.kind.as_deref(), Some("load" | "unload"))
+}
+
 /// The sentence of a `gap`, by the setting its drop happened under:
 /// `mark_gap` wherever it stood since the last kept worker line, `hold`
 /// otherwise.
@@ -532,7 +542,9 @@ impl Catch {
                 last = sha256_hex(&bytes);
                 highest = n;
                 for out in catch.line(&id, &feed.instance, n, bytes).await? {
-                    if let Out::Event(mut event) = out {
+                    if let Out::Event(mut event) = out
+                        && is_shown_live(&event)
+                    {
                         event.replayed = true;
                         catch.inner.windows.ensure(id.as_str());
                         catch.inner.windows.ingest(id.as_str(), event);

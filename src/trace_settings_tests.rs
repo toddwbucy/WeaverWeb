@@ -1669,3 +1669,64 @@ fn no_code_says_a_word_of_a_backup_but_the_store_pages_line() {
     }
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// **The store's page lists a replay's run and says what it is** (Spec 7.13),
+/// so a person can drop it as any other.
+///
+/// Perturbation: in `run_line`, leave `replay` empty, and nothing tells the
+/// two runs apart.
+///
+/// conforms: web-a-replay-is-no-conversation
+#[tokio::test]
+async fn the_store_page_says_that_a_run_is_a_replay() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let pool = &o.rig.store().pool;
+    sqlx::query(
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, last_n, last_hash) \
+         VALUES ('tf-00000000000000b1', $1, '00000000000000b1', 1, 20, repeat('a', 64))",
+    )
+    .bind(&o.karl)
+    .execute(pool)
+    .await
+    .unwrap();
+    let source = Some(("r1", 7));
+    for (run_n, run, kind, source) in [
+        (2, "r1", None, None),
+        (4, "r2-replay", Some("replay"), source),
+        (6, "r3-replay", Some("replay"), None),
+        (8, "r4-play-on", Some("play_on"), source),
+    ] {
+        sqlx::query(
+            "INSERT INTO trace.run (feed_id, run_n, run_id, first_prev, last_n, closed, replay, \
+             replayed_run, replayed_through) \
+             VALUES ('tf-00000000000000b1', $1, $2, repeat('0', 64), $1, true, $3, $4, $5)",
+        )
+        .bind(run_n)
+        .bind(run)
+        .bind(kind)
+        .bind(source.map(|s| s.0))
+        .bind(source.map(|s| s.1))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let uri = format!("/agents/{}/trace/store", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let cell = |run: &str, said: &str| {
+        let note = match said {
+            "" => String::new(),
+            said => format!(" <span class=\"note\">{said}</span>"),
+        };
+        assert!(
+            page.contains(&format!("<td class=\"mono\">{run}{note}</td>")),
+            "{run}: {page}"
+        );
+    };
+    cell("r1", "");
+    cell("r2-replay", "A replay of r1, up to turn 7.");
+    cell("r3-replay", "A replay of an earlier conversation.");
+    cell("r4-play-on", "Played on from r1 after turn 7.");
+}

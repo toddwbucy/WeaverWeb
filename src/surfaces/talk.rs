@@ -32,6 +32,7 @@ use crate::link::register::Agent;
 use crate::past_talk::{self, Answer, Past, PastTurn, TurnKey, sentence};
 use crate::row_change::{ROWS_MOST, RowChange};
 use crate::store::Store;
+use crate::trace_facts::ReplayKind;
 use crate::traceview::TraceEvent;
 
 /// The composer's button.
@@ -368,7 +369,9 @@ fn lets_force(row: &Agent) -> bool {
 /// agent's newest run: nothing, that it was unloaded so, or that it serves
 /// on, with the forced unload where the person may ask it and otherwise why
 /// it is not offered. The window holds a new run's lines before the catalog
-/// names the run, so a run it names after the lost one ends the loss.
+/// names the run, so a run it names after the lost one ends the loss. **A
+/// recorded run that is fed again or played on ends it only while it stands**
+/// (Spec 7.13), since it leaves the agent as it was.
 async fn lost_said(
     store: &Store,
     person: &str,
@@ -378,11 +381,13 @@ async fn lost_said(
     let Some(lost) = store.state_lost(&row.agent_id).await? else {
         return Ok(Lost(""));
     };
-    let lives = events.iter().rev().find_map(|e| e.run.as_deref());
+    let down = standing(row) == "down";
+    let mut runs = events.iter().rev().filter_map(|e| e.run.as_deref());
+    let lives = runs.find(|run| !down || ReplayKind::named(run).is_none());
     if lost.is_some() && lives.is_some() && lost.as_deref() != lives {
         return Ok(Lost(""));
     }
-    Ok(Lost(if standing(row) == "down" {
+    Ok(Lost(if down {
         "down"
     } else if !row.admin.connected {
         "away"

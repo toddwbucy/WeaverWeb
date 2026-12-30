@@ -532,6 +532,36 @@ async fn an_older_conversation_opens_a_page_that_begins_with_it() {
     lacks(&older, &["28 Dec, 16:40"]);
 }
 
+/// **A replay is no conversation** (Spec 6.7): the list does not hold it, and
+/// its address is one that is not there.
+///
+/// Perturbation: in `runs_newest`, leave out `r.replay IS NULL`, and the tab
+/// opens on it.
+///
+/// conforms: web-a-replay-is-no-conversation
+#[tokio::test]
+async fn a_replay_is_not_listed() {
+    let Some(o) = talked("a_replay_is_not_listed").await else {
+        return;
+    };
+    let before = page(&o, "").await;
+    let run = "2026-12-29T10:00:00.000Z-a1-0000000000000003-replay";
+    let again = events(SECOND).into_iter().map(|e| e.replace(SECOND, run));
+    let again: Vec<String> = again.collect();
+    let again: Vec<&str> = again.iter().map(String::as_str).collect();
+    laid(&o, 3, run, &chained(run, &again, true), "").await;
+    sqlx::query("UPDATE trace.run SET replay = 'replay' WHERE run_id = $1")
+        .bind(run)
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(words(&page(&o, "").await), words(&before));
+    let (status, _) = asked(&o, &turn(run, "t-1"), &o.bea_session).await;
+    let (unknown, _) = asked(&o, &turn("nobody", "t-1"), &o.bea_session).await;
+    assert_eq!(status, unknown);
+    assert_ne!(status, StatusCode::OK);
+}
+
 /// **Whoever holds no grant on the agent is answered as for one that is not
 /// there**, and an observer reads the tab as an operator does. Talk leads to
 /// it, and so does the agent's page.

@@ -25,6 +25,7 @@ use crate::store::identity::is_agent_id;
 use crate::store::trace_setting::{self, Changed, Outcome, TraceSetting};
 use crate::store::{AgentId, Store};
 use crate::surfaces::reading::{Seams, fault, in_place, not_found, readable, session_of, when};
+use crate::trace_facts::{Replay, ReplayKind};
 
 /// The audit's action for a person's change of the two settings, the
 /// action D1's store write names.
@@ -618,6 +619,8 @@ pub(super) async fn change(
 pub(super) struct RunLine {
     run_n: u64,
     run_id: String,
+    /// That it is a replay, and of what; empty for a conversation.
+    replay: String,
     started: String,
     size: String,
     on_full: String,
@@ -668,6 +671,11 @@ fn run_line(run: RunRow, feed_closed: bool) -> RunLine {
         }),
         run_n: run.run_n,
         run_id: run.run_id.unwrap_or_default(),
+        replay: run
+            .facts
+            .replay
+            .as_ref()
+            .map_or_else(String::new, replay_said),
         started: run.started.unwrap_or_default(),
         size: run
             .buffer
@@ -681,6 +689,18 @@ fn run_line(run: RunRow, feed_closed: bool) -> RunLine {
             (None, false) => "open".to_owned(),
         },
         bytes: run.file_bytes,
+    }
+}
+
+/// What a replay is, in words. No page shows its text as an answer.
+fn replay_said(replay: &Replay) -> String {
+    match (replay.kind, &replay.source) {
+        (ReplayKind::Replay, Some((run, turn))) => format!("A replay of {run}, up to turn {turn}."),
+        (ReplayKind::Replay, None) => "A replay of an earlier conversation.".to_owned(),
+        (ReplayKind::PlayOn, Some((run, turn))) => {
+            format!("Played on from {run} after turn {turn}.")
+        }
+        (ReplayKind::PlayOn, None) => "Played on from an earlier conversation.".to_owned(),
     }
 }
 

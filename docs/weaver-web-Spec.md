@@ -15246,6 +15246,72 @@ has stay until a person deletes them.
 **Not in this section:** a copy of the save point on Weaver Web. The manifest's format version
 leaves a place for it.
 
+### 7.14 The analysis program
+
+**`weaver-analysis` stands beside this server and holds every rule about a conversation, a mark
+and a plan** (the operator's approval of the Analysis tab, 2026-12-30). It is the program of the
+WeaverAnalysis repository, and `weaver-analysis-web-contract` sections 2.8 and 7 say what a page
+asks of it and what it answers. This server holds none of those rules: it starts the program once
+for each ask, reads the answer and draws it (`src/analysis.rs`). Nothing here loads its code, and
+it opens no connection and writes no file.
+
+**A start.** The program is `weaver-analysis` in the folder of this server's own file. No setting
+and no request names it. Its arguments are a list, and no shell stands between. Its environment is
+empty and its folder is the root. **A person's own words go to its standard input and never into
+an argument**, since other accounts of a machine can read a program's arguments.
+
+**The bounds**, the two that the contract leaves to the caller and two of this server's:
+
+| What | Bound |
+| --- | --- |
+| Time, from the program's start | 30 seconds |
+| An answer | 64 MiB |
+| Programs that run at once | 2 |
+| The wait for one of the two places | 10 seconds |
+
+Past the first or the second the program is ended, which undoes nothing, since it writes nothing.
+Past the last, nothing is started and the page says that the program is busy.
+
+**What an end means.** Lines at status 0 are the answer. Lines at status 1 are the answer too, with
+a mark or a plan in it that the program refuses. Nothing at status 1 is a refused ask, whose one
+line of standard error holds the sentence and a fixed word. **Any other end is a failure and
+nothing of the answer is used**: another status, a signal, a last line without its newline, a line
+that is not JSON, an answer at status 1 that does not end with its `total`. The log holds the ask's
+name and how it ended, and never a word of an answer, which may be a person's or the model's.
+
+**What a page says**, by the fixed word and never by the sentence:
+
+- `ask_not_known`: the program is older than the page, and the one that belongs to this version is
+  to be installed;
+- `marks_line_not_known`: the same of the marks that are kept, and that none is lost;
+- any other word, or none: the program's sentence as it stands, as text;
+- no program at the path: it is not installed beside Weaver Web, and all else works. **The server
+  starts and runs without it.**
+
+**The marks there are come from the program**, by its ask `mark-kinds`, with the words of each
+button, what it takes the place of and what a person may write with it. This server holds no list
+of its own. A mark that is `retired` gets no button and is shown where it stands. **The ask comes
+before any other**, since a program that refuses it is too old for a page. The page then says
+that, whatever the refusal says, since a program from before the ask gives its usage and no word.
+
+**The version is pinned in this repository.** `install/weaver-analysis.sh` names one commit of
+WeaverAnalysis, builds the program from a clone at that commit with that repository's own lock
+file, and lays it in the folder it is given. It refuses a program that does not name that commit
+in its answer. A release runs it for the folder that holds `weaver-web`, and its list of files
+names the program's SHA-256 as it does the server's. The test suite is given the program by the
+variable `WEAVER_ANALYSIS`: without it the tests of the program itself say `skipped:`, which the
+run on GitHub refuses.
+
+```graph
+node: web-the-analysis-program-is-started-within-its-bounds
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-analysis-program-is-started-within-its-bounds
+```
+
 ## 8. Placement and the link
 
 **Three processes: the server, and two connectors beside each agent.** The
@@ -19006,6 +19072,7 @@ ran.
 | a library loop is WeaverAgent's file unchanged: its text in the binary has the digest its entry names, its commit is a whole one, and it holds no character that does not show (section 7.4) | perturbation in `src/loop_library.rs`, `a_library_loop_is_the_agent_repositorys_file_unchanged`: change one character of the file, and its digest is not the entry's (measured 2026-12-28) |
 | a template is WeaverAgent's set unchanged: its list has the digest its entry names and names every other file by its own; its loop's entry, name, cap and commit are the list's; its saved schema is its file byte for byte; its eleven queries prove on its schema beside the schema's own two; and the install it makes is the one WeaverAgent's own tool makes, byte for byte, each of the schema's other tables named empty beside it (section 6.6) | perturbations, each measured 2026-12-28, in `src/template_library/tests.rs`: change one character of `queries.toml`, and `a_template_is_the_agent_repositorys_set_unchanged` finds a digest not the list's; `a_templates_queries_prove_on_its_schema`: name a table the schema does not declare in one query's text, and that query is refused; `a_templates_saved_schema_is_its_file`: change one character of the migration's text, and it is not the file's; in `src/link/state_install/tests.rs`, `a_templates_install_is_the_agents_own_tools`: leave `frame` out of the shape of `queries`, and the template's schema is refused |
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
+| the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

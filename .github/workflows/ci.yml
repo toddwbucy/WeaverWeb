@@ -57,6 +57,7 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
+            ~/.cargo/git
             target
           key: lint-ubuntu-24.04-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
       - name: clippy
@@ -131,6 +132,7 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
+            ~/.cargo/git
             target
           key: test-ubuntu-22.04-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
       # Every platform's crates, since a test reads the graph offline.

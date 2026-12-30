@@ -90,13 +90,13 @@ fn of(event: &TraceEvent) -> Vec<String> {
         .collect()
 }
 
-/// The sentences of `events`, each once, the latest [`SHOWN`].
+/// The sentences of `events`, each once and at its latest place, the latest
+/// [`SHOWN`].
 fn all_of<'a>(events: impl Iterator<Item = &'a TraceEvent>) -> Vec<String> {
     let mut said: Vec<String> = Vec::new();
     for sentence in events.flat_map(of) {
-        if !said.contains(&sentence) {
-            said.push(sentence);
-        }
+        said.retain(|earlier| *earlier != sentence);
+        said.push(sentence);
     }
     said.split_off(said.len().saturating_sub(SHOWN))
 }
@@ -251,6 +251,22 @@ pub(crate) mod tests {
             json!({"organ": "gate", "last_word": "x".repeat(STDERR_BOUND + 1)}),
         );
         assert!(long[0].ends_with(&format!("(cut at {STDERR_BOUND} bytes)")));
+    }
+
+    /// **A sentence said again stands at its latest place**, so it is not
+    /// cut off as an old one.
+    ///
+    /// Perturbation (measured 2026-12-30): keep a sentence's first place, and
+    /// the first word is gone.
+    #[test]
+    fn a_sentence_said_again_stands_at_its_latest_place() {
+        let words = ["a", "b", "c", "d", "a", "e"];
+        let events: Vec<_> = words
+            .iter()
+            .map(|w| fault(1, "r", 1, "x", json!({"organ": "gate", "last_word": w})))
+            .collect();
+        let wanted = ["c", "d", "a", "e"].map(|w| format!("The gate wrote last: {w}"));
+        assert_eq!(all_of(events.iter()), wanted);
     }
 
     /// **A fault is a load's own only by its time**, both ends of the verb

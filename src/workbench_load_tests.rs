@@ -471,7 +471,7 @@ async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
 /// Perturbations: draw both whoever reads, and an admin with no grant reads
 /// them. (Each measured 2026-12-30) take any fault in the window,
 /// and the first load is said with the older run's line; read the window
-/// once and never wait, and the fault that came after is not said; leave
+/// once and never wait, and no load is seen to wait for its fault; leave
 /// admin's standard error out, and it is not on the step; read every run's
 /// for the agent's page, and the older line stands there still.
 #[tokio::test]
@@ -530,8 +530,17 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
                 o.admin_con.send(answer).await;
             }
             Some(false) => {
+                let windows = o.rig.listener.windows();
+                let watchers = windows.watchers(&o.karl);
                 o.admin_con.send(answer).await;
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                // It watches the window and reads it with no wait between,
+                // so once it is seen to watch, it has read a window that
+                // holds no word of this load.
+                let soon = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+                while windows.watchers(&o.karl) == watchers {
+                    assert!(tokio::time::Instant::now() < soon, "the window is not read");
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
                 o.admin_con.send(own).await;
             }
         }

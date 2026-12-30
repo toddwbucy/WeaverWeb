@@ -3976,6 +3976,17 @@ impl Listener {
         })
     }
 
+    /// Whether an ask of this person's stands on the agent's connection of
+    /// the plane. It is put there and sent with no wait between.
+    #[cfg(test)]
+    pub fn asked_on(&self, agent: &AgentId, plane: Plane, person_id: &str) -> bool {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), plane)).is_some_and(|c| {
+            let asks = c.asks.lock().unwrap();
+            asks.values().any(|a| a.principal == person_id)
+        })
+    }
+
     /// Make the next verb's outcome wait `delay` before its write, once.
     #[cfg(test)]
     pub fn delay_next_outcome(&self, delay: Duration) {

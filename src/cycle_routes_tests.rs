@@ -1175,6 +1175,30 @@ async fn the_list_shows_two_turns_of_one_name_as_two() {
     assert!(list.contains(&drawn), "{list}");
 }
 
+/// **A start that states no run is no turn of the list's where two runs hold
+/// its name**, as neither turn draws it, and is one where a single run does.
+///
+/// Perturbation (measured 2026-12-30): take it as the latest run's, and the
+/// list shows that run's turn, which opens without its start.
+#[tokio::test]
+async fn the_list_leaves_out_a_start_of_no_known_run() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let listed = async |run: &str| {
+        let page = read(&rig, &format!("/agents/{karl}/cycle"), &session)
+            .await
+            .1;
+        page.contains(&format!("/cycle?run={run}&turn=t1\""))
+    };
+    land(&rig, &karl, None, 1, "turn.started", "whose");
+    land(&rig, &karl, Some("r1"), 2, "model.output", "one run");
+    assert!(listed("r1").await);
+    land(&rig, &karl, Some("r1"), 3, "turn.started", "first words");
+    land(&rig, &karl, Some("r2"), 4, "model.output", "another");
+    assert!(listed("r1").await && !listed("r2").await);
+}
+
 /// **The schema's column keeps the turn's run**: its links and its form's
 /// hidden members.
 ///
@@ -1306,6 +1330,33 @@ async fn a_landed_runless_event_is_taken_only_where_one_run_is_in_question() {
     land(&rig, &karl, Some("r1"), 5, "model.output", "mine");
     let got = until(&mut stream, "ev-5").await;
     assert!(got.contains("ev-5") && !got.contains("ev-4"), "{got}");
+}
+
+/// **A write that states no run leaves the entries card once another run
+/// holds a turn of the name**, as a page drawn then leaves it out.
+///
+/// Perturbations (measured 2026-12-30): keep what the view held, and no card
+/// is sent at the other run's start; read the window whole there, and the
+/// card holds the write that lands after it.
+#[tokio::test]
+async fn a_runless_write_leaves_the_entries_card_with_its_owner() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    land(&rig, &karl, Some("r1"), 1, "turn.started", "first words");
+    let mut stream = open(&rig, &karl, "after=1&run=r1&turn=t1", &session).await;
+    land(&rig, &karl, None, 2, "state.write", "loose");
+    land(&rig, &karl, Some("r1"), 3, "state.write", "kept");
+    let got = until(&mut stream, "kept").await;
+    assert!(got.contains("loose"), "{got}");
+    until(&mut stream, "event: entries").await;
+    land(&rig, &karl, Some("r2"), 4, "turn.started", "second words");
+    land(&rig, &karl, Some("r1"), 5, "state.write", "later");
+    let got = until(&mut stream, "event: entries").await;
+    assert!(got.contains("kept") && !got.contains("loose"), "{got}");
+    assert!(!got.contains("later"), "{got}");
+    let got = until(&mut stream, "event: entries").await;
+    assert!(got.contains("later") && !got.contains("loose"), "{got}");
 }
 
 /// **A view that lagged reads its own run's turn again**, and a followed one

@@ -1060,7 +1060,10 @@ impl Store {
         }
         for run in &commit.runs {
             // **A new run's row is read**: the catch takes each of its
-            // lines. A row that stood unread stays so.
+            // lines. A row that stood unread stays so. **One that says more
+            // than this commit knows is unread again**: a commit that landed
+            // though its answer was lost is made again, and the reader may
+            // have filled the row between the two.
             let insert = format!(
                 "INSERT INTO trace.run AS r (feed_id, run_n, buffer, on_full, started, run_id, \
                  first_prev, last_n, end_reason, end_hash, closed, file_bytes, state_lost, \
@@ -1074,7 +1077,12 @@ impl Store {
                  ({FACT_COLUMNS}) = (EXCLUDED.load_line, EXCLUDED.from_save_point, \
                  EXCLUDED.reset_run, EXCLUDED.reset_reason, EXCLUDED.changes_run, \
                  EXCLUDED.changes_count, EXCLUDED.changes_sequence, EXCLUDED.last_save_point, \
-                 EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at)"
+                 EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at), \
+                 facts_read = r.facts_read \
+                 AND (r.load_line IS NULL OR EXCLUDED.load_line IS NOT NULL) \
+                 AND (r.last_save_point_line IS NULL \
+                 OR EXCLUDED.last_save_point_line IS NOT NULL) \
+                 AND (r.unload_line IS NULL OR EXCLUDED.unload_line IS NOT NULL)"
             );
             let query = sqlx::query(sqlx::AssertSqlSafe(insert))
                 .bind(&run.feed_id)

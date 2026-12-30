@@ -12,7 +12,7 @@ use super::fake_relay::FakeRelay;
 use super::frames::{Plane, Principal, VerbFault, VerbOutcome};
 use super::listener::{Asker, Listener, VerbError};
 use super::relay::Dial;
-use super::tests::{Lab, SILENCE, SOON, lab_config, on_record, operator, saved_install};
+use super::tests::{Lab, SILENCE, SOON, lab_config, operator, saved_install, sent};
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
 use serde_json::json;
@@ -1158,7 +1158,7 @@ async fn a_verb_still_waiting_at_shutdown_is_answered_not_started() {
     let listener = lab.listener.clone();
     let asked = id.clone();
     let queued = tokio::spawn(async move { verb_by(&listener, &person, &asked, "show").await });
-    on_record(lab.listener.store(), &waits, &id).await;
+    sent(&lab.listener, &waits, &id, Plane::Admin).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     con.stop().await;
 
@@ -1199,7 +1199,7 @@ async fn a_verb_still_draining_at_a_stop_is_answered_not_started() {
     let listener = lab.listener.clone();
     let asked = id.clone();
     let pending = tokio::spawn(async move { verb_by(&listener, &person, &asked, "show").await });
-    on_record(lab.listener.store(), &waits, &id).await;
+    sent(&lab.listener, &waits, &id, Plane::Admin).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let Running { stop, task, .. } = con;
     let _ = stop.send(true);

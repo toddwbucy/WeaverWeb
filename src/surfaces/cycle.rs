@@ -649,8 +649,9 @@ fn href(agent: &str, turn: Option<&str>, open: &str) -> String {
 
 /// The window's turns, latest first, each with its link. **A turn is its
 /// run's**: two of one name are two, each then said with the time it began,
-/// or with its run where the record gives no time. `shown` is the run and
-/// name of the turn drawn.
+/// or with its run where the record gives no time. A start that states no run
+/// is left out where two runs hold a turn of the name, as [`Reader::turn_of`]
+/// leaves it out of both. `shown` is the run and name of the turn drawn.
 fn turns_of(
     agent: &str,
     held: &[TraceEvent],
@@ -662,6 +663,9 @@ fn turns_of(
             && let Some(t) = e.turn.as_deref()
         {
             let run = e.run.as_deref().or_else(|| cycle::latest_run(held, t));
+            if e.run.is_none() && !cycle::runless_is_of(held, run, t) {
+                continue;
+            }
             if seen.iter().any(|(r, s, _)| *r == run && *s == t) {
                 continue;
             }
@@ -1544,6 +1548,10 @@ async fn stream(
         }
     }
     let cursor = turn.cursor.max(after);
+    // Whether the entries hold a write that states no run, this turn's only
+    // while no other run holds a turn of the name.
+    let is_loose = |e: &TraceEvent| e.run.is_none() && e.kind.as_deref() == Some("state.write");
+    let mut loose = turn.events.iter().any(is_loose);
     // The highest sequence sent: what the stream reads again after a lag
     // starts past it, and an event at or below it is not sent twice.
     let mut last = cursor;
@@ -1592,6 +1600,7 @@ async fn stream(
                     last = last.max(e.seq);
                 }
                 held = cycle::entries(&now.events);
+                loose = now.events.iter().any(is_loose);
                 whole = now.events.is_empty() || now.started;
                 sent.push(entries_event(&agent, at.as_deref(), &held, whole));
                 return sent;
@@ -1622,16 +1631,27 @@ async fn stream(
                     .is_some_and(|t| reader.runless_is_of(&key, run.as_deref(), t)),
             };
         if !ours {
-            let next =
-                follow && event.kind.as_deref() == Some("turn.started") && event.turn.is_some();
-            return next
-                .then(|| {
+            let mut sent = Vec::new();
+            // **The first event of another run's turn of this name** takes
+            // from this one every write that states no run, as a page drawn
+            // now would, so the entries card goes again without them. The
+            // window may hold later writes already, whose turn is to come.
+            if loose && event.turn == shown && event.run.is_some() {
+                let mut now = reader.turn_of(&key, run.as_deref(), shown.as_deref());
+                now.events.retain(|e| e.seq <= last);
+                held = cycle::entries(&now.events);
+                loose = false;
+                whole = now.events.is_empty() || now.started;
+                sent.push(entries_event(&agent, at.as_deref(), &held, whole));
+            }
+            if follow && event.kind.as_deref() == Some("turn.started") && event.turn.is_some() {
+                sent.push(
                     SseEvent::default()
                         .event("turn")
-                        .data(event.turn.clone().unwrap_or_default())
-                })
-                .into_iter()
-                .collect();
+                        .data(event.turn.clone().unwrap_or_default()),
+                );
+            }
+            return sent;
         }
         if event.kind.as_deref() == Some("turn.started") {
             start = event.raw.get("wall_ms").and_then(Value::as_i64);
@@ -1642,6 +1662,7 @@ async fn stream(
             &cycle::card(event, start, &reads),
         )];
         if cycle::enter(&mut held, event) {
+            loose |= is_loose(event);
             sent.push(entries_event(&agent, at.as_deref(), &held, whole));
         }
         sent

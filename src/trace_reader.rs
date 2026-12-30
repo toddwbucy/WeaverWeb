@@ -30,6 +30,9 @@ pub(crate) struct Pace {
     pub(crate) pause: Duration,
     /// How long between passes.
     pub(crate) every: Duration,
+    /// Where a test learns that a pause within a run has begun.
+    #[cfg(test)]
+    pub(crate) paused: Option<&'static tokio::sync::Semaphore>,
 }
 
 /// The server's pace: at most 1 MiB each 100 ms, once an hour.
@@ -37,6 +40,8 @@ pub(crate) const PACE: Pace = Pace {
     step: 1 << 20,
     pause: Duration::from_millis(100),
     every: Duration::from_secs(3600),
+    #[cfg(test)]
+    paused: None,
 };
 
 /// **The server's task**: a pass at the start and one each hour, until the
@@ -208,6 +213,10 @@ async fn read(
         scan = next;
         if done {
             return Ok(Some((scan.facts, scan.points)));
+        }
+        #[cfg(test)]
+        if let Some(paused) = pace.paused {
+            paused.add_permits(1);
         }
         if stopped_within(pace.pause, stopping).await {
             return Ok(None);

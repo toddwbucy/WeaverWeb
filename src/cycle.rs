@@ -217,7 +217,7 @@ pub(crate) fn latest_run<'a>(held: &'a [TraceEvent], turn: &str) -> Option<&'a s
 /// one run is in question, every event of the name that states a run stating
 /// the same one. Where two do, nothing says whose it is, and neither turn
 /// takes it; nor does the turn of a run that no event states.
-fn runless_is_of(held: &[TraceEvent], run: Option<&str>, turn: &str) -> bool {
+pub(crate) fn runless_is_of(held: &[TraceEvent], run: Option<&str>, turn: &str) -> bool {
     let stated: Vec<&str> = held
         .iter()
         .filter(|e| e.turn.as_deref() == Some(turn))

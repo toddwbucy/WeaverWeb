@@ -84,29 +84,25 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
     person_as(store, agent, Some("operator")).await
 }
 
-/// **Wait until the person's one ask of the agent stands on record.** The
-/// ask is put to the connection before its first record commits, so a stop
-/// after this never comes before it. A fixed wait from the spawn did: the ask
-/// is several commits, and on a busy machine they take longer.
+/// **Wait until the person's ask is sent to the agent's connector**: a stop
+/// before that finds no connection to answer it. Its first record is no sign
+/// of it, since that commits before the frame is sent, and neither is a fixed
+/// wait from the spawn: the ask is several commits, and on a busy machine
+/// they take longer.
 ///
-/// Perturbation (measured 2026-12-30): return at once, and hold the ask back
-/// 700 ms, a turn 500 ms; the three tests that stop a connector over an ask
-/// then find no connection, or no answer.
-pub(super) async fn on_record(store: &Store, person_id: &str, agent: &AgentId) {
+/// What follows is not seen from here: the frame's way over the link, and the
+/// connector taking it. So a caller that stops the connector over a waiting
+/// ask still gives it a moment after this.
+///
+/// Perturbation (measured 2026-12-30): wait for the first record, and hold
+/// the frame back 700 ms after it; the three tests that stop a connector over
+/// an ask then find it lost.
+pub(super) async fn sent(listener: &Listener, person_id: &str, agent: &AgentId, plane: Plane) {
     let until = tokio::time::Instant::now() + SOON;
-    while !sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM audit WHERE person_id = $1 AND target_id = $2 \
-         AND answers IS NULL AND refusal IS NULL)",
-    )
-    .bind(person_id)
-    .bind(agent.as_str())
-    .fetch_one(&store.pool)
-    .await
-    .unwrap()
-    {
+    while !listener.asked_on(agent, plane, person_id) {
         assert!(
             tokio::time::Instant::now() < until,
-            "the ask never came on record"
+            "the ask was never sent"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

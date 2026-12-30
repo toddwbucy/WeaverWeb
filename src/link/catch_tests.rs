@@ -3793,6 +3793,7 @@ const QUICK: crate::trace_reader::Pace = crate::trace_reader::Pace {
     step: 64,
     pause: Duration::from_millis(1),
     every: Duration::from_secs(3600),
+    paused: None,
 };
 
 async fn read_pass(rig: &Rig) {
@@ -3926,6 +3927,42 @@ async fn a_row_past_the_feeds_end_finishes_no_run() {
     assert!(unread(&rig).await.is_empty());
 }
 
+/// **A commit made again after the reader filled the row leaves the run to be
+/// read again** (Spec 7.13): the first landed though its answer was lost, and
+/// the second knows nothing of what the run's earlier lines said, be it its
+/// load, a save point or its unload.
+///
+/// Perturbations (measured 2026-12-30): in `commit_catch`, leave `facts_read`
+/// as it is, or leave out any one of its three conditions; the run's facts
+/// are gone and it is never read again.
+#[tokio::test]
+async fn a_commit_made_again_over_a_read_row_leaves_it_to_be_read() {
+    for line in [
+        told(3, "load", json!({})),
+        saved(3, &d('b')),
+        told(3, "unload", json!({})),
+    ] {
+        let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), line, END.into()]);
+        let Some(rig) = caught(&lines).await else {
+            return;
+        };
+        let feed_id = rig.feed().await.feed_id;
+        let all = (said(&rig).await, listed(&rig).await);
+        forget(&rig).await;
+        let commit = crate::store::catch::Commit {
+            runs: rig.lab.store.runs_of_feed(&feed_id).await.unwrap(),
+            ..Default::default()
+        };
+        let store = &rig.lab.store;
+        store.commit_catch(&feed_id, &commit).await.unwrap();
+        read_pass(&rig).await;
+        assert_eq!((said(&rig).await, listed(&rig).await), all);
+        store.commit_catch(&feed_id, &commit).await.unwrap();
+        read_pass(&rig).await;
+        assert_eq!((said(&rig).await, listed(&rig).await), all);
+    }
+}
+
 /// **A row that changed under the reader is not written** (Spec 7.13).
 ///
 /// Perturbation: in `keep_read`, leave out `AND last_n = $3`, or
@@ -3969,18 +4006,20 @@ async fn a_stop_in_the_middle_leaves_the_run_unread() {
         return;
     };
     forget(&rig).await;
+    static PAUSED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
     let (stop, mut stopping) = tokio::sync::watch::channel(false);
     let (store, dir) = (rig.lab.store.clone(), rig.dir.path().to_owned());
     let pace = crate::trace_reader::Pace {
         step: 1,
         pause: Duration::from_secs(600),
+        paused: Some(&PAUSED),
         ..QUICK
     };
     let pass = tokio::spawn(async move {
         crate::trace_reader::pass(&store, &dir, pace, &mut stopping).await;
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!pass.is_finished(), "the pass is in its first pause");
+    let paused = tokio::time::timeout(SOON, PAUSED.acquire()).await;
+    let _paused = paused.expect("the pass reaches its first pause").unwrap();
     stop.send_replace(true);
     tokio::time::timeout(SOON, pass)
         .await

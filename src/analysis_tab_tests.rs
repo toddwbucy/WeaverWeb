@@ -354,7 +354,7 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
         &newest,
         &[
             "29 Dec, 08:00 0 turns",
-            "Nobody has talked in this conversation.",
+            "The trace holds no turn of this conversation.",
         ],
     );
     assert!(next(&newest).unwrap().contains("28T16"), "{newest}");
@@ -399,8 +399,8 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
     holds(&none, &["No conversation of this agent is kept yet."]);
 }
 
-/// **A conversation whose messages were turned away does not say that nobody
-/// talked**, and what a turn did after its answer is drawn below it.
+/// **A conversation whose messages were turned away says that and not merely
+/// that it has no turn**, and what a turn did after its answer is drawn below it.
 #[tokio::test]
 async fn what_was_turned_away_and_what_came_after_the_answer_are_said() {
     let Some(o) = talked("what_was_turned_away").await else {
@@ -431,7 +431,7 @@ async fn what_was_turned_away_and_what_came_after_the_answer_are_said() {
             "No turn began in this conversation. 3 messages came and were turned away: the agent had no model, a_later_word.",
         ],
     );
-    lacks(&page_of, &["Nobody has talked"]);
+    lacks(&page_of, &["holds no turn"]);
     // Past a number of them the agent keeps one line for all the rest.
     let only = "2026-12-29T08:15:00.000Z-a1-0000000000000006";
     let of_only = [
@@ -443,7 +443,7 @@ async fn what_was_turned_away_and_what_came_after_the_answer_are_said() {
     laid(&o, 4, only, &trace, "").await;
     holds(
         &page(&o, "").await,
-        &["No turn began in this conversation. Messages came and were turned away."],
+        &["No turn began in this conversation. The agent turned away more than its trace keeps."],
     );
     let more = "2026-12-29T08:30:00.000Z-a1-0000000000000004";
     let of_more = [

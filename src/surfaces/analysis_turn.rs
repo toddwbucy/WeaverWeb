@@ -62,9 +62,9 @@ pub(super) struct Standing {
     pub missing: Option<String>,
 }
 
-/// The answer is named, and its words are not there.
 /// Where the turn may be the sum-up at an unload, which ends so, or not.
-const NONE: &str = "The trace holds no answer, and does not say why.";
+const NONE: &str = "No answer was given, and the trace does not say why.";
+/// The answer is named, and its words are not there.
 const WORDLESS: &str = "The trace does not hold the words of this answer.";
 const MISSING: &str = "The trace that Weaver Web keeps does not hold all of their words.";
 
@@ -175,22 +175,23 @@ impl Exchange {
         // agent made of them, and that is said.
         let asked = self.request.as_deref().map(plain);
         let made = || self.steps.iter().find_map(message);
-        let (asked, typed) = match asked {
-            Some(asked) => (Some(asked), "typed"),
+        let (asked, typed, of_agent) = match asked {
+            Some(asked) => (Some(asked), "typed", ""),
             None => match made() {
                 Some(made) => (
                     Some(made),
                     "sent a message, and the agent gave the model this:",
+                    ". The agent gave the model this:",
                 ),
-                None => (None, "sent something that the trace does not hold"),
+                None => (None, "sent something that the trace does not hold", ""),
             },
         };
         let asked_by = match (self.turn_kind.as_deref(), self.person.as_deref()) {
             (None, None) => format!("A person {typed}"),
             (None, Some(name)) => format!("{} {typed}", plain(name)),
             (Some("wind_down"), _) => "The system asked, as the agent was unloaded".to_owned(),
-            (Some("unsettled"), _) => "The trace does not say who asked".to_owned(),
-            (Some(other), _) => format!("Asked by: {}", plain(other)),
+            (Some("unsettled"), _) => format!("The trace does not say who asked{of_agent}"),
+            (Some(other), _) => format!("Asked by: {}{of_agent}", plain(other)),
         };
         let mut notes = Vec::new();
         let (answer, own) = self.answered(&mut notes);
@@ -261,7 +262,13 @@ impl Exchange {
             return (None, false);
         };
         let own = answer.by.as_deref() == Some("loop");
+        // One with nothing in it is said and not drawn.
+        let empty = answer.text.as_deref().is_some_and(|t| t.trim().is_empty());
         let why = match (answer.by.as_deref(), &answer.text) {
+            (Some("model") | None, Some(_)) if empty => Some(past_talk::WORDLESS),
+            (Some("loop"), Some(_)) if empty => {
+                Some("The agent's loop wrote this answer itself, and it held no text.")
+            }
             (Some("loop"), Some(_)) => {
                 Some("The agent's loop wrote this answer itself, not the model.")
             }
@@ -284,7 +291,7 @@ impl Exchange {
             (_, None) => Some(past_talk::UNTOLD),
         };
         notes.extend(why.map(str::to_owned));
-        (answer.text.clone(), own)
+        (answer.text.clone().filter(|_| !empty), own)
     }
 
     /// Why the turn takes no mark, in the program's words.
@@ -475,7 +482,11 @@ fn change(step: &Value, row: bool) -> Option<String> {
         (Came::Refused, None) => ", and was refused.".to_owned(),
         (Came::Landed, _) if !row => return None,
         (Came::Landed, _) => ". It was done, and the trace does not show the row.".to_owned(),
-        _ if value.is_some_and(Value::is_null) => ". No answer came.".to_owned(),
+        // It may have been done all the same, so this says less than a search
+        // with no answer does.
+        _ if value.is_some_and(Value::is_null) => {
+            ". No answer came, and the trace does not say whether it was done.".to_owned()
+        }
         _ => ". The trace does not say what came of it.".to_owned(),
     };
     Some(format!("It asked to change its tables{came}"))
@@ -756,6 +767,16 @@ mod tests {
         let unnamed = view(json!({"answer": {"by": "model", "decode": 3}}));
         assert_eq!(unnamed.notes, [past_talk::UNTOLD]);
 
+        // An answer with nothing in it is said, and no empty one is drawn.
+        for text in ["", " \n"] {
+            let empty = view(json!({"answer": {"by": "model", "text": text}}));
+            assert_eq!(empty.notes, [past_talk::WORDLESS]);
+            assert!(empty.answer.is_none());
+            let own = view(json!({"answer": {"by": "loop", "text": text}}));
+            assert!(own.notes[0].ends_with("itself, and it held no text."));
+            assert!(own.answer.is_none());
+        }
+
         let took =
             |closed: i64| view(json!({"started_wall_ms": 5_000, "closed_wall_ms": closed})).took;
         assert_eq!(took(4_999), None);
@@ -797,6 +818,24 @@ mod tests {
             "A person sent a message, and the agent gave the model this:"
         );
         assert_eq!(made.asked.as_deref(), Some("old\n\nwords"));
+
+        // Of a turn that nobody is named for, the agent's words are said to
+        // be the agent's too.
+        let steps = json!([{"kind": "message.user",
+            "content": [{"type": "text", "text": "words"}]}]);
+        for (kind, who) in [
+            ("unsettled", "The trace does not say who asked"),
+            ("timer", "Asked by: timer"),
+        ] {
+            let made = view(json!({"turn_kind": kind, "steps": steps}));
+            assert_eq!(
+                made.asked_by,
+                format!("{who}. The agent gave the model this:")
+            );
+            assert_eq!(made.asked.as_deref(), Some("words"));
+            let typed = view(json!({"turn_kind": kind, "steps": steps, "request": "q"}));
+            assert_eq!(typed.asked_by, who);
+        }
     }
 
     /// **A change that was refused before the record held its row is said**,
@@ -835,7 +874,7 @@ mod tests {
                 "It asked to change its tables, and was refused: no_such_table.",
                 "a row",
                 "It asked to change its tables, and was refused.",
-                "It asked to change its tables. No answer came.",
+                "It asked to change its tables. No answer came, and the trace does not say whether it was done.",
                 "It asked to change its tables. The trace does not say what came of it.",
                 "It asked to change its tables. It was done, and the trace does not show the row.",
             ]

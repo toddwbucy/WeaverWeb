@@ -52,7 +52,7 @@ pub(super) const WAITS: Duration = Duration::from_secs(10);
 const NOT_KEPT: &str = "The trace that Weaver Web keeps holds no such conversation. It was dropped, or the address is wrong.";
 /// Where an agent has none.
 const NO_CONVERSATION: &str = "No conversation of this agent is kept yet. One begins each time the agent is loaded, once its appliance is connected.";
-const NO_TURN: &str = "Nobody has talked in this conversation.";
+const NO_TURN: &str = "The trace holds no turn of this conversation.";
 /// Below the list, where one that is not open has marks, or where no mark
 /// could be held to a trace.
 const UNCHECKED: &str = "Only the marks of the open conversation are checked against its trace.";
@@ -802,8 +802,8 @@ struct Beyond {
     case: Option<String>,
 }
 
-/// **Why `run` holds no turn**: nobody talked, or what came was turned away
-/// before a turn began (contract section 2.8, a refusal at the seam
+/// **Why `run` holds no turn**, where the record says it: what came was
+/// turned away before a turn began (contract section 2.8, a refusal at the seam
 /// `world`). A report of an answer is no message.
 fn no_turn(between: &[Between], run: Option<&str>) -> String {
     let refused = between.iter().filter(|b| {
@@ -837,7 +837,8 @@ fn no_turn(between: &[Between], run: Option<&str>) -> String {
     }
     let least = if more { "At least " } else { "" };
     let came = match came {
-        0 if more => "Messages came and were turned away.".to_owned(),
+        // What the one line stands for may all be such reports.
+        0 if more => "The agent turned away more than its trace keeps.".to_owned(),
         0 => return NO_TURN.to_owned(),
         1 => format!(
             "{least}1 message came and was turned away: {}.",

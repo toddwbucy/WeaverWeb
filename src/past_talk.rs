@@ -361,7 +361,7 @@ pub(crate) const MISMATCH: &str = "The loop answered in words of its own. The wo
 pub(crate) const UNTOLD: &str =
     "The trace does not tell which of the model's texts was the answer, so none is shown.";
 /// Where the answer the close names is a message with no text.
-const WORDLESS: &str = "The model's answer held no text.";
+pub(crate) const WORDLESS: &str = "The model's answer held no text.";
 /// Where the loop ended the turn with no reply.
 pub(crate) const NOTHING: &str = "The agent chose to give no answer.";
 

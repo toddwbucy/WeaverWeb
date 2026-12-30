@@ -15,6 +15,15 @@ pub mod alerting;
 mod alerting_deadline_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod alerts_tests;
+pub mod analysis;
+#[cfg(all(test, feature = "passkeys"))]
+mod analysis_plan_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod analysis_press_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod analysis_tab_tests;
+#[cfg(test)]
+mod analysis_tests;
 pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
@@ -40,6 +49,7 @@ pub mod config;
 mod confirm_check_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod confirm_transfer_tests;
+pub mod conversations;
 pub mod cycle;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_channels_tests;
@@ -124,6 +134,9 @@ mod loop_template_tests;
 mod loop_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_tie_tests;
+pub mod marks;
+#[cfg(test)]
+mod marks_tests;
 #[cfg(test)]
 mod migration_0038_tests;
 #[cfg(test)]

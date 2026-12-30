@@ -15,7 +15,8 @@
 <div class="bench-head">
   <h1>Talk</h1>
   <span class="mono">{{ agent }}</span>
-  <a href="/agents/{{ agent_id }}">The agent's page</a>
+  {%- let tab = "talk" %}
+  {% include "agent_tabs.html" %}
 </div>
 {%- if !tabs.is_empty() %}
 {% include "workbench_steps.html" %}

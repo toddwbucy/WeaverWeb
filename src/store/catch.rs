@@ -541,6 +541,25 @@ impl Store {
             .collect())
     }
 
+    /// **The agent's run that calls itself `run`**, with its feed's place,
+    /// where its trace still stands. A dropped one has no file.
+    pub async fn run_called(
+        &self,
+        agent: &AgentId,
+        run: &str,
+    ) -> anyhow::Result<Option<(i32, RunRow)>> {
+        let row = sqlx::query(
+            "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.run_id = $2 AND r.dropped_at IS NULL \
+             ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| (row.get::<i32, _>("place"), run_of(&row))))
+    }
+
     /// **Whether the agent's newest run says that its state stopped** (Spec
     /// 6.6), with that run's identity where its `load` was caught. The
     /// agent's next load begins another run, which says nothing of it.

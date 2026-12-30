@@ -119,6 +119,13 @@ pub struct ServerConfig {
     /// ([`ServerConfig::storage`]).
     #[serde(default = "default_trace_store")]
     pub trace_store: PathBuf,
+    /// **The marks** (Spec 7.14): the directory that holds one file for
+    /// each agent, the marks that people put on its turns.
+    /// [`DEFAULT_MARKS_DIR`] where unset. The server makes it when it is
+    /// first needed; `serve` refuses to start only where it is not an
+    /// absolute path.
+    #[serde(default = "default_marks_dir")]
+    pub marks_dir: PathBuf,
     /// **The catch's bound on an agent's lines not yet acknowledged**
     /// (Spec 7.11), 64 MiB where unset; at least 1 MiB and at most the
     /// total's.
@@ -220,6 +227,8 @@ pub const DATA_ROOT: &str = "/var/lib/weaver";
 pub const DEFAULT_TRACE_STORE: &str = "/var/lib/weaver/trace";
 /// The authority's default, inside Weaver Web's own state.
 pub const DEFAULT_AUTHORITY_DIR: &str = "/var/lib/weaver/state/authority";
+/// The marks' default, inside Weaver Web's own state: the only copy.
+pub const DEFAULT_MARKS_DIR: &str = "/var/lib/weaver/state/marks";
 /// The model cache's default, beside the state and not in it: a model can
 /// be pulled again by its pinned commit.
 pub const DEFAULT_MODEL_CACHE: &str = "/var/lib/weaver/models";
@@ -233,6 +242,10 @@ fn default_trace_store() -> PathBuf {
 
 fn default_authority_dir() -> PathBuf {
     PathBuf::from(DEFAULT_AUTHORITY_DIR)
+}
+
+fn default_marks_dir() -> PathBuf {
+    PathBuf::from(DEFAULT_MARKS_DIR)
 }
 
 fn default_model_cache() -> PathBuf {
@@ -287,6 +300,13 @@ impl ServerConfig {
         crate::hugging_face::cache::Cache,
         crate::link::catch::Config,
     )> {
+        // The marks' folder is made at its first use, so its place alone is
+        // judged here.
+        anyhow::ensure!(
+            self.marks_dir.is_absolute(),
+            "marks_dir is not an absolute path: {}",
+            self.marks_dir.display()
+        );
         let cache = crate::hugging_face::cache::Cache::configured(&self.model_cache);
         let trace = crate::link::catch::Config::configured(
             &self.trace_store,
@@ -620,9 +640,10 @@ mod tests {
 
     /// **The storage defaults under `/var/lib/weaver`** (Spec 7.11, 2.15
     /// and 8; the operator's ruling of 2026-12-22): a config naming none of
-    /// the three settings resolves each to its default, the trace store at
+    /// the four settings resolves each to its default, the trace store at
     /// `/var/lib/weaver/trace`, the authority at
-    /// `/var/lib/weaver/state/authority` and the model cache at
+    /// `/var/lib/weaver/state/authority`, the marks at
+    /// `/var/lib/weaver/state/marks` (Spec 7.14) and the model cache at
     /// `/var/lib/weaver/models`; a config naming one keeps the path it
     /// names, so another place can still be chosen. Read through the
     /// config's own seam, so nothing under `/var/lib` is touched.
@@ -655,7 +676,13 @@ mod tests {
             Path::new("/var/lib/weaver/models"),
             "model_cache"
         );
+        assert_eq!(
+            cfg.marks_dir,
+            Path::new("/var/lib/weaver/state/marks"),
+            "marks_dir"
+        );
         for (setting, at) in [
+            (cfg.marks_dir.as_path(), DEFAULT_MARKS_DIR),
             (cfg.trace_store.as_path(), DEFAULT_TRACE_STORE),
             (cfg.authority_dir.as_path(), DEFAULT_AUTHORITY_DIR),
             (cfg.model_cache.as_path(), DEFAULT_MODEL_CACHE),
@@ -725,6 +752,10 @@ mod tests {
             (cache.root(), catch.dir.as_path()),
             (models.as_path(), trace.as_path())
         );
+        let mut relative = both(&trace, &models);
+        relative.marks_dir = PathBuf::from("marks");
+        let why = format!("{:#}", relative.storage().unwrap_err());
+        assert!(why.contains("marks_dir"), "{why}");
         let missing = dir.path().join("never-laid");
         for (cfg, setting) in [
             (both(&missing, &models), "trace_store"),

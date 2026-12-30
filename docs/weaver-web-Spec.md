@@ -12141,6 +12141,157 @@ from: weaver-web
 to: web-a-changed-row-is-said-with-its-old-and-its-new
 ```
 
+### 6.7 The Analysis tab
+
+**A person reads an agent's past turns here, one at a time** (the operator's approval of the
+pictures, 2026-12-30). `GET /workbench/analysis/{agent}` is for whoever holds a live grant on the
+agent, and an agent without one answers as an unknown one. Talk's head and the agent's page lead
+to it. It has the Workbench's look (section 6.6): one screen that does not scroll, each box on it
+scrolling alone, and one main button in the foot's right corner. It asks the agent nothing, so it
+works for one that is unloaded, away or retired. It writes a person's marks and nothing else.
+
+**On the left are the conversations**, the newest first, 20 to a page, and under the open one its
+turns. A conversation is one run today, from a load to its unload. One module alone knows that
+(`src/conversations.rs`), so that a conversation of its own can take a run's place. A run whose
+trace was dropped is not listed. An older conversation opens on a page that begins with it. Each
+says when it began and how many turns it holds. **The counts of one page read at most 64 MiB of
+trace**, the open one always among it, and one past that stands without its count, as every other
+does where the ask for the page is refused, passes a bound or meets a trace that cannot be read.
+The open one is then asked for alone. **The marks of the open conversation are held to its trace,
+and those of the others are as the marks file alone tells them**: where another of the list has
+marks, one line below the list says that only the open one's are checked, and where the open one's
+could not be, or none is open, that none is. Where the file itself could not be read, that line
+says so, since the list then shows no conversation's marks, or the open one's alone.
+
+**In the middle is the open turn as a talk**: what it ran on, what was asked and by whom, with the
+name that came with the message, each thing the turn did, the answer, how it ended, and how long it
+took. What the turn did after its answer stands after it, where the record names the answer. The
+address names the conversation and the turn (`run`, `turn`). Without them the page opens
+on the newest conversation's first turn.
+
+**Everything said of a turn is the program's** (section 7.14), read from one `exchange` of `chat
+--run --turn --unsure`:
+
+- **A search says what it was asked and what came back**, and beside each row whether its words
+  stood before the model: whole, in part, or not found in what the model was given after it. The
+  last is never said as "not shown". A search that was refused says so with its word, and one that
+  more rows matched than it gave says that.
+- **How unsure the model was** is the program's sentence with its note. "Show where" colours the
+  parts that it names. They are coloured in the answer itself only where the parts are the answer,
+  by the output that the answer names and letter for letter, and those parts are listed under the
+  button too, for a person who does not see the colour. Another text's parts stand by themselves
+  below. A piece that wrote no words has no place, and the page says how many did.
+- **"What this turn added for the model"** holds the text that each ask of the turn put before the
+  model anew, under one line: "The standing instructions and the earlier turns of this
+  conversation may stand before it."
+- **The standing instructions** may be entered in an earlier run. Where the answer names such runs
+  (`runs_not_held`), the page asks once more with them. Words that are still missing are said to
+  be, and where that second ask fails the page says why it did, and not that they are missing.
+- A member that is absent is not said, and a word that this page does not know is shown as it
+  stands.
+- **The page says no more than the record does.** A question that the trace does not hold is not
+  called an empty one: the words of the message that the agent made of it stand for it, and are said
+  to be those, whoever asked. An answer with nothing in it is said to have held no text. The sum-up
+  at an unload always ends without an answer, and is not said to have chosen that; nor is a turn
+  that may be one. A memory that was cut back has no reason beside it. A search with no value and
+  one that got none are told apart, and so are an answer whose words are missing and one that the
+  trace does not name. A change of a table whose row does not stand in the turn is said by what came
+  of it, with what was asked: most often one that was refused before the record held a row. One that
+  got no answer may have been done, and the page says that the trace does not say whether it was. A
+  time that runs back is no time.
+- **A conversation with no turn says whether a message came and was turned away**, with how many
+  and why, from the refusals that the program gives beside the turns. Without one the page says that
+  the trace holds no turn, and not that nobody talked. Where the agent kept one line for all that it
+  turned away past a number, and no message is counted before it, the page says only that the agent
+  turned away more than its trace keeps, since that line may stand for refused reports alone.
+
+**One line is this server's own reading**: the model's name, its temperature and the loop. The
+program does not give the first two, so they are read from the turn's own `model.measurement` and
+`model.request`, to the turn's end and in at most 5 seconds. What two of them name differently, or
+one of two requests does not name, is left out, and so are both where the time passes first. The
+model is named by its file without the folders, which are the appliance's.
+
+**Every text of a turn is a person's or the model's, and it is drawn as plain text.** It is
+escaped, and the control characters and the marks that turn a text's direction are left out, since
+they can make it read as what it is not. No such text enters a log line.
+
+**What cannot be drawn is said in its place, and the rest of the page is drawn**: a conversation
+that the trace does not hold (404, beside the newest ones), a turn that it lacks, a trace that
+cannot be read, a program that is not there. At most four pages are drawn at once, and the next
+one waits 10 seconds for its place before it is answered 503.
+
+**The main button is "Next turn"**, then "Next conversation" at a conversation's end, onto the
+list's next page where this one ends. The keys Up and Down go to the turn before and after, but
+where a box itself has the focus and more to show, which they scroll. They press the page's own
+links, so all of it works without the browser's module (`assets/surfaces/analysis.js`).
+
+**On the right are the marks of the open turn** (the operator's approval of 2026-12-30). `POST
+/workbench/analysis/{agent}/mark` is for whoever may read the turn: a mark is a person's judgement
+of an answer, it changes nothing on the agent, and it is that person's own. The buttons, their
+words, what each takes the place of and what may be written with it are the program's (section
+7.14).
+
+- **One press saves a mark at once**, and the page stays on the turn. It runs to its end once it
+  began, though the person has gone on to another page. The open mark's boxes stand
+  below for its words, with "Save the words" and "Take back". The list on the left names the marks
+  of a turn, and how many turns of a conversation are marked.
+- **No press loses a word unasked.** The words typed for the open mark are saved first, whichever
+  other mark is pressed. Where a mark takes another's place, the words that it can hold go over to
+  it. Where some would be dropped, or where a mark with words is taken back, the page shows them
+  and asks first, and that mark is made or taken back only on the answer. **A yes is to the words
+  that were shown**: where another window wrote others since, those are shown and asked about
+  first. A mark without words is taken back at once.
+- **A page that was drawn earlier takes nothing back.** Each box is sent with the text that it was
+  drawn with, and only what the person changed is written. Where another window has written in that
+  box since, or the mark went, the words are not saved, stay in their boxes, and the page says
+  what stands now.
+- **The program judges each mark** against the trace, and its refusal is shown as its sentence,
+  409. A line that does not reach the disk answers 503, and so does a marks file that another press
+  holds for 10 seconds. In each the words stay in their boxes, and an answer that draws no marks
+  is put in the column's own line, so that it replaces none.
+- **The marks of others are shown with their names** and cannot be changed, and so are a person's
+  own that no longer count, with the program's reason.
+- **A turn that takes no mark says why**, in the program's sentence, and has no button.
+- One person's presses are done one after the other, since the agent's file is held from the
+  reading of what stands until the last line is on the disk.
+- **A turn that is marked Replay says whether it can be replayed**, by whomever it is marked, in
+  the plan that the program gives (`replay-plan`). The page starts none and says so. Where the
+  program names earlier conversations that hold the standing instructions (`runs_not_held`), it is
+  asked once more with them, and where the trace of those is not kept, that is why. Each word of
+  the contract's list has a sentence here, and a later word shows the program's.
+
+The keys 1 to 9 press the mark that shows the number, U takes the open one back, N goes to its
+note, and in a box every key is the box's own until Escape. While a press is on its way the boxes
+take no letter, and a further press or a link waits for its answer: it goes on by itself, but not
+where that answer asks or refuses, or where its button is another mark's by then. The browser asks
+before a page is left that holds words which are not saved.
+
+```graph
+node: web-the-analysis-tab-shows-what-the-program-says
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-analysis-tab-shows-what-the-program-says
+
+node: web-a-mark-is-one-press-and-no-words-are-lost
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-mark-is-one-press-and-no-words-are-lost
+
+node: web-a-replay-is-planned-and-not-started
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-is-planned-and-not-started
+```
+
 ## 7. The seams
 
 ### 7.1 The gate
@@ -14427,11 +14578,12 @@ no agent an alert that the catch is not open, a condition that lasted only the s
 session holding the store's lock drops during a long open, it is noticed only once the
 doors accept, at the monitor's first ping, which the first hello's admission asks for, and
 the listener halts then. Nothing is accepted in the meantime, and no hello is admitted
-before that ping has answered. A catch that cannot open refuses the start, with nothing
-accepted. **A listener with no catch**, which only a test starts,
-sends no `feed_next` to an admin-con that states `feed`, so no trace connection opens and
-the service holds the agent's lines; the operations log and the agent's alerts say the
-server's catch is not open, and the agent's page says the trace is not caught.
+before that ping has answered. **The halt is kept for whoever asks later**: the process waits for it
+only once its other doors stand, and it ends then with the reason. A catch that cannot open refuses
+the start, with nothing accepted. **A listener with no catch**, which only a test starts, sends no
+`feed_next` to an admin-con that states `feed`, so no trace connection opens and the service holds
+the agent's lines; the operations log and the agent's alerts say the server's catch is not open, and
+the agent's page says the trace is not caught.
 
 ```graph
 node: web-the-catch-is-open-before-a-door-accepts
@@ -14750,7 +14902,13 @@ the agent, audited as the other operator writes are:
   run's line that comes again is said as dropped, never compared or said as one the catch
   never held; and the store's page says who dropped the run and when. **This manual drop
   is the first form of the operator's keep-or-drop setting**: the retention rule of section
-  7.13 stands beside it, under the same audit.
+  7.13 stands beside it, under the same audit. **A run with marked turns (section 7.14) is
+  asked about first**: "3 turns of this conversation are marked.", and that they can be neither
+  read nor replayed after it. Nothing is recorded or dropped before the person answers, the
+  answer carries the number that they were told, and another number is asked about anew. From
+  before the counting until the drop is done that conversation takes no mark, and a press on it
+  says so, 409, so the number still holds then. Where the marks cannot be read, the page says that
+  and asks too. The marks themselves stay.
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -15246,6 +15404,111 @@ has stay until a person deletes them.
 
 **Not in this section:** a copy of the save point on Weaver Web. The manifest's format version
 leaves a place for it.
+
+### 7.14 The analysis program
+
+**`weaver-analysis` stands beside this server and holds every rule about a conversation, a mark
+and a plan** (the operator's approval of the Analysis tab, 2026-12-30). It is the program of the
+WeaverAnalysis repository, and `weaver-analysis-web-contract` sections 2.8 and 7 say what a page
+asks of it and what it answers. This server holds none of those rules: it starts the program once
+for each ask, reads the answer and draws it (`src/analysis.rs`). Nothing here loads its code, and
+it opens no connection and writes no file.
+
+**A start.** The program is `weaver-analysis` in the folder of this server's own file. No setting
+and no request names it. Its arguments are a list, and no shell stands between. Its environment is
+empty and its folder is the root. **A person's own words go to its standard input and never into
+an argument**, since other accounts of a machine can read a program's arguments.
+
+**A run's trace is handed over as a pipe** and never by the name of its file. The pipes of one ask
+stand in a folder of their own, with a random name and at 0700, under the system's temporary
+folder, and the folder goes with the ask. What enters a pipe is the run's bytes up to the last
+that the catch committed (section 7.11), read by the one reader of a run's file, so the program
+meets no line half written, and a run in a pack (section 7.13) will open in the same place. The
+file is opened before the program starts, so a drop meanwhile takes nothing from the ask. **A
+record that cannot be read to its end gives no answer**: the page says so, whatever the program
+made of the part it got.
+
+**The bounds**, the two that the contract leaves to the caller and two of this server's:
+
+| What | Bound |
+| --- | --- |
+| Time, from the program's start | 30 seconds |
+| An answer | 64 MiB |
+| Programs that run at once | 2 |
+| The wait for one of the two places | 10 seconds |
+
+Past the first or the second the program is ended, which undoes nothing, since it writes nothing.
+Past the last, nothing is started and the page says that the program is busy.
+
+**What an end means.** Lines at status 0 are the answer. Lines at status 1 are the answer too, with
+a mark or a plan in it that the program refuses. Nothing at status 1 is a refused ask, whose one
+line of standard error holds the sentence and a fixed word. **Any other end is a failure and
+nothing of the answer is used**: another status, a signal, a last line without its newline, a line
+that is not JSON, an answer at status 1 that does not end with its `total`. The log holds the ask's
+name and how it ended, and never a word of an answer, which may be a person's or the model's.
+
+**What a page says**, by the fixed word and never by the sentence:
+
+- `ask_not_known`: the program is older than the page, and the one that belongs to this version is
+  to be installed;
+- `marks_line_not_known`: the same of the marks that are kept, and that none is lost;
+- any other word, or none: the program's sentence as it stands, as text;
+- no program at the path: it is not installed beside Weaver Web, and all else works. **The server
+  starts and runs without it.**
+
+**The marks there are come from the program**, by its ask `mark-kinds`, with the words of each
+button, what it takes the place of and what a person may write with it. This server holds no list
+of its own. A mark that is `retired` gets no button and is shown where it stands. **The ask comes
+before any other**, since a program that refuses it is too old for a page. The page then says
+that, whatever the refusal says, since a program from before the ask gives its usage and no word.
+
+**The marks file** (`src/marks.rs`). A mark is one line that the program gives and this server
+keeps, letter for letter:
+
+- **One file for each agent**, `<agent>.ndjson` in the folder that `marks_dir` names, by default
+  `/var/lib/weaver/state/marks`. It lies apart from the trace store and from the database: a trace
+  that is dropped leaves the marks, and a mark is no row.
+- **This server alone writes it, one line at a time.** It adds only what the program gave and
+  never a line of its own, changes none and removes none. Every fact about a mark comes from the
+  program, which reads the file.
+- **A line is synced, then its newline is written and synced, and only then a page says that it is
+  kept**, with the names of the file and its folder at the first use of each start. Where that
+  fails, what reached the file is cut off again. Where the cutting fails too, this server holds the
+  place, and nobody reads the file or adds to it before it is cut there.
+- **A last line without its newline** was never said to be kept: its server died while it wrote, or
+  its disk failed. Before the next line and before the program reads, that part is removed, with a
+  line in the log. What stays open is a newline whose own sync and cutting both failed, before a
+  start of the server that no longer knows the place: that mark then stands.
+- While the program reads the file, no line is added to it. A page's press holds the file through
+  its reading and its lines (section 6.7). An agent with no mark has an empty file.
+- The folder is made when it is first needed, at 0700, and each file at 0600. A link in a file's
+  place is refused. A `marks_dir` that is not an absolute path refuses the start.
+
+**The version is pinned in this repository.** `install/weaver-analysis.sh` names one commit of
+WeaverAnalysis, builds the program from a clone at that commit with that repository's own lock
+file, and lays it in the folder it is given. It refuses a program that does not name that commit
+in its answer. A release runs it for the folder that holds `weaver-web`, and its list of files
+names the program's SHA-256 as it does the server's. The test suite is given the program by the
+variable `WEAVER_ANALYSIS`: without it the tests of the program itself say `skipped:`, which the
+run on GitHub refuses.
+
+```graph
+node: web-the-analysis-program-is-started-within-its-bounds
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-analysis-program-is-started-within-its-bounds
+
+node: web-the-marks-file-has-one-writer-and-only-grows
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-marks-file-has-one-writer-and-only-grows
+```
 
 ## 8. Placement and the link
 
@@ -15757,7 +16020,10 @@ admin-con's stop is the orderly stop below. **gate-con's turns in flight
 are bounded, and so are the asks waiting behind them**; an ask arriving to
 a full queue is answered at once with the fault `busy`, gate-con's own
 back-pressure and not one of the gate's kinds of section 7.1, so a surface
-renders it as the connector's load and never as the agent's word. **A dead server is noticed within a bound and
+renders it as the connector's load and never as the agent's word. **No
+order is promised between two turns that are asked at the same time**, on the
+Planner's word of 2026-12-30 on #194: each is asked and answered by itself,
+and the agent may take the later one first. **A dead server is noticed within a bound and
 not only by its close**: every write the connector makes, its heartbeats
 included, is held to the cadence, and TCP keepalive with a user timeout of
 two cadences ends a connection whose peer stopped acknowledging. A
@@ -18052,6 +18318,8 @@ owner, was not run.
     and their setups, the tuples, the load and unload records with their hashes, the
     audit, the persons and grants, and the saved versions of schemas, loops, prompts,
     entries and rows. None of these is an agent's state, which the agent keeps.
+  - `state/marks/`, `marks_dir`'s default (section 7.14): the marks that people put on the
+    turns of each agent, a file for each agent. It is their only copy.
 - `models/`, the model cache, `model_cache`'s default (section 2.15), beside `state/`
   and not in it: a model is pulled again by its repository and pinned commit, so the
   operator may leave it out of a backup.
@@ -18815,6 +19083,11 @@ ran.
 | a library loop is WeaverAgent's file unchanged: its text in the binary has the digest its entry names, its commit is a whole one, and it holds no character that does not show (section 7.4) | perturbation in `src/loop_library.rs`, `a_library_loop_is_the_agent_repositorys_file_unchanged`: change one character of the file, and its digest is not the entry's (measured 2026-12-28) |
 | a template is WeaverAgent's set unchanged: its list has the digest its entry names and names every other file by its own; its loop's entry, name, cap and commit are the list's; its saved schema is its file byte for byte; its eleven queries prove on its schema beside the schema's own two; and the install it makes is the one WeaverAgent's own tool makes, byte for byte, each of the schema's other tables named empty beside it (section 6.6) | perturbations, each measured 2026-12-28, in `src/template_library/tests.rs`: change one character of `queries.toml`, and `a_template_is_the_agent_repositorys_set_unchanged` finds a digest not the list's; `a_templates_queries_prove_on_its_schema`: name a table the schema does not declare in one query's text, and that query is refused; `a_templates_saved_schema_is_its_file`: change one character of the migration's text, and it is not the file's; in `src/link/state_install/tests.rs`, `a_templates_install_is_the_agents_own_tools`: leave `frame` out of the shape of `queries`, and the template's schema is refused |
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
+| the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit; `a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes`, hand over the whole file, leave the folder, take the answer of a record that was cut, or wait for a program that never opens the pipe |
+| the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, one that was not kept is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file, or forget the place where the cutting failed; `a_line_that_was_not_kept_is_not_read_though_its_cutting_failed`, read a file whose last line is whole as it stands, or write the newline with the line; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
+| the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
+| a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_yes_is_to_the_words_that_were_shown`, take a mark back without the words that its boxes did not show, or take any yes as one to all words; `a_list_without_the_others_marks_says_so`, say nothing of an ask that failed; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
+| a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; `no_mark_is_made_while_a_drop_is_on_its_way`, let the run be marked once the drop is asked, or refuse for any run that goes; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

@@ -1,0 +1,47 @@
+{#- What a turn did, in its order: `acts` is a list of Act. -#}
+{%- for act in acts %}
+  {%- match act %}
+  {%- when Act::Line with (said) %}
+  <p class="did">{{ said }}</p>
+  {%- when Act::Texts with (said, texts) %}
+  {%- if texts.is_empty() %}
+  <p class="did">{{ said }}</p>
+  {%- else %}
+  <details class="did"><summary>{{ said }}</summary>
+    {%- for (name, text) in texts %}
+    <p><b>{{ name }}</b></p><p class="said">{{ text }}</p>
+    {%- endfor %}
+  </details>
+  {%- endif %}
+  {%- when Act::Search with (search) %}
+  <details class="did"{% if search.rows.len() < 4 %} open{% endif %}><summary>{{ search.said }}</summary>
+    {%- if !search.asked.is_empty() %}
+    <p>{% for (name, value) in search.asked %}<span class="asked"><span class="mono">{{ name }}</span> {{ value }}</span> {% endfor %}</p>
+    {%- endif %}
+    {%- if !search.rows.is_empty() %}
+    <table>
+      {%- for (words, stood) in search.rows %}
+      <tr><td>{{ words }}</td><td>{{ stood }}</td></tr>
+      {%- endfor %}
+    </table>
+    {%- endif %}
+    {%- if search.more > 0 %}
+    <p>And {{ search.more }} more, in the trace.</p>
+    {%- endif %}
+  </details>
+  {%- when Act::Row with (row) %}
+  <details class="did talk-rows"><summary>{% let said = row.sentence() %}{{ said|plain }}</summary>
+    <dl>
+      {%- for c in row.columns %}
+      <dt class="mono">{{ c.name|plain }}</dt>
+      {%- if c.moved() %}
+      <dd><b>Before</b> <span>{{ c.was.as_deref().unwrap_or("")|plain }}</span></dd>
+      <dd><b>{% if row.landed() %}After{% else %}Asked{% endif %}</b> <span>{{ c.now.as_deref().unwrap_or("")|plain }}</span></dd>
+      {%- else %}
+      <dd><span>{{ c.only()|plain }}</span></dd>
+      {%- endif %}
+      {%- endfor %}
+    </dl>
+  </details>
+  {%- endmatch %}
+  {%- endfor %}

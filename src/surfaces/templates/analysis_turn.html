@@ -1,0 +1,65 @@
+{#- One turn of the Analysis tab (Spec 6.7): what it ran on, what was asked,
+    what the turn did, the answer, and how unsure the model was. "Show where"
+    is an element of the browser's own, whose open state alone colours the
+    parts. `t` is a TurnView and `standing` a Standing. -#}
+<div class="the-turn">
+  {%- if let Some(ran) = t.ran %}
+  <p class="did">{{ ran }}</p>
+  {%- endif %}
+  <p class="chat-turn"><b>{{ t.asked_by }}</b>{% if let Some(asked) = t.asked %} <span>{{ asked }}</span>{% endif %}</p>
+  {%- let acts = &t.did %}
+  {% include "analysis_acts.html" %}
+  <div>
+    {%- if let Some(answer) = t.answer %}
+    <p class="talk-said{% if t.own %} own{% endif %}">{% for part in answer %}{% if part.unsure %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+    {%- endif %}
+    {%- for note in t.notes %}
+    <p class="did took">{{ note }}</p>
+    {%- endfor %}
+    {%- if let Some(took) = t.took %}
+    <p class="did took">{{ took }}</p>
+    {%- endif %}
+  </div>
+  {%- if !t.then.is_empty() %}
+  <p class="did">After the answer:</p>
+  {%- let acts = &t.then %}
+  {% include "analysis_acts.html" %}
+  {%- endif %}
+  {%- let sure = &t.sure %}
+  {%- if let Some(words) = sure.words %}
+  <div class="sure">
+    <p>{{ words }}{% if let Some(note) = sure.note %} <small>{{ note }}</small>{% endif %}{% if let Some(why) = sure.not_named %} <small>{{ why }}</small>{% endif %}</p>
+    {%- if sure.has_where() %}
+    <details class="where"><summary class="btn"><span>Show where</span><span>Hide where</span></summary>
+      {%- if !sure.in_answer.is_empty() %}
+      <p class="did">Unsure in the answer at:{% for text in sure.in_answer %} <mark>{{ text }}</mark>{% endfor %}</p>
+      {%- endif %}
+      {%- for parts in sure.others %}
+      <p class="did">Unsure in this text of the model's:</p>
+      <p class="said">{% for part in parts %}{% if part.unsure %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+      {%- endfor %}
+    </details>
+    {%- endif %}
+  </div>
+  {%- endif %}
+  <div class="folds">
+    {%- if !t.added.is_empty() %}
+    <details><summary>What this turn added for the model</summary>
+      <p>The standing instructions and the earlier turns of this conversation may stand before it.</p>
+      {%- for text in t.added %}
+      <p class="said">{{ text }}</p>
+      {%- endfor %}
+    </details>
+    {%- endif %}
+    {%- if !standing.texts.is_empty() || standing.missing.is_some() %}
+    <details><summary>Its standing instructions</summary>
+      {%- for text in standing.texts %}
+      <p class="said">{{ text }}</p>
+      {%- endfor %}
+      {%- if let Some(missing) = standing.missing %}
+      <p>{{ missing }}</p>
+      {%- endif %}
+    </details>
+    {%- endif %}
+  </div>
+</div>

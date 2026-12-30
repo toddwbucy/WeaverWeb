@@ -140,11 +140,25 @@ jobs:
         run: cargo fetch --locked
       - name: build
         run: cargo build --locked
+      # The program that Weaver Web starts for the Analysis tab, of the commit
+      # that the script pins. Its tests say `skipped:` without it, which the
+      # step after refuses.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: analysis
+        with:
+          path: ${{ runner.temp }}/analysis
+          key: analysis-ubuntu-22.04-${{ hashFiles('install/weaver-analysis.sh') }}
+      - name: the analysis program
+        if: steps.analysis.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/analysis"
+          install/weaver-analysis.sh "$RUNNER_TEMP/analysis"
       - name: test
         shell: bash
         env:
           DATABASE_URL: postgres://127.0.0.1:5432/weaver_web
           PGUSER: ci
+          WEAVER_ANALYSIS: ${{ runner.temp }}/analysis/weaver-analysis
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/test.log"

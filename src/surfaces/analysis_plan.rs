@@ -1,0 +1,218 @@
+//! conforms: web-a-replay-is-planned-and-not-started
+//!
+//! **Whether a turn that is marked Replay can be replayed** (Spec 6.7), as
+//! the analysis program plans it (`weaver-analysis-web-contract` section
+//! 2.8). The plan is shown and nothing is started.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+use super::analysis::{Seams, wall};
+use super::analysis_marks::Judged;
+use super::analysis_press::spelled;
+use super::analysis_turn::Exchange;
+use super::unshown::plain;
+use crate::analysis::Failed;
+use crate::conversations::{self, Conversation};
+use crate::store::{AgentId, Store};
+
+/// The mark that asks for a replay, by the contract.
+const REPLAY: &str = "replay";
+/// The name and the device that the plan is asked with. No replay begins
+/// under them, so they are nobody's.
+const NOBODYS: [&str; 4] = ["--as", "a-plan", "--devices", "0"];
+
+/// One line `replay`.
+#[derive(Deserialize)]
+struct Plan {
+    state: String,
+    reason: Option<String>,
+    why: Option<String>,
+    #[serde(default)]
+    runs_not_held: Vec<String>,
+    last_turn: Option<String>,
+}
+
+/// **What the page says of a replay of `turn`**, or none where nobody's
+/// Replay mark is in force there. `file` is the marks file, held by the
+/// caller.
+pub(super) async fn planned(
+    store: &Store,
+    seams: &Seams,
+    id: &AgentId,
+    conversation: &Conversation,
+    turn: &str,
+    file: &Path,
+    judged: &[Judged],
+) -> Option<String> {
+    let here = || judged.iter().filter(|j| j.mark.turn == turn);
+    if !here().any(|j| j.stands() && j.mark.mark == REPLAY) {
+        return None;
+    }
+    // A mark that no longer counts has a line of its own in the plan, by the
+    // same word.
+    let of_marks: Vec<&str> = here().filter_map(|j| j.reason.as_deref()).collect();
+    let desk = Desk {
+        seams,
+        id,
+        conversation,
+        turn,
+        of_marks,
+    };
+    let said = match desk.plan(store, file).await {
+        Ok(plan) => {
+            let last = match &plan.last_turn {
+                Some(last) => desk.began(last).await,
+                None => None,
+            };
+            plan.said(last)
+        }
+        Err(failed) => format!(
+            "Whether this turn can be replayed is not known. {}",
+            failed.said()
+        ),
+    };
+    Some(plain(&said))
+}
+
+struct Desk<'a> {
+    seams: &'a Seams,
+    id: &'a AgentId,
+    conversation: &'a Conversation,
+    turn: &'a str,
+    of_marks: Vec<&'a str>,
+}
+
+impl Desk<'_> {
+    /// **The plan, asked with this conversation alone**, and once more with
+    /// those that hold its standing instructions where the program names
+    /// them.
+    async fn plan(&self, store: &Store, file: &Path) -> Result<Plan, Failed> {
+        let first = self.asked(file, &[]).await?;
+        if first.runs_not_held.is_empty() {
+            return Ok(first);
+        }
+        let beside = conversations::called(store, self.id, &first.runs_not_held).await;
+        let beside = beside.map_err(|e| {
+            tracing::error!("the earlier conversations of a plan could not be read: {e:#}");
+            Failed::Unread
+        })?;
+        match beside.is_empty() {
+            true => Ok(first),
+            false => self.asked(file, &beside).await,
+        }
+    }
+
+    async fn asked(&self, file: &Path, beside: &[Conversation]) -> Result<Plan, Failed> {
+        let of = beside.iter().chain([self.conversation]);
+        let records = of.map(|c| c.record(&self.seams.trace_store, self.id));
+        let options = [&self.of_turn(self.turn)[..], &NOBODYS[..]].concat();
+        let args = ["replay-plan", spelled(file)?];
+        let program = &self.seams.program;
+        let answer = program.ask_of(&args, records.collect(), &options, None);
+        let plans = answer.await?.of::<Plan>("replay")?;
+        let of_mark = |plan: &Plan| {
+            (plan.reason.as_deref()).is_some_and(|word| self.of_marks.contains(&word))
+        };
+        let plan = plans.into_iter().find(|plan| !of_mark(plan));
+        plan.ok_or_else(|| {
+            let how = "its answer lacks the plan it was asked for";
+            tracing::error!("the analysis program failed: {how}");
+            Failed::Broke(how.to_owned())
+        })
+    }
+
+    fn of_turn<'a>(&'a self, turn: &'a str) -> [&'a str; 4] {
+        ["--run", &self.conversation.run, "--turn", turn]
+    }
+
+    /// When `turn` began, or none where that cannot be read.
+    async fn began(&self, turn: &str) -> Option<String> {
+        let record = self.conversation.record(&self.seams.trace_store, self.id);
+        let options = [&self.of_turn(turn)[..], &["--brief"]].concat();
+        let program = &self.seams.program;
+        let answer = program
+            .ask_of(&["chat"], vec![record], &options, None)
+            .await;
+        let exchange = answer.ok()?.of::<Exchange>("exchange").ok()?.pop()?;
+        Some(
+            wall(exchange.started_wall_ms)?
+                .format("%-d %B, %H:%M UTC")
+                .to_string(),
+        )
+    }
+}
+
+impl Plan {
+    /// **The plan in a sentence.** `last` is when the last turn began that
+    /// can be replayed. A word that this page does not know shows the
+    /// program's sentence as it stands.
+    fn said(&self, last: Option<String>) -> String {
+        if self.state == "ready" {
+            return "This turn can be replayed. No replay starts from this page yet.".to_owned();
+        }
+        let why = match self.reason.as_deref() {
+            Some("prompt_run_not_held") => "its standing instructions were given in an earlier conversation, and the trace of that one is not kept.".to_owned(),
+            Some("prompt_not_known") => "the trace does not show which standing instructions it had.".to_owned(),
+            Some("not_asked") => "the model was not asked anything in it.".to_owned(),
+            Some("context_not_known") => "the trace does not say what the model was given after its context was emptied.".to_owned(),
+            Some("record_open") => "the trace that it needs has no end. It gets one when the agent is unloaded, and never where the agent broke off before that.".to_owned(),
+            Some("run_plays_on") => return "This conversation was cut from another, and it is not yet possible to go back in it.".to_owned(),
+            Some("record_broken") => "a part of the trace that it needs is missing.".to_owned(),
+            Some("too_long") => match (&self.last_turn, last) {
+                (Some(_), Some(at)) => format!("the conversation up to here is too long. The last turn that can be began on {at}."),
+                (Some(_), None) => "the conversation up to here is too long. An earlier turn can be.".to_owned(),
+                (None, _) => "the conversation is too long from its first turn on, so no turn of it can be.".to_owned(),
+            },
+            _ => match &self.why {
+                Some(why) => return format!("This turn cannot be replayed. The analysis program says: {why}"),
+                None => "the analysis program does not say why.".to_owned(),
+            },
+        };
+        format!("This turn cannot be replayed: {why}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Each word of the contract's list has a sentence of its own**, and a
+    /// word that is not on it, or none, shows the program's sentence.
+    #[test]
+    fn every_reason_has_its_sentence() {
+        let said = |line: &str, last: Option<&str>| {
+            let plan: Plan = serde_json::from_str(line).unwrap();
+            plan.said(last.map(str::to_owned))
+        };
+        let of = |word: &str| {
+            let line =
+                format!(r#"{{"state":"refused","reason":"{word}","why":"the program's own"}}"#);
+            said(&line, None)
+        };
+        for (word, holds) in [
+            ("prompt_run_not_held", "that one is not kept"),
+            ("prompt_not_known", "which standing instructions"),
+            ("not_asked", "not asked anything"),
+            ("context_not_known", "after its context was emptied"),
+            ("too_long", "no turn of it can be"),
+            ("record_open", "has no end"),
+            ("record_broken", "is missing"),
+            ("run_plays_on", "cut from another"),
+        ] {
+            let said = of(word);
+            assert!(
+                said.contains(holds) && !said.contains("own"),
+                "{word}: {said}"
+            );
+        }
+        for word in ["run_in_pieces", "not_replayable", "a_later_word"] {
+            assert!(of(word).ends_with("says: the program's own"), "{word}");
+        }
+        let long = r#"{"state":"refused","reason":"too_long","last_turn":"t-9"}"#;
+        assert!(said(long, Some("2 May, 16:41 UTC")).ends_with("began on 2 May, 16:41 UTC."));
+        assert!(said(long, None).ends_with("An earlier turn can be."));
+        assert!(said(r#"{"state":"refused"}"#, None).ends_with("does not say why."));
+    }
+}

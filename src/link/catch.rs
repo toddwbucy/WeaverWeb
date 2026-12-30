@@ -392,7 +392,8 @@ impl Catch {
         let catch = Self::open_inner(store, cfg, alerts, windows, RETRY, ASK_SETTLES).await?;
         // **Old traces are read behind the catch** (Spec 7.13), by a task
         // that neither the start nor the stop waits for.
-        tokio::spawn(crate::trace_reader::run(reads, dir, stopping));
+        let pace = crate::trace_reader::PACE;
+        tokio::spawn(crate::trace_reader::run(reads, dir, pace, stopping));
         Ok(catch)
     }
 
@@ -1569,10 +1570,13 @@ async fn recover_feed(
                 row.file_bytes = length(&path);
                 match tails.get(&path).and_then(|t| t.as_ref()) {
                     Some((n, ..)) if run.run_n <= to => {
+                        // **Open again**, whether its `end` or the next
+                        // `run` line had closed it: its lines come again.
                         if run.last_n > *n {
                             row.last_n = *n;
                             row.end_reason = None;
                             row.end_hash = None;
+                            row.closed = false;
                         }
                     }
                     // A run that starts past the line the files
@@ -1582,6 +1586,7 @@ async fn recover_feed(
                         row.last_n = run.run_n;
                         row.end_reason = None;
                         row.end_hash = None;
+                        row.closed = false;
                         row.file_bytes = 0;
                     }
                 }

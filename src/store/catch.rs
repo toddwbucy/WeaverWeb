@@ -328,7 +328,9 @@ async fn keep_point(
 
 /// **The lines past a set-back's ends, taken back from the list** (Spec
 /// 7.13), after the runs' rows carry their new ends: a row both of whose
-/// lines are gone is removed, and another loses only the part that is.
+/// lines are gone is removed, and another loses only the part that is. The
+/// position it covers stays: it is the save point's own, and the line that is
+/// left names the same bytes.
 async fn unsay_points(tx: &mut sqlx::PgConnection, feed_id: &str) -> anyhow::Result<()> {
     const PAST: &str = "(SELECT last_n FROM trace.run r WHERE r.feed_id = p.";
     let made = format!("p.made_line > {PAST}made_feed AND r.run_n = p.made_run)");
@@ -922,7 +924,8 @@ impl Store {
         for run in runs {
             sqlx::query(
                 "UPDATE trace.run SET last_n = $3, end_reason = $4, end_hash = $5, \
-                 file_bytes = $6, state_lost = CASE WHEN state_lost <= $3 THEN state_lost END, \
+                 file_bytes = $6, closed = $7, \
+                 state_lost = CASE WHEN state_lost <= $3 THEN state_lost END, \
                  load_line = CASE WHEN load_line <= $3 THEN load_line END, \
                  from_save_point = CASE WHEN load_line <= $3 THEN from_save_point END, \
                  reset_run = CASE WHEN load_line <= $3 THEN reset_run END, \
@@ -944,6 +947,7 @@ impl Store {
             .bind(&run.end_reason)
             .bind(&run.end_hash)
             .bind(run.file_bytes as i64)
+            .bind(run.closed)
             .execute(&mut *tx)
             .await?;
         }

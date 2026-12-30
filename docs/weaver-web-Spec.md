@@ -14177,7 +14177,8 @@ files hold was acknowledged, so the service still holds it. A number below that 
 holds outside every run, as a skip or a `gone` leaves, is read as missing, so the rule errs
 toward saying a loss. The feed's row is set back to the last line its
 files hold (its number, hash and body, and the feed file's length), each run's row to what
-its file holds, a run whose `end` the files lost open again, and a run that starts past that
+its file holds, a run whose `end` the files lost open again, as is a run that a later `run`
+line had closed and whose own lines the files lost, and a run that starts past that
 line read as not yet caught until its `run` line comes again, and where a new instance
 closes it first, said as a run whose lines were not caught; no break is kept, and
 `feed_next` names that line, so the service carries the rest again. **A packed run has no
@@ -14854,7 +14855,9 @@ command that gives it, so nothing is half moved. Weaver Web keeps the list in tw
   - where it was made, by the feed, the run and the line, with the file name the agent gave it and
     the time of the line; none of these where Weaver Web only heard of it from a later load;
   - the trace position it covers, by the run's name, the sequence and the turn. That run is not
-    always the one that made it: a run that stored nothing makes a save point of the run before;
+    always the one that made it: a run that stored nothing makes a save point of the run before.
+    The position belongs to the bytes the digest names, so the line that makes the save point and
+    a load that names it say the same one, and it stands while either line does;
   - where Weaver Web first heard of it from a load, by the feed, the run and the line.
 - **On the run's row**, what its lines say:
   - of its `load`: the line; the save point it started from; the run that did not end cleanly with
@@ -14879,7 +14882,8 @@ the acknowledgement waits for, so a stop never leaves one without the other. Whe
 run back to a shorter file (section 7.11), the same write takes back what the lines past that end
 had said. Where the last save point is taken back in this way, the row says that the run is to be
 read again, since an earlier one may stand in it. **Old traces are read once**: at the server's
-start and once an hour, one file at a time, at low speed and line by line, and the row says when a
+start and once an hour, one file at a time, line by line and at low speed, with a pause after each
+MiB and after each run, and the row says when a
 file is done. A run is read once no line can still come for it (rule 1 below), and what is read
 takes the place of what the row said. A stop begins that file again. **A run whose file cannot be
 read stays unread**, is logged by its number and the kind of the error, and is tried again at the
@@ -18756,6 +18760,7 @@ ran.
 | a file is cut back to what was committed before anything is appended to it, and where it cannot be the batch fails (section 7.11) | `a_cut_back_that_failed_is_cut_again_before_a_write` in `src/link/catch_tests.rs`: drop the check of the file's length before a write, and line 4 is in the run's file twice (measured 2026-12-20) |
 | at the server's start a file shorter than its row where a file still holds the catalog's last line, and a feed's folder gone, are each a `lost` break, a mark and an alert, said once across starts (section 7.11, migration `0080`) | `at_start_a_file_short_of_its_row_and_a_folder_gone_are_lost_and_said` in `src/link/catch_tests.rs`: skip the check of a file's length against its row, and the short run's file has no break; mark and raise a loss already kept, and the second start's window holds its mark (measured 2026-12-20) |
 | a feed committed and then cut back, its catalog ahead of every file, is set back to what the files hold with no break, and the lines carried again are kept once (section 7.11) | `at_start_a_feed_committed_and_cut_back_is_set_back_and_carried_again` in `src/link/catch_tests.rs`: never set a feed back, and the start keeps two `lost` breaks (measured 2026-12-20) |
+| a run that a later `run` line closed is open again where the feed is set back into it, and its lines carried again go to its own file (section 7.11) | `at_start_a_run_closed_by_the_next_and_set_back_into_is_open_again` in `src/link/catch_tests.rs`: leave `closed` on the row of a run set back, and its line goes to the feed's own file (measured 2026-12-30) |
 | a feed is set back only where every line missing is past the last line its files hold; a line missing below it is lost, for each short file (section 7.11) | `at_start_a_line_missing_below_the_highest_held_is_lost_and_nothing_set_back` in `src/link/catch_tests.rs`: set a feed back whatever is missing, and the start keeps no break (measured 2026-12-20) |
 | a fault in one feed's files at the start is that agent's `lost` break and alert, and the start goes on for every other agent (section 7.11) | `at_start_a_damaged_file_is_its_agents_loss_and_the_start_goes_on` in `src/link/catch_tests.rs`: let a fault in a feed's files stop the start, and the catch does not open (measured 2026-12-20) |
 | a feed's files stand in its agent's folder, and a store laid out by feed is moved into the agents' folders once at the start, a feed already moved left and read whole with no loss said; a feed whose folder stands at both places refuses the start, both named, neither touched (section 7.11) | `at_start_a_store_laid_out_by_feed_is_moved_into_the_agents_folders` in `src/link/catch_tests.rs`: drop the move from the start, and karl's feed still stands at its old place; `at_start_a_feed_at_both_places_refuses_the_start_naming_both`: drop the check of the new place, and the start's refusal is the rename's, naming neither as the feed's two places (each measured 2026-12-22) |

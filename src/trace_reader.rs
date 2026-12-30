@@ -3,8 +3,8 @@
 //! its lines say takes the place of what the row said.
 //!
 //! One task for the server, at its start and once an hour, one file at a
-//! time, at low speed: a step of lines, then a pause, so it does not take the
-//! disk from the catch. It holds one line in memory and reads through
+//! time, at low speed: a pause after each step of lines and after each run,
+//! so it does not take the disk from the catch. It holds one line in memory and reads through
 //! [`RunBytes`], never past the row's `file_bytes`. A file that is missing,
 //! short or not readable leaves its run unread for the next pass. It raises
 //! no alert, and nothing of a line enters a log line (Spec 6.6).
@@ -26,7 +26,7 @@ use crate::trace_facts::{Point, RunFacts};
 pub(crate) struct Pace {
     /// The bytes of one step, which ends at the line that passes them.
     pub(crate) step: u64,
-    /// The pause after each step.
+    /// The pause after each step, and after each run.
     pub(crate) pause: Duration,
     /// How long between passes.
     pub(crate) every: Duration,
@@ -41,14 +41,26 @@ pub(crate) const PACE: Pace = Pace {
 
 /// **The server's task**: a pass at the start and one each hour, until the
 /// server stops.
-pub(crate) async fn run(store: Store, dir: PathBuf, mut stopping: watch::Receiver<bool>) {
-    while !*stopping.borrow() {
-        pass(&store, &dir, PACE, &mut stopping).await;
-        tokio::select! {
-            _ = tokio::time::sleep(PACE.every) => {}
-            _ = stopping.changed() => return,
+pub(crate) async fn run(
+    store: Store,
+    dir: PathBuf,
+    pace: Pace,
+    mut stopping: watch::Receiver<bool>,
+) {
+    loop {
+        pass(&store, &dir, pace, &mut stopping).await;
+        if stopped_within(pace.every, &mut stopping).await {
+            return;
         }
     }
+}
+
+/// Wait `time`, or answer `true` as soon as the server stops. A stop that was
+/// already seen counts, so no later wait sleeps past it.
+async fn stopped_within(time: Duration, stopping: &mut watch::Receiver<bool>) -> bool {
+    tokio::time::timeout(time, stopping.wait_for(|stop| *stop))
+        .await
+        .is_ok()
 }
 
 /// **One pass** over the runs to read, oldest first. A stop ends it, and the
@@ -96,6 +108,10 @@ pub(crate) async fn pass(
                 run.run_n,
                 run.feed_id
             );
+        }
+        // Many short runs one after another are as much reading as a long one.
+        if stopped_within(pace.pause, stopping).await {
+            return;
         }
     }
 }
@@ -193,12 +209,8 @@ async fn read(
         if done {
             return Ok(Some((scan.facts, scan.points)));
         }
-        if *stopping.borrow() {
+        if stopped_within(pace.pause, stopping).await {
             return Ok(None);
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(pace.pause) => {}
-            _ = stopping.changed() => return Ok(None),
         }
     }
 }

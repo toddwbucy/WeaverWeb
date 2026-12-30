@@ -38,7 +38,7 @@
   <div class="body">
   <h3>Tables</h3>
   {%- if let Some(why) = l.unreadable %}
-  <p class="refusal" id="unreadable">{{ why }}</p>
+  <p class="note read" role="alert" id="unreadable">{{ why }}</p>
   {%- endif %}
   <ul class="schema-list" id="tables">
     {%- for t in l.tables %}

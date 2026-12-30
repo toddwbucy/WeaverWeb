@@ -17,8 +17,8 @@ use crate::passkeys_tests::authenticator;
 use crate::schema_file::{self, TEMPLATE_1_V2};
 use crate::store::schema::{NEW, SAVE, STAGE, TEMPLATE_1_SCHEMA, TEMPLATE_1_V2_VERSION};
 use crate::store::{AgentId, Store};
-use crate::surfaces::cycle_schema::{FILE_PATH, STAGE_PATH, UNREADABLE};
-use crate::surfaces::prepare_schema::{NONE_STAGED, OBSERVER_SAID, ROWS_LATER};
+use crate::surfaces::cycle_schema::{FILE_PATH, STAGE_PATH};
+use crate::surfaces::prepare_schema::{NONE_STAGED, OBSERVER_SAID, ROWS_LATER, UNREADABLE};
 use crate::verbs_tests::{Operated, operated};
 
 /// karl operated, bea holding `operator` on it, cay `observer`, and dee a
@@ -274,7 +274,7 @@ async fn a_version_saved_before_todays_rules_loads() {
 }
 
 /// **A version that no longer reads says so**: stored bytes that are no
-/// schema file list no table, and the page says why in the column's words.
+/// schema file list no table, and the page says why.
 ///
 /// Perturbation (measured 2026-12-30): in `prepare_schema::shown_view`,
 /// leave the sentence out, and the list is empty with no reason.
@@ -287,9 +287,10 @@ async fn a_version_that_does_not_read_says_so() {
     let at = format!("{}?version={kept}", page_of(&o.karl));
     let (status, _, page) = plain(&o.rig.app, "GET", &at, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    let said = format!("<p class=\"refusal\" id=\"unreadable\">{UNREADABLE}</p>");
+    let said = format!("<p class=\"note read\" role=\"alert\" id=\"unreadable\">{UNREADABLE}</p>");
     assert!(page.contains(&said), "{page}");
-    let (_, _, page) = plain(&o.rig.app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
+    let reads = format!("{}?version={TEMPLATE_1_V2_VERSION}", page_of(&o.karl));
+    let (_, _, page) = plain(&o.rig.app, "GET", &reads, None, &o.bea_session).await;
     assert!(!page.contains("id=\"unreadable\""), "{page}");
 }
 

@@ -3,9 +3,10 @@
 //!
 //! **The schema's save, stage and version logic** (Spec 6.4, 6.5 act c):
 //! the data cycle's left column (`surfaces::cycle_schema`), the one page
-//! that edits a schema, writes through this module. The page of a table's
-//! rows (`surfaces::prepare_schema`) reads its identity shapes and its
-//! words for a refused staging from here.
+//! that edits a schema, writes through this module, and the Workbench's
+//! State step stages through it. The page of a table's rows
+//! (`surfaces::prepare_schema`) reads its identity shapes and a table's
+//! words from here.
 //!
 //! - **The forms**: each form's fields read strictly, every field at most
 //!   once ([`fields`]); the whole file's ([`parse_file`]), the Structure

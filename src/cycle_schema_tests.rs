@@ -270,7 +270,8 @@ const UNPROVED: &str = "SELECT id FROM nowhere WHERE label = :label";
 /// The note of the query forms the lay refuses stands where a table takes a
 /// running agent's rows, and not on template 1. Perturbation (measured
 /// 2026-12-30): in `cycle_schema::column`, draw it whatever the file
-/// declares, and template 1's column carries it.
+/// declares, and template 1's column carries it; count no table in the
+/// bounds' line, and the version's own numbers are not found.
 ///
 /// Perturbations: in the page's template, draw a form in the State lane
 /// beside the link, and the lanes hold a form (measured 2026-12-24); in
@@ -389,6 +390,25 @@ async fn the_schema_column_draws_the_library_and_the_parts_and_asks_nothing() {
     );
     assert!(
         page.contains("only the kinds named; turn.started: request"),
+        "{page}"
+    );
+    // The version against the file's bounds, and the way to its rows.
+    let fixed = fixture();
+    let file = schema_file::parse(fixed.as_bytes()).unwrap();
+    assert!(
+        page.contains(&format!(
+            "This version holds {} of 32 tables and {} of 32 named queries, in {} of 65536 bytes.",
+            file.tables.len(),
+            file.queries.len(),
+            fixed.len()
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<a href=\"/agents/{}/prepare/schema\">Rows and install</a>",
+            r.o.karl
+        )),
         "{page}"
     );
     // The fixture lays a named append, so the note is drawn.
@@ -1292,7 +1312,8 @@ async fn a_version_that_does_not_read_offers_no_add_and_no_template() {
 ///
 /// Perturbations (measured 2026-12-30): keep no name on a refusal, and the
 /// field is empty; take the newest version's bytes, and the template made
-/// from an older one holds others.
+/// from an older one holds others; say no newest number in the library, and
+/// its pills are empty.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -1330,6 +1351,15 @@ async fn a_new_template_is_made_from_the_column() {
     assert_eq!(version.based_on.as_deref(), Some(TEMPLATE_1_VERSION));
     let (_, _, page) = plain(&r, "GET", &column(&r, "schema", &made), None, &bea).await;
     assert!(page.contains("Loaded: Nodes v1 "), "{page}");
+    // The library names each template with its newest number.
+    for (name, newest) in [("Nodes", "v1"), ("Template 1", "v2")] {
+        assert!(
+            page.contains(&format!(
+                "<span>{name}</span> <span class=\"pill\">{newest}</span>"
+            )),
+            "{name}: {page}"
+        );
+    }
 
     let (status, _, page) = plain(&r, "POST", &new_at, form("nodes"), &bea).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
@@ -2220,7 +2250,8 @@ async fn a_forms_save_keeps_the_search_index_and_the_rules() {
 ///
 /// Perturbations (measured 2026-12-30): keep no `access` in
 /// `schema_edit::with_table`, and the saved file loses it; say none of it on
-/// the form, and the sentence is not found.
+/// the form, and the sentence is not found; leave out what a write is for,
+/// and its `about` is not found.
 #[tokio::test]
 async fn the_editor_says_each_tables_access() {
     use weaver_link::examples::MARKED;
@@ -2237,6 +2268,8 @@ async fn the_editor_says_each_tables_access() {
         "2 columns, key id. read only: the running agent may read its rows",
         "id=\"schema-writes\"",
         "changes one row of notes, given id, rule",
+        // What the file says the write is for.
+        "<br><span class=\"note read\">Another text for one note.</span>",
     ] {
         assert!(page.contains(said), "{said}: {page}");
     }

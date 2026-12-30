@@ -8882,7 +8882,7 @@ versions. A version is staged for an agent, and its tables' rows are kept beside
 the staged version on the agent and installing its rows is the move (section 7.9), asked from
 the page's Move pane; until a lay is answered a staged version is replaceable. **Once a
 version is laid, a lay of another is refused before it is sent, and a staging of another is
-refused** (409, said in the Stage pane), since a changed schema is a new agent, and Install
+refused** (409, said on the page that asked it), since a changed schema is a new agent, and Install
 state judges the rows against the version laid. A lay made outside this server, from a root
 shell, is not known here: the page names no version laid and the agent refuses a lay of
 another `laid`.
@@ -9897,7 +9897,9 @@ stands at `open=schema`, on the version `version` names, else the one staged, el
 an unknown one 404. It holds:
 
 - the library with Load this version; where a table takes a running agent's rows or is hidden,
-  the note of the query forms the lay refuses (section 7.9); the loaded version's tables and
+  the note of the query forms the lay refuses (section 7.9); the `about` of each query, append,
+  prepared write and rule; the version's tables, queries and bytes against the file's bounds; a
+  link to the page of rows and install; the loaded version's tables and
   named queries as links,
   and its named appends and its election said; and the three sources, each named: the version
   loaded, the one staged, and the one this server's record of the lays says is laid;

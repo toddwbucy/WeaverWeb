@@ -47,7 +47,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::post;
 
 use crate::link::register::Agent;
-use crate::schema_file::{self, SchemaFile};
+use crate::schema_file::{self, FILE_BOUND, QUERIES_BOUND, SchemaFile, TABLES_BOUND};
 use crate::store::schema::{
     SchemaVersion, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, VersionSource, WRITE_LINE,
 };
@@ -369,6 +369,9 @@ pub(crate) struct PartLink {
     pub(crate) href: String,
     pub(crate) name: String,
     pub(crate) said: String,
+    /// What the file says the part is for; none for a table, whose form
+    /// holds it.
+    pub(crate) about: Option<String>,
     /// A query that does not prove: why.
     pub(crate) refused: Option<String>,
 }
@@ -399,6 +402,10 @@ pub(crate) struct Overview {
     pub(crate) writes: Vec<PartLink>,
     pub(crate) rules: Vec<PartLink>,
     pub(crate) election_said: String,
+    /// The version against the bounds of a schema file.
+    pub(crate) bounds_said: String,
+    /// The page of the tables' rows and the install.
+    pub(crate) rows_href: String,
     pub(crate) file_href: String,
     /// The staged version's identity as the stage form carries it, empty
     /// for none.
@@ -869,6 +876,7 @@ pub(crate) async fn column(
                                 file.access(&t.name).said()
                             )
                         },
+                        about: None,
                         refused: None,
                     })
                     .collect(),
@@ -896,6 +904,7 @@ pub(crate) async fn column(
                                 Some(Ok(said)) => said.clone(),
                                 _ => String::new(),
                             },
+                            about: q.about.clone(),
                             refused: verdict.and_then(Result::err),
                         }
                     })
@@ -915,6 +924,7 @@ pub(crate) async fn column(
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         ),
+                        about: a.about.clone(),
                         refused: None,
                     })
                     .collect(),
@@ -925,6 +935,7 @@ pub(crate) async fn column(
                         href: String::new(),
                         name: w.name.clone(),
                         said: w.said(),
+                        about: w.about.clone(),
                         refused: None,
                     })
                     .collect(),
@@ -935,10 +946,18 @@ pub(crate) async fn column(
                         href: String::new(),
                         name: r.name.clone(),
                         said: rule_said(r),
+                        about: r.about.clone(),
                         refused: None,
                     })
                     .collect(),
                 election_said: election_said(&file),
+                bounds_said: format!(
+                    "This version holds {} of {TABLES_BOUND} tables and {} of {QUERIES_BOUND} named queries, in {} of {FILE_BOUND} bytes.",
+                    file.tables.len(),
+                    file.queries.len(),
+                    loaded.text.len()
+                ),
+                rows_href: format!("/agents/{agent}/prepare/schema"),
                 file_href: at(&Item::File),
                 staged_read: kept.staged_read.clone().unwrap_or_else(|| {
                     staged

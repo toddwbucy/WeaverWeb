@@ -32,7 +32,7 @@ use crate::store::Store;
 use crate::store::claude_conversation::TurnPage;
 use crate::store::schema::{SchemaVersion, TEMPLATE_1_SCHEMA, Template as Kept, WRITE_LINE};
 use crate::surfaces::claude_conversation::{ClaudePanel, ConversationView, conversation_of};
-use crate::surfaces::cycle_schema::{Item, UNREADABLE, column_href};
+use crate::surfaces::cycle_schema::{Item, column_href};
 use crate::surfaces::reading::{Seams, fault, not_found, readable};
 #[cfg(not(feature = "schema"))]
 use crate::surfaces::schema_edit::NOT_PROVED_HERE;
@@ -152,6 +152,9 @@ struct Shown {
     /// Why no table is listed, where the version does not read.
     unreadable: Option<&'static str>,
 }
+
+/// **Why a version that no longer reads lists no table.**
+pub const UNREADABLE: &str = "This version was saved under an older rule and does not read under today's, so it lists no table. The whole file, on the data cycle, shows its bytes.";
 
 /// **The staged pill**: the template's name and version, what it is based
 /// on, and its proof.

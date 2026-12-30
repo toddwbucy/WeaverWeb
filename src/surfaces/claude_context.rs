@@ -120,11 +120,10 @@ pub const NO_RECORD: &str = "No deployment record is confirmed for this agent ye
 /// What the note says where no loop is saved.
 pub const NO_LOOP: &str = "No loop is saved: this agent's first loop is still to be built, from the steps drawn on the board.";
 
-/// **What the board's places mean**, said once before the items where the
-/// board holds any object or drawn card: the units, the origin and which
-/// way each coordinate grows (`src/surfaces/loop_board.rs` draws the board
-/// with the gate's left edge at 0 and the frame's top near it), and that a
-/// place is the centre of the item's symbol (migration `0050`).
+/// **What a kept place means**, said once before the items where the
+/// drawing holds any object or drawn card: the units, the origin and which
+/// way each coordinate grows, and that a place is the centre of the item's
+/// symbol (migration `0050`).
 pub const PLACES_SAID: &str = "Places on the Loop page's board are in the board's own drawing units: x counts rightward from the board's left edge, where the gate stands, and y counts downward from its top; each runs from 0 to 8000. A place is the centre of the item's symbol, where a person moved it. An item no person has placed stands where the board lays it out: the assembly's objects in calling order, then the other objects by name, then the drawn cards by name, one row each, top to bottom.";
 
 /// What an item no person has placed says of its place.

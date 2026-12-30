@@ -447,7 +447,6 @@ label { font: var(--type-label); color: var(--dim); }
 .strip-tabs a { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); color: var(--dim); text-decoration: none;
   border: 1px solid transparent; border-bottom: 0; border-radius: var(--r-ctl) var(--r-ctl) 0 0; margin-bottom: -1px; }
 .strip-tabs a.here { color: var(--fg); background: var(--panel); border-color: var(--line); font-weight: 600; }
-.strip-tabs .gate-mark { width: 26px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .strip-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4) var(--space-2);
   border-bottom: 1px solid var(--line-soft); }
 .strip-head h2 { margin: 0; font: var(--type-pane-title); }

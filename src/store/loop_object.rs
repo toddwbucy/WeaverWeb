@@ -552,10 +552,10 @@ pub fn check_step_name(name: &str) -> Result<(), Refused> {
 
 /// **What a draft's card lacks**, each said (CodeRabbit on #384, round 3).
 pub const LACKS_START: &str =
-    "Its start: no flow wire runs into it, from turn in or a step; draw one.";
+    "Its start: From is empty and no flow wire of the drawing runs into it; write it in From.";
 pub const LACKS_END: &str =
-    "Its end: no flow wire runs out of it, to turn ends or a step; draw one.";
-pub const LACKS_LEG: &str = "A leg: draw at least one in its next version.";
+    "Its end: To is empty and no flow wire of the drawing runs out of it; write it in To.";
+pub const LACKS_LEG: &str = "A leg: write at least one in Its legs.";
 
 /// **Whether a draft's card takes the drafts' save** (CodeRabbit on
 /// #384, rounds 3 and 4; Spec 6.3), its empty ends already taken from its
@@ -604,8 +604,9 @@ pub fn draft_held(name: &str, card: &Card, filled: &Card) -> DraftHeld {
 /// **What a draft is told where its wires would take an end from a step
 /// named for a fixed piece** (CodeRabbit on #384, round 5).
 pub fn wired_end_fixed(side: &str, step: &str) -> String {
+    let field = if side == "start" { "From" } else { "To" };
     format!(
-        "Its {side} would be the step {step}, whose name is a fixed piece's word on the board, so the card would meet that piece and not the step; draw its {side} from another step."
+        "Its {side} would be the step {step}, whose name is a fixed piece's word, so the card would meet that piece and not the step; write its {side} in {field}, naming another step."
     )
 }
 
@@ -613,7 +614,7 @@ pub fn wired_end_fixed(side: &str, step: &str) -> String {
 /// difference.
 pub fn fixed_piece_name(name: &str) -> String {
     format!(
-        "The name {name} is a fixed piece's word on the board, so no step is named so; name the step otherwise."
+        "The name {name} is a fixed piece's word, so no step is named so; name the step otherwise."
     )
 }
 

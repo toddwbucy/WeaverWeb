@@ -221,7 +221,10 @@ async fn which_loop_ran_is_said_from_the_row() {
 
 /// **The agent page links its loop page**, under the Declare pane, for
 /// every grant holder: the agent page drawing its data cycle (Spec 6.5,
-/// act (e), R1), and the panes page, where the wire file is.
+/// act (e), R1), and the panes page, where the loop's saved versions are.
+///
+/// Perturbation (measured 2026-12-30): call the data cycle's page "its
+/// agent page" again, and the sentence is not found.
 #[tokio::test]
 async fn the_agent_page_links_its_loop_page() {
     let Some(o) = operated(&["show"]).await else {
@@ -239,7 +242,7 @@ async fn the_agent_page_links_its_loop_page() {
     let declare = page.find("id=\"declaration\"").expect("the Declare pane");
     let link = page
         .find(&format!(
-            "<a href=\"/agents/{}/cycle\">its agent page</a>, and the wire file it runs is on <a href=\"/agents/{}/loop/panes\">the loop's page</a>",
+            "Its data cycle is drawn on <a href=\"/agents/{}/cycle\">a page of its own</a>, and the saved versions of its loop are on <a href=\"/agents/{}/loop/panes\">the loop's page</a>.",
             o.karl, o.karl
         ))
         .expect("the link");

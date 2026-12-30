@@ -1,9 +1,8 @@
 //! conforms: web-each-contract-the-board-names-is-carried-or-said-not-carried
 //!
-//! **The contracts the board names** (Spec 6.3, the board as the agent's
-//! business process; the brief of 2026-12-08): each fixture and connector
+//! **The platform's contracts** (Spec 6.3; the brief of 2026-12-08): each fixture and connector
 //! of the platform carries the WeaverAgent contracts that govern it, and
-//! its one Contract card says each one's document ID, status,
+//! its card, as a send tied to the piece carries it, says each one's document ID, status,
 //! version, what crosses it and where Weaver Web read it.
 //!
 //! **Read from copies Weaver Web carries**, taken byte for byte from
@@ -196,23 +195,6 @@ pub const CONTRACTS: [Contract; 11] = [
     },
 ];
 
-/// **What the tee's Contract card quotes** (child 8 of the board as the
-/// agent's business process): each passage the card cites, its document,
-/// its section and its words, quoted only as the carried copy says them
-/// (a test finds each in its copy, its line breaks read as spaces).
-pub const TEE_CITES: [(&str, &str, &str); 2] = [
-    (
-        "weaver-harness-loop-contract",
-        "section 2.2",
-        "the state tee carries that event whole under every election",
-    ),
-    (
-        "weaver-harness-loop-contract",
-        "section 2.2",
-        "Nothing enters state except off the tee",
-    ),
-];
-
 /// **The contract by its document ID**.
 pub fn contract(id: &str) -> Option<&'static Contract> {
     CONTRACTS.iter().find(|c| c.id == id)
@@ -392,39 +374,5 @@ mod tests {
             ]
         );
         assert!(ids("harness").contains(&"weaver-harness-trace-contract"));
-    }
-
-    /// **Every passage the tee's card quotes is in its carried copy**, its
-    /// line breaks read as spaces, under the section the card names (child
-    /// 8 of the board as the agent's business process).
-    ///
-    /// Perturbation: cite a passage the copy does not hold, and it fails.
-    #[test]
-    fn the_tees_card_quotes_its_copies() {
-        let flat = |b: &[u8]| {
-            std::str::from_utf8(b)
-                .expect("a copy is text")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        for (id, section, words) in TEE_CITES {
-            let c = contract(id).expect("a cited contract is listed");
-            let copy = flat(c.copy.expect("a cited contract is carried"));
-            let at = copy
-                .find(words)
-                .unwrap_or_else(|| panic!("{id} does not say: {words}"));
-            let number = section.trim_start_matches("section ");
-            let heading = copy[..at]
-                .rfind("## ")
-                .map(|h| &copy[h + 3..])
-                .and_then(|h| h.split_whitespace().next())
-                .unwrap_or_default();
-            assert!(
-                heading.trim_end_matches('.') == number,
-                "{id}: {words} stands under {heading}, not {section}"
-            );
-            assert!(of_part("tee").iter().any(|c| c.id == id), "{id}");
-        }
     }
 }

@@ -49,6 +49,9 @@
   <ol class="legs">{% for leg in o.legs %}<li class="mono">{{ leg }}</li>{% endfor %}</ol>
   <p class="note{% if !o.passed %} read{% endif %}">{{ o.tested }}</p>
   {%- if drafts && draft.offered %}
+  <p><a href="/agents/{{ agent_id }}/loop/drafts/{{ o.name }}">Edit its code by hand</a></p>
+  {%- endif %}
+  {%- if drafts && draft.offered %}
   <form method="post" action="/agents/{{ agent_id }}/loop/objects/{{ o.object_id }}/test"><button type="submit">Test</button></form>
   {%- endif %}
   </li>

@@ -852,3 +852,24 @@ async fn the_work_list_says_whether_the_code_agrees_with_its_step() {
         "{said}"
     );
 }
+
+/// **A drawn card's ends in words, in each of its four cases**: both
+/// written, neither, the end alone and the start alone.
+///
+/// Perturbation (measured 2026-12-30): give the arm with the end alone the
+/// other arm's words, and a card writing its end alone is said to start
+/// there.
+#[test]
+fn a_drawn_cards_ends_are_said_in_each_case() {
+    use crate::surfaces::claude_context::{ENDS_BY_WIRES, step_ends_said};
+    assert_eq!(step_ends_said("turn-in", "reply"), "turn-in to reply");
+    assert_eq!(step_ends_said("", ""), ENDS_BY_WIRES);
+    assert_eq!(
+        step_ends_said("", "reply"),
+        "to reply, its start by its wires"
+    );
+    assert_eq!(
+        step_ends_said("turn-in", ""),
+        "from turn-in, its end by its wires"
+    );
+}

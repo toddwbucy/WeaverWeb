@@ -58,8 +58,8 @@ use crate::surfaces::reading::{
 /// read of 2026-11-26): a save lays nothing, and an install changes no
 /// running agent (Spec 7.4), so a reload runs what the appliance holds.
 /// **The mark of an object written for version 1 of the loop contract**
-/// (the Planner's answers of 2026-12-03 and 2026-12-04): the same words on
-/// the objects pane and on the grid's panel, where the object is drawn.
+/// (the Planner's answers of 2026-12-03 and 2026-12-04), as the objects pane
+/// says it.
 pub const VERSION_1_MARK: &str = "Written for version 1 of the loop contract: a leg names an ask versions 2 and 3 do not have. Assemble refuses it; save a new version of it without that ask.";
 
 /// **The mark of an object written for version 3 of the loop contract**
@@ -84,9 +84,7 @@ pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and i
 pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire file below.";
 
 /// **Today's panes** (Spec 6.3): the wire file, the objects, Install,
-/// Read back and Reload, one plain link from the Loop page's grid, which
-/// holds `/agents/{agent}/loop` from act J2 and Claude Code's strip from act
-/// J4. The forms' routes do not change.
+/// Read back and Reload, one plain link from the agent page.
 pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
 
 /// The loop page's routes, merged into the reading surface's. The page's own
@@ -278,8 +276,7 @@ pub(crate) struct ReloadView {
     pub(crate) reason: &'static str,
 }
 
-/// **The reload pane's offer**, by the first condition that fails, for
-/// today's panes and the Loop page's Apply and reload alike.
+/// **The reload pane's offer**, by the first condition that fails.
 pub(crate) fn reload_view(
     operator: bool,
     granted: &std::collections::BTreeSet<String>,

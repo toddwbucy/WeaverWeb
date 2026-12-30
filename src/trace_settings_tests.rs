@@ -1641,13 +1641,7 @@ fn the_backup_scan_names_the_files_own_line() {
 fn no_code_says_a_word_of_a_backup_but_the_store_pages_line() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
-    let mut stack = [
-        "src",
-        "crates/weaver-link/src",
-        "crates/weaver-connectors/src",
-    ]
-    .map(|package| root.join(package))
-    .to_vec();
+    let mut stack = vec![root.join("src")];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();

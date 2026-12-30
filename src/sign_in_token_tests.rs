@@ -80,6 +80,7 @@ pub(crate) fn cfg(sign_in: &[SignInMethod]) -> ServerConfig {
         operations_log: None,
         // What a config naming neither reads: absolute, and never opened here.
         model_cache: crate::config::DEFAULT_MODEL_CACHE.into(),
+        marks_dir: crate::config::DEFAULT_MARKS_DIR.into(),
         trace_store: crate::config::DEFAULT_TRACE_STORE.into(),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,

@@ -76,6 +76,7 @@ pub(crate) fn server_config(
         session_absolute_secs: 43200,
         operations_log: None,
         model_cache: dir.join("models"),
+        marks_dir: dir.join("marks"),
         trace_store: dir.join("trace"),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,

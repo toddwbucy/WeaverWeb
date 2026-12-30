@@ -15294,6 +15294,25 @@ of its own. A mark that is `retired` gets no button and is shown where it stands
 before any other**, since a program that refuses it is too old for a page. The page then says
 that, whatever the refusal says, since a program from before the ask gives its usage and no word.
 
+**The marks file** (`src/marks.rs`). A mark is one line that the program gives and this server
+keeps, letter for letter:
+
+- **One file for each agent**, `<agent>.ndjson` in the folder that `marks_dir` names, by default
+  `/var/lib/weaver/state/marks`. It lies apart from the trace store and from the database: a trace
+  that is dropped leaves the marks, and a mark is no row.
+- **This server alone writes it, one line at a time.** It adds only what the program gave and
+  never a line of its own, changes none and removes none. Every fact about a mark comes from the
+  program, which reads the file.
+- **A line is added whole with its newline and synced before a page says that it is kept**, with
+  the names of the file and its folder at the first use of each start. Where that fails, what
+  reached the file is cut off again.
+- **A last line without its newline** was cut by a server that died while it wrote. Before the next
+  line and before the program reads, that part is removed, with a line in the log. Its mark was
+  never said to be kept.
+- While the program reads the file, no line is added to it. An agent with no mark has an empty file.
+- The folder is made when it is first needed, at 0700, and each file at 0600. A link in a file's
+  place is refused. A `marks_dir` that is not an absolute path refuses the start.
+
 **The version is pinned in this repository.** `install/weaver-analysis.sh` names one commit of
 WeaverAnalysis, builds the program from a clone at that commit with that repository's own lock
 file, and lays it in the folder it is given. It refuses a program that does not name that commit
@@ -15310,6 +15329,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-analysis-program-is-started-within-its-bounds
+
+node: web-the-marks-file-has-one-writer-and-only-grows
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-marks-file-has-one-writer-and-only-grows
 ```
 
 ## 8. Placement and the link
@@ -18305,6 +18332,8 @@ owner, was not run.
     and their setups, the tuples, the load and unload records with their hashes, the
     audit, the persons and grants, and the saved versions of schemas, loops, prompts,
     entries and rows. None of these is an agent's state, which the agent keeps.
+  - `state/marks/`, `marks_dir`'s default (section 7.14): the marks that people put on the
+    turns of each agent, a file for each agent. It is their only copy.
 - `models/`, the model cache, `model_cache`'s default (section 2.15), beside `state/`
   and not in it: a model is pulled again by its repository and pinned commit, so the
   operator may leave it out of a backup.
@@ -19073,6 +19102,7 @@ ran.
 | a template is WeaverAgent's set unchanged: its list has the digest its entry names and names every other file by its own; its loop's entry, name, cap and commit are the list's; its saved schema is its file byte for byte; its eleven queries prove on its schema beside the schema's own two; and the install it makes is the one WeaverAgent's own tool makes, byte for byte, each of the schema's other tables named empty beside it (section 6.6) | perturbations, each measured 2026-12-28, in `src/template_library/tests.rs`: change one character of `queries.toml`, and `a_template_is_the_agent_repositorys_set_unchanged` finds a digest not the list's; `a_templates_queries_prove_on_its_schema`: name a table the schema does not declare in one query's text, and that query is refused; `a_templates_saved_schema_is_its_file`: change one character of the migration's text, and it is not the file's; in `src/link/state_install/tests.rs`, `a_templates_install_is_the_agents_own_tools`: leave `frame` out of the shape of `queries`, and the template's schema is refused |
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
 | the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit |
+| the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, a part line of a dead server is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

@@ -15,6 +15,7 @@ pub mod agents;
 pub mod alerts;
 pub mod analysis;
 mod analysis_marks;
+mod analysis_plan;
 mod analysis_press;
 mod analysis_turn;
 pub mod app_prompt;

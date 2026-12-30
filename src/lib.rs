@@ -21,6 +21,8 @@ mod alerting_deadline_tests;
 mod alerts_tests;
 pub mod analysis;
 #[cfg(all(test, feature = "passkeys"))]
+mod analysis_plan_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod analysis_press_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod analysis_tab_tests;

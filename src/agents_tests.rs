@@ -115,6 +115,20 @@ pub(crate) async fn rig_doors() -> Option<Rig> {
     rig_on(Handover::default(), Duration::from_secs(60), true).await
 }
 
+/// The Analysis tab's seams over the folders that `cfg` names.
+pub(crate) fn analysis_seams(
+    policy: gate::Policy,
+    cfg: &crate::config::ServerConfig,
+) -> crate::surfaces::analysis::Seams {
+    let program = std::env::var_os("WEAVER_ANALYSIS").unwrap_or_default();
+    crate::surfaces::analysis::Seams::new(
+        policy,
+        crate::analysis::Program::at(program.into()),
+        cfg.trace_store.clone(),
+        crate::marks::Marks::at(cfg.marks_dir.clone()),
+    )
+}
+
 async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Option<Rig> {
     let fresh = fresh_store().await?;
     let dir = crate::test_dir::tempdir().unwrap();
@@ -141,6 +155,9 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         write_bound: Duration::from_secs(60),
         standing: None,
     };
+    // **The Analysis tab**, on the rig's trace store and the program that
+    // the suite is told of.
+    let marking = analysis_seams(policy.clone(), &cfg);
     let agents = gate::guard(
         crate::surfaces::script_policy(routes(Seams {
             policy: policy.clone(),
@@ -161,6 +178,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
                 authority: authority.clone(),
                 cfg: cfg.clone(),
             },
+            marking.clone(),
         ))
         .with_state(fresh.store.clone()),
         policy.clone(),
@@ -217,19 +235,9 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         .with_state(fresh.store.clone()),
         policy.clone(),
     );
-    // **The Analysis tab**, on the rig's trace store and the program that
-    // the suite is told of.
-    let program = std::env::var_os("WEAVER_ANALYSIS").unwrap_or_default();
     let analysis = gate::guard(
-        crate::surfaces::script_policy(crate::surfaces::analysis::routes(
-            crate::surfaces::analysis::Seams::new(
-                policy.clone(),
-                crate::analysis::Program::at(program.into()),
-                cfg.trace_store.clone(),
-                crate::marks::Marks::at(cfg.marks_dir.clone()),
-            ),
-        ))
-        .with_state(fresh.store.clone()),
+        crate::surfaces::script_policy(crate::surfaces::analysis::routes(marking.clone()))
+            .with_state(fresh.store.clone()),
         policy.clone(),
     );
     let app = app(&fresh.store, Some(passkeys()))
@@ -316,14 +324,20 @@ impl Rig {
             write_bound: Duration::from_secs(60),
             standing: None,
         };
-        let reading = crate::surfaces::reading::routes(crate::surfaces::reading::Seams {
-            policy: policy.clone(),
-            windows: self.listener.windows().clone(),
-            recheck: TEST_RECHECK,
-            asker: self.listener.clone(),
-            authority: self.authority.clone(),
-            cfg: Arc::new(cfg),
-        });
+        let reading = {
+            let marking = analysis_seams(policy.clone(), &cfg);
+            crate::surfaces::reading::routes(
+                crate::surfaces::reading::Seams {
+                    policy: policy.clone(),
+                    windows: self.listener.windows().clone(),
+                    recheck: TEST_RECHECK,
+                    asker: self.listener.clone(),
+                    authority: self.authority.clone(),
+                    cfg: Arc::new(cfg),
+                },
+                marking,
+            )
+        };
         let seams = crate::surfaces::claude_code::Seams {
             policy: policy.clone(),
             client,
@@ -353,14 +367,20 @@ impl Rig {
             write_bound: Duration::from_secs(60),
             standing: None,
         };
-        let reading = crate::surfaces::reading::routes(crate::surfaces::reading::Seams {
-            policy: policy.clone(),
-            windows: self.listener.windows().clone(),
-            recheck: TEST_RECHECK,
-            asker: self.listener.clone(),
-            authority: self.authority.clone(),
-            cfg: Arc::new(cfg),
-        });
+        let reading = {
+            let marking = analysis_seams(policy.clone(), &cfg);
+            crate::surfaces::reading::routes(
+                crate::surfaces::reading::Seams {
+                    policy: policy.clone(),
+                    windows: self.listener.windows().clone(),
+                    recheck: TEST_RECHECK,
+                    asker: self.listener.clone(),
+                    authority: self.authority.clone(),
+                    cfg: Arc::new(cfg),
+                },
+                marking,
+            )
+        };
         gate::guard(
             crate::surfaces::script_policy(reading).with_state(self.fresh.store.clone()),
             policy,

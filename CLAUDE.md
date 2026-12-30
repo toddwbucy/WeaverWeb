@@ -224,6 +224,7 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
   program tells them. `src/conversations.rs` alone knows that a conversation is a run. `POST
   /workbench/analysis/{agent}/mark` keeps a person's marks (`analysis_press.rs` does one press,
   `analysis_marks.rs` draws them), each line by the program, in the file of `src/marks.rs`.
+  `analysis_plan.rs` says whether a turn marked Replay can be replayed, and nothing starts one.
 - **Single test:** `cargo test --lib store::read::tests::<name>`. Add `-- --nocapture` to see
   skip notices.
 - **Compile-fail pins** are doctests in `src/store/key.rs` and `src/store/experiment.rs`. Run

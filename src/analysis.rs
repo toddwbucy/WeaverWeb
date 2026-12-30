@@ -232,6 +232,8 @@ pub enum Failed {
     NotHere,
     /// The trace of a run that the ask names could not be read, or read whole.
     Unread,
+    /// The agent's marks file could not be read. Nothing was started.
+    NoMarks,
     /// Every place was taken for as long as an ask waits. Nothing was
     /// started.
     Busy,
@@ -252,6 +254,7 @@ impl std::fmt::Debug for Failed {
         match self {
             Failed::NotHere => write!(f, "NotHere"),
             Failed::Unread => write!(f, "Unread"),
+            Failed::NoMarks => write!(f, "NoMarks"),
             Failed::Busy => write!(f, "Busy"),
             Failed::Refused { reason, why } => {
                 write!(f, "Refused({reason:?}, {} bytes)", why.len())
@@ -273,7 +276,8 @@ impl Failed {
     pub fn said(&self) -> String {
         match self {
             Failed::NotHere => "The analysis program is not installed beside Weaver Web, so nothing can be read here. The rest of Weaver Web works without it.".to_owned(),
-            Failed::Unread => "The trace of this conversation could not be read. Weaver Web's own log says why: ask who keeps the server.".to_owned(),
+            Failed::Unread => "A trace that this needs could not be read. Weaver Web's own log says why: ask who keeps the server.".to_owned(),
+            Failed::NoMarks => "The marks of this agent could not be read. Weaver Web's own log says why: ask who keeps the server.".to_owned(),
             Failed::Busy => "The analysis program is busy with other asks, so nothing was asked. Try again in a moment.".to_owned(),
             Failed::Refused { reason, why } => match reason.as_deref() {
                 Some(ASK_NOT_KNOWN) => "The analysis program is older than this page. Install the one that belongs to this version of Weaver Web.".to_owned(),
@@ -360,7 +364,13 @@ impl Program {
                 self.most
             ),
             Ok(_)
-            | Err(Failed::NotHere | Failed::Unread | Failed::Busy | Failed::Refused { .. }) => {}
+            | Err(
+                Failed::NotHere
+                | Failed::Unread
+                | Failed::NoMarks
+                | Failed::Busy
+                | Failed::Refused { .. },
+            ) => {}
         }
         answer
     }

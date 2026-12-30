@@ -365,10 +365,7 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
         .await
         .unwrap();
     let (_, short) = asked(&o, "", &o.bea_session).await;
-    holds(
-        &short,
-        &["The trace of this conversation could not be read."],
-    );
+    holds(&short, &["A trace that this needs could not be read."]);
     let beside = page(&o, &turn(SECOND, "t-1")).await;
     holds(
         &beside,
@@ -386,7 +383,7 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
         &without,
         &[
             "You told me so on 20 December.",
-            "The trace of this conversation could not be read.",
+            "A trace that this needs could not be read.",
         ],
     );
     lacks(&without, &["does not hold all of their words"]);

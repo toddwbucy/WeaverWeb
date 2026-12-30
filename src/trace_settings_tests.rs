@@ -987,7 +987,7 @@ async fn drop_post_from(
 }
 
 /// The audit's records of the drop's action on karl, in the order written.
-async fn drop_records(o: &Operated) -> Vec<(Option<String>, Option<String>)> {
+pub(crate) async fn drop_records(o: &Operated) -> Vec<(Option<String>, Option<String>)> {
     sqlx::query_as(
         "SELECT refusal, outcome FROM audit WHERE action = 'trace_drop' \
          AND target_id = $1 ORDER BY at, audit_id",
@@ -1058,7 +1058,7 @@ async fn two_feeds(o: &Operated, dir: &std::path::Path) {
 }
 
 /// The catch on karl's listener, over `dir`.
-async fn catch_on(o: &Operated, dir: &std::path::Path) {
+pub(crate) async fn catch_on(o: &Operated, dir: &std::path::Path) {
     o.rig
         .listener
         .catch_into_with(

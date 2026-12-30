@@ -33,6 +33,9 @@
     {%- if let Some(done) = marks.done %}
     <p class="now-kept" role="status">{{ done }}</p>
     {%- endif %}
+    {%- if let Some(plan) = marks.plan %}
+    <p class="plan">{{ plan }}</p>
+    {%- endif %}
     {%- if let Some(open) = marks.open %}
     <input type="hidden" name="open" value="{{ open.mark }}">
     {%- for one in open.boxes %}

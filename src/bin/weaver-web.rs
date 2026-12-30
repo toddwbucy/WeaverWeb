@@ -502,6 +502,13 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // policy carries the standing person, and every browser request it
     // gates is served as them.
     let policy = weaver_web::surfaces::gate::Policy::from_config(&cfg);
+    // The Analysis tab and a drop share who may write a marks file.
+    let analysis = weaver_web::surfaces::analysis::Seams::new(
+        policy.clone(),
+        weaver_web::analysis::Program::beside()?,
+        cfg.trace_store.clone(),
+        weaver_web::marks::Marks::at(cfg.marks_dir.clone()),
+    );
     if let Some(standing) = &policy.standing {
         standing.ready(&store).await?;
         tracing::warn!(
@@ -550,24 +557,22 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         // holding a grant on it may see, and the live view of the
         // listener's windows, re-checked every fifteen seconds.
         .merge(weaver_web::surfaces::script_policy(
-            weaver_web::surfaces::reading::routes(weaver_web::surfaces::reading::Seams {
-                policy: policy.clone(),
-                windows: link.windows().clone(),
-                recheck: weaver_web::surfaces::reading::RECHECK,
-                asker: link.clone(),
-                authority: authority.clone(),
-                cfg: cfg.clone(),
-            }),
+            weaver_web::surfaces::reading::routes(
+                weaver_web::surfaces::reading::Seams {
+                    policy: policy.clone(),
+                    windows: link.windows().clone(),
+                    recheck: weaver_web::surfaces::reading::RECHECK,
+                    asker: link.clone(),
+                    authority: authority.clone(),
+                    cfg: cfg.clone(),
+                },
+                analysis.clone(),
+            ),
         ))
         // **The Analysis tab** (Spec 6.7): the past turns, as the analysis
         // program beside this binary reads them from the trace's catch.
         .merge(weaver_web::surfaces::script_policy(
-            weaver_web::surfaces::analysis::routes(weaver_web::surfaces::analysis::Seams::new(
-                policy.clone(),
-                weaver_web::analysis::Program::beside()?,
-                cfg.trace_store.clone(),
-                weaver_web::marks::Marks::at(cfg.marks_dir.clone()),
-            )),
+            weaver_web::surfaces::analysis::routes(analysis),
         ))
         // **The Hugging Face account and the model cache** (Spec 2.15): a
         // console setting, the client fixed at `https://huggingface.co`,

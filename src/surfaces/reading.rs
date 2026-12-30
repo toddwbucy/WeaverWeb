@@ -148,8 +148,9 @@ pub struct Seams {
     pub cfg: std::sync::Arc<crate::config::ServerConfig>,
 }
 
-/// The reading surface, taking its seams as its own argument.
-pub fn routes(seams: Seams) -> Router<Store> {
+/// The reading surface, taking its seams as its own argument, and the
+/// Analysis tab's, by which a drop says how many turns are marked.
+pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let (list_seams, page_seams, trace_seams, verb_seams, turn_seams, ack_seams) = (
         seams.clone(),
         seams.clone(),
@@ -361,9 +362,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       headers: HeaderMap,
                       Path(agent): Path<String>,
                       Form(form): Form<super::trace_settings::DropForm>| {
-                    let seams = drop_seams.clone();
+                    let (seams, analysis) = (drop_seams.clone(), analysis.clone());
                     async move {
-                        super::trace_settings::drop_run(store, &seams, headers, agent, form).await
+                        let of = (&seams, &analysis);
+                        super::trace_settings::drop_run(store, of, headers, agent, form).await
                     }
                 },
             ),

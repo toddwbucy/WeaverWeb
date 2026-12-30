@@ -1682,7 +1682,9 @@ pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
         | VerbError::Lost
         | VerbError::Stalled
         | VerbError::PastAskersDeadline => StatusCode::SERVICE_UNAVAILABLE,
-        VerbError::Overtaken | VerbError::FirstWaits => StatusCode::CONFLICT,
+        VerbError::Overtaken | VerbError::FirstWaits | VerbError::NotTaken(_) => {
+            StatusCode::CONFLICT
+        }
         VerbError::Unanswered
         | VerbError::Fault(_)
         | VerbError::ServerAsksShowOnly { .. }
@@ -1948,11 +1950,7 @@ pub(super) async fn asked(
             Err(e) => return Err(fault(e)),
         }
     }
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id.clone());
     let act = match asking {
         Asking::Verb(verb) => Act::Verb(verb),
         Asking::Turn(text) => Act::Turn(TurnText::new(text)),
@@ -2142,11 +2140,7 @@ async fn held_answer(
         Ok(None) => return refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned()),
         Err(e) => return fault(e),
     };
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id.clone());
     let wait = seams.asker.silence();
     let at = chrono::Utc::now();
     let shown = match seams.asker.answer_hold(&asker, &id, held, wait).await {

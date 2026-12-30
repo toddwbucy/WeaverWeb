@@ -43,6 +43,45 @@ pub enum Principal<'a> {
         person_id: &'a str,
         session: &'a str,
     },
+    /// **A person's program, by its key** (Spec 2.18): its owner is the
+    /// record's person, and the program stands beside, so what a program
+    /// did is never read as what its owner typed.
+    Program { owner: &'a str, program: &'a str },
+}
+
+/// **What a record holds beside its person**, and in which column: a hooks
+/// ask's claimed session, or the program that asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Beside<T> {
+    None,
+    Session(T),
+    Program(T),
+}
+
+impl<T> Beside<T> {
+    /// The statement for what stands beside, of the three.
+    fn statement(&self, of: &Statements) -> &'static str {
+        match self {
+            Beside::None => of.plain,
+            Beside::Session(_) => of.session,
+            Beside::Program(_) => of.program,
+        }
+    }
+
+    fn value(&self) -> Option<&T> {
+        match self {
+            Beside::None => None,
+            Beside::Session(v) | Beside::Program(v) => Some(v),
+        }
+    }
+}
+
+/// One record's statement in its three forms. **The plain one names neither
+/// column**, so a store that an older migration left is written as before.
+struct Statements {
+    plain: &'static str,
+    session: &'static str,
+    program: &'static str,
 }
 
 /// **How a person was authenticated** for the act (Spec 2.13): the methods
@@ -72,6 +111,7 @@ impl Principal<'_> {
             Principal::Host { .. } => "host",
             Principal::Server => "server",
             Principal::Person { .. } | Principal::Hooks { .. } => "person",
+            Principal::Program { .. } => "program",
         }
     }
 
@@ -96,21 +136,26 @@ impl Principal<'_> {
                 ..
             } => "sign-in token",
             Principal::Hooks { .. } => "hooks",
+            Principal::Program { .. } => "program key",
         }
     }
 
     fn claimed_author(&self) -> Option<&str> {
         match self {
             Principal::Host { author } => *author,
-            Principal::Server | Principal::Person { .. } | Principal::Hooks { .. } => None,
+            Principal::Server
+            | Principal::Person { .. }
+            | Principal::Hooks { .. }
+            | Principal::Program { .. } => None,
         }
     }
 
-    /// **The session a hooks ask claims**, and no other principal's.
-    fn claimed_session(&self) -> Option<&str> {
+    /// What stands beside the record's person.
+    fn beside(&self) -> Beside<&str> {
         match self {
-            Principal::Hooks { session, .. } => Some(session),
-            _ => None,
+            Principal::Hooks { session, .. } => Beside::Session(session),
+            Principal::Program { program, .. } => Beside::Program(program),
+            _ => Beside::None,
         }
     }
 
@@ -120,6 +165,7 @@ impl Principal<'_> {
             Principal::Person { person_id, .. } | Principal::Hooks { person_id, .. } => {
                 Some(person_id)
             }
+            Principal::Program { owner, .. } => Some(owner),
         }
     }
 }
@@ -338,7 +384,7 @@ pub struct FirstRecord {
     person_id: Option<String>,
     method: &'static str,
     claimed_author: Option<String>,
-    claimed_session: Option<String>,
+    beside: Beside<String>,
     target_kind: &'static str,
     target_id: Option<String>,
     action: String,
@@ -351,7 +397,11 @@ impl FirstRecord {
             person_id: principal.person_id().map(str::to_owned),
             method: principal.method(),
             claimed_author: principal.claimed_author().map(str::to_owned),
-            claimed_session: principal.claimed_session().map(str::to_owned),
+            beside: match principal.beside() {
+                Beside::None => Beside::None,
+                Beside::Session(session) => Beside::Session(session.to_owned()),
+                Beside::Program(program) => Beside::Program(program.to_owned()),
+            },
             target_kind: target.kind(),
             target_id: target.id().map(str::to_owned),
             action: action.to_owned(),
@@ -409,25 +459,44 @@ const OUTCOME: &str = "INSERT INTO audit (principal, person_id, method, claimed_
      action, audit_id, $2 FROM audit WHERE audit_id = $1 AND answers IS NULL \
      AND refusal IS NULL RETURNING audit_id";
 
-/// A refusal's one statement, its record and the refusal together.
-const REFUSAL: &str = "INSERT INTO audit (principal, person_id, method, claimed_author, target_kind, \
-     target_id, action, refusal) VALUES ($1, $8, $2, $3, $4, $5, $6, $7) RETURNING audit_id";
+/// **A refusal's statements**, its record and the refusal together: the
+/// plain one, a hooks ask's with its session's claim (migration `0083`), and
+/// a program's with the program (migration `0094`). An outcome carries
+/// neither of its own: it answers its first, which holds it.
+const REFUSAL: Statements = Statements {
+    plain: "INSERT INTO audit (principal, person_id, method, claimed_author, target_kind, \
+        target_id, action, refusal) VALUES ($1, $8, $2, $3, $4, $5, $6, $7) RETURNING audit_id",
+    session: "INSERT INTO audit (principal, person_id, method, claimed_author, \
+        target_kind, target_id, action, refusal, claimed_session) \
+        VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $9) RETURNING audit_id",
+    program: "INSERT INTO audit (principal, person_id, method, claimed_author, \
+        target_kind, target_id, action, refusal, program_id) \
+        VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $9) RETURNING audit_id",
+};
 
-/// **A hooks ask's refusal**, its session's claim beside it (migration
-/// `0083`). Every other record keeps the statements before it, which name no
-/// claim, so a store an older migration left is written as before; a claim
-/// is written by the hooks' door alone, which stands on `0083`. An outcome
-/// carries no claim of its own: it answers its first, which holds it.
-const REFUSAL_CLAIMED: &str = "INSERT INTO audit (principal, person_id, method, claimed_author, \
-     target_kind, target_id, action, refusal, claimed_session) \
-     VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $9) RETURNING audit_id";
+/// A first record's statements, in the same three forms.
+const FIRST: Statements = Statements {
+    plain: "INSERT INTO audit (principal, person_id, method, claimed_author, target_kind, \
+        target_id, action) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING audit_id",
+    session: "INSERT INTO audit (principal, person_id, method, claimed_author, \
+        target_kind, target_id, action, claimed_session) \
+        VALUES ($1, $7, $2, $3, $4, $5, $6, $8) RETURNING audit_id",
+    program: "INSERT INTO audit (principal, person_id, method, claimed_author, \
+        target_kind, target_id, action, program_id) \
+        VALUES ($1, $7, $2, $3, $4, $5, $6, $8) RETURNING audit_id",
+};
 
-/// A first record's statement, and a hooks ask's with its claim.
-const FIRST: &str = "INSERT INTO audit (principal, person_id, method, claimed_author, target_kind, \
-     target_id, action) VALUES ($1, $7, $2, $3, $4, $5, $6) RETURNING audit_id";
-const FIRST_CLAIMED: &str = "INSERT INTO audit (principal, person_id, method, claimed_author, \
-     target_kind, target_id, action, claimed_session) VALUES ($1, $7, $2, $3, $4, $5, $6, $8) \
-     RETURNING audit_id";
+/// A first record's statements under an identity its writer drew.
+const FIRST_AS: Statements = Statements {
+    plain: "INSERT INTO audit (audit_id, principal, person_id, method, claimed_author, \
+        target_kind, target_id, action) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    session: "INSERT INTO audit (audit_id, principal, person_id, method, claimed_author, \
+        target_kind, target_id, action, claimed_session) \
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    program: "INSERT INTO audit (audit_id, principal, person_id, method, claimed_author, \
+        target_kind, target_id, action, program_id) \
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+};
 
 impl Store {
     /// **The first record, written before the act**, answering its
@@ -443,20 +512,17 @@ impl Store {
         if FAIL_FIRST_RECORD.with(|f| f.replace(false)) {
             anyhow::bail!("a test fault refused the first record");
         }
-        let claim = principal.claimed_session();
-        let mut first = sqlx::query_scalar::<_, String>(match claim {
-            Some(_) => FIRST_CLAIMED,
-            None => FIRST,
-        })
-        .bind(principal.kind())
-        .bind(principal.method())
-        .bind(principal.claimed_author())
-        .bind(target.kind())
-        .bind(target.id())
-        .bind(action)
-        .bind(principal.person_id());
-        if let Some(claim) = claim {
-            first = first.bind(claim);
+        let beside = principal.beside();
+        let mut first = sqlx::query_scalar::<_, String>(beside.statement(&FIRST))
+            .bind(principal.kind())
+            .bind(principal.method())
+            .bind(principal.claimed_author())
+            .bind(target.kind())
+            .bind(target.id())
+            .bind(action)
+            .bind(principal.person_id());
+        if let Some(beside) = beside.value() {
+            first = first.bind(*beside);
         }
         let id: String = first.fetch_one(&self.pool).await?;
         Ok(id)
@@ -473,20 +539,17 @@ impl Store {
         target: Target<'_>,
         action: &str,
     ) -> anyhow::Result<String> {
-        let claim = principal.claimed_session();
-        let mut first = sqlx::query_scalar::<_, String>(match claim {
-            Some(_) => FIRST_CLAIMED,
-            None => FIRST,
-        })
-        .bind(principal.kind())
-        .bind(principal.method())
-        .bind(principal.claimed_author())
-        .bind(target.kind())
-        .bind(target.id())
-        .bind(action)
-        .bind(principal.person_id());
-        if let Some(claim) = claim {
-            first = first.bind(claim);
+        let beside = principal.beside();
+        let mut first = sqlx::query_scalar::<_, String>(beside.statement(&FIRST))
+            .bind(principal.kind())
+            .bind(principal.method())
+            .bind(principal.claimed_author())
+            .bind(target.kind())
+            .bind(target.id())
+            .bind(action)
+            .bind(principal.person_id());
+        if let Some(beside) = beside.value() {
+            first = first.bind(*beside);
         }
         let id: String = first.fetch_one(&mut *conn).await?;
         Ok(id)
@@ -511,27 +574,17 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let mut first = sqlx::query(match record.claimed_session {
-            Some(_) => {
-                "INSERT INTO audit (audit_id, principal, person_id, method, claimed_author, \
-                 target_kind, target_id, action, claimed_session) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
-            }
-            None => {
-                "INSERT INTO audit (audit_id, principal, person_id, method, claimed_author, \
-                 target_kind, target_id, action) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-            }
-        })
-        .bind(id)
-        .bind(record.principal)
-        .bind(&record.person_id)
-        .bind(record.method)
-        .bind(&record.claimed_author)
-        .bind(record.target_kind)
-        .bind(&record.target_id)
-        .bind(&record.action);
-        if let Some(claim) = &record.claimed_session {
-            first = first.bind(claim);
+        let mut first = sqlx::query(record.beside.statement(&FIRST_AS))
+            .bind(id)
+            .bind(record.principal)
+            .bind(&record.person_id)
+            .bind(record.method)
+            .bind(&record.claimed_author)
+            .bind(record.target_kind)
+            .bind(&record.target_id)
+            .bind(&record.action);
+        if let Some(beside) = record.beside.value() {
+            first = first.bind(beside);
         }
         first.execute(&mut *tx).await?;
         #[cfg(test)]
@@ -751,11 +804,8 @@ impl Store {
         if FAIL_REFUSAL.with(|f| f.replace(false)) {
             anyhow::bail!("a test fault refused the refusal's record");
         }
-        let claim = principal.claimed_session();
-        let statement = match claim {
-            Some(_) => REFUSAL_CLAIMED,
-            None => REFUSAL,
-        };
+        let beside = principal.beside();
+        let statement = beside.statement(&REFUSAL);
         let mut refused = sqlx::query_scalar::<_, String>(statement)
             .bind(principal.kind())
             .bind(principal.method())
@@ -765,8 +815,8 @@ impl Store {
             .bind(action)
             .bind(refusal)
             .bind(principal.person_id());
-        if let Some(claim) = claim {
-            refused = refused.bind(claim);
+        if let Some(beside) = beside.value() {
+            refused = refused.bind(*beside);
         }
         #[cfg(test)]
         if let Some(mut conn) = hold::statement(Point::Refusal, &self.pool, statement).await? {

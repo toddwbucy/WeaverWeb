@@ -62,6 +62,7 @@ pub mod prepare_import;
 pub mod prepare_move;
 pub mod prepare_rows;
 pub mod prepare_schema;
+pub mod program_door;
 pub mod programs;
 pub mod prompt_box;
 pub mod reading;
@@ -223,6 +224,11 @@ pub(crate) fn loaded(row: &crate::link::register::Agent) -> Option<bool> {
 /// Whether admin-con is connected, which alone reads the agent's state.
 pub(crate) fn admin_up(row: &crate::link::register::Agent) -> bool {
     row.admin.state == crate::link::register::CredentialState::Live && row.admin.connected
+}
+
+/// Whether gate-con is connected, which alone takes a message.
+pub(crate) fn gate_up(row: &crate::link::register::Agent) -> bool {
+    row.gate.state == crate::link::register::CredentialState::Live && row.gate.connected
 }
 
 /// The row's [`Standing`]. A state is said as the present one only while

@@ -808,6 +808,7 @@ impl Catch {
             principal: "server".to_owned(),
             outcome: "failed",
             reason: serde_json::json!({ "trace": subject }),
+            once_granted: false,
         });
     }
 

@@ -3297,6 +3297,43 @@ raised only for an entry that did not come through WeaverWeb**:
   either connector's `link_outage` (the outage's
   length, once the link is back) and `entries_dropped`.
 
+**Three of these are no fault where the steps are followed rightly, and raise
+no alert there** (2026-12-30). An appliance is paired before its agent is made,
+so until then its service rightly knows no such agent:
+
+- the service's refusal of the server's `trace_full` with `agent_unknown`
+  (section 7.11), **while the agent has never declared a grant**;
+- admin-con's `service_log_unread`, while the same holds;
+- `link_outage` on the redial after **the server's own close to read the
+  grants again** (section 7.2), where the redial comes within 90 seconds, the
+  connector's longest wait between two dials and its jitter with room. A
+  link down longer is an outage, whoever closed it.
+
+Each is a line of the operations log as ever, with a member `quiet` that says
+why no alert stands. **An agent has declared a grant** once an admission's hello
+carried a ceiling that is not empty: the agent's row keeps when that first was
+(migration `0090`), and it is never cleared, so an agent that was there and is
+gone raises all of them. **One case stays silent**: admin-con says
+`service_log_unread` once for each change of its word and not at each try, so
+where the log is still not read after the first grant, no second entry comes
+and no alert is raised. The operations log holds the first. A row from before the migration counts as granted
+where its ceiling is not empty or it holds an answered `show` or `load`. Where
+the row cannot be read, the alert is raised. Any other word or kind raises at
+any time, and so does an outage of a close the server did not make, a server
+that ended since its close among them. **What a person sees meanwhile is the
+making itself**: the Build step (section 6.6) waits for the grant and ends with
+what to look at where it does not come.
+
+```graph
+node: web-what-is-no-fault-raises-no-alert-and-is-logged
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-what-is-no-fault-raises-no-alert-and-is-logged
+```
+
 **At least once, taken once, bounded.** An entry stays in the connector's
 backlog until acknowledged, and is resent on the next connection; the
 server holds the highest sequence it took of each run (migration `0020`), so
@@ -12408,7 +12445,8 @@ connection to have the grants read again**, and admin-con's next hello,
 on its reconnect backoff, asks the service and declares what it names
 then, written on the row at that admission as every ceiling is. The close
 is the server's own (`closed to read the grants again`), so no contact is
-lost and no alert is raised (section 2.14). It is taken two ways, and
+lost and no alert is raised (section 2.14), the connector's own word of the
+outage included. It is taken two ways, and
 never across anything outstanding on the connection, which a close would
 turn `unknown`: **a person's press** of "Read the grants again"
 (section 2.13), and **the empty ceiling's retry**, where an admission's
@@ -18410,6 +18448,7 @@ ran.
 | the agent page's load state and verbs are one fragment, re-fetched every 15 s through the grant scoping | perturbation, in `src/transition_tests.rs`, `the_run_panes_re_read_by_themselves`, against the real listener and a fake admin-con: the page wraps both panes in the fragment's trigger; the fragment is the page's own panes, kept from every cache; a state written between two fetches shows at the second, its warnings with it; a person holding no grant reads 404, a malformed identity 400, an ended session 401; drop the trigger from the page, drop the grant check, or render the fragment from another view, and the case fails |
 | an answer refused at the door leaves its act's outcome unknown, and raises its alert | perturbation in `src/alerts_tests.rs`: leave the refused answer's ask out of the teardown's drain, on the admin plane or on the gate plane, and a `load` answered naming another verb, or a turn answered with both a close and a fault, raises only the lost contact |
 | a plane's loss is ordered before the restoration that follows it | perturbation in `src/alerts_tests.rs`, the teardown held after its row is released: raise the loss after the teardown rather than where the entry comes out, readmit in the gap, and the lost-contact alert ends unrestored while a connection stands |
+| what is no fault while an agent is yet to be made, and the outage of the server's own close, raise no alert and are logged with why; any other raises (sections 2.14, 7.2) | perturbations (each measured 2026-12-30) in `src/entries_tests.rs`: `an_unread_log_raises_no_alert_before_the_first_grant`: give the entry no reason to be quiet, or read the ceiling that stands; `the_servers_own_close_is_no_outage`: forget the server's close, take every outage as quiet, or leave out the bound; in `src/link/trace_setting_tests.rs`, `a_service_that_knows_no_such_agent_raises_no_alert_before_the_first_grant`: raise it whatever the agent declared, or hold back every refused setting; in `src/migration_0090_tests.rs`: fill the date from the ceiling alone |
 | a line of the box's `admin.log` raises an alert only where it did not come through WeaverWeb | perturbation in `src/entries_tests.rs` and `src/link/admin_con_tests.rs`: drop the own check at the server, and a refusal admin-con's own invocation met raises its alert again from its line; take every line as another party's at admin-con, and an own line sent end to end through the real admin-con and the fake service raises one; judge `own` by the line's uid against admin-con's own again, in `crates/weaver-connectors/src/link/admin_log_tests.rs`, and the service's judgment is lost (measured 2026-11-27); put the whole line back in the alert's detail, and another party's refusal shows the line's uid and command line to every grant holder |
 | a connector's entry is taken once, though it is sent again, and acknowledged only once durable | perturbation in `src/entries_tests.rs`: drop the run's mark, and an entry resent on a new connection is logged twice; read on past an entry the store did not take, and the next entry moves the mark past it, so its resend is taken for a duplicate and never logged; acknowledge without writing the entry's row, and 1,000 entries acknowledged while the drainer is held are never logged; delete a row whose line failed, and that entry's line is lost; drop the inbox's backoff, and rows that keep failing hold the entry behind them forever; keep the entry as `jsonb`, or leave a NUL in an alert's text, and an entry carrying a NUL is never applied; raise a row's alert in a transaction apart from its record on the row, fail the record, and the retry raises it again; drop the claim, and two drainers on one store write rows' lines twice; leave the drainer out of its listener's tasks, and a stopped listener's drainer applies rows after its stop; end the alerts' worker before the connections at a stop, and a teardown's unknown and its line are lost; skip a blank line of `admin.log`, and it is no entry; drop the connector's resend, and a window whose acknowledgements the server dropped stalls the pump for good; restart the resend's timer at every wake, and a line every quarter of the bound postpones it for as long as the stream lasts; choose due rows by their identity alone, and an entry behind seventy slowly failing rows starves; send an oversized `admin_log` entry in the failure shape, and the door refuses it at every resend |
 | admin-con reads `admin.log` through the service's `log` connection: each message its entry, every gap a discontinuity, `log_behind` reopened at once and a second with no line since on the backoff, only a connection that proved itself resetting the backoff, `log_unread` one entry per change, and a word outside a kind's shape a fixed kind (sections 2.14, 7.2) | perturbation in `crates/weaver-connectors/src/link/admin_log_tests.rs`, against the fake service: drop the discontinuity at an opening admitted after a refusal, and the gap reads as continuous; raise the failure at every refused opening, and the retries raise one each; keep the word's memory across an admission, and the same word after it raises nothing; reset the backoff at every admission, and a service admitting and closing at once is reopened every half step; reopen at once after every `log_behind`, and the second comes with no wait; and in `src/link/admin_con_tests.rs`, against the real listener, give `service_<word>` for any word, and a word outside the shape closes the link at every reconnection (each measured 2026-11-27) |

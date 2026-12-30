@@ -17,6 +17,7 @@
 //! conforms: web-link-takes-the-feed-only-where-the-hello-states-it
 //! conforms: web-the-catch-is-open-before-a-door-accepts
 //! conforms: web-the-not-asked-alert-says-which-bound-passed
+//! conforms: web-what-is-no-fault-raises-no-alert-and-is-logged
 //!
 //! The listener (Spec section 8): the mutual-TLS accept loop, admission
 //! under the row's lock, the heartbeat, the incarnations that bind every
@@ -66,7 +67,9 @@ use crate::link::register::{
 use crate::link::state_install::{SchemaLay, StateInstall, TablesInstall};
 use crate::link::state_seed::StateSeed;
 use crate::store::access::{shared_hold, verbs_granted_in};
-use crate::store::alerts::{AlertKind, InboxRow, Raise, STDERR_BOUND, TakenEntry, bounded as cut};
+use crate::store::alerts::{
+    AlertKind, InboxRow, Quiet, Raise, STDERR_BOUND, TakenEntry, bounded as cut,
+};
 use crate::store::audit::{self, PersonMethod, Target};
 use crate::store::identity::session_stands;
 use crate::store::{AgentId, Store};
@@ -2476,6 +2479,10 @@ struct Inner {
     /// read the grants again** (Spec 7.2), the retry's step: cleared by an
     /// admission whose hello declared a ceiling that is not empty.
     regrants: Mutex<HashMap<AgentId, u32>>,
+    /// **When the server itself last closed a link to read the grants
+    /// again** (Spec 2.14), until the redial takes it. In memory alone: a
+    /// server that ended since was down, and that is an outage.
+    own_closes: Mutex<HashMap<(AgentId, Plane), tokio::time::Instant>>,
     /// **The agents a build waits on** (Spec 6.6): their empty ceiling is
     /// read again at the first step, whatever step the retry stands at.
     soon: super::checks::Soon,
@@ -2950,6 +2957,7 @@ impl Listener {
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
                 regrants: Mutex::new(HashMap::new()),
+                own_closes: Mutex::new(HashMap::new()),
                 soon: super::checks::Soon::default(),
                 #[cfg(test)]
                 confirm_bound_ms: AtomicU64::new(0),
@@ -3974,6 +3982,22 @@ impl Listener {
                 c.asks.lock().unwrap().len(),
             )
         })
+    }
+
+    /// The server's own close of the agent's admin link, once it is noted,
+    /// taken to be `by` older than it is.
+    #[cfg(test)]
+    pub async fn age_own_close(&self, agent: &AgentId, by: Duration) {
+        let key = (agent.clone(), Plane::Admin);
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(at) = self.inner.own_closes.lock().unwrap().get_mut(&key) {
+                *at -= by;
+                return;
+            }
+            assert!(tokio::time::Instant::now() < until, "no own close is noted");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// Whether an ask of this person's stands on the agent's connection of
@@ -7421,6 +7445,12 @@ const SERVERS_OWN_CLOSES: [&str; 3] = [
 /// service's `grants` again. The server's own close, so no contact is lost.
 pub const GRANTS_READ_AGAIN: &str = "closed to read the grants again";
 
+/// **How long after its own close the server takes the redial for the end of
+/// it** (Spec 2.14): the connector's longest wait between two dials is 60 s,
+/// and up to a quarter more by its jitter. A link that stays down longer is
+/// an outage, whoever closed it.
+const OWN_CLOSE_REDIAL: Duration = Duration::from_secs(90);
+
 /// **The empty ceiling's first wait** (Spec 7.2): an admission whose
 /// hello declared an empty ceiling from a speaking service is closed to read
 /// the grants again after it, then after twice it, and so on.
@@ -7546,6 +7576,7 @@ fn failure_of(
         principal,
         outcome: raised.outcome,
         reason: raised.reason,
+        once_granted: false,
     }
 }
 
@@ -7597,6 +7628,22 @@ struct CheckedEntry {
 }
 
 impl CheckedEntry {
+    /// **Why the entry is due no alert** (Spec 2.14): the outage that the
+    /// server's own close made, `own_close` saying that this connection is
+    /// the redial after one; and a log that the service will not open, where
+    /// the agent has never declared a grant.
+    fn quiet(&self, own_close: bool) -> Option<Quiet> {
+        match &self.shape {
+            EntryShape::Failure { kind, .. } if kind == "link_outage" && own_close => {
+                Some(Quiet::OwnClose)
+            }
+            EntryShape::Failure { kind, .. } if kind == "service_log_unread" => {
+                Some(Quiet::NeverGranted)
+            }
+            _ => None,
+        }
+    }
+
     /// The door's one check: the run drawn as a connector draws it, a
     /// sequence from one, the source on the plane's allow-list, an object
     /// within the bound, and the source's own shape.
@@ -9486,6 +9533,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         }
     }
 
+    // Whether this is the redial after the server's own close.
+    let own_close = {
+        let closed = inner.own_closes.lock().unwrap().remove(&key);
+        closed.is_some_and(|at| at.elapsed() <= OWN_CLOSE_REDIAL)
+    };
+
     // The hello is answered, then on the admin plane `show` is asked
     // before the connection's first event is read (Spec 7.2, 2.12).
     let acknowledged = inner.acknowledged(&agent.agent_id);
@@ -10179,14 +10232,18 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         _ => None,
                     };
                     if let Some(raised) = raised {
-                        inner.alerts.raise(failure_of(
+                        let mut failure = failure_of(
                             id_of,
                             plane,
                             TRACE_FULL,
                             asked.first,
                             asked.principal,
                             raised,
-                        ));
+                        );
+                        // An appliance is paired before its agent is made.
+                        failure.once_granted =
+                            refused.as_ref().is_some_and(|r| r.word == "agent_unknown");
+                        inner.alerts.raise(failure);
                     }
                     resolve(
                         &pending,
@@ -10947,6 +11004,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 plane: plane.as_str(),
                                 source: checked.source,
                                 entry: &checked.entry,
+                                quiet: checked.quiet(own_close),
                             })
                             .await
                     };
@@ -11054,6 +11112,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // takes its reason.
     if reason == "closed by revocation, rotation or halt" && regrant.load(Ordering::Relaxed) {
         reason = GRANTS_READ_AGAIN;
+        // Before the uninstall, so the redial finds it.
+        let mut own = inner.own_closes.lock().unwrap();
+        own.insert(key.clone(), tokio::time::Instant::now());
     }
     if reason.starts_with("silent") {
         send(
@@ -11497,6 +11558,7 @@ impl Inner {
                 principal: "server".to_owned(),
                 outcome: "data_lost",
                 reason: serde_json::json!({ "reset": reset, "changes": changes }),
+                once_granted: false,
             });
         }
         // **A held turn, read from its trace** (Spec 6.3, 7.10): a `held`
@@ -11650,6 +11712,7 @@ impl Inner {
                 principal: "server".to_owned(),
                 outcome: "failed",
                 reason: serde_json::json!({ "trace": "catch not open" }),
+                once_granted: false,
             });
             return None;
         };

@@ -98,6 +98,7 @@ async fn inbox_row(store: &Store, agent: &AgentId) -> i64 {
                 plane: "admin",
                 source: "admin-con",
                 entry: &entry,
+                quiet: None,
             })
             .await
             .unwrap()
@@ -145,6 +146,7 @@ async fn an_alert_unraised_at_its_bound_was_never_sent_and_its_line_names_none()
         principal: "server".into(),
         outcome: "failed",
         reason: json!({}),
+        once_granted: false,
     });
     let line = first_line(&log).await;
     assert_eq!(line["agent"], karl.as_str());

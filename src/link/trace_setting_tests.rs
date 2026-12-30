@@ -785,6 +785,74 @@ async fn a_size_refused_against_the_ceiling_is_asked_again_with_its_setting_alon
     }
 }
 
+/// **A service that knows no such agent raises no alert until the agent has
+/// declared a grant** (Spec 2.14): an appliance is paired before its agent
+/// is made. The operations log keeps the refusal, and another word raises
+/// an alert as ever.
+///
+/// Perturbations (measured 2026-12-30): raise it whatever the agent
+/// declared, and the first is an alert; hold back every refused setting, and
+/// the other word is none.
+#[tokio::test]
+async fn a_service_that_knows_no_such_agent_raises_no_alert_before_the_first_grant() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    let grant = "UPDATE agent SET first_granted_at = now() WHERE agent_id = $1";
+    for (name, word, granted, raised) in [
+        ("karl", "agent_unknown", false, false),
+        ("lena", "agent_unknown", true, true),
+        ("mia", "not_configured", false, true),
+    ] {
+        let agent = lab.register(name).await;
+        let mut fake = connected(&lab, &agent, true).await;
+        if granted {
+            let was = sqlx::query(grant).bind(agent.id.as_str());
+            was.execute(&lab.store.pool).await.unwrap();
+        }
+        fake.send(FromClient::FeedInstance {
+            instance: I01.into(),
+        })
+        .await;
+        let (id, _, _) = asked(&mut fake).await;
+        fake.send(FromClient::TraceFull {
+            id,
+            answer: None,
+            refused: Some(TraceFullRefused {
+                word: word.into(),
+                ceiling: None,
+            }),
+            error: None,
+        })
+        .await;
+        row_until(&lab, &agent, "the refusal", |r| {
+            matches!(r.outcome, Some(Outcome::Refused { .. }))
+        })
+        .await;
+        // The one worker applies in order, so once the lost contact stands
+        // the refusal before it has been applied.
+        drop(fake);
+        let lost = "SELECT count(*) FROM alert WHERE agent_id = $1 AND kind = 'lost_contact'";
+        let by = tokio::time::Instant::now() + SOON;
+        while sqlx::query_scalar::<_, i64>(lost)
+            .bind(agent.id.as_str())
+            .fetch_one(&lab.store.pool)
+            .await
+            .unwrap()
+            == 0
+        {
+            assert!(tokio::time::Instant::now() < by, "no contact was lost");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let wanted = if raised {
+            vec![("refused".to_owned(), 1)]
+        } else {
+            vec![]
+        };
+        assert_eq!(alerts_of(&lab, &agent).await, wanted, "{name} {word}");
+    }
+}
+
 /// **An ask that is never answered is written not confirmed**, a fault an
 /// alert and a teardown none (Spec 7.11): admin-con's fault lands as not
 /// confirmed and raises `unknown`; the connection ending with an ask in

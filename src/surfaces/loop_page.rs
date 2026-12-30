@@ -844,6 +844,7 @@ fn half_done(
         principal: asker.person_id.clone(),
         outcome: "failed",
         reason: serde_json::json!({ "load_not_sent": refused.to_string() }),
+        once_granted: false,
     });
 }
 

@@ -6144,7 +6144,11 @@ impl Inner {
     async fn reconcile_teardowns(&self) {
         let pending: Vec<(AgentId, Plane, i64)> = self.failed_teardowns.lock().unwrap().clone();
         for (agent, plane, incarnation) in pending {
-            match self.store.teardown(&agent, plane, incarnation, || {}).await {
+            match self
+                .store
+                .teardown(&agent, plane, incarnation, |_| {})
+                .await
+            {
                 Ok(landed) => {
                     tracing::info!(
                         "{agent} ({plane}) incarnation {incarnation}: the deferred teardown {}",
@@ -11163,10 +11167,20 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // lock** (Spec 2.14): a new admission of this plane is decided under
     // that lock too, so its restoration is queued after this loss and the
     // one worker applies them in that order. Not for the server's own
-    // closes.
+    // closes, and **not for an agent at rest** (the Planner's answer of
+    // 2026-12-30): one that is not loaded loses nothing with its machine,
+    // which a person shuts down by hand. An ask of a person's in flight here
+    // may be moving it, so it is not at rest.
     let removed = std::sync::atomic::AtomicBool::new(false);
-    let lose = || {
+    let lose = |at_rest: bool| {
         if SERVERS_OWN_CLOSES.contains(&reason) {
+            return;
+        }
+        let moved = || {
+            let asks = asks.lock().unwrap();
+            asks.values().any(|asked| asked.principal != "server")
+        };
+        if at_rest && !moved() {
             return;
         }
         let connector = match plane {
@@ -11191,11 +11205,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             },
         ));
     };
-    let uninstall = || {
+    let uninstall = |at_rest: bool| {
         let mine = inner.remove_if_mine(&key, incarnation);
         removed.store(mine, Ordering::Relaxed);
         if mine {
-            lose();
+            lose(at_rest);
         }
     };
     // **Teardown bound to the incarnation, under the row's lock** (Spec 8):
@@ -11230,6 +11244,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             tracing::error!(
                 "link from {peer}: teardown could not be written, deferred until the store answers: {e:#}"
             );
+            // The row was not read, so the agent is not known to be at rest.
+            let lose = || lose(false);
             if inner.remove_after_error(&key, incarnation, &lose).await {
                 removed.store(true, Ordering::Relaxed);
             }

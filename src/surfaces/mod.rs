@@ -191,7 +191,7 @@ pub(crate) fn presence(row: &crate::link::register::Agent) -> Option<Presence> {
 /// 2.14): ready, loaded, or not connected. A connector stands on the
 /// agent's machine, so a connected one shows that the machine runs. With
 /// none connected nobody here can tell a machine that is off from one that
-/// cannot be reached, and the page says that it cannot.
+/// cannot be reached or whose connectors stopped, and the page says so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Standing {
     pub(crate) word: &'static str,
@@ -212,65 +212,106 @@ pub(crate) fn admin_up(row: &crate::link::register::Agent) -> bool {
 }
 
 /// The row's [`Standing`]. A state is said as the present one only while
-/// admin-con is connected, and as the last word else, with its time.
+/// admin-con is connected, with the time it was read at, and as the last
+/// word else. Where a plane has no live credential the sentence says so,
+/// since then its connector could not call in whatever the machine does.
 pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
     use crate::link::register::CredentialState::Live;
-    let said = |word, hue, said: String| Standing { word, hue, said };
-    if row.admin.state != Live && row.gate.state != Live {
-        return said(
+    let stands = |word, hue, said: String| Standing { word, hue, said };
+    let (admin_live, gate_live) = (row.admin.state == Live, row.gate.state == Live);
+    if !admin_live && !gate_live {
+        return stands(
             "retired",
-            "hold",
-            "Both its credentials are revoked, so nothing speaks for it.".to_owned(),
+            "fail",
+            "No credential of it is live, so nothing can call in for it.".to_owned(),
         );
     }
+    if row.setup_running {
+        return stands(
+            "paired, setup running",
+            "ok",
+            "Its machine is paired, and none of its connectors has called in yet.".to_owned(),
+        );
+    }
+    let time = |at: Option<chrono::DateTime<chrono::Utc>>| {
+        at.map(|at| format!(", {},", reading::when(at)))
+            .unwrap_or_default()
+    };
     if admin_up(row) {
+        let read = |at: Option<chrono::DateTime<chrono::Utc>>| {
+            at.map(|at| format!(" as last read at {}", reading::when(at)))
+                .unwrap_or_default()
+        };
         if row.in_transition_at.is_some() {
-            return said(
+            return stands(
                 "in transition",
                 "hold",
                 "Its machine runs. What is under way stands below.".to_owned(),
             );
         }
         return match loaded(row) {
-            Some(true) => said(
+            Some(true) => stands(
                 "loaded",
                 "ok",
-                "Its machine runs and the agent is loaded, by the reading below.".to_owned(),
+                format!(
+                    "Its machine runs, and the agent is loaded{}.",
+                    read(row.load_state_at)
+                ),
             ),
-            Some(false) => said(
+            Some(false) => stands(
                 "ready",
                 "ok",
-                "Its machine runs and the agent is not loaded, by the reading below.".to_owned(),
+                format!(
+                    "Its machine runs, and the agent is not loaded{}.",
+                    read(row.load_state_at)
+                ),
             ),
-            None => said(
+            None => stands(
                 "connected",
                 "ok",
                 "Its machine runs. It has not said yet if the agent is loaded.".to_owned(),
             ),
         };
     }
-    let last = match (loaded(row), row.load_state_at) {
-        (Some(loaded), at) => format!(
+    let last = match (row.in_transition_at, loaded(row)) {
+        (Some(at), _) => format!(
+            " At the last word of it{} it was in transition.",
+            time(Some(at))
+        ),
+        (None, Some(loaded)) => format!(
             " At the last word of it{} the agent was {}.",
-            at.map(|at| format!(", {},", reading::when(at)))
-                .unwrap_or_default(),
+            time(row.load_state_at),
             if loaded { "loaded" } else { "not loaded" }
         ),
-        (None, _) => String::new(),
+        (None, None) => String::new(),
     };
-    if row.gate.state == Live && row.gate.connected {
-        return said(
-            "admin-con down",
-            "hold",
-            format!(
-                "Its machine runs, since gate-con is connected. Only admin-con reads the agent's state, and it is not connected.{last}"
+    let revoked = "admin-con has no live credential, and only admin-con reads the agent's state.";
+    if gate_live && row.gate.connected {
+        return match admin_live {
+            true => stands(
+                "admin-con down",
+                "hold",
+                format!(
+                    "Its machine runs, since gate-con is connected. Only admin-con reads the agent's state, and it is not connected.{last}"
+                ),
             ),
-        );
+            false => stands(
+                "connected",
+                "ok",
+                format!("Its machine runs, since gate-con is connected. But {revoked}{last}"),
+            ),
+        };
     }
-    said(
+    let more = match admin_live {
+        true => String::new(),
+        false => format!(" Also, {revoked}"),
+    };
+    stands(
         "not connected",
         "hold",
-        format!("Its machine is off, or cannot be reached. Weaver Web cannot tell which.{last}"),
+        format!(
+            "Its machine is off, or cannot be reached, or its connectors do not run. Weaver Web cannot tell which.{more}{last}"
+        ),
     )
 }
 
@@ -1880,7 +1921,16 @@ mod presence_tests {
     /// under a connected admin-con, and the last word else, on the page and
     /// on the list alike. With gate-con alone the machine is known to run.
     ///
-    /// Perturbations (measured 2026-12-30): PERTURBED
+    /// Perturbations (measured 2026-12-30): take admin-con as connected
+    /// always, and an agent that is off reads ready or loaded, on its page
+    /// or on the list; leave gate-con out, and a machine that runs reads as
+    /// one that may be off; say that the machine is off, and the page claims
+    /// what nobody knows; drop the list's grant, and a state is said to a
+    /// person holding none; leave the setup under way out, and a machine
+    /// never heard of reads as off; take a revoked admin-con for a live one,
+    /// and its silence is laid on the connector; leave the transition out of
+    /// the last word, or the time out of the present one, and each is
+    /// missed.
     #[test]
     fn an_agent_is_ready_loaded_or_not_connected() {
         use CredentialState::{Live, Revoked};
@@ -1891,82 +1941,92 @@ mod presence_tests {
             in_transition_at: moving.then_some(at),
             ..row(plane(Live, admin), plane(Live, gate))
         };
-        let last = |word| {
-            format!("At the last word of it, 2026-12-30 10:00:00 UTC, the agent was {word}.")
-        };
-        let off = "Its machine is off, or cannot be reached. Weaver Web cannot tell which.";
-        let half = "Its machine runs, since gate-con is connected.";
-        for (row, word, said, list) in [
+        let last = |word| format!("At the last word of it, 2026-12-30 10:00:00 UTC, {word}.");
+        let off = "Its machine is off, or cannot be reached, or its connectors do not run. Weaver Web cannot tell which.";
+        let half = "Its machine runs, since gate-con is connected. Only admin-con";
+        let now = |word| format!("the agent is {word} as last read at 2026-12-30 10:00:00 UTC.");
+        for (row, word, hue, said, list) in [
             (
                 agent(true, true, Some("unloaded"), false),
                 "ready",
-                "Its machine runs and the agent is not loaded",
+                "ok",
+                now("not loaded"),
                 "ready",
             ),
             (
                 agent(true, false, Some("idle"), false),
                 "loaded",
-                "Its machine runs and the agent is loaded",
+                "ok",
+                now("loaded"),
                 "loaded",
             ),
             (
                 agent(true, true, Some("active"), false),
                 "loaded",
-                "the agent is loaded",
+                "ok",
+                now("loaded"),
                 "loaded",
             ),
             (
                 agent(true, true, None, false),
                 "connected",
-                "It has not said yet",
+                "ok",
+                "It has not said yet".into(),
                 "registered",
             ),
             (
                 agent(true, true, Some("idle"), true),
                 "in transition",
-                "stands below",
+                "hold",
+                "stands below".into(),
                 "in transition",
             ),
             (
                 agent(false, false, None, false),
                 "not connected",
-                off,
+                "hold",
+                off.into(),
                 "registered",
             ),
             (
                 agent(false, false, Some("unloaded"), false),
                 "not connected",
-                &last("not loaded"),
+                "hold",
+                last("the agent was not loaded"),
                 "not loaded when last heard",
             ),
             (
                 agent(false, false, Some("active"), false),
                 "not connected",
-                &last("loaded"),
+                "hold",
+                format!("{off} {}", last("the agent was loaded")),
                 "loaded when last heard",
             ),
             (
                 agent(false, false, Some("idle"), true),
                 "not connected",
-                off,
+                "hold",
+                format!("{off} {}", last("it was in transition")),
                 "in transition when last heard",
             ),
             (
                 agent(false, true, Some("idle"), false),
                 "admin-con down",
-                half,
+                "hold",
+                half.into(),
                 "loaded when last heard",
             ),
             (
                 agent(false, true, Some("unloaded"), false),
                 "admin-con down",
-                &last("not loaded"),
+                "hold",
+                last("the agent was not loaded"),
                 "not loaded when last heard",
             ),
         ] {
             let stands = super::standing(&row);
-            assert_eq!(stands.word, word, "{row:?}");
-            assert!(stands.said.contains(said), "{word}: {}", stands.said);
+            assert_eq!((stands.word, stands.hue), (word, hue), "{row:?}");
+            assert!(stands.said.contains(&said), "{word}: {}", stands.said);
             assert_eq!(super::reading::state_word(Some(&row), None, true), list);
             // Without a grant the list says no state of it.
             assert_eq!(
@@ -1974,6 +2034,38 @@ mod presence_tests {
                 "registered"
             );
         }
+        // One plane revoked: its connector could not call in, and that is
+        // said and not laid on the machine.
+        for (gate, word, starts) in [
+            (
+                true,
+                "connected",
+                "Its machine runs, since gate-con is connected. But admin-con has no live credential",
+            ),
+            (
+                false,
+                "not connected",
+                &format!("{off} Also, admin-con has no live credential") as &str,
+            ),
+        ] {
+            let half = row(plane(Revoked, false), plane(Live, gate));
+            let stands = super::standing(&half);
+            assert_eq!(stands.word, word);
+            assert_eq!(
+                super::presence(&half).unwrap().word,
+                word,
+                "the list agrees"
+            );
+            assert!(stands.said.starts_with(starts), "{}", stands.said);
+        }
+        // Paired and never heard of: nothing is said of its machine.
+        let new = Agent {
+            setup_running: true,
+            ..agent(false, false, None, false)
+        };
+        let stands = super::standing(&new);
+        assert_eq!(stands.word, "paired, setup running");
+        assert!(!stands.said.contains("off"), "{}", stands.said);
         let gone = row(plane(Revoked, false), plane(Revoked, false));
         assert_eq!(super::standing(&gone).word, "retired");
     }

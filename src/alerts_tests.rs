@@ -21,7 +21,7 @@ use crate::store::AgentId;
 use crate::store::alerts::{Alert, AlertKind, Raise};
 use crate::verbs_tests::{
     Operated, SAID, admitted_admin, ask, assert_fragment, close, dial_gate, no_frame, operated,
-    operated_with, place, send_hx, take_turn, take_verb,
+    operated_with, place, readmitted_admin, send_hx, take_turn, take_verb,
 };
 
 /// The agent's alerts, open first, newest first.
@@ -1214,6 +1214,15 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
     // The register says the same of the row, to the admin.
     let (_, _, register) = send_as(&app, "GET", "/admin/agents", None, &ada).await;
     assert!(row(&register, "not connected", "hold"), "{register}");
+    // And its own page says what of it is not known, on the page and in the
+    // fragment that it reads again.
+    for uri in [karl_page.clone(), format!("{karl_page}/run")] {
+        let (_, _, page) = send_as(&app, "GET", &uri, None, &bea).await;
+        assert!(
+            page.contains("<tr><th>Now</th><td><span class=\"status hold\">not connected</span> Its machine is off, or cannot be reached, or its connectors do not run. Weaver Web cannot tell which."),
+            "{uri}: {page}"
+        );
+    }
     let again = admitted_admin(&admin_config, &["show"]).await;
     wait_body(&app, &bea, &banners, "the admin banner gone", |b| {
         !b.contains("admin-con down")
@@ -1404,6 +1413,97 @@ async fn an_answer_refused_at_the_door_raises_its_acts_unknown() {
         "{found:#?}"
     );
     let _ = placed.await.unwrap();
+}
+
+/// **Contact lost with an agent at rest raises nothing** (Spec 2.14; the
+/// Planner's answer of 2026-12-30): neither plane of an unloaded agent does.
+/// In transition, never read, or loaded, each loss is raised, and an
+/// unloaded agent with a person's ask in flight is not at rest. The one
+/// worker applies in order, so a loss counted after the quiet ones shows
+/// that they raised nothing.
+///
+/// Perturbations (measured 2026-12-30): raise each loss, and the gate's of an
+/// unloaded agent stands; read a transition as rest, or a state never read,
+/// and that loss is missing; leave the person's ask in flight out, and the
+/// last loss is.
+#[tokio::test]
+async fn contact_lost_with_an_agent_at_rest_raises_nothing() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl = o.karl.clone();
+    let stand = async |state: Option<&str>, moving: bool| {
+        sqlx::query(
+            "UPDATE agent SET load_state = $2, in_transition_at = \
+             CASE WHEN $3 THEN now() END WHERE agent_id = $1",
+        )
+        .bind(&karl)
+        .bind(state)
+        .bind(moving)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    };
+    let gate = dial_gate(&o).await;
+    stand(Some("unloaded"), false).await;
+    drop(gate);
+    let Operated {
+        rig,
+        admin_config,
+        admin_con,
+        bea_session,
+        ..
+    } = o;
+    let down = async |plane: &str| {
+        let sql = format!("SELECT {plane}_connected FROM agent WHERE agent_id = $1");
+        for _ in 0..500 {
+            let up: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.clone()))
+                .bind(&karl)
+                .fetch_one(&s.pool)
+                .await
+                .unwrap();
+            if !up {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{plane} still connected");
+    };
+    down("gate").await;
+    drop(admin_con);
+    down("admin").await;
+    for (count, state, moving) in [
+        (1, Some("unloaded"), true),
+        (2, None, false),
+        (3, Some("idle"), false),
+    ] {
+        let again = readmitted_admin(&admin_config, &["load"]).await;
+        stand(state, moving).await;
+        drop(again);
+        let found = wait_alerts(&rig, &karl, "the loss counted", |a| {
+            a.iter().any(|x| x.occurrences >= count)
+        })
+        .await;
+        assert_eq!(found.len(), 1, "the gate's raised none: {found:#?}");
+        assert_eq!(
+            (found[0].subject.as_str(), found[0].occurrences),
+            ("admin", count),
+            "{state:?}"
+        );
+    }
+    // A person's load in flight: the agent may be on its way up.
+    let mut again = readmitted_admin(&admin_config, &["load"]).await;
+    stand(Some("unloaded"), false).await;
+    let asked = ask(&rig, &bea_session, &karl, "load");
+    let _ = take_verb(&mut again).await;
+    drop(again);
+    wait_alerts(&rig, &karl, "the loss with a load in flight", |a| {
+        a.iter()
+            .any(|x| x.kind == "lost_contact" && x.occurrences == 4)
+    })
+    .await;
+    let _ = asked.await.unwrap();
 }
 
 /// **A plane's loss is ordered before the restoration that follows it**:

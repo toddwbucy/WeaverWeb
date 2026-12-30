@@ -484,8 +484,8 @@ pub const STRANDED: &str = "a staged request no one here can carry out";
 /// under a grant** (Spec 2.13): without one the word comes from the
 /// register and the setup alone, as the register page shows no agent's
 /// state. In order: retired; in transition; the load state where it is
-/// not `unloaded`, as `loaded`; the setup's step (waiting for its appliance,
-/// paired, declaring, confirmed); `ready`; registered. **While admin-con is
+/// not `unloaded`, as `loaded`; the setup's step while it is open (waiting for
+/// its appliance, paired, declaring); `ready`; confirmed; registered. **While admin-con is
 /// not connected a state is the last word and says so**, "loaded when last
 /// heard", and none reads as `ready` (the operator's approval of
 /// 2026-12-30).
@@ -518,20 +518,23 @@ pub(crate) fn state_word(
         .to_owned();
     }
     if let Some((setup, declared)) = setup {
-        return if setup.in_pairing_step() {
-            "waiting for its appliance"
+        let step = if setup.in_pairing_step() {
+            Some("waiting for its appliance")
         } else if setup.state == "confirmed" {
-            "confirmed"
+            None
         } else if declared {
-            "declaring"
+            Some("declaring")
         } else {
-            "paired"
+            Some("paired")
+        };
+        if let Some(step) = step {
+            return step.to_owned();
         }
-        .to_owned();
     }
     match (loaded, up) {
         (Some(_), true) => "ready",
         (Some(_), false) => "not loaded when last heard",
+        (None, _) if setup.is_some() => "confirmed",
         (None, _) => "registered",
     }
     .to_owned()

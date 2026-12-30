@@ -1002,11 +1002,24 @@ async fn at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut()
             .collect::<Vec<_>>(),
         vec![(2, 4, Some("closed")), (5, 6, None)]
     );
-    match catch.next(&rig.karl.id).await.unwrap() {
-        ToClient::FeedNext { instance, next } => {
-            assert_eq!((instance.as_deref(), next), (Some(I01), 6))
+    // The writer names the line in the row first and in memory after it, so
+    // the row alone does not say that `next` knows it.
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        match catch.next(&rig.karl.id).await.unwrap() {
+            ToClient::FeedNext { instance, next } => {
+                assert_eq!(instance.as_deref(), Some(I01));
+                if next == 6 {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < until,
+                    "the next line stayed {next}"
+                );
+            }
+            other => panic!("expected the feed's next line, got {other:?}"),
         }
-        other => panic!("expected the feed's next line, got {other:?}"),
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let window = windows.snapshot(rig.karl.id.as_str()).unwrap();
     assert!(

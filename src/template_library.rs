@@ -25,6 +25,9 @@ pub struct Template {
     pub name: &'static str,
     /// What an agent made from it does, in one line.
     pub said: &'static str,
+    /// What its loop does with earlier conversations, for the one who talks
+    /// with an agent that runs it.
+    pub remembers: &'static str,
     /// The saved schema version its schema is (migration 0087).
     pub version_id: &'static str,
     /// Its loop's word in [`crate::loop_library::LOOPS`].
@@ -50,6 +53,7 @@ pub struct Template {
 pub const TEMPLATES: [Template; 1] = [Template {
     name: "Chat 1",
     said: "A person talks with the agent, and can ask it to search what it remembers and to keep notes. Its loop, its queries and its starting prompt come with it.",
+    remembers: "The agent can look into its earlier conversations. Begin a message with /remember and say what to look for.",
     version_id: "sv-0000000000000003",
     loop_key: "chat",
     context: 32_768,
@@ -67,6 +71,11 @@ pub const TEMPLATES: [Template; 1] = [Template {
 /// The template whose schema is the saved version `version_id`.
 pub fn of_schema(version_id: &str) -> Option<&'static Template> {
     TEMPLATES.iter().find(|t| t.version_id == version_id)
+}
+
+/// The template whose loop's text has this SHA-256.
+pub fn of_loop(sha256: &str) -> Option<&'static Template> {
+    TEMPLATES.iter().find(|t| t.loop_sha256 == sha256)
 }
 
 impl Template {

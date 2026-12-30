@@ -45,7 +45,7 @@ fn reads() -> Reads {
 /// its proof reads, the rows counted and `more` said where true.
 ///
 /// Perturbation (measured 2026-12-17): mark an ask read where it is
-/// `decode` rather than `query`, and the query's card is trace only.
+/// `decode` rather than `query`, and the query's card is marked by what state keeps.
 #[test]
 fn a_query_ask_is_marked_read_naming_its_tables_and_rows() {
     let e = ev(
@@ -56,7 +56,7 @@ fn a_query_ask_is_marked_read_naming_its_tables_and_rows() {
         json!({ "ask": "query", "tag": 1, "arguments": { "name": "recent", "params": {} },
                 "value": { "columns": ["a"], "rows": [[1], [2], [3]], "more": true } }),
     );
-    let c = card(&e, Some(400), &reads());
+    let c = card(&e, Some(400), &reads(), None);
     assert_eq!(c.at_ms, Some(600));
     assert_eq!(
         c.mark,
@@ -81,7 +81,7 @@ fn a_query_ask_is_marked_read_naming_its_tables_and_rows() {
         1_000,
         json!({ "ask": "query", "tag": 2, "arguments": { "name": "other" }, "value_sha256": "ab" }),
     );
-    let c = card(&e, None, &reads());
+    let c = card(&e, None, &reads(), None);
     assert_eq!(c.mark.word(), "read");
     assert!(
         c.mark
@@ -134,7 +134,7 @@ fn a_loop_write_is_drawn_landing_as_an_entry() {
             json!({ "ask": "write", "tag": 3 }),
         ),
     ];
-    let c = card(&events[1], Some(0), &reads());
+    let c = card(&events[1], Some(0), &reads(), None);
     assert_eq!(
         c.mark,
         Mark::Written {
@@ -176,41 +176,123 @@ fn a_loop_write_is_drawn_landing_as_an_entry() {
     assert_eq!(held.len(), 1);
 }
 
-/// **Every other event is trace only**: an ask that is no query, a
-/// `state.filtered` and a `match` (whose own mark arrives with the filter),
-/// and a kind the page does not know.
+/// **An event no mark is for says what the state keeps of it**, by the
+/// election its run was loaded with, as WeaverAgent's tee selects.
 ///
-/// Perturbation (measured 2026-12-29): mark a `match` read, and its card is
-/// no longer trace only.
+/// Perturbations (each measured 2026-12-30): answer `Kept::Nothing` for a
+/// kind that is not elected by name, and the Chat election's `model.output`
+/// is said to stay in the trace only; leave out the member's presence, and a
+/// message with no `content` is said to be kept; read no `ruled`, and the
+/// kind a rule reads is said to have no rule.
 #[test]
-fn an_event_no_record_marks_is_trace_only() {
-    let cases = [
-        ev(
-            1,
+fn an_unmarked_event_says_what_the_state_keeps() {
+    let said = |election: Option<&Election>, e: &TraceEvent| {
+        let c = card(e, None, &reads(), election);
+        let Mark::Other { kept, .. } = &c.mark else {
+            panic!("{:?} is marked {:?}", e.kind, c.mark);
+        };
+        (kept.label(), c.mark.said())
+    };
+    let load = |payload: Value| Election::of(&ev(0, None, "load", 0, payload));
+    let words = ev(
+        1,
+        Some("t"),
+        "message.user",
+        0,
+        json!({ "role": "user", "content": [] }),
+    );
+    let empty = ev(2, Some("t"), "message.user", 0, json!({ "role": "user" }));
+    let output = ev(3, Some("t"), "model.output", 0, json!({ "emission": "x" }));
+    let started = ev(
+        4,
+        Some("t"),
+        "turn.started",
+        0,
+        json!({ "request": "x", "source": {}, "loop": "chat" }),
+    );
+    let matched = ev(5, Some("t"), "match", 0, json!({ "state": "acted" }));
+    let system = ev(6, None, "message.system", 0, json!({ "content": [] }));
+    let act = ev(7, None, "admin.act", 0, json!({ "act": "x" }));
+
+    // What the Chat template elects.
+    let keys = json!([{ "kind": "message.user", "paths": ["content"] },
+                      { "kind": "match", "paths": ["state"] }]);
+    let chat = load(
+        json!({ "state_member": true, "tee": { "all_kinds": true, "keys": keys, "carried": [] } }),
+    );
+    let chat = Some(chat.expect("the election reads"));
+    let no_rule = "no rule makes a row of it; ";
+    let noted = format!("{no_rule}state keeps that it happened, and none of its words");
+    let trace = format!("{no_rule}it stays in the trace only");
+    for (e, label, sentence) in [
+        (
+            &words,
+            "kept in state",
+            format!("{no_rule}state keeps its content"),
+        ),
+        (&empty, "noted in state", noted.clone()),
+        (&output, "noted in state", noted.clone()),
+        (
+            &started,
+            "kept in state",
+            format!("{no_rule}state keeps its source and loop"),
+        ),
+        (&matched, "noted in state", noted.clone()),
+        (
+            &system,
+            "kept in state",
+            format!("{no_rule}state keeps all of it"),
+        ),
+        (&act, "trace only", trace.clone()),
+    ] {
+        assert_eq!(said(chat.as_ref(), e), (label, sentence), "{:?}", e.kind);
+    }
+
+    // Named kinds alone, one of them read by a rule.
+    let few = load(json!({ "tee": { "all_kinds": false, "keys": [],
+        "carried": [{ "kind": "model.output", "paths": ["emission"] }] } }));
+    let few = Some(few.expect("the election reads"));
+    assert_eq!(said(few.as_ref(), &words), ("trace only", trace.clone()));
+    assert_eq!(said(few.as_ref(), &matched), ("trace only", trace.clone()));
+    assert_eq!(said(few.as_ref(), &started).0, "kept in state");
+    let (label, sentence) = said(few.as_ref(), &output);
+    assert_eq!(label, "noted in state");
+    assert!(
+        sentence.starts_with("a rule reads events of this kind"),
+        "{sentence}"
+    );
+
+    // An agent with no state, and a load that names no election.
+    let none = load(json!({ "state_member": false, "tee": { "all_kinds": true, "keys": [] } }));
+    assert_eq!(said(none.as_ref(), &words), ("trace only", trace));
+    for payload in [
+        json!({}),
+        json!({ "tee": null }),
+        json!({ "tee": { "keys": [] } }),
+        json!({ "tee": { "all_kinds": true, "keys": [{ "kind": "load" }] } }),
+    ] {
+        assert_eq!(load(payload.clone()), None, "{payload}");
+    }
+    let (label, sentence) = said(None, &words);
+    assert_eq!(label, "not known");
+    assert!(
+        !sentence.contains("trace only") && !sentence.contains("no rule"),
+        "{sentence}"
+    );
+
+    // A kind the page does not know, and an ask that is no query.
+    let unknown = ev(8, Some("t"), "something.new", 0, json!({}));
+    assert_eq!(card(&unknown, None, &reads(), None).line, "something.new");
+    said(
+        None,
+        &ev(
+            9,
             Some("t"),
             "loop.ask",
             0,
             json!({ "ask": "decode", "tag": 1 }),
         ),
-        ev(2, Some("t"), "state.filtered", 0, json!({})),
-        ev(
-            3,
-            Some("t"),
-            "match",
-            0,
-            json!({ "state": "acted", "action_kind": "named-query", "action": "recent" }),
-        ),
-        ev(4, Some("t"), "something.new", 0, json!({})),
-    ];
-    for e in &cases {
-        let c = card(e, None, &reads());
-        assert_eq!(c.mark, Mark::TraceOnly, "{:?}", e.kind);
-        assert_eq!(
-            c.mark.said(),
-            "no rule catches it, so it stays in the trace only"
-        );
-    }
-    assert_eq!(card(&cases[3], None, &reads()).line, "something.new");
+    );
 }
 
 /// **A member the record lacks is none**, drawn `absent`, never a blank.
@@ -223,7 +305,7 @@ fn a_member_the_record_lacks_is_absent() {
         5,
         json!({ "request": "hello" }),
     );
-    let c = card(&e, Some(5), &reads());
+    let c = card(&e, Some(5), &reads(), None);
     assert_eq!(c.at_ms, Some(0));
     assert_eq!(c.members[0], ("request", Some("hello".into())));
     assert_eq!(c.members[1], ("dialer", None));
@@ -236,11 +318,14 @@ fn a_member_the_record_lacks_is_absent() {
         json!({ "close": "stopped", "reason": "budget" }),
     );
     assert_eq!(
-        card(&closed, None, &reads()).line,
+        card(&closed, None, &reads(), None).line,
         "the turn stopped: budget"
     );
     let clean = ev(9, Some("t"), "turn.closed", 9, json!({ "close": "clean" }));
-    assert_eq!(card(&clean, None, &reads()).line, "the turn closed clean");
+    assert_eq!(
+        card(&clean, None, &reads(), None).line,
+        "the turn closed clean"
+    );
 }
 
 /// **A long line is cut and says so.**
@@ -335,9 +420,9 @@ fn a_turn_is_read_through_the_one_reader() {
 }
 
 /// **A row the loop asked for is marked written, and its ask says what came
-/// of it** (Spec 6.5): never trace only, and never as done before its ask.
+/// of it** (Spec 6.5): never an unmarked event, and never as done before its ask.
 ///
-/// Perturbations (each measured 2026-12-29): mark the three trace only; say
+/// Perturbations (each measured 2026-12-29): mark the three as any other event; say
 /// every `change_state` as landed; each fails here.
 #[test]
 fn a_row_the_loop_asked_for_is_marked_and_its_ask_says_what_came_of_it() {
@@ -348,7 +433,12 @@ fn a_row_the_loop_asked_for_is_marked_and_its_ask_says_what_came_of_it() {
         ("state.change", "edit is to change a row of notes", true),
         ("state.remove", "edit is to remove a row from notes", true),
     ] {
-        let c = card(&ev(1, Some("t"), kind, 0, row.clone()), None, &reads());
+        let c = card(
+            &ev(1, Some("t"), kind, 0, row.clone()),
+            None,
+            &reads(),
+            None,
+        );
         assert_eq!((c.line.as_str(), c.mark.word()), (line, "written"));
         assert!(c.mark.said().ends_with("says what came of it"), "{kind}");
         let old = c.members.iter().find(|(name, _)| *name == "before");
@@ -363,7 +453,7 @@ fn a_row_the_loop_asked_for_is_marked_and_its_ask_says_what_came_of_it() {
         (Value::Null, "the trace does not say whether it was done"),
     ] {
         let ask = json!({ "ask": "change_state", "value": value });
-        let c = card(&ev(2, Some("t"), "loop.ask", 0, ask), None, &reads());
+        let c = card(&ev(2, Some("t"), "loop.ask", 0, ask), None, &reads(), None);
         assert_eq!(c.line, format!("the loop asked change_state: {said}"));
     }
 }

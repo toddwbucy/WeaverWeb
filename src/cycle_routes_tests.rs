@@ -332,9 +332,9 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
     );
 }
 
-/// **A query's ask is marked read, a write written by the loop, every other
-/// event trace only**, on the page: the turn drawn from the window, each card
-/// with its mark, the write's entry in the State lane's entries card, and
+/// **A query's ask is marked read, a write written by the loop, and every
+/// other event says what state keeps of it**, on the page: the turn drawn
+/// from the window, each card with its mark, the write's entry in the State lane's entries card, and
 /// the band lit when the opened event is the read.
 ///
 /// Perturbation (measured 2026-12-19): link the State lane's tables without
@@ -351,6 +351,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
         ev(0, None, "load", 900, json!({
             "composer": { "file": "composer.lua", "sha256": "cc" },
             "loops": [{ "name": "triage", "file": "triage.lua", "sha256": "ab", "max_decodes": 4 }],
+            "tee": { "all_kinds": true, "keys": [{ "kind": "model.output", "paths": ["emission"] }] },
         })),
     );
     windows.ingest(
@@ -403,7 +404,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
         "{page}"
     );
     assert!(
-        page.contains("trace only</span> no rule catches it"),
+        page.contains("kept in state</span> no rule makes a row of it; state keeps its emission"),
         "{page}"
     );
     assert!(page.contains(BAND_UNLIT), "{page}");

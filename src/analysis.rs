@@ -193,6 +193,11 @@ impl std::fmt::Debug for Answer {
 }
 
 impl Answer {
+    /// The whole of it, letter for letter.
+    pub(crate) fn into_text(self) -> String {
+        self.text
+    }
+
     /// Each line, in its order, without its newline.
     pub fn lines(&self) -> impl Iterator<Item = &str> {
         self.text.lines().filter(|line| !line.is_empty())

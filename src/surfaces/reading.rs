@@ -461,6 +461,8 @@ struct ListRow {
     /// no banner on another agent's page. None for an open setup with no
     /// row, or a retired agent.
     presence: Option<super::Presence>,
+    /// When it was last heard, on a row that is not connected.
+    heard: Option<String>,
     /// Its open alerts, on an agent the person holds a grant on.
     alerts: i64,
     /// **The open requests a session staged that the person may carry
@@ -658,6 +660,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     href,
                     state: state_word(Some(a), setup, granted),
                     presence: super::presence(a),
+                    heard: super::last_heard(a).map(when),
                     alerts: if granted { open_on(id) } else { 0 },
                     staged: if granted { staged_on(id) } else { 0 },
                     staged_href: format!("/agents/{id}/cycle?open=staged"),
@@ -682,6 +685,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     href: super::setup::declaration_href(setup),
                     state: state_word(None, Some((setup, *declared)), false),
                     presence: None,
+                    heard: None,
                     alerts: 0,
                     staged: 0,
                     staged_href: String::new(),

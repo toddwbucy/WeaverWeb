@@ -1208,7 +1208,7 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
     })
     .await;
     wait_body(&app, &bea, "/agents", "karl not connected", |b| {
-        row(b, "not connected", "hold")
+        row(b, "not connected", "hold") && karls(b).contains("</span> last heard 20")
     })
     .await;
     // The register says the same of the row, to the admin.
@@ -1537,13 +1537,16 @@ async fn contact_lost_with_an_agent_at_rest_raises_nothing() {
 /// `unloaded` where that is not known to be so: a `load` answered whose
 /// state no `show` has read, an admission whose `show` did not answer, a
 /// ceiling that grants no `show`, admin's word that could not be written,
-/// the trace's door just opened, and gate-con lost while admin-con runs a
-/// `load`. Each loss is counted once and every one is loud, so a count is
+/// the trace's door just opened, gate-con lost while admin-con runs a
+/// `load`, a `show` that went before the `load`, and a teardown the store
+/// did not take. Each loss is counted once and every one is loud, so a count is
 /// reached by its own loss alone.
 ///
 /// Perturbations (measured 2026-12-30): take the row alone for the present
 /// reading, count no `load`, let the door's opening or the failed write leave
-/// the reading, or read a transition or a state never read as at rest, and
+/// the reading, order a `show` and a `load` by when they were asked, forget
+/// that admin-con left where its teardown was not written, or read a
+/// transition or a state never read as at rest, and
 /// the loss of each goes unsaid.
 #[tokio::test]
 async fn contact_lost_where_the_agent_may_be_up_is_raised() {
@@ -1621,6 +1624,37 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     let _ = take_verb(&mut c).await;
     drop(c);
     losses(&rig, &karl, "admin", 8, "the door opened").await;
+
+    // A `show` that went before the `load`, though it was asked after it.
+    let mut c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    let (reached, release) = rig.listener.pause_ask_at(AskPoint::UnderHold);
+    let asked = ask(&rig, &bea_session, &karl, "load");
+    reached.notified().await;
+    let (listener, id) = (rig.listener.clone(), karl.parse::<AgentId>().unwrap());
+    let shown = tokio::spawn(async move { listener.verb(&id, "show").await });
+    let (id, verb, _) = take_verb(&mut c).await;
+    assert_eq!(verb, "show");
+    let down = json!({"kind": "state", "state": "unloaded"});
+    say(&mut c, id, "show", down, 0).await;
+    let _ = shown.await.unwrap();
+    release.notify_one();
+    let (_, verb, _) = take_verb(&mut c).await;
+    assert_eq!(verb, "load");
+    drop(c);
+    losses(&rig, &karl, "admin", 9, "a show that went before the load").await;
+    let _ = asked.await.unwrap();
+
+    // A teardown the store did not take: raised, and admin-con is gone, so
+    // the reading grows old from there.
+    let c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    let id = karl.parse::<AgentId>().unwrap();
+    assert!(rig.listener.at_rest(&id, Duration::ZERO));
+    rig.listener.fail_next_teardown();
+    drop(c);
+    losses(&rig, &karl, "admin", 10, "a teardown that was not written").await;
+    assert!(!rig.listener.at_rest(&id, Duration::ZERO));
 }
 
 /// **A plane's loss is ordered before the restoration that follows it**:

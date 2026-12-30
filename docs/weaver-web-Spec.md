@@ -1200,7 +1200,8 @@ no plane's credential live; `in transition`; `loaded`, any load state but
 whose agent named no state yet; `registered`. **While admin-con
 is not connected a state is only the last word**, and is said so: `loaded
 when last heard`, `not loaded when last heard`, `in transition when last
-heard` (the operator's approval of 2026-12-30). **A load state or a transition is said only
+heard` (the operator's approval of 2026-12-30). A row that is "not connected"
+says when it was last heard, the end of the later of its connections. **A load state or a transition is said only
 under a grant**, as the register page shows no agent's state (section
 2.13): without one, the word comes from the register and the setup alone.
 An agent's open alerts stand beside its word as a fail status under a grant,
@@ -3202,9 +3203,12 @@ written or at the teardown:
   connected" with the last word's time. It is known to be at rest where the
   load state is `unloaded`, no transition stands, and that reading is the
   present one (`link::rest`, in memory alone): this server landed a `show`'s
-  state on admin-con's last connection, and since then no `load` was asked
+  state on admin-con's last connection, and since then no `load` was sent
   but one that admin refused, the trace's door did not open, and no write to
-  the row failed. A `show` asked after a `load` ends its doubt. A refusal
+  the row failed. A `show` sent after a `load` ends its doubt, by the order
+  of the two on the connection and not by when they were asked. Under a feed
+  no door opens at a load, so a run's end asks a `show` while that doubt
+  stands (section 7.11). A refusal
   that says the agent runs or that another invocation holds it ends the
   reading. With admin-con gone, the reading counts for gate-con's loss
   during two silence bounds more, since a machine shut down takes both
@@ -14373,7 +14377,9 @@ is held here at the feed's `end` line: where the row does not read `unloaded` on
 taken, no `unload` having landed before it, the server asks `show`, under the conditions of a
 door's close and with its re-asks. A run whose worker died, or that the harness ended, writes
 no `unload`, and without this the row would read as loaded until the next connection (measured
-on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`).
+on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`). It asks too where the
+row reads `unloaded` and a `load` was sent that no `show` has answered for: the row may read so of
+the run before, and only the answer ends that doubt (section 2.14).
 
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored
@@ -18769,7 +18775,7 @@ ran.
 | the server's own `show` in flight at a teardown raises no `unknown` | perturbation in `src/alerts_tests.rs`: keep it among the in-flight unknowns, and a cut with the server's `show` in flight raises an `unknown` beside the lost contact |
 | choosing a prompt's option without a grant answers as an unknown agent | perturbation in `src/alerts_tests.rs`: resolve the alert before the grant check, and a person holding no grant tells a real prompt from an unknown one |
 | an agent is said as ready, loaded or not connected, on the list and on its page; its state is the present one only under a connected admin-con and the last word else; with no connector the page says that a machine that is off, one that cannot be reached and one whose connectors stopped are not told apart | perturbation in `src/surfaces/mod.rs`, `an_agent_is_ready_loaded_or_not_connected`: take admin-con as connected always, on the page or on the list, and an agent that is off reads ready or loaded; leave gate-con out, and a machine that runs reads as one that may be off; say that the machine is off, and the page claims what nobody knows; drop the list's grant, and a state is said to a person holding none; leave a running setup, a revoked admin-con, the last word's transition or the present one's time out, and that case fails; and in `src/navigation_tests.rs`: keep a confirmed setup's step as the list's word, and an unloaded agent never reads ready (each measured 2026-12-30) |
-| contact lost with an agent known to be at rest raises no alert, and one that is loaded, in transition, never read or not known to be at rest does (section 2.14) | perturbations, each measured 2026-12-30: in `src/alerts_tests.rs` `contact_lost_with_an_agent_at_rest_raises_nothing`, raise each loss, or pass over a refused `load`; `contact_lost_where_the_agent_may_be_up_is_raised`, take the row alone for the present reading, count no `load`, let the door's opening or a failed write leave the reading, or read a transition or a state never read as at rest; and in `src/link/rest.rs` `a_reading_stands_until_something_overtakes_it`, leave the reading over an admission, forget that a `load` stood before another, take a refusal by a run that stands as no doubt, keep a refused `load`'s doubt, let a `show` asked before the `load` end it, or read past the bound after admin-con left |
+| contact lost with an agent known to be at rest raises no alert, and one that is loaded, in transition, never read or not known to be at rest does (section 2.14) | perturbations, each measured 2026-12-30: in `src/alerts_tests.rs` `contact_lost_with_an_agent_at_rest_raises_nothing`, raise each loss, or pass over a refused `load`; `contact_lost_where_the_agent_may_be_up_is_raised`, take the row alone for the present reading, count no `load`, let the door's opening or a failed write leave the reading, or read a transition or a state never read as at rest; and in `src/link/rest.rs` `a_reading_stands_until_something_overtakes_it`, leave the reading over an admission, forget that a `load` stood before another, take a refusal by a run that stands as no doubt, keep a refused `load`'s doubt, let a `show` sent before the `load` end it, or read past the bound after admin-con left; also in `src/alerts_tests.rs`, order a `show` and a `load` by when they were asked, or forget that admin-con left where its teardown was not written; and in `src/link/catch_tests.rs` `a_run_that_ends_with_no_unload_is_read_by_show`, ask nothing at a clean `end` under an open `load` |
 | a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, not connected, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "not connected" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time; on the Workbench's pages of the agent being made: draw the never-connected gate-con's banner, and `/availability` with `making` carries it; draw no banner there at all, and jane's admin-con is not said; leave the Load step's page out, and `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come` in `src/workbench_load_tests.rs` finds the banner (each measured 2026-12-28) |
 | a fragment's re-fetch leaves the session's last use as it was | perturbation in `src/alerts_tests.rs`, `a_poll_leaves_the_sessions_last_use_as_it_was`, over the banners, the connectors and Run's panes: refresh the last use at a background read, or read Run's panes through the page's session read, and a poll moves it, so an open tab holds an idle session open |
 | the agent page's load state and verbs are one fragment, re-fetched every 15 s through the grant scoping | perturbation, in `src/transition_tests.rs`, `the_run_panes_re_read_by_themselves`, against the real listener and a fake admin-con: the page wraps both panes in the fragment's trigger; the fragment is the page's own panes, kept from every cache; a state written between two fetches shows at the second, its warnings with it; a person holding no grant reads 404, a malformed identity 400, an ended session 401; drop the trigger from the page, drop the grant check, or render the fragment from another view, and the case fails |

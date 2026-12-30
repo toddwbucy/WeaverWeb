@@ -4042,6 +4042,19 @@ impl Listener {
         self.inner.fault_next_entry.store(true, Ordering::Relaxed);
     }
 
+    /// Whether the agent is known to be at rest (`link::rest`).
+    #[cfg(test)]
+    pub(crate) fn at_rest(&self, agent: &AgentId, within: Duration) -> bool {
+        self.inner.rest.known(agent, within)
+    }
+
+    /// A `load` as gone to the agent, with no frame of it.
+    #[cfg(test)]
+    pub(crate) fn load_went(&self, agent: &AgentId) {
+        let id = self.inner.next_ask.fetch_add(1, Ordering::Relaxed);
+        self.inner.sends(agent, LOAD, id, || ());
+    }
+
     /// Make the next teardown's store write fail, once.
     #[cfg(test)]
     pub fn fail_next_teardown(&self) {
@@ -5040,9 +5053,6 @@ impl Inner {
                             keeps: None,
                         },
                     );
-                    if verb == LOAD {
-                        self.rest.load_asked(agent, id);
-                    }
                     (
                         conn.tx.clone(),
                         conn.pending.clone(),
@@ -5079,8 +5089,11 @@ impl Inner {
                 stall.notified().await;
             }
         }
-        match tokio::time::timeout(self.silence, tx.send(make(id))).await {
-            Ok(Ok(())) => unsent.disarm(),
+        match tokio::time::timeout(self.silence, tx.reserve()).await {
+            Ok(Ok(permit)) => {
+                self.sends(agent, verb, id, || permit.send(make(id)));
+                unsent.disarm();
+            }
             Ok(Err(_)) => return Err(AskError::NotConnected),
             Err(_) => {
                 tracing::warn!(
@@ -5726,9 +5739,6 @@ impl Inner {
                             keeps,
                         },
                     );
-                    if verb == LOAD {
-                        self.rest.load_asked(agent, id);
-                    }
                     (
                         conn.pending.clone(),
                         conn.asks.clone(),
@@ -5762,7 +5772,9 @@ impl Inner {
                 return Err(VerbError::Overtaken);
             }
         } else {
-            permit.send(act.frame(id, &asker.person_id));
+            self.sends(agent, verb, id, || {
+                drop(permit.send(act.frame(id, &asker.person_id)));
+            });
         }
         unsent.disarm();
         // **The commit is bounded too**: past the deadline the transaction
@@ -6599,6 +6611,18 @@ impl Inner {
         let alert_tasks = self.alert_tasks.lock().unwrap().take();
         if let Some(alert_tasks) = alert_tasks {
             alert_tasks.stop(&self.alerts).await;
+        }
+    }
+
+    /// **An ask's frame put into its connection's channel by `send`**, a
+    /// `load`'s with the number that every ask drawn from then on is past,
+    /// so a `show` is known to be read after it (`link::rest`).
+    fn sends(&self, agent: &AgentId, verb: &str, id: u64, send: impl FnOnce()) {
+        if verb == LOAD {
+            let drawn = || self.next_ask.fetch_add(1, Ordering::Relaxed);
+            self.rest.load_sent(agent, id, send, drawn);
+        } else {
+            send();
         }
     }
 
@@ -9884,7 +9908,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                         )
                                         .await
                                         {
-                                            Bounded::Done(unloaded) => !unloaded,
+                                            // The row reads so of the run
+                                            // that ended, and a `load` no
+                                            // `show` has answered for may
+                                            // have begun another.
+                                            Bounded::Done(unloaded) => {
+                                                !unloaded || inner.rest.load_open(&agent.agent_id)
+                                            }
                                             Bounded::TimedOut => true,
                                             // The bound took the close's one
                                             // signal, so it ends the
@@ -11269,7 +11299,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 "link from {peer}: teardown could not be written, deferred until the store answers: {e:#}"
             );
             // The row was not read, so the agent is not known to be at rest.
-            let lose = || lose(false);
+            let lose = || {
+                lose(false);
+                if plane == Plane::Admin {
+                    inner.rest.left(&agent.agent_id);
+                }
+            };
             if inner.remove_after_error(&key, incarnation, &lose).await {
                 removed.store(true, Ordering::Relaxed);
             }

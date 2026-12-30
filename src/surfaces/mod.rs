@@ -187,6 +187,22 @@ pub(crate) fn presence(row: &crate::link::register::Agent) -> Option<Presence> {
     }
 }
 
+/// **When an agent that is "not connected" was last heard**: the end of the
+/// later of its live planes' connections. None where one stands, and where
+/// none ever did.
+pub(crate) fn last_heard(
+    row: &crate::link::register::Agent,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let live = |c: &&crate::link::register::Credential| {
+        c.state == crate::link::register::CredentialState::Live
+    };
+    let planes = || [&row.admin, &row.gate].into_iter().filter(live);
+    if planes().any(|c| c.connected) {
+        return None;
+    }
+    planes().filter_map(|c| c.link_at).max()
+}
+
 /// **Where an agent stands** (the operator's approval of 2026-12-30; Spec
 /// 2.14): ready, loaded, or not connected. A connector stands on the
 /// agent's machine, so a connected one shows that the machine runs. With
@@ -1915,6 +1931,30 @@ mod presence_tests {
             assert_eq!(word(admin, gate), Some(said));
         }
         assert_eq!(word(plane(Revoked, true), plane(Revoked, true)), None);
+    }
+
+    /// **A row that is not connected says when it was last heard**, by the
+    /// later of its live planes, and no other row says one.
+    ///
+    /// Perturbations: take a plane that is not live, the earlier one, or say
+    /// it while one is connected.
+    #[test]
+    fn a_row_that_is_not_connected_says_when_it_was_last_heard() {
+        use CredentialState::{Live, Revoked};
+        let ended = |state, connected, minute: i64| {
+            let mut plane = plane(state, connected);
+            plane.link_at = chrono::DateTime::from_timestamp(60 * minute, 0);
+            plane
+        };
+        let heard =
+            |admin, gate| super::last_heard(&row(admin, gate)).map(|at| at.timestamp() / 60);
+        assert_eq!(heard(ended(Live, false, 5), ended(Live, false, 7)), Some(7));
+        assert_eq!(
+            heard(ended(Live, false, 5), ended(Revoked, false, 7)),
+            Some(5)
+        );
+        assert_eq!(heard(ended(Live, false, 5), ended(Live, true, 7)), None);
+        assert_eq!(heard(plane(Live, false), plane(Live, false)), None);
     }
 
     /// **An agent stands ready, loaded or not connected** (the operator's

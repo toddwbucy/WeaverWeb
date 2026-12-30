@@ -25,12 +25,23 @@ struct Known {
     /// Whether a `show`'s state landed on the row since the last thing that
     /// overtook it.
     read: bool,
-    /// The latest `load` asked, by its ask's number, that no `show` asked
-    /// after it has answered yet, with whether an earlier one was open
-    /// beside it, whose run a refusal of this one says nothing about.
-    load: Option<(u64, bool)>,
+    /// The latest `load` sent that no `show` sent after it has answered yet.
+    load: Option<Sent>,
     /// When admin-con's connection ended; none while one stands.
     left: Option<Instant>,
+}
+
+/// A `load` in admin-con's hands.
+#[derive(Debug, Clone, Copy)]
+struct Sent {
+    /// Its ask's number.
+    id: u64,
+    /// The number drawn once it stood in the channel: an ask with a higher
+    /// one was sent after it.
+    before: u64,
+    /// Whether an earlier one was open beside it, whose run a refusal of
+    /// this one says nothing about.
+    beside: bool,
 }
 
 /// Every agent's [`Known`].
@@ -63,9 +74,31 @@ impl Rest {
         self.at(agent, |k| k.read |= read);
     }
 
-    /// A `load` is asked, under the ask's number.
-    pub(super) fn load_asked(&self, agent: &AgentId, id: u64) {
-        self.at(agent, |k| k.load = Some((id, k.load.is_some())));
+    /// **The `load` numbered `id` is put into its channel by `send`**, and
+    /// `drawn` gives the number behind it. The three are one step here, so
+    /// its refusal finds it. Its own number says nothing of the order: it is
+    /// drawn long before the frame goes, and a `show` drawn in between may
+    /// go first.
+    pub(super) fn load_sent(
+        &self,
+        agent: &AgentId,
+        id: u64,
+        send: impl FnOnce(),
+        drawn: impl FnOnce() -> u64,
+    ) {
+        self.at(agent, |k| {
+            send();
+            k.load = Some(Sent {
+                id,
+                before: drawn(),
+                beside: k.load.is_some(),
+            });
+        });
+    }
+
+    /// Whether a `load` was sent that no `show` has answered for.
+    pub(super) fn load_open(&self, agent: &AgentId) -> bool {
+        self.at(agent, |k| k.load.is_some())
     }
 
     /// **That `load` was refused** by admin, with the refusal's `kind`: it
@@ -76,19 +109,17 @@ impl Rest {
             if HELD_BY_ANOTHER.contains(&kind) {
                 k.read = false;
             }
-            if k.load == Some((id, false)) {
-                k.load = None;
-            }
+            k.load = k.load.filter(|sent| sent.id != id || sent.beside);
         });
     }
 
     /// **A `show`'s state landed**, the ask numbered `id`: it is the state
-    /// after every `load` asked before it, since admin-con runs one
-    /// invocation at a time, in the order asked.
+    /// after every `load` sent before it, since admin-con runs one
+    /// invocation at a time, in the order sent.
     pub(super) fn shown(&self, agent: &AgentId, id: u64) {
         self.at(agent, |k| {
             k.read = true;
-            k.load = k.load.filter(|(load, _)| *load > id);
+            k.load = k.load.filter(|sent| sent.before > id);
         });
     }
 
@@ -108,12 +139,12 @@ mod tests {
     use super::*;
 
     /// **A reading is the present one until something overtakes it**, and
-    /// what overtakes it is ended by a `show` asked after it alone.
+    /// what overtakes it is ended by a `show` sent after it alone.
     ///
     /// Perturbations (measured 2026-12-30): leave the reading standing over
     /// an admission, count no `load`, forget that one stood before another,
     /// take a refusal by a run that stands as no doubt, keep a refused
-    /// `load`'s doubt, let a `show` asked before the `load` end it, or read
+    /// `load`'s doubt, let a `show` sent before the `load` end it, or read
     /// past the bound after admin-con left; each fails here.
     #[test]
     fn a_reading_stands_until_something_overtakes_it() {
@@ -126,32 +157,36 @@ mod tests {
         rest.shown(&agent, 1);
         assert!(known());
 
-        // A load asked: known again by a show asked after it.
-        rest.load_asked(&agent, 2);
-        assert!(!known());
-        rest.shown(&agent, 1);
-        assert!(!known(), "a show asked before the load says nothing of it");
-        rest.shown(&agent, 3);
-        assert!(known());
+        // A load sent: known again by a show sent after it. A show drawn
+        // after the load and sent before it says nothing of it.
+        let load = |id, before| rest.load_sent(&agent, id, || (), || before);
+        load(2, 4);
+        assert!(!known() && rest.load_open(&agent));
+        for before in [1, 3] {
+            rest.shown(&agent, before);
+            assert!(!known(), "a show sent before the load says nothing of it");
+        }
+        rest.shown(&agent, 5);
+        assert!(known() && !rest.load_open(&agent));
 
         // A load refused started nothing.
-        rest.load_asked(&agent, 4);
-        rest.load_refused(&agent, 4, "not_ready");
+        load(6, 7);
+        rest.load_refused(&agent, 6, "not_ready");
         assert!(known());
         // Refused since the agent runs, or another party holds it.
-        for (id, kind) in [(5, "agent_running"), (7, "invocation_in_flight")] {
-            rest.load_asked(&agent, id);
+        for (id, kind) in [(8, "agent_running"), (11, "invocation_in_flight")] {
+            load(id, id + 1);
             rest.load_refused(&agent, id, kind);
             assert!(!known(), "{kind}");
-            rest.shown(&agent, id + 1);
+            rest.shown(&agent, id + 2);
             assert!(known(), "{kind}");
         }
         // A second load refused says nothing of the first one's run.
-        rest.load_asked(&agent, 9);
-        rest.load_asked(&agent, 10);
-        rest.load_refused(&agent, 10, "refused");
+        load(14, 15);
+        load(16, 17);
+        rest.load_refused(&agent, 16, "refused");
         assert!(!known());
-        rest.shown(&agent, 11);
+        rest.shown(&agent, 18);
 
         // The door opened, or a write that failed.
         assert!(rest.overtaken(&agent));

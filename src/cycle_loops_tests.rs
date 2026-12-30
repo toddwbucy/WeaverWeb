@@ -20,9 +20,10 @@ use crate::link::frames::{
     FromClient, LaidLoop, ToClient, VerbFault, VerbOutcome, WireBytes, capability,
 };
 use crate::link::gate_enrollment::Gate;
-use crate::loop_tests::{decoded, saved};
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
+use crate::store::test_rows::saved;
 use crate::surfaces::cycle_loops::{
     CAP_OUTSIDE, FORM_REFUSED, INSTALL_HEADS, INSTALL_REPLACES, LIST_HEADS, LOOPS_NOTE,
     NO_LOOP_GRANT, NO_SUCH_LOOP, NOT_THE_FORM, PAST_THE_WAIT, REMOVE_HEADS,

@@ -1725,4 +1725,17 @@ mod tests {
         assert_eq!(mark_said(Some("loaded")).1, "live: loaded");
         assert_eq!(mark_said(None).1, "load state not read");
     }
+
+    /// **Why Talk to the agent's tab holds no composer**, in the agent page's
+    /// order (Spec 2.13): gate-con not made first, then no `turn`, then
+    /// gate-con not connected; with all three met, the composer.
+    #[test]
+    fn the_talk_tabs_reasons_take_the_agent_pages_order() {
+        assert_eq!(talk_said(true, false, false), Some(TALK_NO_GATE));
+        assert_eq!(talk_said(true, true, true), Some(TALK_NO_GATE));
+        assert_eq!(talk_said(false, false, true), Some(TALK_NOT_CARRIED));
+        assert_eq!(talk_said(false, false, false), Some(TALK_NOT_CARRIED));
+        assert_eq!(talk_said(false, true, false), Some(TALK_NOT_CONNECTED));
+        assert_eq!(talk_said(false, true, true), None);
+    }
 }

@@ -1,7 +1,5 @@
-//! conforms: web-the-note-carries-the-wires-and-the-work-list
-//! conforms: web-the-note-carries-the-wires-numbers-and-ports
-//! conforms: web-a-cards-asks-and-its-wires-agree
-//! conforms: web-a-selected-fixtures-contract-reaches-claude-code
+//! conforms: web-the-note-names-the-objects-and-the-steps-without-code
+//! conforms: web-the-note-says-what-a-step-can-call-and-whether-the-agent-has-run
 //! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
 //! **This agent's facts, as each turn carries them to Claude Code** (Spec
@@ -13,42 +11,32 @@
 //! adapter, context length), what it last reported loaded and its load
 //! state, its state declaration, its saved loop and what it was assembled
 //! from, its system prompt saved in Weaver Web by version and digest (the
-//! operator's word of 2026-12-08), the drawing's wires, each by its number with its kind and ends
-//! and the order to name it in the code (the board as the harness, child
-//! 6), the SPU's ports solid and dashed with why, whether the agent has run
-//! and, where it has, the order to name what a drawn change touches before
-//! Assemble, and its work list (each step's state against its code, the
-//! steps still to code first, each difference between a card's asks and
-//! its wires named; the board as the business process, child 7), its objects with their legs, the asks they name with
-//! the contracts behind each, and their tests, its drawn cards with their
-//! legs and asks (the board's cards with no code yet) and, where a card
-//! leaves its ends to its wires, the ends its wires give it, where each
-//! object and drawn card stands on the Loop page's board, and what is
-//! selected: an object, a drawn card, or a piece of the platform with its
-//! contracts (Todd's walk of main, 2026-12-08), and the agent's prepared
-//! state (Spec 6.4, Prepare state child 4): each live entry by its key,
-//! identity, shape, head version and file under `state/`, the changes held
-//! for the person, and what became of Claude Code's last state file. It rides as one named text
+//! operator's word of 2026-12-08), what a step can call of the SPU, whether
+//! the agent has run and, where it has, the order to name what a change
+//! touches before Assemble, its objects with their legs, the asks they name
+//! with the contracts behind each, and their tests, its steps with no code
+//! yet from an earlier drawing, with their legs, asks and, where a card
+//! leaves its ends to its wires, the ends those wires give it, and the
+//! agent's prepared state (Spec 6.4, Prepare state child 4): each live entry
+//! by its key, identity, shape, head version and file under `state/`, the
+//! changes held for the person, and what became of Claude Code's last state
+//! file. No page draws a step (the operator's word of 2026-12-30), so the note
+//! names no wire, place or proposal. It rides as one named text
 //! after the person's own context, within the run's context bound, and
 //! never enters the command line.
 //!
 //! **The order of cutting** (the Planner's brief of 2026-12-07): the note is
 //! written in a fixed order and cut from its tail, so when room runs short
-//! the selection's line goes first, then the drawn cards from the last by
-//! name, then the objects from the last by name, then the work list, the
-//! line on Claude Code's own latest proposal (refused with why, or standing;
-//! the operator's walk of 2026-12-10, item 8) and the wires, then the
-//! system prompt's line and the loop, the prepared state, the state
-//! declaration, the record and the agent's name last of all. The prepared
-//! state is written whole, at most 32 entries of one line each, their held
-//! changes and one sentence of at most 4,096 bytes, so a cut that reaches
-//! it has already taken everything after it. An item's
-//! place rides on the item's own lines and goes with it. No object or drawn
-//! card past the bound is written. The objects come before the drawn cards
-//! since an object is what a loop is assembled from and runs, and a drawn
-//! card is only its card; the selection's line goes first since the
-//! selected item's card already rides first in the run's context as a text
-//! of its own.
+//! the selection's line goes first, then the steps with no code from the last
+//! by name, then the objects from the last by name, then whether the agent
+//! has run and what a step can call, then the system prompt's line and the
+//! loop, the prepared state, the state declaration, the record and the
+//! agent's name last of all. The prepared state is written whole, at most 32
+//! entries of one line each, their held changes and one sentence of at most
+//! 4,096 bytes, so a cut that reaches it has already taken everything after
+//! it. No object or step past the bound is written. The objects come before
+//! the steps since an object is what a loop is assembled from and runs, and
+//! a step with no code is only its card.
 
 use std::fmt::Write as _;
 
@@ -56,11 +44,24 @@ use crate::claude::asks::Context;
 use crate::store::AgentId;
 use crate::store::Store;
 use crate::store::claude_conversation::TurnPage;
-use crate::store::loop_diagram::{Wire, WireKind, asks_against_wires, end_said, kind_of};
-use crate::store::loop_object::Card;
-use crate::surfaces::loop_board::{
-    CODE_NO_STEP_DREW, CODE_SAYS_OTHERWISE, DRAWN_AND_CODED, DRAWN_NO_ASKS, DRAWN_NO_CODE,
-};
+use crate::store::loop_diagram::{Wire, WireKind, kind_of};
+use crate::store::loop_object::{Card, check_step_name};
+use crate::surfaces::reading::when;
+
+/// **A step's ends in words**: "from to to" where it writes both,
+/// else the words for an end its wires rule.
+pub(crate) fn step_ends_said(from: &str, to: &str) -> String {
+    match (from.is_empty(), to.is_empty()) {
+        (false, false) => format!("{from} to {to}"),
+        (true, true) => ENDS_BY_WIRES.to_owned(),
+        (true, false) => format!("to {to}, its start by its wires"),
+        (false, true) => format!("from {from}, its end by its wires"),
+    }
+}
+
+/// **The words for a step whose card writes no ends**: its wires rule its
+/// connections (the Planner's headless drive of 2026-12-08).
+pub const ENDS_BY_WIRES: &str = "ends by its wires";
 
 /// **The system prompt saved in Weaver Web, in the note** (Spec 2.16,
 /// 6.3): the latest saved version by its number and SHA-256, or the
@@ -95,63 +96,39 @@ pub const AGENT_BOUND: usize = 32 << 10;
 pub const NO_RECORD: &str = "No deployment record is confirmed for this agent yet, so its decoder, adapter and context length are not known here.";
 
 /// What the note says where no loop is saved.
-pub const NO_LOOP: &str = "No loop is saved: this agent's first loop is still to be built, from the steps drawn on the board.";
+pub const NO_LOOP: &str = "No loop is saved for this agent.";
 
-/// **What the board's places mean**, said once before the items where the
-/// board holds any object or drawn card: the units, the origin and which
-/// way each coordinate grows (`src/surfaces/loop_board.rs` draws the board
-/// with the gate's left edge at 0 and the frame's top near it), and that a
-/// place is the centre of the item's symbol (migration `0050`).
-pub const PLACES_SAID: &str = "Places on the Loop page's board are in the board's own drawing units: x counts rightward from the board's left edge, where the gate stands, and y counts downward from its top; each runs from 0 to 8000. A place is the centre of the item's symbol, where a person moved it. An item no person has placed stands where the board lays it out: the assembly's objects in calling order, then the other objects by name, then the drawn cards by name, one row each, top to bottom.";
+/// **What heads the steps with no code**: an object can be saved under each
+/// name the list holds (Spec 6.3, code needs a drawn step).
+pub fn steps_said(n: usize) -> String {
+    format!(
+        "Its steps with no code yet ({n}), from an earlier drawing: an object can be saved under each of these names."
+    )
+}
 
-/// What an item no person has placed says of its place.
-pub const NOT_PLACED: &str =
-    "  On the board: not placed by a person, so it stands where the board lays it out.";
+/// What the note says where no step stands without code.
+pub const NO_STEPS: &str = "It has no step without code.";
 
-/// **What heads the drawing's wires** (Spec 2.16; the board as the
-/// harness, child 6): each wire by its number, what each kind of wire is,
-/// the gate's two ends, and the order to name a wire by its number in the
-/// code where it makes the call.
-pub const WIRES_SAID: &str = "Its wires on the board, each by its number, which never changes and is never reused, with its kind, its two ends and a way out's label where a decision has one. A flow runs from turn in or a step to a step or turn ends: turn in and turn ends are the gate's two ends of a pass, where it starts and where its reply goes, and an object's card writes them turn-in and turn-ends, as its wires do; an older card writes gate for either, which the board still reads, but write the two ends. A call runs from a step to the SPU's decoder port: it is the decode ask. A write runs from a step to state: it is the write ask, and its value crosses the tee whole. A read runs from state to a step: it is the read or recall ask. The tee's one wire runs to state and says what the tee keeps.";
+/// **What heads what a step can call of the SPU** (Spec 6.3's table).
+pub const CALLS_SAID: &str =
+    "What a step can call of the SPU, as WeaverAgent's contracts allow it:";
 
-/// **What heads a step's differences between its asks and its wires**
-/// (Spec 6.3, a card's asks and its wires agree).
-pub const WIRES_DIFFER: &str = "Its asks and its wires differ:";
-
-/// **The order to name each wire in the code** where it makes the call.
-pub const WIRE_COMMENT: &str = "In the code, name each wire by its number in a comment where the step makes its call, write, read or way out, as `# wire 3`.";
-
-/// **What heads the SPU's ports** (Spec 6.3's table, the board as the
-/// harness): the decoder's solid, the dashed ones and why each is not
-/// callable yet, and what has no port.
-pub const PORTS_SAID: &str = "The SPU's ports on the board, as WeaverAgent's contracts allow them:";
-
-/// **Why an adapter's port is not callable yet** (the loop contract's "A
+/// **Why an adapter is not callable yet** (the loop contract's "A
 /// step's adapter").
 pub const ADAPTER_NOT_YET: &str = "a decode naming an adapter is refused until WeaverAgent lands per-decode adapter selection, so a decode runs under the load's adapter, or the base where none is declared (weaver-harness-loop-contract section 2.2)";
 
-/// **Why STE100's port is not callable yet**.
+/// **Why STE100 is not callable yet**.
 pub const STE100_NOT_YET: &str = "its caller is the compiled loop WeaverAgent has retired, and no ask of the loop contract reaches it (weaver-harness-spu-ste100-contract section 0)";
 
 /// **Where the agent has run** (the Planner's answer of 2026-12-08): the
-/// register's row has seen it loaded, so a drawn change reaches a running
-/// agent's loop at its next reload.
-pub const HAS_RUN: &str = "This agent has run: the register has seen it loaded. Before Assemble, name what a drawn change touches: the steps, the wires by number, and what the agent keeps in state.";
+/// register's row has seen it loaded, so a change reaches a running agent's
+/// loop at its next reload.
+pub const HAS_RUN: &str = "This agent has run: the register has seen it loaded. Before Assemble, name what a change touches: the objects, and what the agent keeps in state.";
 
 /// Where the register has never seen the agent loaded.
 pub const NOT_RUN: &str = "This agent has not run yet: the register has never seen it loaded.";
 
-/// What the note says where the drawing holds no wire.
-pub const NO_WIRES: &str = "Its wires on the board: none yet.";
-
-/// **What heads the work list**: each step's state against its code, the
-/// steps still to code first, as the board shows the four states.
-pub const WORK_SAID: &str = "The work list, each step's state against its code as the board shows it, the steps still to code first. Write one Python pair for each step drawn with no code yet, named for it, and nothing for a name no step bears:";
-
-/// What the work list says where the drawing holds no step.
-pub const NO_WORK: &str = "The work list: no step is drawn yet, so there is nothing to code; draw the steps first, or propose a diagram.";
-
-/// **What a drawn card leaving its ends to its wires says**, before the
+/// **What a step's card leaving its ends to its wires says**, before the
 /// ends its wires give it.
 pub const ENDS_BY_WIRES_SAID: &str =
     "  Its card leaves its ends to its wires; an object's card for it writes";
@@ -169,18 +146,14 @@ pub struct Asked<'a> {
 /// person wrote it.
 pub const AGENT_FLOOR: usize = 256;
 
-/// **The note for the agent `id`**, `selected` the name of the object or
-/// drawn card the person's selection names, if any, within `room`: the
-/// bytes the run's context bound leaves beside the person's own context,
-/// as the send's bound counts them (`claude_code::carried`). None where the room is under
-/// [`AGENT_FLOOR`] beside the note's name. `asked` names the page the
-/// turn was asked from, and on the Prepare state page the entry selected
-/// there, whose line stands in the Loop page's selection's place.
+/// **The note for the agent `id`** within `room`: the bytes the run's
+/// context bound leaves beside the person's own context, as the send's
+/// bound counts them (`claude_code::carried`). None where the room is under
+/// [`AGENT_FLOOR`] beside the note's name. `asked` names the page the turn
+/// was asked from, and on the Prepare state page the entry selected there.
 pub async fn agent_context(
     store: &Store,
     id: &AgentId,
-    selected: Option<&str>,
-    part: Option<&str>,
     asked: Asked<'_>,
     room: usize,
 ) -> anyhow::Result<Option<Context>> {
@@ -195,8 +168,8 @@ pub async fn agent_context(
     // **The page the turn was asked from opens the note** (Spec 2.16; the
     // Prepare console, 2026-12-11), with the Prepare state page's
     // selection, its entry, so the tail's cut reaches them last
-    // (CodeRabbit on #431). The Loop page's selection stays at the tail,
-    // cut first, since its card rides first in the context.
+    // (CodeRabbit on #431). The other page's selection line stays at the
+    // tail, cut first.
     let _ = writeln!(text, "Asked from: {}.", asked.page.said());
     if asked.page == TurnPage::Prepare {
         match asked.entry {
@@ -314,40 +287,9 @@ pub async fn agent_context(
     ));
     text.push('\n');
     text.push('\n');
-    // **The drawing's wires and its work list** (child 7): the wires
-    // standing, in the order they were drawn, each by its number (the
-    // board as the harness, child 6), and each step's state against its
-    // code, as the board reads them.
-    let wires = store.wires(id).await?;
-    if wires.is_empty() {
-        text.push_str(NO_WIRES);
-        text.push('\n');
-    } else {
-        text.push_str(WIRES_SAID);
-        text.push('\n');
-        for w in &wires {
-            if text.len() > bound {
-                break;
-            }
-            let _ = writeln!(text, "{}", wire_said(w));
-        }
-        text.push_str(WIRE_COMMENT);
-        text.push('\n');
-    }
-    // **Claude Code's own latest proposal** (the operator's walk of
-    // 2026-12-10, item 8): a refused one with why, so the next turn knows
-    // none of it was drawn; else a standing one, with what was left out.
-    text.push_str(
-        &proposal_said(
-            store.latest_proposal_refused(id).await?.as_ref(),
-            store.standing_proposal(id).await?.as_ref(),
-        )
-        .unwrap_or_default(),
-    );
-    text.push('\n');
-    // **The SPU's ports** (Spec 6.3's table), from the declaration saved
-    // under the agent's name, as the board draws them.
-    text.push_str(&ports_said(declared.as_ref()));
+    // **What a step can call of the SPU** (Spec 6.3's table), from the
+    // declaration saved under the agent's name.
+    text.push_str(&calls_said(declared.as_ref()));
     text.push('\n');
     // **Where the agent has run**: the register's row has seen it loaded,
     // a load's loop or a tuple written by a load.
@@ -358,52 +300,33 @@ pub async fn agent_context(
         NOT_RUN
     });
     text.push_str("\n\n");
-    // **One snapshot of the objects** (CodeRabbit on #370): the work list
-    // and the objects below are built from the same read, taken after the
-    // drawn cards' (the order `said_once` needs), and with no test bodies.
-    let steps = store.drawn_steps(id).await?;
-    let sketches = store.sketch_heads(id).await?;
+    // **The steps with no code first, then the objects** (CodeRabbit on
+    // #369): the read of the steps leaves out every name an object version
+    // bears, so a step whose object was saved is said once, as the object.
+    // Read in this order, a step that becomes an object between the two
+    // reads stands in both lists and never in neither, and `said_once` keeps
+    // it as the object alone.
+    let steps = store.sketch_heads(id).await?;
     let heads = store.object_head_codes(id).await?;
     // **The wires the drafts' save reads** (CodeRabbit on #384, round 4):
-    // those standing whose ends stand, for the ends a drawn card's wires
-    // give it.
+    // those standing whose ends stand, for the ends a step's wires give it.
     let wired = store.wires_whose_ends_stand(id).await?;
-    let work = work_list(&steps, &heads, &wires);
-    if work.is_empty() {
-        text.push_str(NO_WORK);
-        text.push('\n');
-    } else {
-        text.push_str(WORK_SAID);
-        text.push('\n');
-        for line in &work {
-            if text.len() > bound {
-                break;
-            }
-            let _ = writeln!(text, "{line}");
-        }
-    }
-    text.push('\n');
-    // **The drawn cards at their heads, then the objects** (CodeRabbit on
-    // #369): the board's read of the drawn cards leaves out every name an
-    // object version bears, so a drawn card whose object was saved is said
-    // once, as the object. Read in this order, a card that becomes an object
-    // between the two reads stands in both lists and never in neither, and
-    // `said_once` keeps it as the object alone.
     let objects: Vec<&str> = heads.iter().map(|h| h.name.as_str()).collect();
-    let sketches = said_once(sketches, |k| k.name.as_str(), &objects);
-    // **Each name's latest place**, by the board's own read.
-    let places = store.places(id).await?;
-    let place_of = |name: &str| {
-        places
-            .iter()
-            .find(|p| p.name == name)
-            .map(|p| format!("  On the board: placed at x {}, y {}.", p.x, p.y))
-            .unwrap_or_else(|| NOT_PLACED.to_owned())
-    };
-    if !heads.is_empty() || !sketches.is_empty() {
-        text.push_str(PLACES_SAID);
-        text.push_str("\n\n");
-    }
+    let steps = said_once(steps, |k| k.name.as_str(), &objects);
+    // **A step a save would refuse is not offered for one** (a name kept
+    // from before the rule): it is left out of the list and said with the
+    // save's own sentence.
+    let mut refused = Vec::new();
+    let steps: Vec<_> = steps
+        .into_iter()
+        .filter(|k| match check_step_name(&k.name) {
+            Ok(()) => true,
+            Err(e) => {
+                refused.push(e.0);
+                false
+            }
+        })
+        .collect();
     if heads.is_empty() {
         text.push_str("Its objects: none yet.\n");
     } else {
@@ -438,24 +361,18 @@ pub async fn agent_context(
             let _ = writeln!(
                 text,
                 "  Test: {}",
-                super::loop_page::tested_said(last.as_ref(), passed.as_ref())
+                tested_said(last.as_ref(), passed.as_ref())
             );
-            text.push_str(&place_of(&h.name));
-            text.push('\n');
         }
     }
     text.push('\n');
-    if sketches.is_empty() {
-        text.push_str("Its drawn cards: none.\n");
+    if steps.is_empty() {
+        text.push_str(NO_STEPS);
+        text.push('\n');
     } else {
-        let _ = writeln!(
-            text,
-            "Its drawn cards ({}), each at its newest version: cards drawn on the board with no code yet, no Python and no test, until an object of the name is saved.",
-            sketches.len()
-        );
-        for k in &sketches {
-            // **The note stops at its bound**: no drawn card past it is
-            // written.
+        let _ = writeln!(text, "{}", steps_said(steps.len()));
+        for k in &steps {
+            // **The note stops at its bound**: no step past it is written.
             if text.len() > bound {
                 break;
             }
@@ -466,7 +383,7 @@ pub async fn agent_context(
                 k.version,
                 k.card.symbol.word(),
                 if k.card.from.is_empty() || k.card.to.is_empty() {
-                    crate::surfaces::loop_board::step_ends_said(&k.card.from, &k.card.to)
+                    step_ends_said(&k.card.from, &k.card.to)
                 } else {
                     format!("from {} to {}", k.card.from, k.card.to)
                 },
@@ -479,15 +396,19 @@ pub async fn agent_context(
                 );
             }
             if k.card.legs.is_empty() {
-                text.push_str("    none drawn yet\n");
+                text.push_str("    none yet\n");
             }
             text.push_str(&asks_said(&k.card));
             if k.card.from.is_empty() || k.card.to.is_empty() {
                 text.push_str(&ends_by_wires(&k.name, &k.card, &wired));
             }
-            text.push_str(&place_of(&k.name));
-            text.push('\n');
         }
+    }
+    for why in &refused {
+        if text.len() > bound {
+            break;
+        }
+        let _ = writeln!(text, "{why}");
     }
     text.push('\n');
     if asked.page == TurnPage::Prepare {
@@ -496,22 +417,8 @@ pub async fn agent_context(
             text: bounded(text, bound),
         }));
     }
-    match (selected, part) {
-        (None, Some(part)) => text.push_str(&part_said(part)),
-        (Some(name), _) if sketches.iter().any(|k| k.name == name) => {
-            let _ = writeln!(
-                text,
-                "Selected on the Loop page: the drawn card {name}, which has no code yet, whose card is in the context above."
-            );
-        }
-        (Some(object), _) => {
-            let _ = writeln!(
-                text,
-                "Selected on the Loop page: the object {object}, whose card is in the context above."
-            );
-        }
-        (None, None) => text.push_str("Selected on the Loop page: nothing.\n"),
-    }
+    // No page selects anything for a send from the Claude Code page.
+    text.push_str("Selected: nothing.\n");
     Ok(Some(Context::Text {
         name: AGENT_TEXT.to_owned(),
         text: bounded(text, bound),
@@ -574,63 +481,6 @@ pub async fn prepared_said(store: &Store, id: &AgentId) -> anyhow::Result<String
     Ok(text)
 }
 
-/// **Claude Code's own latest proposal, in the note** (Spec 2.16; the
-/// operator's walk of 2026-12-10, item 8): where the latest proposal file
-/// was refused, its turn and why, and that none of it is drawn; else, where
-/// one stands, its turn, that it is not yet the drawing and what was left
-/// out of it; else nothing.
-pub fn proposal_said(
-    refused: Option<&crate::store::loop_proposal::RefusedProposal>,
-    standing: Option<&crate::store::loop_proposal::Standing>,
-) -> Option<String> {
-    if let Some(r) = refused
-        && crate::store::loop_proposal::not_read_back(&r.said)
-    {
-        return Some(format!(
-            "Your latest proposed-diagram.json, at turn {}, was not read back, so none of it is on the board: {} To propose it, write the file again.\n",
-            r.turn, r.said
-        ));
-    }
-    if let Some(r) = refused {
-        return Some(format!(
-            "Your latest proposed-diagram.json, at turn {}, was refused, so none of it is on the board: {} To propose it, write the file again with that fixed.\n",
-            r.turn, r.said
-        ));
-    }
-    let s = standing?;
-    let mut said = format!(
-        "Your proposal of turn {} stands over the board, not yet the drawing; the operator accepts it or discards it.",
-        s.turn
-    );
-    if let Some(left) = &s.said {
-        let _ = write!(said, " Left out when it was kept: {left}");
-    }
-    said.push('\n');
-    Some(said)
-}
-
-/// **A wire in words**: its number, its kind, its ends as the page says
-/// them, and its label; a call, write or read with the ask it is.
-fn wire_said(w: &Wire) -> String {
-    let kind = match kind_of(&w.from, &w.to) {
-        Ok(WireKind::Call) => "a call, the decode ask",
-        Ok(WireKind::Write) => "a write, the write ask",
-        Ok(WireKind::Read) => "a read, the read or recall ask",
-        Ok(kind) => kind.word(),
-        Err(_) => "a wire",
-    };
-    let mut said = format!(
-        "- wire {}, {kind}: from {} to {}",
-        w.number,
-        end_said(&w.from),
-        end_said(&w.to)
-    );
-    if let Some(label) = &w.label {
-        let _ = write!(said, ", labelled {label}");
-    }
-    said
-}
-
 /// **Whether the agent has run**: the register's row has seen it loaded,
 /// by the loop a load named (migration `0043`, both members none where no
 /// load event landed) or a tuple a load wrote and no unload cleared.
@@ -638,16 +488,15 @@ pub fn has_run(load_landed: bool, tuple_reported: bool) -> bool {
     load_landed || tuple_reported
 }
 
-/// **The SPU's ports in words** (Spec 6.3's table): each declared decoder's
-/// port solid, the one a call ends on, its adapter named; each declared
-/// adapter's port and STE100's dashed, each with why it is not callable
-/// yet; a declared classifier and residency with no port. With no
-/// declaration read, the decoder's port and STE100's, as the board draws
-/// them from the record.
-pub fn ports_said(declared: Option<&crate::declaration::Document>) -> String {
+/// **What a step can call of the SPU, in words** (Spec 6.3's table): each
+/// declared decoder, which the decode ask calls, its adapter named; each
+/// declared adapter and STE100, not callable yet, each with why; a declared
+/// classifier and residency, which no ask names. With no declaration read,
+/// the decoder and STE100.
+pub fn calls_said(declared: Option<&crate::declaration::Document>) -> String {
     use crate::declaration::Function;
     use crate::surfaces::loop_parts::{CLASSIFIER_SCORING, RESIDENCY_AT_LOAD};
-    let mut text = format!("{PORTS_SAID}\n");
+    let mut text = format!("{CALLS_SAID}\n");
     let models: Vec<&crate::declaration::Model> = declared
         .map(|d| d.boxes.iter().flat_map(|b| b.models.iter()).collect())
         .unwrap_or_default();
@@ -656,12 +505,12 @@ pub fn ports_said(declared: Option<&crate::declaration::Document>) -> String {
         .filter(|m| m.function == Function::Decoder)
         .collect();
     if declared.is_none() {
-        text.push_str("- the decoder's port, solid: the one port a call ends on, the decode ask. No declaration is read under the agent's name, so the board draws the decoder the record names.\n");
+        text.push_str("- the decoder: the decode ask calls it. No declaration is read under the agent's name, so it is the decoder the record names.\n");
     }
     for m in &decoders {
         let _ = writeln!(
             text,
-            "- the decoder's port, {}, solid: the one port a call ends on, the decode ask{}.",
+            "- the decoder {}: the decode ask calls it{}.",
             m.artifact,
             match &m.adapter {
                 Some(a) => format!(", under its adapter {}", a.artifact),
@@ -673,30 +522,26 @@ pub fn ports_said(declared: Option<&crate::declaration::Document>) -> String {
         if let Some(a) = &m.adapter {
             let _ = writeln!(
                 text,
-                "- the adapter {}'s port, dashed, not callable yet: {ADAPTER_NOT_YET}.",
+                "- the adapter {}, not callable yet: {ADAPTER_NOT_YET}.",
                 a.artifact
             );
         }
     }
-    let _ = writeln!(
-        text,
-        "- STE100's port, dashed, not callable yet: {STE100_NOT_YET}."
-    );
+    let _ = writeln!(text, "- STE100, not callable yet: {STE100_NOT_YET}.");
     for m in models.iter().filter(|m| m.function == Function::Classifier) {
         let _ = writeln!(
             text,
-            "- the classifier {}, no port: {CLASSIFIER_SCORING}.",
+            "- the classifier {}, no ask reaches it: {CLASSIFIER_SCORING}.",
             m.artifact
         );
     }
-    let _ = writeln!(text, "- residency, no port: {RESIDENCY_AT_LOAD}.");
+    let _ = writeln!(text, "- residency, no ask reaches it: {RESIDENCY_AT_LOAD}.");
     text
 }
 
 /// **The asks a card names, each once in leg order, with where each
-/// lands**: what answers it and the contracts behind it, as the step's
-/// Contract card says it (child 6), or its flag where the loop contract's
-/// closed list holds it not.
+/// lands**: what answers it and the contracts behind it, or its flag where
+/// the loop contract's closed list holds it not.
 pub fn asks_said(card: &Card) -> String {
     let mut asks: Vec<&str> = Vec::new();
     for l in &card.legs {
@@ -705,7 +550,7 @@ pub fn asks_said(card: &Card) -> String {
         }
     }
     if asks.is_empty() {
-        return "  Asks: none drawn yet.\n".to_owned();
+        return "  Asks: none yet.\n".to_owned();
     }
     let mut text = String::from("  Asks and their contracts:\n");
     for ask in asks {
@@ -719,14 +564,42 @@ pub fn asks_said(card: &Card) -> String {
                 );
             }
             None => {
-                let flag = super::step_contracts::ask_line(ask)
-                    .flag
-                    .unwrap_or_default();
+                let flag = super::step_contracts::flag(ask).unwrap_or_default();
                 let _ = writeln!(text, "    {ask}: {flag}");
             }
         }
     }
     text
+}
+
+/// **An object's tests, said**: its last pass, and its last test where
+/// that is not a pass, each with its Python and its time (Spec 6.3). The
+/// last test is the pass where it passed, whatever its time, since two
+/// tests can share a millisecond.
+pub(crate) fn tested_said(
+    last: Option<&crate::store::loop_object::Tested>,
+    passed: Option<&crate::store::loop_object::Tested>,
+) -> String {
+    match (last, passed) {
+        (None, _) => "Never tested.".to_owned(),
+        (Some(last), Some(pass)) if last.state == "passed" => {
+            format!("Passed under Python {}, {}.", pass.python, when(pass.at))
+        }
+        (Some(last), Some(pass)) => format!(
+            "Last test {} under Python {}, {}; last passed under Python {}, {}.",
+            last.state,
+            last.python,
+            when(last.at),
+            pass.python,
+            when(pass.at)
+        ),
+        (Some(last), None) => format!(
+            "Last test {} under Python {}, {}; never passed.",
+            last.state,
+            last.python,
+            when(last.at)
+        ),
+    }
 }
 
 /// **The ends a step's wires give it** (the Planner's note of 2026-12-08:
@@ -780,111 +653,6 @@ pub fn ends_by_wires(name: &str, card: &Card, wires: &[Wire]) -> String {
     text
 }
 
-/// **The work list**: each standing step and each object in its state
-/// against its code, as the board reads it (child 5): the steps drawn and
-/// not coded first, then the code that says otherwise, then code no step
-/// drew, then the steps drawn and coded, each group by name. A step whose
-/// card's asks and its wires disagree (Spec 6.3, the board as the harness)
-/// says each difference after its state, a drawn card's as an object's.
-pub fn work_list(
-    steps: &[crate::store::loop_sketch::Sketch],
-    objects: &[crate::store::loop_object::ObjectCode],
-    wires: &[Wire],
-) -> Vec<String> {
-    let against = |name: &str, card: &Card| -> String {
-        let asks: Vec<&str> = card.legs.iter().map(|l| l.ask.as_str()).collect();
-        let differences = asks_against_wires(name, &asks, wires);
-        if differences.is_empty() {
-            String::new()
-        } else {
-            format!(" {WIRES_DIFFER} {}", differences.join(" "))
-        }
-    };
-    let mut lines: Vec<(u8, String)> = Vec::new();
-    for k in steps {
-        if objects.iter().any(|o| o.name == k.name) {
-            continue;
-        }
-        let state = if k.card.legs.is_empty() {
-            DRAWN_NO_ASKS
-        } else {
-            DRAWN_NO_CODE
-        };
-        lines.push((
-            0,
-            format!(
-                "- {}: {state}; write its Python pair.{}",
-                k.name,
-                against(&k.name, &k.card)
-            ),
-        ));
-    }
-    for o in objects {
-        let line = match steps.iter().find(|k| k.name == o.name) {
-            None => (
-                2,
-                format!(
-                    "- {}: {CODE_NO_STEP_DREW}; it stands as saved, and its next version may be saved under its own name.",
-                    o.name
-                ),
-            ),
-            Some(k) => {
-                let differences =
-                    crate::store::loop_object::differences(&o.name, &o.python, &o.card, &k.card);
-                let wired = against(&o.name, &o.card);
-                if differences.is_empty() {
-                    (3, format!("- {}: {DRAWN_AND_CODED}.{wired}", o.name))
-                } else {
-                    (
-                        1,
-                        format!(
-                            "- {}: {CODE_SAYS_OTHERWISE}: {}{wired}",
-                            o.name,
-                            differences.join(" ")
-                        ),
-                    )
-                }
-            }
-        };
-        lines.push(line);
-    }
-    lines.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    lines.into_iter().map(|(_, line)| line).collect()
-}
-
-/// **A piece of the platform selected, in words**, with the contracts
-/// behind it (Todd's walk of main, 2026-12-08, item 4), whose card rides
-/// first in the run's context as a text of its own.
-pub fn part_said(part: &str) -> String {
-    let mut text = format!(
-        "Selected on the Loop page: {}, a {} of the platform, whose contract card is in the context above. Its contracts:\n",
-        super::loop_parts::part_said(part),
-        super::loop_parts::part_kind(part)
-    );
-    for c in super::contracts::of_part(part) {
-        let _ = writeln!(text, "- {}: {}", c.id, c.crosses);
-    }
-    text
-}
-
-/// **A piece of the platform's contract card, as a send carries it**: its
-/// name and kind, then each contract behind it in the card's lines, from
-/// the copies Weaver Web carries (`surfaces::contracts`).
-pub fn part_card(part: &str) -> String {
-    let mut text = format!(
-        "{}, a {} of the platform.\n",
-        super::loop_parts::part_said(part),
-        super::loop_parts::part_kind(part)
-    );
-    for c in super::contracts::of_part(part) {
-        text.push('\n');
-        for (what, value) in super::contracts::card_lines(c) {
-            let _ = writeln!(text, "{what}: {value}");
-        }
-    }
-    text
-}
-
 /// **The note within `bound`** bytes, cut at a character's boundary with a
 /// line saying so.
 pub fn bounded(mut text: String, bound: usize) -> String {
@@ -901,11 +669,11 @@ pub fn bounded(mut text: String, bound: usize) -> String {
     text
 }
 
-/// **Each name said once**: the drawn cards whose name no object bears, in
-/// their order. A drawn card read before its object was saved, and the
-/// object read after, is said as the object.
-fn said_once<S>(sketches: Vec<S>, name: impl Fn(&S) -> &str, objects: &[&str]) -> Vec<S> {
-    sketches
+/// **Each name said once**: the steps whose name no object bears, in their
+/// order. A step read before its object was saved, and the object read
+/// after, is said as the object.
+fn said_once<S>(steps: Vec<S>, name: impl Fn(&S) -> &str, objects: &[&str]) -> Vec<S> {
+    steps
         .into_iter()
         .filter(|k| !objects.contains(&name(k)))
         .collect()
@@ -913,15 +681,15 @@ fn said_once<S>(sketches: Vec<S>, name: impl Fn(&S) -> &str, objects: &[&str]) -
 
 #[cfg(test)]
 mod said_once_tests {
-    /// **A card that became an object between the two reads is said once,
-    /// as the object**, and every other drawn card stays, in its order.
+    /// **A step that became an object between the two reads is said once,
+    /// as the object**, and every other step stays, in its order.
     ///
-    /// Perturbation: hand the drawn cards back unfiltered, and
-    /// `check_room` is said twice.
+    /// Perturbation: hand the steps back unfiltered, and `check_room` is
+    /// said twice.
     #[test]
     fn a_card_that_became_an_object_between_the_reads_is_said_once() {
-        let sketches = vec!["check_room", "greet", "route"];
-        let kept = super::said_once(sketches, |k| k, &["check_room", "put_turn"]);
+        let steps = vec!["check_room", "greet", "route"];
+        let kept = super::said_once(steps, |k| k, &["check_room", "put_turn"]);
         assert_eq!(kept, ["greet", "route"]);
         let none: Vec<&str> = super::said_once(vec![], |k: &&str| k, &["x"]);
         assert!(none.is_empty());

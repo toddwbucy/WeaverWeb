@@ -792,7 +792,7 @@ const NOT_SET: &str = r#"{"credential":{"state":"not_set"}}"#;
 /// admin grant is refused 403; an admin reads both, the bar naming Claude
 /// Code under IAM, and neither service is dialed. The panel says the switch
 /// is on, read from the config, and that Claude Code is asked from each
-/// agent's Loop page, and holds no form.
+/// agent's talk page, and holds no form.
 #[tokio::test]
 async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load() {
     let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
@@ -824,10 +824,10 @@ async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_
         );
     }
     // **The page says the switch is on and where Claude Code is asked**
-    // (act J4): the asks moved to each agent's Loop page, so the page holds
+    // (act J4): the asks moved to each agent's own page, so this one holds
     // no form that asks, and keeps the credential's link.
     let (_, panel) = get_page(&on, crate::surfaces::claude_code_pages::PANEL, &ada).await;
-    let said = crate::loop_tests::decoded(&panel);
+    let said = crate::page_words::decoded(&panel);
     for words in [
         crate::surfaces::claude_code_pages::SWITCH_ON,
         crate::surfaces::claude_code_pages::ASKS_WHERE,
@@ -1176,7 +1176,7 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
 
     let (code, page) = get_page(&web, PANEL, &ada).await;
     assert_eq!(code, StatusCode::OK, "{page}");
-    let said = crate::loop_tests::decoded(&page);
+    let said = crate::page_words::decoded(&page);
     assert!(
         said.contains("The shipped text of this release is in use: no version has been saved."),
         "{said}"
@@ -1235,7 +1235,7 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
     assert_eq!(author, ada_id);
     let (_, page) = get_page(&web, PANEL, &ada).await;
     assert!(
-        crate::loop_tests::decoded(&page).contains("Version 1 is in use, saved by ada at "),
+        crate::page_words::decoded(&page).contains("Version 1 is in use, saved by ada at "),
         "{page}"
     );
     assert!(page.contains(r#"action="/admin/claude-code/app-prompt/shipped""#));
@@ -1369,7 +1369,7 @@ async fn the_app_prompt_is_edited_on_the_page_in_audited_versions() {
         ]
     );
     let (_, page) = get_page(&web, PANEL, &ada).await;
-    let said = crate::loop_tests::decoded(&page);
+    let said = crate::page_words::decoded(&page);
     assert!(
         said.contains(
             "The shipped text of this release is in use, since version 4, chosen by ada at "
@@ -1472,7 +1472,7 @@ async fn the_mode_is_switched_on_the_page_and_each_mode_keeps_its_app_prompt() {
 
     let (code, page) = get_page(&web, PANEL, &ada).await;
     assert_eq!(code, StatusCode::OK, "{page}");
-    let said = crate::loop_tests::decoded(&page);
+    let said = crate::page_words::decoded(&page);
     assert!(
         said.contains(
             "Claude Code is in app mode, as a fresh install starts: no switch has been made."
@@ -1500,7 +1500,7 @@ async fn the_mode_is_switched_on_the_page_and_each_mode_keeps_its_app_prompt() {
     assert_eq!(in_use.set.unwrap().0, ada_id);
     assert_eq!(audited().await, (1, 1, 0));
     let (_, page) = get_page(&web, PANEL, &ada).await;
-    let said = crate::loop_tests::decoded(&page);
+    let said = crate::page_words::decoded(&page);
     assert!(
         said.contains("Claude Code is in development mode, switched by ada at "),
         "{said}"
@@ -1708,7 +1708,7 @@ async fn each_app_prompt_write_lands_when_its_request_is_dropped() {
         .expect("the switch's outcome");
     let (_, page) = get_page(&web, crate::surfaces::claude_code_pages::PANEL, &ada).await;
     assert!(
-        crate::loop_tests::decoded(&page).contains("Version 3 is in use, saved by ada at "),
+        crate::page_words::decoded(&page).contains("Version 3 is in use, saved by ada at "),
         "{page}"
     );
 }

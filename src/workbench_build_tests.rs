@@ -16,7 +16,7 @@ use crate::confirm_check_tests::Answering;
 use crate::confirm_transfer_tests::Mode;
 use crate::hugging_face::base_identity::BaseIdentities;
 use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::setup_models_tests::setup_of;
 use crate::setup_place_tests::to_confirm;
 use crate::store::AgentId;

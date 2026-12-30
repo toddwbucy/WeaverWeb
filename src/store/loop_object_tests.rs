@@ -8,9 +8,10 @@
 //! holding `operator` on it. No name is a real one.
 
 use crate::host;
+use crate::store::AgentId;
 use crate::store::loop_object::{Card, Leg, LoopObject, NewObject, Symbol, TestRun, object_sha256};
 use crate::store::loop_text::{Saved, digest};
-use crate::store::{AgentId, Store};
+use crate::store::test_rows::save;
 use crate::verbs_tests::operated;
 
 /// A Python no other test holds, so a search of the audit finds it only
@@ -49,18 +50,6 @@ pub(crate) fn card(keeps: &str) -> Card {
     }
 }
 
-/// The open session of `person`, by its row.
-pub(crate) async fn session_of(s: &Store, person: &str) -> i64 {
-    sqlx::query_scalar(
-        "SELECT session_id FROM session WHERE person_id = $1 AND closed_at IS NULL \
-         ORDER BY session_id DESC LIMIT 1",
-    )
-    .bind(person)
-    .fetch_one(&s.pool)
-    .await
-    .expect("the person's session")
-}
-
 /// An audit record as the test reads it: target kind, target, action,
 /// outcome and the first record it answers.
 type Record = (
@@ -70,31 +59,6 @@ type Record = (
     Option<String>,
     Option<String>,
 );
-
-/// One save as a surface makes it: the identity minted, the first record
-/// naming it, then the write.
-pub(crate) async fn save(
-    s: &Store,
-    person: &str,
-    agent: &AgentId,
-    read: i32,
-    object: &NewObject<'_>,
-) -> (String, String, Saved) {
-    let object_id = s.mint_key("ob").await.unwrap();
-    let first = s
-        .object_save_first(person, &object_id, object)
-        .await
-        .unwrap();
-    let session = session_of(s, person).await;
-    let saved = s
-        .save_object(session, person, agent, read, &object_id, object, &first)
-        .await
-        .unwrap();
-    if !matches!(saved, Saved::Done { .. }) {
-        let _ = s.audit_outcome(&first, false).await;
-    }
-    (object_id, first, saved)
-}
 
 /// **A save lands at its object's head plus one, and reads back** with its
 /// card, its texts, every digest, the prompt's digest and its author's

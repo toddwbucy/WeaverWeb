@@ -13,12 +13,12 @@
 use axum::http::{HeaderMap, StatusCode, header};
 
 use crate::admin_tests::{send_as, signed_in};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::audit::Target;
-use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, StageWrote, TEMPLATE_1_VERSION, VersionSource};
 use crate::store::state_row::{IMPORT, RowSource};
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::NOT_GRANTED;
 use crate::surfaces::prepare_import::{NO_SUCH_TABLE, NOTHING_IMPORTED};

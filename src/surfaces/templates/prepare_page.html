@@ -16,14 +16,14 @@
     its gap resizes it to a width this page keeps apart from the Loop
     page's (`columns.js`, `surfaces::columns`). -#}
 <h1>The database</h1>
-<nav class="strip-tabs" aria-label="The database"><a href="/agents/{{ agent_id }}/loop?database=open" class="here" aria-current="page">State entries</a><a href="/agents/{{ agent_id }}/prepare/schema">Schema</a></nav>
+<nav class="strip-tabs" aria-label="The database"><a href="/agents/{{ agent_id }}/loop?database=open" class="here" aria-current="page">State entries</a><a href="/agents/{{ agent_id }}/prepare/schema">Rows and install</a></nav>
 <div class="prepare-page">
 <div class="prepare-grid">
 <div class="stack" id="prepare-panes">
 <section class="pane" id="system-prompt">
   <header><h2>System prompt and save points</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
   {#- **The box and the save points** (Spec 6.4, 7.5), moved here from the
-      Loop page, loaded through htmx from their own address, each read
+      loop's page, loaded through htmx from their own address, each read
       asked there; with no script, the link draws them on a page of their
       own. -#}
   <div class="body" id="prompt-box" hx-get="/agents/{{ agent_id }}/prepare/prompt" hx-trigger="load" hx-swap="innerHTML"><p class="note read"><a href="/agents/{{ agent_id }}/prepare/prompt">Read the system prompt and the save points</a></p></div>

@@ -8,23 +8,21 @@
 //! reaches an agent.
 
 use axum::http::StatusCode;
-use std::collections::BTreeSet;
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::host;
 use crate::link::frames::{FromClient, LaidLoop, Principal, ToClient, VerbOutcome, WireBytes};
-use crate::loop_tests::{decoded, saved};
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
+use crate::store::test_rows::saved;
 use crate::surfaces::cycle_loops::{
-    GATE_NOT_ASKED_UNCONFIRMED, INSTALL_NOT_GRANTED, NO_SUCH_VERSION, NOT_CONFIRMED, NOTHING_SAVED,
+    GATE_NOT_ASKED_UNCONFIRMED, INSTALL_NOT_GRANTED, NO_SUCH_VERSION, NOT_CONFIRMED, NOT_HERE_YET,
+    NOTHING_SAVED,
 };
-use crate::surfaces::loop_install::{
-    INSTALL_NOT_CEILING, NONE_LAID, NOT_CONNECTED, NOT_HERE_YET, NOT_THE_INSTALL_FORM,
-    READ_NOT_CEILING, READ_NOT_GRANTED, views,
-};
+use crate::surfaces::loop_install::{NONE_LAID, NOT_THE_INSTALL_FORM};
 use crate::verbs_tests::{Operated, operated, operated_saying};
 
 /// The ceiling of a service speaking version 2, as far as these pages ask.
@@ -100,46 +98,6 @@ async fn head_id(o: &Operated) -> String {
         .unwrap()
         .expect("a saved version")
         .loop_id
-}
-
-/// **The two panes, by the first condition that fails** (Spec 7.4): the
-/// grant, a saved version (Install alone), the connection, its `loop`, the
-/// ceiling. A service of version 1 reads "not here yet", never a failure.
-///
-/// Perturbation: test the ceiling before the capability, and a connection
-/// that stated no `loop` reads the ceiling's reason, not "not here yet".
-#[test]
-fn each_pane_says_the_first_reason_it_is_not_offered() {
-    let all: BTreeSet<String> = ["install-loop", "read-loop"]
-        .iter()
-        .map(|v| (*v).to_owned())
-        .collect();
-    let ceiling: Vec<String> = LOOP_CEILING.iter().map(|v| (*v).to_owned()).collect();
-    let reasons = |granted: &BTreeSet<String>, saved, takes, ceiling: &[String]| {
-        let (install, read) = views(granted, saved, takes, ceiling);
-        (install.reason, read.reason)
-    };
-    assert_eq!(reasons(&all, true, Some(true), &ceiling), ("", ""));
-    assert_eq!(
-        reasons(&BTreeSet::new(), true, Some(true), &ceiling),
-        (INSTALL_NOT_GRANTED, READ_NOT_GRANTED)
-    );
-    assert_eq!(
-        reasons(&all, false, Some(true), &ceiling),
-        (NOTHING_SAVED, "")
-    );
-    assert_eq!(
-        reasons(&all, true, None, &ceiling),
-        (NOT_CONNECTED, NOT_CONNECTED)
-    );
-    assert_eq!(
-        reasons(&all, true, Some(false), &[]),
-        (NOT_HERE_YET, NOT_HERE_YET)
-    );
-    assert_eq!(
-        reasons(&all, true, Some(true), &[]),
-        (INSTALL_NOT_CEILING, READ_NOT_CEILING)
-    );
 }
 
 /// **The page offers Install and Read back or says why not** (Spec 7.4): an

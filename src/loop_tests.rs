@@ -8,51 +8,17 @@
 //! `ada`, the agent `karl`, and `bea` holding `operator` on it. No name is
 //! a real one.
 
+use crate::page_words::{decoded, save_form};
+use crate::store::test_rows::saved;
 use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
 use crate::passkeys_tests::authenticator;
-use crate::store::loop_text::{Saved, digest};
+use crate::store::loop_text::digest;
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_page::{NO_LOOP_SAVED, NOT_ON_THE_APPLIANCE, ran_said};
 use crate::verbs_tests::operated;
-
-/// The page's text with every character reference decoded, as a browser
-/// reads it: askama writes `<`, `>`, `&`, `"` and `'` as references.
-pub(crate) fn decoded(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let end = rest.find(';').filter(|e| *e <= 8);
-        let named = end.and_then(|e| match &rest[1..e] {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            n if n.starts_with("#x") => u32::from_str_radix(&n[2..], 16)
-                .ok()
-                .and_then(char::from_u32),
-            n if n.starts_with('#') => n[1..].parse().ok().and_then(char::from_u32),
-            _ => None,
-        });
-        match (end, named) {
-            (Some(e), Some(c)) => {
-                out.push(c);
-                rest = &rest[e + 1..];
-            }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
 
 /// **The wire file's text as the browser reads it**: what stands between
 /// the textarea's tag and its end, less the one newline a browser drops
@@ -66,30 +32,6 @@ pub(crate) fn textarea(page: &str) -> String {
     let close = rest.find("</textarea>").expect("the textarea's end");
     let inner = &rest[open..close];
     decoded(inner.strip_prefix('\n').unwrap_or(inner))
-}
-
-/// The open session of `person`, by its row.
-pub(crate) async fn session_of(s: &Store, person: &str) -> i64 {
-    sqlx::query_scalar(
-        "SELECT session_id FROM session WHERE person_id = $1 AND closed_at IS NULL \
-         ORDER BY session_id DESC LIMIT 1",
-    )
-    .bind(person)
-    .fetch_one(&s.pool)
-    .await
-    .expect("the person's session")
-}
-
-/// A save through the store, as the page's own write makes it.
-pub(crate) async fn saved(s: &Store, person: &str, agent: &AgentId, read: i32, text: &str) {
-    let loop_id = s.mint_key("lp").await.unwrap();
-    let first = s.loop_save_first(person, &loop_id, text).await.unwrap();
-    let session = session_of(s, person).await;
-    let done = s
-        .save_loop(session, person, agent, read, &loop_id, text, &first)
-        .await
-        .unwrap();
-    assert!(matches!(done, Saved::Done { .. }), "{done:?}");
 }
 
 /// **A wire file written for these tests**, no loop of any agent's.
@@ -179,12 +121,12 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     };
     let s = o.rig.store().clone();
     let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/agents/{}/loop/panes", o.karl);
     let (none, _, unheld) = send_as(&o.rig.app, "GET", &uri, None, &cay_session).await;
     let (unknown_status, _, unknown) = send_as(
         &o.rig.app,
         "GET",
-        "/agents/ag-0000000000000000/loop?board=open",
+        "/agents/ag-0000000000000000/loop/panes",
         None,
         &cay_session,
     )
@@ -198,7 +140,7 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     let (bad, _, _) = send_as(
         &o.rig.app,
         "GET",
-        "/agents/karl/loop?board=open",
+        "/agents/karl/loop/panes",
         None,
         &cay_session,
     )
@@ -206,8 +148,7 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     assert_eq!(bad, StatusCode::BAD_REQUEST);
     let granted = host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let panes = format!("/agents/{}/loop/panes", o.karl);
-    let (status, _, page) = send_as(&o.rig.app, "GET", &panes, None, &cay_session).await;
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &cay_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(textarea(&page), "");
 }
@@ -280,7 +221,10 @@ async fn which_loop_ran_is_said_from_the_row() {
 
 /// **The agent page links its loop page**, under the Declare pane, for
 /// every grant holder: the agent page drawing its data cycle (Spec 6.5,
-/// act (e), R1), and its board, where the wire file is, until R2.
+/// act (e), R1), and the panes page, where the loop's saved versions are.
+///
+/// Perturbation (measured 2026-12-30): call the data cycle's page "its
+/// agent page" again, and the sentence is not found.
 #[tokio::test]
 async fn the_agent_page_links_its_loop_page() {
     let Some(o) = operated(&["show"]).await else {
@@ -298,39 +242,11 @@ async fn the_agent_page_links_its_loop_page() {
     let declare = page.find("id=\"declaration\"").expect("the Declare pane");
     let link = page
         .find(&format!(
-            "<a href=\"/agents/{}/cycle\">its agent page</a>, and the wire file it runs is on <a href=\"/agents/{}/loop?board=open\">its board</a>",
+            "Its data cycle is drawn on <a href=\"/agents/{}/cycle\">a page of its own</a>, and the saved versions of its loop are on <a href=\"/agents/{}/loop/panes\">the loop's page</a>.",
             o.karl, o.karl
         ))
         .expect("the link");
     assert!(link > declare, "under the Declare pane");
-}
-
-/// A form's value percent-encoded as a browser sends it: every byte but
-/// an unreserved one as `%XX`.
-pub(crate) fn encoded(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 3);
-    for b in bytes {
-        if b.is_ascii_alphanumeric() || b"-._~".contains(b) {
-            out.push(*b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// A save's form as the page posts it, its text's line breaks sent as
-/// CRLF, as a browser sends a textarea's.
-pub(crate) fn save_form(text: &[u8], version: &str) -> String {
-    let mut sent = Vec::with_capacity(text.len());
-    for b in text {
-        if *b == b'\n' {
-            sent.extend_from_slice(b"\r\n");
-        } else {
-            sent.push(*b);
-        }
-    }
-    format!("text={}&version={version}", encoded(&sent))
 }
 
 /// The loop records the audit holds: target, action, refusal and outcome.
@@ -411,10 +327,10 @@ async fn a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8() {
     assert!(s.loop_head(&karl).await.unwrap().is_none());
     let (status, headers, answer) = post(save_form(WIRES.as_bytes(), "0")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
-    // A save goes back to the board, where the wire file is (act 2b).
+    // A save goes back to the panes page, whose form posted it.
     assert_eq!(
         headers[axum::http::header::LOCATION],
-        format!("{uri}?board=open").as_str()
+        format!("{uri}/panes").as_str()
     );
     let head = s.loop_head(&karl).await.unwrap().unwrap();
     assert_eq!(head.sha256, digest(WIRES), "the text keeps its digest");

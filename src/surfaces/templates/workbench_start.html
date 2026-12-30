@@ -54,6 +54,9 @@
     {%- if let Some(at) = &start.prepare %}
     <p><a href="{{ at }}">Open its Prepare state page</a></p>
     {%- endif %}
+    {%- if let Some(at) = &start.schema %}
+    <p><a href="{{ at }}">Open the schema on the data cycle</a></p>
+    {%- endif %}
     {%- if start.beside > 0 %}
     <p class="note">{{ start.beside }} {% if start.beside == 1 %}row or entry{% else %}rows and entries{% endif %} saved for this agent on its Prepare state page {% if start.beside == 1 %}goes{% else %}go{% endif %} with it.</p>
     {%- endif %}

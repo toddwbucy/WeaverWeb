@@ -105,6 +105,11 @@ fn entry_of(query: Option<&str>) -> Option<String> {
         .filter(|e| is_entry_id(e))
         .map(str::to_owned)
 }
+
+/// **The loop's address**, read here and written by `surfaces::loop_page`: its
+/// `database=open` is the database's own address, which stays when the board
+/// goes.
+pub const LOOP_ADDRESS: &str = "/agents/{agent}/loop";
 /// Declaring an entry's address.
 pub const DECLARE_PATH: &str = "/agents/{agent}/prepare/entries";
 /// Revising or retiring an entry's address.
@@ -151,8 +156,20 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let (declare_seams, entry_seams) = (seams.clone(), seams.clone());
     let (draft_seams, held_seams, state_seed_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let prompt_save_seams = seams;
+    let (prompt_save_seams, loop_seams) = (seams.clone(), seams);
     Router::new()
+        .route(
+            LOOP_ADDRESS,
+            axum::routing::get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      RawQuery(query): RawQuery| {
+                    let seams = loop_seams.clone();
+                    async move { at_the_loops_address(store, &seams, headers, agent, query).await }
+                },
+            ),
+        )
         .route(
             PAGE_PATH,
             axum::routing::get(
@@ -608,11 +625,9 @@ fn tie_of(agent: &str, entry: Option<&str>, rows: &[Row]) -> Option<Tie> {
     let row = rows.iter().find(|r| r.entry_id == entry)?;
     Some(Tie {
         name: row.key.clone(),
-        card: String::new(),
-        part: false,
         kind: "Entry",
         clear: format!("{}#claude", database_href(agent)),
-        entry: Some(row.entry_id.clone()),
+        entry: row.entry_id.clone(),
     })
 }
 
@@ -902,6 +917,46 @@ fn moved(agent: &str, query: Option<&str>) -> Response {
     (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
 }
 
+/// **What the loop's address draws**, by its query (Spec 6.3).
+async fn at_the_loops_address(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: Option<String>,
+) -> Response {
+    // **The database open**: what the Prepare state page drew.
+    if database_open(query.as_deref()) {
+        return database(store, seams, headers, agent, query.as_deref()).await;
+    }
+    // **Else the data cycle** (Spec 6.5, act (e), R1): the ring and the
+    // board this address drew are gone, so an old link to either still
+    // leads somewhere.
+    to_the_cycle(&agent)
+}
+
+/// **The loop's address, where its query does not open the database**
+/// (Spec 6.5, act (e), R1): 303 to the agent page, the data
+/// cycle, reading nothing and carrying no member, since the ring's
+/// selection (`step`, `table`, `links`, `entries`, `entry`, `rows`, `row`,
+/// `wide`, `of`) names nothing there. An identity of another shape is
+/// refused 400 in the reading pages' words, as the page it leads to
+/// refuses it and as the Prepare state address's 303 does.
+fn to_the_cycle(agent: &str) -> Response {
+    if !crate::store::identity::is_agent_id(agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [(header::LOCATION, format!("/agents/{agent}/cycle"))],
+    )
+        .into_response()
+}
+
 /// **The agent page with its database open** (`GET
 /// /agents/{agent}/loop?database=open`, Spec 6.3), what the Prepare state
 /// page drew: the system prompt box, the entries and Seed, an `entry`
@@ -928,7 +983,7 @@ pub async fn database(
 }
 
 /// **The rule under Claude Code's title on this page** (Spec 6.4).
-pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you, and a drawing of the loop is drawn on the Loop page until it is accepted. Nothing reaches the agent until Seed, or Assemble, Apply and Reload.";
+pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you. Nothing reaches the agent until Seed, or Assemble, Install and Reload.";
 
 /// **The page, or the entries' box where htmx asked, read for a reader**
 /// at `status` with `said`: a person without a grant meets the unknown
@@ -1053,7 +1108,7 @@ async fn answered(
             claude: ClaudePanel::of(
                 agent,
                 CLAUDE_RULES,
-                super::loop_grid::STRIP_OFF,
+                super::claude_conversation::STRIP_OFF,
                 seams.cfg.claude_code,
                 admin,
                 tie_of(agent, tie_entry.as_deref(), &e.rows),

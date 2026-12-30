@@ -1,7 +1,7 @@
 //! conforms: web-a-schema-template-is-kept-as-numbered-versions
 //!
 //! **A staged table's rows, one by one** (Spec 6.4;
-//! `src/surfaces/prepare_rows.rs`): the schema page's rows pane lists the
+//! `src/surfaces/prepare_rows.rs`): the page's rows pane lists the
 //! selected table's live rows on the staged version alone; a new row is
 //! saved, edited over the version read and removed, each a 303 back to the
 //! row; a save over a moved head, a key taken and a staging moved each

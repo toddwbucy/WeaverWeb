@@ -1,14 +1,14 @@
 //! conforms: web-a-schema-template-is-kept-as-numbered-versions
 //! conforms: web-the-schema-is-edited-in-place-as-its-next-version
 //!
-//! **The schema's save, stage and version logic, shared** (Spec 6.4, 6.5
-//! act c): the Schema tab (`surfaces::prepare_schema`) and the data cycle's
-//! left column (`surfaces::cycle_schema`) each draw their own page, and both
-//! write through this module, so a version saved or staged from either page
-//! is judged by one rule.
+//! **The schema's save, stage and version logic** (Spec 6.4, 6.5 act c):
+//! the data cycle's left column (`surfaces::cycle_schema`), the one page
+//! that edits a schema, writes through this module. The page of a table's
+//! rows (`surfaces::prepare_schema`) reads its identity shapes and its
+//! words for a refused staging from here.
 //!
 //! - **The forms**: each form's fields read strictly, every field at most
-//!   once ([`fields`]); the File pane's ([`parse_file`]), the Structure
+//!   once ([`fields`]); the whole file's ([`parse_file`]), the Structure
 //!   form's ([`parse_structure`], [`table_of`]), Stage's ([`parse_stage`]),
 //!   New template's ([`parse_new`]) and Add's ([`parse_fixed`]).
 //! - **A save's steps** in the admin writes' order (Spec 2.13): [`ready`]
@@ -21,8 +21,8 @@
 //! - **A new template's steps**: [`new_asked`].
 //! - **A staging's steps**: [`stage_asked`], and [`stage_said`] for what a
 //!   staging that did not land answers.
-//! - **The Structure form's view** ([`structure_view`]), which both pages'
-//!   templates draw.
+//! - **The table's form's view** ([`structure_view`]), which the column's
+//!   template draws.
 
 use std::collections::BTreeMap;
 
@@ -40,7 +40,11 @@ use crate::surfaces::prompt_box::{strict, version_of};
 use crate::surfaces::reading::{Seams, fault, not_found, session_of};
 
 /// The form posted is not one of this page's, or names a field twice.
-pub const NOT_THE_FORM: &str = "The form is not one of the schema page's forms.";
+pub const NOT_THE_FORM: &str = "The form is not one of the schema's forms.";
+
+/// A file whose queries cannot be proved, where the build carries no
+/// engine.
+pub const NOT_PROVED_HERE: &str = "not proved: this build carries no engine";
 
 /// The grant lacks `seed`.
 pub const NOT_GRANTED: &str = "Your grants lack seed.";
@@ -88,7 +92,7 @@ pub(crate) fn as_shown(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// **The File pane's form**: `version` (the version shown), `read` (the
+/// **The whole file's form**: `version` (the version shown), `read` (the
 /// template's newest number the page read) and `text`, each once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileForm {
@@ -117,7 +121,7 @@ pub fn parse_file(body: &[u8]) -> Result<FileForm, &'static str> {
     })
 }
 
-/// Which table the Structure form edits: one of the file's, or a new one.
+/// Which table the table's form edits: one of the file's, or a new one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableAt {
     Index(usize),
@@ -142,7 +146,7 @@ impl TableAt {
     }
 }
 
-/// **One column as the Structure form posts it.**
+/// **One column as the table's form posts it.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnForm {
     pub name: String,
@@ -152,7 +156,7 @@ pub struct ColumnForm {
     pub remove: bool,
 }
 
-/// **The Structure pane's form**: `version`, `read`, `table`, the table's
+/// **A table's form**: `version`, `read`, `table`, the table's
 /// `name`, `about`, `key` (a column's number) and `key2` (a second key
 /// column's number, empty for none), and for each column `n`
 /// from 0, `cN_name`, `cN_type`, `cN_about`, and where checked
@@ -286,7 +290,7 @@ pub fn parse_structure(body: &[u8]) -> Result<StructureForm, &'static str> {
     })
 }
 
-/// **The table the Structure form describes**: each column kept unless
+/// **The table the table's form describes**: each column kept unless
 /// removed, the Add column row left out where it is left empty, the key the
 /// column of its number (empty where none is marked, which the parse
 /// refuses with its words), and two columns where a second is marked, in
@@ -415,9 +419,9 @@ pub fn fixed_tables(file: &SchemaFile, which: Fixed) -> Vec<Table> {
     }
 }
 
-// ---------------------------------------------------------------- the Structure form's view
+// ---------------------------------------------------------------- the table's form's view
 
-/// One column row of the Structure form.
+/// One column row of the table's form.
 pub(crate) struct ColumnRow {
     pub(crate) n: usize,
     pub(crate) name: String,
@@ -429,7 +433,7 @@ pub(crate) struct ColumnRow {
     pub(crate) about: String,
 }
 
-/// **The Structure pane**: the selected table as its form draws it.
+/// **The table's form's view**: the selected table as its form draws it.
 pub(crate) struct StructureView {
     pub(crate) table: String,
     pub(crate) is_new: bool,
@@ -447,11 +451,11 @@ pub(crate) struct StructureView {
     pub(crate) access: Option<&'static str>,
 }
 
-/// **What the Structure form keeps of a table's search index.**
+/// **What the table's form keeps of a table's search index.**
 pub(crate) const SEARCH_KEPT: &str =
     "This form keeps the search index as saved; the whole file changes it.";
 
-/// **What the Structure form keeps of a table's `access`.**
+/// **What the table's form keeps of a table's `access`.**
 pub(crate) const ACCESS_KEPT: &str = "This form keeps that as saved; the whole file changes it.";
 
 /// **A table's search index, said** on the parts' lists and the form: its
@@ -485,7 +489,7 @@ pub(crate) fn rule_said(rule: &schema_file::rule::Rule) -> String {
     said
 }
 
-/// **The Structure pane** for `selected`, or the form as typed where a
+/// **The table's form's view** for `selected`, or the form as typed where a
 /// save was refused.
 pub(crate) fn structure_view(
     file: &SchemaFile,
@@ -644,7 +648,7 @@ pub(crate) fn not_an_agent() -> Response {
         .into_response()
 }
 
-/// **What a save's write answered**, in the page's words: the status, the
+/// **What a save's write answered**, in the column's words: the status, the
 /// sentence, and where it landed the version's identity and number.
 pub(crate) fn save_said(wrote: &SchemaWrote, version_id: &str, name: &str) -> (StatusCode, String) {
     match wrote {
@@ -780,8 +784,8 @@ pub(crate) struct Ready {
     pub(crate) shown: SchemaVersion,
 }
 
-/// **A save's steps before its content is judged** (Spec 2.13, 6.4), for
-/// the Schema tab and the data cycle alike: the session; the identity of
+/// **A save's steps before its content is judged** (Spec 2.13, 6.4): the
+/// session; the identity of
 /// the version the save would make, minted so that a refusal names it; the
 /// grant ([`SAVE`]: none answers as an unknown agent, one not carrying
 /// `seed` 403, each with one refusal record); then the version shown
@@ -906,11 +910,11 @@ pub(crate) async fn save_next(
     .await
 }
 
-/// **A new template's steps** (Spec 2.13, 6.4), for both pages: the
-/// session, the grant ([`NEW`], target the new template), the version
-/// `from` resolved (unknown 404, no record), the name judged (no record),
-/// then the first record and the template, its version 1 `from`'s bytes.
-/// What came of it, with the identity of that version.
+/// **A new template's steps** (Spec 2.13, 6.4): the session, the grant
+/// ([`NEW`], target the new template), the version `from` resolved (unknown
+/// 404, no record), the name judged (no record), then the first record and
+/// the template, its version 1 `from`'s bytes. What came of it, with the
+/// identity of that version.
 pub(crate) async fn new_asked(
     store: &Store,
     seams: &Seams,
@@ -965,7 +969,7 @@ pub(crate) async fn new_asked(
     Ok((wrote, made))
 }
 
-/// **A staging's steps** (Spec 2.13, 6.4), for both pages: the session,
+/// **A staging's steps** (Spec 2.13, 6.4): the session,
 /// the grant ([`STAGE`], target the agent), the version resolved (unknown
 /// 404, no record), then the first record and the staging over `read`, the
 /// version staged as the page showed it.
@@ -1013,7 +1017,7 @@ pub(crate) async fn stage_asked(
     .await
 }
 
-/// **What a staging that did not land answers**, in the page's words: a
+/// **What a staging that did not land answers**, in the column's words: a
 /// staging that moved, the version staged already, rows the version does
 /// not take, or another version laid. None for a staging that landed, one
 /// whose authority ended and an unknown version, which the page answers
@@ -1054,4 +1058,137 @@ pub(crate) async fn stage_said(
             ),
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_structure_form_is_read_strictly() {
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=value&c1_type=json&c1_required=on&c1_about=x&c2_name=&c2_type=text&c2_about=&add=2";
+        let form = parse_structure(body).expect("the form");
+        assert_eq!(form.columns.len(), 3);
+        assert_eq!(form.key, Some(0));
+        assert_eq!(form.add, Some(2));
+        let table = table_of(&form).unwrap();
+        assert_eq!(
+            table.columns.len(),
+            2,
+            "the Add column row left empty is left out"
+        );
+        assert_eq!(table.key, schema_file::TableKey::from("key"));
+        // A field twice, a field not the form's, a column past a gap.
+        assert!(
+            parse_structure(b"version=sv-0000000000000001&read=1&read=2&table=0&name=t").is_err()
+        );
+        assert!(
+            parse_structure(b"version=sv-0000000000000001&read=1&table=0&name=t&sql=x").is_err()
+        );
+        assert!(
+            parse_structure(
+                b"version=sv-0000000000000001&read=1&table=0&name=t&c1_name=a&c1_type=text"
+            )
+            .is_err()
+        );
+        assert!(parse_structure(b"version=sv-1&read=1&table=0&name=t").is_err());
+    }
+
+    #[test]
+    fn a_textareas_line_breaks_are_read_as_shown() {
+        let form = parse_file(b"version=sv-0000000000000001&read=1&text=a%0D%0Ab%0D%0A").unwrap();
+        assert_eq!(form.text, "a\nb\n");
+    }
+
+    #[test]
+    fn the_stage_form_names_none_staged_by_an_empty_read() {
+        assert_eq!(
+            parse_stage(b"version=sv-0000000000000001&read=").unwrap(),
+            ("sv-0000000000000001".to_owned(), None)
+        );
+        assert!(parse_stage(b"version=sv-0000000000000001").is_err());
+        assert!(parse_stage(b"version=sv-0000000000000001&read=x").is_err());
+    }
+
+    /// **Clearing a column's name never removes it** (CodeRabbit on #443):
+    /// a cleared name on a column that is not the Add column row is kept,
+    /// empty, for the parse to refuse; an Add column row with an about but
+    /// no name is kept too; only Remove and the Add column row left empty
+    /// leave a column out.
+    ///
+    /// Perturbation (measured 2026-12-14): leave out every row with an empty
+    /// name and about, and the cleared column is dropped.
+    #[test]
+    fn clearing_a_columns_name_never_removes_it() {
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=&c1_type=json&c1_about=&c2_name=&c2_type=text&c2_about=&add=2";
+        let table = table_of(&parse_structure(body).unwrap()).unwrap();
+        assert_eq!(
+            table
+                .columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["key", ""],
+            "the cleared column is kept, for the parse to refuse"
+        );
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=&c1_type=text&c1_about=what+it+holds&add=1";
+        let table = table_of(&parse_structure(body).unwrap()).unwrap();
+        assert_eq!(
+            table.columns.len(),
+            2,
+            "an Add column row with an about is kept"
+        );
+    }
+
+    /// **A table refused whole is said apart from rows refused one by one**
+    /// (CodeRabbit on #443): a changed key column asks for the table to be
+    /// emptied, never for its rows to be imported again.
+    #[test]
+    fn a_table_refused_whole_is_said_apart_from_its_rows() {
+        use crate::store::state_row::Misfit;
+        let table = Misfit {
+            table: "node".into(),
+            key: None,
+            why:
+                "its key column changes from id to label while it holds rows; remove its rows first"
+                    .into(),
+        };
+        let said = misfits_said(std::slice::from_ref(&table));
+        assert!(
+            said.contains("One table changes its key column while it holds rows: empty it first"),
+            "{said}"
+        );
+        assert!(!said.contains("import"), "{said}");
+        let row = Misfit {
+            table: "edge".into(),
+            key: Some("7".into()),
+            why: "rank: is required".into(),
+        };
+        let said = misfits_said(&[table, row]);
+        assert!(
+            said.contains("One row held is a row the version refuses"),
+            "{said}"
+        );
+        assert!(
+            said.contains("Table edge, key 7: rank: is required."),
+            "{said}"
+        );
+    }
+
+    /// **A refused save redraws an incomplete column as typed** (CodeRabbit
+    /// on #443): an Add column row given an about but no name stays on the
+    /// page to be finished, and a new Add column row follows it.
+    ///
+    /// Perturbation (measured 2026-12-14): leave out every row with no name
+    /// in the redraw, and the about is lost.
+    #[test]
+    fn a_refused_save_redraws_an_incomplete_column() {
+        let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=&c1_type=text&c1_about=what+it+holds&add=1";
+        let form = parse_structure(body).unwrap();
+        let file = crate::schema_file::parse(crate::schema_file::TEMPLATE_1.as_bytes()).unwrap();
+        let view = structure_view(&file, TableAt::Index(0), Some(&form));
+        assert_eq!(view.rows.len(), 2);
+        assert_eq!(view.rows[1].about, "what it holds");
+        assert_eq!(view.add, Some(2));
+    }
 }

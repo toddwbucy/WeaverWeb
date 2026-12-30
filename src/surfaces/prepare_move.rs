@@ -1,6 +1,6 @@
 //! conforms: web-the-move-is-asked-from-the-schemas-page
 //!
-//! **The move on the schema's page** (Spec 6.4, 7.9; the operator contract's
+//! **The move's pane** (Spec 6.4, 7.9; the operator contract's
 //! section 8.16, version 8): two buttons in the Move pane, each the
 //! person's alone, offered only where every condition holds and each
 //! refusal said in its first failing condition.
@@ -280,7 +280,7 @@ pub(crate) struct MoveView {
     pub(crate) agent_id: String,
     /// **Whether the pane is open** (Spec 7.9): the queries proved and the
     /// rows judged only where the person opens it or asks a move, never on
-    /// every draw of the schema page. Closed, it names the version laid
+    /// every draw of the page of rows and install. Closed, it names the version laid
     /// and a link that opens it.
     pub(crate) open: bool,
     pub(crate) lay_once: &'static str,
@@ -451,7 +451,7 @@ pub(crate) struct LayAnswered {
     pub(crate) wrote: String,
 }
 
-/// **Lay schema's steps and its ask** (Spec 6.4, 7.9), for the Schema tab
+/// **Lay schema's steps and its ask** (Spec 6.4, 7.9), for the Move pane
 /// and the data cycle alike: the form parsed (400); the
 /// session, the admission and any grant on the agent (none answered as an
 /// unknown agent, one refusal record naming [`LAY_ACTION`]); then the grant
@@ -620,7 +620,7 @@ pub(crate) async fn lay_asked(
     }
 }
 
-/// **Lay schema** (`POST`, Spec 6.4, 7.9), on the Schema tab:
+/// **Lay schema** (`POST`, Spec 6.4, 7.9), on the Move pane:
 /// [`lay_asked`], a refusal before the ask answered in its sentence at its
 /// status, and what came of the ask said in the Move pane.
 pub async fn lay(
@@ -650,7 +650,7 @@ pub async fn lay(
 /// A lay's answer this server could not keep (Spec 7.9).
 pub const LAY_UNKEPT: &str = "This server could not keep admin's answer, so the page names no version laid: lay the same version again, and admin answers that it stands.";
 
-/// **Install state** (`POST`, Spec 6.4, 7.9), on the Schema tab: switched
+/// **Install state** (`POST`, Spec 6.4, 7.9), on the Move pane: switched
 /// off, 403 with no record; else [`install_asked`], a refusal before the ask
 /// answered in its sentence at its status, and what came of the ask said in
 /// the Move pane.
@@ -676,7 +676,7 @@ pub async fn install(
     }
 }
 
-/// **Install state's steps and its ask** (Spec 6.4, 7.9), for the Schema tab
+/// **Install state's steps and its ask** (Spec 6.4, 7.9), for the Move pane
 /// and the Workbench (Spec 6.6): the form parsed (400); the session, the admission and any
 /// grant on the agent (none answered as an unknown agent, one refusal
 /// record naming [`INSTALL_ACTION`]); then the grant of `install-state`

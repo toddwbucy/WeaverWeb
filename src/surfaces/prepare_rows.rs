@@ -1,6 +1,6 @@
 //! conforms: web-a-schema-template-is-kept-as-numbered-versions
 //!
-//! **A staged table's rows, one by one** (Spec 6.4): the schema page's
+//! **A staged table's rows, one by one** (Spec 6.4): the Prepare state page's
 //! rows pane (`<section id="rows-pane">`) lists the selected table's live
 //! rows on the version staged for the agent, the key column first, each row
 //! selectable by the page's `row` query; under the list, the row's form, one
@@ -54,9 +54,10 @@ use crate::store::state_row::{APPROVE, CLEAR, REMOVE, RowWrote, SAVE, StateRow, 
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::{GONE, NOT_GRANTED};
 use crate::surfaces::prepare_import::NO_SUCH_TABLE;
-use crate::surfaces::prepare_schema::{is_version_id, rows_answered};
+use crate::surfaces::prepare_schema::rows_answered;
 use crate::surfaces::prompt_box::{strict, version_of};
 use crate::surfaces::reading::{Seams, fault, not_found, session_of};
+use crate::surfaces::schema_edit::is_version_id;
 
 /// A row's save, new or over the version read.
 pub const ROWS_PATH: &str = "/agents/{agent}/prepare/schema/tables/{table}/rows";

@@ -188,6 +188,9 @@ struct TurnAgain {
     /// The gate gave the answer itself, so the trace's text is not drawn.
     #[serde(default)]
     kept: bool,
+    /// The gate closed it as [`TOO_LONG`], so this place holds the note.
+    #[serde(default)]
+    long: bool,
 }
 
 /// What the notice of a lost memory says ([`lost_said`]), by one word that
@@ -224,6 +227,9 @@ struct Did {
     /// What had arrived of an answer that a close cut, whose note says how
     /// and stands under it.
     said: Option<String>,
+    /// How a turn closed as [`TOO_LONG`] is said, which turns on whether the
+    /// answer stands here.
+    note: Option<String>,
     rows: Vec<RowChange>,
     rows_all: usize,
 }
@@ -425,6 +431,26 @@ fn in_window(events: &[TraceEvent], turn: &TurnKey) -> Option<PastTurn> {
         None => Some(Some(&e.raw)),
     });
     past_talk::turn_of(lines, turn)
+}
+
+/// **The gate's reason where an answer does not fit its one message**
+/// (`weaver-gate-world-contract` section 3): the turn closed clean, and the
+/// trace holds the answer whole.
+const TOO_LONG: &str = "the answer is too long to send in one message";
+/// How that is said where the whole answer stands above.
+const WHOLE_HERE: &str = "The answer is whole here. It was too long to send to the one who asked.";
+
+/// **What the trace holds of a turn closed as [`TOO_LONG`]**, and how the
+/// close is said: as stopped until the whole answer is drawn.
+fn too_long(turn: Option<PastTurn>) -> Did {
+    let whole = matches!(&turn, Some(turn) if matches!(turn.answer, Answer::Said(_)));
+    Did {
+        note: Some(match whole {
+            true => WHOLE_HERE.to_owned(),
+            false => close_said("stopped", Some(TOO_LONG)),
+        }),
+        ..turn.map(arrived).unwrap_or_default()
+    }
 }
 
 /// What the trace holds of a turn the gate closed.
@@ -873,6 +899,14 @@ async fn turn(
                 .map(str::to_owned);
             }
         }
+        // **An answer too long for the gate's one message** (Spec 6.6): the
+        // trace holds it whole, and the note stands with it.
+        Some(close) if close.kind == "stopped" && close.reason.as_deref() == Some(TOO_LONG) => {
+            t.did = Did {
+                again: late(&[("long", "true")]),
+                ..too_long(traced)
+            };
+        }
         // **What arrived before the stop stays** (Spec 6.6): the gate's
         // close carries none of it, and the window holds it. The note is the
         // gate's own and is not drawn again: it says what to do.
@@ -953,7 +987,10 @@ async fn turn_again(
     }
     let turn = in_window(&events, &of);
     if over.is_some() {
-        let mut did = turn.map(arrived).unwrap_or_default();
+        let mut did = match ask.long {
+            true => too_long(turn),
+            false => turn.map(arrived).unwrap_or_default(),
+        };
         did.said = did.said.filter(|_| !ask.kept);
         return drawn_html(StatusCode::OK, DidFragment { did }.render());
     }

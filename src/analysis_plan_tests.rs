@@ -1,0 +1,260 @@
+//! conforms: web-a-replay-is-planned-and-not-started
+//!
+//! **The plan of a replay beside a marked turn** (Spec 6.7), and what a drop
+//! says of a run's marks (Spec 7.11), against the analysis program itself
+//! and the made-up talk of `analysis_tab_tests`.
+
+use axum::http::StatusCode;
+
+use crate::admin_tests::{form, send_as, signed_in};
+use crate::analysis_press_tests::{answered, form_of, kept, pressed, stood_in};
+use crate::analysis_tab_tests::{FIRST, SECOND, chained, events, holds, lacks, laid, page};
+use crate::analysis_tab_tests::{talked, turn};
+use crate::passkeys_tests::authenticator;
+use crate::trace_settings_tests::{catch_on, drop_records};
+use crate::verbs_tests::Operated;
+use crate::{host, test_dir};
+
+const READY: &str = "This turn can be replayed. No replay starts from this page yet.";
+const THIRD: &str = "2026-12-29T08:00:00.000Z-a1-0000000000000003";
+
+/// The first run of the talk under another name, with the members that a
+/// replay feeds again and the talk leaves out.
+fn replayable(run: &str) -> String {
+    let more = [
+        (FIRST, run),
+        (
+            r#""sampling":{"temperature":0,"#,
+            r#""template":"t","stop":{"max_tokens":64},"sampling":{"temperature":0,"top_k":1,"top_p":1,"repetition_penalty":1,"repetition_window":0,"#,
+        ),
+        (
+            r#""output_tokens":"#,
+            r#""weights_hash":"w","input_tokens":[1],"output_tokens":"#,
+        ),
+        (r#""finish":"#, r#""capacity":4096,"finish":"#),
+    ];
+    let of_run = events(FIRST).into_iter().map(|event| {
+        more.iter().fold(event.to_owned(), |event, (from, to)| {
+            event.replace(from, to)
+        })
+    });
+    let of_run: Vec<String> = of_run.collect();
+    let of_run: Vec<&str> = of_run.iter().map(String::as_str).collect();
+    chained(run, &of_run, true)
+}
+
+/// **A turn marked Replay says whether it can be**, beside the press and
+/// when the page is opened again, for as long as the mark stands. The
+/// conversation that holds the standing instructions is handed over too, and
+/// where it is not kept any more, that is why.
+#[tokio::test]
+async fn a_turn_marked_replay_says_whether_it_can_be() {
+    let Some(o) = talked("a_turn_marked_replay").await else {
+        return;
+    };
+    laid(&o, 3, THIRD, &replayable(THIRD), "").await;
+    let replay = |run, turn| form_of(run, turn, &[("press", "replay")]);
+    let (status, _, ready) = answered(&o, &o.bea_session, replay(THIRD, "t-2")).await;
+    assert_eq!(status, StatusCode::OK, "{ready}");
+    holds(&ready, &["Replay is saved.", READY]);
+    holds(&page(&o, &turn(THIRD, "t-2")).await, &[READY]);
+    // The other turn holds no such mark, and another mark asks for no plan.
+    lacks(&page(&o, &turn(THIRD, "t-1")).await, &["replayed"]);
+    lacks(&pressed(&o, &[("press", "correct")]).await, &["replayed"]);
+
+    // Asked with the first conversation beside it, the program goes on to
+    // what this talk lacks.
+    let refused = pressed(&o, &[("press", "replay")]).await;
+    holds(
+        &refused,
+        &[
+            "This turn cannot be replayed. The analysis program says: the model.request at sequence 5 holds no template that a replay can read",
+        ],
+    );
+    catching(&o).await;
+    let (status, done) = drop_of(&o, "1", None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
+    holds(
+        &page(&o, &turn(SECOND, "t-1")).await,
+        &[
+            "This turn cannot be replayed: its standing instructions were given in an earlier conversation, and the trace of that one is not kept.",
+        ],
+    );
+    let back = pressed(&o, &[("back", "replay"), ("open", "replay")]).await;
+    lacks(&back, &["replayed"]);
+}
+
+/// **A plan passes over the line of a mark that no longer counts**, and a
+/// conversation that is too long names when the last turn began that is not.
+/// A stand-in gives the plan, and hands every other ask to the program.
+#[tokio::test]
+async fn a_plan_is_found_among_its_lines_and_names_its_last_turn() {
+    let Some(mut o) = talked("a_plan_is_found_among_its_lines").await else {
+        return;
+    };
+    pressed(&o, &[("press", "replay")]).await;
+    let mut old = kept(&o).remove(0);
+    old["mark"] = "correct".into();
+    old["by"] = "cal".into();
+    let digest = old["turn_sha256"].as_str().expect("the turn's digest");
+    old["turn_sha256"] = "0".repeat(digest.len()).into();
+    let file = o.rig.marks_dir().join(format!("{}.ndjson", o.karl));
+    let held = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{held}{old}\n")).unwrap();
+    holds(&page(&o, &turn(SECOND, "t-1")).await, &["cal: Right"]);
+
+    let dir = test_dir::tempdir().unwrap();
+    let program = dir.path().join("stand-in");
+    let body = r#"if [ "$1" = replay-plan ]; then
+echo '{"line":"replay","state":"refused","reason":"turn_changed","why":"of the old mark"}'
+echo '{"line":"replay","state":"refused","reason":"too_long","last_turn":"t-3","why":"long"}'
+echo '{"line":"total"}'
+exit 1
+fi"#;
+    stood_in(&mut o, &program, body);
+    holds(
+        &page(&o, &turn(SECOND, "t-1")).await,
+        &[
+            "This turn cannot be replayed: the conversation up to here is too long. The last turn that can be began on 28 December, 16:41 UTC.",
+        ],
+    );
+}
+
+/// The talk's feed closed, and the catch open over it, so that its runs can
+/// be dropped.
+async fn catching(o: &Operated) {
+    sqlx::query(
+        "UPDATE trace.feed SET closed_at = now(), last_n = 3, last_hash = repeat('a', 64), \
+         last_body = 'event' WHERE feed_id = 'tf-00000000000000f1'",
+    )
+    .execute(&o.rig.store().pool)
+    .await
+    .unwrap();
+    catch_on(o, &o.rig.trace_store()).await;
+}
+
+/// The drop of the run on line `run_n`, with what the person was told.
+async fn drop_of(o: &Operated, run_n: &str, marked: Option<&str>) -> (StatusCode, String) {
+    let mut fields = vec![
+        ("feed", "tf-00000000000000f1"),
+        ("run", run_n),
+        ("before", "2"),
+    ];
+    fields.extend(marked.map(|marked| ("marked", marked)));
+    let uri = format!("/agents/{}/trace/drop", o.karl);
+    let (status, _, page) = send_as(
+        &o.rig.app,
+        "POST",
+        &uri,
+        Some(form(&fields)),
+        &o.bea_session,
+    )
+    .await;
+    (status, page)
+}
+
+/// **A run with marked turns is dropped only once its person was told how
+/// many**, and nothing is done or recorded before. An answer given to
+/// another number is asked again.
+#[tokio::test]
+async fn a_drop_says_first_how_many_turns_are_marked() {
+    let Some(o) = talked("a_drop_says_first").await else {
+        return;
+    };
+    laid(&o, 3, THIRD, &replayable(THIRD), "").await;
+    catching(&o).await;
+    pressed(&o, &[("press", "correct")]).await;
+    pressed(&o, &[("press", "replay")]).await;
+    let (status, one) = drop_of(&o, "2", None).await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    holds(
+        &one,
+        &[
+            "1 turn of this conversation is marked.",
+            "The marks stay.",
+            "Drop it",
+            "Keep it",
+        ],
+    );
+    for field in [
+        r#"name="feed" value="tf-00000000000000f1""#,
+        r#"name="run" value="2""#,
+        r#"name="before" value="2""#,
+        r#"name="marked" value="1""#,
+        &format!("/agents/{}/trace/store?before=2", o.karl),
+    ] {
+        assert!(one.contains(field), "{field}: {one}");
+    }
+    // Another person's mark counts too.
+    let store = o.rig.store().clone();
+    let (cal, cal_session) = signed_in(&o.rig.app, &store, &mut authenticator(), "cal").await;
+    let granted = host::grant_add(&store, &cal, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let other = form_of(SECOND, "t-3", &[("press", "correct")]);
+    let (status, _, column) = answered(&o, &cal_session, other).await;
+    assert_eq!(status, StatusCode::OK, "{column}");
+    let (status, two) = drop_of(&o, "2", Some("1")).await;
+    assert_eq!(status, StatusCode::OK, "{two}");
+    holds(&two, &["2 turns of this conversation are marked."]);
+    assert!(drop_records(&o).await.is_empty());
+    let marks = kept(&o).len();
+    let (status, done) = drop_of(&o, "2", Some("2")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
+    assert_eq!(kept(&o).len(), marks, "the marks stay");
+    // A run without a mark goes unasked.
+    let (status, done) = drop_of(&o, "1", None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
+
+    // Marks that cannot be read are said to be so, and asked about too.
+    let file = o.rig.marks_dir().join(format!("{}.ndjson", o.karl));
+    std::fs::write(&file, "{}\n").unwrap();
+    let (status, unknown) = drop_of(&o, "3", None).await;
+    assert_eq!(status, StatusCode::OK, "{unknown}");
+    holds(
+        &unknown,
+        &[
+            "Whether turns of this conversation are marked is not known.",
+            "If there are any, they stay.",
+        ],
+    );
+    assert!(unknown.contains(r#"name="marked" value="not-known""#));
+    let (status, done) = drop_of(&o, "3", Some("not-known")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
+}
+
+/// **No mark is made between the number and the drop**: while the writer has
+/// the drop still to do, past the page's own wait too, a press on that
+/// conversation is refused and says why, so no turn is marked whose person was
+/// never told that its trace goes. Every other conversation takes its marks.
+///
+/// Perturbations (measured 2026-12-30): let the run be marked once the drop is asked, and the press
+/// is kept on a trace that the writer then removes; refuse for any run that
+/// goes, and the other conversation takes no mark.
+#[tokio::test]
+async fn no_mark_is_made_while_a_drop_is_on_its_way() {
+    use crate::surfaces::trace_settings::DROP_WAIT_FOR_TEST;
+    let Some(o) = talked("no_mark_is_made_while").await else {
+        return;
+    };
+    catching(&o).await;
+    let mut busy = o.rig.store().pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM trace.feed WHERE feed_id = 'tf-00000000000000f1' FOR UPDATE")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    DROP_WAIT_FOR_TEST.with(|w| w.set(Some(std::time::Duration::ZERO)));
+    let (status, asked) = drop_of(&o, "2", None).await;
+    DROP_WAIT_FOR_TEST.with(|w| w.set(None));
+    assert_eq!(status, StatusCode::ACCEPTED, "{asked}");
+
+    let press = |run| form_of(run, "t-1", &[("press", "correct")]);
+    let (status, _, said) = answered(&o, &o.bea_session, press(SECOND)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(&said, &["is being dropped, so it takes no more marks."]);
+    let (status, _, other) = answered(&o, &o.bea_session, press(FIRST)).await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    let marks = kept(&o);
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0]["run"], FIRST);
+    busy.rollback().await.unwrap();
+}

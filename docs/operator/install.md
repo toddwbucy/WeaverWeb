@@ -212,9 +212,10 @@ The trace store and the dump are taken together, the dump first:
    returns once the dump has ended. Check that it succeeded with
    `systemctl status weaver-web-dump.service` before going on.
 2. At once, take the trace store (`trace_store`, by default `/var/lib/weaver/trace/`) and
-   `state/` (the dumps in `/var/lib/weaver/state/database/` and the authority in
-   `authority_dir`, by default `/var/lib/weaver/state/authority/`), in one snapshot or
-   one backup run.
+   `state/` (the dumps in `/var/lib/weaver/state/database/`, the authority in
+   `authority_dir`, by default `/var/lib/weaver/state/authority/`, and the marks that people
+   put on turns in `marks_dir`, by default `/var/lib/weaver/state/marks/`), in one snapshot
+   or one backup run.
 
 Lines the server catches between the dump's end and the snapshot are found again at a
 restore's start in each agent's latest feed, and cut from every other. For a backup with no
@@ -245,7 +246,8 @@ the name the authority was made for, or the server refuses to start.
 
 2. **Restore the folders** from that backup: the trace store (the folder `trace_store`
    names, by default `/var/lib/weaver/trace/`), the authority (the folder `authority_dir`
-   names, by default `/var/lib/weaver/state/authority/`) and the dumps
+   names, by default `/var/lib/weaver/state/authority/`), the marks (the folder `marks_dir`
+   names, by default `/var/lib/weaver/state/marks/`, where one stands) and the dumps
    (`/var/lib/weaver/state/database/`). Move aside what stands in them first, so that each
    folder holds what the backup held and nothing newer.
 
@@ -257,7 +259,7 @@ the name the authority was made for, or the server refuses to start.
    chown -R <account>: /var/lib/weaver/trace /var/lib/weaver/state
    ```
 
-   Name the folders `trace_store` and `authority_dir` name where they name others. **Do
+   Name the folders `trace_store`, `authority_dir` and `marks_dir` name where they name others. **Do
    not skip this step.** The service manager changes owners beneath a folder it lays only
    where that folder itself is not the account's. Where `/var/lib/weaver/trace` already
    belongs to the account, files restored into it as root stay root's (`systemd.exec(5)`,

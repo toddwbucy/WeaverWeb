@@ -878,7 +878,11 @@ body:has(> .bench) { display: flex; flex-direction: column; height: 100dvh; over
 .bench-now + .bench-go { margin-left: 0; }
 .bench-head { display: flex; align-items: baseline; gap: var(--space-4); padding: var(--space-3) var(--gutter) 0; }
 .bench-head h1 { margin: 0; font: var(--type-pane-title); font-size: 22px; }
-.bench-head a { margin-left: auto; font: var(--type-nav); color: var(--dim); }
+.bench-head > a { margin-left: auto; font: var(--type-nav); color: var(--dim); }
+.look-tabs { display: flex; gap: var(--space-5); margin-left: auto; }
+.look-tabs a { padding-bottom: 4px; font: var(--type-nav); font-size: 18px; color: var(--dim); text-decoration: none; border-bottom: 3px solid transparent; }
+.look-tabs a:hover { color: var(--fg); }
+.look-tabs a.here { color: var(--fg); font-weight: 600; border-bottom-color: var(--on); }
 .bench-steps { padding: var(--space-2) var(--gutter); }
 .bench-steps ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .bench-steps li > * { display: block; height: 100%; min-height: 56px; padding: var(--space-1) var(--space-3); border-bottom: 4px solid var(--line); border-radius: var(--r-ctl) var(--r-ctl) 0 0;
@@ -954,6 +958,85 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 .bench-foot .btn { height: 44px; font-size: 17px; }
 .bench-go { display: flex; align-items: center; gap: var(--space-4); margin-left: auto; text-align: right; }
 .bench-go button, .bench-go .btn { height: 48px; min-width: 200px; padding: 0 var(--space-6); font-size: 19px; }
+/* Analysis (Spec 6.7): the conversations with the open one's turns, and the open turn as a talk.
+   Each box scrolls on its own. */
+.look { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px minmax(0, 1fr) 350px; gap: var(--space-4); padding: var(--space-3) var(--gutter); }
+.look > section { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.look h2 { margin: 0; font: var(--type-title); font-size: 22px; line-height: 30px; }
+.look .bench-box { flex: 1; padding: var(--space-3) var(--space-4); }
+.look .turns { padding: var(--space-2); }
+.talk-head { display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-2); border-radius: var(--r-ctl); color: var(--fg); text-decoration: none; font-weight: 600; }
+.talk-head:hover, .turn-pick:hover { background: var(--surface-hover); }
+.talk-head small { font: var(--type-cell); color: var(--dim); white-space: nowrap; }
+.talk-head + .talk-head { border-top: 1px solid var(--line-soft); }
+.turn-pick { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 2px var(--space-2); padding: var(--space-2); border-left: 4px solid transparent; border-radius: var(--r-ctl); color: var(--fg); text-decoration: none; }
+.turn-pick time { font: var(--type-cell); color: var(--dim); line-height: 26px; }
+.turn-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-pick small { grid-column: 2; font: var(--type-cell); color: var(--dim); }
+.turn-pick.here { background: var(--raise); border-left-color: var(--on); }
+.the-turn { display: flex; flex-direction: column; gap: var(--space-3); }
+.the-turn p, .the-turn details { margin: 0; }
+.the-turn .chat-turn { align-self: flex-end; max-width: 85%; font: var(--type-prose); }
+.the-turn .talk-said, .the-turn .talk-rows { max-width: 100%; }
+.the-turn .said { white-space: pre-wrap; color: var(--fg); }
+.the-turn summary { cursor: pointer; }
+.did { color: var(--dim); font: var(--type-cell); }
+.did > p, .did table, .folds p { margin-top: var(--space-2); }
+.the-turn .took { margin-top: 6px; }
+.did table { width: 100%; border-collapse: collapse; color: var(--fg); }
+.asked + .asked { margin-left: var(--space-3); }
+.did td { padding: 6px 10px 6px 0; border-top: 1px solid var(--line-soft); vertical-align: top; white-space: pre-wrap; }
+.did td + td { width: 11em; padding-right: 0; color: var(--dim); }
+/* How unsure the model was. "Show where" is open or not, and the parts are coloured while it is. */
+.sure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-ctl); font: var(--type-cell); }
+.sure > p { flex: 1; }
+.sure small { color: var(--dim); font: inherit; }
+.sure summary { list-style: none; white-space: nowrap; }
+.sure details[open]:has(p) { flex-basis: 100%; }
+.sure details[open] summary { width: max-content; }
+.sure details:not([open]) summary span + span, .sure details[open] summary span:first-child { display: none; }
+.the-turn mark { background: none; color: inherit; }
+.the-turn:has(.where[open]) mark { background: var(--warn-bg); border-bottom: 3px dotted var(--hold); }
+.folds { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); font: var(--type-cell); color: var(--dim); }
+.folds details[open] { flex-basis: 100%; }
+/* The marks beside the open turn. A pressed one is filled, and its words stand open below. */
+.look-marks .bench-box { display: flex; flex-direction: column; gap: var(--space-2); }
+.look-marks p { margin: 0; }
+.look-marks p:empty, .look small:empty { display: none; }
+.mark-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.mark-row button { display: flex; align-items: center; gap: var(--space-2); min-height: 52px; height: auto; padding: 0 var(--space-3); border-radius: var(--r-ctl); font: var(--type-prose); line-height: 1.15; text-align: left; white-space: normal; }
+.look-marks .mark-row button[aria-pressed="true"] { background: var(--on); color: var(--on-text); border-color: var(--on); font-weight: 600; }
+.look-marks kbd { flex: none; min-width: 24px; padding: 1px 5px; border: 1px solid currentColor; border-radius: var(--r-ctl); font: var(--type-id); font-size: 14px; text-align: center; }
+.look-marks .not-kept { color: var(--fail-word); }
+.look-marks .now-kept { color: var(--ok-text); font: var(--type-cell); }
+.look-marks .plan { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-ctl); font: var(--type-cell); }
+.look-marks label { font: var(--type-label); color: var(--fg); }
+.look-marks textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: var(--type-prose); resize: vertical; }
+.look-marks .row { gap: var(--space-2); }
+.look-marks .row button { min-height: 40px; padding: 0 var(--space-3); }
+.look-marks h3 { margin: var(--space-1) 0 0; padding-top: var(--space-2); border-top: 1px solid var(--line); font: var(--type-pane-title); }
+.look-marks .said { white-space: pre-wrap; }
+.look-marks .other small { display: block; color: var(--dim); font: var(--type-cell); }
+.mark-ask { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--warn-bg); border: 1px solid var(--hold); border-radius: var(--r-ctl); }
+@media (min-width: 2200px) {
+  .look { grid-template-columns: 680px minmax(0, 1fr) 760px; gap: var(--space-6); }
+  .mark-row button { min-height: 76px; font-size: 24px; }
+  .look-marks label, .look-marks .now-kept, .look-marks .plan, .look-marks .other small { font-size: 21px; line-height: 32px; }
+  .look-marks textarea { font-size: 23px; }
+  .look-marks .row button { min-height: 52px; font-size: 21px; }
+  .look-marks h3 { font-size: 26px; line-height: 34px; }
+  .look-marks kbd { min-width: 32px; font-size: 19px; }
+  .look h2 { font-size: 32px; line-height: 42px; }
+  .look-tabs a { font-size: 24px; }
+  .look .bench-box { padding: var(--space-5) var(--space-6); font-size: 24px; }
+  .look .turns { padding: var(--space-3); }
+  .turn-pick { grid-template-columns: 84px minmax(0, 1fr); padding: var(--space-3); }
+  .turn-pick time, .turn-pick small, .talk-head small, .did, .sure, .folds { font-size: 21px; line-height: 32px; }
+  .did td { font-size: 22px; line-height: 32px; padding: 10px 14px 10px 0; }
+  .the-turn .chat-turn, .the-turn .talk-said { font-size: 24px; line-height: 36px; }
+  .the-turn { width: 100%; max-width: 1600px; margin: 0 auto; }
+}
+@media (max-width: 900px) { .look { grid-template-columns: minmax(0, 1fr); } }
 /* A wide window reads larger and keeps its lines short: a box is as tall as what it holds, and no
    column is drawn out past what a line of text can use. */
 @media (min-width: 2000px) {

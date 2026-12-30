@@ -1152,16 +1152,51 @@ async fn a_brief_too_soon_lists_nothing() {
                 .unwrap()
         }
     };
-    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
-    let listed = rows().await;
-    // **The folder moves, so a listing would differ and write a row**
-    // (the Planner's review of #507): the brief too soon writes none.
-    std::fs::write(rig.folder().join("moved.py"), "x = 1\n").unwrap();
-    assert_eq!(refused(&rig.ask("brief").await).0, "too_soon");
-    assert_eq!(rows().await, listed, "a brief too soon listed the folder");
+    // **The door's window is its own clock's**: a second ask answered
+    // after it had passed since before the first says nothing, and the pair
+    // is asked again.
+    use crate::hooks::LISTED_EVERY;
+    let until = tokio::time::Instant::now() + crate::test_hold::CEILING;
+    let mut round = 0;
+    let listed = loop {
+        round += 1;
+        let since = std::time::Instant::now();
+        assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+        let listed = rows().await;
+        // **The folder moves, so a listing would differ and write a row**
+        // (the Planner's review of #507): the brief too soon writes none.
+        std::fs::write(rig.folder().join(format!("moved{round}.py")), "x = 1\n").unwrap();
+        let second = rig.ask("brief").await;
+        if matches!(second, Answer::Brief { .. }) && since.elapsed() >= LISTED_EVERY {
+            assert!(
+                tokio::time::Instant::now() < until,
+                "no two briefs came within {LISTED_EVERY:?} of each other"
+            );
+            tokio::time::sleep(LISTED_EVERY).await;
+            continue;
+        }
+        assert_eq!(refused(&second).0, "too_soon");
+        assert_eq!(rows().await, listed, "a brief too soon listed the folder");
+        break listed;
+    };
+    // A file the last listing has not seen, for the brief after the bound.
+    std::fs::write(rig.folder().join("last.py"), "x = 1\n").unwrap();
     // **A `changes` is bound as a listing is**.
-    let _ = rig.ask("changes").await;
-    assert_eq!(refused(&rig.ask("changes").await).0, "too_soon");
+    loop {
+        let since = std::time::Instant::now();
+        let _ = rig.ask("changes").await;
+        let second = rig.ask("changes").await;
+        if !matches!(second, Answer::Refused { .. }) && since.elapsed() >= LISTED_EVERY {
+            assert!(
+                tokio::time::Instant::now() < until,
+                "no two changes came within {LISTED_EVERY:?} of each other"
+            );
+            tokio::time::sleep(LISTED_EVERY).await;
+            continue;
+        }
+        assert_eq!(refused(&second).0, "too_soon");
+        break;
+    }
     tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
     assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
     assert_eq!(rows().await, listed + 1, "the brief after the bound lists");

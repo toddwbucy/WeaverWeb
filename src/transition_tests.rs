@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::admin_tests::send_as;
 use crate::agents_tests::Connector;
-use crate::link::frames::{FromClient, Position, Refusal, ToClient};
+use crate::link::frames::{FromClient, Position, Principal, Refusal, ToClient};
 use crate::link::register::Agent;
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
@@ -675,6 +675,31 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
     assert!(!shown_page.contains("show reads it"), "{shown_page}");
 }
 
+/// The next frame, or none where the server closed the connection. **A frame
+/// that never comes fails the test in a minute**, far past every bound of the
+/// server's before it, and holds no run.
+async fn read_unhurried(c: &mut Connector, what: &str) -> Option<ToClient> {
+    let read = tokio::time::timeout(std::time::Duration::from_secs(60), c.read()).await;
+    read.unwrap_or_else(|_| panic!("a minute without a frame, awaiting {what}"))
+}
+
+/// The next verb frame, on no short clock of the test's: the writes before it
+/// have bounds of the server's, whose sum may pass any short wait, and the
+/// server closes a connection that it leaves without a frame.
+async fn take_verb_unhurried(c: &mut Connector) -> (u64, String, Principal) {
+    loop {
+        match read_unhurried(c, "a verb").await {
+            Some(ToClient::Verb {
+                id,
+                verb,
+                principal,
+            }) => return (id, verb, principal),
+            Some(ToClient::Ack { .. }) => {}
+            other => panic!("expected a verb frame, got {other:?}"),
+        }
+    }
+}
+
 /// **A close's re-ask never stretches the silence bound** (Spec 7.2): the
 /// re-ask resumes the connection's read without starting its silence
 /// window again, so an admin-con that goes silent after answering
@@ -701,7 +726,7 @@ async fn a_close_re_ask_never_stretches_the_silence_bound() {
             tail: None,
         })
         .await;
-    let (ask, verb, _) = take_verb(&mut o.admin_con).await;
+    let (ask, verb, _) = take_verb_unhurried(&mut o.admin_con).await;
     assert_eq!(verb, "show", "the close asks show");
     o.admin_con
         .send(FromClient::Verb {
@@ -715,11 +740,11 @@ async fn a_close_re_ask_never_stretches_the_silence_bound() {
         })
         .await;
     let answered = std::time::Instant::now();
-    let (_, verb, _) = take_verb(&mut o.admin_con).await;
+    let (_, verb, _) = take_verb_unhurried(&mut o.admin_con).await;
     assert_eq!(verb, "show", "the re-ask");
     // admin-con says nothing more: the silence bound closes it.
     let refused = loop {
-        match o.admin_con.recv().await {
+        match read_unhurried(&mut o.admin_con, "the close for silence").await {
             Some(ToClient::Refusal { reason }) => break reason,
             Some(_) => continue,
             None => panic!("closed without a refusal"),

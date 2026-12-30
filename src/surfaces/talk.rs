@@ -29,7 +29,7 @@ use serde::Deserialize;
 use super::reading::{Asking, Seams, asked, fault, live_ceiling, readable, readable_in_background};
 use super::setup::workbench::{Go, Tab, side_facts, talk_tabs};
 use crate::link::register::Agent;
-use crate::past_talk::{self, Answer, Past, PastTurn, TurnKey};
+use crate::past_talk::{self, Answer, Past, PastTurn, TurnKey, sentence};
 use crate::row_change::{ROWS_MOST, RowChange};
 use crate::store::Store;
 use crate::traceview::TraceEvent;
@@ -499,16 +499,6 @@ fn address(agent: &str, at: &str, of: &TurnKey, more: &[(&str, &str)]) -> String
 
 fn clock(at: chrono::DateTime<chrono::Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
-}
-
-/// The words as a sentence, which the turn's time follows.
-fn sentence(words: &str) -> String {
-    let words = words.trim_end_matches('.');
-    let mut letters = words.chars();
-    match letters.next() {
-        Some(first) => format!("{}{}.", first.to_uppercase(), letters.as_str()),
-        None => String::new(),
-    }
 }
 
 /// A turn as the trace tells it, `again` where it is the one in flight.

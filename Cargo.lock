@@ -3110,6 +3110,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rusqlite",
+ "rustix",
  "rustls",
  "rustls-pemfile",
  "rustls-pki-types",

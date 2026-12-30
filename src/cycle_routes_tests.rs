@@ -404,7 +404,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
     assert!(state.contains(ENTRIES_SAID), "{state}");
     assert!(
         state.contains(&format!(
-            r#"<a href="/agents/{karl}/cycle?turn=t1&open=event%3A3">k</a> <span class="pill mark-written">written by the loop</span> {{"n":7}} (event 3)"#
+            r#"<a href="/agents/{karl}/cycle?run=r1&turn=t1&open=event%3A3">k</a> <span class="pill mark-written">written by the loop</span> {{"n":7}} (event 3)"#
         )),
         "{state}"
     );
@@ -421,7 +421,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
     let (_, page) = read(&rig, &format!("/agents/{karl}/cycle"), &session).await;
     assert!(
         page.contains(&format!(
-            r#"href="/agents/{karl}/cycle?turn=t1&open=event:2""#
+            r#"href="/agents/{karl}/cycle?run=r1&turn=t1&open=event:2""#
         )),
         "{page}"
     );
@@ -429,7 +429,7 @@ async fn a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read() {
     for open in ["loops", "channels", "tables", "clear"] {
         assert!(
             page.contains(&format!(
-                r#"href="/agents/{karl}/cycle?turn=t1&open={open}""#
+                r#"href="/agents/{karl}/cycle?run=r1&turn=t1&open={open}""#
             )),
             "{open}: {page}"
         );
@@ -992,4 +992,384 @@ async fn the_rings_address_answers_the_data_cycle_and_no_page_links_it() {
     assert_eq!(status, StatusCode::NOT_FOUND, "the columns' stylesheet");
     let (status, _) = read(&rig, "/assets/surfaces/agent_columns.js", &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "the columns' module");
+}
+
+/// An event of `run`, else as [`ev`]'s.
+fn of_run(
+    run: Option<&str>,
+    seq: u64,
+    turn: &str,
+    kind: &str,
+    wall_ms: i64,
+    payload: serde_json::Value,
+) -> TraceEvent {
+    let mut event = ev(seq, Some(turn), kind, wall_ms, payload);
+    event.run = run.map(str::to_owned);
+    match run {
+        Some(run) => event.raw["run"] = json!(run),
+        None => {
+            event.raw.as_object_mut().unwrap().remove("run");
+        }
+    }
+    event
+}
+
+/// Two runs in karl's window, each with a turn `t1`: run `r1` from 1970-01-01
+/// 00:00:01 and run `r2` from 00:01:01.
+fn two_runs(rig: &Rig, karl: &str) {
+    let windows = rig.listener.windows();
+    for (run, from, wall, words, key) in [
+        ("r1", 1, 1_000, "first words", "older"),
+        ("r2", 3, 61_000, "second words", "newer"),
+    ] {
+        windows.ingest(
+            karl,
+            of_run(
+                Some(run),
+                from,
+                "t1",
+                "turn.started",
+                wall,
+                json!({ "request": words }),
+            ),
+        );
+        windows.ingest(
+            karl,
+            of_run(
+                Some(run),
+                from + 1,
+                "t1",
+                "state.write",
+                wall + 50,
+                json!({ "key": key, "value": 1 }),
+            ),
+        );
+    }
+}
+
+/// **A turn is its run's own** (Spec 6.5): where two runs of the window name
+/// a turn alike, the page draws the latest run's alone, its cards and its
+/// entries.
+///
+/// Perturbation (2026-12-29): let the reader take every event of the turn's
+/// name whatever its run, and the earlier run's words are drawn too.
+#[tokio::test]
+async fn a_turn_named_alike_in_two_runs_is_drawn_from_one() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    two_runs(&rig, &karl);
+    for query in ["", "?turn=t1"] {
+        let (status, page) = read(&rig, &format!("/agents/{karl}/cycle{query}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("second words"), "{query}: {page}");
+        assert!(!page.contains("first words"), "{query}: {page}");
+        assert!(page.contains(">newer</a>"), "{query}: {page}");
+        assert!(!page.contains(">older</a>"), "{query}: {page}");
+    }
+}
+
+/// **An address names a turn by its run too** (Spec 6.5): `run=` beside
+/// `turn=` draws that run's turn; `turn=` alone the latest run's; a run the
+/// window holds no such turn of reads as an unknown turn.
+///
+/// Perturbation (2026-12-29): read the page's turn by its name alone, the
+/// address's run left out, and the earlier run's address draws the later.
+#[tokio::test]
+async fn an_address_naming_a_run_draws_that_runs_turn() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    two_runs(&rig, &karl);
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?run=r1&turn=t1"),
+        &session,
+    )
+    .await;
+    assert!(page.contains("first words"), "{page}");
+    assert!(!page.contains("second words"), "{page}");
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?run=gone&turn=t1"),
+        &session,
+    )
+    .await;
+    assert!(page.contains(crate::cycle::NOT_IN_WINDOW), "{page}");
+    assert!(!page.contains("words"), "{page}");
+}
+
+/// **Every link the page draws of a turn carries its run**: the cards', the
+/// lanes', the entries' and the stream's address.
+///
+/// Perturbations (2026-12-29): leave the run out of `turn_members`, and
+/// every link and the stream's address name the turn alone; leave the run
+/// out of the turns the list links, and the list's links name it alone.
+#[tokio::test]
+async fn the_links_of_a_turn_carry_its_run() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    two_runs(&rig, &karl);
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?run=r1&turn=t1"),
+        &session,
+    )
+    .await;
+    for open in ["event:1", "entries", "event%3A2", "loops", "loop", "schema"] {
+        let link = format!(r#"href="/agents/{karl}/cycle?run=r1&turn=t1&open={open}""#);
+        assert!(page.contains(&link), "{link}: {page}");
+    }
+    assert!(
+        !page.contains(&format!("/agents/{karl}/cycle?turn=")),
+        "no link names a turn alone: {page}"
+    );
+    assert!(
+        page.contains(&format!(
+            r#"data-stream="/agents/{karl}/cycle/stream?after=4&run=r1&turn=t1""#
+        )),
+        "{page}"
+    );
+}
+
+/// **The list of turns shows two of one name as two**, each said with the
+/// time it began, its link carrying its run, the one drawn marked.
+///
+/// Perturbations (2026-12-29): list the turns by their names alone, and one
+/// stands for both; mark the one drawn by its name alone, and both are
+/// marked.
+#[tokio::test]
+async fn the_list_shows_two_turns_of_one_name_as_two() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    two_runs(&rig, &karl);
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?run=r1&turn=t1"),
+        &session,
+    )
+    .await;
+    let list = page
+        .split(r#"<nav class="cycle-turns""#)
+        .nth(1)
+        .and_then(|v| v.split("</nav>").next())
+        .expect("the list of turns");
+    let later =
+        format!(r#"<a href="/agents/{karl}/cycle?run=r2&turn=t1">t1, 1970-01-01 00:01:01 UTC</a>"#);
+    let drawn = format!(
+        r#"<a href="/agents/{karl}/cycle?run=r1&turn=t1" class="here" aria-current="page">t1, 1970-01-01 00:00:01 UTC</a>"#
+    );
+    assert!(list.contains(&later), "{list}");
+    assert!(list.contains(&drawn), "{list}");
+}
+
+/// **The schema's column keeps the turn's run**: its links and its form's
+/// hidden members.
+///
+/// Perturbations (2026-12-29): give the column no run, and its links and
+/// its form name the turn alone; leave the hidden `run` out of its form,
+/// and a version loaded draws the latest run's turn.
+#[tokio::test]
+async fn the_schema_column_keeps_the_turns_run() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    two_runs(&rig, &karl);
+    let (_, page) = read(
+        &rig,
+        &format!("/agents/{karl}/cycle?run=r1&turn=t1&open=schema"),
+        &session,
+    )
+    .await;
+    assert!(
+        page.contains(r#"<input type="hidden" name="run" value="r1">"#),
+        "{page}"
+    );
+    let column = page
+        .split(r#"id="schema-tables""#)
+        .nth(1)
+        .and_then(|v| v.split("</ul>").next())
+        .expect("the schema's tables");
+    assert!(column.contains("&run=r1&turn=t1\""), "{column}");
+    // An address naming no turn gives the column none, and no run.
+    let (_, page) = read(&rig, &format!("/agents/{karl}/cycle?open=schema"), &session).await;
+    assert!(!page.contains(r#"name="run""#), "{page}");
+}
+
+/// One turn's start, or a later event of it, of `run` in karl's window.
+fn land(rig: &Rig, karl: &str, run: Option<&str>, seq: u64, kind: &str, words: &str) {
+    let payload = match kind {
+        "turn.started" => json!({ "request": words }),
+        "state.write" => json!({ "key": words, "value": 1 }),
+        _ => json!({ "emission": words }),
+    };
+    rig.listener
+        .windows()
+        .ingest(karl, of_run(run, seq, "t1", kind, 1_000, payload));
+}
+
+/// **A stream of a turn follows its run**: the cards the window holds and
+/// those that land are that run's alone, their links and the entries card's
+/// carrying it.
+///
+/// Perturbations (2026-12-29): read the stream's turn by its name alone,
+/// and the earlier run's stream sends the later run's card; take a landed
+/// event by its name alone, and the other run's card reaches it.
+#[tokio::test]
+async fn a_stream_of_a_turn_follows_its_run() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    two_runs(&rig, &karl);
+    let mut stream = open(&rig, &karl, "after=1&run=r1&turn=t1", &session).await;
+    land(&rig, &karl, Some("r2"), 5, "model.output", "not this");
+    land(&rig, &karl, Some("r1"), 6, "state.write", "mine");
+    let got = until(&mut stream, "</div>").await;
+    let got = format!("{got}{}", until(&mut stream, ">mine</a>").await);
+    assert!(got.contains("ev-2") && got.contains("ev-6"), "{got}");
+    assert!(!got.contains("ev-4") && !got.contains("ev-5"), "{got}");
+    assert!(got.contains("run=r1&#38;turn=t1&#38;open=event"), "{got}");
+    assert!(!got.contains("cycle?turn="), "{got}");
+}
+
+/// **A followed stream draws the next run's turn of the same name**, one
+/// begun before the stream opened and one that lands.
+///
+/// Perturbations (2026-12-29): compare the latest turn with the one shown
+/// by name alone, and the stream opened after the reload names no turn; hold
+/// a landed event of the name ours whatever its run, and the live reload
+/// names none.
+#[tokio::test]
+async fn a_followed_stream_names_the_next_runs_turn_of_one_name() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    land(&rig, &karl, Some("r1"), 1, "turn.started", "first words");
+    let mut live = open(&rig, &karl, "after=1&run=r1&turn=t1&follow=1", &session).await;
+    land(&rig, &karl, Some("r2"), 2, "turn.started", "second words");
+    let got = until(&mut live, "event: turn").await;
+    assert!(got.contains("data: t1"), "{got}");
+    let mut late = open(&rig, &karl, "after=1&run=r1&turn=t1&follow=1", &session).await;
+    let got = until(&mut late, "event: turn").await;
+    assert!(got.contains("data: t1"), "{got}");
+}
+
+/// **A stream that opened before its turn was in the window** takes the run
+/// of the first event of it, and keeps to it.
+///
+/// Perturbation (2026-12-29): do not take the run from the first event, and
+/// once a second run names the turn the first run's cards stop arriving.
+#[tokio::test]
+async fn a_stream_opened_before_its_turn_keeps_to_the_first_run() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let mut stream = open(&rig, &karl, "after=0&turn=t1", &session).await;
+    land(&rig, &karl, Some("r1"), 1, "turn.started", "first words");
+    let got = until(&mut stream, "ev-1").await;
+    assert!(got.contains("run=r1&#38;turn=t1"), "{got}");
+    land(&rig, &karl, Some("r2"), 2, "model.output", "not this");
+    land(&rig, &karl, Some("r1"), 3, "model.output", "mine");
+    let got = until(&mut stream, "ev-3").await;
+    assert!(got.contains("ev-3") && !got.contains("ev-2"), "{got}");
+}
+
+/// **A landed event naming no run** is the shown turn's only while one run
+/// of the window holds a turn of the name.
+///
+/// Perturbation (2026-12-29): hold a landed runless event of the name ours
+/// whatever the window's runs, and the second one reaches the stream.
+#[tokio::test]
+async fn a_landed_runless_event_is_taken_only_where_one_run_is_in_question() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    land(&rig, &karl, Some("r1"), 1, "turn.started", "first words");
+    let mut stream = open(&rig, &karl, "after=1&run=r1&turn=t1", &session).await;
+    land(&rig, &karl, None, 2, "model.output", "one run");
+    let got = until(&mut stream, "ev-2").await;
+    assert!(got.contains("ev-2"), "{got}");
+    land(&rig, &karl, Some("r2"), 3, "turn.started", "second words");
+    land(&rig, &karl, None, 4, "model.output", "whose");
+    land(&rig, &karl, Some("r1"), 5, "model.output", "mine");
+    let got = until(&mut stream, "ev-5").await;
+    assert!(got.contains("ev-5") && !got.contains("ev-4"), "{got}");
+}
+
+/// **A view that lagged reads its own run's turn again**, and a followed one
+/// names the next run's turn of the same name.
+///
+/// Perturbations (2026-12-29): read the turn again by its name alone, and
+/// the pinned view draws the later run's cards; compare the latest turn with
+/// the one shown by name alone, and the followed view names none.
+#[tokio::test]
+async fn a_lagged_view_reads_its_own_runs_turn_again() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    land(&rig, &karl, Some("r1"), 1, "turn.started", "first words");
+    let mut pinned = open(&rig, &karl, "after=1&run=r1&turn=t1", &session).await;
+    let mut followed = open(&rig, &karl, "after=1&run=r1&turn=t1&follow=1", &session).await;
+    // Past the broadcast's 1024, the later run's start the oldest of them.
+    land(&rig, &karl, Some("r2"), 2, "turn.started", "second words");
+    for seq in 3..=1_500 {
+        land(&rig, &karl, Some("r2"), seq, "model.output", "x");
+    }
+    let got = until(&mut followed, "event: turn").await;
+    assert!(got.contains("data: t1"), "{got}");
+    let got = until(&mut pinned, "event: entries").await;
+    assert!(got.contains("event: entries"), "{got}");
+    assert!(!got.contains("event: card"), "{got}");
+}
+
+/// **A view of no run yet that lags takes the run it draws**, and keeps to
+/// it as after a landed event.
+///
+/// Perturbation (2026-12-29): leave the view without a run after the lag,
+/// and its cards link to no run and the next run's event is drawn as its own.
+#[tokio::test]
+async fn a_view_of_no_run_takes_the_one_it_reads_after_a_lag() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    let mut stream = open(&rig, &karl, "after=0&turn=t1", &session).await;
+    // What passes the broadcast's 1024 is of another turn, so the view has
+    // one card to draw and not a card for each event.
+    let windows = rig.listener.windows();
+    for seq in 1..1_500 {
+        let other = of_run(Some("r1"), seq, "t0", "model.output", 1_000, json!({}));
+        windows.ingest(&karl, other);
+    }
+    land(&rig, &karl, Some("r1"), 1_500, "model.output", "x");
+    let got = until(&mut stream, "event: entries").await;
+    assert!(got.contains("ev-1500"), "the lag is read again: {got}");
+    assert!(got.contains("run=r1&#38;turn=t1"), "{got}");
+    land(&rig, &karl, Some("r2"), 1_501, "model.output", "not this");
+    land(&rig, &karl, Some("r1"), 1_502, "model.output", "mine");
+    let got = until(&mut stream, "ev-1502").await;
+    assert!(got.contains("ev-1502") && !got.contains("ev-1501"), "{got}");
+}
+
+/// **A view of a run that no event states takes no runless event**, as the
+/// page of it does, until the run is stated.
+///
+/// Perturbation (2026-12-29): give a runless event to a run that no event
+/// states, and the view draws it.
+#[tokio::test]
+async fn a_view_of_a_run_not_held_takes_no_runless_event() {
+    let Some((rig, karl, _, _, session)) = granted().await else {
+        return;
+    };
+    land(&rig, &karl, None, 1, "turn.started", "whose");
+    let mut stream = open(&rig, &karl, "after=1&run=r9&turn=t1", &session).await;
+    land(&rig, &karl, None, 2, "model.output", "whose");
+    // The mark is sent to every view, so the event before it has been read.
+    rig.listener.windows().mark(&karl, "a gap");
+    let got = until(&mut stream, "a gap").await;
+    assert!(got.contains("a gap") && !got.contains("ev-2"), "{got}");
+    land(&rig, &karl, Some("r9"), 4, "model.output", "mine");
+    let got = until(&mut stream, "ev-4").await;
+    assert!(got.contains("ev-4"), "{got}");
 }

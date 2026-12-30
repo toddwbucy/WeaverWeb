@@ -59,6 +59,9 @@ pub struct Turn {
     /// The turn's identity, as the envelope's `turn` names it; none where
     /// the window holds no turn at all.
     pub id: Option<String>,
+    /// The turn's run, since turn names begin again in each run; none
+    /// where no event of the name states one.
+    pub run: Option<String>,
     /// The window's events of the turn, in the order they landed, with each
     /// discontinuity mark that fell among them.
     pub events: Vec<TraceEvent>,
@@ -75,13 +78,22 @@ impl Reader {
         Self { windows }
     }
 
-    /// **A turn read**: the one `turn` names, else the latest, the turn of
-    /// the window's last `turn.started`, else of its last event naming a
-    /// turn. Every discontinuity mark the window holds from the turn's first
+    /// **A turn read**, by its name alone or the latest: [`Reader::turn_of`]
+    /// naming no run.
+    pub fn turn(&self, agent: &str, turn: Option<&str>) -> Turn {
+        self.turn_of(agent, None, turn)
+    }
+
+    /// **A turn read**, known by its run and its name: the one `turn` names,
+    /// else the latest, the turn of the window's last `turn.started`, else
+    /// of its last event naming a turn. A named turn is `run`'s, else the
+    /// one of the latest run the window's events of the name state. A `run`
+    /// the window holds no such turn of reads as a turn it holds nothing
+    /// of. Every discontinuity mark the window holds from the turn's first
     /// event to its cursor is kept in its place, the newest included, so a
     /// break after the turn's latest event is drawn and never falls behind
     /// the stream's start.
-    pub fn turn(&self, agent: &str, turn: Option<&str>) -> Turn {
+    pub fn turn_of(&self, agent: &str, run: Option<&str>, turn: Option<&str>) -> Turn {
         let held = self.windows.snapshot(agent).unwrap_or_default();
         let cursor = held.last().map(|e| e.seq).unwrap_or(0);
         let id = match turn {
@@ -91,18 +103,29 @@ impl Reader {
         let Some(id) = id else {
             return Turn {
                 id: None,
+                run: None,
                 events: Vec::new(),
                 started: false,
                 cursor,
             };
         };
-        let first = held
-            .iter()
-            .position(|e| e.turn.as_deref() == Some(id.as_str()));
-        let events: Vec<TraceEvent> = match first {
+        // A run asked for is a named turn's alone.
+        let run = run
+            .filter(|_| turn.is_some())
+            .or_else(|| latest_run(&held, &id))
+            .map(str::to_owned);
+        let runless = runless_is_of(&held, run.as_deref(), &id);
+        let ours = |e: &TraceEvent| {
+            e.turn.as_deref() == Some(id.as_str())
+                && match (e.run.as_deref(), run.as_deref()) {
+                    (Some(stated), Some(run)) => stated == run,
+                    _ => runless,
+                }
+        };
+        let events: Vec<TraceEvent> = match held.iter().position(&ours) {
             Some(first) => held[first..]
                 .iter()
-                .filter(|e| e.mark.is_some() || e.turn.as_deref() == Some(id.as_str()))
+                .filter(|e| e.mark.is_some() || ours(e))
                 .cloned()
                 .collect(),
             None => Vec::new(),
@@ -112,10 +135,17 @@ impl Reader {
             .any(|e| e.kind.as_deref() == Some("turn.started"));
         Turn {
             id: Some(id),
+            run,
             events,
             started,
             cursor,
         }
+    }
+
+    /// Whether an event of the name `turn` stating no run is `run`'s
+    /// turn's, as the window holds them now.
+    pub fn runless_is_of(&self, agent: &str, run: Option<&str>, turn: &str) -> bool {
+        runless_is_of(&self.windows.snapshot(agent).unwrap_or_default(), run, turn)
     }
 
     /// **The `load` event of a run**, the window's latest naming it: the
@@ -166,13 +196,37 @@ impl Reader {
 }
 
 /// The latest turn the events name: that of the last `turn.started`, else
-/// of the last event naming any turn.
+/// of the last event naming any turn. Which run's is [`latest_run`]'s word.
 fn latest(held: &[TraceEvent]) -> Option<String> {
     held.iter()
         .rev()
         .find(|e| e.kind.as_deref() == Some("turn.started") && e.turn.is_some())
         .or_else(|| held.iter().rev().find(|e| e.turn.is_some()))
         .and_then(|e| e.turn.clone())
+}
+
+/// The run of the last event of the name `turn` that states one.
+pub(crate) fn latest_run<'a>(held: &'a [TraceEvent], turn: &str) -> Option<&'a str> {
+    held.iter()
+        .rev()
+        .filter(|e| e.turn.as_deref() == Some(turn))
+        .find_map(|e| e.run.as_deref())
+}
+
+/// **Whether an event stating no run is `run`'s turn `turn`'s**: only where
+/// one run is in question, every event of the name that states a run stating
+/// the same one. Where two do, nothing says whose it is, and neither turn
+/// takes it; nor does the turn of a run that no event states.
+fn runless_is_of(held: &[TraceEvent], run: Option<&str>, turn: &str) -> bool {
+    let stated: Vec<&str> = held
+        .iter()
+        .filter(|e| e.turn.as_deref() == Some(turn))
+        .filter_map(|e| e.run.as_deref())
+        .collect();
+    match run.or(stated.first().copied()) {
+        Some(one) => !stated.is_empty() && stated.iter().all(|other| *other == one),
+        None => true,
+    }
 }
 
 // ---------- one event's card ----------

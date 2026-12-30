@@ -9920,8 +9920,9 @@ an unknown one 404. It holds:
   record;
 - **New template** from the version loaded, by section 6.4's steps
   (`surfaces::schema_edit::new_asked`), a made one 303 to its version 1, a name taken or not
-  fit refused with the name kept in its field. On a version that does not read under today's
-  rules both Adds and New template are drawn disabled with that reason;
+  fit refused with the name kept in its field. On a version that today's rules refuse,
+  one that still opens by the rules of its day among them, both Adds and New template are drawn
+  disabled with that reason;
 - **Stage this version**, disabled with its reason for the version staged already, and with
   "this agent's schema is laid" for another version once one is laid;
 - **Lay the schema**, on the version staged, saying what it sends. It is disabled with "this

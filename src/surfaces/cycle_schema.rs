@@ -126,6 +126,9 @@ pub const FORM_KEEPS: &str = "A form's save writes the whole file afresh, withou
 pub const FILE_KEEPS: &str = "The whole file is saved as typed, its comments and layout kept. A refusal names the line that fails.";
 /// A version today's rules do not read.
 pub const UNREADABLE: &str = "This version was saved under an older rule and does not read under today's, so its parts are not drawn; the whole file shows its bytes.";
+/// Why a version that reads as saved is no start of a new one: every write of
+/// its text is judged by today's rules.
+pub const REFUSED_NOW: &str = "This version was saved under an older rule, and today's rules refuse it as it stands. Mend it in the whole file and save that first.";
 /// The part asked for is not in the version loaded.
 pub const NO_SUCH_PART: &str = "The version loaded holds no such part.";
 /// The answer's heading for a refusal before any ask, and for a save's.
@@ -675,6 +678,8 @@ pub(crate) async fn column(
     let newest = template.map_or(loaded.version, |t| t.newest);
     let parsed = schema_file::parse_saved(loaded.text.as_bytes());
     let unreadable = parsed.is_err().then_some(UNREADABLE);
+    let today = schema_file::parse(loaded.text.as_bytes());
+    let not_now = unreadable.or(today.is_err().then_some(REFUSED_NOW));
     let file = parsed.unwrap_or(SchemaFile {
         about: None,
         tables: Vec::new(),
@@ -849,8 +854,8 @@ pub(crate) async fn column(
             let fixed_why = |which: Fixed| {
                 if !may_write {
                     Some(NOT_IN_ROLES)
-                } else if unreadable.is_some() {
-                    unreadable
+                } else if not_now.is_some() {
+                    not_now
                 } else if fixed_tables(&file, which).is_empty() {
                     Some(which.held())
                 } else {
@@ -884,7 +889,7 @@ pub(crate) async fn column(
                 routes_why: fixed_why(Fixed::Routes),
                 vocabulary_why: fixed_why(Fixed::Vocabulary),
                 fixed_said: FIXED_SAID,
-                new_why: (!may_write).then_some(NOT_IN_ROLES).or(unreadable),
+                new_why: (!may_write).then_some(NOT_IN_ROLES).or(not_now),
                 new_act: NEW_ACT,
                 new_name: kept.new_name.clone().unwrap_or_default(),
                 query_forms: file

@@ -29,8 +29,8 @@ use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_schema::{
     FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID,
     NEW_PATH, NO_SUCH_PART, NONE_LAID, NONE_STAGED, NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE,
-    RULES_IN_THE_FILE, SAVE_ACT, STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH, TRANSLATES,
-    UNREADABLE,
+    REFUSED_NOW, RULES_IN_THE_FILE, SAVE_ACT, STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH,
+    TRANSLATES, UNREADABLE,
 };
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::{Fixed, NOT_GRANTED};
@@ -2066,10 +2066,13 @@ async fn a_table_save_of_a_two_column_key_lands() {
 /// from it meets them**: a stored version declaring a table named `turn`,
 /// which the grammar took until the store reserved the name, draws its
 /// table's form; a save from it is refused with today's sentence and no
-/// record, since what the new rule refuses is left out of any new write.
+/// record, since what the new rule refuses is left out of any new write. So
+/// both Adds and New template are drawn disabled with that reason, and a New
+/// template of it is refused.
 ///
-/// Perturbation (measured 2026-12-30): in `cycle_schema::column`, read a
-/// stored version by today's rules, and the column draws no table form.
+/// Perturbations (measured 2026-12-30): in `cycle_schema::column`, read a
+/// stored version by today's rules, and the column draws no table form; offer
+/// the three wherever the version reads as saved, and they are not disabled.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -2087,6 +2090,18 @@ async fn a_save_from_a_version_saved_before_todays_rules_meets_them() {
         page.contains("name=\"name\" class=\"mono\" value=\"turn\""),
         "{page}"
     );
+    let (_, _, page) = plain(&r, "GET", &column(&r, "schema", &kept), None, &bea).await;
+    for (label, id) in [
+        ("Add routes", "schema-routes-why"),
+        ("Add the vocabulary tables", "schema-vocabulary-why"),
+        ("Make the template", "schema-new-why"),
+    ] {
+        let held = disabled(label, id, REFUSED_NOW);
+        assert!(page.contains(&held), "{label}: {page}");
+    }
+    let form = format!("name=Mine&from={kept}");
+    let (status, _, page) = plain(&r, "POST", &at(&r, NEW_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
     let form = format!(
         "version={kept}&read=3&table=1&name=turn&about=&key=0\
          &c0_name=position&c0_type=integer&c0_required=on&c0_about="

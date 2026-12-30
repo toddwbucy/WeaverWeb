@@ -14570,11 +14570,12 @@ no agent an alert that the catch is not open, a condition that lasted only the s
 session holding the store's lock drops during a long open, it is noticed only once the
 doors accept, at the monitor's first ping, which the first hello's admission asks for, and
 the listener halts then. Nothing is accepted in the meantime, and no hello is admitted
-before that ping has answered. A catch that cannot open refuses the start, with nothing
-accepted. **A listener with no catch**, which only a test starts,
-sends no `feed_next` to an admin-con that states `feed`, so no trace connection opens and
-the service holds the agent's lines; the operations log and the agent's alerts say the
-server's catch is not open, and the agent's page says the trace is not caught.
+before that ping has answered. **The halt is kept for whoever asks later**: the process waits for it
+only once its other doors stand, and it ends then with the reason. A catch that cannot open refuses
+the start, with nothing accepted. **A listener with no catch**, which only a test starts, sends no
+`feed_next` to an admin-con that states `feed`, so no trace connection opens and the service holds
+the agent's lines; the operations log and the agent's alerts say the server's catch is not open, and
+the agent's page says the trace is not caught.
 
 ```graph
 node: web-the-catch-is-open-before-a-door-accepts

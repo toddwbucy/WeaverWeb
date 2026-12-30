@@ -457,7 +457,7 @@ struct ListRow {
     href: String,
     state: String,
     /// **Its status** (Spec 2.14): where its planes stand, from the
-    /// register row, so an agent switched off reads offline here and is
+    /// register row, so an agent switched off reads as not connected here and is
     /// no banner on another agent's page. None for an open setup with no
     /// row, or a retired agent.
     presence: Option<super::Presence>,
@@ -484,26 +484,38 @@ pub const STRANDED: &str = "a staged request no one here can carry out";
 /// under a grant** (Spec 2.13): without one the word comes from the
 /// register and the setup alone, as the register page shows no agent's
 /// state. In order: retired; in transition; the load state where it is
-/// not `unloaded`; the setup's step (waiting for its appliance, paired,
-/// declaring, confirmed); `unloaded`; registered.
+/// not `unloaded`, as `loaded`; the setup's step (waiting for its appliance,
+/// paired, declaring, confirmed); `ready`; registered. **While admin-con is
+/// not connected a state is the last word and says so**, "loaded when last
+/// heard", and none reads as `ready` (the operator's approval of
+/// 2026-12-30).
 pub(crate) fn state_word(
     agent: Option<&Agent>,
     setup: Option<(&crate::store::setup::Setup, bool)>,
     granted: bool,
 ) -> String {
-    let load = agent
-        .filter(|_| granted)
-        .and_then(|a| a.load_state.as_deref());
+    let loaded = agent.filter(|_| granted).and_then(super::loaded);
+    let up = agent.is_some_and(super::admin_up);
     if let Some(a) = agent {
         if a.gate.state != CredentialState::Live && a.admin.state != CredentialState::Live {
             return "retired".to_owned();
         }
         if granted && a.in_transition_at.is_some() {
-            return "in transition".to_owned();
+            return if up {
+                "in transition"
+            } else {
+                "in transition when last heard"
+            }
+            .to_owned();
         }
     }
-    if let Some(state) = load.filter(|s| *s != "unloaded") {
-        return state.replace('_', " ");
+    if loaded == Some(true) {
+        return if up {
+            "loaded"
+        } else {
+            "loaded when last heard"
+        }
+        .to_owned();
     }
     if let Some((setup, declared)) = setup {
         return if setup.in_pairing_step() {
@@ -517,7 +529,12 @@ pub(crate) fn state_word(
         }
         .to_owned();
     }
-    load.map_or_else(|| "registered".to_owned(), |s| s.replace('_', " "))
+    match (loaded, up) {
+        (Some(_), true) => "ready",
+        (Some(_), false) => "not loaded when last heard",
+        (None, _) => "registered",
+    }
+    .to_owned()
 }
 
 /// **A transition standing, as the pages say it** (Spec 2.12): with no
@@ -739,6 +756,8 @@ struct AgentPage {
 /// warning never outlives the reading it was drawn from.
 struct RunView {
     agent_id: String,
+    /// Where the agent stands, and what of it is not known (Spec 2.14).
+    now: super::Standing,
     load_state: String,
     tuple: String,
     constituents: String,
@@ -867,6 +886,7 @@ impl RunView {
         RunView {
             grants_again,
             agent_id: row.agent_id.as_str().to_owned(),
+            now: super::standing(row),
             load_state: row
                 .load_state
                 .as_ref()

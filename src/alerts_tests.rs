@@ -1090,7 +1090,7 @@ async fn wait_body(
 /// gate-con down" on karl's page, which re-fetches it as karl's, and on no
 /// page about no one agent; karl's row on the Agents list reads
 /// "gate-con down", then "connected" once gate-con is admitted, "admin-con
-/// down" once admin-con is cut, and "offline" once both are, as the
+/// down" once admin-con is cut, and "not connected" once both are, as the
 /// register reads it to the admin; the fragment
 /// says admin-con's banner and clears once it is admitted again. A person
 /// holding no grant sees none of it, and a page from before the scoping,
@@ -1099,7 +1099,7 @@ async fn wait_body(
 /// Perturbations (measured 2026-12-10): drop the grant scoping of the
 /// unavailable planes, and a person holding no grant sees karl's banners;
 /// draw every granted agent's banners on an agent's page, and jane's page
-/// carries karl's; read "offline" as "connected", and the row with neither
+/// carries karl's; read "not connected" as "connected", and the row with neither
 /// plane connected reads connected.
 #[tokio::test]
 async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows() {
@@ -1154,8 +1154,8 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
     let (_, _, list) = send_as(&app, "GET", "/agents", None, &bea).await;
     assert!(row(&list, "gate-con down", "hold"), "{list}");
     assert!(
-        list.contains("box-b/jane</a>") && !row(&list, "offline", "hold"),
-        "jane offline, karl not: {list}"
+        list.contains("box-b/jane</a>") && !row(&list, "not connected", "hold"),
+        "jane not connected, karl otherwise: {list}"
     );
     let (_, _, theirs) = send_as(&app, "GET", &banners, None, &dan).await;
     assert!(!theirs.contains("unavailable"), "{theirs}");
@@ -1207,13 +1207,13 @@ async fn an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its
         b.contains("gate-con down")
     })
     .await;
-    wait_body(&app, &bea, "/agents", "karl offline", |b| {
-        row(b, "offline", "hold")
+    wait_body(&app, &bea, "/agents", "karl not connected", |b| {
+        row(b, "not connected", "hold")
     })
     .await;
     // The register says the same of the row, to the admin.
     let (_, _, register) = send_as(&app, "GET", "/admin/agents", None, &ada).await;
-    assert!(row(&register, "offline", "hold"), "{register}");
+    assert!(row(&register, "not connected", "hold"), "{register}");
     let again = admitted_admin(&admin_config, &["show"]).await;
     wait_body(&app, &bea, &banners, "the admin banner gone", |b| {
         !b.contains("admin-con down")

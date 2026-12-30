@@ -391,8 +391,9 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     };
     // **An agent's row carries its status** beside its word (Spec 2.14, the
     // operator's walk of 2026-12-10): no connector stands in this rig, so
-    // every agent reads offline; a waiting setup and a retired row carry none.
-    let off = |state: &str| format!("{state} <span class=\"status hold\">offline</span>");
+    // every agent reads as not connected, and
+    // mara's state as the last word of it; a waiting setup and a retired row carry none.
+    let off = |state: &str| format!("{state} <span class=\"status hold\">not connected</span>");
     let retired = format!(
         "<td><a href=\"/admin/agents\">box-d/ivan</a> <span class=\"mono\">retired, {ivan}</span></td>\n      <td>retired</td>"
     );
@@ -428,7 +429,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
             talked(
                 &format!("/setup/{}/models", setups["mara"]),
                 "box-mara/mara",
-                &off("loaded"),
+                &off("loaded when last heard"),
                 &mara,
             ),
             row(
@@ -468,7 +469,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
             talked(
                 &format!("/agents/{jane}"),
                 "box-c/jane",
-                &off("loaded"),
+                &off("loaded when last heard"),
                 &jane,
             ),
             row(
@@ -487,7 +488,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         body.contains(&talked(
             &format!("/agents/{mara}"),
             "box-mara/mara",
-            &off("loaded"),
+            &off("loaded when last heard"),
             &mara
         )),
         "{body}"

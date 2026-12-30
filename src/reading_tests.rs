@@ -70,13 +70,13 @@ async fn a_person_reads_only_the_agents_they_hold_a_grant_on() {
 
     // The admin holds no grant on either: the Agents list names both, each
     // opening its row on the register, by a word the register gives alone
-    // and its status (neither connector ever connected: offline), and the
+    // and its status (neither connector ever connected), and the
     // register page shows the rows without their state.
     let (_, _, list) = send_as(&rig.app, "GET", "/agents", None, &admin_session).await;
     for label in ["box-a/karl", "box-b/jane"] {
         assert!(
             list.contains(&format!(
-                "<td><a href=\"/admin/agents\">{label}</a></td>\n      <td>registered <span class=\"status hold\">offline</span></td>"
+                "<td><a href=\"/admin/agents\">{label}</a></td>\n      <td>registered <span class=\"status hold\">not connected</span></td>"
             )),
             "{list}"
         );

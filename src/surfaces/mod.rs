@@ -142,7 +142,7 @@ pub(crate) fn tab_of(here: &str) -> &'static str {
 /// **An agent's status on its own rows** (the operator's walk of
 /// 2026-12-10; Spec 2.14): where its planes stand, one word in its status
 /// hue, drawn on the Agents list, the register and a setup's pairing rows,
-/// so an agent switched off reads as offline where it is listed and never
+/// so an agent switched off reads as not connected where it is listed and never
 /// as a banner on another agent's page. From the register row alone:
 /// presence is derived and never stored (Spec 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,7 +154,7 @@ pub(crate) struct Presence {
 /// The row's [`Presence`], in order: none for a row holding no live
 /// credential (retired); "paired, setup running" until either connector's
 /// service is first admitted, `ok` as Spec 2.12 says; "admin alone", or "admin alone, admin-con
-/// down" a fault (Spec 8); "offline" where no live plane is connected;
+/// down" a fault (Spec 8); "not connected" where no live plane is;
 /// "admin-con down" or "gate-con down" where one live plane is not; else
 /// "connected".
 pub(crate) fn presence(row: &crate::link::register::Agent) -> Option<Presence> {
@@ -174,17 +174,104 @@ pub(crate) fn presence(row: &crate::link::register::Agent) -> Option<Presence> {
             said("admin alone, admin-con down", "fail")
         };
     }
-    // **"Offline" is no live plane connected** (CodeRabbit on #411): a row
-    // whose one live plane is down, the other revoked, reads offline, not
-    // as that plane's connector alone.
+    // **"Not connected" is no live plane connected** (CodeRabbit on #411): a
+    // row whose one live plane is down, the other revoked, reads so, not as
+    // that plane's connector alone.
     let admin_up = admin_live && row.admin.connected;
     let gate_up = gate_live && row.gate.connected;
     match (admin_live && !admin_up, gate_live && !gate_up) {
         (false, false) => said("connected", "ok"),
-        _ if !admin_up && !gate_up => said("offline", "hold"),
+        _ if !admin_up && !gate_up => said("not connected", "hold"),
         (true, _) => said("admin-con down", "hold"),
         (_, true) => said("gate-con down", "hold"),
     }
+}
+
+/// **Where an agent stands** (the operator's approval of 2026-12-30; Spec
+/// 2.14): ready, loaded, or not connected. A connector stands on the
+/// agent's machine, so a connected one shows that the machine runs. With
+/// none connected nobody here can tell a machine that is off from one that
+/// cannot be reached, and the page says that it cannot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Standing {
+    pub(crate) word: &'static str,
+    pub(crate) hue: &'static str,
+    /// What is known, in a sentence, and what is not.
+    pub(crate) said: String,
+}
+
+/// Whether the last reading of the row's load state says loaded: any state
+/// but `unloaded`, and none where no state was ever read.
+pub(crate) fn loaded(row: &crate::link::register::Agent) -> Option<bool> {
+    row.load_state.as_deref().map(|state| state != "unloaded")
+}
+
+/// Whether admin-con is connected, which alone reads the agent's state.
+pub(crate) fn admin_up(row: &crate::link::register::Agent) -> bool {
+    row.admin.state == crate::link::register::CredentialState::Live && row.admin.connected
+}
+
+/// The row's [`Standing`]. A state is said as the present one only while
+/// admin-con is connected, and as the last word else, with its time.
+pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
+    use crate::link::register::CredentialState::Live;
+    let said = |word, hue, said: String| Standing { word, hue, said };
+    if row.admin.state != Live && row.gate.state != Live {
+        return said(
+            "retired",
+            "hold",
+            "Both its credentials are revoked, so nothing speaks for it.".to_owned(),
+        );
+    }
+    if admin_up(row) {
+        if row.in_transition_at.is_some() {
+            return said(
+                "in transition",
+                "hold",
+                "Its machine runs. What is under way stands below.".to_owned(),
+            );
+        }
+        return match loaded(row) {
+            Some(true) => said(
+                "loaded",
+                "ok",
+                "Its machine runs and the agent is loaded, by the reading below.".to_owned(),
+            ),
+            Some(false) => said(
+                "ready",
+                "ok",
+                "Its machine runs and the agent is not loaded, by the reading below.".to_owned(),
+            ),
+            None => said(
+                "connected",
+                "ok",
+                "Its machine runs. It has not said yet if the agent is loaded.".to_owned(),
+            ),
+        };
+    }
+    let last = match (loaded(row), row.load_state_at) {
+        (Some(loaded), at) => format!(
+            " At the last word of it{} the agent was {}.",
+            at.map(|at| format!(", {},", reading::when(at)))
+                .unwrap_or_default(),
+            if loaded { "loaded" } else { "not loaded" }
+        ),
+        (None, _) => String::new(),
+    };
+    if row.gate.state == Live && row.gate.connected {
+        return said(
+            "admin-con down",
+            "hold",
+            format!(
+                "Its machine runs, since gate-con is connected. Only admin-con reads the agent's state, and it is not connected.{last}"
+            ),
+        );
+    }
+    said(
+        "not connected",
+        "hold",
+        format!("Its machine is off, or cannot be reached. Weaver Web cannot tell which.{last}"),
+    )
 }
 
 /// One unavailable plane, as its banner says it.
@@ -1738,30 +1825,34 @@ mod presence_tests {
         }
     }
 
-    /// **"Offline" is no live plane connected** (Spec 2.14; CodeRabbit on
-    /// #411): a row whose one live plane is down and whose other is revoked
-    /// reads offline, either way round; one live plane down beside one
+    /// **"Not connected" is no live plane connected** (Spec 2.14; CodeRabbit
+    /// on #411): a row whose one live plane is down and whose other is revoked
+    /// reads so, either way round; one live plane down beside one
     /// connected names its connector; both connected read connected.
     ///
-    /// Perturbation (measured 2026-12-10): read offline only where both
+    /// Perturbation (measured 2026-12-10): read not connected only where both
     /// planes are live and down, and the row with its admin plane revoked
     /// reads "gate-con down".
     #[test]
-    fn offline_is_no_live_plane_connected() {
+    fn not_connected_is_no_live_plane_connected() {
         use CredentialState::{Live, Revoked};
         let word = |admin, gate| super::presence(&row(admin, gate)).map(|p| (p.word, p.hue));
         for (admin, gate, said) in [
             (
                 plane(Revoked, false),
                 plane(Live, false),
-                ("offline", "hold"),
+                ("not connected", "hold"),
             ),
             (
                 plane(Live, false),
                 plane(Revoked, false),
-                ("offline", "hold"),
+                ("not connected", "hold"),
             ),
-            (plane(Live, false), plane(Live, false), ("offline", "hold")),
+            (
+                plane(Live, false),
+                plane(Live, false),
+                ("not connected", "hold"),
+            ),
             (
                 plane(Live, false),
                 plane(Live, true),
@@ -1782,5 +1873,108 @@ mod presence_tests {
             assert_eq!(word(admin, gate), Some(said));
         }
         assert_eq!(word(plane(Revoked, true), plane(Revoked, true)), None);
+    }
+
+    /// **An agent stands ready, loaded or not connected** (the operator's
+    /// approval of 2026-12-30; Spec 2.14): its state is the present one only
+    /// under a connected admin-con, and the last word else, on the page and
+    /// on the list alike. With gate-con alone the machine is known to run.
+    ///
+    /// Perturbations (measured 2026-12-30): PERTURBED
+    #[test]
+    fn an_agent_is_ready_loaded_or_not_connected() {
+        use CredentialState::{Live, Revoked};
+        let at = "2026-12-30T10:00:00Z".parse().unwrap();
+        let agent = |admin, gate, state: Option<&str>, moving: bool| Agent {
+            load_state: state.map(str::to_owned),
+            load_state_at: state.map(|_| at),
+            in_transition_at: moving.then_some(at),
+            ..row(plane(Live, admin), plane(Live, gate))
+        };
+        let last = |word| {
+            format!("At the last word of it, 2026-12-30 10:00:00 UTC, the agent was {word}.")
+        };
+        let off = "Its machine is off, or cannot be reached. Weaver Web cannot tell which.";
+        let half = "Its machine runs, since gate-con is connected.";
+        for (row, word, said, list) in [
+            (
+                agent(true, true, Some("unloaded"), false),
+                "ready",
+                "Its machine runs and the agent is not loaded",
+                "ready",
+            ),
+            (
+                agent(true, false, Some("idle"), false),
+                "loaded",
+                "Its machine runs and the agent is loaded",
+                "loaded",
+            ),
+            (
+                agent(true, true, Some("active"), false),
+                "loaded",
+                "the agent is loaded",
+                "loaded",
+            ),
+            (
+                agent(true, true, None, false),
+                "connected",
+                "It has not said yet",
+                "registered",
+            ),
+            (
+                agent(true, true, Some("idle"), true),
+                "in transition",
+                "stands below",
+                "in transition",
+            ),
+            (
+                agent(false, false, None, false),
+                "not connected",
+                off,
+                "registered",
+            ),
+            (
+                agent(false, false, Some("unloaded"), false),
+                "not connected",
+                &last("not loaded"),
+                "not loaded when last heard",
+            ),
+            (
+                agent(false, false, Some("active"), false),
+                "not connected",
+                &last("loaded"),
+                "loaded when last heard",
+            ),
+            (
+                agent(false, false, Some("idle"), true),
+                "not connected",
+                off,
+                "in transition when last heard",
+            ),
+            (
+                agent(false, true, Some("idle"), false),
+                "admin-con down",
+                half,
+                "loaded when last heard",
+            ),
+            (
+                agent(false, true, Some("unloaded"), false),
+                "admin-con down",
+                &last("not loaded"),
+                "not loaded when last heard",
+            ),
+        ] {
+            let stands = super::standing(&row);
+            assert_eq!(stands.word, word, "{row:?}");
+            assert!(stands.said.contains(said), "{word}: {}", stands.said);
+            assert_eq!(super::reading::state_word(Some(&row), None, true), list);
+            // Without a grant the list says no state of it.
+            assert_eq!(
+                super::reading::state_word(Some(&row), None, false),
+                "registered"
+            );
+        }
+        let gone = row(plane(Revoked, false), plane(Revoked, false));
+        assert_eq!(super::standing(&gone).word, "retired");
     }
 }

@@ -266,6 +266,99 @@ async fn a_connectors_failure_raises_a_failed_alert_from_its_source() {
     assert!(alert.summary.contains("the relay said no"));
 }
 
+/// **A log that the service will not open raises no alert until the agent
+/// has declared a grant** (Spec 2.14): its line says why. Any other failure
+/// raises as ever, and so does this one from the first grant on, though the
+/// ceiling is empty again later. The connector says it once for each change
+/// of its word, so the later entries here stand for one that was restarted.
+///
+/// Perturbations (measured 2026-12-30): give the entry no reason to be
+/// quiet, and the first raises an alert; read the ceiling that stands and
+/// not the first grant, and the last raises none.
+#[tokio::test]
+async fn an_unread_log_raises_no_alert_before_the_first_grant() {
+    let Some(o) = operated(&[]).await else {
+        return;
+    };
+    let unread = json!({"kind": "service_log_unread", "message": "no root yet"});
+    let refused = json!({"kind": "trace_relay_refused", "message": "the relay said no"});
+    let mut con = o.admin_con;
+    send_entry(&mut con, 1, "admin-con", unread.clone()).await;
+    send_entry(&mut con, 2, "admin-con", refused).await;
+    let lines = wait_entries(&o.rig, 2).await;
+    let quiet = &lines[0]["quiet"];
+    assert!(
+        quiet
+            .as_str()
+            .is_some_and(|q| q.contains("never declared a grant")),
+        "{quiet}"
+    );
+    assert_eq!(lines[0]["entry"]["message"], "no root yet");
+    assert!(lines[1].get("quiet").is_none(), "{:#}", lines[1]);
+    let subjects = async || {
+        let id: AgentId = o.karl.parse().unwrap();
+        let found = o.rig.store().alerts_on(&id, 50).await.unwrap();
+        let of = |a: &Alert| (a.subject.clone(), a.occurrences);
+        let mut of: Vec<_> = found
+            .iter()
+            .filter(|a| a.source == "admin-con")
+            .map(of)
+            .collect();
+        of.sort();
+        of
+    };
+    assert_eq!(subjects().await, [("trace_relay_refused".to_owned(), 1)]);
+    for (seq, ceiling) in [(3, &["show"][..]), (4, &[])] {
+        drop(con);
+        con = readmitted_admin(&o.admin_config, ceiling).await;
+        send_entry(&mut con, seq, "admin-con", unread.clone()).await;
+        let lines = wait_entries(&o.rig, seq as usize).await;
+        assert!(lines.last().unwrap().get("quiet").is_none(), "{lines:#?}");
+    }
+    let unread = subjects().await.remove(0);
+    assert_eq!(unread, ("service_log_unread".to_owned(), 2));
+}
+
+/// **The outage that the server's own close made raises no alert** (Spec
+/// 2.14, 7.2), and any other raises one, though the agent has never
+/// declared a grant: a link cut by the connector's end, and one that stays
+/// down past the redial's bound after the server's close.
+///
+/// Perturbations (measured 2026-12-30): forget the server's close, and the
+/// first raises an alert; take every outage of an agent with no grant as
+/// quiet, or leave out the bound, and an outage raises none.
+#[tokio::test]
+async fn the_servers_own_close_is_no_outage() {
+    let Some(o) = operated(&[]).await else {
+        return;
+    };
+    let id: AgentId = o.karl.parse().unwrap();
+    let outage = json!({"kind": "link_outage", "message": "down for 1 s"});
+    let mut con = o.admin_con;
+    for (seq, own, late) in [(1, true, false), (2, false, false), (3, true, true)] {
+        if own {
+            let row = o.rig.store().agent(&id).await.unwrap().unwrap();
+            let incarnation = row.admin.incarnation.expect("admitted");
+            assert_eq!(o.rig.listener.read_grants_again(&id, incarnation), Ok(()));
+            while con.recv().await.is_some() {}
+        }
+        drop(con);
+        if late {
+            o.rig
+                .listener
+                .age_own_close(&id, Duration::from_secs(91))
+                .await;
+        }
+        con = readmitted_admin(&o.admin_config, &[]).await;
+        send_entry(&mut con, seq, "admin-con", outage.clone()).await;
+        let lines = wait_entries(&o.rig, seq as usize).await;
+        let line = lines.last().unwrap();
+        let quiet = own && !late;
+        assert_eq!(line.get("quiet").is_some(), quiet, "{line:#}");
+        assert_eq!(line["alert"].is_null(), quiet, "{line:#}");
+    }
+}
+
 /// **An entry is taken once, though it is sent again**: sent, the link cut
 /// before its acknowledgement is read, and sent again on a new connection,
 /// it is one line of the log; each sending is acknowledged.
@@ -930,6 +1023,7 @@ async fn two_drainers_apply_disjoint_rows() {
                     plane: "admin",
                     source: "admin-con",
                     entry: &entry,
+                    quiet: None,
                 })
                 .await
                 .unwrap()

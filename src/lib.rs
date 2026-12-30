@@ -136,6 +136,8 @@ mod migration_0063_tests;
 mod migration_0077_tests;
 #[cfg(test)]
 mod migration_0089_tests;
+#[cfg(test)]
+mod migration_0090_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]

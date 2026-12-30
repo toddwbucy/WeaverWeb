@@ -1295,7 +1295,10 @@ impl Store {
         // listener authorizes against the live connection's own.
         if let Some(ceiling) = ceiling {
             sqlx::query(
-                "UPDATE agent SET admin_ceiling = $2, admin_ceiling_at = now() WHERE agent_id = $1",
+                "UPDATE agent SET admin_ceiling = $2, admin_ceiling_at = now(), \
+                 first_granted_at = CASE WHEN cardinality($2) > 0 \
+                 THEN coalesce(first_granted_at, now()) ELSE first_granted_at END \
+                 WHERE agent_id = $1",
             )
             .bind(agent_id.as_str())
             .bind(ceiling)

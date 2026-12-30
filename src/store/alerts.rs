@@ -164,6 +164,29 @@ pub struct TakenEntry<'a> {
     pub plane: &'a str,
     pub source: &'a str,
     pub entry: &'a serde_json::Value,
+    pub quiet: Option<Quiet>,
+}
+
+/// **Why an alert that would be raised is not** (Spec 2.14). The operations
+/// log's line says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quiet {
+    /// The server closed the link itself, to read the grants again.
+    OwnClose,
+    /// The agent has never declared a grant, so its appliance has yet to
+    /// make it. An alert is raised as ever where it has.
+    NeverGranted,
+}
+
+impl Quiet {
+    pub fn said(self) -> &'static str {
+        match self {
+            Quiet::OwnClose => "the server closed the link itself, to read the grants again",
+            Quiet::NeverGranted => {
+                "the agent has never declared a grant: its appliance has yet to make it"
+            }
+        }
+    }
 }
 
 /// **An inbox row claimed**, its transaction holding the claim.
@@ -242,6 +265,8 @@ pub struct InboxRow {
     /// The entry's JSON, as the door's parser rendered it.
     pub entry: String,
     pub alert_id: Option<String>,
+    /// Why it raises no alert, where the door said so.
+    pub quiet: Option<String>,
 }
 
 /// An alert as the pages read it.
@@ -311,8 +336,10 @@ impl Store {
             return Ok(false);
         }
         sqlx::query(
-            "INSERT INTO entry_inbox (run_id, seq, agent_id, plane, source, entry) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO entry_inbox (run_id, seq, agent_id, plane, source, entry, quiet) \
+             SELECT $1, $2, agent_id, $4, $5, $6, \
+             CASE WHEN NOT $8 OR first_granted_at IS NULL THEN $7 END \
+             FROM agent WHERE agent_id = $3",
         )
         .bind(taken.run)
         .bind(seq)
@@ -320,6 +347,8 @@ impl Store {
         .bind(taken.plane)
         .bind(taken.source)
         .bind(taken.entry.to_string())
+        .bind(taken.quiet.map(Quiet::said))
+        .bind(taken.quiet == Some(Quiet::NeverGranted))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -337,7 +366,7 @@ impl Store {
     pub async fn claim_entry(&self) -> anyhow::Result<Option<Claimed>> {
         let mut tx = self.pool.begin().await?;
         let row: Option<InboxRow> = sqlx::query_as(
-            "SELECT inbox_id, run_id, seq, agent_id, plane, source, entry, alert_id \
+            "SELECT inbox_id, run_id, seq, agent_id, plane, source, entry, alert_id, quiet \
              FROM entry_inbox WHERE next_try <= now() ORDER BY next_try, inbox_id \
              LIMIT 1 FOR UPDATE SKIP LOCKED",
         )
@@ -357,6 +386,18 @@ impl Store {
         }
         back_off.execute(&self.pool).await?;
         Ok(())
+    }
+
+    /// **Whether the agent ever declared a grant** (Spec 2.14).
+    pub async fn ever_granted(&self, agent: &AgentId) -> anyhow::Result<bool> {
+        Ok(
+            sqlx::query_scalar(
+                "SELECT first_granted_at IS NOT NULL FROM agent WHERE agent_id = $1",
+            )
+            .bind(agent.as_str())
+            .fetch_one(&self.pool)
+            .await?,
+        )
     }
 
     /// **Contact restored**: the open lost-contact alert on the plane, if

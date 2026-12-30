@@ -44,9 +44,10 @@ impl RunLine {
     /// named with no words.
     pub fn instructions(&self) -> Standing {
         let texts = self.prompt.iter().filter_map(|p| p.text.as_deref());
+        let lacks = self.prompt.iter().any(|p| p.text.is_none()) || !self.runs_not_held.is_empty();
         Standing {
             texts: texts.map(plain).collect(),
-            missing: self.prompt.iter().any(|p| p.text.is_none()) || !self.runs_not_held.is_empty(),
+            missing: lacks.then(|| MISSING.to_owned()),
         }
     }
 }
@@ -55,8 +56,11 @@ impl RunLine {
 #[derive(Default)]
 pub(super) struct Standing {
     pub texts: Vec<String>,
-    pub missing: bool,
+    /// Why some of their words are not here.
+    pub missing: Option<String>,
 }
+
+const MISSING: &str = "The trace that Weaver Web keeps does not hold all of their words.";
 
 /// An `exchange` line's members that the tab reads.
 #[derive(Deserialize)]
@@ -64,6 +68,8 @@ pub(super) struct Exchange {
     pub run: String,
     pub turn: String,
     turn_kind: Option<String>,
+    /// The name that came with the message, which the agent did not check.
+    person: Option<String>,
     pub started_wall_ms: Option<i64>,
     closed_wall_ms: Option<i64>,
     #[serde(rename = "loop")]
@@ -158,10 +164,12 @@ impl Exchange {
     pub fn view(self, ran: Ran) -> TurnView {
         let ran = self.ran(ran);
         let took = self.took();
-        let asked_by = match self.turn_kind.as_deref() {
-            None => "A person typed",
-            Some("wind_down") => "The system asked, as the agent was unloaded",
-            Some(_) => "The trace does not say who asked",
+        let asked_by = match (self.turn_kind.as_deref(), self.person.as_deref()) {
+            (None, None) => "A person typed".to_owned(),
+            (None, Some(name)) => format!("{} typed", plain(name)),
+            (Some("wind_down"), _) => "The system asked, as the agent was unloaded".to_owned(),
+            (Some("unsettled"), _) => "The trace does not say who asked".to_owned(),
+            (Some(other), _) => format!("Asked by: {}", plain(other)),
         };
         let mut notes = Vec::new();
         let (answer, own) = self.answered(&mut notes);
@@ -229,7 +237,11 @@ impl Exchange {
             (Some("loop"), Some(_)) => {
                 Some("The agent's loop wrote this answer itself, not the model.")
             }
-            (_, Some(_)) => None,
+            (Some("model") | None, Some(_)) => None,
+            (Some(other), Some(_)) => {
+                notes.push(format!("The trace says of this answer: {}.", plain(other)));
+                None
+            }
             (Some("loop"), None) if answer.text_unmatched => Some(past_talk::MISMATCH),
             (Some("loop"), None) => Some(past_talk::OWN),
             (Some("none"), None) if self.close.as_deref() == Some("clean") => {
@@ -278,7 +290,7 @@ impl Exchange {
 pub(super) struct TurnView {
     /// The model, its temperature and the loop.
     pub ran: Option<String>,
-    pub asked_by: &'static str,
+    pub asked_by: String,
     pub asked: Option<String>,
     pub did: Vec<Act>,
     /// The answer, in parts where the program cut it so.
@@ -402,8 +414,12 @@ fn search(step: &Value) -> Search {
     let looked = format!("It looked in its tables with {}", name_of(name));
     let rows = step.pointer("/value/rows").and_then(Value::as_array);
     let Some(rows) = rows else {
+        let refused = step.pointer("/value/refused");
         return Search {
-            said: format!("{looked}. The trace does not say what came back."),
+            said: match refused.filter(|why| !why.is_null()) {
+                Some(why) => format!("{looked}. The search was refused: {}.", words(why)),
+                None => format!("{looked}. The trace does not say what came back."),
+            },
             asked,
             rows: Vec::new(),
             more: 0,
@@ -413,7 +429,10 @@ fn search(step: &Value) -> Search {
     let shown = |at: usize| shown.and_then(|shown| shown.get(at));
     let word = |at| shown(at).and_then(|s| text(s, "found"));
     let whole = (0..rows.len()).all(|at| word(at) == Some("whole"));
+    // The search gives a bounded number of rows and says that more matched.
+    let bounded = step.pointer("/value/more").and_then(Value::as_bool) == Some(true);
     let count = match rows.len() {
+        0 if bounded => "got no row back".to_owned(),
         0 => "found nothing".to_owned(),
         1 => "found 1 row".to_owned(),
         n => format!("found {n} rows"),
@@ -422,11 +441,12 @@ fn search(step: &Value) -> Search {
         (0, _) | (_, false) => "",
         (1, true) => " It stood before the model.",
         (2, true) => " Both stood before the model.",
-        (_, true) => " All stood before the model.",
+        (_, true) => " All of these stood before the model.",
     };
+    let more = if bounded { " More rows matched." } else { "" };
     let drawn = rows.iter().take(FOUND_MOST).enumerate();
     Search {
-        said: format!("{looked} and {count}.{before}"),
+        said: format!("{looked} and {count}.{before}{more}"),
         asked,
         rows: drawn
             .map(|(at, row)| {
@@ -489,8 +509,9 @@ pub(super) struct Sure {
     pub note: Option<String>,
     /// The answer's own parts, where they are the answer letter for letter.
     answer: Option<Vec<Part>>,
-    /// Some part of the answer is one that the model was unsure in.
-    in_answer: bool,
+    /// The parts of the answer that the model was unsure in, for a reader
+    /// who does not see their colour.
+    pub in_answer: Vec<String>,
     /// The parts of every other text that the model was unsure in.
     pub others: Vec<Vec<Part>>,
     /// Why no words are named, or how many of the unsure pieces wrote none.
@@ -500,7 +521,7 @@ pub(super) struct Sure {
 impl Sure {
     /// Whether there is a place to show.
     pub fn has_where(&self) -> bool {
-        self.in_answer || !self.others.is_empty()
+        !self.in_answer.is_empty() || !self.others.is_empty()
     }
 }
 
@@ -544,7 +565,11 @@ fn sure(
             part.text = plain(&part.text);
         }
         match is_answer {
-            true => (sure.answer, sure.in_answer) = (Some(parts), any),
+            true => {
+                let unsure = parts.iter().filter(shows).map(|p| p.text.trim().to_owned());
+                sure.in_answer.extend(unsure);
+                sure.answer = Some(parts);
+            }
             false if any => sure.others.push(parts),
             false => {}
         }
@@ -556,4 +581,53 @@ fn sure(
     };
     sure.not_named = sure.not_named.or(wrote_none);
     sure
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// **What came back of a search is said as the record has it**: a refused
+    /// one, and one that more rows matched than it gave.
+    #[test]
+    fn a_search_says_a_refusal_and_that_more_matched() {
+        let said = |value: Value| search(&json!({"name": "search_said", "value": value})).said;
+        let refused = said(json!({"refused": "unknown_query"}));
+        assert!(refused.ends_with("The search was refused: unknown_query."));
+        assert!(said(Value::Null).ends_with("The trace does not say what came back."));
+        let rows = json!([["a"], ["b"], ["c"]]);
+        let cut = said(json!({"columns": ["c"], "rows": rows, "more": true}));
+        assert!(cut.ends_with(" More rows matched."), "{cut}");
+        let whole = said(json!({"columns": ["c"], "rows": rows, "more": false}));
+        assert!(whole.ends_with("found 3 rows."), "{whole}");
+        let none = said(json!({"columns": ["c"], "rows": [], "more": true}));
+        assert!(
+            none.ends_with("got no row back. More rows matched."),
+            "{none}"
+        );
+    }
+
+    /// **Who asked is said with the name that came with the message**, and a
+    /// word that this page does not know as it stands.
+    #[test]
+    fn who_asked_and_who_answered_are_said_as_the_record_says() {
+        let view = |more: Value| {
+            let mut exchange = json!({"run": "r", "turn": "t", "request": "q",
+                "answer": {"by": "relay", "text": "a"}});
+            let members = more.as_object().unwrap().clone();
+            exchange.as_object_mut().unwrap().extend(members);
+            let exchange: Exchange = serde_json::from_value(exchange).unwrap();
+            exchange.view(Ran::default())
+        };
+        assert_eq!(view(json!({})).asked_by, "A person typed");
+        assert_eq!(view(json!({"person": "Ann\u{202e}"})).asked_by, "Ann typed");
+        let later = view(json!({"turn_kind": "timer"}));
+        assert_eq!(later.asked_by, "Asked by: timer");
+        assert!(
+            later.notes.iter().any(|n| n.contains("relay")),
+            "{:?}",
+            later.notes
+        );
+    }
 }

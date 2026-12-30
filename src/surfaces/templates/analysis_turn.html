@@ -38,7 +38,7 @@
     {%- endif %}
   </details>
   {%- when Act::Row with (row) %}
-  <details class="did talk-rows"><summary>{{ row.sentence() }}</summary>
+  <details class="did talk-rows"><summary>{% let said = row.sentence() %}{{ said|plain }}</summary>
     <dl>
       {%- for c in row.columns %}
       <dt class="mono">{{ c.name|plain }}</dt>
@@ -55,7 +55,7 @@
   {%- endfor %}
   <div>
     {%- if let Some(answer) = t.answer %}
-    <p class="talk-said{% if t.own %} own{% endif %}">{% for part in answer %}{% if part.unsure %}<span class="un">{{ part.text }}</span>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+    <p class="talk-said{% if t.own %} own{% endif %}">{% for part in answer %}{% if part.unsure %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
     {%- endif %}
     {%- for note in t.notes %}
     <p class="did took">{{ note }}</p>
@@ -70,9 +70,12 @@
     <p>{{ words }}{% if let Some(note) = sure.note %} <small>{{ note }}</small>{% endif %}{% if let Some(why) = sure.not_named %} <small>{{ why }}</small>{% endif %}</p>
     {%- if sure.has_where() %}
     <details class="where"><summary class="btn"><span>Show where</span><span>Hide where</span></summary>
+      {%- if !sure.in_answer.is_empty() %}
+      <p class="did">Unsure in the answer at:{% for text in sure.in_answer %} <mark>{{ text }}</mark>{% endfor %}</p>
+      {%- endif %}
       {%- for parts in sure.others %}
       <p class="did">Unsure in this text of the model's:</p>
-      <p class="said">{% for part in parts %}{% if part.unsure %}<span class="un">{{ part.text }}</span>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
+      <p class="said">{% for part in parts %}{% if part.unsure %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
       {%- endfor %}
     </details>
     {%- endif %}
@@ -87,13 +90,13 @@
       {%- endfor %}
     </details>
     {%- endif %}
-    {%- if !standing.texts.is_empty() || standing.missing %}
+    {%- if !standing.texts.is_empty() || standing.missing.is_some() %}
     <details><summary>Its standing instructions</summary>
       {%- for text in standing.texts %}
       <p class="said">{{ text }}</p>
       {%- endfor %}
-      {%- if standing.missing %}
-      <p>The trace that Weaver Web keeps does not hold all of their words.</p>
+      {%- if let Some(missing) = standing.missing %}
+      <p>{{ missing }}</p>
       {%- endif %}
     </details>
     {%- endif %}

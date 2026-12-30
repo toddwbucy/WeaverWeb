@@ -12153,35 +12153,39 @@ turns. A conversation is one run today, from a load to its unload. One module al
 trace was dropped is not listed. An older conversation opens on a page that begins with it. Each
 says when it began and how many turns it holds. **The counts of one page read at most 64 MiB of
 trace**, the open one always among it, and one past that stands without its count, as every other
-does where the program refuses a trace of the page.
+does where the ask for the page is refused, passes a bound or meets a trace that cannot be read.
+The open one is then asked for alone.
 
-**In the middle is the open turn as a talk**: what it ran on, what was asked and by whom, each
-thing the turn did, the answer, how it ended, and how long it took. The address names the
-conversation and the turn (`run`, `turn`). Without them the page opens on the newest
-conversation's first turn.
+**In the middle is the open turn as a talk**: what it ran on, what was asked and by whom, with the
+name that came with the message, each thing the turn did, the answer, how it ended, and how long it
+took. The address names the conversation and the turn (`run`, `turn`). Without them the page opens
+on the newest conversation's first turn.
 
 **Everything said of a turn is the program's** (section 7.14), read from one `exchange` of `chat
 --run --turn --unsure`:
 
 - **A search says what it was asked and what came back**, and beside each row whether its words
   stood before the model: whole, in part, or not found in what the model was given after it. The
-  last is never said as "not shown".
+  last is never said as "not shown". A search that was refused says so with its word, and one that
+  more rows matched than it gave says that.
 - **How unsure the model was** is the program's sentence with its note. "Show where" colours the
   parts that it names. They are coloured in the answer itself only where the parts are the answer,
-  by the output that the answer names and letter for letter. Another text's parts stand by
-  themselves below. A piece that wrote no words has no place, and the page says how many did.
+  by the output that the answer names and letter for letter, and those parts are listed under the
+  button too, for a person who does not see the colour. Another text's parts stand by themselves
+  below. A piece that wrote no words has no place, and the page says how many did.
 - **"What this turn added for the model"** holds the text that each ask of the turn put before the
   model anew, under one line: "The standing instructions and the earlier turns of this
   conversation may stand before it."
 - **The standing instructions** may be entered in an earlier run. Where the answer names such runs
   (`runs_not_held`), the page asks once more with them. Words that are still missing are said to
-  be.
+  be, and where that second ask fails the page says why it did, and not that they are missing.
 - A member that is absent is not said, and a word that this page does not know is shown as it
   stands.
 
 **One line is this server's own reading**: the model's name, its temperature and the loop. The
 program does not give the first two, so they are read from the turn's own `model.measurement` and
-`model.request`. The model is named by its file without the folders, which are the appliance's.
+`model.request`, in at most 5 seconds. The model is named by its file without the folders, which
+are the appliance's.
 
 **Every text of a turn is a person's or the model's, and it is drawn as plain text.** It is
 escaped, and the control characters and the marks that turn a text's direction are left out, since
@@ -12192,9 +12196,10 @@ that the trace does not hold (404, beside the newest ones), a turn that it lacks
 cannot be read, a program that is not there. At most four pages are drawn at once, and the next
 one waits 10 seconds for its place before it is answered 503.
 
-**The main button is "Next turn"**, then "Next conversation" at a conversation's end. The keys Up
-and Down go to the turn before and after. They press the page's own links, so all of it works
-without the browser's module (`assets/surfaces/analysis.js`).
+**The main button is "Next turn"**, then "Next conversation" at a conversation's end, onto the
+list's next page where this one ends. The keys Up and Down go to the turn before and after, but
+within a box that has more to show, where they scroll it. They press the page's own links, so all
+of it works without the browser's module (`assets/surfaces/analysis.js`).
 
 ```graph
 node: web-the-analysis-tab-shows-what-the-program-says
@@ -19180,7 +19185,7 @@ ran.
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
 | the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit; `a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes`, hand over the whole file, leave the folder, take the answer of a record that was cut, or wait for a program that never opens the pipe |
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, a part line of a dead server is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
-| the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
+| the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

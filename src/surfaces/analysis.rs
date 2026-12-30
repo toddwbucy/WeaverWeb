@@ -326,11 +326,13 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
             words: NEXT,
             href: address(agent, &open.run, Some(&next.turn)),
         },
-        (Some(_), None) => match after() {
+        // At the page's end the first conversation of the page after it.
+        (Some(_), None) => match after().map(|c| &c.run).or(older.as_ref()) {
             Some(next) => Go::Link {
                 words: "Next conversation",
-                href: address(agent, &next.run, None),
+                href: address(agent, next, None),
             },
+            None if turns.is_none() => no_next("Its turns could not be read."),
             None => no_next("This is the last turn of the list."),
         },
         (None, _) => no_next("There is no turn here."),
@@ -368,8 +370,9 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
 
 /// **The turns of the list's conversations, by their run**: in one ask of
 /// those that fit [`COUNTED`], the open one always among them. Where that is
-/// refused, by a trace of an older one that the program cannot read, the open
-/// one is asked alone and the others stand without their count. **The marks
+/// refused, by a trace of an older one that the program cannot read, or
+/// passes a bound, the open one is asked alone and the others stand without
+/// their count. **The marks
 /// there are are asked first**, since a program that does not know that ask
 /// is too old for this page (Spec 7.14).
 async fn read_turns(
@@ -403,7 +406,9 @@ async fn read_turns(
         answer.await
     };
     let answer = match (brief(&of_page).await, open) {
-        (Err(Failed::Refused { .. } | Failed::Unread), Some(open)) if of_page.len() > 1 => {
+        (Err(Failed::Refused { .. } | Failed::Unread | Failed::PastBounds), Some(open))
+            if of_page.len() > 1 =>
+        {
             of_page = vec![open];
             brief(&of_page).await?
         }
@@ -454,7 +459,13 @@ async fn read_turn(
     // instructions alone.
     Ok(Ok(match asked(of).await {
         Ok((run, exchange)) => (run.instructions(), exchange),
-        Err(_) => (run.instructions(), exchange),
+        Err(failed) => {
+            let standing = Standing {
+                missing: Some(failed.said()),
+                ..run.instructions()
+            };
+            (standing, exchange)
+        }
     }))
 }
 

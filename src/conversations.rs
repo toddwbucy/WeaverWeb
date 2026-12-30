@@ -12,6 +12,7 @@
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -167,7 +168,9 @@ pub struct Ran {
 
 /// **The model and the temperature that the turn `turn` names** in its
 /// `model.request` and `model.measurement`, the first of each. The program
-/// gives neither. A line is parsed only where it holds the turn's name.
+/// gives neither. A line is parsed only where it holds the turn's name, and
+/// the reading ends with the turn, at the next one's start where this one
+/// has no close, or after [`RAN_WITHIN`].
 fn ran_on(trace: impl Read, turn: &str) -> io::Result<Ran> {
     #[derive(Deserialize)]
     struct Line {
@@ -183,12 +186,18 @@ fn ran_on(trace: impl Read, turn: &str) -> io::Result<Ran> {
     let name = serde_json::to_string(turn)?;
     let mut ran = Ran::default();
     let mut line = Vec::new();
+    let mut within = false;
+    let until = Instant::now() + RAN_WITHIN;
     while ran.model.is_none() || ran.temperature.is_none() {
         line.clear();
-        if trace.read_until(b'\n', &mut line)? == 0 {
+        if trace.read_until(b'\n', &mut line)? == 0 || Instant::now() > until {
             break;
         }
         if !holds(&line, name.as_bytes()) {
+            // Within a string of the line its quotes would be escaped.
+            if within && holds(&line, br#""turn.started""#) {
+                break;
+            }
             continue;
         }
         let Ok(Line { event: Some(event) }) = serde_json::from_slice(&line) else {
@@ -197,6 +206,7 @@ fn ran_on(trace: impl Read, turn: &str) -> io::Result<Ran> {
         if event.turn.as_deref() != Some(turn) {
             continue;
         }
+        within = true;
         let payload = event.payload.unwrap_or_default();
         match event.kind.as_deref() {
             Some("model.request") => {
@@ -218,11 +228,17 @@ fn holds(line: &[u8], name: &[u8]) -> bool {
     line.windows(name.len()).any(|at| at == name)
 }
 
+/// The most time that [`ran_on`] reads a trace: its page waits for it.
+const RAN_WITHIN: Duration = Duration::from_secs(5);
+
 /// **A model file's own name**: its folders are the appliance's, and no page
-/// shows them here.
+/// shows them here. Only a model file's ending is taken off, since a folder
+/// may be the model and hold a point in its name.
 fn stem(file: &str) -> Option<String> {
-    let stem = Path::new(file).file_stem()?.to_str()?;
-    Some(stem.to_owned())
+    let name = Path::new(file).file_name()?.to_str()?;
+    let ends = [".gguf", ".safetensors"];
+    let stem = ends.iter().find_map(|end| name.strip_suffix(end));
+    Some(stem.unwrap_or(name).to_owned())
 }
 
 #[cfg(test)]
@@ -262,6 +278,10 @@ mod tests {
             ),
             event("t-1", "turn.closed", "{}"),
             event("t-2", "turn.closed", "{}"),
+            event("t-4", "turn.started", "{}"),
+            event("t-5", "turn.started", "{}"),
+            event("t-4", "model.measurement", r#"{"model":"/a/late.gguf"}"#),
+            event("t-6", "model.measurement", r#"{"model":"/a/Of-2.5-7B"}"#),
             "not a line".to_owned(),
         ]
         .concat();
@@ -274,5 +294,8 @@ mod tests {
         assert_eq!(ran("t-10").model.as_deref(), Some("first"));
         assert_eq!(ran("t-2"), Ran::default());
         assert_eq!(ran("t-3"), Ran::default());
+        // One that never closed is read to the next one's start.
+        assert_eq!(ran("t-4"), Ran::default());
+        assert_eq!(ran("t-6").model.as_deref(), Some("Of-2.5-7B"));
     }
 }

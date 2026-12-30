@@ -274,9 +274,7 @@ async fn the_unsure_parts_are_marked_and_every_text_is_plain() {
     };
     let t1 = page(&o, &turn(FIRST, "t-1")).await;
     assert!(
-        t1.contains(
-            r#"You have not<span class="un"> told</span><span class="un"> me</span> yet. When"#
-        ),
+        t1.contains(r#"You have not<mark> told</mark><mark> me</mark> yet. When"#),
         "{t1}"
     );
     holds(
@@ -287,6 +285,7 @@ async fn the_unsure_parts_are_marked_and_every_text_is_plain() {
             "One of these pieces wrote no words.",
             "Unsure does not mean wrong, and sure does not mean right.",
             "Show where",
+            "Unsure in the answer at: told me",
             "<b>When</b> did I say I would water the tomatoes?",
             "14 tokens written",
         ],
@@ -308,7 +307,7 @@ async fn the_unsure_parts_are_marked_and_every_text_is_plain() {
     );
     let answer = t2.split(r#"<p class="talk-said">"#).nth(1).unwrap();
     assert!(
-        !answer.split("</p>").next().unwrap().contains("un\""),
+        !answer.split("</p>").next().unwrap().contains("<mark>"),
         "{t2}"
     );
 }
@@ -376,6 +375,22 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
         &["28 Dec, 16:40 4 turns", "You told me so on 20 December."],
     );
 
+    // The run that holds the standing instructions cannot be read: the turn
+    // is drawn, and what is said is that failure and not that they are lost.
+    sqlx::query("UPDATE trace.run SET file_bytes = file_bytes + 4096 WHERE run_n = 1")
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+    let without = page(&o, &turn(SECOND, "t-1")).await;
+    holds(
+        &without,
+        &[
+            "You told me so on 20 December.",
+            "The trace of this conversation could not be read.",
+        ],
+    );
+    lacks(&without, &["does not hold all of their words"]);
+
     // A dropped trace is a conversation no more.
     sqlx::query("UPDATE trace.run SET dropped_by = $1, dropped_at = now(), dropped_record = $2")
         .bind(&o.bea)
@@ -385,6 +400,34 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
         .unwrap();
     let none = page(&o, "").await;
     holds(&none, &["No conversation of this agent is kept yet."]);
+}
+
+/// **The list is 20 to a page**: one that is older opens on a page that
+/// begins with it, and the main button goes on to that page.
+#[tokio::test]
+async fn an_older_conversation_opens_a_page_that_begins_with_it() {
+    let Some(o) = talked("an_older_conversation").await else {
+        return;
+    };
+    let run = |n: u64| format!("2026-12-29T08:{n:02}:00.000Z-a1-{n:016x}");
+    let first = events(FIRST);
+    for n in 3..=21 {
+        let run = run(n);
+        let opened = [first[0], first[1]].map(|event| event.replace(FIRST, &run));
+        let trace = chained(&run, &opened.each_ref().map(String::as_str), true);
+        laid(&o, n, &run, &trace, "").await;
+    }
+    let newest = page(&o, "").await;
+    holds(&newest, &["29 Dec, 08:21", "28 Dec, 16:40 4 turns"]);
+    lacks(&newest, &["20 Dec, 09:15"]);
+    // Past the last turn of the last one that is listed.
+    let last = page(&o, &turn(SECOND, "t-4")).await;
+    let to = next(&last).unwrap();
+    assert!(to.contains("2026-12-20T09"), "{to}");
+    let (status, _, older) = send_as(&o.rig.app, "GET", &to, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK);
+    holds(&older, &["20 Dec, 09:15 2 turns", "<b>When</b> did I say"]);
+    lacks(&older, &["28 Dec, 16:40"]);
 }
 
 /// **Whoever holds no grant on the agent is answered as for one that is not

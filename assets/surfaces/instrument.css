@@ -1218,7 +1218,8 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 .sure details[open]:has(p) { flex-basis: 100%; }
 .sure details[open] summary { width: max-content; }
 .sure details:not([open]) summary span + span, .sure details[open] summary span:first-child { display: none; }
-.the-turn:has(.where[open]) .un { background: var(--warn-bg); border-bottom: 3px dotted var(--hold); }
+.the-turn mark { background: none; color: inherit; }
+.the-turn:has(.where[open]) mark { background: var(--warn-bg); border-bottom: 3px dotted var(--hold); }
 .folds { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); font: var(--type-cell); color: var(--dim); }
 .folds details[open] { flex-basis: 100%; }
 @media (min-width: 2200px) {

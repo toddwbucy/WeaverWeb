@@ -85,10 +85,11 @@ async fn a_stream_is_made_up_to_its_turn() {
     let up_to_one = [of_first, of_second(None), of_second(Some("t-1"))];
     assert_eq!(held(&stream), up_to_one);
 
-    // The model was asked nothing in turn 2, so the program leaves it out. The
-    // talk has a fourth.
+    // The model was asked nothing in turn 2, but its loop looked into the
+    // tables, and the look is fed. The talk has a fourth.
     let longer = made(&o, &program, SECOND, "t-3").await.unwrap();
-    let up_to_three = [&up_to_one[..], &[of_second(Some("t-3"))]].concat();
+    let then = [of_second(Some("t-2")), of_second(Some("t-3"))];
+    let up_to_three = [&up_to_one[..], &then].concat();
     assert_eq!(held(&longer), up_to_three);
     let again = made(&o, &program, SECOND, "t-1").await.unwrap();
     assert_ne!(again.session, stream.session);

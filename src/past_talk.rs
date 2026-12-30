@@ -156,7 +156,7 @@ pub(crate) async fn read_within(
                 past.earlier = true;
                 break 'runs;
             }
-            let bytes = RunBytes::of(dir, agent.as_str(), &run.feed_id, run.run_n);
+            let bytes = RunBytes::of(dir, agent.as_str(), &run);
             let (committed, run_n) = (run.file_bytes, run.run_n);
             // The join's own error is dropped: it could carry a panic's
             // message, and that message could carry a line's text.

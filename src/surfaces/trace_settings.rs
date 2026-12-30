@@ -862,6 +862,9 @@ fn place_refused() -> Response {
         .into_response()
 }
 
+/// A pack is deleted whole, on a page of its own (Spec 7.13).
+const IN_PACK: &str = "the run is in a pack, or is being packed: it is not dropped by itself";
+
 /// The audit's action for a person's drop of a run's trace.
 pub(super) const DROP_ACTION: &str = "trace_drop";
 
@@ -1057,6 +1060,9 @@ pub(super) async fn drop_run(
     if run.dropped.is_some() {
         return (StatusCode::CONFLICT, "the run's trace is dropped already").into_response();
     }
+    if run.packed.is_some() {
+        return (StatusCode::CONFLICT, IN_PACK).into_response();
+    }
     if !run.is_closed() {
         return (
             StatusCode::CONFLICT,
@@ -1161,6 +1167,7 @@ pub(super) async fn drop_run(
             (Dropped::Already, _) => {
                 (StatusCode::CONFLICT, "the run's trace is dropped already").into_response()
             }
+            (Dropped::InPack, _) => (StatusCode::CONFLICT, IN_PACK).into_response(),
         },
         Ok(Ok(Err(e))) => fault(e),
         // The writer, stopping, closed the record and dropped the answer.

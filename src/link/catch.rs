@@ -329,6 +329,14 @@ fn path_of(dir: &Path, agent_id: &str, feed_id: &str, file: File) -> PathBuf {
     }
 }
 
+/// **A pack's file** (Spec 7.13), beside the feeds' folders and in none of
+/// them.
+pub(crate) fn pack_file(dir: &Path, agent_id: &str, pack_id: &str) -> PathBuf {
+    dir.join(agent_id)
+        .join("packs")
+        .join(format!("{pack_id}.tar"))
+}
+
 /// **A run's file**, for [`crate::run_bytes`], through which every reader
 /// outside the catch reads it (Spec 7.13): the one place the layout is stated
 /// stays [`path_of`].
@@ -440,12 +448,15 @@ impl Catch {
         // 7.11): a feed's folder gone, or a file shorter than its row, is a
         // loss, a break and an alert, never skipped.
         let mut lost: Vec<(String, String, BreakRow)> = Vec::new();
+        // Loose files of packed runs that are not as long as the packed copy.
+        let mut odd: Vec<(String, String)> = Vec::new();
         for feed in feeds {
             let dir = folder(&cfg.dir, &feed.agent_id, &feed.feed_id);
             let runs = store.runs_of_feed(&feed.feed_id).await?;
-            // A dropped run's file is gone by its row, never a loss.
+            // A dropped run's file is gone by its row, and a packed one's by
+            // its pack, never a loss.
             let stored_anything =
-                feed.feed_bytes > 0 || runs.iter().any(|r| r.dropped.is_none() && r.file_bytes > 0);
+                feed.feed_bytes > 0 || runs.iter().any(|r| is_loose(r) && r.file_bytes > 0);
             if !dir.is_dir() {
                 if stored_anything {
                     lost.push((
@@ -467,7 +478,7 @@ impl Catch {
             }
             let is_latest = latest.get(&feed.agent_id) == Some(&feed.place);
             let (agent_id, feed_id) = (feed.agent_id.clone(), feed.feed_id.clone());
-            match recover_feed(&store, &cfg, feed, runs, is_latest, &mut lost).await {
+            match recover_feed(&store, &cfg, feed, runs, is_latest, &mut lost, &mut odd).await {
                 Ok(Some(found)) => again.push(found),
                 Ok(None) => {}
                 // **A fault in one feed's files is that agent's loss, said**
@@ -521,6 +532,14 @@ impl Catch {
                 ),
                 b.said.clone(),
             );
+        }
+        // Said at each start while it stands: an alert that is open is one.
+        for (agent_id, said) in odd {
+            let id: AgentId = agent_id
+                .parse()
+                .map_err(|_| anyhow::anyhow!("a catalog row names agent {agent_id}"))?;
+            tracing::error!("{id}: {said}");
+            catch.raise(&id, "trace store odd file", said.clone(), said);
         }
         for (feed, mut lines) in again {
             let id: AgentId = feed
@@ -849,6 +868,8 @@ impl Catch {
             Held(Arc<Vec<u8>>),
             Digest(String),
             Filed(RunBytes),
+            /// A run's line, by its feed and its `run` line.
+            Run(String, u64),
             /// **A line a drop took** (Spec 7.11): its file is gone by its
             /// row, so it is not compared, and never read as one the catch
             /// never held.
@@ -884,12 +905,7 @@ impl Catch {
                     .unwrap_or(File::Feed);
                 match file {
                     File::Run(r) if f.dropped.contains(&r) => Again::Dropped,
-                    File::Run(r) => Again::Filed(RunBytes::of(
-                        &self.inner.cfg.dir,
-                        id.as_str(),
-                        &f.feed_id,
-                        r,
-                    )),
+                    File::Run(r) => Again::Run(f.feed_id.clone(), r),
                     // The feed's own file is no run's, and is never packed
                     // (Spec 7.13): it is read where it stands.
                     File::Feed => Again::Filed(RunBytes::from(path_of(
@@ -901,6 +917,26 @@ impl Catch {
                 }
             }
         };
+        // **The run's row says where it stands now**: it may be in a pack since
+        // the catch read it (Spec 7.13), or dropped. Where the row cannot be
+        // read, only its own file can say that the line is the same.
+        let again = match again {
+            Again::Run(feed_id, r) => {
+                let (dir, agent) = (&self.inner.cfg.dir, id.as_str());
+                let row = self.inner.store.run_on(id, &feed_id, r).await;
+                let loose = RunBytes::loose(dir, agent, &feed_id, r);
+                match row {
+                    Ok(Some((run, _))) if run.dropped.is_some() => Again::Dropped,
+                    Ok(Some((run, _))) => Again::Filed(RunBytes::of(dir, agent, &run)),
+                    Ok(None) => Again::Filed(loose),
+                    Err(e) => match loose.line(n).await {
+                        Ok(Some(held)) => Again::Held(Arc::new(held)),
+                        _ => return Err(e.context("the run of a line that came again")),
+                    },
+                }
+            }
+            again => again,
+        };
         // Whether the line came again with the same bytes: none where the
         // catch never held it.
         let same: Option<Option<bool>> = match again {
@@ -911,6 +947,8 @@ impl Catch {
                 );
                 return Ok(Vec::new());
             }
+            // Looked up above.
+            Again::Run(..) => Some(None),
             Again::Held(held) => Some(Some(held.as_slice() == bytes.as_slice())),
             Again::Digest(digest) => Some(Some(sha256_hex(&bytes) == digest)),
             // A file that is missing and one that cannot be read both count
@@ -1090,6 +1128,7 @@ impl Catch {
                     state_lost: None,
                     facts: RunFacts::default(),
                     dropped: None,
+                    packed: None,
                 });
                 file = File::Run(n);
             }
@@ -1449,6 +1488,7 @@ async fn recover_feed(
     runs: Vec<RunRow>,
     is_latest: bool,
     lost: &mut Vec<(String, String, BreakRow)>,
+    odd: &mut Vec<(String, String)>,
 ) -> anyhow::Result<Option<(crate::store::catch::FeedRow, Vec<Numbered>)>> {
     let dir = folder(&cfg.dir, &feed.agent_id, &feed.feed_id);
     // **A dropped run's file is gone by its row** (Spec 7.11): it is not
@@ -1459,9 +1499,19 @@ async fn recover_feed(
         .filter(|r| r.dropped.is_some())
         .map(|r| path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Run(r.run_n)))
         .collect();
+    // **A packed run needs no loose file** (Spec 7.13): one that stands is
+    // the packing's to remove, and is neither cut nor read here.
+    let packed: HashMap<PathBuf, u64> = runs
+        .iter()
+        .filter(|r| r.packed.is_some())
+        .map(|r| {
+            let path = path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Run(r.run_n));
+            (path, r.file_bytes)
+        })
+        .collect();
     let mut keep: HashMap<PathBuf, u64> = runs
         .iter()
-        .filter(|r| r.dropped.is_none())
+        .filter(|r| is_loose(r))
         .map(|r| {
             (
                 path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Run(r.run_n)),
@@ -1510,7 +1560,8 @@ async fn recover_feed(
         }
         // **The highest line held**: a file's last whole line, or the last
         // line a drop took, a dropped run's end, its hash kept on its row
-        // (Spec 7.11). A drop takes only lines stored and taken, so no
+        // (Spec 7.11), or the last of a packed run, kept the same way
+        // (Spec 7.13). A drop takes only lines stored and taken, so no
         // `from` asks for them, and the feed is never set back below one.
         // The latest feed is never closed, so its own file is never
         // dropped.
@@ -1531,7 +1582,18 @@ async fn recover_feed(
                     .map(|hash| (r.last_n, hash, "end".to_owned()))
             })
             .max_by_key(|(n, ..)| *n);
-        let top = [filed, took].into_iter().flatten().max_by_key(|(n, ..)| *n);
+        let in_pack = runs
+            .iter()
+            .filter_map(|r| {
+                let body = r.end_reason.as_ref().map_or("line", |_| "end");
+                let packed = r.packed.as_ref().filter(|_| r.file_bytes > 0)?;
+                Some((r.last_n, packed.last_hash.clone(), body.to_owned()))
+            })
+            .max_by_key(|(n, ..)| *n);
+        let top = [filed, took, in_pack]
+            .into_iter()
+            .flatten()
+            .max_by_key(|(n, ..)| *n);
         let to = top.as_ref().map_or(0, |(n, ..)| *n);
         // **Only lines past R are missing** (Spec 7.11), the shape a lost
         // answer leaves: a file whose row ends at or below R is whole, and
@@ -1539,7 +1601,7 @@ async fn recover_feed(
         // Anything else lost an acknowledged line, which no `from` asks for,
         // and is a loss, said for each short file.
         let tail_of = |path: &Path| tails.get(path).and_then(|t| t.as_ref()).map(|(n, ..)| *n);
-        let only_past = runs.iter().filter(|r| r.dropped.is_none()).all(|run| {
+        let only_past = runs.iter().filter(|r| is_loose(r)).all(|run| {
             let path = path_of(
                 &cfg.dir,
                 &feed.agent_id,
@@ -1572,7 +1634,7 @@ async fn recover_feed(
                 File::Feed,
             ));
             let mut rows = Vec::new();
-            for run in runs.iter().filter(|r| r.dropped.is_none()) {
+            for run in runs.iter().filter(|r| is_loose(r)) {
                 let path = path_of(
                     &cfg.dir,
                     &feed.agent_id,
@@ -1688,6 +1750,19 @@ async fn recover_feed(
         }
         let len = keep.get(&path).copied();
         let held = std::fs::metadata(&path)?.len();
+        if let Some(packed) = packed.get(&path) {
+            if held != *packed {
+                odd.push((
+                    feed.agent_id.clone(),
+                    format!(
+                        "{} of feed {} is in a pack, and the loose file beside it holds {held} bytes where the packed copy holds {packed}: it is kept, and nothing reads it",
+                        path.file_name().unwrap_or_default().to_string_lossy(),
+                        feed.feed_id
+                    ),
+                ));
+            }
+            continue;
+        }
         if len.is_some_and(|len| held <= len) {
             continue;
         }
@@ -1733,6 +1808,12 @@ async fn recover_feed(
         );
     }
     Ok((!lines.is_empty()).then_some((feed, lines)))
+}
+
+/// **Whether the run's lines stand in its own file**, neither dropped nor in a
+/// pack.
+fn is_loose(run: &RunRow) -> bool {
+    run.dropped.is_none() && run.packed.is_none()
 }
 
 /// The highest number at or below `to` outside every run's lines, the

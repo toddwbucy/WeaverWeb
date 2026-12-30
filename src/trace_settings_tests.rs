@@ -1086,6 +1086,69 @@ async fn feed_row(o: &Operated, feed: &str) -> crate::store::catch::FeedRow {
         .unwrap()
 }
 
+/// **A run in a pack is not dropped by itself** (Spec 7.13), nor one of a
+/// pack that is being made: 409, and its file and its row stay. Of a sealed
+/// one the page offers no drop.
+///
+/// Perturbation: in `Store::drop_run`, look at no pack, and the run is
+/// dropped while it is packed.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_run_in_a_pack_is_not_dropped_by_itself() {
+    use crate::store::audit::{Principal, Target};
+    use crate::store::pack::{NewPack, PackedAs, draw_pack_id};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store();
+    let dir = crate::test_dir::tempdir().unwrap();
+    two_feeds(&o, dir.path()).await;
+    catch_on(&o, dir.path()).await;
+    let read = "UPDATE trace.run SET facts_read = true";
+    sqlx::query(read).execute(&s.pool).await.unwrap();
+    let agent: crate::store::AgentId = o.karl.parse().unwrap();
+    let record = s.audit_first(Principal::Server, Target::Agent(&o.karl), "trace_pack");
+    let record = record.await.unwrap();
+    let pack_id = draw_pack_id();
+    let new = NewPack {
+        pack_id: &pack_id,
+        agent: &agent,
+        seal: &"5e".repeat(32),
+        before: None,
+        runs: &[(B1.to_owned(), 2)],
+        record: &record,
+    };
+    assert_eq!(s.begin_pack(&new).await.unwrap(), Ok(1));
+    let file = dir.path().join(&o.karl).join(B1).join("run-2.ndjson");
+    let refused = async || {
+        let (status, _, body) = drop_post(&o, &o.bea_session, B1, "2").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains("the run is in a pack"), "{body}");
+        assert!(file.exists());
+        let run = s.run_on(&agent, B1, 2).await.unwrap().unwrap().0;
+        assert_eq!(run.dropped, None);
+    };
+    refused().await;
+    let failed = vec![(None, None), (None, Some("failed".to_owned()))];
+    assert_eq!(drop_records(&o).await, failed);
+
+    let packed = PackedAs {
+        feed_id: B1.to_owned(),
+        run_n: 2,
+        length: 7,
+        sha256: "ab".repeat(32),
+        last_hash: "c".repeat(64),
+    };
+    let (sha256, runs) = ("cd".repeat(32), [packed]);
+    assert!(s.seal_pack(&pack_id, 1024, &sha256, &runs).await.unwrap());
+    refused().await;
+    assert_eq!(drop_records(&o).await, failed, "refused before any record");
+    // Run 4 of the feed is not in it.
+    let (status, _, body) = drop_post(&o, &o.bea_session, B1, "4").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+}
+
 /// **A drop is an `operator` holder's, in the admin writes' order, and goes
 /// through the catch's writer** (Spec 7.11): the form's shape 400 and an
 /// unknown run 404, and a `before` not a feed's place 400, with no record;

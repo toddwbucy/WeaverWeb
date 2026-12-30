@@ -431,11 +431,11 @@ fn other(judged: &Judged, kinds: &[MarkKind], person: &str) -> Option<Other> {
 pub(super) struct Listed(HashMap<String, HashMap<String, Vec<String>>>);
 
 impl Listed {
-    pub fn of(kinds: &[MarkKind], judged: &[Judged]) -> Listed {
+    pub fn of<'a>(kinds: &[MarkKind], judged: impl Iterator<Item = &'a Judged> + Clone) -> Listed {
         let mut runs: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
         // In the order of the buttons, each once.
         for kind in kinds {
-            for j in judged.iter().filter(|j| j.stands()) {
+            for j in judged.clone().filter(|j| j.stands()) {
                 if j.mark.mark != kind.mark {
                     continue;
                 }

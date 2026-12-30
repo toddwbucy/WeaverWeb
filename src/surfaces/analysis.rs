@@ -53,6 +53,10 @@ const NOT_KEPT: &str = "The trace that Weaver Web keeps holds no such conversati
 /// Where an agent has none.
 const NO_CONVERSATION: &str = "No conversation of this agent is kept yet. One begins each time the agent is loaded, once its appliance is connected.";
 const NO_TURN: &str = "Nobody has talked in this conversation.";
+/// Below the list, where one that is not open has marks, or where no mark
+/// could be held to a trace.
+const UNCHECKED: &str = "Only the marks of the open conversation are checked against its trace.";
+const NONE_CHECKED: &str = "The marks in this list are not checked against their traces.";
 const NOT_ITS_TURN: &str = "This conversation holds no such turn.";
 
 /// The template's own filter: a text of the trace made plain.
@@ -176,6 +180,7 @@ struct AnalysisPage {
     open: Option<Open>,
     /// Why no turn is drawn, or why some of the page is missing.
     said: Vec<String>,
+    unchecked: Option<&'static str>,
     go: Go,
     /// The right column, where a turn is open.
     side: Option<Side>,
@@ -329,8 +334,10 @@ async fn mark(
         };
         return Ok(whole_page(store, seams, session, id, ask, Some((status, pressed))).await);
     }
-    let open = Some((&conversation, turn.as_str()));
-    let Beside { judged, list, plan } = marks_of(&store, seams, &id, &kinds, open).await;
+    let beside = marks_of(&store, seams, &id, &kinds, Some(&conversation), Some(turn)).await;
+    let Beside {
+        judged, list, plan, ..
+    } = beside;
     let mut side = Side::of(&id, run, turn, &list);
     side.marks = drawn(&kinds, judged, turn, &session, None, pressed);
     side.marks.plan = plan;
@@ -382,6 +389,8 @@ fn drawn(
 struct Beside {
     judged: Result<Vec<Judged>, Failed>,
     list: Marked,
+    /// Whether `list` holds the open conversation's marks to its trace.
+    held: bool,
     plan: Option<String>,
 }
 
@@ -390,6 +399,7 @@ impl Beside {
         Beside {
             judged: Err(failed),
             list: Marked::default(),
+            held: false,
             plan: None,
         }
     }
@@ -400,7 +410,8 @@ async fn marks_of(
     seams: &Seams,
     id: &AgentId,
     kinds: &[MarkKind],
-    open: Option<(&Conversation, &str)>,
+    open: Option<&Conversation>,
+    turn: Option<&str>,
 ) -> Beside {
     let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
     let file = match file {
@@ -411,21 +422,37 @@ async fn marks_of(
             return Beside::failed(Failed::NoMarks);
         }
     };
-    let list = every(seams, file.path()).await;
-    let list = list.map_or(Marked::default(), |all| Marked::of(kinds, &all));
-    let Some((conversation, turn)) = open else {
+    let all = every(seams, file.path()).await.unwrap_or_default();
+    let Some(conversation) = open else {
         return Beside {
             judged: Ok(Vec::new()),
-            list,
+            list: Marked::of(kinds, all.iter()),
+            held: false,
             plan: None,
         };
     };
     let judged = judged_of(seams, id, conversation, file.path()).await;
-    let plan = match &judged {
-        Ok(judged) => planned(store, seams, id, conversation, turn, file.path(), judged).await,
-        Err(_) => None,
+    // The open conversation's are held to its trace, and the others are as
+    // the file alone tells them.
+    let list = match &judged {
+        Ok(judged) => {
+            let others = all.iter().filter(|j| j.mark.run != conversation.run);
+            Marked::of(kinds, others.chain(judged))
+        }
+        Err(_) => Marked::of(kinds, all.iter()),
     };
-    Beside { judged, list, plan }
+    let plan = match (&judged, turn) {
+        (Ok(judged), Some(turn)) => {
+            planned(store, seams, id, conversation, turn, file.path(), judged).await
+        }
+        _ => None,
+    };
+    Beside {
+        held: judged.is_ok(),
+        judged,
+        list,
+        plan,
+    }
 }
 
 /// **How many turns of `run` are marked**, by whomever, or why that is not
@@ -484,6 +511,7 @@ async fn whole_page(
         newer: drawn.newer,
         open: drawn.open,
         said: drawn.said,
+        unchecked: drawn.unchecked,
         go: drawn.go,
         side: drawn.side,
         swapped: false,
@@ -499,6 +527,7 @@ struct Drawn {
     newer: Option<String>,
     open: Option<Open>,
     said: Vec<String>,
+    unchecked: Option<&'static str>,
     go: Go,
     side: Option<Side>,
 }
@@ -546,14 +575,19 @@ async fn draw(
         // Asked first: a program that does not know this ask is too old for
         // the page (Spec 7.14).
         let kinds = seams.program.mark_kinds().await?;
-        let of_run = read_turns(seams, id, &conversations, open).await?;
-        Ok((kinds, of_run))
+        Ok((kinds, read_turns(seams, id, &conversations, open).await))
     };
-    let (kinds, mut of_run) = match read.await {
-        Ok(read) => read,
-        Err(failed) => {
-            let failed: Failed = failed;
-            said.push(failed.said());
+    let mut failed = |failed: Failed| said.push(failed.said());
+    let (kinds, (mut of_run, between)) = match read.await {
+        Ok((kinds, Ok(of_run))) => (kinds, of_run),
+        // One trace that cannot be read takes no mark from the list. Past the
+        // other failures the program is not asked again.
+        Ok((kinds, Err(why @ (Failed::Unread | Failed::Refused { .. })))) => {
+            failed(why);
+            (kinds, Default::default())
+        }
+        Ok((_, Err(why))) | Err(why) => {
+            failed(why);
             Default::default()
         }
     };
@@ -577,21 +611,35 @@ async fn draw(
             };
             if place.is_none() {
                 let empty = turns.is_empty();
-                said.push(if empty { NO_TURN } else { NOT_ITS_TURN }.to_owned());
+                said.push(match empty {
+                    true => no_turn(&between, open.map(|c| c.run.as_str())),
+                    false => NOT_ITS_TURN.to_owned(),
+                });
             }
         }
     }
     let now = Utc::now();
     let picked = turns.as_ref().zip(place);
     let picked = picked.map(|(turns, place)| turns[place].turn.as_str());
-    let Beside { judged, list, plan } = match kinds.is_empty() {
+    let beside = match kinds.is_empty() {
         true => Beside {
             judged: Ok(Vec::new()),
             list: Marked::default(),
+            held: false,
             plan: None,
         },
-        false => marks_of(store, seams, id, &kinds, open.zip(picked)).await,
+        // A trace that could not be read holds no mark to it either.
+        false => {
+            let open = open.filter(|_| turns.is_some());
+            marks_of(store, seams, id, &kinds, open, picked).await
+        }
     };
+    let Beside {
+        judged,
+        list,
+        held,
+        plan,
+    } = beside;
     let mut side = None;
     let mut opened = None;
     if let (Some(conversation), Some(turns), Some(place)) = (open, &turns, place) {
@@ -646,6 +694,10 @@ async fn draw(
         },
         (None, _) => no_next("There is no turn here."),
     };
+    let mut others = conversations
+        .iter()
+        .filter(|c| !held || open.is_none_or(|o| o.run != c.run));
+    let unheld = others.any(|c| list.marked(&c.run) > 0);
     let rows = conversations.iter().map(|c| Row {
         href: address(agent, &c.run, None),
         began: began(c.began, now),
@@ -675,6 +727,7 @@ async fn draw(
         newer: newer.then(|| format!("/workbench/analysis/{agent}")),
         open: opened,
         said,
+        unchecked: unheld.then_some(if held { UNCHECKED } else { NONE_CHECKED }),
         go,
         side,
     })
@@ -690,7 +743,7 @@ async fn read_turns(
     id: &AgentId,
     conversations: &[Conversation],
     open: Option<&Conversation>,
-) -> Result<HashMap<String, Vec<Exchange>>, Failed> {
+) -> Result<(HashMap<String, Vec<Exchange>>, Vec<Between>), Failed> {
     let mut left = COUNTED.saturating_sub(open.map_or(0, |c| c.committed));
     let of_page = conversations.iter().filter(|c| {
         let is_open = open.is_some_and(|o| o.run == c.run);
@@ -704,7 +757,7 @@ async fn read_turns(
     let mut of_page: Vec<&Conversation> = of_page.collect();
     of_page.reverse();
     if of_page.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(Default::default());
     }
     let brief = async |of: &[&Conversation]| {
         let records: Vec<Record> = of
@@ -732,7 +785,70 @@ async fn read_turns(
             of_run.push(exchange);
         }
     }
-    Ok(turns)
+    Ok((turns, answer.of("between")?))
+}
+
+/// What happened between two turns of a run.
+#[derive(Deserialize)]
+struct Between {
+    run: String,
+    step: Beyond,
+}
+
+#[derive(Deserialize)]
+struct Beyond {
+    kind: String,
+    seam: Option<String>,
+    case: Option<String>,
+}
+
+/// **Why `run` holds no turn**: nobody talked, or what came was turned away
+/// before a turn began (contract section 2.8, a refusal at the seam
+/// `world`). A report of an answer is no message.
+fn no_turn(between: &[Between], run: Option<&str>) -> String {
+    let refused = between.iter().filter(|b| {
+        Some(b.run.as_str()) == run
+            && b.step.kind == "refusal"
+            && b.step.seam.as_deref() == Some("world")
+    });
+    let mut whys: Vec<String> = Vec::new();
+    let (mut came, mut more) = (0, false);
+    for case in refused.map(|b| b.step.case.as_deref()) {
+        let why = match case {
+            Some("report_other_run" | "report_unknown") => continue,
+            Some("more") => {
+                more = true;
+                continue;
+            }
+            Some("unreadable") => "the agent could not read it".to_owned(),
+            Some("load_refused") => "the agent's load had failed".to_owned(),
+            Some("no_model") => "the agent had no model".to_owned(),
+            Some("no_loop") => "the agent had no loop to answer it".to_owned(),
+            Some("prompt_hole") => {
+                "a part of the agent's standing instructions was missing".to_owned()
+            }
+            Some(other) => super::unshown::plain(other),
+            None => "the trace does not say why".to_owned(),
+        };
+        came += 1;
+        if !whys.contains(&why) {
+            whys.push(why);
+        }
+    }
+    let least = if more { "At least " } else { "" };
+    let came = match came {
+        0 if more => "Messages came and were turned away.".to_owned(),
+        0 => return NO_TURN.to_owned(),
+        1 => format!(
+            "{least}1 message came and was turned away: {}.",
+            whys.join(", ")
+        ),
+        n => format!(
+            "{least}{n} messages came and were turned away: {}.",
+            whys.join(", ")
+        ),
+    };
+    format!("No turn began in this conversation. {came}")
 }
 
 /// **One turn whole, and what its conversation opened under.** The words of

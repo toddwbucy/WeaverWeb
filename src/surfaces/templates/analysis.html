@@ -25,6 +25,9 @@
     {%- endfor %}
     {%- endif %}
     {%- endfor %}
+    {%- if let Some(line) = unchecked %}
+    <p class="did">{{ line }}</p>
+    {%- endif %}
     {%- if let Some(older) = older %}
     <a class="talk-head" href="{{ older }}">Older conversations</a>
     {%- endif %}

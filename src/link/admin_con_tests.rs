@@ -2434,6 +2434,9 @@ async fn the_verification_gets_only_what_remains_of_the_openings_bound() {
         .header_delay_ms
         .store(10_000, Ordering::SeqCst);
     con.wait("admitted again", |s| s.admitted).await;
+    // Read after it happened, by what the scheduler takes to wake this task:
+    // on a slow machine `verified` comes out shorter and never longer. The
+    // fault it is for lies 800 ms past the bound below.
     let admitted = chrono::Utc::now();
     let row = lab
         .wait_for(&id, "the door reported closed", |a| {

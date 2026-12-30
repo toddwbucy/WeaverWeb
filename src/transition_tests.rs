@@ -675,12 +675,20 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
     assert!(!shown_page.contains("show reads it"), "{shown_page}");
 }
 
-/// The next verb frame, on no clock of the test's: the writes before it have
-/// bounds of the server's, whose sum may pass any short wait, and the server
-/// closes a connection that it leaves without a frame.
+/// The next frame, or none where the server closed the connection. **A frame
+/// that never comes fails the test in a minute**, far past every bound of the
+/// server's before it, and holds no run.
+async fn read_unhurried(c: &mut Connector, what: &str) -> Option<ToClient> {
+    let read = tokio::time::timeout(std::time::Duration::from_secs(60), c.read()).await;
+    read.unwrap_or_else(|_| panic!("a minute without a frame, awaiting {what}"))
+}
+
+/// The next verb frame, on no short clock of the test's: the writes before it
+/// have bounds of the server's, whose sum may pass any short wait, and the
+/// server closes a connection that it leaves without a frame.
 async fn take_verb_unhurried(c: &mut Connector) -> (u64, String, Principal) {
     loop {
-        match c.read().await {
+        match read_unhurried(c, "a verb").await {
             Some(ToClient::Verb {
                 id,
                 verb,
@@ -736,7 +744,7 @@ async fn a_close_re_ask_never_stretches_the_silence_bound() {
     assert_eq!(verb, "show", "the re-ask");
     // admin-con says nothing more: the silence bound closes it.
     let refused = loop {
-        match o.admin_con.read().await {
+        match read_unhurried(&mut o.admin_con, "the close for silence").await {
             Some(ToClient::Refusal { reason }) => break reason,
             Some(_) => continue,
             None => panic!("closed without a refusal"),

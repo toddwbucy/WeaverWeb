@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use tokio::time::Instant;
 
 use super::analysis::{Seams, WAITS};
-use super::analysis_marks::{Asks, Judged, Mine, Pressed, Words, called};
+use super::analysis_marks::{Asks, Judged, Mine, Pressed, Words, called, were_shown};
 use super::gate::Session;
 use crate::analysis::{Failed, MarkKind};
 use crate::conversations::Conversation;
@@ -25,6 +25,10 @@ use crate::store::AgentId;
 const NOT_WRITTEN: &str = "This could not be written to the disk, so it is not saved. Weaver Web's own log says why: ask who keeps the server.";
 /// Said where the words are of a mark that went meanwhile, in another window.
 const GONE: &str = "This mark was taken back or replaced in another window, so these words are not saved. Press the mark to save it with them.";
+
+/// Said of a conversation whose trace is on its way out.
+const GOING: &str =
+    "The trace of this conversation is being dropped, so it takes no more marks. Nothing is saved.";
 
 /// Said where a box was written in another window since its page was drawn.
 fn written_meanwhile(unseen: &[(String, String)]) -> String {
@@ -59,6 +63,7 @@ enum Act {
 enum Lost {
     Program(Failed),
     Disk(std::io::Error),
+    Going,
 }
 
 /// The turn, the person and their agent's file.
@@ -68,6 +73,8 @@ struct Desk<'a> {
     conversation: &'a Conversation,
     turn: &'a str,
     person: &'a Session,
+    /// What the form carries of the words that its question showed.
+    shown: Option<&'a str>,
 }
 
 /// **What a form asks for, done**, or none where it names no act or no mark
@@ -102,6 +109,7 @@ pub(super) async fn press(
         conversation,
         turn,
         person,
+        shown: form.get("shown").map(String::as_str),
     };
     let sent = open.map_or_else(Default::default, |open| Words::sent(open, form));
     let changed = sent.1.clone();
@@ -116,6 +124,7 @@ pub(super) async fn press(
                     (StatusCode::CONFLICT, failed.said())
                 }
                 Lost::Program(failed) => (StatusCode::SERVICE_UNAVAILABLE, failed.said()),
+                Lost::Going => (StatusCode::CONFLICT, GOING.to_owned()),
                 Lost::Disk(e) => {
                     tracing::error!("a mark was not written: {}", e.kind());
                     (StatusCode::SERVICE_UNAVAILABLE, NOT_WRITTEN.to_owned())
@@ -181,6 +190,10 @@ impl Desk<'_> {
         let mut file = file
             .map_err(|_| Lost::Program(Failed::Busy))?
             .map_err(Lost::Disk)?;
+        // Asked with the file held, as [`crate::marks::Marks::goes`] says.
+        if self.seams.marks.is_going(self.id, &self.conversation.run) {
+            return Err(Lost::Going);
+        }
         let mut judged = self.standing(&file).await?;
         let words = called(kinds, &asked.mark);
         let own = open.is_some_and(|open| open.mark == asked.mark);
@@ -230,11 +243,15 @@ impl Desk<'_> {
             }
             Act::Back | Act::Gone => {
                 let mut goes = mine.words_of(asked);
+                let mut drops = Vec::new();
                 if own {
+                    // Words of another window's go too, though this one's
+                    // boxes were emptied over them.
+                    drops = goes.unseen(asked, &drawn, &changed);
                     goes = goes.with(changed.clone());
                 }
-                let drops = goes.named(asked);
-                if !drops.is_empty() && act == Act::Back {
+                drops.extend(goes.named(asked));
+                if self.asks_first(act, &drops) {
                     pressed.asks = Some(Asks {
                         mark: asked.mark.clone(),
                         back: true,
@@ -254,7 +271,7 @@ impl Desk<'_> {
                 if own {
                     drops.extend(taken.unseen(asked, &drawn, &changed));
                 }
-                if !drops.is_empty() && act == Act::Press {
+                if self.asks_first(act, &drops) {
                     pressed.asks = Some(Asks {
                         mark: asked.mark.clone(),
                         back: false,
@@ -275,6 +292,14 @@ impl Desk<'_> {
             }
         }
         Ok(())
+    }
+
+    /// **Whether these words are asked about before they go**: always at a
+    /// first press, and at a yes where the question showed others, since
+    /// another window may have written since it was drawn.
+    fn asks_first(&self, act: Act, drops: &[(String, String)]) -> bool {
+        let answered = matches!(act, Act::Sure | Act::Gone);
+        !(drops.is_empty() || answered && were_shown(drops, self.shown))
     }
 
     async fn standing(&self, file: &Writing) -> Result<Vec<Judged>, Lost> {

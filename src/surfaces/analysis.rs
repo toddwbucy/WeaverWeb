@@ -56,6 +56,9 @@ const NO_TURN: &str = "The trace holds no turn of this conversation.";
 /// Below the list, where one that is not open has marks, or where no mark
 /// could be held to a trace.
 const UNCHECKED: &str = "Only the marks of the open conversation are checked against its trace.";
+const OTHERS_UNREAD: &str = "The marks of the other conversations could not be read, so this list does not say which of them have any.";
+const NONE_READ: &str =
+    "The marks could not be read, so this list does not say which conversations have any.";
 const NONE_CHECKED: &str = "The marks in this list are not checked against their traces.";
 const NOT_ITS_TURN: &str = "This conversation holds no such turn.";
 
@@ -384,11 +387,13 @@ fn drawn(
 
 /// **What the marks file says beside the open turn**: the marks of its
 /// conversation, held to the trace; what the list says of every one, by the
-/// file alone; and the plan of a replay, where the turn is marked so. A list
-/// without marks says nothing of them: the column says why.
+/// file alone; and the plan of a replay, where the turn is marked so.
 struct Beside {
     judged: Result<Vec<Judged>, Failed>,
     list: Marked,
+    /// Whether the file alone could not be read, so that `list` holds none
+    /// but the open conversation's.
+    unread: bool,
     /// Whether `list` holds the open conversation's marks to its trace.
     held: bool,
     plan: Option<String>,
@@ -399,6 +404,7 @@ impl Beside {
         Beside {
             judged: Err(failed),
             list: Marked::default(),
+            unread: true,
             held: false,
             plan: None,
         }
@@ -422,11 +428,14 @@ async fn marks_of(
             return Beside::failed(Failed::NoMarks);
         }
     };
-    let all = every(seams, file.path()).await.unwrap_or_default();
+    let all = every(seams, file.path()).await;
+    let unread = all.is_err();
+    let all = all.unwrap_or_default();
     let Some(conversation) = open else {
         return Beside {
             judged: Ok(Vec::new()),
             list: Marked::of(kinds, all.iter()),
+            unread,
             held: false,
             plan: None,
         };
@@ -451,6 +460,7 @@ async fn marks_of(
         held: judged.is_ok(),
         judged,
         list,
+        unread,
         plan,
     }
 }
@@ -459,14 +469,18 @@ async fn marks_of(
 /// known. The marks file alone says it, and an agent without a mark needs no
 /// program.
 pub(super) async fn turns_marked(seams: &Seams, id: &AgentId, run: &str) -> Result<usize, Failed> {
-    let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
-    let broke = |e: std::io::Error| {
+    let read = async {
+        let file = seams.marks.read(id).await?;
+        let held = tokio::fs::metadata(file.path()).await?;
+        Ok((file, held.len()))
+    };
+    let read = deadline::before(read, Instant::now() + WAITS).await;
+    let read = read.map_err(|_| Failed::Busy)?;
+    let (file, held) = read.map_err(|e: std::io::Error| {
         tracing::error!("an agent's marks could not be read: {}", e.kind());
         Failed::NoMarks
-    };
-    let file = file.map_err(|_| Failed::Busy)?.map_err(broke)?;
-    let held = tokio::fs::metadata(file.path()).await.map_err(broke)?;
-    if held.len() == 0 {
+    })?;
+    if held == 0 {
         return Ok(0);
     }
     let all = every(seams, file.path()).await?;
@@ -625,6 +639,7 @@ async fn draw(
         true => Beside {
             judged: Ok(Vec::new()),
             list: Marked::default(),
+            unread: false,
             held: false,
             plan: None,
         },
@@ -637,6 +652,7 @@ async fn draw(
     let Beside {
         judged,
         list,
+        unread,
         held,
         plan,
     } = beside;
@@ -727,7 +743,12 @@ async fn draw(
         newer: newer.then(|| format!("/workbench/analysis/{agent}")),
         open: opened,
         said,
-        unchecked: unheld.then_some(if held { UNCHECKED } else { NONE_CHECKED }),
+        unchecked: match (unread, held) {
+            (true, true) => Some(OTHERS_UNREAD),
+            (true, false) => Some(NONE_READ),
+            (false, true) => unheld.then_some(UNCHECKED),
+            (false, false) => unheld.then_some(NONE_CHECKED),
+        },
         go,
         side,
     })

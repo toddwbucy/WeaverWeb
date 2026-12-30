@@ -167,15 +167,17 @@ async fn the_program_is_ended_past_its_time_and_its_size() {
     let ran = dir.path().join("ran");
     let marker = dir.path().join("marker");
     script(&marker, &format!("echo x > {}; echo '{{}}'", ran.display()));
+    // Both places are held until the third is answered, however long it takes.
+    let program = standing(&dir, "exec /bin/sleep 60", LONG * 3, 4096);
     let third = program
         .beside_it(marker)
         .waiting(Duration::from_millis(500));
-    let after = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        third.ask(&args, None).await
+    let busy = async { tokio::join!(program.ask(&args, None), program.ask(&args, None)) };
+    let told = tokio::select! {
+        biased;
+        ended = busy => panic!("the places were given up: {ended:?}"),
+        told = third.ask(&args, None) => told,
     };
-    let busy = (program.ask(&args, None), program.ask(&args, None));
-    let (_, _, told) = tokio::join!(busy.0, busy.1, after);
     assert_eq!(told, Err(Failed::Busy));
     assert!(!ran.exists(), "nothing was started");
 

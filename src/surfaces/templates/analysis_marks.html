@@ -21,6 +21,7 @@
     {%- if let Some(q) = marks.question %}
     <div class="mark-ask" role="alert">
       <p>{{ q.says }}</p>
+      <input type="hidden" name="shown" value="{{ q.shown }}">
       {%- for (name, text) in q.drops %}
       <p><b>{{ name }}</b> <span class="said">{{ text }}</span></p>
       {%- endfor %}

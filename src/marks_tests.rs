@@ -5,7 +5,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
-use crate::marks::{MOST_LINE, Marks, kept};
+use crate::marks::{Known, MOST_LINE, Marks, kept, written};
 use crate::store::AgentId;
 use crate::test_dir::tempdir;
 
@@ -116,7 +116,8 @@ async fn no_line_is_added_while_the_file_is_read() {
 /// **A line that did not reach the disk leaves nothing of itself**, and its
 /// failure is the answer. One that did stays.
 ///
-/// Perturbation (measured 2026-12-30): leave what reached the file, and the part line stands.
+/// Perturbations (measured 2026-12-30): leave what reached the file, and the part line stands;
+/// forget the place where the cutting failed, and nothing cuts the file there later.
 #[test]
 fn a_line_that_failed_on_its_way_is_cut_off_again() {
     let dir = tempdir().unwrap();
@@ -124,11 +125,60 @@ fn a_line_that_failed_on_its_way_is_cut_off_again() {
     std::fs::write(&path, "{\"a\":1}\n{\"b\"").unwrap();
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
-    let failed = kept(&file, 8, Err(full)).unwrap_err();
+    let mut known = Known::default();
+    let failed = kept(&file, 8, &mut known, Err(full)).unwrap_err();
     assert_eq!(failed.kind(), std::io::ErrorKind::StorageFull);
     assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\":1}\n");
-    kept(&file, 0, Ok(())).unwrap();
+    assert_eq!(known.ends, None);
+    // One that cannot be cut off leaves the place where the file ends.
+    let shut = std::fs::File::open(&path).unwrap();
+    let failed = std::io::Error::other("no disk");
+    kept(&shut, 4, &mut known, Err(failed)).unwrap_err();
+    assert_eq!(known.ends.take(), Some(4));
+    kept(&file, 0, &mut known, Ok(())).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\":1}\n");
+}
+
+/// **A line that failed and could not be cut off again is never read**: it is
+/// cut before the program is given the file, and before the next line. The
+/// newline is written only after its line is on the disk, so that to a later
+/// start a line whose own sync failed is a part line.
+///
+/// Perturbations (measured 2026-12-30): read a file whose last line is whole as it stands, and the
+/// line that was not kept is read; write the newline with the line, and it
+/// stands before the line is on the disk.
+#[tokio::test]
+async fn a_line_that_was_not_kept_is_not_read_though_its_cutting_failed() {
+    let dir = tempdir().unwrap();
+    let marks = Marks::at(dir.path().join("marks"));
+    let one = agent('1');
+    marks.add(&one, "{\"a\":1}").await.unwrap();
+    let path = marks.path(&one);
+    let text = || std::fs::read_to_string(&path).unwrap();
+    let whole = "{\"a\":1}\n{\"b\":2}\n";
+    for add in [false, true] {
+        std::fs::write(&path, whole).unwrap();
+        marks.left_past(&one, 8).await;
+        if add {
+            marks.add(&one, "{\"c\":3}").await.unwrap();
+            assert_eq!(text(), "{\"a\":1}\n{\"c\":3}\n");
+        } else {
+            drop(marks.read(&one).await.unwrap());
+            assert_eq!(text(), "{\"a\":1}\n");
+        }
+    }
+    // It was cut once, and what stands now stays.
+    std::fs::write(&path, whole).unwrap();
+    drop(marks.read(&one).await.unwrap());
+    assert_eq!(text(), whole);
+
+    let mut file = Vec::new();
+    let fails = |_: &Vec<u8>| Err(std::io::Error::other("no disk"));
+    written(&mut file, "{}", fails).unwrap_err();
+    assert_eq!(file, b"{}");
+    file.clear();
+    written(&mut file, "{}", |_| Ok(())).unwrap();
+    assert_eq!(file, b"{}\n");
 }
 
 /// **The file is looked at before each reading**: one that is gone since the

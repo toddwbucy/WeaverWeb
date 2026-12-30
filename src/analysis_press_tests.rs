@@ -54,6 +54,27 @@ pub(crate) async fn answered(
     (status, headers, text)
 }
 
+/// The page over a program that does `body` first, and the real one's work
+/// where that ends in nothing.
+pub(crate) fn stood_in(o: &mut Operated, program: &std::path::Path, body: &str) {
+    let real = std::env::var("WEAVER_ANALYSIS").unwrap();
+    crate::test_dir::script(program, &format!("{body}\nexec '{real}' \"$@\"\n"));
+    let policy = crate::surfaces::gate::Policy {
+        origin: Some(ORIGIN.to_owned()),
+        idle: std::time::Duration::from_secs(3600),
+        absolute: std::time::Duration::from_secs(12 * 3600),
+        write_bound: std::time::Duration::from_secs(60),
+        standing: None,
+    };
+    let seams = crate::surfaces::analysis::Seams::new(
+        policy,
+        crate::analysis::Program::at(program.to_owned()),
+        o.rig.trace_store(),
+        crate::marks::Marks::at(o.rig.marks_dir()),
+    );
+    o.rig.app = crate::surfaces::analysis::routes(seams).with_state(o.rig.store().clone());
+}
+
 pub(crate) async fn pressed(o: &Operated, fields: &[(&str, &str)]) -> String {
     let (status, column) = pressed_by(o, &o.bea_session, form(fields)).await;
     assert_eq!(status, StatusCode::OK, "{fields:?}: {column}");
@@ -82,6 +103,17 @@ fn boxed(column: &str, member: &str) -> String {
     let after = after.unwrap_or_else(|| panic!("no box {member}: {column}"));
     let text = after.split_once(">\n").unwrap().1;
     crate::loop_tests::decoded(text.split("</textarea>").next().unwrap())
+}
+
+/// What the question's form carries of the words that it shows.
+fn shown(column: &str) -> String {
+    let field = column.split(r#"name="shown" value=""#).nth(1);
+    let field = field.unwrap_or_else(|| panic!("no question: {column}"));
+    field.split('"').next().unwrap().to_owned()
+}
+
+fn yes_to<'a>(fields: &[(&'a str, &'a str)], shown: &'a str) -> Vec<(&'a str, &'a str)> {
+    [fields, &[("shown", shown)]].concat()
 }
 
 /// **One press saves a mark at once**, with who made it, and the page stays
@@ -191,7 +223,8 @@ async fn words_go_with_every_press_and_none_is_dropped_unasked() {
     assert!(on(&stays, "incorrect"));
     assert_eq!(kept(&o).len(), before);
 
-    let right = pressed(&o, &[("sure", "correct"), ("open", "incorrect")]).await;
+    let yes = [("sure", "correct"), ("open", "incorrect")];
+    let right = pressed(&o, &yes_to(&yes, &shown(&asks))).await;
     assert!(on(&right, "correct") && !on(&right, "incorrect") && on(&right, "replay"));
     assert_eq!(boxed(&right, "note"), "  two\nlines");
     assert_eq!(kept(&o).last().unwrap()["note"], "  two\nlines");
@@ -219,7 +252,7 @@ async fn words_go_with_every_press_and_none_is_dropped_unasked() {
     assert_eq!(kept(&o).len(), before);
     let mut gone = typed;
     gone[0].0 = "gone";
-    let gone = pressed(&o, &gone).await;
+    let gone = pressed(&o, &yes_to(&gone, &shown(&asks))).await;
     holds(&gone, &["Right is taken back."]);
     assert!(!on(&gone, "correct"));
     assert_eq!(kept(&o).len(), before + 1);
@@ -282,7 +315,8 @@ async fn words_from_a_page_drawn_earlier_take_nothing_back() {
     let column = pressed(&o, &anew).await;
     assert_eq!(boxed(&column, "note"), "third window");
 
-    pressed(&o, &[("gone", "incorrect")]).await;
+    let asks = pressed(&o, &[("back", "incorrect")]).await;
+    pressed(&o, &yes_to(&[("gone", "incorrect")], &shown(&asks))).await;
     let before = kept(&o).len();
     let (status, gone) = pressed_by(&o, &o.bea_session, form(&one)).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -326,9 +360,77 @@ async fn words_from_a_page_drawn_earlier_take_nothing_back() {
     assert_eq!(boxed(&asks, "note"), "of Wrong");
     assert_eq!(kept(&o).len(), before);
     late[0].0 = "sure";
-    let column = pressed(&o, &late).await;
+    let column = pressed(&o, &yes_to(&late, &shown(&asks))).await;
     assert!(on(&column, "incorrect") && !on(&column, "correct"));
     assert_eq!(boxed(&column, "note"), "of Wrong");
+}
+
+/// **A yes is to the words that the question showed**: where another window
+/// wrote others since, those are asked about first, and nothing goes. The
+/// same holds for a box that was emptied over words it never showed.
+///
+/// Perturbations (measured 2026-12-30): take a mark back without the words that its boxes did not
+/// show, and the other window's go unasked; take any yes as one to all words,
+/// and the later ones go by it.
+#[tokio::test]
+async fn a_yes_is_to_the_words_that_were_shown() {
+    let Some(o) = talked("a_yes_is_to_the_words").await else {
+        return;
+    };
+    let writes = async |member: &str, was: &str, text: &str| {
+        let (was_of, text_of) = (format!("was-{member}"), format!("text-{member}"));
+        let fields = [
+            ("save", "incorrect"),
+            ("open", "incorrect"),
+            (was_of.as_str(), was),
+            (text_of.as_str(), text),
+        ];
+        pressed(&o, &fields).await;
+    };
+    pressed(&o, &[("press", "incorrect")]).await;
+    writes("note", "", "old").await;
+    writes("note", "old", "new").await;
+    let before = kept(&o).len();
+    let emptied = [
+        ("back", "incorrect"),
+        ("open", "incorrect"),
+        ("was-note", "old"),
+        ("text-note", ""),
+    ];
+    let asks = pressed(&o, &emptied).await;
+    holds(
+        &asks,
+        &["These words go when Wrong is taken back: Note new"],
+    );
+    assert_eq!(kept(&o).len(), before);
+
+    // Another window writes between the question and its answer.
+    for (first, yes, says) in [
+        ("back", "gone", "These words go when Wrong is taken back:"),
+        ("press", "sure", "Right takes the place of Wrong"),
+    ] {
+        let mark = if first == "back" {
+            "incorrect"
+        } else {
+            "correct"
+        };
+        let column = pressed(&o, &[("press", "incorrect")]).await;
+        writes("right_answer", &boxed(&column, "right_answer"), "Monday").await;
+        let asks = pressed(&o, &[(first, mark)]).await;
+        holds(&asks, &[says, "Monday"]);
+        writes("right_answer", "Monday", "Friday").await;
+        let before = kept(&o).len();
+        let again = pressed(&o, &yes_to(&[(yes, mark)], &shown(&asks))).await;
+        holds(&again, &[says, "Friday"]);
+        assert_eq!(
+            kept(&o).len(),
+            before,
+            "{yes}: nothing goes by an older yes"
+        );
+        let done = pressed(&o, &yes_to(&[(yes, mark)], &shown(&again))).await;
+        assert!(!on(&done, "incorrect"), "{yes}: {done}");
+        assert_eq!(kept(&o).len(), before + 1);
+    }
 }
 
 /// **The list counts a mark of the open conversation only where its trace
@@ -379,6 +481,43 @@ async fn the_list_says_which_marks_are_not_checked() {
         ],
     );
     lacks(&unread, &[UNCHECKED]);
+}
+
+/// **A list whose marks could not be read says so**, and draws no
+/// conversation as one without a mark: the open one's are asked for apart,
+/// so they may be there though the others' are not.
+///
+/// Perturbation (measured 2026-12-30): say nothing of an ask that failed, and the other
+/// conversation reads as one without a mark.
+#[tokio::test]
+async fn a_list_without_the_others_marks_says_so() {
+    let Some(mut o) = talked("a_list_without_the_others").await else {
+        return;
+    };
+    pressed(&o, &[("press", "correct")]).await;
+    let first = form_of(FIRST, "t-1", &[("press", "correct")]);
+    pressed_by(&o, &o.bea_session, first).await;
+    let dir = crate::test_dir::tempdir().unwrap();
+    // The first fails at the file alone, the second at the trace as well.
+    for (n, (fails, says)) in [
+        (
+            r#"[ "$1$#" = marks2 ]"#,
+            "The marks of the other conversations could not be read,",
+        ),
+        (
+            r#"[ "$1" = marks ]"#,
+            "The marks could not be read, so this list",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let program = dir.path().join(format!("stand-in-{n}"));
+        stood_in(&mut o, &program, &format!("{fails} && exit 3"));
+        let open = page(&o, &turn(SECOND, "t-1")).await;
+        holds(&open, &[says]);
+        assert_eq!(open.contains("1 marked"), n == 0, "{open}");
+    }
 }
 
 /// **A press runs to its end though nobody waits for it**: a person who

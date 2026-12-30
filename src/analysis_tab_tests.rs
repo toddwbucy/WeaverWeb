@@ -83,10 +83,15 @@ pub(crate) async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after
 pub(crate) async fn talked(test: &str) -> Option<Operated> {
     installed(test)?;
     let o = operated(&["show"]).await?;
-    for (run_n, run) in [(1, FIRST), (2, SECOND)] {
-        laid(&o, run_n, run, &chained(run, &events(run), true), "").await;
-    }
+    talk_laid(&o).await;
     Some(o)
+}
+
+/// Both runs of the talk, laid in the rig's trace store.
+pub(crate) async fn talk_laid(o: &Operated) {
+    for (run_n, run) in [(1, FIRST), (2, SECOND)] {
+        laid(o, run_n, run, &chained(run, &events(run), true), "").await;
+    }
 }
 
 pub(crate) async fn asked(o: &Operated, query: &str, session: &str) -> (StatusCode, String) {

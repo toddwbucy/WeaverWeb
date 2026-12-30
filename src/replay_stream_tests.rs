@@ -26,6 +26,7 @@ async fn made(o: &Operated, program: &Program, run: &str, turn: &str) -> Result<
         &id,
         &conversation,
         turn,
+        crate::replay_stream::drawn()?,
     )
     .await
 }
@@ -84,7 +85,8 @@ async fn a_stream_is_made_up_to_its_turn() {
     let up_to_one = [of_first, of_second(None), of_second(Some("t-1"))];
     assert_eq!(held(&stream), up_to_one);
 
-    // Turn 2 was stopped, which the program leaves out. The talk has a fourth.
+    // The model was asked nothing in turn 2, so the program leaves it out. The
+    // talk has a fourth.
     let longer = made(&o, &program, SECOND, "t-3").await.unwrap();
     let up_to_three = [&up_to_one[..], &[of_second(Some("t-3"))]].concat();
     assert_eq!(held(&longer), up_to_three);

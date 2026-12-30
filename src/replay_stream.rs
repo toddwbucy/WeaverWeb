@@ -9,7 +9,8 @@
 //! no disk, no log and no audit record: those name the run, the turn, the bytes
 //! and the digest. No rule of the stream is this server's: what it holds is
 //! the program's. Whether its turn can be replayed is the plan's to say, since a
-//! turn that was stopped is left out of a stream and not refused.
+//! turn in which the model was asked nothing is left out of a stream and not
+//! refused.
 
 use std::path::Path;
 
@@ -80,6 +81,17 @@ impl Stream {
     }
 }
 
+/// **A name for one stream**, drawn anew each time: a name that an agent may
+/// have seen is not used again.
+pub fn drawn() -> Result<String, Failed> {
+    let mut drawn = [0; 8];
+    getrandom::fill(&mut drawn).map_err(|e| {
+        tracing::error!("a replay's stream was not made: no name was drawn: {e}");
+        Failed::Broke("no name was drawn".to_owned())
+    })?;
+    Ok(format!("replay-{:016x}", u64::from_be_bytes(drawn)))
+}
+
 /// What `chat` says of the run, in its line `run`.
 #[derive(Deserialize)]
 struct Run {
@@ -89,7 +101,7 @@ struct Run {
 }
 
 /// **The stream of `conversation` up to `turn`**, under a session name that no
-/// other stream had: a name that an agent may have seen is not used again.
+/// other stream had ([`drawn`]).
 /// The runs that hold its standing instructions, by the program's word, are
 /// handed over with it.
 pub async fn make(
@@ -99,6 +111,7 @@ pub async fn make(
     id: &AgentId,
     conversation: &Conversation,
     turn: &str,
+    session: String,
 ) -> Result<Stream, Failed> {
     let broke = |how: &str| {
         tracing::error!("a replay's stream was not made: {how}");
@@ -120,9 +133,6 @@ pub async fn make(
     })?;
     let records = beside.iter().chain([conversation]);
     let records = records.map(|c| c.record(dir, id)).collect();
-    let mut drawn = [0; 8];
-    getrandom::fill(&mut drawn).map_err(|e| broke(&format!("no name was drawn: {e}")))?;
-    let session = format!("replay-{:016x}", u64::from_be_bytes(drawn));
     let cut = format!("{run}:{through}");
     // `-` is the program's word for its standard output.
     let options = ["-", "--diagnostic", "--through", &cut, "--as", &session];

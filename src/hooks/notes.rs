@@ -368,6 +368,7 @@ fn said(action: &str) -> &'static str {
         "lay-schema" => "the schema was laid",
         "install-state" => "Install state was answered",
         "install-tables" => "Install tables was answered",
+        "replay" => "a replay was asked for",
         a if a.starts_with("loop save") => "a loop version was saved",
         _ => "an act was answered",
     }

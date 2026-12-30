@@ -64,6 +64,7 @@ use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
     TupleWrite,
 };
+use crate::link::replay_crossing::{self, Crossings, Moved, ReplayAsk};
 use crate::link::state_install::{SchemaLay, StateInstall, TablesInstall};
 use crate::link::state_seed::StateSeed;
 use crate::store::access::{shared_hold, verbs_granted_in};
@@ -610,6 +611,14 @@ struct LiveConnection {
     /// names, since one built before the names would drop them and lay
     /// `default`.
     named: bool,
+    /// **Whether this connection takes a replay** (Spec 7.16): its hello
+    /// stated [`capability::REPLAY`], which admin-con states only where its
+    /// service opened at the operator contract's version 13, as `holds` is
+    /// held.
+    replays: bool,
+    /// **The replays' streams on their way over this connection** (Spec
+    /// 7.16), gone with it.
+    crossings: Crossings,
     /// **Whether this connection takes `trace_full`** (Spec 7.11): its hello
     /// stated [`capability::FEED`], as `loops` is held.
     feeds: bool,
@@ -743,6 +752,12 @@ enum Expect {
     /// `tables_installed`, naming the digest and the size sent and a save
     /// point (Spec 7.12; section 8.18).
     TablesInstalled(String, usize),
+    /// `replaying`, naming the session and the source sent, the second
+    /// trace's run and the turns to feed (Spec 7.16; section 8.21).
+    Replaying {
+        source: crate::link::replay::Source,
+        session: String,
+    },
 }
 
 /// The connection's map from an ask's id to its record.
@@ -1095,6 +1110,9 @@ pub enum Act {
     /// **The tables installed alone** (Spec 7.12; section 8.18, version 9),
     /// by `install-tables`.
     InstallTables(TablesInstall),
+    /// **A recorded run fed to the agent again** (Spec 7.16; section 8.21,
+    /// version 13), by `replay`: the ask alone, its stream after it in parts.
+    Replay(ReplayAsk),
 }
 
 /// **A channel's conversation to set** (Spec 7.12; the contract's section
@@ -1199,6 +1217,8 @@ enum Needs {
     Named,
     /// A channel's conversation (Spec 7.12).
     Conversation,
+    /// A replay (Spec 7.16).
+    Replay,
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1408,7 +1428,8 @@ impl Act {
             | Act::ListLoops
             | Act::RemoveLoop(..)
             | Act::SetConversation(_)
-            | Act::InstallTables(_) => Plane::Admin,
+            | Act::InstallTables(_)
+            | Act::Replay(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
@@ -1447,6 +1468,10 @@ impl Act {
             Act::InstallTables(install) => {
                 Expect::TablesInstalled(install.sha256.clone(), install.bytes.len())
             }
+            Act::Replay(ask) => Expect::Replaying {
+                source: ask.source(),
+                session: ask.stream().session.clone(),
+            },
             Act::GateRequest => Expect::GateRequest,
             Act::GateAdopt(_) => Expect::GateAdopted,
             Act::InstallPrompt(install) => {
@@ -1503,7 +1528,7 @@ impl Act {
     /// `install-state` do (Spec 7.9), and version 9's three lines (the
     /// contract's sections 8.17 and 8.18). A plain `restore` stays a verb.
     fn is_typed_line_as_verb(&self) -> bool {
-        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables" | "set-conversation" | "remove-loop"))
+        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables" | "set-conversation" | "remove-loop" | "replay"))
     }
 
     /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
@@ -1522,6 +1547,7 @@ impl Act {
             Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
             Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(..) => Some(Needs::Named),
             Act::SetConversation(_) => Some(Needs::Conversation),
+            Act::Replay(_) => Some(Needs::Replay),
             _ => None,
         }
     }
@@ -1578,6 +1604,7 @@ impl Act {
                 })
             }
             Act::HeldTurn(held, _) => Some(Beside::Held(held.clone())),
+            Act::Replay(ask) => Some(Beside::Replay(ask.clone())),
             _ => None,
         }
     }
@@ -1605,6 +1632,7 @@ impl Act {
             Act::RemoveLoop(..) => "remove-loop",
             Act::SetConversation(_) => "set-conversation",
             Act::InstallTables(_) => "install-tables",
+            Act::Replay(_) => "replay",
         }
     }
 
@@ -1702,6 +1730,12 @@ impl Act {
                 sha256,
                 bytes: WireBytes::of(&bytes),
             },
+            Act::Replay(ask) => ask.frame(
+                id,
+                Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+            ),
             Act::GateRequest => ToClient::GateRequest {
                 id,
                 principal: Principal::Person {
@@ -1839,6 +1873,9 @@ enum Beside {
     },
     /// A held turn's answer: the line, and the run and turn it names.
     Held(HeldTurnAnswer),
+    /// A replay: the run and the turn, the second trace's name, and the
+    /// stream's size and digest, never its text.
+    Replay(ReplayAsk),
 }
 
 /// **What a person's answer to a held turn came to** within the page's
@@ -2234,13 +2271,13 @@ pub enum AskPoint {
 type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 /// The most verbs a ceiling may name, and the longest name: the hello is
-/// bounded like every frame's content (Spec 8). Twenty-three, every line a
-/// grants answer may name at the operator contract's version 10 (its
-/// sections 8.3 and 8.9), which admin-con speaks; a test pins the two
+/// bounded like every frame's content (Spec 8). Twenty-four, every line a
+/// grants answer may name at the operator contract's version 13 (its
+/// section 8.21), which admin-con speaks; a test pins the two
 /// together, so a later version's lines move it in the same act. A bound
 /// that loosens refuses no hello it admitted before, and no stored row
 /// holds it.
-pub(crate) const CEILING_BOUND: usize = 23;
+pub(crate) const CEILING_BOUND: usize = 24;
 const VERB_NAME_BOUND: usize = 32;
 
 /// What landing a verb's answer did: wrote an observation on the row,
@@ -2537,6 +2574,9 @@ struct Inner {
     /// **Each agent's held turn, read from its trace** (Spec 6.3, 7.10):
     /// in memory alone, rebuilt from the backfill at a restart.
     holds: crate::link::hold::Holds,
+    /// **What each agent last said of a replay** (Spec 7.16), in memory
+    /// alone: the admission's `show` says it anew after a restart.
+    replays_seen: watch::Sender<HashMap<AgentId, crate::replay_ask::Seen>>,
     /// The gap before a held turn's answer is asked again on `busy`, in
     /// milliseconds: `HOLD_REASK`, which a test shortens.
     hold_reask_ms: AtomicU64,
@@ -2986,6 +3026,7 @@ impl Listener {
                 pauses: Mutex::new(Vec::new()),
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
                 holds: crate::link::hold::Holds::default(),
+                replays_seen: watch::Sender::new(HashMap::new()),
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
             }),
         };
@@ -3485,6 +3526,30 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.holds)
+    }
+
+    /// **Whether the agent's admin connection takes a replay** (Spec 7.16):
+    /// its hello stated [`capability::REPLAY`]. `None` where no admitted admin
+    /// connection stands.
+    pub fn takes_replays(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.replays)
+    }
+
+    /// **What each agent last said of a replay** (Spec 7.16), as it is said:
+    /// an agent that said nothing since this server started is not in it.
+    pub fn replays_seen(&self) -> watch::Receiver<HashMap<AgentId, crate::replay_ask::Seen>> {
+        self.inner.replays_seen.subscribe()
+    }
+
+    /// **Whether a stream is on its way to the agent.**
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn crosses(&self, agent: &AgentId) -> bool {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .is_some_and(|c| !c.crossings.is_empty())
     }
 
     /// **Whether a person's "Read the grants again" would close the
@@ -5673,6 +5738,14 @@ impl Inner {
                     )
                     .await
                 }
+                Beside::Replay(ask) => {
+                    deadline::before(
+                        self.store
+                            .record_replay_ask(first, agent, person, ask.stream()),
+                        deadline,
+                    )
+                    .await
+                }
             };
             match recorded {
                 Ok(Ok(())) => {}
@@ -5722,12 +5795,13 @@ impl Inner {
                     );
                     (
                         conn.pending.clone(),
+                        conn.crossings.clone(),
                         conn.asks.clone(),
                         conn.fingerprint.clone(),
                     )
                 })
         };
-        let Some((pending, asks, over)) = found else {
+        let Some((pending, crossings, asks, over)) = found else {
             return Err(VerbError::Lost);
         };
         unsent.pending = Some(pending.clone());
@@ -5753,6 +5827,11 @@ impl Inner {
                 return Err(VerbError::Overtaken);
             }
         } else {
+            // **Nothing is owed under a replay's ask before it goes**, so one
+            // that never leaves keeps no stream.
+            if let Act::Replay(ask) = &act {
+                crossings.begin(id, ask);
+            }
             permit.send(act.frame(id, &asker.person_id));
         }
         unsent.disarm();
@@ -5994,6 +6073,17 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the named capability".into(),
+            ));
+        }
+        // **A replay only of a connection that stated `replay`** (Spec 7.16),
+        // on the same ground: a service below version 13 has no such line.
+        if needs == Some(Needs::Replay) && !conn.replays {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the replay capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -7256,6 +7346,15 @@ impl Answer {
                     )
                 }
             }
+            Expect::Replaying { source, session } => {
+                if answer.is_some_and(|a| replay_crossing::names_it(a, source, session)) {
+                    Ok(())
+                } else {
+                    Err(
+                        "its replaying does not name the session and the source sent, a replay's run and its turns",
+                    )
+                }
+            }
             // **The answer names the save point asked** (the Planner's
             // ruling of 2026-12-05): admin's `RestoreNamed` carries the
             // asked line's published `name` and its digest as `save_point`
@@ -7278,6 +7377,19 @@ impl Answer {
                 }
             }
         }
+    }
+
+    /// **What a replay's refusal says beside its word is let go** (Spec 7.16):
+    /// the root program's own reading of a stream may quote a line of it, and
+    /// the answer goes on to an alert, a page and the log.
+    fn kept_to_its_word(mut self) -> Answer {
+        if let Answer::Outcome(outcome) = &mut self
+            && outcome.verb == "replay"
+        {
+            outcome.stderr = None;
+            outcome.raw_stdout = None;
+        }
+        self
     }
 
     /// **The save point an answer at exit 0 names**, which the door has
@@ -7601,9 +7713,10 @@ const GATE_ENTRY_SOURCES: [&str; 1] = ["gate-con"];
 
 /// **The kinds of admin's answer** (`weaver-types` `LifecycleAnswer`, at
 /// `toddwbucy/WeaverAgent` `ba3eb4e`), disjoint from the refusal's by the
-/// floor's own rule: a box line whose outcome is one of these is a success
+/// floor's own rule, and `replaying` of the operator contract's section
+/// 8.21: a box line whose outcome is one of these is a success
 /// and the log's alone, and any other is a refusal.
-const ANSWER_KINDS: [&str; 14] = [
+const ANSWER_KINDS: [&str; 15] = [
     "ready",
     "left",
     "save_point_taken",
@@ -7618,6 +7731,7 @@ const ANSWER_KINDS: [&str; 14] = [
     "validated",
     "in_transition",
     "state",
+    "replaying",
 ];
 
 /// What an entry is, as the door checked it.
@@ -9369,6 +9483,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::NAMED));
+    // **A replay goes only to an admin-con that states `replay`** (Spec
+    // 7.16).
+    let replays = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::REPLAY));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -9383,6 +9503,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     let incarnation = (inner.epoch << 32) | inner.next_incarnation.fetch_add(1, Ordering::Relaxed);
     let pending = Arc::new(Mutex::new(HashMap::new()));
     let asks: Asks = Arc::new(Mutex::new(HashMap::new()));
+    let crossings = Crossings::default();
     let key = (agent.agent_id.clone(), plane);
     // **The admission is a committing write bounded by the hello's deadline**
     // (Spec 8, #151): never polled past it, so a commit not sent by then is
@@ -9442,6 +9563,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         holds,
                         conversations,
                         named,
+                        replays,
+                        crossings: crossings.clone(),
                         feeds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
@@ -10427,6 +10550,44 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     }
                     resolve(&pending, id, answer.into_frame(id));
                 }
+                (Plane::Admin, FromClient::ReplayHeld { id, n }) => {
+                    // **The next part goes once the one before it is held**
+                    // (Spec 7.16), through the one write path, so a frame of
+                    // any other ask waits behind one part at most.
+                    match crossings.held(id, n) {
+                        Moved::Part(n, bytes) => {
+                            let part = ToClient::ReplayPart { id, n, bytes };
+                            if let Err(why) = enqueue(&tx, part, inner.silence, &mut close_rx).await
+                            {
+                                reason = why;
+                                break;
+                            }
+                        }
+                        Moved::Whole => {
+                            tracing::info!("{}: a replay's stream is held whole", agent.agent_id)
+                        }
+                        Moved::Late => tracing::warn!(
+                            "{}: a part of a replay was held later than a part is waited for, so no more of it goes",
+                            agent.agent_id
+                        ),
+                        Moved::None => {}
+                        Moved::OutOfOrder { sent } => {
+                            tracing::warn!(
+                                "link from {peer}: {} (admin) holds {n} parts of a replay where {sent} went, refused",
+                                agent.agent_id
+                            );
+                            send(
+                                &tx,
+                                ToClient::Refusal {
+                                    reason: Refusal::Malformed,
+                                },
+                            )
+                            .await;
+                            reason = "refused as malformed";
+                            break;
+                        }
+                    }
+                }
                 (Plane::Admin, FromClient::Verb { id, outcome, error }) => {
                     // **An answer's shape is checked once, here at the door,
                     // against the contract and the ask it answers** (Spec
@@ -10467,7 +10628,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 asked.first,
                                 asked.principal,
                                 asked.verb,
-                                answer,
+                                answer.kept_to_its_word(),
                                 asked.at,
                                 asked.keeps,
                             )),
@@ -10496,6 +10657,19 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         }
                     };
                     let is_admission = admission_show.is_some_and(|(ask, _)| ask == id);
+                    // **Whatever came of a replay's ask, no part of its stream
+                    // is owed after its answer** (`weaver-link-Spec` section
+                    // 5.5).
+                    crossings.end(id);
+                    // **What the answer says of a replay that stands** (Spec
+                    // 7.16), whoever asked it.
+                    if let Answer::Outcome(outcome) = &answer
+                        && outcome.exit_code == Some(0)
+                        && let Some(said) = outcome.answer.as_ref()
+                        && let Some(replay) = crate::replay_ask::said_of(&verb, said)
+                    {
+                        inner.saw_replay(&agent.agent_id, replay);
+                    }
                     // **A held turn's answer and a `show` clear the hold**
                     // (Spec 6.3, 7.10; the contract's section 8.17): a
                     // `not_held` naming it, and a `show` asked after the
@@ -11331,6 +11505,7 @@ fn frame_name(frame: &FromClient) -> &'static str {
         FromClient::Feed { .. } => "feed",
         FromClient::FeedIdle { .. } => "feed_idle",
         FromClient::FeedGone { .. } => "feed_gone",
+        FromClient::ReplayHeld { .. } => "replay_held",
     }
 }
 
@@ -11418,6 +11593,15 @@ impl Inner {
         } else {
             Landing::Failed
         }
+    }
+
+    /// What the agent says of a replay, kept as the last word.
+    fn saw_replay(&self, agent: &AgentId, replay: crate::replay_ask::Named) {
+        let at = tokio::time::Instant::now();
+        let seen = crate::replay_ask::Seen { at, replay };
+        self.replays_seen.send_modify(|all| {
+            all.insert(agent.clone(), seen);
+        });
     }
 
     /// The constituents a `show` answer names, `None` where it names none or
@@ -11515,6 +11699,12 @@ impl Inner {
         // recorded run that is fed again or played on loses nothing** (Spec
         // 7.13): the agent's own next load lands what still waits.
         let own = event.run.as_deref().and_then(ReplayKind::named).is_none();
+        // **A replay's own unload ends it** (Spec 7.16), whoever asked it. The
+        // line of an earlier run, landed late, says nothing of the one that
+        // stands.
+        if kind.as_deref() == Some("unload") && !own && !behind {
+            self.saw_replay(agent, crate::replay_ask::Named::None);
+        }
         if kind.as_deref() == Some("load")
             && own
             && let Some(reset) = payload.as_ref().and_then(|p| p.get("reset"))

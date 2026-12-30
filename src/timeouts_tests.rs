@@ -138,8 +138,9 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the connections' tasks, abandoned past it, the warning counting them
     ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),     // the decision, 202 pending
-    ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
-    ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
+    ("src/surfaces/analysis_replay.rs", "settled", Reads), // the agent's next `show`, after an answer that was lost
+    ("src/surfaces/loop_install.rs", "install", Join),     // the install, 202 pending
+    ("src/surfaces/loop_install.rs", "read", Join),        // the read, 202 pending
     ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending

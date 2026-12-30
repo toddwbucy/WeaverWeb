@@ -10,6 +10,9 @@
       {%- if !run.transition.is_empty() %}
       <tr><th>Transition</th><td>{{ run.transition }}</td></tr>
       {%- endif %}
+      {%- for said in run.last_words %}
+      <tr><th>Last words</th><td class="lines">{{ said }}</td></tr>
+      {%- endfor %}
       <tr><th>Tuple</th><td class="mono">{{ run.tuple }}</td></tr>
       <tr><th>Constituents</th><td class="mono">{{ run.constituents }}</td></tr>
       <tr><th>Ceiling</th><td class="mono">{{ run.ceiling }}</td></tr>

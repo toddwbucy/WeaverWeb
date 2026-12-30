@@ -560,7 +560,7 @@ async fn installed(
                 _ => (StatusCode::CONFLICT, AGAIN),
             };
             let words = answered.said.trim_end().trim_end_matches('.').to_owned();
-            Err((status, format!("{words}. {what}")).into_response())
+            Err((status, format!("{words}. {what}{}", answered.wrote)).into_response())
         }
         Err(LayRefused::Said(status, said)) => Err((status, said).into_response()),
         Err(LayRefused::Answer(answer)) => Err(answer),

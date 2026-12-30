@@ -3118,7 +3118,7 @@ binding this crate:
    naming a leg other than `published` (the contract's S9, per section 7.2:
    the run standing at rest, its gate lowered, nothing lost yet), gets a
    prompt with two options: **save point, then unload**, and **force-unload**,
-   which loses the state since the last published save point.
+   after which what came after the last published save point may be lost.
 3. **A connector is a conduit**: it makes the pipe and passes traffic along,
    and never acts on the agent on its own initiative, per section 8. A
    connector's exit and a broken route look the same to the server: **lost
@@ -3202,7 +3202,12 @@ written or at the teardown:
   2026-10-15, with no options: the trace's `load` event carrying `reset`,
   the load having reset the agent to its latest save point, its reason
   (`no-clean-unload`, or `forced-unload` where a forced unload ended the prior
-  run without its leave save point) named. Read by allow-list from the
+  run without its leave save point) named. **It says what the load put back**
+  where the event's `changes` names it: how many changes were landed over that
+  save point and from which run, that a turn not ended is lost and that the
+  last one before the end may be. Where the event has no `changes`, as an
+  agent that keeps none sends, it says that what came after the save point
+  may be lost, and promises nothing. Read by allow-list from the
   event's payload, live or replayed, and **raised once ever per prior run**,
   so a replay or a backfill of the same event raises nothing again. The load
   verb's own answer carries no reset, and the trace's `unload` event's
@@ -9079,7 +9084,9 @@ answer ends the reload with no `load`. Each ask passes every gate a verb passes 
 recorded and audited as one (section 2.13), and each answer is drawn as it came (section
 7.2), a refusal in its words, its `kind` and each member as it came, so a `load` refused
 `ConfigInvalid` names what to fix after the unload ran, the page showing each step, or that the reload runs on past the silence bound
-(202). **A refusal is answered at its own status, and a step asked before it is
+(202). **Admin's standard error is drawn under a refusal, and under a `load`'s what the
+agent's processes wrote last**, as section 6.6 draws them. **A refusal is answered at its own
+status, and a step asked before it is
 drawn**, 500 included, so the page never hides an unload that ran; no grant answers as
 an unknown agent with no page. **A reload left half done raises an alert** (section
 2.14): where the `unload` exited 0 and no `load` was sent, and the door raised no alert
@@ -11606,7 +11613,8 @@ and the step draws each as it ends:
 The step names what failed, in the handler's words, and what to do, and the button then asks
 what is left: Confirm where no tuple stands, the check where one does. **A wait for the agent
 ends after an hour**, saying to look at the appliance's console, and at once for what no wait
-can bring: a service older than the model's check, or a registration that ended. The build is
+can bring: a connection whose hello states no model's check, since the service did not answer
+admin-con or is older than it, or a registration that ended. The build is
 held in the server's memory, so a restart ends it: the rows then say what is done, and the
 button asks the rest. The press names the setup's version as the page read it, which guards the
 copy alone: once the setup is confirmed, the check is asked whatever version the form holds. A
@@ -11717,6 +11725,22 @@ and never before**, a refusal in its words. **Load reads done once the agent's r
 loaded**, which the trace moves and the answer does not, so the step holds its place for up to
 a minute after the answer and says so where the row never moves. The step then waits for
 gate-con's connection, which opens Talk. A refusal is drawn no more once the agent was loaded.
+
+**A start that was refused shows why, in the words of what failed** (2026-12-30). Under the
+answer's own words the step draws two more, each on a line of its own:
+
+- **admin's standard error**, cut at 2048 bytes as the verb's own page cuts it. The first screen
+  draws it too, under a refused install that this page has no better sentence for;
+- **what a process of the agent wrote last before it ended**: the `last_word` of a `fault` on the
+  agent's trace (`weaver-trace-Spec` section 3), named as the model's process, the gate, the
+  classifier or the loop's program. A `last_word` that is an object is drawn by its members.
+
+**The fault is that `load`'s own, known by its time**: the answer says when the verb started and
+how long it ran, the event when it was written, and both are the appliance's clock. The answer and
+the trace come by two ways, so the step waits up to 2 seconds for the fault. A refusal that names
+no time, as an older service sends, is drawn without one. The words are read from the listener's
+window, escaped, and stored nowhere. **The agent's page shows the latest run's** beside its load
+state (section 2.13), until a later run's first event.
 
 **Talk** is the agent's chat of section 6.5 in the page's shape: the same form, the same turn
 route, the same held turns. **It opens on the agent's past talk**, below. **While the agent
@@ -11982,6 +12006,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-workbench-loads-only-what-validated
+```
+
+```graph
+node: web-a-refused-start-shows-the-parts-last-words
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-refused-start-shows-the-parts-last-words
 ```
 
 ```graph
@@ -18299,7 +18333,7 @@ ran.
 | admin-con reads `admin.log` through the service's `log` connection: each message its entry, every gap a discontinuity, `log_behind` reopened at once and a second with no line since on the backoff, only a connection that proved itself resetting the backoff, `log_unread` one entry per change, and a word outside a kind's shape a fixed kind (sections 2.14, 7.2) | perturbation in `crates/weaver-connectors/src/link/admin_log_tests.rs`, against the fake service: drop the discontinuity at an opening admitted after a refusal, and the gap reads as continuous; raise the failure at every refused opening, and the retries raise one each; keep the word's memory across an admission, and the same word after it raises nothing; reset the backoff at every admission, and a service admitting and closing at once is reopened every half step; reopen at once after every `log_behind`, and the second comes with no wait; and in `src/link/admin_con_tests.rs`, against the real listener, give `service_<word>` for any word, and a word outside the shape closes the link at every reconnection (each measured 2026-11-27) |
 | a connector's backlog of entries is bounded, its drops counted and reported | perturbation in `src/entries_tests.rs`: drop the bound, and a backlog past it holds every entry |
 | the door checks an entry once, its source on the plane's allow-list | perturbation in `src/entries_tests.rs`: give the gate plane the admin plane's sources, and gate-con's entry claiming `admin_log` is taken and classified rather than refused as malformed |
-| a load that reset the agent is a `data_lost` alert, raised once | perturbation in `src/entries_tests.rs`: drop the reset check, and the trace's `load` event carrying `reset` raises nothing |
+| a load that reset the agent is a `data_lost` alert, raised once, and says what the load put back only where the event names it | perturbation in `src/entries_tests.rs`: drop the reset check, and the trace's `load` event carrying `reset` raises nothing; leave `changes` unread, and a load that landed 47 changes is said to have put back nothing |
 | a `show` answering `in_transition` claims no state, and the next state ends it | perturbation in `src/transition_tests.rs`: write the load state from an `in_transition` answer, and the row reads a state admin never claimed; let a state leave the transition standing, and the page shows a transition over a newer state; let a turn's close end it, and the page reads `idle` with no transition while the unload still runs; drop the constituents from the transition, and the leftovers' pids vanish from the row and the page |
 | every close of the trace door asks `show` where the ceiling grants it and admin-con's hello stated `close_show`, as the server's audited ask holding nothing, and while the door stays closed and it answers `in_transition` asks again at most three times, each 5 s after the answer before it, never stretching the silence bound; and admin-con's hold ends at the landing of any `show` it served under it | perturbation, in `src/link/run_end_tests.rs` against the real listener and admin-con, a fake relay and a fake invoker, and in `src/transition_tests.rs` against the real listener and a fake admin-con: drop the close's `show`, and a run ended with its `unload` relayed, one ended without it, and a crashed run each keep the event's state, and a relay's hiccup asks nothing at its close; ask it whatever the ceiling, and a `show` outside it is asked; drop the re-ask, bound it at one, or leave it unbounded, and `in_transition` once, twice or past the bound reads otherwise; re-ask at once, or measure its gap from the ask, and with each answer held a gap after its ask a re-ask stands closer than the gap to the answer before it; keep it past an opening, and a fourth is asked; re-ask after a state, and a fourth is asked once a state answered; ask a second `show` at an opening, and a relay's hiccup asks four; start the silence window again at a re-ask, and a silent admin-con stands a re-ask's gap past the bound; ask it whatever the hello states, and `an_admin_con_stating_no_capability_is_asked_no_show_at_a_close` finds the frame; close an older admin-con's connection at a close, and the same test finds it closed; read the capability without the ceiling, and `a_ceiling_without_show_asks_nothing_at_the_close` finds a `show` asked outside it; keep admin-con's hold for its first `show` alone, and in `a_show_met_while_an_opening_is_measured_never_holds_the_verbs` a re-ask met while an opening is measured holds the person's `load` unanswered (18 cases, each caught) |
 | a state by event under a door that closed at or after it says so on the load state, the warning beside a verb and the constituents, each to the millisecond, until a `show` reads it, and says `show` is outside the live ceiling where it is, and that nothing reads it where the live admin-con states no `close_show` | perturbation, in `src/transition_tests.rs`, `a_state_by_event_under_a_closed_door_says_so` and `a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it`, against the real listener and a fake admin-con, and `src/surfaces/admin_table.rs`, `a_state_by_event_stands_under_a_door_that_closed_at_or_after_it`: drop the line from the load state, the warning or the constituents, or date it to the second, and the page says the state as if it were current; compare strictly, drop the source or drop the door's state, and a close in the state's own millisecond, a state by `show` or an open door reads otherwise; say that `show` reads it whatever the ceiling, and the page claims a read nothing makes; in `a_transition_read_after_the_close_takes_no_line_on_the_warning_or_the_constituents`, let the warning take the line under a transition, and it dates the transition by the event, or let constituents read after the close take it, and the page says nothing has read them since; in `a_state_by_event_under_a_door_an_older_admin_con_closed_says_nothing_reads_it`, drop the third wording, and the page says that `show` reads a state nothing will ask (11 cases, each caught) |
@@ -18819,6 +18853,7 @@ ran.
 | the Workbench's Loop step installs the text it showed: the picked loop's whole text and its digest stand beside the one button; the press names that digest, and one that is no longer the text's asks nothing; a library loop is saved as the agent's next version unless the head holds it already, and that version is installed at the cap shown, under the name its entry gives or as `default`; a text pasted is saved and drawn back, and installed by a second press alone; a press not granted saves nothing; admin's refusal is drawn on the step (sections 6.6, 7.4) | perturbation in `src/workbench_load_tests.rs`, `the_loop_step_installs_the_text_it_showed`: drop the digest's comparison, and the moved text's press saves a version; save whatever the head holds, and the second press writes a second one; answer a paste's save as an install's end, and the text is not drawn back; save before the grant is checked, and the press not granted leaves a version (each measured 2026-12-28) |
 | the Workbench starts an agent with a route a person approved: Load opens on the starting prompt and who may talk, until an install judged against the schema laid was answered `ok` or the agent has loaded once; its button is held until gate-con is connected; the number is the one gate-con states in its hello, else typed, and a press naming another than the one stated is refused with nothing written, as is one of a person who holds no `operator`; one press saves the prompt, writes the route to the loop installed last, approves it as Approve does and asks one install carrying them, each with its own record; a press after a refused install writes nothing twice; a press over a state that stands asks nothing; the prompt is never written over a newer one of another person; an agent whose staged schema is not the one laid writes nothing, and one whose `routes` holds another row is led to Prepare state; a loop installed after it is laid under the name the installed route leads to, and an edited route changes nothing until the next install (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `a_new_agent_starts_with_a_route_a_person_approved`: drop the stated number's check, and the other number is written; drop the role's check, and the refusal leaves no record; leave the approval out, and the install is refused before it is asked; drop the reuse of an approved route, and the second press writes more versions; drop the check of a state that stands, and the page left open asks a second install; take the state as standing, and Load opens with no route written; drop the wait for gate-con, and the button is offered with no number; `the_number_an_older_gate_con_does_not_state_is_typed`: take a word that is no number as 0, and it is written; hold any approved route as the one shown, and the first number stays; drop the other routes' check, and the press goes on; leave the number open while the page waits, and what is typed is lost (measured 2026-12-29); `a_route_edited_after_the_install_leads_nowhere_yet`: read the live rows for the route, and a loop is laid under a name the agent does not have, or leave out the tables installed alone, and it is laid under the older one (each measured 2026-12-29); `a_press_over_what_moved_since_writes_nothing`: read any newer prompt as the person's own, and the other person's is written over; drop the staged schema's check, and the prompt is saved before the row is refused; read the install's record alone, and an agent that has loaded is offered the screen again; `heartbeats_keep_an_idle_link_up` in `src/link/client_tests.rs`: state no uid in gate-con's hello, and the server reads none |
 | the Workbench loads only what validated and draws an answer only once it has come: one press asks `validate` and then, only where it exits 0, `load`; while an ask is unanswered its part reads now and the next waits; a refusal stands on its own part and the load is not asked; a second press while the two run is refused; Talk opens once the agent reads loaded and gate-con is connected (section 6.6) | perturbation in `src/workbench_load_tests.rs`, `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come`: go on whatever `validate` answered, and the refused one asks a load; give the place up at the load's answer, and the press is offered over it; draw Load done once `validate` ended, and its part reads so with no answer; lead on without the gate, and Talk opens early; keep a failure over a loaded agent, and it is drawn again after the unload (each measured 2026-12-28) |
+| a refused start says what failed in its own words (section 6.6): admin's standard error under a refused `load`, `validate`, reload or install, and under a `load` the last line of the process that ended, by that `load`'s own fault and no other run's, whether it crosses the link before the answer or after it; the agent's page keeps the latest run's | perturbation in `src/workbench_load_tests.rs`, `src/loop_tests.rs`, `src/workbench_start_tests.rs` and `src/last_words.rs`: take any fault in the window, and an older run's line is drawn; never wait, and a fault after the answer is not; leave the standard error out, and no step has it; read every run's for the agent's page, and an older line stays |
 | a reply in the loop's own words is drawn in a fixed width with its lines and spaces, just answered and read again, and a decode's is not | perturbations in `src/workbench_talk_tests.rs`, `the_loops_own_text_keeps_its_columns`, each measured to fail 2026-12-29: wait for no close, and the answer is drawn as a decode's; draw every reply alike, and neither is; wait only for a turn that the window holds, and one whose start is late is drawn as a decode's; in `src/past_talk_tests.rs`, `a_reply_in_the_loops_own_words_is_known`, go by the close alone, and the model's answer without its stray mark is known for the loop's |
 | a row the agent's loop added, changed or removed is said in a turn of the talk with what came of it, its old text and its new, just answered and read again, and never as done where its ask does not say that it landed (section 6.6) | perturbations, each measured 2026-12-29: in `src/row_change/tests.rs`, `a_rows_old_and_new_are_read`: show the columns the harness fills, give a column that stayed its old value too, or leave out what a write did not take, and the columns differ; `a_change_is_said_as_done_only_where_it_landed`: read an ask with no value as landed, and it is said as done; in `src/past_talk_tests.rs`, `the_rows_a_turn_changed_are_read_in_order_with_what_came_of_each`: leave the rows as they were met, and their order fails; take the ask nearest a record for its own, and the last reads as refused, which nothing says; in `src/workbench_talk_tests.rs`, `a_changed_row_is_drawn_under_the_answer_with_its_old_and_its_new`: read no rows for the answer, or for the stopped one, and it has none; open every fold, and the four changes' is; draw every row, and the 21st is not left to the trace; draw a refused change's text as what stood after, and it reads as made; let no turn whose answer came whole ask, and the late one's rows are never read |
 | the answer Talk draws from the past is what the last generation of the decode its close names wrote, a decode that used a tool or one that failed before it included, and a record that does not tell it is said so (section 6.6) | perturbations in `src/past_talk_tests.rs`, `an_answer_is_what_its_own_decode_wrote_last`, each measured to fail 2026-12-29: count the texts, and the words before the tool are drawn; take a decode's first text, and they are too; count the asks in a turn whose first are gone, and another decode's text is drawn; pass a gap over, and the same; draw the last text where no ask stands, and a text is drawn for it; say a wordless answer as a turn that closed, and it is not the sentence; in `src/workbench_talk_tests.rs`, `a_hole_in_the_live_window_is_not_read_over`: pass every mark of the live window over, and the words before the tool are drawn; take every mark for a loss, and a reconnect takes the answer away |

@@ -637,10 +637,12 @@ async fn a_reload_asks_load_only_after_unload_exits_0() {
     let asked = reloaded(&o);
     let (id, verb, _) = take_verb(&mut o.admin_con).await;
     assert_eq!(verb, "unload");
+    let mut refused = outcome("unload", 1, "not_loaded");
+    refused.stderr = Some("weaver-admin: no run stands".into());
     o.admin_con
         .send(FromClient::Verb {
             id,
-            outcome: Some(outcome("unload", 1, "not_loaded")),
+            outcome: Some(refused),
             error: None,
         })
         .await;
@@ -649,13 +651,16 @@ async fn a_reload_asks_load_only_after_unload_exits_0() {
     assert_eq!(status, StatusCode::OK, "{page}");
     let read = decoded(&page);
     assert!(
-        read.contains("admin's refusal, in its words: not_loaded; no load sent"),
+        read.contains(
+            "admin's refusal, in its words: not_loaded; no load sent\nadmin also wrote: weaver-admin: no run stands"
+        ),
         "{read}"
     );
     assert!(!read.contains("<td>load</td>"), "{read}");
 
     // **A refused `load` is said in its words**, so the person reads what
-    // to fix after the unload ran.
+    // to fix after the unload ran, with admin's standard error and what the
+    // agent's process wrote last.
     let asked = reloaded(&o);
     let (id, verb, _) = take_verb(&mut o.admin_con).await;
     assert_eq!(verb, "unload");
@@ -670,6 +675,16 @@ async fn a_reload_asks_load_only_after_unload_exits_0() {
     assert_eq!(verb, "load");
     let mut refused = outcome("load", 1, "config_invalid");
     refused.answer = Some(serde_json::json!({"kind": "config_invalid", "member": "loop"}));
+    refused.stderr = Some("weaver-admin: read the loop".into());
+    refused.took = Some(crate::link::frames::Took {
+        started_ms: 1_000,
+        elapsed_ms: 500,
+    });
+    o.admin_con
+        .send(crate::entries_tests::fault_event(
+            1, "run-1", 1_200, "no card",
+        ))
+        .await;
     o.admin_con
         .send(FromClient::Verb {
             id,
@@ -680,7 +695,9 @@ async fn a_reload_asks_load_only_after_unload_exits_0() {
     let (_, _, page) = asked.await.unwrap();
     let read = decoded(&page);
     assert!(
-        read.contains("admin's refusal, in its words: config_invalid (member loop)"),
+        read.contains(
+            "admin's refusal, in its words: config_invalid (member loop)\nadmin also wrote: weaver-admin: read the loop\nThe model's process wrote last: no card"
+        ),
         "{read}"
     );
 

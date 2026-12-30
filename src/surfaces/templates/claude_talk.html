@@ -1,0 +1,15 @@
+{% extends "instrument.html" %}
+{% block title %}Claude Code for {{ label }} - weaver-web{% endblock %}
+{% block body %}
+{#- The agent's one conversation with Claude Code on a page of its own
+    (Spec 2.16): the panel alone (`claude_panel.html`). No inline
+    script. -#}
+<h1>Claude Code for {{ label }}</h1>
+<p class="lede"><a href="/agents/{{ agent_id }}">The agent's page</a></p>
+{%- if admin %}
+<p class="back"><a href="/admin/claude-code">Back to Claude Code</a></p>
+{%- endif %}
+<section class="prepare-claude" id="claude" aria-label="Claude Code">
+{% include "claude_panel.html" %}
+</section>
+{% endblock %}

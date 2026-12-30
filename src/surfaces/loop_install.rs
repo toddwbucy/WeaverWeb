@@ -45,11 +45,11 @@ use crate::store::loop_text::LoopVersion;
 use crate::surfaces::ask::{Admitted, admitted, in_its_words, refused_answer, unconfirmed};
 #[cfg(feature = "enrollment")]
 use crate::surfaces::ask::{asked_already, carried};
+use crate::surfaces::cycle_loops::is_loop_id;
 #[cfg(feature = "enrollment")]
 use crate::surfaces::cycle_loops::{
-    GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
+    GATE_NOT_ASKED_UNCONFIRMED, INSTALL_NOT_GRANTED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
 };
-use crate::surfaces::cycle_loops::{INSTALL_NOT_GRANTED, NOTHING_SAVED, is_loop_id};
 use crate::surfaces::reading::{Seams, fault, refusal_status};
 #[cfg(feature = "enrollment")]
 use axum::body::Bytes;
@@ -62,77 +62,8 @@ pub const READ_ACTION: &str = "loop read";
 pub const NOT_THE_INSTALL_FORM: &str =
     "The form is not the loop page's install: it names one saved version, once.";
 
-/// Why a read is not offered: the person's grants.
-pub const READ_NOT_GRANTED: &str = "Your grants on this agent do not carry read-loop.";
-/// Why neither is offered: no admin-con.
-pub const NOT_CONNECTED: &str = "admin-con is not connected, so nothing can be asked.";
-/// **"Not here yet"** (Spec 7.4): admin-con's service speaks the operator
-/// contract's version 1, which carries no loop, so this is no failure.
-pub const NOT_HERE_YET: &str = "The loop is not here yet on this agent: its admin service speaks an earlier version of the operator contract, which carries no loop.";
-/// Why an install is not offered: the ceiling.
-pub const INSTALL_NOT_CEILING: &str = "The connection's ceiling does not grant install-loop.";
-/// Why a read is not offered: the ceiling.
-pub const READ_NOT_CEILING: &str = "The connection's ceiling does not grant read-loop.";
-
 /// What a read finds where no loop is laid (Spec 7.4).
 pub const NONE_LAID: &str = "No loop is laid on the appliance. A serving load is refused ConfigInvalid naming loop until one is installed.";
-
-/// **An ask's pane on the loop page**: offered, or disabled with its
-/// reason, since a page offers or disables an ask and never hides one.
-/// Presentation alone: each ask checks everything again.
-pub struct AskView {
-    pub offered: bool,
-    pub reason: &'static str,
-}
-
-impl AskView {
-    fn of(reason: Option<&'static str>) -> Self {
-        Self {
-            offered: reason.is_none(),
-            reason: reason.unwrap_or(""),
-        }
-    }
-}
-
-/// **The Install and Read back panes**, by the first condition that fails:
-/// the grant, a saved version (Install alone), the connection, the
-/// connection's `loop`, the ceiling.
-pub fn views(
-    granted: &std::collections::BTreeSet<String>,
-    saved: bool,
-    takes_loops: Option<bool>,
-    ceiling: &[String],
-) -> (AskView, AskView) {
-    let reason = |line: &str, not_granted, not_ceiling, needs_saved: bool| {
-        if !granted.contains(line) {
-            Some(not_granted)
-        } else if needs_saved && !saved {
-            Some(NOTHING_SAVED)
-        } else if takes_loops.is_none() {
-            Some(NOT_CONNECTED)
-        } else if takes_loops == Some(false) {
-            Some(NOT_HERE_YET)
-        } else if !ceiling.iter().any(|c| c == line) {
-            Some(not_ceiling)
-        } else {
-            None
-        }
-    };
-    (
-        AskView::of(reason(
-            "install-loop",
-            INSTALL_NOT_GRANTED,
-            INSTALL_NOT_CEILING,
-            true,
-        )),
-        AskView::of(reason(
-            "read-loop",
-            READ_NOT_GRANTED,
-            READ_NOT_CEILING,
-            false,
-        )),
-    )
-}
 
 /// **The install's form, parsed with no record**: one field, `loop`, once,
 /// an identity of the `lp-` shape. Nothing in it is percent-encoded.

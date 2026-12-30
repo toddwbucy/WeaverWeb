@@ -103,7 +103,7 @@ fn boxed(column: &str, member: &str) -> String {
     let after = column.split(&format!(r#"name="text-{member}""#)).nth(1);
     let after = after.unwrap_or_else(|| panic!("no box {member}: {column}"));
     let text = after.split_once(">\n").unwrap().1;
-    crate::loop_tests::decoded(text.split("</textarea>").next().unwrap())
+    crate::page_words::decoded(text.split("</textarea>").next().unwrap())
 }
 
 /// What the question's form carries of the words that it shows.

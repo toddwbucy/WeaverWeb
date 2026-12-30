@@ -92,7 +92,8 @@ pub const REPLAY_LINES: [&str; 1] = ["replay"];
 pub const CHECK_LINES: [&str; 1] = ["check-model"];
 
 /// **The move's two lines** (Spec 7.9): in the vocabulary and the
-/// `operator` role, and asked only from the Prepare state page's schema, by
+/// `operator` role, and asked only from the Prepare state page's Move pane
+/// and the schema's column, by
 /// frames of their own carrying the schema file or the state, of a
 /// connection that stated `move`; never among the agent page's plain
 /// lifecycle forms.

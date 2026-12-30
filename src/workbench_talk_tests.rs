@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::link::frames::FromClient;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::traceview::parse_line;
 use crate::verbs_tests::{

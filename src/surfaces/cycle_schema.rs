@@ -8,11 +8,12 @@
 //! `version` names: the library's templates with Load this version, a `GET`
 //! that changes nothing; the loaded version's tables and named queries,
 //! each a link, its named appends and its election, said; Stage this
-//! version; and Lay the schema on the version staged. Each part opens its
+//! version, New template from it, and Lay the schema on the version staged;
+//! under the tables, Add routes and Add the vocabulary tables. Each part opens its
 //! own form in the column: `open=schema-table:<n>` or `schema-table:new`
-//! (the Structure form's rules), `schema-query:<name>` (its SQL, proved
+//! (a table's rules), `schema-query:<name>` (its SQL, proved
 //! before it is saved) and `schema-file` (the whole file as one text box,
-//! the File pane's rules, which reaches what the forms do not: a named
+//! section 6.4's rules, which reaches what the forms do not: a named
 //! append and the election, whose own forms are a later pull request's).
 //! **Drawing the column asks nothing and writes nothing.**
 //!
@@ -23,7 +24,7 @@
 //! is answered only while the agent is down. A form that does not apply is
 //! drawn disabled with its reason, never hidden.
 //!
-//! **Every write shares the Schema tab's steps** (`surfaces::schema_edit`,
+//! **Every write takes the shared steps** (`surfaces::schema_edit`,
 //! `prepare_move::lay_asked`), in the admin writes' order (Spec 2.13): the
 //! agent's and the form's shape (400, no record), the session, the grant
 //! (none: as an unknown agent; a save or a staging without `seed`, a lay
@@ -46,7 +47,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::post;
 
 use crate::link::register::Agent;
-use crate::schema_file::{self, SchemaFile};
+use crate::schema_file::{self, FILE_BOUND, QUERIES_BOUND, SchemaFile, TABLES_BOUND};
 use crate::store::schema::{
     SchemaVersion, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, VersionSource, WRITE_LINE,
 };
@@ -56,11 +57,14 @@ use crate::surfaces::cycle::CycleQuery;
 use crate::surfaces::prepare_move::{LayRefused, carried, lay_asked, lay_prepared, why};
 use crate::surfaces::prompt_box::version_of;
 use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found};
+#[cfg(not(feature = "schema"))]
+use crate::surfaces::schema_edit::NOT_PROVED_HERE;
 use crate::surfaces::schema_edit::{
-    GONE, NOT_THE_FORM, Ready, StructureForm, StructureView, TableAt, agent_of, as_shown, fields,
-    is_version_id, not_an_agent, parse_file, parse_stage, parse_structure, ready, refused_at,
-    rule_said, save_next, save_said, saved_file, schema_name, searched_by, stage_asked, stage_said,
-    structure_view, table_of, with_table,
+    Fixed, GONE, NOT_THE_FORM, Ready, StructureForm, StructureView, TableAt, agent_of, as_shown,
+    fields, fixed_tables, is_version_id, new_asked, not_an_agent, parse_file, parse_fixed,
+    parse_new, parse_stage, parse_structure, ready, refused_at, rule_said, save_next, save_said,
+    saved_file, schema_name, searched_by, stage_asked, stage_said, structure_view, table_of,
+    with_table,
 };
 use crate::surfaces::tables::thousands;
 
@@ -72,6 +76,10 @@ pub const QUERY_PATH: &str = "/agents/{agent}/cycle/schema/query";
 pub const FILE_PATH: &str = "/agents/{agent}/cycle/schema/file";
 /// Stage this version.
 pub const STAGE_PATH: &str = "/agents/{agent}/cycle/schema/stage";
+/// The fixed tables' save.
+pub const FIXED_PATH: &str = "/agents/{agent}/cycle/schema/fixed";
+/// New template.
+pub const NEW_PATH: &str = "/agents/{agent}/cycle/schema/new";
 /// Lay the schema.
 pub const LAY_PATH: &str = "/agents/{agent}/cycle/schema/lay";
 
@@ -84,6 +92,11 @@ pub const SAVE_ACT: &str = "A save writes Weaver Web's store and reaches no agen
 pub const STAGE_ACT: &str = "Staging writes Weaver Web's store and reaches no agent: it names the version this agent's rows are kept under, and the one Lay the schema sends.";
 /// **Which of the two acts a lay is.**
 pub const LAY_ACT: &str = "Lay the schema asks the agent, and is answered only while the agent is down. It hands the staged version's file to the agent once: no lay replaces a schema laid.";
+/// Beside the Adds of the fixed tables: what they write, and what a lay
+/// needs.
+pub const FIXED_SAID: &str = "Every laid schema declares routes, and the eight vocabulary tables come together or not at all. An Add saves the next version with the tables in the one shape that every agent holds. It writes the whole file afresh, without the file's comments or layout.";
+/// Beside New template: what it makes.
+pub const NEW_ACT: &str = "A new template starts as version 1 with the bytes of the version loaded. It writes Weaver Web's store and reaches no agent.";
 /// A form the person's grants do not carry.
 pub const NOT_IN_ROLES: &str = "not in your roles";
 /// A lay with no admin connection standing.
@@ -105,7 +118,7 @@ pub const QUERY_REACH: &str = "This form saves the query's SQL, proved before it
 /// append and the election. A form's save keeps each as saved.
 pub const RULES_IN_THE_FILE: &str = "A rule fills its table from the trace, and a named append adds a row when a behaviour row names it. A rule, a table's search index and what the running agent may do to it, a named append, a prepared write and the election are edited in the whole file; their own forms are not in this version.";
 /// **A query that states `translate-returns`**, said on its form, which
-/// keeps it as saved (the Schema tab's words for it, and where it changes).
+/// keeps it as saved (where it changes).
 pub const TRANSLATES: &str = "This query states translate-returns: its answer is put into STE before a lookup reads it. This form keeps that as saved; the whole file changes it.";
 /// **What a form's save does not keep.**
 pub const FORM_KEEPS: &str = "A form's save writes the whole file afresh, without the file's comments or layout; save from the whole file to keep them.";
@@ -113,6 +126,9 @@ pub const FORM_KEEPS: &str = "A form's save writes the whole file afresh, withou
 pub const FILE_KEEPS: &str = "The whole file is saved as typed, its comments and layout kept. A refusal names the line that fails.";
 /// A version today's rules do not read.
 pub const UNREADABLE: &str = "This version was saved under an older rule and does not read under today's, so its parts are not drawn; the whole file shows its bytes.";
+/// Why a version that reads as saved is no start of a new one: every write of
+/// its text is judged by today's rules.
+pub const REFUSED_NOW: &str = "This version was saved under an older rule, and today's rules refuse it as it stands. Mend it in the whole file and save that first.";
 /// The part asked for is not in the version loaded.
 pub const NO_SUCH_PART: &str = "The version loaded holds no such part.";
 /// The answer's heading for a refusal before any ask, and for a save's.
@@ -175,6 +191,15 @@ pub(crate) fn href(agent: &str, item: &Item, version: &str) -> String {
         "/agents/{agent}/cycle?open={}&version={version}",
         url::form_urlencoded::byte_serialize(item.word().as_bytes()).collect::<String>()
     )
+}
+
+/// **The column's address** on `item` of the version named, else on the
+/// version the column opens on, the member left out.
+pub(crate) fn column_href(agent: &str, item: &Item, version: Option<&str>) -> String {
+    match version {
+        Some(version) => href(agent, item, version),
+        None => format!("/agents/{agent}/cycle?open={}", item.word()),
+    }
 }
 
 // ---------------------------------------------------------------- forms
@@ -261,6 +286,8 @@ pub(crate) struct Kept {
     pub(crate) text: Option<String>,
     /// The staging a refused stage read, empty for none.
     pub(crate) staged_read: Option<String>,
+    /// The name a refused New template was given.
+    pub(crate) new_name: Option<String>,
     /// Whether a form holds what was typed and not saved.
     pub(crate) unsaved: bool,
     /// **Whether a post draws the page**: a refused save or staging, or a
@@ -277,6 +304,7 @@ impl Kept {
             .clone()
             .or_else(|| self.sql.clone())
             .or_else(|| self.structure.as_ref().map(table_typed))
+            .or_else(|| self.new_name.clone())
     }
 }
 
@@ -344,6 +372,9 @@ pub(crate) struct PartLink {
     pub(crate) href: String,
     pub(crate) name: String,
     pub(crate) said: String,
+    /// What the file says the part is for; none for a table, whose form
+    /// holds it.
+    pub(crate) about: Option<String>,
     /// A query that does not prove: why.
     pub(crate) refused: Option<String>,
 }
@@ -354,12 +385,30 @@ pub(crate) struct Overview {
     pub(crate) library: Vec<LibraryRow>,
     pub(crate) tables: Vec<PartLink>,
     pub(crate) new_table_href: String,
+    /// Why Add routes is disabled, or none where it is offered.
+    pub(crate) routes_why: Option<&'static str>,
+    /// Why Add the vocabulary tables is disabled, the same.
+    pub(crate) vocabulary_why: Option<&'static str>,
+    pub(crate) fixed_said: &'static str,
+    /// Why New template is disabled, the same.
+    pub(crate) new_why: Option<&'static str>,
+    pub(crate) new_act: &'static str,
+    /// The name a refused New template was given, else empty.
+    pub(crate) new_name: String,
+    /// **What the lay judges of a query** beside its proof (Spec 7.9),
+    /// said where it can refuse what proves: where some table takes a
+    /// running agent's rows, or is hidden.
+    pub(crate) query_forms: Option<&'static str>,
     pub(crate) queries: Vec<PartLink>,
     pub(crate) appends: Vec<PartLink>,
     /// The prepared writes, each said.
     pub(crate) writes: Vec<PartLink>,
     pub(crate) rules: Vec<PartLink>,
     pub(crate) election_said: String,
+    /// The version against the bounds of a schema file.
+    pub(crate) bounds_said: String,
+    /// The page of the tables' rows and the install.
+    pub(crate) rows_href: String,
     pub(crate) file_href: String,
     /// The staged version's identity as the stage form carries it, empty
     /// for none.
@@ -475,12 +524,7 @@ fn verdicts(file: &SchemaFile) -> BTreeMap<String, Result<String, String>> {
 fn verdicts(file: &SchemaFile) -> BTreeMap<String, Result<String, String>> {
     file.queries
         .iter()
-        .map(|q| {
-            (
-                q.name.clone(),
-                Err(super::prepare_schema::NOT_PROVED_HERE.to_owned()),
-            )
-        })
+        .map(|q| (q.name.clone(), Err(NOT_PROVED_HERE.to_owned())))
         .collect()
 }
 
@@ -501,7 +545,7 @@ pub(crate) fn unproved(file: &SchemaFile, name: &str) -> Option<String> {
 /// A build without the proof saves no query from this form.
 #[cfg(not(feature = "schema"))]
 pub(crate) fn unproved(_file: &SchemaFile, _name: &str) -> Option<String> {
-    Some(super::prepare_schema::NOT_PROVED_HERE.to_owned())
+    Some(NOT_PROVED_HERE.to_owned())
 }
 
 /// The election in words, as the overview names it.
@@ -529,7 +573,7 @@ fn election_said(file: &SchemaFile) -> String {
 
 /// **Why Lay the schema is disabled, in the page's words** (Spec 6.5, act
 /// c), the first that holds: the grant, a schema laid, admin-con away, a
-/// running agent; any other of the lay's reasons as the Schema tab says
+/// running agent; any other of the lay's reasons as the Move pane says
 /// it. `takes` is whether the admin connection stated the move, none where
 /// none stands.
 pub(crate) fn lay_why(
@@ -577,7 +621,7 @@ pub(crate) struct Around<'a> {
 
 /// **The column, read for the page** (drawing it asks nothing and writes
 /// nothing): `Err` an answer of its own, a version not of its identity's
-/// shape (400) or unknown (404), as the Schema tab answers them.
+/// shape (400) or unknown (404), as the page of rows answers them.
 pub(crate) async fn column(
     store: &Store,
     seams: &Seams,
@@ -634,6 +678,8 @@ pub(crate) async fn column(
     let newest = template.map_or(loaded.version, |t| t.newest);
     let parsed = schema_file::parse_saved(loaded.text.as_bytes());
     let unreadable = parsed.is_err().then_some(UNREADABLE);
+    let today = schema_file::parse(loaded.text.as_bytes());
+    let not_now = unreadable.or(today.is_err().then_some(REFUSED_NOW));
     let file = parsed.unwrap_or(SchemaFile {
         about: None,
         tables: Vec::new(),
@@ -663,7 +709,7 @@ pub(crate) async fn column(
     };
     let based = match &loaded.based_on {
         // A template's first version made from another template's names
-        // that template, as the Schema tab does.
+        // that template.
         Some(b) => store
             .schema_version(b)
             .await?
@@ -805,6 +851,17 @@ pub(crate) async fn column(
                     },
                 },
             };
+            let fixed_why = |which: Fixed| {
+                if !may_write {
+                    Some(NOT_IN_ROLES)
+                } else if not_now.is_some() {
+                    not_now
+                } else if fixed_tables(&file, which).is_empty() {
+                    Some(which.held())
+                } else {
+                    None
+                }
+            };
             column.overview = Some(Overview {
                 library,
                 tables: file
@@ -824,10 +881,22 @@ pub(crate) async fn column(
                                 file.access(&t.name).said()
                             )
                         },
+                        about: None,
                         refused: None,
                     })
                     .collect(),
                 new_table_href: at(&Item::Table(TableAt::New)),
+                routes_why: fixed_why(Fixed::Routes),
+                vocabulary_why: fixed_why(Fixed::Vocabulary),
+                fixed_said: FIXED_SAID,
+                new_why: (!may_write).then_some(NOT_IN_ROLES).or(not_now),
+                new_act: NEW_ACT,
+                new_name: kept.new_name.clone().unwrap_or_default(),
+                query_forms: file
+                    .tables
+                    .iter()
+                    .any(|t| file.takes_rows(&t.name) || !file.access(&t.name).reads())
+                    .then_some(crate::surfaces::tables_refused::QUERY_FORMS),
                 queries: file
                     .queries
                     .iter()
@@ -840,6 +909,7 @@ pub(crate) async fn column(
                                 Some(Ok(said)) => said.clone(),
                                 _ => String::new(),
                             },
+                            about: q.about.clone(),
                             refused: verdict.and_then(Result::err),
                         }
                     })
@@ -859,6 +929,7 @@ pub(crate) async fn column(
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         ),
+                        about: a.about.clone(),
                         refused: None,
                     })
                     .collect(),
@@ -869,6 +940,7 @@ pub(crate) async fn column(
                         href: String::new(),
                         name: w.name.clone(),
                         said: w.said(),
+                        about: w.about.clone(),
                         refused: None,
                     })
                     .collect(),
@@ -879,10 +951,18 @@ pub(crate) async fn column(
                         href: String::new(),
                         name: r.name.clone(),
                         said: rule_said(r),
+                        about: r.about.clone(),
                         refused: None,
                     })
                     .collect(),
                 election_said: election_said(&file),
+                bounds_said: format!(
+                    "This version holds {} of {TABLES_BOUND} tables and {} of {QUERIES_BOUND} named queries, in {} of {FILE_BOUND} bytes.",
+                    file.tables.len(),
+                    file.queries.len(),
+                    loaded.text.len()
+                ),
+                rows_href: format!("/agents/{agent}/prepare/schema"),
                 file_href: at(&Item::File),
                 staged_read: kept.staged_read.clone().unwrap_or_else(|| {
                     staged
@@ -934,7 +1014,7 @@ pub(crate) async fn column(
 pub fn routes(seams: Seams) -> Router<Store> {
     type Handler = fn(Store, Seams, HeaderMap, String, Bytes) -> Posted;
     type Posted = std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>>;
-    let writes: [(&str, Handler); 5] = [
+    let writes: [(&str, Handler); 7] = [
         (TABLE_PATH, |s, m, h, a, b| {
             Box::pin(save_table(s, m, h, a, b))
         }),
@@ -944,7 +1024,13 @@ pub fn routes(seams: Seams) -> Router<Store> {
         (FILE_PATH, |s, m, h, a, b| {
             Box::pin(save_file(s, m, h, a, b))
         }),
+        (FIXED_PATH, |s, m, h, a, b| {
+            Box::pin(save_fixed(s, m, h, a, b))
+        }),
         (STAGE_PATH, |s, m, h, a, b| Box::pin(stage(s, m, h, a, b))),
+        (NEW_PATH, |s, m, h, a, b| {
+            Box::pin(new_template(s, m, h, a, b))
+        }),
         (LAY_PATH, |s, m, h, a, b| Box::pin(lay(s, m, h, a, b))),
     ];
     let mut router = Router::new();
@@ -992,8 +1078,8 @@ async fn redrawn(
         typed: kept.typed(),
         read: 0,
         back: match version {
-            Some(version) => href(agent, item, version),
-            None => format!("/agents/{agent}/cycle?open={}", Item::Overview.word()),
+            Some(version) => column_href(agent, item, Some(version)),
+            None => column_href(agent, &Item::Overview, None),
         },
     };
     // Every page this draws stands at a post's address.
@@ -1033,7 +1119,7 @@ struct Saving {
     text: String,
     source: VersionSource,
     read: i64,
-    /// Whether a refusal of the file names its line, as the File pane's.
+    /// Whether a refusal of the file names its line, as the whole file's does.
     by_line: bool,
     /// The form as typed.
     kept: Kept,
@@ -1120,7 +1206,7 @@ async fn finish(
     }
 }
 
-/// **A table's save** (`POST`): the Structure form's rules
+/// **A table's save** (`POST`): the table form's rules
 /// ([`parse_structure`], [`table_of`], [`with_table`]); saved, 303 to the
 /// new version at its table.
 async fn save_table(
@@ -1163,6 +1249,106 @@ async fn save_table(
         },
     };
     finish(&store, &seams, &headers, &agent, saving, Ok(())).await
+}
+
+/// **The fixed tables' save** (`POST`, Spec 6.4): `routes`, or the eight
+/// vocabulary tables, appended in their fixed shape to the version shown;
+/// one that declares them already refused 422, nothing written; saved, 303
+/// to the new version at the first table added.
+async fn save_fixed(
+    store: Store,
+    seams: Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    let Some(id) = agent_of(&agent) else {
+        return not_an_agent();
+    };
+    let (shown, read, which) = match parse_fixed(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let ready = match ready(&store, &seams, &headers, id, &shown).await {
+        Ok(ready) => ready,
+        Err(answer) => return answer,
+    };
+    let mut file = match saved_file(&ready.shown) {
+        Ok(file) => file,
+        Err(answer) => return *answer,
+    };
+    let adding = fixed_tables(&file, which);
+    let judged = if adding.is_empty() {
+        Err(which.held().to_owned())
+    } else {
+        Ok(())
+    };
+    let at = file.tables.len();
+    file.tables.extend(adding);
+    let saving = Saving {
+        ready,
+        typed: Item::Overview,
+        saved: Item::Table(TableAt::Index(at)),
+        text: schema_file::write::write(&file),
+        source: VersionSource::Form,
+        read,
+        by_line: false,
+        kept: Kept::default(),
+    };
+    finish(&store, &seams, &headers, &agent, saving, judged).await
+}
+
+/// **A new template from the version shown** (`POST`, Spec 6.4), by the
+/// shared steps ([`new_asked`]): made, 303 to the column on
+/// its version 1; a name that does not fit 422 and one taken 409, the name
+/// kept.
+async fn new_template(
+    store: Store,
+    seams: Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: Bytes,
+) -> Response {
+    let Some(id) = agent_of(&agent) else {
+        return not_an_agent();
+    };
+    let (name, from) = match parse_new(&body) {
+        Ok(form) => form,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let (wrote, made) = match new_asked(&store, &seams, &headers, &id, &from, &name).await {
+        Ok(wrote) => wrote,
+        Err(answer) => return answer,
+    };
+    match wrote {
+        SchemaWrote::Done(_) => (
+            StatusCode::SEE_OTHER,
+            [(header::LOCATION, href(&agent, &Item::Overview, &made))],
+        )
+            .into_response(),
+        SchemaWrote::AuthorityGone => (StatusCode::FORBIDDEN, GONE).into_response(),
+        SchemaWrote::Unknown => not_found(),
+        other => {
+            let (status, said) = save_said(&other, &made, &name);
+            let kept = Kept {
+                answer: Some(Answer::refused(said)),
+                new_name: Some(name),
+                unsaved: true,
+                ..Kept::default()
+            };
+            redrawn(
+                &store,
+                &seams,
+                &headers,
+                &agent,
+                status,
+                &Item::Overview,
+                Some(&from),
+                kept,
+            )
+            .await
+        }
+    }
 }
 
 /// **A query's save** (`POST`): the query the version shown holds under
@@ -1228,7 +1414,7 @@ async fn save_query(
     finish(&store, &seams, &headers, &agent, saving, judged).await
 }
 
-/// **The whole file's save** (`POST`): the File pane's rules
+/// **The whole file's save** (`POST`): the form's rules
 /// ([`parse_file`]), the text saved as typed, a refusal naming its line.
 async fn save_file(
     store: Store,
@@ -1264,7 +1450,7 @@ async fn save_file(
     finish(&store, &seams, &headers, &agent, saving, Ok(())).await
 }
 
-/// **Stage this version** (`POST`): the Schema tab's staging
+/// **Stage this version** (`POST`): the shared staging
 /// ([`stage_asked`]); staged, 303 to the column on it; a staging that
 /// moved, the version staged already, rows the version does not take and
 /// another version laid each 409, the page drawn again with the staging it
@@ -1319,7 +1505,7 @@ async fn stage(
     .await
 }
 
-/// **Lay the schema** (`POST`, Spec 6.5 act c, 7.9): the Schema tab's lay
+/// **Lay the schema** (`POST`, Spec 6.5 act c, 7.9): the Move pane's lay
 /// ([`lay_asked`]), so a lay of another version than the one laid is
 /// refused before anything is sent. The page is drawn again on the staged
 /// version with the answer under the forms: admin's object verbatim with a
@@ -1404,7 +1590,7 @@ mod tests {
     /// **Lay the schema is disabled with the first reason that holds**
     /// (Spec 6.5, act c): "not in your roles", "this agent's schema is
     /// laid", "admin-con not connected", "the agent is loaded; unload it
-    /// first", and any other in the Schema tab's words.
+    /// first", and any other in the Move pane's words.
     ///
     /// Perturbation (measured 2026-12-24): judge the connection before the
     /// laid schema, and a laid agent whose admin-con is away reads

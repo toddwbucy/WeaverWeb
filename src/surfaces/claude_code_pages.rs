@@ -1,4 +1,3 @@
-//! conforms: web-a-selected-fixtures-contract-reaches-claude-code
 //! conforms: web-claude-code-pages-make-no-ask-at-their-load
 //! conforms: web-claude-code-answers-are-drawn-in-the-pane-that-asked
 //! conforms: web-claude-code-a-tokens-check-says-it-spends-a-turn
@@ -49,8 +48,10 @@ use crate::claude::asks::{
 };
 use crate::claude::credential::{Kind, Outcome, Secret, Status};
 use crate::claude::tester;
+use crate::link::register::Agent;
 use crate::store::Store;
 use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault};
+use crate::surfaces::claude_conversation::talk_href;
 use crate::surfaces::gate;
 use crate::surfaces::hugging_face::bytes;
 use crate::surfaces::record::NoSession;
@@ -59,9 +60,9 @@ use crate::surfaces::record::NoSession;
 /// 2026-12-03): the config is the switch, read at the start, and no page
 /// writes it. The page stands only where the switch is on, so it says on.
 pub const SWITCH_ON: &str = "Claude Code is on: this server's config sets claude_code on. The config is the switch, read at the server's start; no page changes it.";
-/// **Where the asks are** (Spec 6.3, child 5c): in the conversation of each
-/// agent's Loop page, for a person holding the admin grant.
-pub const ASKS_WHERE: &str = "Claude Code is asked from the conversation in the Claude column of each agent's Loop page: each message is a turn of the agent's conversation, and a turn's Stop and its files' Read are offered on its box.";
+/// **Where the asks are** (Spec 2.16): on each agent's talk page, for a
+/// person holding the admin grant.
+pub const ASKS_WHERE: &str = "Claude Code is asked on each agent's own Claude Code page, listed here for the agents you hold a grant on: each message is a turn of the agent's conversation, and a turn's Stop and its files' Read are offered on its box.";
 
 /// **What does not hold for a hooks session, and the admin's page says so**
 /// (Spec 2.17).
@@ -212,112 +213,22 @@ struct SendForm {
     /// Paths of the drafts folder, one a line.
     #[serde(default)]
     context: String,
-    /// **The object the send is tied to** (Spec 6.3, act J3, child 3): the
-    /// name of the object or drawn card selected on the Loop page's board,
-    /// or none.
-    #[serde(default)]
-    object: String,
-    /// Its card in the card's own grammar, sent with the message as the
-    /// text [`card_text_name`] names.
-    #[serde(default)]
-    card: String,
-    /// The piece of the platform the send is tied to, by its word, or none.
-    #[serde(default)]
-    part: String,
 }
 
-/// The refusal of a tie: a name not of an object's shape, a card without a
-/// name or a name without a card.
-pub const NOT_A_TIE: &str = "A send tied to an object names the object by an object's rule and carries its card, or carries neither; a send tied to a piece of the platform names one of the board's pieces and no object.";
-
-/// **The name a tied piece of the platform's card goes under**, in the
-/// run's context.
-pub fn part_text_name(part: &str) -> String {
-    format!("{PART_TEXT}{part}")
-}
-
-const PART_TEXT: &str = "the contract card of the platform's ";
-
-/// **The piece of the platform a turn rides with**: the one a tied send's
-/// contract card names, first in its context.
-pub fn part_of(context: &[Context]) -> Option<&'static str> {
-    match context.first()? {
-        Context::Text { name, .. } => {
-            let part = name.strip_prefix(PART_TEXT)?;
-            super::loop_parts::SELECTABLE
-                .iter()
-                .find(|p| **p == part)
-                .copied()
-        }
-        Context::File(_) => None,
-    }
-}
-
-/// **The name a tied send's card goes under**, in the run's context.
-pub fn card_text_name(object: &str) -> String {
-    format!("{CARD_TEXT}{object}")
-}
-
-const CARD_TEXT: &str = "the card of the object ";
-
-/// **The chip a turn rides with** (Spec 6.3): the object a tied send's
-/// card names, first in its context, where the name is an object's.
-pub fn chip_of(context: &[Context]) -> Option<String> {
-    match context.first()? {
-        Context::Text { name, .. } => name
-            .strip_prefix(CARD_TEXT)
-            .filter(|object| crate::store::loop_object::check_name(object).is_ok())
-            .map(str::to_owned),
-        Context::File(_) => None,
-    }
-}
-
-/// **A send as the strip's forms make it**: the message, the drafts
-/// folder's files one a line, and the selection's tie, the card first in
-/// the context; `agent` the agent whose conversation it is a turn of.
+/// **A send as the strip's forms make it**: the message and the drafts
+/// folder's files one a line; `agent` the agent whose conversation it is a
+/// turn of.
 pub(crate) fn send_ask(
     message: String,
     files: &str,
-    object: &str,
-    card: &str,
-    part: &str,
     agent: Option<String>,
 ) -> Result<ConsoleAsk, &'static str> {
-    let mut context: Vec<Context> = files
+    let context: Vec<Context> = files
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|path| Context::File(path.to_owned()))
         .collect();
-    match (object, card, part) {
-        ("", "", "") => {}
-        // **A piece of the platform**: its contract card is the server's
-        // own, built from the carried copies, never the browser's text.
-        ("", "", part) => {
-            let part = super::loop_parts::SELECTABLE
-                .iter()
-                .find(|p| **p == part)
-                .ok_or(NOT_A_TIE)?;
-            context.insert(
-                0,
-                Context::Text {
-                    name: part_text_name(part),
-                    text: super::claude_context::part_card(part),
-                },
-            );
-        }
-        (object, card, "") if !card.trim().is_empty() => {
-            crate::store::loop_object::check_name(object).map_err(|_| NOT_A_TIE)?;
-            context.insert(
-                0,
-                Context::Text {
-                    name: card_text_name(object),
-                    text: card.replace("\r\n", "\n"),
-                },
-            );
-        }
-        _ => return Err(NOT_A_TIE),
-    }
     Ok(ConsoleAsk::Claude(Ask::Send {
         message,
         context,
@@ -331,14 +242,7 @@ pub(crate) fn send_ask(
 
 impl Asked for SendForm {
     fn ask(self) -> Result<ConsoleAsk, &'static str> {
-        send_ask(
-            self.message,
-            &self.context,
-            &self.object,
-            &self.card,
-            &self.part,
-            None,
-        )
+        send_ask(self.message, &self.context, None)
     }
 }
 
@@ -738,6 +642,8 @@ struct PanelPage {
     chrome: super::Chrome,
     switch_on: &'static str,
     asks_where: &'static str,
+    /// The agents whose talk page this person reads: box/name and address.
+    talks: Vec<(String, String)>,
     /// Claude Code's mode and its switch (Spec 2.16).
     mode: super::app_prompt::ModeView,
     /// Each mode's app prompt editor, app first (Spec 2.16).
@@ -748,6 +654,21 @@ struct PanelPage {
     hooks_said: &'static str,
     /// What a force-closed agent's row says, with the remedy (Spec 2.17).
     closed_said: &'static str,
+}
+
+/// Each agent's name and its talk page, with its identity where two share the
+/// name, one of them retired.
+fn talks_of(agents: &[Agent]) -> Vec<(String, String)> {
+    let label = |a: &Agent| format!("{}/{}", a.r#box, a.name);
+    let named = |a: &Agent| {
+        let shared = agents.iter().filter(|b| label(b) == label(a)).count() > 1;
+        match shared {
+            true => format!("{} ({})", label(a), a.agent_id),
+            false => label(a),
+        }
+    };
+    let href = |a: &Agent| talk_href(a.agent_id.as_str());
+    agents.iter().map(|a| (named(a), href(a))).collect()
 }
 
 #[derive(Template)]
@@ -779,6 +700,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> 
             chrome,
             switch_on: SWITCH_ON,
             asks_where: ASKS_WHERE,
+            talks: match store.readable_agents(&session.person_id).await {
+                Ok(agents) => talks_of(&agents),
+                Err(e) => return fault(e),
+            },
             mode: match super::app_prompt::mode_view(&store).await {
                 Ok(mode) => mode,
                 Err(e) => return fault(e),
@@ -892,50 +817,5 @@ impl IntoAsk for ConsoleAsk {
 impl<F: Fn() -> ConsoleAsk> IntoAsk for F {
     fn into_ask(self) -> ConsoleAsk {
         self()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// **A tied send carries the card as a named text**, first in the
-    /// context; a send with neither field is untied; a name without a card,
-    /// a card without a name or a name of another shape is refused.
-    ///
-    /// Perturbation: send the card after the files, and it is not first.
-    #[test]
-    fn a_tied_send_carries_the_objects_card() {
-        let send = |object: &str, card: &str| {
-            SendForm {
-                message: "Write it.".into(),
-                context: "notes.md\n".into(),
-                object: object.into(),
-                card: card.into(),
-                part: String::new(),
-            }
-            .ask()
-        };
-        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) =
-            send("put_turn", "process gate decoder\r\nleg\r\n")
-        else {
-            panic!("a tied send is an ask");
-        };
-        assert!(
-            matches!(&context[0], Context::Text { name, text }
-                if *name == card_text_name("put_turn") && text == "process gate decoder\nleg\n"),
-            "{context:?}"
-        );
-        assert!(matches!(&context[1], Context::File(path) if path == "notes.md"));
-        let Ok(ConsoleAsk::Claude(Ask::Send { context, .. })) = send("", "") else {
-            panic!("an untied send is an ask");
-        };
-        assert_eq!(context.len(), 1);
-        for (object, card) in [("put_turn", ""), ("", "a card"), ("Put", "a card")] {
-            assert!(
-                matches!(send(object, card), Err(NOT_A_TIE)),
-                "{object} {card}"
-            );
-        }
     }
 }

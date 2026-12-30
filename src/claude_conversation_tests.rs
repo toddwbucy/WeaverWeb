@@ -1,3 +1,5 @@
+//! conforms: web-claude-code-has-a-page-per-agent-for-its-one-conversation
+//!
 //! **An agent's conversation with Claude Code** (`src/store/claude_conversation.rs`,
 //! `src/claude/follow.rs`, the turn in `src/surfaces/claude_code.rs`; Spec
 //! 2.16, migration `0052`): a send naming an agent is a turn of that agent's
@@ -20,8 +22,15 @@ use crate::claude::client::Client;
 use crate::claude_code_tests::{Fake, Rig, ask};
 use crate::host;
 use crate::passkeys_tests::{app, authenticator, passkeys};
+use crate::store::audit::{PersonMethod, Principal, Target};
+use crate::store::hooks::Path as HeldPath;
 use crate::store::read::tests::fresh_store;
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
+use crate::surfaces::claude_conversation::{
+    HOOKS_HOLD_PANEL, MEMORY, NO_TURN_YET, READ_ONLY, talk_href,
+};
+use crate::verbs_tests::Operated;
 
 /// How long a test waits for a follow to end its turn.
 const ENDED_WITHIN: Duration = Duration::from_secs(10);
@@ -882,4 +891,251 @@ async fn the_store_holds_what_postgres_would_refuse() {
         (output.as_str(), said.as_str()),
         ("ok\u{fffd}\n", "w\u{fffd}")
     );
+}
+
+/// The talk page's log, from its list's id to the list's end.
+fn log_of(page: &str) -> &str {
+    let from = page.find("id=\"conversation\"").expect("the log");
+    &page[from..from + page[from..].find("</ol>").expect("the log's end")]
+}
+
+/// A page of `app` as `session` reads it, its status and its words.
+async fn read(app: &axum::Router, uri: &str, session: &str) -> (StatusCode, String) {
+    let (status, _, page) = crate::admin_tests::send_as(app, "GET", uri, None, session).await;
+    (status, crate::page_words::decoded(&page))
+}
+
+/// **The talk page is read by a grant and written by the admin grant** (Spec
+/// 2.16): bea, without the admin grant, reads the log with no form; ada has
+/// the composer; a person with no grant is answered as for an unknown agent.
+///
+/// Perturbation: in `talk`, give `ClaudePanel::of` `true` for `admin`, and
+/// bea's page holds the composer.
+#[tokio::test]
+async fn the_talk_page_is_read_by_a_grant_and_written_by_the_admin_grant() {
+    let turns = Turns::new();
+    let Some((o, app, claude, _tester)) = crate::claude_column_tests::rigged(&turns).await else {
+        return;
+    };
+    let (_, cara) =
+        crate::admin_tests::signed_in(&o.rig.app, o.rig.store(), &mut authenticator(), "cara")
+            .await;
+    let uri = talk_href(&o.karl);
+    let composer = format!("action=\"/agents/{}/claude/turn\"", o.karl);
+    let (status, headers, page) =
+        crate::admin_tests::send_as(&app, "GET", &uri, None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(page.contains(&composer), "{page}");
+    assert!(page.contains("Claude Code for "), "{page}");
+    assert!(page.contains("href=\"/admin/claude-code\""), "{page}");
+    assert!(
+        page.contains(&format!("href=\"/agents/{}\"", o.karl)),
+        "{page}"
+    );
+    let (status, page) = read(&app, &uri, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(READ_ONLY), "{page}");
+    assert!(page.contains(NO_TURN_YET), "{page}");
+    assert!(!page.contains(&composer), "{page}");
+    assert!(!page.contains("href=\"/admin/claude-code\""), "{page}");
+    let none = read(&app, &uri, &cara).await;
+    let unknown = read(&app, &talk_href("ag-0000000000000000"), &o.ada_session).await;
+    assert_eq!(none.0, StatusCode::NOT_FOUND);
+    assert_eq!(none, unknown);
+    let (status, _) = read(&app, &talk_href("karl"), &o.ada_session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(claude.seen().is_empty(), "a page's load asks nothing");
+}
+
+/// A turn posted by ada, whose box has ended and re-reads itself no more.
+async fn one_ended_turn(o: &Operated, app: &axum::Router) -> String {
+    let (status, answer) = crate::claude_column_tests::post_turn(
+        app,
+        &o.karl,
+        &[("message", "Draft put_turn."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let turn = crate::claude_column_tests::turn_of(&answer);
+    ended(o.rig.store(), 1).await;
+    // The draft pair's test is awaited after the end: read once it landed.
+    tokio::time::timeout(ENDED_WITHIN, async {
+        let uri = format!("/agents/{}/claude/turns/{turn}", o.karl);
+        while read(app, &uri, &o.ada_session)
+            .await
+            .1
+            .contains("hx-trigger=\"every")
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the box stops re-reading");
+    turn
+}
+
+/// **The talk page draws the conversation whole**: a sent turn's log holds
+/// its box and its Read forms.
+///
+/// Perturbation: in `talk`, give `conversation_of` `false` for `writes`, and
+/// the talk page's box holds no Read.
+#[tokio::test]
+async fn the_talk_page_draws_the_turns_log() {
+    let turns = Turns::new();
+    let Some((o, app, _claude, _tester)) = crate::claude_column_tests::rigged(&turns).await else {
+        return;
+    };
+    let turn = one_ended_turn(&o, &app).await;
+    let (_, talk) = read(&app, &talk_href(&o.karl), &o.ada_session).await;
+    assert!(
+        log_of(&talk).contains(&format!("id=\"turn-{turn}\"")),
+        "{talk}"
+    );
+    assert!(log_of(&talk).contains("/admin/claude-code/read"), "{talk}");
+}
+
+/// **A send made without htmx lands on the talk page**, and the memory
+/// view's way back leads there.
+///
+/// Perturbation: give `post_turn`'s Loop arm the Board's address again, and
+/// the send lands on the Board.
+#[tokio::test]
+async fn a_send_without_htmx_lands_on_the_talk_page() {
+    let turns = Turns::new();
+    let Some((o, app, _claude, _tester)) = crate::claude_column_tests::rigged(&turns).await else {
+        return;
+    };
+    let form = crate::admin_tests::form(&[("message", "Draft put_turn."), ("context", "")]);
+    let (status, headers, body) = crate::admin_tests::send_as(
+        &app,
+        "POST",
+        &format!("/agents/{}/claude/turn", o.karl),
+        Some(form),
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(
+        headers["location"],
+        format!("{}#claude", talk_href(&o.karl))
+    );
+    ended(o.rig.store(), 1).await;
+    let (status, _, page) = crate::admin_tests::send_as(
+        &app,
+        "POST",
+        &format!("{MEMORY}/{}", o.karl),
+        Some(String::new()),
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(&format!("<a href=\"{}\">Back</a>", talk_href(&o.karl))),
+        "{page}"
+    );
+}
+
+/// **Under the hooks the talk page says so and holds no composer** (Spec
+/// 2.17), and an earlier turn's Read still has its place to answer in.
+///
+/// Perturbation: in `talk`, drop `held_by_hooks`, and the composer stands;
+/// in `held_by_hooks`, set `answers` false, and Read answers nowhere.
+#[tokio::test]
+async fn under_the_hooks_the_talk_page_holds_no_composer() {
+    let turns = Turns::new();
+    let Some((o, app, _claude, _tester)) = crate::claude_column_tests::rigged(&turns).await else {
+        return;
+    };
+    one_ended_turn(&o, &app).await;
+    let store = o.rig.store();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let ada = Principal::Person {
+        person_id: &o.ada,
+        method: PersonMethod::Session,
+    };
+    let first = store
+        .audit_first(ada, Target::Agent(&o.karl), "agent path")
+        .await
+        .unwrap();
+    let written = store
+        .agent_path_write(
+            &o.ada,
+            session_of(store, &o.ada).await,
+            &first,
+            &karl,
+            HeldPath::Hooks,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(written.is_ok(), "{written:?}");
+    let (status, page) = read(&app, &talk_href(&o.karl), &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(HOOKS_HOLD_PANEL), "{page}");
+    assert!(!page.contains("/claude/turn\""), "{page}");
+    let read = "hx-post=\"/admin/claude-code/read\" hx-target=\"#read-answer\"";
+    assert!(page.contains(read), "{page}");
+    for place in ["run-answer", "read-answer"] {
+        assert!(page.contains(&format!("<div id=\"{place}\">")), "{page}");
+    }
+}
+
+/// **The admin's page lists the agents the person holds a grant on**, each
+/// by its talk page, and the agent's page links it where the Claude Code
+/// pages are mounted.
+///
+/// Perturbation: list every registered agent on the admin's page, and jane,
+/// on whom ada holds no grant, is linked.
+#[tokio::test]
+async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
+    let turns = Turns::new();
+    let Some((o, app, _claude, _tester)) = crate::claude_column_tests::rigged(&turns).await else {
+        return;
+    };
+    let jane = agent(o.rig.store(), "jane").await;
+    let (status, page) = read(
+        &app,
+        crate::surfaces::claude_code_pages::PANEL,
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let link = format!("<a href=\"{}\">", talk_href(&o.karl));
+    assert!(page.contains(&link), "{page}");
+    assert!(!page.contains(&talk_href(jane.as_str())), "{page}");
+    // A retired agent of the same name is told apart by its identity.
+    let store = o.rig.store();
+    let retired: String = sqlx::query_scalar(
+        "INSERT INTO agent (name, box, author, gate_fingerprint, admin_fingerprint, \
+         gate_authority, admin_authority, gate_state, admin_state) \
+         SELECT name, box, author, repeat('1', 64), repeat('2', 64), gate_authority, \
+         admin_authority, 'revoked', 'revoked' FROM agent WHERE agent_id = $1 \
+         RETURNING agent_id",
+    )
+    .bind(&o.karl)
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    let granted = crate::host::grant_add(store, &o.ada, "operator", Some(&retired), None);
+    assert!(granted.await.ok);
+    let panel = crate::surfaces::claude_code_pages::PANEL;
+    let (_, page) = read(&app, panel, &o.ada_session).await;
+    for id in [&retired, &o.karl] {
+        let link = format!("<a href=\"{}\">box-a/karl ({id})</a>", talk_href(id));
+        assert!(page.contains(&link), "{page}");
+    }
+    let agent_page = format!("/agents/{}", o.karl);
+    let words = format!(
+        "<a href=\"{}\">Talk with Claude Code</a>",
+        talk_href(&o.karl)
+    );
+    let (status, page) = read(&app, &agent_page, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains(&words), "not mounted: {page}");
+    crate::surfaces::claude_code::MOUNTED_HERE.set(true);
+    let (_, page) = read(&app, &agent_page, &o.bea_session).await;
+    crate::surfaces::claude_code::MOUNTED_HERE.set(false);
+    assert!(page.contains(&words), "{page}");
 }

@@ -1,4 +1,5 @@
 //! conforms: web-claude-code-conversation-is-drawn-from-the-store
+//! conforms: web-a-drafts-file-names-who-last-wrote-it
 //!
 //! **The agent's conversation in the Loop page's Claude column**
 //! (`src/surfaces/claude_conversation.rs`; Spec 6.3, 2.16; act of
@@ -10,15 +11,19 @@
 //! session is said where it happened; the development line says the mode
 //! weaver-claude answers. weaver-claude is a fake at its socket.
 
+use std::sync::{Arc, Mutex};
+
 use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::claude::client::Client;
-use crate::claude_code_tests::{Fake, post_form, tested_answers};
+use crate::claude_code_tests::{Fake, panel_answers, post_form, tested_answers};
 use crate::claude_conversation_tests::{Turns, ended};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
+use crate::store::AgentId;
+use crate::store::draft_write::LastWriter;
 use crate::surfaces::claude_conversation::{
     APP, DEVELOPMENT, MEMORY, MEMORY_SAID, MODE, NO_TURN_YET, NOT_ADMITTED, READ_ONLY, SEND_AGAIN,
     SESSION_LOST, SESSION_LOST_NEXT, SWITCHED_TO_APP, SWITCHED_TO_DEVELOPMENT,
@@ -111,7 +116,7 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     let Some((o, app, claude, _tester)) = rigged(&turns).await else {
         return;
     };
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/admin/claude-code/agents/{}", o.karl);
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);
@@ -132,12 +137,7 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     let (status, answer) = post_turn(
         &app,
         &o.karl,
-        &[
-            ("message", "Draft put_turn."),
-            ("context", ""),
-            ("object", "put_turn"),
-            ("card", "process gate decoder\r\n"),
-        ],
+        &[("message", "Draft put_turn."), ("context", "")],
         &o.ada_session,
     )
     .await;
@@ -153,10 +153,6 @@ async fn a_turn_from_the_column_is_its_box_re_read_until_its_end() {
     );
     *turns.hold.lock().unwrap() = false;
     assert!(answer.contains("<pre>Draft put_turn.</pre>"), "{answer}");
-    assert!(
-        answer.contains("<span class=\"kind\">about</span> <span class=\"mono\">put_turn</span>"),
-        "{answer}"
-    );
     let field = tag_of(&answer, "composer-message");
     assert!(field.contains("hx-swap-oob=\"true\""), "{field}");
     // The first turn's answer clears the column's empty line, out of band.
@@ -268,7 +264,7 @@ async fn every_grant_holder_reads_and_the_admin_grant_writes() {
     let turn = turn_of(&answer);
     ended(o.rig.store(), 1).await;
 
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/admin/claude-code/agents/{}", o.karl);
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK);
     let page = decoded(&page);
@@ -363,7 +359,7 @@ async fn a_lost_session_is_said_where_it_happened() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(decoded(&refused).contains(SEND_AGAIN), "{refused}");
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/admin/claude-code/agents/{}", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     assert!(page.contains(SESSION_LOST_NEXT), "{page}");
@@ -497,7 +493,7 @@ async fn claudes_memory_is_shown_read_only_in_two_views() {
     let Some((o, app, claude, _tester)) = rigged(&turns).await else {
         return;
     };
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/admin/claude-code/agents/{}", o.karl);
     let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK);
     let hook = format!(
@@ -586,7 +582,7 @@ async fn claudes_memory_is_shown_read_only_in_two_views() {
     );
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{}/loop?board=open\">Back</a>",
+            "<a href=\"/admin/claude-code/agents/{}\">Back</a>",
             o.karl
         )),
         "{page}"
@@ -819,12 +815,7 @@ async fn a_turn_carries_the_agents_facts() {
     let (status, answer) = post_turn(
         &app,
         &o.karl,
-        &[
-            ("message", "Draft put_turn."),
-            ("context", ""),
-            ("object", "put_turn"),
-            ("card", "process gate decoder\r\n"),
-        ],
+        &[("message", "Draft put_turn."), ("context", "notes.txt")],
         &o.ada_session,
     )
     .await;
@@ -848,8 +839,7 @@ async fn a_turn_carries_the_agents_facts() {
         NO_RECORD.to_owned(),
         NO_LOOP.to_owned(),
         "Its objects: none yet.".to_owned(),
-        "Selected on the Loop page: the object put_turn, whose card is in the context above."
-            .to_owned(),
+        "Selected: nothing.".to_owned(),
     ] {
         assert!(facts.contains(&words), "{words}: {facts}");
     }
@@ -1630,7 +1620,7 @@ async fn a_send_refused_in_a_mode_not_admitted_opens_no_session() {
     assert_eq!(last["session"], first["session"]);
     assert_eq!(last["continues"], true);
     assert_eq!(sessions().await, before);
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/admin/claude-code/agents/{}", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     for notice in [
@@ -1789,7 +1779,7 @@ async fn every_send_carries_the_mode_and_a_switch_begins_a_fresh_session() {
         ],
         "each session records the mode it was opened in"
     );
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/admin/claude-code/agents/{}", o.karl);
     let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
     let page = decoded(&page);
     assert!(!page.contains(SESSION_LOST), "{page}");
@@ -2278,4 +2268,170 @@ fn a_turn_carries_the_tests_within_the_room_left() {
         panic!("a text");
     };
     assert!(!text.is_empty() && text.len() < 8000);
+}
+
+/// **A column turn's files name the turn**: the bytes a turn's run listed
+/// are said written by that turn; bytes no record names are said changed
+/// outside Weaver Web.
+#[tokio::test]
+async fn a_column_turns_files_name_the_turn() {
+    let turns = Turns::new();
+    *turns.files.lock().unwrap() = vec!["put_turn.py"];
+    let Some((o, app, _claude, _tester)) = rigged_testing(&turns, |_| String::new()).await else {
+        return;
+    };
+    post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Draft put_turn."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    ended(o.rig.store(), 1).await;
+    let karl: AgentId = o.karl.parse().unwrap();
+    // The fake lists every file at the digest "ab".
+    let writer = o
+        .rig
+        .store()
+        .draft_last_writer(&karl, "put_turn.py", "ab")
+        .await
+        .unwrap();
+    assert!(
+        matches!(writer, LastWriter::Turn { sequence: 1, .. }),
+        "{writer:?}"
+    );
+    for (path, sha) in [("put_turn.py", "cd"), ("test_put_turn.py", "ab")] {
+        assert_eq!(
+            o.rig
+                .store()
+                .draft_last_writer(&karl, path, sha)
+                .await
+                .unwrap(),
+            LastWriter::Outside,
+            "{path}"
+        );
+    }
+}
+
+/// Every `hx-target` an answer names.
+fn targets(answer: &str) -> Vec<String> {
+    answer
+        .split("hx-target=\"#")
+        .skip(1)
+        .map(|rest| rest[..rest.find('"').unwrap()].to_owned())
+        .collect()
+}
+
+/// Each chained form of an answer: its button's words and its `hx-target`
+/// row, `#` taken off.
+fn chained(answer: &str) -> Vec<(String, String)> {
+    answer
+        .split("<form ")
+        .skip(1)
+        .map(|form| {
+            let form = &form[..form.find("</form>").expect("the form's close")];
+            let target = form
+                .split("hx-target=\"#")
+                .nth(1)
+                .and_then(|t| t.split('"').next())
+                .expect("a chained form's target");
+            let label = form
+                .rsplit("</button>")
+                .nth(1)
+                .and_then(|b| b.rsplit('>').next())
+                .expect("a chained form's button");
+            (label.to_owned(), target.to_owned())
+        })
+        .collect()
+}
+
+/// **Every answer lands in a row the talk page holds**: each of Claude Code's
+/// own routes, posted as the panel and a turn's Stop and Read post them,
+/// answers a fragment whose every chained
+/// form targets its own row on the page: Read the run, Read again and
+/// Stop (a running run's) the run's, Read and Run its test the drafts
+/// folder's. The run names
+/// its draft, `board`, and that draft's Test answers that it passed.
+///
+/// Perturbations: leave a fragment's test target as the panel's old
+/// `#test-answer`, and the run's answer names a row the page does not
+/// hold; point Run its test at `#run-answer`, and its row is not the
+/// drafts folder's (the review of 2026-12-04).
+#[tokio::test]
+async fn every_answer_lands_in_a_row_the_talk_page_holds() {
+    let turns = Turns::new();
+    let Some((o, _app, _claude, _tester)) = rigged(&turns).await else {
+        return;
+    };
+    let status = Arc::new(Mutex::new(
+        r#"{"credential":{"state":"not_set"}}"#.to_owned(),
+    ));
+    let claude = Fake::start(panel_answers(status)).await;
+    let tester = Fake::start(tested_answers).await;
+    let app = o
+        .rig
+        .with_claude_code(Client::new(claude.socket.clone(), tester.socket.clone()));
+    let uri = format!("/admin/claude-code/agents/{}", o.karl);
+    let (_, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
+    let page = decoded(&page);
+    let mut named: Vec<String> = Vec::new();
+    for (route, fields) in [
+        (
+            "send",
+            vec![("message", "Write the pair board."), ("context", "")],
+        ),
+        ("run", vec![("run", "cr-0123456789abcdef")]),
+        ("read", vec![("path", "board.py")]),
+        ("test", vec![("draft", "board")]),
+        ("missing", vec![]),
+    ] {
+        let (status, answer) = post_form(
+            &app,
+            &format!("/admin/claude-code/{route}"),
+            &fields,
+            &o.ada_session,
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{route}: {answer}");
+        for target in targets(&answer) {
+            assert!(
+                page.contains(&format!("id=\"{target}\"")),
+                "{route}'s answer targets #{target}, which the page does not hold: {answer}"
+            );
+        }
+        let forms = chained(&answer);
+        for (label, target) in &forms {
+            let row = match label.as_str() {
+                "Read the run" | "Read again" | "Stop" => "run-answer",
+                "Read" | "Run its test" => "read-answer",
+                other => panic!("{route}'s answer holds an unexpected form {other}: {answer}"),
+            };
+            assert_eq!(target, row, "{route}'s {label}: {answer}");
+        }
+        named.extend(
+            forms
+                .into_iter()
+                .map(|(label, _)| format!("{route}: {label}")),
+        );
+        match route {
+            "run" => assert!(
+                answer.contains("name=\"draft\" value=\"board\""),
+                "the run names its draft: {answer}"
+            ),
+            "test" => assert!(
+                answer.contains("passed") && answer.contains("42 ms"),
+                "the draft's test passed: {answer}"
+            ),
+            _ => {}
+        }
+    }
+    for expected in [
+        "send: Read the run",
+        "run: Read again",
+        "run: Read",
+        "run: Run its test",
+    ] {
+        assert!(named.iter().any(|n| n == expected), "{expected}: {named:?}");
+    }
 }

@@ -50,19 +50,12 @@ pub mod hugging_face;
 #[cfg(feature = "passkeys")]
 pub mod keys;
 pub mod loop_assemble;
-pub mod loop_board;
-pub mod loop_details;
-pub mod loop_diagram;
 pub mod loop_draft;
-pub mod loop_grid;
 pub mod loop_hand;
 pub mod loop_install;
 pub mod loop_object;
 pub mod loop_page;
 pub mod loop_parts;
-pub mod loop_place;
-pub mod loop_sketch;
-pub mod loop_template;
 pub mod markdown;
 pub mod prepare;
 pub mod prepare_import;
@@ -342,7 +335,6 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/htmx.min.js", get(htmx))
         .route("/assets/surfaces/trace.js", get(trace_module))
         .route("/assets/surfaces/cycle.js", get(cycle_module))
-        .route("/assets/surfaces/board.js", get(board_module))
         .route("/assets/surfaces/prepare.js", get(prepare_module))
         .route("/assets/surfaces/chat.js", get(chat_module))
         .route("/assets/surfaces/workbench.js", get(workbench_module))
@@ -355,11 +347,6 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/fonts/{file}", get(font));
     #[cfg(feature = "passkeys")]
     let router = router.route("/assets/surfaces/passkeys.js", get(passkeys_module));
-    // **The board's modules**, each at its own fixed route: no path
-    // parameter, so nothing outside the list is served.
-    let router = BOARD_MODULES.iter().fold(router, |router, &(path, body)| {
-        router.route(path, get(move || async move { board_part(body) }))
-    });
     script_policy(router)
 }
 
@@ -518,60 +505,9 @@ async fn prepare_import_module() -> impl IntoResponse {
     )
 }
 
-/// **The Loop page's board module** (Spec 6.3, act J2), one hand-written
-/// file vendored into the binary: pan, zoom, fit and the keyboard inside
-/// the board's view, and a click selecting an object by reading the page
-/// its link names. It writes nothing.
-async fn board_module() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../../assets/surfaces/board.js"),
-    )
-}
-
-/// **The board's modules that `board.js` imports** (Spec 6.3), each a
-/// hand-written file vendored into the binary and served at its own route
-/// with the entry module's headers, under the same script policy. One job
-/// each: `rules.js`, the wiring rules; `view.js`, the view's pan and zoom;
-/// `reading.js`, the board's reads; `naming.js`, the name box; `writing.js`,
-/// the board's writes.
-pub(crate) const BOARD_MODULES: [(&str, &str); 5] = [
-    (
-        "/assets/surfaces/board/rules.js",
-        include_str!("../../assets/surfaces/board/rules.js"),
-    ),
-    (
-        "/assets/surfaces/board/view.js",
-        include_str!("../../assets/surfaces/board/view.js"),
-    ),
-    (
-        "/assets/surfaces/board/reading.js",
-        include_str!("../../assets/surfaces/board/reading.js"),
-    ),
-    (
-        "/assets/surfaces/board/naming.js",
-        include_str!("../../assets/surfaces/board/naming.js"),
-    ),
-    (
-        "/assets/surfaces/board/writing.js",
-        include_str!("../../assets/surfaces/board/writing.js"),
-    ),
-];
-
-/// One of [`BOARD_MODULES`], as the entry module is served.
-fn board_part(body: &'static str) -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        body,
-    )
-}
-
-/// **The Loop page's columns module** (Spec 6.3; the unified design's
-/// child 3), one hand-written file vendored into the binary: the gaps'
-/// drag and keys, which resize and fold the side columns and resize the
-/// Claude column, each change posted to `POST /loop/columns`.
+/// **The column module** (Spec 6.3), one hand-written file vendored into
+/// the binary: the gap's drag and keys, which resize the Prepare state
+/// page's Claude Code panel, each change posted to `POST /loop/columns`.
 async fn columns_module() -> impl IntoResponse {
     (
         StatusCode::OK,
@@ -667,10 +603,9 @@ pub(crate) fn assert_framed(page: &str) {
 /// by**, which draw nothing of their own. Every other class a page names is
 /// one the stylesheet draws ([`census`]).
 #[cfg(test)]
-pub(crate) const HOOK_CLASSES: [&str; 23] = [
+pub(crate) const HOOK_CLASSES: [&str; 24] = [
     "back",
     "choice",
-    "draw-said",
     "found",
     "gate",
     "header-facts",
@@ -684,11 +619,13 @@ pub(crate) const HOOK_CLASSES: [&str; 23] = [
     "rule",
     "saved",
     "shared-turn",
+    "state",
     "table",
     "tabs",
     "theme",
     "truth",
     "warning",
+    "why",
     "window",
     "words",
 ];
@@ -1316,162 +1253,6 @@ mod tests {
                     .map(|(_, v)| v)
             })
             .next_back()
-    }
-
-    /// **The keyboard's target on the decoder's port and on state is
-    /// ringed** (CodeRabbit on #384): Tab's target on either fixed end is
-    /// drawn in the ring, by a rule after their kinds' strokes of equal or
-    /// lesser weight, so the ring is what the cascade leaves.
-    ///
-    /// Perturbation: drop the rule, and the decoder's port keeps its kind's
-    /// stroke under Tab.
-    #[test]
-    fn the_keyboards_target_is_ringed_on_the_fixed_ends() {
-        let css = css();
-        let at = |selector: &str| {
-            rules(&css)
-                .iter()
-                .rposition(|(_, s, _)| s.split(',').any(|one| one.trim() == selector))
-                .unwrap_or_else(|| panic!("{selector} has a rule"))
-        };
-        for (target, kind) in [
-            ("svg.flow .wire-target .connector", "svg.flow .connector"),
-            (
-                "svg.flow .wire-target .state",
-                r#"svg.flow [data-end="state"] .state"#,
-            ),
-            (
-                "svg.flow .wire-target .state-rim",
-                r#"svg.flow [data-end="state"] .state-rim"#,
-            ),
-        ] {
-            assert_eq!(
-                last_value(&css, target, "stroke").as_deref(),
-                Some("var(--ring)"),
-                "{target}"
-            );
-            assert!(at(target) > at(kind), "{target} stands after {kind}");
-        }
-    }
-
-    /// **The board's kinds, each a stroke beside its word** (the look of
-    /// 2026-12-07): each part and line of the Loop board is drawn in the
-    /// Floorplan design's colour for its kind, as the brand book's table
-    /// says, and no `n-` or `k-` colour reaches text, a fill of words or a
-    /// rule outside the board and its legend, so hue carries the kind and
-    /// nothing else. The ring's kinds, which this test held beside the
-    /// board's from 2026-12-15, left with the ring (Spec 6.5, act (e), R1).
-    ///
-    /// Perturbation: draw the gate in `n-service`, and it fails; give the
-    /// board's labels `fill: var(--n-route)`, and it fails.
-    #[test]
-    fn the_boards_kinds_are_strokes_beside_their_words() {
-        let css = css();
-        for (selector, kind) in [
-            (r#"svg.flow [data-end="gate"] .part"#, "n-route"),
-            (r#"svg.flow [data-end="spu"] .part"#, "n-service"),
-            ("svg.flow .connector", "n-service"),
-            (r#"svg.flow [data-end="state"] .state"#, "n-data"),
-            ("svg.flow .symbol", "n-script"),
-            ("svg.flow .leg", "k-rpc"),
-            (".loop-piece.kind-service .part", "n-service"),
-            (".loop-piece.kind-data .state", "n-data"),
-        ] {
-            assert_eq!(
-                last_value(&css, selector, "stroke").as_deref(),
-                Some(format!("var(--{kind})").as_str()),
-                "{selector} is drawn in {kind}"
-            );
-        }
-        let mut read = 0;
-        for (_, selectors, body) in rules(&css) {
-            for (property, value) in declarations(&body) {
-                if !value.contains("var(--n-") && !value.contains("var(--k-") {
-                    continue;
-                }
-                read += 1;
-                assert!(
-                    property == "stroke" || property == "fill",
-                    "{selectors} {{ {property}: {value} }}: a kind is a stroke or a shape's fill"
-                );
-                for one in selectors.split(',') {
-                    let one = one.trim();
-                    assert!(
-                        one.starts_with("svg.flow ") || one.starts_with(".loop-piece."),
-                        "{one}: a kind's colour stays on the board and its legend"
-                    );
-                    assert!(
-                        !one.contains(".label") && !one.contains(".id") && !one.contains("text"),
-                        "{one}: a kind's colour never reaches words"
-                    );
-                }
-            }
-        }
-        assert!(read >= 7, "the kinds were read: {read}");
-    }
-
-    /// **The selected state is the ring over every kind**, wider than any
-    /// line the board draws, with a halo in the ring and its label bold, so
-    /// a selected part or line stands out on a wide screen and is not told
-    /// by hue alone.
-    ///
-    /// Perturbation: set a selected object's lines at 2, and it fails.
-    #[test]
-    fn the_selected_state_is_the_ring_wider_than_any_kind_with_a_halo() {
-        let css = css();
-        let width = |v: Option<String>| -> f64 { v.and_then(|v| v.parse().ok()).unwrap_or(0.0) };
-        let widest = rules(&css)
-            .into_iter()
-            .filter(|(_, s, _)| !s.contains(".selected") && !s.contains(".hit"))
-            .flat_map(|(_, _, body)| declarations(&body))
-            .filter(|(p, _)| p == "stroke-width")
-            .filter_map(|(_, v)| v.parse::<f64>().ok())
-            .fold(0.0, f64::max);
-        for selector in [
-            "svg.flow .object.selected .leg",
-            "svg.flow .object.selected .symbol",
-            "svg.flow .staged.selected .part",
-            "svg.flow .staged.selected .state",
-            "svg.flow .staged.selected .tee",
-        ] {
-            assert_eq!(
-                last_value(&css, selector, "stroke").as_deref(),
-                Some("var(--accent)"),
-                "{selector} takes the ring"
-            );
-            let w = width(last_value(&css, selector, "stroke-width"));
-            assert!(
-                w > widest,
-                "{selector} at {w} is wider than every unselected line, {widest}"
-            );
-        }
-        for selector in ["svg.flow .staged.selected > g", "svg.flow .object.selected"] {
-            assert!(
-                last_value(&css, selector, "filter").is_some_and(|f| f.contains("var(--ring)")),
-                "{selector} carries the ring's halo"
-            );
-        }
-        assert_eq!(
-            last_value(&css, "svg.flow .staged.selected .label", "font-weight").as_deref(),
-            Some("700")
-        );
-        // **The selected tee's label is bold too** (CodeRabbit on #368, for
-        // the trace's then; child 8): the tee's word is drawn as `text.id`,
-        // so the tee's own rule bolds it, and a selected part's sub line,
-        // the decoder's file name, stays as it is.
-        assert_eq!(
-            last_value(
-                &css,
-                "svg.flow .staged.selected [data-end=\"tee\"] .id",
-                "font-weight"
-            )
-            .as_deref(),
-            Some("700")
-        );
-        assert_eq!(
-            last_value(&css, "svg.flow .staged.selected .id", "font-weight"),
-            None
-        );
     }
 
     /// **A thing in flight is its hold mark, breathing** (the look of

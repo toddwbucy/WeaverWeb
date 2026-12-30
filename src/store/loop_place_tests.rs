@@ -7,37 +7,12 @@
 //! admin, the agent `karl`, and `bea` holding `operator` on it.
 
 use crate::host;
-use crate::store::loop_object_tests::session_of;
+use crate::store::AgentId;
 use crate::store::loop_place::{Place, Placed, action};
-use crate::store::loop_sketch_tests::{card, draw};
-use crate::store::{AgentId, Store};
+use crate::store::test_rows::move_to;
+use crate::store::test_rows::session_of;
+use crate::store::test_rows::{card, draw};
 use crate::verbs_tests::operated;
-
-/// One move as the surface makes it: the identity minted, the first record
-/// naming it, then the write, its refusal's outcome recorded.
-pub(crate) async fn move_to(
-    s: &Store,
-    person: &str,
-    agent: &AgentId,
-    name: &str,
-    x: i32,
-    y: i32,
-) -> (String, Placed) {
-    let place_id = s.mint_key("bp").await.unwrap();
-    let first = s
-        .place_first(person, &place_id, name, x, y, false)
-        .await
-        .unwrap();
-    let session = session_of(s, person).await;
-    let placed = s
-        .place(session, person, agent, &place_id, name, x, y, false, &first)
-        .await
-        .unwrap();
-    if placed != Placed::Done {
-        let _ = s.audit_outcome(&first, false).await;
-    }
-    (first, placed)
-}
 
 /// **A move is kept and the latest stands**: each name's latest place is
 /// read, by name; a move of a name no object or drawn card bears is

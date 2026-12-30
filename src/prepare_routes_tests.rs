@@ -13,12 +13,12 @@ use axum::http::{HeaderMap, StatusCode, header};
 
 use crate::admin_tests::send_as;
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::prepare_rows_tests::{prepared, row_form, stage};
 use crate::store::audit::Target;
-use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
 use crate::store::state_row::{APPROVE, RowSource, SAVE};
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::NOT_GRANTED;
 use crate::surfaces::prepare_rows::{APPROVAL_SAID, NOT_AN_OPERATOR, ROUTES_ORDER_SAID};
@@ -551,7 +551,7 @@ async fn an_appended_tables_row_holds_origin_operator() {
 /// pressed**: a refused save's redraw draws the fields as typed and no
 /// Approve beside them, since the head's values are not the ones shown,
 /// while a plain read draws it; a landed approval answers 303 to the
-/// Schema tab at the row, and a form naming a way back, `back=loop` (the
+/// page of rows at the row, and a form naming a way back, `back=loop` (the
 /// ring's Details column's, which left with the ring, Spec 6.5, act (e),
 /// R1) or any other, is refused 400 with nothing written.
 ///
@@ -584,7 +584,7 @@ async fn approve_is_offered_on_the_values_shown_and_answers_where_pressed() {
             "/agents/{}/prepare/schema?version={routed}&",
             o.karl
         )) && to.ends_with(&format!("&row={row}")),
-        "the Schema tab at the row: {to}"
+        "the page of rows at the row: {to}"
     );
 
     // A save over the version the approval moved past is refused, and its

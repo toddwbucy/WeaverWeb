@@ -3527,7 +3527,7 @@ impl Listener {
 
     /// **Whether the agent's admin connection takes the move's two frames**
     /// (Spec 7.9, 8): its hello stated [`capability::MOVE`]. `None` where
-    /// no admitted admin connection stands; the schema's page reads `false`
+    /// no admitted admin connection stands; the Move pane reads `false`
     /// as the service at an older version.
     pub fn takes_moves(&self, agent: &AgentId) -> Option<bool> {
         let live = self.inner.live.lock().unwrap();

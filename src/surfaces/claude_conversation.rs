@@ -30,8 +30,10 @@
 //! - **One panel** (act of 2026-12-11, child 1): the column is
 //!   [`ClaudePanel`], drawn by `claude_panel.html`, which a page includes
 //!   from its member `claude`, and filled by [`conversation_of`]. The Loop
-//!   page is the one that includes it today; its strip keeps the tabs and
-//!   Talk to the agent's tab.
+//!   page includes it in its strip, which keeps the tabs and Talk to the
+//!   agent's tab.
+//! - **Its own page**, `GET /admin/claude-code/agents/{agent}`: the panel
+//!   alone, read and written by the same people, with no tie.
 
 use askama::Template;
 use axum::Router;
@@ -95,7 +97,7 @@ pub const NOT_ADMITTED: &str = "Development mode is switched on, but weaver-clau
 /// The mode's path, posted by the column's load.
 pub const MODE: &str = "/admin/claude-code/mode";
 /// **The shared memory's path**, posted by IAM's Claude Code page at its
-/// load; with `/{agent}`, the agent's memory, posted by the Loop page's.
+/// load; with `/{agent}`, the agent's memory, posted by the panel's.
 pub const MEMORY: &str = "/admin/claude-code/memory";
 
 /// **What the memory's view says first** (Spec 2.16): where the memory is
@@ -239,7 +241,7 @@ async fn memory_view(
     }
     let of_agent = agent.is_some();
     let back = match &agent {
-        Some(agent) => super::loop_grid::board_href(agent),
+        Some(agent) => talk_href(agent),
         None => super::claude_code_pages::PANEL.to_owned(),
     };
     let answer = super::claude_code::asked(
@@ -382,8 +384,18 @@ pub const EARLIER: &str = "Earlier turns are kept and not shown here.";
 /// The routes, mounted with the ask core's where the switch is on.
 pub(super) fn routes(seams: Seams) -> Router<Store> {
     let (turn_seams, post_seams, mode_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let (shared_seams, agent_seams) = (seams.clone(), seams);
+    let (shared_seams, agent_seams) = (seams.clone(), seams.clone());
+    let talk_seams = seams;
     Router::new()
+        .route(
+            TALK,
+            get(
+                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                    let seams = talk_seams.clone();
+                    async move { no_store(talk(store, &seams, headers, agent).await) }
+                },
+            ),
+        )
         .route(
             MEMORY,
             post(move |State(store): State<Store>, headers: HeaderMap| {
@@ -779,9 +791,8 @@ pub struct TurnBox {
     /// **What became of the state file the run wrote** (Spec 6.4): its
     /// status word and hue and its words, none where it wrote none.
     pub state: Option<(&'static str, &'static str, String)>,
-    /// Where each outcome lives: the Loop page, which draws the proposed
-    /// diagram, and the Prepare state page, which draws the entries.
-    pub loop_href: String,
+    /// Where the state file's outcome links: the Prepare state page, which
+    /// draws the entries. No page draws a drawing, so its line links nowhere.
     pub prepare_href: String,
     /// **The page the box stands on**, whose word its re-read carries.
     pub viewing: &'static str,
@@ -830,14 +841,14 @@ pub fn state_line(said: Option<(String, String)>) -> Option<(&'static str, &'sta
 /// **A turn's page in its box.**
 pub fn asked_from_said(page: TurnPage) -> &'static str {
     match page {
-        TurnPage::Loop => "asked from the Loop page",
+        TurnPage::Loop => "asked from the Loop page or the agent's Claude Code page",
         TurnPage::Prepare => "asked from the Prepare state page",
     }
 }
 
-/// **A turn's proposal kept**, in its box.
+/// **A drawing an older turn kept**, in its box.
 pub const PROPOSAL_KEPT_SAID: &str =
-    "Its proposed diagram was kept over the board for the operator to accept or discard.";
+    "A drawing was kept with this turn. No page draws it any more.";
 
 /// **A turn's proposal in its box**: the word, its hue and the words.
 pub fn proposal_line(
@@ -969,7 +980,6 @@ impl TurnBox {
             proposal: proposal_line(turn.proposal),
             asked_from: asked_from_said(turn.page),
             state: state_line(turn.state),
-            loop_href: TurnPage::Loop.href(agent),
             prepare_href: TurnPage::Prepare.href(agent),
             viewing: viewing.word(),
             entries_note: None,
@@ -1001,25 +1011,106 @@ impl TurnBox {
     }
 }
 
-/// **The composer's tie to the selection** (act J3, child 3): the selected
-/// object's or drawn card's name and its card's text, carried by the
-/// composer and sent with the message.
+/// **The composer's tie to the selection**: the entry selected on the
+/// Prepare state page, carried by the composer and sent with the message.
 #[derive(Debug, Clone)]
 pub(crate) struct Tie {
     pub(crate) name: String,
-    pub(crate) card: String,
-    /// **A piece of the platform** (Todd's walk of main, 2026-12-08, item
-    /// 4): the send names it alone, and the server carries its contract
-    /// card.
-    pub(crate) part: bool,
-    /// The chip's word: an object, or a drawn card.
+    /// The chip's word.
     pub(crate) kind: &'static str,
     /// The chip's removal: the page's address with no selection, so it
     /// needs no script.
     pub(crate) clear: String,
-    /// **A state entry**, on the Prepare state page: its identity, which
-    /// the send carries in place of an object and its card.
-    pub(crate) entry: Option<String>,
+    /// **The state entry's identity**, which the send carries.
+    pub(crate) entry: String,
+}
+
+/// What Claude Code's tab says where the switch is off.
+pub(crate) const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
+
+/// **The talk page's path** (Spec 2.16): an agent's conversation on a page
+/// of its own.
+const TALK: &str = "/admin/claude-code/agents/{agent}";
+
+/// The talk page of `agent`.
+pub(crate) fn talk_href(agent: &str) -> String {
+    TALK.replace("{agent}", agent)
+}
+
+/// **The panel's rule on the agent's Claude Code page** (Spec 6.3).
+const TALK_RULES: &str = "Edits the files of this agent's loop. Changes reach the agent only through Assemble, Install and Reload.";
+
+#[derive(Template)]
+#[template(path = "claude_talk.html")]
+struct TalkPage {
+    here: &'static str,
+    who: String,
+    admin: bool,
+    chrome: super::Chrome,
+    agent_id: String,
+    label: String,
+    claude: ClaudePanel,
+}
+
+/// **The talk page**, read as the Loop page is: a grant on the agent reads
+/// it, the admin grant writes, and a load asks weaver-claude nothing. It is
+/// mounted only where the switch is on.
+async fn talk(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
+    let (session, id, _) =
+        match super::reading::readable(&store, &seams.policy, &headers, &agent).await {
+            Ok(read) => read,
+            Err(answer) => return answer,
+        };
+    let row = match store.agent(&id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return super::reading::not_found(),
+        Err(e) => return fault(e),
+    };
+    let (admin, chrome) = match (
+        store.is_admin(&session.person_id).await,
+        super::Chrome::for_agent(&store, &session.person_id, &agent).await,
+    ) {
+        (Ok(admin), Ok(chrome)) => (admin, chrome),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
+    };
+    let conversation = match conversation_of(
+        &store,
+        &session.person_id,
+        &id,
+        &agent,
+        admin,
+        TurnPage::Loop,
+    )
+    .await
+    {
+        Ok(Some(view)) => view,
+        Ok(None) => return super::reading::not_found(),
+        Err(e) => return fault(e),
+    };
+    let claude = ClaudePanel::of(
+        &agent,
+        TALK_RULES,
+        STRIP_OFF,
+        true,
+        admin,
+        None,
+        conversation,
+        TurnPage::Loop,
+    )
+    .held_by_hooks(hooks_hold(&store, &agent).await);
+    let page = TalkPage {
+        here: "agents",
+        who: session.name,
+        admin,
+        chrome,
+        label: format!("{}/{}", row.r#box, row.name),
+        agent_id: agent,
+        claude,
+    };
+    match page.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
 }
 
 /// **The Claude Code panel** (Spec 6.3, 2.16): one component, drawn by
@@ -1044,6 +1135,9 @@ pub(crate) struct ClaudePanel {
     pub(crate) conversation: ConversationView,
     /// Whether the person writes to it: the admin grant.
     pub(crate) writes: bool,
+    /// **Whether a turn's Read and Stop answer here**: the admin grant, also
+    /// where the hooks hold the agent, whose earlier turns keep the two.
+    pub(crate) answers: bool,
     /// The line a reader without the admin grant reads under the log.
     pub(crate) read_only: &'static str,
     pub(crate) no_turn: &'static str,
@@ -1087,6 +1181,7 @@ impl ClaudePanel {
             tie: if on && admin { tie } else { None },
             conversation,
             writes: on && admin,
+            answers: on && admin,
             read_only: READ_ONLY,
             no_turn: NO_TURN_YET,
             earlier_said: EARLIER,
@@ -1100,8 +1195,9 @@ impl ClaudePanel {
 
 impl ClaudePanel {
     /// **The panel where the hooks hold the agent** (Spec 2.17): it says so,
-    /// in [`hooks_hold`]'s words, and holds no form, since the column sends
-    /// nothing for the agent; the conversation's log stands.
+    /// in [`hooks_hold`]'s words, and holds no composer, since the column
+    /// sends nothing for the agent. The conversation's log stands, with its
+    /// turns' Read and Stop.
     pub(crate) fn held_by_hooks(mut self, said: Option<&'static str>) -> ClaudePanel {
         if let Some(said) = said {
             self.held = Some(said);
@@ -1113,7 +1209,7 @@ impl ClaudePanel {
 }
 
 /// **What the column says where the hooks hold the agent** (Spec 2.17).
-pub const HOOKS_HOLD_PANEL: &str = "The hooks hold this agent: an outside session, the operator's own Claude Code, works in its folder, so this column sends nothing for it. An operator switches it back on the admin's Claude Code page.";
+pub const HOOKS_HOLD_PANEL: &str = "The hooks hold this agent: an outside session, the operator's own Claude Code, works in its folder, so nothing is sent to Claude Code for it here. An operator switches it back on the admin's Claude Code page.";
 
 /// **What the panel says where the hooks hold the agent**, none where the
 /// column does: an admin's force-close is said with its remedy (Spec 2.17).
@@ -1373,20 +1469,12 @@ async fn drawn(
 }
 
 /// **The composer's form**: the message, the drafts folder's files to read
-/// with it, and the selection's tie, as the strip's send carries them.
+/// with it, and the selected state entry, as the strip's send carries them.
 #[derive(Deserialize)]
 pub(super) struct TurnForm {
     message: String,
     #[serde(default)]
     context: String,
-    #[serde(default)]
-    object: String,
-    #[serde(default)]
-    card: String,
-    /// **The piece of the platform the send is tied to** (Todd's walk of
-    /// main, 2026-12-08, item 4), by its word, or none.
-    #[serde(default)]
-    part: String,
     /// **The page the composer stands on** (migration `0070`): `loop` or
     /// `prepare`, the Loop page's where a form names none.
     #[serde(default)]
@@ -1411,13 +1499,7 @@ fn asked_from(form: &TurnForm) -> Result<AskedFrom, &'static str> {
     };
     let entry = match form.entry.as_str() {
         "" => None,
-        entry
-            if page == TurnPage::Prepare
-                && crate::store::state_proposal::is_entry_id(entry)
-                && form.object.is_empty()
-                && form.card.is_empty()
-                && form.part.is_empty() =>
-        {
+        entry if page == TurnPage::Prepare && crate::store::state_proposal::is_entry_id(entry) => {
             Some(entry.to_owned())
         }
         _ => return Err(NOT_A_PAGE),
@@ -1450,7 +1532,8 @@ pub const RELOAD_FIRST: &str =
 pub const SEND_AGAIN: &str = "Claude Code lost its memory of this conversation's session. The next message begins a new session: send it again.";
 
 /// **A turn posted**: the core's send naming the agent; its answer the new
-/// turn's box through htmx, else the Loop page again.
+/// turn's box through htmx, else the page it was asked from, the talk page
+/// standing for the Loop page.
 async fn post_turn(
     store: Store,
     seams: &Seams,
@@ -1468,15 +1551,8 @@ async fn post_turn(
     let htmx = super::reading::in_place(&headers);
     let ask = match form {
         Ok(Form(f)) => asked_from(&f).and_then(|from| {
-            super::claude_code_pages::send_ask(
-                f.message,
-                &f.context,
-                &f.object,
-                &f.card,
-                &f.part,
-                Some(agent.clone()),
-            )
-            .map(|ask| (ask, from))
+            super::claude_code_pages::send_ask(f.message, &f.context, Some(agent.clone()))
+                .map(|ask| (ask, from))
         }),
         Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),
     };
@@ -1486,7 +1562,7 @@ async fn post_turn(
     };
     let page = from.page;
     let back = match page {
-        TurnPage::Loop => format!("{}#strip", super::loop_grid::board_href(&agent)),
+        TurnPage::Loop => format!("{}#claude", talk_href(&agent)),
         TurnPage::Prepare => format!("{}#claude", super::prepare::database_href(&agent)),
     };
     let answer = asked_then_from(
@@ -1748,13 +1824,12 @@ mod tests {
     /// **The message's field grows with the message and can be drawn
     /// taller** (Spec 6.3; the operator's walk of 2026-12-10): the
     /// composer's rule sizes the field by its content and keeps it
-    /// resizable: up to a third of the laptop pattern's fixed strip, so the
-    /// log keeps its rows (CodeRabbit on #411), and up to a third of the
-    /// window in the wide grid's full-height column.
+    /// resizable: up to a third of the strip's height, so the log keeps its
+    /// rows (CodeRabbit on #411), and up to a third of the window beside the
+    /// Prepare state page's panes.
     ///
     /// Perturbation (measured 2026-12-10): drop `field-sizing`, and the
-    /// rule is missing; bound the field by the window in the strip too, and
-    /// the strip's rule is missing.
+    /// rule is missing.
     #[test]
     fn the_message_field_grows_with_the_message() {
         let sheet = include_str!("../../assets/surfaces/instrument.css");
@@ -1765,13 +1840,13 @@ mod tests {
             "the composer's rule in the strip"
         );
         let wide = sheet
-            .split("@container fit (min-width: 3072px) {")
+            .split("@container prepare (min-width: 2108px) {")
             .nth(1)
             .and_then(|rest| rest.split("\n}").next())
-            .expect("the wide grid's block");
+            .expect("the wide page's block");
         assert!(
-            wide.contains(".loop-strip .strip-compose textarea { max-height: 33vh; }"),
-            "the composer's rule in the wide grid"
+            wide.contains(".prepare-claude .strip-compose textarea { max-height: 33vh; }"),
+            "the composer's rule beside the panes"
         );
     }
 

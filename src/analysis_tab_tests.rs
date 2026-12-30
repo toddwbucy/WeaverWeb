@@ -11,7 +11,7 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::verbs_tests::{Operated, operated};
 

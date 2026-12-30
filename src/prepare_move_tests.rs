@@ -1,6 +1,6 @@
 //! conforms: web-the-move-is-asked-from-the-schemas-page
 //!
-//! **The move on the schema's page** (Spec 6.4, 7.9): Lay schema sends the
+//! **The move's pane** (Spec 6.4, 7.9): Lay schema sends the
 //! staged version's file once its named queries prove and keeps the answer,
 //! the latest laid answer naming the version laid; Install state sends the
 //! prompt, every head and each table of the version laid with its rows,
@@ -20,13 +20,13 @@ use crate::admin_tests::send_as;
 use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome, capability};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::state_value::Shape;
 use crate::store::audit::Target;
-use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
 use crate::store::state::PersonSource;
 use crate::store::state_tests::{declare, save};
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::seed_why;
 use crate::surfaces::prepare_move::{LAY_STALE, LAY_UNKEPT, why};
@@ -249,7 +249,7 @@ pub(crate) async fn template(
     version_id
 }
 
-/// The schema page as bea reads it on `app`, its Move pane open.
+/// The page of rows as bea reads it on `app`, its Move pane open.
 async fn page_on(o: &Operated, app: &axum::Router) -> String {
     read_as(
         o,
@@ -1619,8 +1619,8 @@ async fn install_state_waits_while_a_change_is_held() {
 
 /// **A staging of another version is refused once a lay is answered**
 /// (Spec 6.4, 7.9): a staged version is replaceable only until then, since
-/// a changed schema is a new agent; the staging is refused 409 in the Stage
-/// pane, and the version laid stays staged.
+/// a changed schema is a new agent; the staging from the data cycle's column
+/// is refused 409 on its page, and the version laid stays staged.
 ///
 /// Perturbation (measured 2026-12-15): drop the lay's check in
 /// `stage_schema`, and the other version is staged.
@@ -1639,7 +1639,7 @@ async fn a_staging_of_another_version_is_refused_once_a_lay_is_answered() {
     let (status, _, said) = send_as(
         &o.rig.app,
         "POST",
-        &format!("/agents/{}/prepare/schema/stage", o.karl),
+        &format!("/agents/{}/cycle/schema/stage", o.karl),
         Some(format!("version={other}&read={moved}")),
         &o.bea_session,
     )
@@ -1821,7 +1821,7 @@ async fn an_answer_this_server_cannot_keep_is_said_on_the_page() {
 }
 
 /// **The Move pane is read only when it is opened** (Spec 7.9): a draw of
-/// the schema page proves no query and judges no row; closed, the pane
+/// the page proves no query and judges no row; closed, the pane
 /// names the version laid and a link that opens it, and opened, or after a
 /// move, it shows what each button would send.
 ///
@@ -1963,7 +1963,8 @@ async fn the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first() {
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &version, None).await;
 
     // **A lay refused naming `routes`, then a query by its place.**
-    let page = page_on(&o, &on).await;
+    let column = format!("/agents/{}/cycle?open=schema", o.karl);
+    let page = read_as(&o, &on, &column).await;
     assert!(
         page.contains(crate::surfaces::tables_refused::QUERY_FORMS),
         "{page}"

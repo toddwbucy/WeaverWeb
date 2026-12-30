@@ -20,7 +20,7 @@ use crate::admin_tests::send_as;
 use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome, capability};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::state_value::Shape;
 use crate::store::AgentId;
 use crate::store::state::PersonSource;
@@ -262,7 +262,7 @@ fn seeds_offer_is_its_first_failing_condition() {
         seed_why::PAST_BOUND,
         seed_why::REFUSED,
     ] {
-        assert!(why.len() <= crate::surfaces::loop_grid::WHY_MOST, "{why}");
+        assert!(why.len() <= crate::surfaces::prompt_box::WHY_MOST, "{why}");
     }
 }
 

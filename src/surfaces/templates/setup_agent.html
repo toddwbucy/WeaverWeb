@@ -12,7 +12,7 @@
   <header><h2>Agent</h2><span class="backing built">built</span>{% if cycle_href.is_some() %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">the setup, and your roles on its agent</span></header>
   <div class="body">
     <p class="lede">The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands{% if frame.state == "confirmed" %}, and Confirm stands{% endif %}.</p>
-    <p>The agent page draws the agent's data cycle: its loop, its trace, its filter and its state, and a turn as it runs. Its database, where its state is prepared, and its board are a link away on that page's rail.</p>
+    <p>The agent page draws the agent's data cycle: its loop, its trace, its filter and its state, and a turn as it runs. Its database, where its state is prepared, is a link away on that page's rail.</p>
     {%- if let Some(href) = cycle_href %}
     <p class="loop">The agent is on <a href="{{ href }}">its agent page</a>.</p>
     {%- endif %}

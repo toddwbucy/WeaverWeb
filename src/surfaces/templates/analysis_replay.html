@@ -16,6 +16,13 @@
 <section class="bench-stage" aria-labelledby="replay-of">
   <h2 id="replay-of">{{ now.view.heading }}</h2>
   <div class="bench-box" tabindex="0" role="region" aria-labelledby="replay-of">
+  {%- if let Some((why, words)) = refused %}
+  <p role="status">{{ why }}</p>
+  {%- if let Some(words) = words %}
+  <p>This is what you wrote:</p>
+  <p class="said">{{ words }}</p>
+  {%- endif %}
+  {%- endif %}
   {% include "analysis_replay_now.html" %}
   </div>
 </section>

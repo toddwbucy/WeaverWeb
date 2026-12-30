@@ -54,9 +54,10 @@ impl Conversation {
         })
     }
 
-    /// Whether its trace has its end.
+    /// **Whether nothing more comes of its trace**: its end was caught, or its
+    /// feed was closed without one.
     pub(crate) fn closed(&self) -> bool {
-        self.row.closed
+        self.row.is_closed()
     }
 
     /// **Whether its `load` was caught and names no save point**, as an agent's
@@ -199,7 +200,7 @@ pub struct PlayedAgain {
     pub trace: Conversation,
     /// The last turn that it was fed.
     pub through: u64,
-    /// Its trace is whole.
+    /// Nothing more comes of its trace.
     pub closed: bool,
 }
 
@@ -212,7 +213,7 @@ pub async fn played_again(
 ) -> anyhow::Result<Vec<PlayedAgain>> {
     let found = store.replays_of(agent, run, most as i64).await?;
     let of = |(through, row): (u64, RunRow)| {
-        let closed = row.closed;
+        let closed = row.is_closed();
         Conversation::of(row).map(|trace| PlayedAgain {
             trace,
             through,

@@ -129,17 +129,34 @@ pub async fn read(store: &Store, dir: &Path, agent: &AgentId) -> anyhow::Result<
 }
 
 /// **The latest turns of one run**, for a talk that is in no list of the
-/// agent's conversations: one that plays on from an earlier turn.
-pub async fn of_run(dir: &Path, agent: &AgentId, run: &RunRow) -> anyhow::Result<Option<PastRun>> {
+/// agent's conversations: one that plays on from an earlier turn. They stand
+/// last in `past`, which says too where some could not be read or were left out.
+pub async fn of_run(
+    past: &mut Past,
+    dir: &Path,
+    agent: &AgentId,
+    run: &RunRow,
+) -> anyhow::Result<()> {
     let bytes = RunBytes::of(dir, agent.as_str(), run);
     let (committed, run_n) = (run.file_bytes, run.run_n);
     let read = move || read_run(bytes, run_n, committed, TURNS, MOST, CHUNK);
     let found = tokio::task::spawn_blocking(read).await;
     let found = found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))?;
-    Ok((!found.turns.is_empty()).then(|| PastRun {
-        began: began(run),
-        turns: found.turns,
-    }))
+    past.take(run, found);
+    Ok(())
+}
+
+impl Past {
+    fn take(&mut self, run: &RunRow, found: OfRun) {
+        self.earlier |= found.cut;
+        self.unread |= found.unread;
+        if !found.turns.is_empty() {
+            self.runs.push(PastRun {
+                began: began(run),
+                turns: found.turns,
+            });
+        }
+    }
 }
 
 fn began(run: &RunRow) -> Option<DateTime<Utc>> {
@@ -187,14 +204,7 @@ pub(crate) async fn read_within(
             .map_err(|_| anyhow::anyhow!("the read of run {run_n}'s file did not finish"))?;
             wanted -= found.turns.len();
             left -= found.bytes;
-            past.earlier |= found.cut;
-            past.unread |= found.unread;
-            if !found.turns.is_empty() {
-                past.runs.push(PastRun {
-                    began: began(&run),
-                    turns: found.turns,
-                });
-            }
+            past.take(&run, found);
         }
     }
     past.runs.reverse();

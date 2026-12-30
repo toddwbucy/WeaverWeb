@@ -45,7 +45,7 @@ pub(crate) fn events(run: &str) -> Vec<&'static str> {
 }
 
 /// A run laid as the catch lays one: its row, and its file with `after`
-/// behind the bytes that the row commits.
+/// behind the bytes that the row commits. Its end was caught, and its feed goes on.
 pub(crate) async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after: &str) {
     let feed = "tf-00000000000000f1";
     sqlx::query(
@@ -58,8 +58,9 @@ pub(crate) async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO trace.run (feed_id, run_n, run_id, started, first_prev, last_n, closed, \
-         file_bytes) VALUES ($1, $2, $3, $4, repeat('0', 64), $2, true, $5)",
+        "INSERT INTO trace.run (feed_id, run_n, run_id, started, first_prev, last_n, \
+         end_reason, end_hash, closed, file_bytes) \
+         VALUES ($1, $2, $3, $4, repeat('0', 64), $2, 'closed', repeat('1', 64), false, $5)",
     )
     .bind(feed)
     .bind(run_n as i64)

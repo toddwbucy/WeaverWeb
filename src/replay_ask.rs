@@ -312,6 +312,13 @@ pub struct Seen {
 impl Seen {
     /// What the agent says now, after what it said before.
     pub(crate) fn after(before: Option<&Seen>, replay: Named, run: Option<String>) -> Seen {
+        let replay = match replay {
+            Named::Stands(stands) => Named::Stands(Stands {
+                run: run.as_deref().map(Box::from),
+                ..stands
+            }),
+            other => other,
+        };
         let ended = match (&replay, before) {
             (Named::Stands(_), _) | (_, None) => None,
             (_, Some(before)) => match &before.replay {
@@ -325,6 +332,13 @@ impl Seen {
             ended,
             run,
         }
+    }
+
+    /// **Whether the unload of `run` ended what stands**, which a line of an
+    /// earlier replay, landed late, does not say. Where the agent named no run
+    /// the two cannot be told apart.
+    pub(crate) fn unloaded_with(&self, run: Option<&str>) -> bool {
+        self.run.is_none() || self.run.as_deref() == run
     }
 
     /// What a line of a replay's trace adds: to the one that stands, or to the
@@ -359,6 +373,9 @@ pub struct Stands {
     pub turns: u64,
     pub done: u64,
     pub outcome: Option<Outcome>,
+    /// The run that the agent named beside it, which is no part of the member.
+    #[serde(skip)]
+    pub run: Option<Box<str>>,
 }
 
 impl Stands {
@@ -379,8 +396,15 @@ impl Stands {
     /// **What a line of its own trace says of it**: a turn that closed was fed
     /// whole, and `replay.closed` holds the outcome (`weaver-diagnostic-Spec`
     /// section 3). None where the line changes nothing, or is another's.
+    /// **A line of a talk that plays on is known by its run alone**, since two
+    /// that go on from one conversation have its session both: where the agent
+    /// named no run, only the agent itself says how that one comes out.
     pub(crate) fn told(&self, kind: Option<&str>, raw: &Value) -> Option<Stands> {
         if raw.get("session")?.as_str()? != self.session || self.outcome.is_some() {
+            return None;
+        }
+        let run = raw.get("run").and_then(Value::as_str);
+        if self.plays_on() && (run.is_none() || run != self.run.as_deref()) {
             return None;
         }
         let mut told = self.clone();

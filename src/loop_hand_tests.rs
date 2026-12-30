@@ -23,7 +23,7 @@ use crate::claude::fixtures::sha256;
 use crate::claude_code_tests::Fake;
 use crate::host;
 use crate::loop_object_surface_tests::{LEGS, step_drawn, url_encoded};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::draft_write::LastWriter;
 use crate::surfaces::loop_hand::{
@@ -743,13 +743,13 @@ async fn a_test_from_the_page_is_recorded_only_against_the_heads_own_files() {
         test,
         prompt_sha256: None,
     };
-    crate::store::loop_object_tests::save(o.rig.store(), &o.ada, &karl, 0, &other).await;
+    crate::store::test_rows::save(o.rig.store(), &o.ada, &karl, 0, &other).await;
     let (_, _, page) = send_as(&app, "POST", &path, Some(String::new()), &o.ada_session).await;
     assert!(decoded(&page).contains(NOT_A_VERSIONS));
     assert_eq!(tests().await, 0);
 
     let own = NewObject { python, ..other };
-    crate::store::loop_object_tests::save(o.rig.store(), &o.ada, &karl, 1, &own).await;
+    crate::store::test_rows::save(o.rig.store(), &o.ada, &karl, 1, &own).await;
     let (_, _, page) = send_as(&app, "POST", &path, Some(String::new()), &o.ada_session).await;
     assert!(
         decoded(&page).contains("Recorded against put_turn version 2."),
@@ -757,49 +757,4 @@ async fn a_test_from_the_page_is_recorded_only_against_the_heads_own_files() {
         decoded(&page)
     );
     assert_eq!(tests().await, 1);
-}
-
-/// **A column turn's files name the turn**: the bytes a turn's run listed
-/// are said written by that turn; bytes no record names are said changed
-/// outside Weaver Web.
-#[tokio::test]
-async fn a_column_turns_files_name_the_turn() {
-    use crate::claude_column_tests::{post_turn, rigged_testing};
-    use crate::claude_conversation_tests::{Turns, ended};
-    let turns = Turns::new();
-    *turns.files.lock().unwrap() = vec!["put_turn.py"];
-    let Some((o, app, _claude, _tester)) = rigged_testing(&turns, |_| String::new()).await else {
-        return;
-    };
-    post_turn(
-        &app,
-        &o.karl,
-        &[("message", "Draft put_turn."), ("context", "")],
-        &o.ada_session,
-    )
-    .await;
-    ended(o.rig.store(), 1).await;
-    let karl: AgentId = o.karl.parse().unwrap();
-    // The fake lists every file at the digest "ab".
-    let writer = o
-        .rig
-        .store()
-        .draft_last_writer(&karl, "put_turn.py", "ab")
-        .await
-        .unwrap();
-    assert!(
-        matches!(writer, LastWriter::Turn { sequence: 1, .. }),
-        "{writer:?}"
-    );
-    for (path, sha) in [("put_turn.py", "cd"), ("test_put_turn.py", "ab")] {
-        assert_eq!(
-            o.rig
-                .store()
-                .draft_last_writer(&karl, path, sha)
-                .await
-                .unwrap(),
-            LastWriter::Outside,
-            "{path}"
-        );
-    }
 }

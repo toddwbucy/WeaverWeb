@@ -1111,14 +1111,14 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
     let (status, _, cycle) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{cycle}");
     assert!(
-        crate::loop_tests::decoded(&cycle)
+        crate::page_words::decoded(&cycle)
             .contains(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>")),
         "the data cycle marks the Agent tab: {cycle}"
     );
     let board = format!("{looped}?board=open");
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &board, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    let page = crate::loop_tests::decoded(&page);
+    let page = crate::page_words::decoded(&page);
     assert!(
         page.contains(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>")),
         "{page}"
@@ -1225,7 +1225,7 @@ async fn an_open_replacement_setup_hides_no_confirmed_record() {
     let href = format!("/agents/{agent}/loop?board=open");
     let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    let page = crate::loop_tests::decoded(&page);
+    let page = crate::page_words::decoded(&page);
     assert!(
         !page.contains(crate::surfaces::loop_grid::RECORD_NONE),
         "{page}"

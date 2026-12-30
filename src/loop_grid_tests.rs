@@ -27,7 +27,7 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::send_as;
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_assembly_tests::{object, object_for_version_1, save_file};
 use crate::store::loop_object::Symbol;
@@ -1140,7 +1140,7 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     // **Each fixed piece and port a link** (the board as the harness): a
     // fixed piece carries its word to move it, a port moves with the SPU;
     // the decoder's port is an end, a dashed port none.
-    for part in crate::surfaces::loop_parts::SELECTABLE {
+    for part in crate::surfaces::claude_code_pages::SELECTABLE {
         let fixture = crate::store::loop_place::FIXTURES.contains(&part);
         let link = format!(
             "<a class=\"staged\" href=\"/agents/{}/loop?board=open&part={part}#board\" aria-label=\"{}, of the platform: select it for its contract and its facts\"{}",
@@ -1343,7 +1343,7 @@ async fn the_contract_card_names_each_contract_of_the_selected_piece() {
     // **A selected fixture shows its contract, and no drawing form**
     // (Todd's walk of main, 2026-12-08; #384, round 2): no card's form
     // stands in Contract under a piece of the platform.
-    for part in crate::surfaces::loop_parts::SELECTABLE {
+    for part in crate::surfaces::claude_code_pages::SELECTABLE {
         let page = grid(&o, &o.bea_session, &format!("?part={part}")).await;
         assert!(!page.contains("id=\"next-version\""), "{part}: {page}");
         assert!(page.contains("id=\"contract\""), "{part}: {page}");
@@ -1442,9 +1442,9 @@ async fn a_board_with_no_loop_saved_draws_an_empty_frame() {
 #[tokio::test]
 async fn each_step_shows_its_state_against_code() {
     use crate::store::loop_object::NewObject;
-    use crate::store::loop_object_tests::save as save_object;
-    use crate::store::loop_sketch_tests::{card, draw};
     use crate::store::loop_text::Saved;
+    use crate::store::test_rows::save as save_object;
+    use crate::store::test_rows::{card, draw};
     use crate::surfaces::loop_board::{
         CODE_NO_STEP_DREW, CODE_SAYS_OTHERWISE, DRAWN_AND_CODED, DRAWN_NO_CODE, NO_STEP_SAID,
     };
@@ -1602,8 +1602,9 @@ fn build_of(page: &str) -> &str {
 #[tokio::test]
 async fn build_holds_the_loops_three_verbs_and_nothing_else() {
     use crate::surfaces::loop_grid::{
-        ASSEMBLE_NO_OBJECT, ASSEMBLE_NONE_PASSED, ASSEMBLE_NOT_OPERATOR, WHY_MOST, short_why,
+        ASSEMBLE_NO_OBJECT, ASSEMBLE_NONE_PASSED, ASSEMBLE_NOT_OPERATOR, short_why,
     };
+    use crate::surfaces::prompt_box::WHY_MOST;
     let Some(o) = rigged().await else {
         return;
     };
@@ -1664,7 +1665,7 @@ async fn build_holds_the_loops_three_verbs_and_nothing_else() {
     );
 
     // **Every reason Build can give holds one line**.
-    use crate::surfaces::{loop_install as i, loop_page as p};
+    use crate::surfaces::{cycle_loops as i, loop_page as p};
     for reason in [
         crate::surfaces::cycle_loops::INSTALL_NOT_GRANTED,
         crate::surfaces::cycle_loops::NOTHING_SAVED,
@@ -1966,8 +1967,8 @@ async fn contract_is_one_panel_for_the_objects_and_the_selection() {
 #[tokio::test]
 async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
     use crate::store::loop_diagram::TURN_IN;
-    use crate::store::loop_diagram_tests::wire;
-    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::store::test_rows::wire;
+    use crate::store::test_rows::{card, draw};
     use crate::surfaces::step_contracts::{
         CANNOT_KNOW, FROM_TURN_IN, INSIDE_THE_LOOP, NOT_IN_LIST,
     };
@@ -2079,7 +2080,7 @@ async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
 #[tokio::test]
 async fn details_shows_what_is_set_on_the_selection() {
     use crate::store::loop_object::NewObject;
-    use crate::store::loop_object_tests::save as save_object;
+    use crate::store::test_rows::save as save_object;
     use crate::surfaces::loop_details::NOTHING_TO_SET;
     let Some(o) = rigged().await else {
         return;
@@ -2220,8 +2221,8 @@ async fn details_shows_what_is_set_on_the_selection() {
 /// the card names no difference.
 #[tokio::test]
 async fn a_steps_contract_card_says_whether_its_asks_and_its_wires_agree() {
-    use crate::store::loop_diagram_tests::wire;
-    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::store::test_rows::wire;
+    use crate::store::test_rows::{card, draw};
     use crate::surfaces::step_contracts::WIRES_AGREE;
     let Some(o) = rigged().await else {
         return;

@@ -378,7 +378,7 @@ mod tests {
         );
         assert_eq!(ids("decoder"), ["weaver-harness-spu-decode-contract"]);
         assert_eq!(ids("spu").len(), 4);
-        for part in crate::surfaces::loop_parts::SELECTABLE {
+        for part in crate::surfaces::claude_code_pages::SELECTABLE {
             assert!(!of_part(part).is_empty(), "{part} names a contract");
         }
         // **The tee's card names the loop contract and admin's seam**, and

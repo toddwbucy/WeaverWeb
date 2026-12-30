@@ -16,11 +16,11 @@ use axum::http::{StatusCode, header};
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_object::{Card, Leg, NewObject, Symbol};
-use crate::store::loop_object_tests::save as save_object;
+use crate::store::test_rows::save as save_object;
 use crate::surfaces::loop_board::{DRAWN_NO_ASKS, ENDS_BY_WIRES, NO_CODE_YET};
 use crate::surfaces::loop_grid::{NEXT_VERSION_SAID, NO_ASKS_SAID, PLACE_SAID, SKETCH_NO_CODE};
 use crate::surfaces::loop_sketch::{NAME_IS_AN_OBJECT, NOT_THE_SKETCH_FORM};

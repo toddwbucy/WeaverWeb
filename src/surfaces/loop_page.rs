@@ -48,6 +48,7 @@ use crate::store::loop_assembly::assembled_said;
 use crate::store::loop_text::LoopVersion;
 use crate::store::{AgentId, Store};
 use crate::surfaces::alerts::Step;
+use crate::surfaces::claude_context::tested_said;
 use crate::surfaces::cycle_loop::{LOOP_FORM_MOST, first_and_save, landed_answer, ready};
 use crate::surfaces::reading::{
     NO_SUCH_AGENT, Seams, fault, live_ceiling, not_found, readable, refusal_status, session_of,
@@ -351,14 +352,14 @@ struct LoopPage {
     /// The reload pane: offered, or disabled with its reason.
     reload: ReloadView,
     /// The Install pane, and the saved version it lays.
-    install: super::loop_install::AskView,
+    install: super::cycle_loops::AskView,
     install_loop: String,
     /// The Read back pane.
-    read_back: super::loop_install::AskView,
+    read_back: super::cycle_loops::AskView,
     /// The From a draft pane, drawn where Claude Code's switch is on:
     /// offered, or its reason.
     drafts: bool,
-    draft: super::loop_install::AskView,
+    draft: super::cycle_loops::AskView,
     no_loop_saved: &'static str,
     not_on_the_appliance: &'static str,
     ran: String,
@@ -396,36 +397,6 @@ struct ObjectRow {
     /// of 2026-12-03 and 2026-12-04; nothing is migrated): the mark
     /// ([`version_mark`]) where it is, else none.
     version_mark: Option<&'static str>,
-}
-
-/// **An object's tests, said**: its last pass, and its last test where
-/// that is not a pass, each with its Python and its time (Spec 6.3). The
-/// last test is the pass where it passed, whatever its time, since two
-/// tests can share a millisecond.
-pub fn tested_said(
-    last: Option<&crate::store::loop_object::Tested>,
-    passed: Option<&crate::store::loop_object::Tested>,
-) -> String {
-    match (last, passed) {
-        (None, _) => "Never tested.".to_owned(),
-        (Some(last), Some(pass)) if last.state == "passed" => {
-            format!("Passed under Python {}, {}.", pass.python, when(pass.at))
-        }
-        (Some(last), Some(pass)) => format!(
-            "Last test {} under Python {}, {}; last passed under Python {}, {}.",
-            last.state,
-            last.python,
-            when(last.at),
-            pass.python,
-            when(pass.at)
-        ),
-        (Some(last), None) => format!(
-            "Last test {} under Python {}, {}; never passed.",
-            last.state,
-            last.python,
-            when(last.at)
-        ),
-    }
 }
 
 /// **The reload pane** (Spec 6.3): offered where the person holds
@@ -513,7 +484,7 @@ pub const DRAFT_NOT_ADMIN: &str =
 /// **The From a draft pane** (Spec 7.4): offered to a person holding
 /// `operator` on the agent, which a save takes, and the admin grant, which
 /// Claude Code's `read` takes; else the first of the two it lacks.
-pub fn draft_view(operator: bool, admin: bool) -> super::loop_install::AskView {
+pub fn draft_view(operator: bool, admin: bool) -> super::cycle_loops::AskView {
     let reason = if !operator {
         DRAFT_NOT_OPERATOR
     } else if !admin {
@@ -521,7 +492,7 @@ pub fn draft_view(operator: bool, admin: bool) -> super::loop_install::AskView {
     } else {
         ""
     };
-    super::loop_install::AskView {
+    super::cycle_loops::AskView {
         offered: reason.is_empty(),
         reason,
     }
@@ -561,7 +532,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     let reload = reload_view(operator, &granted, &row);
     let text = head.as_ref().map(|h| h.text.clone()).unwrap_or_default();
     let version = head.as_ref().map(|h| h.version).unwrap_or(0);
-    let (install, read_back) = super::loop_install::views(
+    let (install, read_back) = super::cycle_loops::views(
         &granted,
         head.is_some(),
         seams.asker.takes_loops(&id),

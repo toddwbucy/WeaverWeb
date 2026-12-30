@@ -13,7 +13,7 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::host;
 use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome, capability};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::prepare_move_tests::{MOVED, approved_route, laid, route_row, row, template};
 use crate::store::AgentId;

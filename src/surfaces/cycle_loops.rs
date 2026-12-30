@@ -50,7 +50,8 @@
 //! [`NOT_CONFIRMED`], [`GATE_NOT_ASKED_UNCONFIRMED`]), the `lp-` identity's
 //! shape ([`is_loop_id`]) and what came of gate-con (`gate_said`). They
 //! stood in `surfaces::loop_install` until the three old views began to
-//! retire (the operator's ruling of 2026-12-18).
+//! retire (the operator's ruling of 2026-12-18), as did [`views`], which
+//! offers Install and Read back or says why not, with its sentences.
 
 use std::collections::BTreeSet;
 
@@ -140,6 +141,76 @@ pub(crate) fn is_loop_id(id: &str) -> bool {
         && id[3..]
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Why a read is not offered: the person's grants.
+pub(crate) const READ_NOT_GRANTED: &str = "Your grants on this agent do not carry read-loop.";
+/// Why neither is offered: no admin-con.
+pub(crate) const NOT_CONNECTED: &str = "admin-con is not connected, so nothing can be asked.";
+/// **"Not here yet"** (Spec 7.4): admin-con's service speaks the operator
+/// contract's version 1, which carries no loop, so this is no failure.
+pub(crate) const NOT_HERE_YET: &str = "The loop is not here yet on this agent: its admin service speaks an earlier version of the operator contract, which carries no loop.";
+/// Why an install is not offered: the ceiling.
+pub(crate) const INSTALL_NOT_CEILING: &str =
+    "The connection's ceiling does not grant install-loop.";
+/// Why a read is not offered: the ceiling.
+pub(crate) const READ_NOT_CEILING: &str = "The connection's ceiling does not grant read-loop.";
+
+/// **An ask's pane on the loop page**: offered, or disabled with its
+/// reason, since a page offers or disables an ask and never hides one.
+/// Presentation alone: each ask checks everything again.
+pub struct AskView {
+    pub offered: bool,
+    pub reason: &'static str,
+}
+
+impl AskView {
+    fn of(reason: Option<&'static str>) -> Self {
+        Self {
+            offered: reason.is_none(),
+            reason: reason.unwrap_or(""),
+        }
+    }
+}
+
+/// **The Install and Read back panes**, by the first condition that fails:
+/// the grant, a saved version (Install alone), the connection, the
+/// connection's `loop`, the ceiling.
+pub(crate) fn views(
+    granted: &std::collections::BTreeSet<String>,
+    saved: bool,
+    takes_loops: Option<bool>,
+    ceiling: &[String],
+) -> (AskView, AskView) {
+    let reason = |line: &str, not_granted, not_ceiling, needs_saved: bool| {
+        if !granted.contains(line) {
+            Some(not_granted)
+        } else if needs_saved && !saved {
+            Some(NOTHING_SAVED)
+        } else if takes_loops.is_none() {
+            Some(NOT_CONNECTED)
+        } else if takes_loops == Some(false) {
+            Some(NOT_HERE_YET)
+        } else if !ceiling.iter().any(|c| c == line) {
+            Some(not_ceiling)
+        } else {
+            None
+        }
+    };
+    (
+        AskView::of(reason(
+            "install-loop",
+            INSTALL_NOT_GRANTED,
+            INSTALL_NOT_CEILING,
+            true,
+        )),
+        AskView::of(reason(
+            "read-loop",
+            READ_NOT_GRANTED,
+            READ_NOT_CEILING,
+            false,
+        )),
+    )
 }
 
 /// **What came of gate-con, said** (Spec 7.4, 8.2).
@@ -1474,5 +1545,48 @@ mod tests {
             assert!(!words.contains("still reads none"), "{words}");
             assert!(words.contains("not confirmed"), "{words}");
         }
+    }
+
+    /// The ceiling of a service speaking version 2, as far as these pages ask.
+    const LOOP_CEILING: [&str; 3] = ["show", "install-loop", "read-loop"];
+
+    /// **The two panes, by the first condition that fails** (Spec 7.4): the
+    /// grant, a saved version (Install alone), the connection, its `loop`, the
+    /// ceiling. A service of version 1 reads "not here yet", never a failure.
+    ///
+    /// Perturbation: test the ceiling before the capability, and a connection
+    /// that stated no `loop` reads the ceiling's reason, not "not here yet".
+    #[test]
+    fn each_pane_says_the_first_reason_it_is_not_offered() {
+        let all: BTreeSet<String> = ["install-loop", "read-loop"]
+            .iter()
+            .map(|v| (*v).to_owned())
+            .collect();
+        let ceiling: Vec<String> = LOOP_CEILING.iter().map(|v| (*v).to_owned()).collect();
+        let reasons = |granted: &BTreeSet<String>, saved, takes, ceiling: &[String]| {
+            let (install, read) = views(granted, saved, takes, ceiling);
+            (install.reason, read.reason)
+        };
+        assert_eq!(reasons(&all, true, Some(true), &ceiling), ("", ""));
+        assert_eq!(
+            reasons(&BTreeSet::new(), true, Some(true), &ceiling),
+            (INSTALL_NOT_GRANTED, READ_NOT_GRANTED)
+        );
+        assert_eq!(
+            reasons(&all, false, Some(true), &ceiling),
+            (NOTHING_SAVED, "")
+        );
+        assert_eq!(
+            reasons(&all, true, None, &ceiling),
+            (NOT_CONNECTED, NOT_CONNECTED)
+        );
+        assert_eq!(
+            reasons(&all, true, Some(false), &[]),
+            (NOT_HERE_YET, NOT_HERE_YET)
+        );
+        assert_eq!(
+            reasons(&all, true, Some(true), &[]),
+            (INSTALL_NOT_CEILING, READ_NOT_CEILING)
+        );
     }
 }

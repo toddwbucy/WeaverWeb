@@ -85,7 +85,7 @@
 //! Today's panes, where the wire file and Read back stand, are one plain
 //! link away at `loop_page::PANES_PATH`.
 
-use super::claude_conversation::{ClaudePanel, ConversationView, Tie, conversation_of};
+use super::claude_conversation::{ClaudePanel, ConversationView, STRIP_OFF, Tie, conversation_of};
 use askama::Template;
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
@@ -96,6 +96,7 @@ use crate::store::loop_diagram::{STATE, TEE, end_said};
 use crate::store::loop_object::{ASKS, Card, LoopObject};
 use crate::store::loop_sketch::Sketch;
 use crate::store::tuple::Confirmed;
+use crate::surfaces::claude_context::tested_said;
 use crate::surfaces::loop_board::{
     Against, Board, DRAWN_NO_CODE, Made, NO_CODE_YET, NONE_SAVED, Placed, Platform, SAVED_AS_TEXT,
     Sketched, WireEnds, against_said, draw_wires, lay_out_with, say_not_installed, select_href,
@@ -103,7 +104,7 @@ use crate::surfaces::loop_board::{
 };
 use crate::surfaces::loop_details;
 use crate::surfaces::loop_diagram::FROM_TURN_IN;
-use crate::surfaces::loop_page::{ReloadView, reload_view, tested_said};
+use crate::surfaces::loop_page::{ReloadView, reload_view};
 use crate::surfaces::loop_parts::{self, PartLinks, PartPanel, part_of};
 use crate::surfaces::loop_template;
 use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found, readable, when};
@@ -139,8 +140,6 @@ pub const PROMPT_LINK: &str = "The system prompt and the save points are in the 
 /// **The system prompt as State's panel says it**: read in the box.
 pub const PROMPT_IN_THE_BOX: &str =
     "read in the Prepare state page's System prompt box, from the agent";
-/// What Claude Code's tab says where the switch is off.
-pub const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
 
 /// What the page knows of the agent's turns, for Talk to the agent's tab.
 struct Turns {
@@ -199,14 +198,11 @@ pub const ASSEMBLE_NO_OBJECT: &str = "No object is saved yet.";
 /// Assemble not offered: no object's latest version has passed its test
 /// with a card Assemble takes.
 pub const ASSEMBLE_NONE_PASSED: &str = "No object has passed its test.";
-/// The longest a reason in Build may be, so it holds one line in the left
-/// column at its floor.
-pub const WHY_MOST: usize = 36;
 
 /// **A verb's reason as Build says it**: the short line for each reason
 /// today's panes give in full, which the page's Apply and Reload share.
 pub fn short_why(reason: &'static str) -> &'static str {
-    use super::loop_install as install;
+    use super::cycle_loops as install;
     use super::loop_page as page;
     match reason {
         r if r == super::cycle_loops::INSTALL_NOT_GRANTED => "Your grants lack install-loop.",
@@ -466,7 +462,7 @@ struct GridPage {
     /// **Apply** (the unified design's Build pane): today's Install, the
     /// saved head laid on the appliance, offered or disabled with its
     /// reason as today's Install pane is.
-    install: super::loop_install::AskView,
+    install: super::cycle_loops::AskView,
     install_loop: String,
     /// **The Claude Code panel** (Spec 6.3, 2.16): Claude Code's tab,
     /// drawn by `claude_panel.html`, the one component every page holding
@@ -1001,7 +997,7 @@ pub(crate) async fn page(
     };
     let reload = reload_view(operator, &granted, &row);
     // **Apply**, today's Install by the same conditions, of the saved head.
-    let (install, _) = super::loop_install::views(
+    let (install, _) = super::cycle_loops::views(
         &granted,
         head.is_some(),
         seams.asker.takes_loops(&id),

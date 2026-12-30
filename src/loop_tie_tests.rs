@@ -19,11 +19,11 @@ use crate::claude::client::Client;
 use crate::claude_code_tests::Fake;
 use crate::host;
 use crate::loop_object_surface_tests::{LEGS, PYTHON, RUN, TEST, tested, url_encoded, written};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::loop_assembly_tests::object;
 use crate::store::loop_object::{Card, Symbol};
-use crate::store::loop_sketch_tests::draw;
+use crate::store::test_rows::draw;
 use crate::store::{AgentId, Store};
 use crate::surfaces::claude_code_pages::card_text_name;
 use crate::surfaces::loop_grid::{PANEL_NOT_ON_BOARD, SAVE_DRAFT_NEEDS};
@@ -500,7 +500,7 @@ async fn a_selection_keeps_the_strips_tab() {
         &karl,
         0,
         "keep_note",
-        &crate::store::loop_sketch_tests::card("none"),
+        &crate::store::test_rows::card("none"),
     )
     .await;
     // The strip's tab is a board member of its own (act 2b).
@@ -551,8 +551,7 @@ async fn later_version(
         test: &first.test,
         prompt_sha256: None,
     };
-    let (object_id, _, saved) =
-        crate::store::loop_object_tests::save(s, &o.bea, karl, 1, &new).await;
+    let (object_id, _, saved) = crate::store::test_rows::save(s, &o.bea, karl, 1, &new).await;
     assert_eq!(saved, crate::store::loop_text::Saved::Done { version: 2 });
     object_id
 }

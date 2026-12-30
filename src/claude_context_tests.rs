@@ -22,14 +22,14 @@
 
 use crate::claude::asks::Context;
 use crate::claude::run::CONTEXT_BOUND;
-use crate::store::loop_diagram_tests::wire;
 use crate::store::loop_object::NewObject;
 use crate::store::loop_object::{Card, Symbol};
-use crate::store::loop_object_tests::save as save_object;
 use crate::store::loop_place::Placed;
-use crate::store::loop_place_tests::move_to;
-use crate::store::loop_sketch_tests::{card, draw};
 use crate::store::loop_text::Saved;
+use crate::store::test_rows::move_to;
+use crate::store::test_rows::save as save_object;
+use crate::store::test_rows::wire;
+use crate::store::test_rows::{card, draw};
 use crate::store::{AgentId, Store};
 use crate::surfaces::claude_context::{
     ADAPTER_NOT_YET, AGENT_TEXT, ENDS_BY_WIRES_SAID, HAS_RUN, NO_WIRES, NO_WORK, NOT_PLACED,
@@ -777,4 +777,43 @@ async fn the_note_names_the_saved_system_prompt() {
     assert!(said.contains(&format!("{line}\n")), "{said}");
     assert!(!said.contains(SYSTEM_PROMPT_DEFAULT), "{said}");
     assert!(!said.contains("harbour master"), "never the text: {said}");
+}
+
+/// **An object's tests are said with each test's Python and time**: the
+/// last test that is a pass is said as the pass, even where a failure
+/// shares its millisecond; a failure after a pass names its own Python
+/// beside the pass's; a version never passed names its last test's.
+///
+/// Perturbation: take the last test as the pass where the two share their
+/// time, and a failure recorded in the pass's millisecond is said as a
+/// pass.
+#[test]
+fn an_objects_tests_are_said_with_each_ones_python() {
+    use crate::store::loop_object::Tested;
+    use crate::surfaces::claude_context::tested_said;
+    let at = chrono::Utc::now();
+    let pass = Tested {
+        state: "passed".into(),
+        python: "3.15".into(),
+        at,
+    };
+    let failed = Tested {
+        state: "failed".into(),
+        python: "3.14".into(),
+        at,
+    };
+    assert_eq!(tested_said(None, None), "Never tested.");
+    assert!(tested_said(Some(&pass), Some(&pass)).starts_with("Passed under Python 3.15, "));
+    let said = tested_said(Some(&failed), Some(&pass));
+    assert!(
+        said.starts_with("Last test failed under Python 3.14, ")
+            && said.contains("; last passed under Python 3.15, "),
+        "{said}"
+    );
+    let said = tested_said(Some(&failed), None);
+    assert!(
+        said.starts_with("Last test failed under Python 3.14, ")
+            && said.ends_with("; never passed."),
+        "{said}"
+    );
 }

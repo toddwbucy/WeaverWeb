@@ -23,7 +23,7 @@ use crate::claude::client::Client;
 use crate::claude_code_tests::{Fake, ask, policy};
 use crate::claude_conversation_tests::{Turns, ended};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_proposal::PROPOSAL_FILE;
 use crate::surfaces::claude_code::{Seams, routes};
@@ -309,7 +309,7 @@ async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
 /// with nothing said.
 #[tokio::test]
 async fn the_whole_says_what_it_left() {
-    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::store::test_rows::{card, draw};
     let Some(p) = proposing(&[PROPOSED]).await else {
         return;
     };
@@ -768,7 +768,7 @@ async fn a_kept_wire_from_a_kept_step_state_is_left_with_it() {
 #[tokio::test]
 async fn a_proposals_step_a_board_step_bears_is_left_with_its_wires() {
     use crate::store::loop_proposal::{drawn_before, drawn_step_wire};
-    use crate::store::loop_sketch_tests::{card, draw};
+    use crate::store::test_rows::{card, draw};
     let Some(p) = proposing(&[MALFORMED]).await else {
         return;
     };

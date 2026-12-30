@@ -15,39 +15,12 @@
 use crate::host;
 use crate::store::loop_diagram::{Acted, Kind, TURN_ENDS, TURN_IN, Undone};
 use crate::store::loop_object::NewObject;
-use crate::store::loop_object_tests::{save, session_of};
-use crate::store::loop_sketch_tests::{card, draw};
 use crate::store::loop_text::Saved;
+use crate::store::test_rows::wire;
+use crate::store::test_rows::{card, draw};
+use crate::store::test_rows::{save, session_of};
 use crate::store::{AgentId, Store};
 use crate::verbs_tests::operated;
-
-/// One wire as the surface adds it: the identity minted, the first record,
-/// then the write, a refusal's outcome recorded.
-pub(crate) async fn wire(
-    s: &Store,
-    person: &str,
-    agent: &AgentId,
-    from: &str,
-    to: &str,
-    label: Option<&str>,
-) -> (String, Acted) {
-    let wire_id = s.mint_key("bw").await.unwrap();
-    let first = s
-        .wire_first(person, &wire_id, from, to, label, None)
-        .await
-        .unwrap();
-    let session = session_of(s, person).await;
-    let acted = s
-        .add_wire(
-            session, person, agent, &wire_id, from, to, label, None, &first,
-        )
-        .await
-        .unwrap();
-    if acted != Acted::Done {
-        let _ = s.audit_outcome(&first, false).await;
-    }
-    (wire_id, acted)
-}
 
 /// One removal as the surface makes it.
 pub(crate) async fn remove(

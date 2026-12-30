@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::send_as;
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_assembly::assemble;
 use crate::store::loop_assembly_tests::{object, object_for_version_1};

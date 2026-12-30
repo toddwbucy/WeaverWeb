@@ -20,12 +20,12 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_object::{Card, Leg, NewObject, Symbol, fixed_piece_name};
-use crate::store::loop_object_tests::save as save_object;
-use crate::store::loop_sketch_tests::{card, draw};
+use crate::store::test_rows::save as save_object;
+use crate::store::test_rows::{card, draw};
 use crate::surfaces::loop_board::WIRED_SAID;
 use crate::surfaces::loop_sketch::NOT_THE_SKETCH_FORM;
 use crate::verbs_tests::{Operated, operated, send_hx};

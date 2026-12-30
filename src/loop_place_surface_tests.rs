@@ -13,10 +13,10 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
-use crate::store::loop_sketch_tests::{card, draw};
+use crate::store::test_rows::{card, draw};
 use crate::surfaces::loop_place::{NOT_A_FIXTURE, NOT_ON_BOARD, NOT_THE_PLACE_FORM};
 use crate::verbs_tests::{Operated, operated, send_hx};
 

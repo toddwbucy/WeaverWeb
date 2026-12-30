@@ -24,13 +24,11 @@ use crate::claude::client::Client;
 use crate::claude_code_tests::{Fake, panel_answers, post_form, tested_answers};
 use crate::host;
 use crate::link::frames::FromClient;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::surfaces::claude_conversation::READ_ONLY;
-use crate::surfaces::cycle::{
-    TALK_NO_GATE, TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED, talk_said,
-};
-use crate::surfaces::loop_grid::STRIP_OFF;
+use crate::surfaces::claude_conversation::STRIP_OFF;
+use crate::surfaces::cycle::{TALK_NOT_CARRIED, TALK_NOT_CONNECTED, TALK_SHARED};
 use crate::verbs_tests::{
     Operated, SAID, assert_fragment, close, dial_gate, operated, place_hx, take_turn, wait_records,
 };
@@ -393,19 +391,6 @@ fn turn_tag<'p>(page: &'p str, karl: &str) -> Option<&'p str> {
     ))?;
     let to = from + page[from..].find('>').expect("the tag's end");
     Some(&page[from..to])
-}
-
-/// **Why Talk to the agent's tab holds no composer**, in the agent page's
-/// order (Spec 2.13): gate-con not made first, then no `turn`, then
-/// gate-con not connected; with all three met, the composer.
-#[test]
-fn the_talk_tabs_reasons_take_the_agent_pages_order() {
-    assert_eq!(talk_said(true, false, false), Some(TALK_NO_GATE));
-    assert_eq!(talk_said(true, true, true), Some(TALK_NO_GATE));
-    assert_eq!(talk_said(false, false, true), Some(TALK_NOT_CARRIED));
-    assert_eq!(talk_said(false, false, false), Some(TALK_NOT_CARRIED));
-    assert_eq!(talk_said(false, true, false), Some(TALK_NOT_CONNECTED));
-    assert_eq!(talk_said(false, true, true), None);
 }
 
 /// **Talk to the agent's tab holds the turn's composer** where the

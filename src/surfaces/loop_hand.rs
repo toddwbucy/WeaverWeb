@@ -41,7 +41,6 @@
 //!   that version's own ([`Store::record_object_test`]); otherwise nothing
 //!   is recorded, and the page says so.
 
-pub use super::loop_object::NO_STEP_DRAWN;
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
@@ -70,6 +69,8 @@ use crate::surfaces::reading::{not_found, session_of};
 pub const DRAFT_PATH: &str = "/agents/{agent}/loop/drafts/{name}";
 /// The path a draft pair's test is run through from the draft page.
 pub const DRAFT_TEST_PATH: &str = "/agents/{agent}/loop/drafts/{name}/test";
+
+pub use super::loop_object::NO_STEP_DRAWN;
 
 /// What is recorded where a draft's page or write is refused for its grant.
 pub const DRAFT_REFUSED_ACTION: &str = "draft by hand";

@@ -556,7 +556,10 @@ async fn every_wire_has_a_number_never_reused() {
         .into_iter()
         .find(|w| w.wire_id == w4)
         .unwrap();
-    assert_eq!(changed.said(), "wire 4, from put_turn to the decoder");
+    assert_eq!(
+        (changed.number, changed.from.as_str(), changed.to.as_str()),
+        (4, "put_turn", DECODER)
+    );
     assert_eq!(
         change(&s, &o.bea, &karl, &w3, "put_turn", STATE).await.1,
         Acted::NotStanding,

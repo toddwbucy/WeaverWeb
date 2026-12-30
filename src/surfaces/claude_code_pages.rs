@@ -1,4 +1,3 @@
-//! conforms: web-a-selected-fixtures-contract-reaches-claude-code
 //! conforms: web-claude-code-pages-make-no-ask-at-their-load
 //! conforms: web-claude-code-answers-are-drawn-in-the-pane-that-asked
 //! conforms: web-claude-code-a-tokens-check-says-it-spends-a-turn

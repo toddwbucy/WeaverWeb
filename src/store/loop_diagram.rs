@@ -1,5 +1,3 @@
-//! conforms: web-a-cards-asks-and-its-wires-agree
-//!
 //! **The loop's drawing as records** (Spec 6.3, migrations `0059` and
 //! `0060`; the board as the agent's business process, child 3). The
 //! operator draws the loop as steps and wires. A step is a drawn card or
@@ -58,19 +56,6 @@ pub const STATE: &str = "state";
 /// port, the tee or state, and so never a step's, whatever a step is named.
 pub fn is_fixed(end: &str) -> bool {
     matches!(end, TURN_IN | TURN_ENDS | DECODER | TEE | STATE)
-}
-
-/// **An end as the page says it**: the two ends of a pass in words, the
-/// fixed pieces by name, a step by its name.
-pub fn end_said(end: &str) -> &str {
-    match end {
-        TURN_IN => "turn in",
-        TURN_ENDS => "turn ends",
-        DECODER => "the decoder",
-        TEE => "the tee",
-        STATE => "state",
-        name => name,
-    }
 }
 
 /// **The five kinds of wire** (Spec 6.3, the board as the harness), each
@@ -300,20 +285,6 @@ pub struct Wire {
     pub label: Option<String>,
     /// The name of the person who drew it.
     pub saved_by: String,
-}
-
-impl Wire {
-    /// **The wire in words**, as Contract lists it: "wire 3, from
-    /// check_room to the decoder".
-    pub fn said(&self) -> String {
-        wire_said(self.number, &self.from, &self.to)
-    }
-}
-
-/// **A numbered wire in words**: "wire N, from" its from end "to" its to
-/// end.
-pub fn wire_said(number: i32, from: &str, to: &str) -> String {
-    format!("wire {number}, from {} to {}", end_said(from), end_said(to))
 }
 
 /// **The class of the drawing locks**, one per agent in the two-key form
@@ -1147,9 +1118,6 @@ mod tests {
         for bad in ["", " yes", "yes!", &"y".repeat(33)] {
             assert!(check_label(bad).is_err(), "{bad}");
         }
-        assert_eq!(end_said(TURN_IN), "turn in");
-        assert_eq!(end_said(TURN_ENDS), "turn ends");
-        assert_eq!(end_said("put_turn"), "put_turn");
         assert_eq!(
             wire_action("put_turn", TURN_ENDS, Some("yes"), None),
             "board wire put_turn to turn-ends (yes)"

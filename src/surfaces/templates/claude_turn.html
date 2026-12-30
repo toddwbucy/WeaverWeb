@@ -1,15 +1,15 @@
 {#- **One turn of an agent's conversation with Claude Code** (Spec 6.3,
     2.16; `surfaces::claude_conversation`): its writer, the message and
-    the chip it rode with and the page it was asked from, then Claude's reply as the store holds it, its
-    text as markdown in the reading font (`surfaces::markdown`, raw HTML,
+    the chip it rode with and the page it was asked from, then Claude's
+    reply as the store holds it, its text as markdown in the reading font (`surfaces::markdown`, raw HTML,
     links and images made text there, so `|safe` carries the writer's
     escaped HTML alone) and each run of tool calls set apart and folded as
     one, each call folded inside it (the operator's walk of 2026-12-10),
     and at its end the files the run wrote, what became of a drawing
-    file it wrote, or an older turn's, kept or refused with why (the operator's walk of
-    2026-12-10, item 8), what became of the state file it wrote, each
-    outcome linked to the page that draws it (the Prepare console,
-    2026-12-11), and the test
+    file it wrote, or an older turn's, kept or refused with why (the
+    operator's walk of 2026-12-10, item 8), what became of the state file
+    it wrote, linked to the page that draws the entries (the Prepare
+    console, 2026-12-11), and the test
     of each draft pair among them. A running turn's box re-reads itself
     every second through htmx, and after its end while a pair awaits its
     test; the box answered then carries no trigger, so the re-reading
@@ -72,7 +72,7 @@
     <p class="row">Claude Code wrote the missing primitives it found.{% if writes %} <form method="post" action="/admin/claude-code/missing" hx-post="/admin/claude-code/missing" hx-target="#read-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="agent" value="{{ agent_id }}"><button type="submit" class="verb">Missing primitives</button></form>{% endif %}</p>
     {%- endif %}
     {%- if let Some((word, hue, words)) = proposal %}
-    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }} <a href="{{ loop_href }}">On the agent's Claude Code page</a></p>
+    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }}</p>
     {%- endif %}
     {%- if let Some((word, hue, words)) = state %}
     <p><span class="status {{ hue }}">{{ word }}</span> {{ words }} <a href="{{ prepare_href }}">On the Prepare state page</a></p>

@@ -1105,14 +1105,13 @@ impl Store {
 mod tests {
     use super::TurnPage;
 
-    /// **A turn's page link leads where its outcome is drawn** (Spec 6.3,
-    /// 6.5, act (e), R0): a turn asked from the Loop page links the board,
-    /// which draws the diagram it proposed and holds the panel, and one
-    /// asked from the Prepare state page links the database. Neither is
-    /// repointed to the data cycle while its view stands.
+    /// **A turn's page link leads to the page that holds its panel** (Spec
+    /// 6.3, 6.5, act (e), R0): the agent's Claude Code page, or for a turn
+    /// asked from the Prepare state page the database. Neither is repointed
+    /// to the data cycle while its view stands.
     ///
-    /// Perturbation (measured 2026-12-24): lead the Loop page's turns to
-    /// the data cycle, and the link is not the board's address.
+    /// Perturbation (measured 2026-12-24): lead the Claude Code page's
+    /// turns to the data cycle, and the link is not that page's address.
     #[test]
     fn a_turns_page_link_leads_where_its_outcome_is_drawn() {
         let agent = "ag-0000000000000001";

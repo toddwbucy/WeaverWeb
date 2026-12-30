@@ -1286,12 +1286,14 @@ async fn a_change_claude_code_made_over_another_head_is_held_and_lands_by_confir
 /// **The rig whose turns write the state file**: karl operated as
 /// [`prepared`] makes it, Claude Code's surface over a fake weaver-claude
 /// mounted beside the app, each run ending listing `proposed-state.json`
-/// at the size and digest of `listed` and its read answering `body`.
+/// at the size and digest of `listed` and its read answering `body`, or
+/// `unread` where that is set.
 struct Stating {
     o: Operated,
     karl: AgentId,
     surface: axum::Router,
     body: std::sync::Arc<std::sync::Mutex<(String, String)>>,
+    unread: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
     turns: usize,
     fake: crate::claude_conversation_tests::Turns,
     claude: crate::claude_code_tests::Fake,
@@ -1315,11 +1317,16 @@ async fn stating() -> Option<Stating> {
     let fake = turns.clone();
     let body = std::sync::Arc::new(std::sync::Mutex::new((String::new(), String::new())));
     let held = body.clone();
+    let unread = std::sync::Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
+    let instead = unread.clone();
     let claude = Fake::start(move |line| {
         let asked: serde_json::Value = serde_json::from_str(line).unwrap();
         let (listed, read) = held.lock().unwrap().clone();
         if asked["ask"] == "read" {
             assert_eq!(asked["path"], PROPOSED_STATE_FILE);
+            if let Some(answer) = instead.lock().unwrap().as_ref() {
+                return answer.to_string();
+            }
             return json!({"file": {
                 "path": PROPOSED_STATE_FILE,
                 "size": read.len(),
@@ -1356,6 +1363,7 @@ async fn stating() -> Option<Stating> {
         karl,
         surface,
         body,
+        unread,
         turns: 0,
         fake,
         claude,
@@ -1566,6 +1574,53 @@ async fn claude_codes_state_file_lands_holds_and_says_what_landed_nothing() {
         page.contains("Claude Code's state file of turn 4 was refused: proposed-state.json changed after the run listed it"),
         "{page}"
     );
+}
+
+/// **A state file that cannot be read back is refused whole, and said**
+/// (Spec 6.4): where the service refuses the read, answers another kind of
+/// answer, or answers bytes that are not base64, the turn still ends, no
+/// entry changes, and the page says why.
+///
+/// Perturbation (measured 2026-12-30): keep nothing where the read is
+/// refused, and the turn holds no sentence.
+#[tokio::test]
+async fn a_state_file_that_cannot_be_read_back_is_refused_and_said() {
+    use crate::store::state_proposal::{Outcome, PROPOSED_STATE_FILE};
+    use serde_json::json;
+    let Some(mut st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (name, _) = declare(&s, &bea, &karl, "name", Shape::Text).await;
+    let body = format!(r#"[{{"entry":"{name}","read":0,"value":"Kay"}}]"#);
+    let why =
+        "proposed-state.json could not be read back, so none of it was taken; it is at most 1 MiB.";
+    for (turn, answer) in (1..).zip([
+        json!({"refused": {"word": "failed", "message": "the disk said no"}}),
+        json!({"missing": {"missing": []}}),
+        json!({"file": {"path": PROPOSED_STATE_FILE, "size": body.len(), "bytes": "%%"}}),
+    ]) {
+        *st.unread.lock().unwrap() = Some(answer);
+        st.turn(&body, &body).await;
+        let said = s.state_proposal_said(&karl).await.unwrap().unwrap();
+        assert_eq!(
+            (said.turn_sequence, said.outcome, said.said.as_str()),
+            (turn, Outcome::Refused, why)
+        );
+        assert!(s.state_draft_head(&name).await.unwrap().is_none());
+    }
+    let (_, _, page) = plain(
+        &st.o.rig.app,
+        "GET",
+        &page_of(karl.as_str()),
+        None,
+        &st.o.bea_session,
+    )
+    .await;
+    let said = format!("Claude Code's state file of turn 3 was refused: {why}");
+    assert!(page.contains(&said), "{page}");
 }
 
 /// **A turn's agent's prepared state is laid before its send** (Spec 6.4;

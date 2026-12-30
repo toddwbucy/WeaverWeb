@@ -384,7 +384,6 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
             .unwrap();
     }
     let prepare_href = format!("/agents/{}/loop?database=open", o.karl);
-    let loop_href = format!("/admin/claude-code/agents/{}", o.karl);
     let (status, on_prepare) = read(&app, &box_of("prepare"), &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{on_prepare}");
     let (_, on_loop) = read(&app, &box_of("loop"), &o.ada_session).await;
@@ -396,9 +395,9 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
             "{drawn}"
         );
         assert!(
-            drawn.contains(&format!(
-                "None of the proposed diagram is drawn. a wire's label is not a way out. <a href=\"{loop_href}\">On the agent's Claude Code page</a>"
-            )),
+            drawn.contains(
+                "None of the proposed diagram is drawn. a wire's label is not a way out.</p>"
+            ),
             "{drawn}"
         );
     }

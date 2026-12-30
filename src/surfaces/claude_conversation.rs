@@ -791,9 +791,8 @@ pub struct TurnBox {
     /// **What became of the state file the run wrote** (Spec 6.4): its
     /// status word and hue and its words, none where it wrote none.
     pub state: Option<(&'static str, &'static str, String)>,
-    /// Where each outcome links: the agent's Claude Code page and the
-    /// Prepare state page, which draws the entries.
-    pub loop_href: String,
+    /// Where the state file's outcome links: the Prepare state page, which
+    /// draws the entries. No page draws a drawing, so its line links nowhere.
     pub prepare_href: String,
     /// **The page the box stands on**, whose word its re-read carries.
     pub viewing: &'static str,
@@ -981,7 +980,6 @@ impl TurnBox {
             proposal: proposal_line(turn.proposal),
             asked_from: asked_from_said(turn.page),
             state: state_line(turn.state),
-            loop_href: TurnPage::Loop.href(agent),
             prepare_href: TurnPage::Prepare.href(agent),
             viewing: viewing.word(),
             entries_note: None,

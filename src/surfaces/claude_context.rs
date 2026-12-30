@@ -146,12 +146,11 @@ pub struct Asked<'a> {
 /// person wrote it.
 pub const AGENT_FLOOR: usize = 256;
 
-/// **The note for the agent `id`** within `room`: the
-/// bytes the run's context bound leaves beside the person's own context,
-/// as the send's bound counts them (`claude_code::carried`). None where the room is under
-/// [`AGENT_FLOOR`] beside the note's name. `asked` names the page the
-/// turn was asked from, and on the Prepare state page the entry selected
-/// there, whose line stands in the other page's selection line.
+/// **The note for the agent `id`** within `room`: the bytes the run's
+/// context bound leaves beside the person's own context, as the send's
+/// bound counts them (`claude_code::carried`). None where the room is under
+/// [`AGENT_FLOOR`] beside the note's name. `asked` names the page the turn
+/// was asked from, and on the Prepare state page the entry selected there.
 pub async fn agent_context(
     store: &Store,
     id: &AgentId,
@@ -541,8 +540,8 @@ pub fn calls_said(declared: Option<&crate::declaration::Document>) -> String {
 }
 
 /// **The asks a card names, each once in leg order, with where each
-/// lands**: what answers it and the contracts behind it, or its flag where the loop contract's
-/// closed list holds it not.
+/// lands**: what answers it and the contracts behind it, or its flag where
+/// the loop contract's closed list holds it not.
 pub fn asks_said(card: &Card) -> String {
     let mut asks: Vec<&str> = Vec::new();
     for l in &card.legs {
@@ -565,9 +564,7 @@ pub fn asks_said(card: &Card) -> String {
                 );
             }
             None => {
-                let flag = super::step_contracts::ask_line(ask)
-                    .flag
-                    .unwrap_or_default();
+                let flag = super::step_contracts::flag(ask).unwrap_or_default();
                 let _ = writeln!(text, "    {ask}: {flag}");
             }
         }

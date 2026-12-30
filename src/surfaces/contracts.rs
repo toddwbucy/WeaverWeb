@@ -1,19 +1,20 @@
 //! conforms: web-each-contract-the-board-names-is-carried-or-said-not-carried
 //!
 //! **The platform's contracts** (Spec 6.3; the brief of 2026-12-08): the
-//! WeaverAgent contracts that govern the platform, each said by its
-//! document ID, status, version, what crosses it and where Weaver Web read
-//! it.
+//! WeaverAgent contracts that govern the platform, each with its document
+//! ID, status, version, what crosses it and where Weaver Web read it. A
+//! page or Claude Code's facts name one by its document ID alone; the list
+//! holds the names `surfaces::step_contracts` gives to the documents.
 //!
 //! **Read from copies Weaver Web carries**, taken byte for byte from
 //! WeaverAgent's main at [`PINNED_AT`], the organ channel's at
 //! [`RENAMED_AT`], each pinned below by its SHA-256 so a drifted copy fails
 //! a test. The loop contract is the copy section 2.16
 //! already carries (identical at its commit and at [`PINNED_AT`]). **One
-//! document is not
-//! carried**: `weaver-gate-world-contract` names a box's own accounts and
-//! groups, which this repository does not hold (its hard boundaries), so its card cites it by ID and WeaverAgent's digest
-//! and says why. Nothing here is read at run time from WeaverAgent: Weaver
+//! document is not carried**: `weaver-gate-world-contract` names a box's own
+//! accounts and groups, which this repository does not hold (its hard
+//! boundaries), so its row holds its ID and WeaverAgent's digest and says
+//! why. Nothing here is read at run time from WeaverAgent: Weaver
 //! Web never reaches the agent's source.
 
 use crate::claude::fixtures;
@@ -25,7 +26,7 @@ pub const PINNED_AT: &str = "286315685d0954bda9848a4d9d0b18a2b5c47091";
 /// coordinator, where a copy that differs only by that rename is read.
 pub const RENAMED_AT: &str = "982f5264bc1bcbb4f77d9d2b562c8d9804bcf37f";
 
-/// **One contract as the board says it**.
+/// **One contract as its document says it**.
 #[derive(Debug)]
 pub struct Contract {
     /// Its document ID, as the document's own `Document ID` line names it.
@@ -52,7 +53,7 @@ pub struct Contract {
 pub const GATE_WORLD_NOT_CARRIED: &str =
     "not carried: it names a box's own accounts and groups, which this repository does not hold";
 
-/// **Every contract the board names**, the platform's order.
+/// **Every contract that governs the platform**, in the platform's order.
 pub const CONTRACTS: [Contract; 11] = [
     Contract {
         id: "weaver-gate-world-contract",
@@ -200,36 +201,6 @@ pub fn contract(id: &str) -> Option<&'static Contract> {
     CONTRACTS.iter().find(|c| c.id == id)
 }
 
-/// **One contract's card in words**: each line the card shows, what and
-/// its value.
-pub fn card_lines(c: &Contract) -> Vec<(&'static str, String)> {
-    let short = &c.sha256[..12];
-    vec![
-        ("document", c.id.to_owned()),
-        ("status", c.status.to_owned()),
-        (
-            "version",
-            c.version.unwrap_or("no version stated").to_owned(),
-        ),
-        ("what crosses it", c.crosses.to_owned()),
-        (
-            "read from",
-            match c.not_carried {
-                None => format!(
-                    "the copy Weaver Web carries, WeaverAgent {} at {}, sha256 {short}",
-                    c.path,
-                    &c.commit[..8]
-                ),
-                Some(why) => format!(
-                    "{why}; WeaverAgent {} at {}, sha256 {short}",
-                    c.path,
-                    &c.commit[..8]
-                ),
-            },
-        ),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,11 +259,7 @@ mod tests {
         }
         assert_eq!(carried, 10);
         let organ = contract("weaver-organ-channel").expect("listed");
-        assert!(
-            card_lines(organ)
-                .iter()
-                .any(|(_, v)| v.contains(" at 982f5264, "))
-        );
+        assert_eq!(organ.commit, RENAMED_AT);
         assert_eq!(
             contract("weaver-harness-loop-contract").map(|c| c.sha256),
             Some(fixtures::CONTRACT_SHA256)

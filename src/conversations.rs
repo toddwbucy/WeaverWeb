@@ -35,8 +35,7 @@ pub struct Conversation {
     /// The run it is, by its own name.
     pub run: String,
     pub began: Option<DateTime<Utc>>,
-    feed: String,
-    run_n: u64,
+    row: RunRow,
     pub committed: u64,
 }
 
@@ -45,18 +44,17 @@ impl Conversation {
     fn of(row: RunRow) -> Option<Conversation> {
         let began = row.started.as_deref();
         Some(Conversation {
-            run: row.run_id.filter(|_| row.file_bytes > 0)?,
+            run: row.run_id.clone().filter(|_| row.file_bytes > 0)?,
             began: began
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map(|t| t.with_timezone(&Utc)),
-            feed: row.feed_id,
-            run_n: row.run_n,
             committed: row.file_bytes,
+            row,
         })
     }
 
     fn bytes(&self, dir: &Path, agent: &AgentId) -> RunBytes {
-        RunBytes::of(dir, agent.as_str(), &self.feed, self.run_n)
+        RunBytes::of(dir, agent.as_str(), &self.row)
     }
 
     /// Its trace, for the program to read.

@@ -2716,6 +2716,129 @@ async fn at_start_a_feed_set_back_takes_the_last_line_a_drop_took_as_held() {
     }
 }
 
+/// **A packed run needs no loose file at the server's start** (Spec 7.13):
+/// run 2's is gone and run 5's still stands, and neither is a loss. Run 5's
+/// stays as it is, since the packing removes it. A line of a packed run that
+/// comes again is compared with the pack's.
+///
+/// Perturbation: in `recover_feed`, count a packed run among the loose ones,
+/// and run 2's file gone is a loss; or leave a packed run's file among those
+/// no row names, and run 5's is removed. In `Catch::line`, take a packed run
+/// for a loose one, and line 3 is said as one the catch never held.
+///
+/// conforms: web-a-packed-run-is-read-from-its-pack
+#[tokio::test]
+async fn at_start_a_packed_run_needs_no_file_of_its_own() {
+    let Some(mut rig) = rig().await else { return };
+    let bodies = [
+        feed(I01),
+        RUN.into(),
+        event(1),
+        END.into(),
+        RUN.into(),
+        event(2),
+        END.into(),
+        RUN.into(),
+        event(3),
+    ];
+    let lines = chain(1, ZEROS, &bodies);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 9).await;
+    let row = rig.feed().await;
+    let runs = [(row.feed_id.clone(), 2), (row.feed_id.clone(), 5)];
+    let store = &rig.lab.store;
+    crate::packing_tests::pack_runs(store, rig.dir.path(), &rig.karl.id, &runs).await;
+    std::fs::remove_file(rig.file(&row.feed_id, "run-2.ndjson")).unwrap();
+    let five = rig.file(&row.feed_id, "run-5.ndjson");
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    assert_eq!(std::fs::read(&five).unwrap(), with_newlines(&lines[4..7]));
+    match catch.next(&rig.karl.id).await.unwrap() {
+        ToClient::FeedNext { instance, next } => {
+            assert_eq!((instance.as_deref(), next), (Some(I01), 9))
+        }
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
+
+    let captured = crate::test_log::Captured::default();
+    let _logging = crate::test_log::scoped(
+        tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .finish(),
+    );
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    let same = lines[2].clone();
+    catch.line(&rig.karl.id, I01, 3, same).await.unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    let logged = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    assert!(!logged.contains("line 3"), "{logged}");
+    let other = line(3, &sha256_hex(&lines[1]), &event(9));
+    catch.line(&rig.karl.id, I01, 3, other).await.unwrap();
+    let logged = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    assert!(logged.contains("line 3"), "{logged}");
+
+    // A loose file of another length than the packed copy is kept and said.
+    append(&five, b"more");
+    let _started = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    let said = alert(&rig.lab, &rig.karl.id, "trace store odd file").await;
+    let said = said.expect("an alert");
+    assert!(
+        said.contains("run-5.ndjson") && said.contains("is in a pack"),
+        "{said}"
+    );
+    assert!(five.exists());
+}
+
+/// **A feed set back at the start takes a packed run's last line as held**
+/// (Spec 7.13): run 2 is packed and its file gone, and a lost answer left run
+/// 5's cut to nothing. No loose file holds line 4, and the pack does.
+///
+/// Perturbation: in `recover_feed`, take no packed run's last line as held,
+/// and the feed is set back to line 1.
+///
+/// conforms: web-a-packed-run-is-read-from-its-pack
+#[tokio::test]
+async fn at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held() {
+    let Some(mut rig) = rig().await else { return };
+    let bodies = [
+        feed(I01),
+        RUN.into(),
+        event(1),
+        END.into(),
+        RUN.into(),
+        event(2),
+    ];
+    let lines = chain(1, ZEROS, &bodies);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 6).await;
+    let row = rig.feed().await;
+    let runs = [(row.feed_id.clone(), 2)];
+    let store = &rig.lab.store;
+    crate::packing_tests::pack_runs(store, rig.dir.path(), &rig.karl.id, &runs).await;
+    std::fs::remove_file(rig.file(&row.feed_id, "run-2.ndjson")).unwrap();
+    cut(&rig.file(&row.feed_id, "run-5.ndjson"), 0);
+    let _started = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    let set = rig.feed().await;
+    let held = sha256_hex(&lines[3]);
+    assert_eq!((set.last_n, set.last_hash), (4, Some(held)));
+}
+
 /// A feed's row, by its identity.
 async fn feed_of_id(rig: &Rig, feed_id: &str) -> FeedRow {
     rig.lab

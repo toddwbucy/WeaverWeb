@@ -87,7 +87,7 @@ pub(crate) async fn pass(
         if *stopping.borrow() {
             return;
         }
-        let bytes = RunBytes::of(dir, &run.agent_id, &run.feed_id, run.run_n);
+        let bytes = RunBytes::loose(dir, &run.agent_id, &run.feed_id, run.run_n);
         let (facts, points) = match read(bytes, &run, pace, stopping).await {
             Ok(Some(read)) => read,
             Ok(None) => return,

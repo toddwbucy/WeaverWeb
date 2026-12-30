@@ -1,15 +1,18 @@
+//! conforms: web-a-packed-run-is-read-from-its-pack
+//!
 //! **One run's bytes, whatever holds them** (Spec 7.13: "Every reader of a
-//! run's file goes through one function"). A run stands today as a loose
-//! file (Spec 7.11). Section 7.13 will let it stand in a sealed pack, and
-//! only this module is to learn that: a reader asks a [`RunBytes`] and never
-//! opens a run's file itself.
+//! run's file goes through one function"). A run stands as a loose file (Spec
+//! 7.11), or in a sealed pack once its row names one, and only this module
+//! tells the two apart: a reader asks a [`RunBytes`] and never opens a run's
+//! file itself.
 //!
 //! The catch's start recovery, its writer and a drop work on loose files by
 //! their nature (they append, cut and remove), so they keep their own use of
 //! the path, which `link::catch` alone states.
 //!
-//! An error is an [`io::Error`]: a run with no file has the kind
-//! [`io::ErrorKind::NotFound`], and every other kind is a read that failed.
+//! An error is an [`io::Error`]: a run with no file, or whose pack has none,
+//! has the kind [`io::ErrorKind::NotFound`], and every other kind is a read
+//! that failed.
 //!
 //! What is read here is a trace's text, which enters no log line and no error
 //! of this server's (Spec 6.6).
@@ -21,14 +24,43 @@ use std::path::{Path, PathBuf};
 
 use tokio::io::AsyncBufReadExt;
 
-use crate::link::catch::run_file;
+use crate::link::catch::{pack_file, run_file};
+use crate::pack::{Pack, PackedRun, Step, digest};
+use crate::store::catch::RunRow;
 
-/// **One run's bytes.** Its form is private, so that a packed one can be
-/// added without a change to a reader.
+/// **One run's bytes.** Its form is private, so no reader depends on it.
 pub(crate) struct RunBytes(Form);
 
 enum Form {
     Loose(PathBuf),
+    Packed(InPack),
+}
+
+/// A run in a pack, by the pack's file, and what its row keeps of it.
+#[derive(Clone)]
+struct InPack {
+    pack: PathBuf,
+    pack_id: String,
+    feed_id: String,
+    run_n: u64,
+    length: u64,
+    sha256: String,
+}
+
+impl InPack {
+    fn open(&self) -> io::Result<PackedRun> {
+        let pack = Pack::open(&self.pack)?;
+        let run = pack.run(&self.feed_id, self.run_n)?;
+        // Another pack at this place is no answer, however whole it is.
+        let packed = |run: &PackedRun| {
+            pack.manifest().head.pack == self.pack_id
+                && (run.len(), run.sha256()) == (self.length, &self.sha256)
+        };
+        run.filter(packed).ok_or_else(|| {
+            let why = "the pack does not hold the run as it was packed";
+            io::Error::new(io::ErrorKind::InvalidData, why)
+        })
+    }
 }
 
 /// **A loose file at a path the caller already holds**: the catch's feed's
@@ -40,9 +72,26 @@ impl From<PathBuf> for RunBytes {
 }
 
 impl RunBytes {
-    /// Run `run_n` of the feed `feed_id` of the agent `agent_id`, in the
-    /// trace store at `dir`. Nothing is read until it is asked.
-    pub(crate) fn of(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) -> RunBytes {
+    /// The run of `row`, of the agent `agent_id`, in the trace store at
+    /// `dir`: in the pack that its row names, or loose. Nothing is read until
+    /// it is asked.
+    pub(crate) fn of(dir: &Path, agent_id: &str, row: &RunRow) -> RunBytes {
+        match &row.packed {
+            Some(packed) => RunBytes(Form::Packed(InPack {
+                pack: pack_file(dir, agent_id, &packed.pack_id),
+                pack_id: packed.pack_id.clone(),
+                feed_id: row.feed_id.clone(),
+                run_n: row.run_n,
+                length: row.file_bytes,
+                sha256: packed.sha256.clone(),
+            })),
+            None => RunBytes::loose(dir, agent_id, &row.feed_id, row.run_n),
+        }
+    }
+
+    /// **The loose file of run `run_n`**, for what is done before a run is
+    /// packed: the first reading of an old trace, and the packing itself.
+    pub(crate) fn loose(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) -> RunBytes {
         run_file(dir, agent_id, feed_id, run_n).into()
     }
 
@@ -50,15 +99,27 @@ impl RunBytes {
     /// from the start. It blocks, so an async caller opens and reads it on a
     /// blocking thread.
     pub(crate) fn open(&self) -> io::Result<RunReader> {
-        let Form::Loose(path) = &self.0;
-        File::open(path).map(RunReader)
+        match &self.0 {
+            Form::Loose(path) => File::open(path).map(RunReader::Loose),
+            Form::Packed(run) => run.open().map(|run| RunReader::Packed(Box::new(run))),
+        }
     }
 
     /// **The line that holds number `n`**, without its newline; none where
-    /// the run does not hold it. Read a line at a time, so what is held in
-    /// memory is one line, never the run: a run can be gigabytes.
+    /// the run does not hold it. What is held in memory is one line of a
+    /// loose run, or one piece of a packed one (Spec 7.13), never the run: a
+    /// run can be gigabytes.
     pub(crate) async fn line(&self, n: u64) -> io::Result<Option<Vec<u8>>> {
-        let Form::Loose(path) = &self.0;
+        let path = match &self.0 {
+            Form::Loose(path) => path,
+            Form::Packed(run) => {
+                let run = run.clone();
+                let read = tokio::task::spawn_blocking(move || run.open()?.line(n));
+                return read
+                    .await
+                    .map_err(|_| io::Error::other("a read did not finish"))?;
+            }
+        };
         let file = tokio::fs::File::open(path).await?;
         let mut reader = tokio::io::BufReader::new(file);
         let head = format!("{{\"n\":{n},");
@@ -78,27 +139,75 @@ impl RunBytes {
     }
 }
 
+/// **The SHA-256 and the length of a run's own file**, for the packing's look
+/// at what stands beside a pack; none where it is not there.
+pub(crate) fn loose_digest(
+    dir: &Path,
+    agent_id: &str,
+    (feed_id, run_n): (&str, u64),
+    step: Step,
+) -> io::Result<Option<(String, u64)>> {
+    match digest(&run_file(dir, agent_id, feed_id, run_n), step) {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// **The own file of a run that a pack holds is removed** and its folder
+/// synced, only where it is `length` long as the packed copy is. One of
+/// another length is kept, and the catch's start says so.
+pub(crate) fn remove_loose(
+    dir: &Path,
+    agent_id: &str,
+    (feed_id, run_n): (&str, u64),
+    length: u64,
+) -> io::Result<()> {
+    let path = run_file(dir, agent_id, feed_id, run_n);
+    match std::fs::metadata(&path) {
+        Ok(file) if file.len() != length => Ok(()),
+        Ok(_) => {
+            std::fs::remove_file(&path)?;
+            File::open(path.parent().unwrap_or(dir))?.sync_all()
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// **A run held open.** Every read of it is of the same file, whatever a
 /// drop removes meanwhile. [`Read`] gives the whole from the start, and
 /// [`RunReader::read_exact_at`] does not move that place.
-pub(crate) struct RunReader(File);
+pub(crate) enum RunReader {
+    Loose(File),
+    Packed(Box<PackedRun>),
+}
 
 impl RunReader {
     /// The run's length in bytes, as it stands now.
     pub(crate) fn len(&self) -> io::Result<u64> {
-        Ok(self.0.metadata()?.len())
+        match self {
+            RunReader::Loose(file) => Ok(file.metadata()?.len()),
+            RunReader::Packed(run) => Ok(run.len()),
+        }
     }
 
     /// Fill `into` with the bytes from `offset`. A range that passes the end
     /// is [`io::ErrorKind::UnexpectedEof`].
     pub(crate) fn read_exact_at(&mut self, offset: u64, into: &mut [u8]) -> io::Result<()> {
-        self.0.read_exact_at(into, offset)
+        match self {
+            RunReader::Loose(file) => file.read_exact_at(into, offset),
+            RunReader::Packed(run) => run.read_exact_at(offset, into),
+        }
     }
 }
 
 impl Read for RunReader {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        self.0.read(into)
+        match self {
+            RunReader::Loose(file) => file.read(into),
+            RunReader::Packed(run) => run.read(into),
+        }
     }
 }
 
@@ -114,7 +223,7 @@ mod tests {
         let folder = dir.join("ag-1").join("tf-1");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("run-3.ndjson"), bytes).unwrap();
-        RunBytes::of(dir, "ag-1", "tf-1", 3)
+        RunBytes::loose(dir, "ag-1", "tf-1", 3)
     }
 
     fn range(run: &mut RunReader, offset: u64, length: usize) -> Result<Vec<u8>, io::ErrorKind> {
@@ -170,9 +279,9 @@ mod tests {
     #[tokio::test]
     async fn a_missing_run_is_told_from_one_that_cannot_be_read() {
         let dir = tempdir().unwrap();
-        let missing = RunBytes::of(dir.path(), "ag-1", "tf-1", 3);
+        let missing = RunBytes::loose(dir.path(), "ag-1", "tf-1", 3);
         std::fs::write(dir.path().join("ag-2"), b"").unwrap();
-        let unreadable = RunBytes::of(dir.path(), "ag-2", "tf-1", 3);
+        let unreadable = RunBytes::loose(dir.path(), "ag-2", "tf-1", 3);
         for (run, not_found) in [(missing, true), (unreadable, false)] {
             let opened = run.open().err().expect("no reader").kind();
             let asked = run.line(1).await.expect_err("no line").kind();
@@ -209,7 +318,8 @@ mod tests {
 
     /// **No second place builds the name of a run's file or opens one** (Spec
     /// 7.13). Outside `link/catch.rs` and this module, no line of source may
-    /// hold both `run-` and `.ndjson`, or name `run_file`, the one way the
+    /// hold both `run-` and `.ndjson`, but for the `.ndjson.gz` that names a
+    /// run inside a pack, or name `run_file`, the one way the
     /// catch hands a run's path out; and `path_of` stays private to the
     /// catch.
     ///
@@ -248,7 +358,8 @@ mod tests {
                     .enumerate()
                     .filter(|(_, line)| !line.trim_start().starts_with("//"))
                     .filter(|(_, line)| {
-                        (line.contains("run-") && line.contains(".ndjson"))
+                        let loose = line.replace(".ndjson.gz", "");
+                        (line.contains("run-") && loose.contains(".ndjson"))
                             || names(line, "run_file")
                     })
                     .map(|(at, _)| format!("{}:{}", path.display(), at + 1))

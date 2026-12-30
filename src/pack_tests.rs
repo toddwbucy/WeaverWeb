@@ -32,7 +32,7 @@ fn long_run() -> Vec<u8> {
 
 fn head() -> Head {
     Head {
-        pack: "pk-0123456789abcdef".into(),
+        pack: "tp-0123456789abcdef".into(),
         count: 3,
         agent: "ag-1".into(),
         made_at: "2026-12-30T00:00:00Z".into(),
@@ -40,8 +40,8 @@ fn head() -> Head {
         seal: Seal {
             sha256: "ab".repeat(32),
             name: "save".into(),
-            run: "run-a".into(),
-            turn: 4,
+            run: Some("run-a".into()),
+            turn: Some(4),
         },
         before: None,
         feeds: vec![Feed {
@@ -520,7 +520,7 @@ fn a_name_that_is_not_safe_is_refused() {
     let mut agent = head();
     agent.agent = "a b".into();
     refused(agent, Vec::new());
-    for pack in ["pk-1", "0123456789abcdef", "pk-0123456789abcdeg"] {
+    for pack in ["tp-1", "0123456789abcdef", "tp-0123456789abcdeg"] {
         let mut number = head();
         number.pack = pack.into();
         refused(number, Vec::new());

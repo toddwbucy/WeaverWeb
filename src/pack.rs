@@ -52,8 +52,9 @@ pub struct Head {
 pub struct Seal {
     pub sha256: String,
     pub name: String,
-    pub run: String,
-    pub turn: u64,
+    /// The position it covers, where the trace names one.
+    pub run: Option<String>,
+    pub turn: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,7 +74,7 @@ pub struct Feed {
 pub struct Missing {
     pub dropped: Vec<Dropped>,
     pub without_save_point: Vec<RunName>,
-    pub gaps: Vec<Gap>,
+    pub breaks: Vec<Break>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,12 +91,15 @@ pub struct RunName {
     pub run_n: u64,
 }
 
+/// Lines that the trace store never held, or could not read as lines, in the
+/// server's own sentence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Gap {
+pub struct Break {
     pub feed: String,
     pub run_n: u64,
-    pub from: u64,
-    pub to: u64,
+    pub line: u64,
+    pub kind: String,
+    pub said: String,
 }
 
 /// What the manifest says of a run that the caller knows.
@@ -182,9 +186,9 @@ fn check(manifest: &Manifest) -> io::Result<()> {
         return Err(bad("the pack is compressed with another program than gzip"));
     }
     word("the agent", &manifest.head.agent)?;
-    let digits = manifest.head.pack.strip_prefix("pk-").unwrap_or_default();
+    let digits = manifest.head.pack.strip_prefix("tp-").unwrap_or_default();
     if digits.len() != 16 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(bad("the pack's number is not `pk-` and 16 hex digits"));
+        return Err(bad("the pack's number is not `tp-` and 16 hex digits"));
     }
     let mut seen = HashSet::new();
     for run in &manifest.runs {

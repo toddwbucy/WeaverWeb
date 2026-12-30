@@ -35,6 +35,7 @@ use crate::store::audit::Target;
 use crate::store::grants::{ListedGrant, in_scope, verbs_within_vocabulary};
 use crate::store::identity::{VOCABULARY, is_agent_id, is_grant_id, is_person_id};
 use crate::store::key::AgentId;
+use crate::store::programs::Program;
 use crate::surfaces::admin::{
     NOT_AN_ADMIN, admin_session, fault, first_of, landed, refused, settled, step_four, writer,
 };
@@ -163,6 +164,8 @@ struct GrantsPage {
     roles: Vec<RoleRow>,
     agents: Vec<AgentRow>,
     persons: Vec<(String, String)>,
+    /// Every program that stands, which an admin may end (Spec 2.18).
+    programs: Vec<Program>,
 }
 
 /// **Every live grant, every role and the register's agents**, for an
@@ -180,15 +183,16 @@ async fn page(store: Store, policy: &Policy, headers: HeaderMap) -> Response {
         let agents = store.agents().await?;
         let shared = store.shared_turn().await?;
         let persons = store.listed_persons().await?;
+        let programs = store.standing_programs().await?;
         let mut held = Vec::new();
         for role in &roles {
             if store.holds_role(&session.person_id, &role.name).await? {
                 held.push(role.name.clone());
             }
         }
-        anyhow::Ok((grants, roles, agents, shared, persons, held))
+        anyhow::Ok((grants, roles, agents, shared, persons, held, programs))
     };
-    let (grants, roles, agents, shared, persons, held) = match read.await {
+    let (grants, roles, agents, shared, persons, held, programs) = match read.await {
         Ok(read) => read,
         Err(e) => return fault(e),
     };
@@ -243,6 +247,7 @@ async fn page(store: Store, policy: &Policy, headers: HeaderMap) -> Response {
             .filter(|p| p.person_id != session.person_id)
             .map(|p| (p.person_id, p.name))
             .collect(),
+        programs,
     };
     match page.render() {
         Ok(html) => Html(html).into_response(),

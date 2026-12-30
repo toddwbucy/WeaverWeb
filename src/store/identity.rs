@@ -167,6 +167,12 @@ pub fn is_pull_id(spec: &str) -> bool {
     shaped("mp-", spec)
 }
 
+/// Whether `spec` is a program's identity: exactly `pg-` and sixteen
+/// lowercase hex (Spec 2.18).
+pub fn is_program_id(spec: &str) -> bool {
+    shaped("pg-", spec)
+}
+
 /// Whether `spec` is an agent setup's identity: exactly `st-` and sixteen
 /// lowercase hex (Spec 6.2).
 pub fn is_setup_id(spec: &str) -> bool {

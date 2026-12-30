@@ -7,7 +7,8 @@
     status (the operator's walk of 2026-12-10: an agent switched off is
     not connected on its own row), its open alerts and the requests a session
     staged that the person may carry out (Spec 2.17), for an admin the line
-    that one stands no one can carry out, and for an admin one button,
+    that one stands no one can carry out, a person's own programs on agents
+    they may not talk to now (Spec 2.18), and for an admin one button,
     Create new agent. Nothing else. No inline script. -#}
 <h1>Agents</h1>
 <section class="pane">
@@ -27,6 +28,26 @@
   </div>
   {% if rows.is_empty() %}<footer>{% if admin %}No agent yet.{% else %}You hold no grant on any agent.{% endif %}</footer>{% endif %}
 </section>
+{%- if !programs.is_empty() %}
+<section class="pane">
+  <header><h2>Programs of yours that cannot talk now</h2><span class="backing built">built</span><span class="source">the store's entries</span></header>
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Program</th><th>Agent</th><th></th></tr></thead>
+    <tbody>
+    {% for program in programs %}
+    <tr>
+      <td>{{ program.name }}</td>
+      <td>{{ program.agent }}</td>
+      <td><form method="post" action="/agents/{{ program.agent_id }}/programs/{{ program.program_id }}/end"><button type="submit">End it</button></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <footer>You may not talk to these agents now, so your programs cannot either. If you may again, each works again with the key it has. An ended program never works again.</footer>
+</section>
+{%- endif %}
 {%- if admin %}
 <form method="get" action="/workbench/make"><button type="submit">Create new agent</button></form>
 {%- endif %}

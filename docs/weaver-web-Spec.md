@@ -2280,7 +2280,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   more into it: nobody proves who they are, and anyone who reaches the
   browser's listener is that person, so the listener's exposure is the box's
   to hold.
-- **The server, one of the two principals that are not a person**, for the
+- **The server, one of the three principals that are not a person**, for the
   asks the server makes itself, of which the admission's `show` of section 7.2 is the
   one today. It may ask `show` only, the one observation verb, and never a
   lifecycle verb or a turn. It holds no grant and needs none, and it is
@@ -2317,7 +2317,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   as one refusal record. **It needs no person behind it because it acts on nothing**:
   it re-confirms state the row already holds, so its asks change no agent,
   and every lifecycle verb, which does change one, has a person behind it.
-- **The host, the other principal that is not a person**, for the writes an
+- **The host, the second principal that is not a person**, for the writes an
   operator makes by command on the server's host: the bootstrap's three
   writes, the bootstrap person row, its admin grant below and its enrollment
   token; the host reset above; the sign-in token below, where the config
@@ -2342,9 +2342,11 @@ it decides are stated here and in section 2.8, and the reasons are there.
   frame's principal is one, per section 8. **It is the one path that writes a grant
   without holding the admin grant, which is why no surface can reach it**: a
   surface writing as the host would land a grant with no admin behind it.
-  **These two are the only principals that are not a person**, and each is
+  **These two act for no person**, and each is
   bounded by its reach: the server to observation, the host to the server's
   own host.
+- **A program, the third principal that is not a person** (section 2.18): it acts for its owner,
+  whose grants are asked at each act, and it may place a turn on its one agent and nothing else.
 - **The role and the grant**: a role is a named set of actions, the verbs of
   section 7.2 and `turn`; a grant binds a
   person to a role on one agent of section 2.12, or server-wide for
@@ -2471,7 +2473,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   observation surfaces read and never the authorization input. **A turn frame leaves the server only if the person's
   grants on that agent permit `turn`**; no ceiling applies to a turn, the
   data plane's box gate being the gate's own admission per section 8, and
-  neither principal that is not a person ever places one. Otherwise either
+  neither the server nor the host ever places one. Otherwise either
   is refused on the server before any frame leaves it, and the refusal is
   audited. **Every act a principal is authorized for holds the
   identity-and-access exclusion shared, from its check to its commit point**,
@@ -2890,14 +2892,14 @@ it decides are stated here and in section 2.8, and the reasons are there.
   setup's Check the model pane, which says "The connection's ceiling
   lacks check-model." where the live ceiling lacks it.
 - **The audit record, append-only**: every record names its principal, the
-  person, the server or the host, how that principal was authenticated (a
+  person, the program with its owner, the server or the host, how that principal was authenticated (a
   session, an enrollment token or a passkey assertion for a person, the last
   marking any assertion whose signature verified, whatever ceremony asked
   for it, the session's opening and a counter's refusal among them, an
   assertion whose signature failed proving no principal and being audited
   never; `server` for the server
   acting on its own behalf, access to the host for the host, each method
-  belonging to one principal alone), its target and its action, and when.
+  belonging to one principal alone, a program's its key, section 2.18), its target and its action, and when.
   **The records are rows of a table of their own that store triggers keep
   append-only against this crate's code paths**: no statement this crate
   issues, the server's or a host command's, can update, delete or truncate a
@@ -5137,6 +5139,54 @@ section 9 row by the code act that builds it. The door's act enforces six;
 `web-a-hooks-turns-provenance-is-the-servers-own-listing`. **The staging's code act enforces an
 eighth**, `web-a-staged-request-is-carried-out-by-a-persons-click-alone`, and narrowed
 `web-a-hooks-session-asks-only-the-listed-asks` to the asks it left on the door.
+
+### 2.18 The programs that talk to an agent
+
+**A person's program may send messages to one agent and read the replies, and does nothing else**
+(the operator's approval of 2026-12-30). What a program's author reads is
+`docs/project/contract-programs-v1.md`, version 1: the three asks, the words of each answer and
+the words of each refusal. This section says what stands behind that page.
+
+**The entry** (`store::programs`, migration `0094`). A program has an identity (`pg-`), a name, an
+owner, one agent, the most messages it may send in a day, and a key.
+
+- **Whether it may talk is its owner's right, read and never copied.** The entry says whose it is,
+  and the owner's grants are asked each time, so a grant that ends, or a disabled owner, takes the
+  program's right at once and no row has to follow.
+- **The key is `wwp_` and 64 hex digits from the operating system's random source.** The store
+  holds its digest alone. It is shown once, in the answer to the write that made it, under
+  `no-store`, and stands in no address, log line or record. A new key takes the old one's place in
+  the same commit, so one key at most is known.
+- **Two programs that stand on one agent never share a name**, compared as persons' names are, since
+  a talk's page names a program by it. A name has at most 64 characters, and none that breaks a
+  line, turns its direction or is not seen.
+  At most 32 stand on one agent.
+- **An ended program stays as a row, with its numbers, and never works again.** Its name is free.
+
+**The page** (`GET /agents/{ag}/programs`, `surfaces::programs`) is for who may talk to the agent:
+the programs that stand there, whose each is, what each sent today, and whether its owner may still
+talk to the agent. It offers four writes, each in the admin writes' order (section 2.13) and in one
+identity transaction that asks for the right again: **make** one, whose maker is its owner; a **new
+key**; the **day's count**; and its **end**. The owner alone changes a program. The owner may end it
+with or without a right on the agent, and **an admin may end any** from the roles page, holding no
+grant on its agent. An end carries no version, since it is never too late. An owner whose right
+ended cannot open the agent's programs, so the Agents list shows them those programs, each with its
+end. The agent's page links to its programs for whoever holds `turn`, whatever is connected.
+
+**The record.** `program` is a target of the audit, for those four writes, each a person's by
+session. It is the audit's fourth principal too, for a message: the method is `program key`, the
+record's person is the owner, and the program's identity stands beside, so what a program did is
+never read as what its owner typed. An outcome names its first, which holds the program.
+
+**A message** (`program_message`) is known by the number that the program gave it, and a number is
+kept as long as the entry: the run it was meant for, its text's digest and length, its turn, its
+state and its times. **Neither its text nor the reply is kept there**: both are read from the
+agent's trace. One at most is under way for each program, which the schema holds. A day is a day in
+UTC, counted from the rows.
+
+**The assertions** are named here, and each is enforced with its `conforms:` header and its section
+9 row by the pull request that builds it. The entry's enforces
+`web-a-program-is-its-owners-and-no-more` and `web-a-programs-key-is-shown-once`.
 
 ## 3. The write path
 
@@ -17971,6 +18021,8 @@ ran.
 | a token's check is "Check by one turn", saying it spends one turn of the subscription, a key's says "accepted" and not "works", and the value enters no page | perturbation in `src/claude_code_tests.rs`, `the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value`: a token eleven months old drawn with its warning and "Check by one turn"; a key set and drawn with "Check" and the "accepted, not works" note; the value in the fake's line alone, in no answer, row or audit record; label the token's button "Check", and it fails (measured 2026-11-30) |
 | each of Claude Code's two units carries every directive of section 8.4 with the value it names, and the other unit's alone not at all | perturbation in `src/claude_units_tests.rs`: `weaver_claudes_unit_carries_every_directive_spec_8_4_names` and `weaver_wire_tests_unit_carries_every_directive_spec_8_4_names` read each template; drop `PrivateNetwork=yes` from the wire test's unit, loosen its `RestrictAddressFamilies` to the claude unit's, give the claude unit `PrivateNetwork=yes`, or turn `MemoryDenyWriteExecute` on, and it fails; put the claude unit back at `UMask=0077`, or drop `SupplementaryGroups=` from the wire test's unit, and it fails (measured 2026-12-01). `each_unit_renders_from_its_parameters_and_refuses_one_unfilled`: every parameter filled leaves none, and one left out is refused naming it (each measured 2026-11-30) |
 | each unit template carries every directive section 8.4 requires | owed to child 5 |
+| a program is its owner's: who may not talk to the agent neither sees nor makes one, its owner alone changes it, its owner or an admin ends it, and each write asks for the right again in its own transaction (section 2.18, `web-a-program-is-its-owners-and-no-more`) | tests in `src/programs_tests.rs`, each fault planted and measured 2026-12-30: let a role that carries no `turn` see the page, and `only_who_may_talk_to_the_agent_sees_and_makes_its_programs` fails; make a program without asking the right in the transaction, change another's, or let anyone end one, and `the_store_checks_the_right_and_the_bound_by_itself` fails; leave out the record of a refusal to another person, ask the owner's end for a right on the agent, send an owner without a right back to a page that is not theirs, or leave out that an agent is retired, and `its_owner_changes_a_program_and_its_owner_or_an_admin_ends_it` fails; let an owner without a right change their program, or say that a disabled owner's may talk, and `the_store_checks_the_right_and_the_bound_by_itself` fails; hide the agent's link while its gate is away, or a program from the Agents list of an owner without a right, or show there one whose owner has it, and `an_owner_finds_their_programs_with_the_agent_away_and_with_no_right` fails; take a line separator in a name, and `a_name_and_a_days_count_are_judged_before_any_record` fails |
+| a program's key is shown once under `no-store` and kept as its digest, a new one ends the old, and no record holds either (section 2.18, `web-a-programs-key-is-shown-once`) | `a_key_is_shown_once_and_a_new_one_ends_the_old` in `src/programs_tests.rs`, measured 2026-12-30: serve the key's page without `no-store`, or renew it at a version the page did not read, and it fails |
 
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `crates/weaver-connectors/src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |

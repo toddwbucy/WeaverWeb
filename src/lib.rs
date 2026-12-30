@@ -98,6 +98,8 @@ mod host_tests;
 pub mod hugging_face;
 #[cfg(all(test, feature = "passkeys"))]
 mod hugging_face_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod programs_tests;
 /// Each log line's journal priority (#477).
 pub use weaver_link::journal;
 #[cfg(all(test, feature = "passkeys"))]

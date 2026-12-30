@@ -100,10 +100,20 @@ pub fn drafts_routes(seams: Seams) -> Router<Store> {
 /// at its start ([`mark_mounted`]). A test's server never marks it, so the
 /// bar of every other test's pages stands as it did.
 pub(crate) fn shown(here: &str) -> bool {
+    #[cfg(test)]
+    if MOUNTED_HERE.get() {
+        return true;
+    }
     here == "claude-code" || MOUNTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 static MOUNTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// A test's mark, its own thread's alone, so no other test's bar changes.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static MOUNTED_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The binary's mark that the switch is on and the pages are mounted.
 pub fn mark_mounted() {

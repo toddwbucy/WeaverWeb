@@ -85,7 +85,9 @@
 //! Today's panes, where the wire file and Read back stand, are one plain
 //! link away at `loop_page::PANES_PATH`.
 
-use super::claude_conversation::{ClaudePanel, ConversationView, STRIP_OFF, Tie, conversation_of};
+use super::claude_conversation::{
+    CLAUDE_RULES, ClaudePanel, ConversationView, STRIP_OFF, Tie, conversation_of,
+};
 use askama::Template;
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
@@ -218,9 +220,6 @@ pub fn short_why(reason: &'static str) -> &'static str {
         r => r,
     }
 }
-/// **The Claude Code tab's rule** (the unified design's LoopWide).
-pub const CLAUDE_RULES: &str =
-    "Edits this loop's files. Changes reach the agent only through Assemble, Apply and Reload.";
 /// **The flow symbols the form offers**: each card word and its words.
 const SYMBOLS: [(&str, &str); 3] = [
     ("process", "process"),

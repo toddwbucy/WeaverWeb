@@ -185,7 +185,8 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
     );
     // Claude Code's tab says its rule under its title, and no band.
     assert!(
-        page.contains(crate::surfaces::loop_grid::CLAUDE_RULES) && !page.contains(TALK_BAND),
+        page.contains(crate::surfaces::claude_conversation::CLAUDE_RULES)
+            && !page.contains(TALK_BAND),
         "{page}"
     );
 
@@ -206,7 +207,7 @@ async fn the_strips_tabs_are_links_that_keep_the_selected_object() {
         page.contains(
             "<p class=\"strip-band\"><span class=\"status hold\">test turn</span> A test chat with "
         ) && page.contains(&format!("itself, through its gate. {TALK_BAND}"))
-            && !page.contains(crate::surfaces::loop_grid::CLAUDE_RULES),
+            && !page.contains(crate::surfaces::claude_conversation::CLAUDE_RULES),
         "{page}"
     );
 

@@ -34,8 +34,10 @@
     {%- endmatch %}
     {%- endfor %}
   </ol>
-  {%- if claude.writes %}
+  {%- if claude.answers %}
   <div id="run-answer"></div><div id="read-answer"></div>
+  {%- endif %}
+  {%- if claude.writes %}
   <form method="post" action="/agents/{{ claude.agent }}/claude/turn" class="strip-compose" hx-post="/agents/{{ claude.agent }}/claude/turn" hx-target="#conversation" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button, #composer-message">
     {#- **The tie to the selection** (act J3, child 3): the selected
         object's or drawn card's name and card, sent with the message; the

@@ -49,8 +49,10 @@ use crate::claude::asks::{
 };
 use crate::claude::credential::{Kind, Outcome, Secret, Status};
 use crate::claude::tester;
+use crate::link::register::Agent;
 use crate::store::Store;
 use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault};
+use crate::surfaces::claude_conversation::talk_href;
 use crate::surfaces::gate;
 use crate::surfaces::hugging_face::bytes;
 use crate::surfaces::record::NoSession;
@@ -59,9 +61,9 @@ use crate::surfaces::record::NoSession;
 /// 2026-12-03): the config is the switch, read at the start, and no page
 /// writes it. The page stands only where the switch is on, so it says on.
 pub const SWITCH_ON: &str = "Claude Code is on: this server's config sets claude_code on. The config is the switch, read at the server's start; no page changes it.";
-/// **Where the asks are** (Spec 6.3, child 5c): in the conversation of each
-/// agent's Loop page, for a person holding the admin grant.
-pub const ASKS_WHERE: &str = "Claude Code is asked from the conversation in the Claude column of each agent's Loop page: each message is a turn of the agent's conversation, and a turn's Stop and its files' Read are offered on its box.";
+/// **Where the asks are** (Spec 2.16): on each agent's talk page, for a
+/// person holding the admin grant.
+pub const ASKS_WHERE: &str = "Claude Code is asked on each agent's own Claude Code page, listed here for the agents you hold a grant on: each message is a turn of the agent's conversation, and a turn's Stop and its files' Read are offered on its box.";
 
 /// **What does not hold for a hooks session, and the admin's page says so**
 /// (Spec 2.17).
@@ -741,6 +743,8 @@ struct PanelPage {
     chrome: super::Chrome,
     switch_on: &'static str,
     asks_where: &'static str,
+    /// The agents whose talk page this person reads: box/name and address.
+    talks: Vec<(String, String)>,
     /// Claude Code's mode and its switch (Spec 2.16).
     mode: super::app_prompt::ModeView,
     /// Each mode's app prompt editor, app first (Spec 2.16).
@@ -751,6 +755,21 @@ struct PanelPage {
     hooks_said: &'static str,
     /// What a force-closed agent's row says, with the remedy (Spec 2.17).
     closed_said: &'static str,
+}
+
+/// Each agent's name and its talk page, with its identity where two share the
+/// name, one of them retired.
+fn talks_of(agents: &[Agent]) -> Vec<(String, String)> {
+    let label = |a: &Agent| format!("{}/{}", a.r#box, a.name);
+    let named = |a: &Agent| {
+        let shared = agents.iter().filter(|b| label(b) == label(a)).count() > 1;
+        match shared {
+            true => format!("{} ({})", label(a), a.agent_id),
+            false => label(a),
+        }
+    };
+    let href = |a: &Agent| talk_href(a.agent_id.as_str());
+    agents.iter().map(|a| (named(a), href(a))).collect()
 }
 
 #[derive(Template)]
@@ -782,6 +801,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> 
             chrome,
             switch_on: SWITCH_ON,
             asks_where: ASKS_WHERE,
+            talks: match store.readable_agents(&session.person_id).await {
+                Ok(agents) => talks_of(&agents),
+                Err(e) => return fault(e),
+            },
             mode: match super::app_prompt::mode_view(&store).await {
                 Ok(mode) => mode,
                 Err(e) => return fault(e),

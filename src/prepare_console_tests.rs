@@ -171,11 +171,14 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         post_turn(&app, &o.karl, &[("message", "Draw it.")], &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(
-        decoded(&answer).contains("asked from the Loop page"),
+        decoded(&answer).contains("asked from the Loop page or the agent's Claude Code page"),
         "{answer}"
     );
     let facts = facts_of(&claude.seen());
-    assert!(facts.contains("Asked from: the Loop page."), "{facts}");
+    assert!(
+        facts.contains("Asked from: the Loop page or the agent's Claude Code page."),
+        "{facts}"
+    );
     assert!(
         facts.contains("Selected on the Loop page: nothing."),
         "{facts}"

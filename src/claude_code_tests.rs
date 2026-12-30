@@ -792,7 +792,7 @@ const NOT_SET: &str = r#"{"credential":{"state":"not_set"}}"#;
 /// admin grant is refused 403; an admin reads both, the bar naming Claude
 /// Code under IAM, and neither service is dialed. The panel says the switch
 /// is on, read from the config, and that Claude Code is asked from each
-/// agent's Loop page, and holds no form.
+/// agent's talk page, and holds no form.
 #[tokio::test]
 async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load() {
     let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
@@ -824,7 +824,7 @@ async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_
         );
     }
     // **The page says the switch is on and where Claude Code is asked**
-    // (act J4): the asks moved to each agent's Loop page, so the page holds
+    // (act J4): the asks moved to each agent's own page, so this one holds
     // no form that asks, and keeps the credential's link.
     let (_, panel) = get_page(&on, crate::surfaces::claude_code_pages::PANEL, &ada).await;
     let said = crate::page_words::decoded(&panel);

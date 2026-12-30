@@ -78,7 +78,8 @@ pub struct TurnRow {
 
 /// **The page a turn was asked from** (Spec 2.16, migration `0070`): the
 /// Loop page or the Prepare state page, each drawing the agent's one
-/// conversation. A turn saved before `0070` has none and is read as the
+/// conversation. **The agent's Claude Code page keeps the Loop page's word**,
+/// so every sentence of that word names both. A turn saved before `0070` has none and is read as the
 /// Loop page's, where every earlier turn was asked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TurnPage {
@@ -108,7 +109,7 @@ impl TurnPage {
     /// The page's name in a sentence.
     pub fn said(self) -> &'static str {
         match self {
-            TurnPage::Loop => "the Loop page",
+            TurnPage::Loop => "the Loop page or the agent's Claude Code page",
             TurnPage::Prepare => "the Prepare state page",
         }
     }

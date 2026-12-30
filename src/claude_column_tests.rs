@@ -589,7 +589,7 @@ async fn claudes_memory_is_shown_read_only_in_two_views() {
     );
     assert!(
         page.contains(&format!(
-            "<a href=\"/agents/{}/loop?board=open\">Back</a>",
+            "<a href=\"/admin/claude-code/agents/{}\">Back</a>",
             o.karl
         )),
         "{page}"

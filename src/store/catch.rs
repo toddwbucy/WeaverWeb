@@ -632,6 +632,29 @@ impl Store {
         Ok(rows.iter().map(|row| (through(row), run_of(row))).collect())
     }
 
+    /// **The newest run that played on from the turn `through` of the agent's
+    /// run `run`**, with its feed's place, where its trace still stands.
+    pub async fn played_on(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        through: u64,
+    ) -> anyhow::Result<Option<RunRow>> {
+        let row = sqlx::query(
+            "SELECT r.* FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.replay = $2 AND r.replayed_run = $3 \
+             AND r.replayed_through = $4 \
+             AND r.dropped_at IS NULL ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(ReplayKind::PlayOn.word())
+        .bind(run)
+        .bind(i64::try_from(through)?)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(run_of))
+    }
+
     /// **Whether the agent's newest run says that its state stopped** (Spec
     /// 6.6), with that run's identity where its `load` was caught. The
     /// agent's next load begins another run, which says nothing of it. A

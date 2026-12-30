@@ -285,6 +285,8 @@ struct TalkPage {
     runs: Vec<RunView>,
     /// What the past says of itself, each line where it holds.
     past_said: Vec<&'static str>,
+    /// The talk plays on from an earlier turn.
+    on: Option<String>,
     shared: bool,
     wait: u64,
     held: Option<super::held::HeldPanel>,
@@ -536,6 +538,14 @@ fn view(turn: PastTurn, again: Option<String>) -> TurnView {
     }
 }
 
+/// What is said of a talk that plays on, for as long as it stands.
+fn on_from(turn: u64) -> String {
+    format!(
+        "This talk goes on from turn {turn} of an earlier conversation. {} The agent remembers nothing of it once it is loaded again.",
+        crate::replay_stream::TOOLS_SAID
+    )
+}
+
 /// Why nobody can talk to an agent that a replay stands on.
 const REPLAYS: &str =
     "A replay stands on this agent. You can talk to it again once it is loaded after the replay.";
@@ -656,13 +666,27 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Ok(read) => read,
         Err(answer) => return answer,
     };
-    let replays = super::analysis_replaying::stands(&seams.asker, &id);
+    let replays = super::analysis_replaying::holds_talk(&seams.asker, &id);
     let read = async {
         let row = store
             .agent(&id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
-        let past = past_talk::read(&store, &seams.cfg.trace_store, &id).await?;
+        let dir = &seams.cfg.trace_store;
+        let mut past = past_talk::read(&store, dir, &id).await?;
+        // A talk that plays on is in no list of conversations, so its own run
+        // is read beside them, last.
+        let on = super::analysis_replaying::talk_from(&seams.asker, &id);
+        // Its trace may be caught late, and another may have played on from the
+        // same turn before.
+        if let Some((stands, named)) = &on {
+            let of = &stands.source;
+            let run = store.played_on(&id, &of.run, of.through).await?;
+            if let Some(run) = run.filter(|run| run.run_id == *named) {
+                past.runs.extend(past_talk::of_run(dir, &id, &run).await?);
+            }
+        }
+        let on = on.map(|(stands, _)| on_from(stands.source.through));
         let kept = store.latest_feed(&id).await?.is_some();
         // Said of the loop that serves, and of one Weaver Web knows alone:
         // what another loop does with earlier turns is its writer's to say.
@@ -683,15 +707,29 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
         let lost = lost_said(&store, &session.person_id, &row, &events).await?;
         Ok::<_, anyhow::Error>((
-            row, past, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop, granted,
-            lost,
+            row, past, on, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop,
+            granted, lost,
         ))
     };
-    let (row, past, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop, granted, lost) =
-        match read.await {
-            Ok(read) => read,
-            Err(e) => return fault(e),
-        };
+    let (
+        row,
+        past,
+        on,
+        kept,
+        remembers,
+        shared,
+        admin,
+        side,
+        tabs,
+        chrome,
+        go,
+        no_stop,
+        granted,
+        lost,
+    ) = match read.await {
+        Ok(read) => read,
+        Err(e) => return fault(e),
+    };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row).filter(|_| !replays);
     let (runs, mut past_said) = drawn_past(past, kept, id.as_str(), running.as_ref(), &events);
@@ -707,6 +745,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         tabs,
         runs,
         past_said,
+        on,
         shared: shared && matches!(go, Go::Submit(_)),
         wait: seams.asker.silence().as_secs(),
         held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
@@ -789,7 +828,7 @@ async fn now(
         Ok(read) => read,
         Err(answer) => return answer,
     };
-    let replays = super::analysis_replaying::stands(&seams.asker, &id);
+    let replays = super::analysis_replaying::holds_talk(&seams.asker, &id);
     if ask.replays && !replays {
         // The composer is back, and the page holds no typed word to lose.
         return (StatusCode::OK, [("HX-Refresh", "true")]).into_response();

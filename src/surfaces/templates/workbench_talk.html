@@ -44,6 +44,9 @@
   {%- if now.replays %}
   <p class="note">A replay stands on this agent, so it takes no message. You can talk to it again once it is loaded after the replay. <a href="/workbench/analysis/{{ agent_id }}/replay">See the replay</a></p>
   {%- else %}
+  {%- if let Some(on) = on %}
+  <p class="note">{{ on }}</p>
+  {%- endif %}
   <form id="bench-form" class="chat-compose" method="post" action="/agents/{{ agent_id }}/turn" hx-post="/workbench/talk/{{ agent_id }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="#bench-go button">
     <textarea name="text" rows="2" required autocomplete="off" aria-label="Your message to the agent" placeholder="Write to {{ agent }}"></textarea>
     {%- if shared %}

@@ -54,6 +54,17 @@ impl Conversation {
         })
     }
 
+    /// Whether its trace has its end.
+    pub(crate) fn closed(&self) -> bool {
+        self.row.closed
+    }
+
+    /// **Whether its `load` was caught and names no save point**, as an agent's
+    /// first does.
+    pub(crate) fn began_on_nothing(&self) -> bool {
+        self.row.facts.load_line.is_some() && self.row.facts.from_save_point.is_none()
+    }
+
     fn bytes(&self, dir: &Path, agent: &AgentId) -> RunBytes {
         RunBytes::of(dir, agent.as_str(), &self.row)
     }
@@ -166,6 +177,21 @@ pub async fn called(
         found.extend(row.and_then(|(_, row)| Conversation::of(row)));
     }
     Ok(found)
+}
+
+/// **The conversations before `conversation`**, oldest first, at most `most`.
+pub async fn before(
+    store: &Store,
+    agent: &AgentId,
+    conversation: &Conversation,
+    most: i64,
+) -> anyhow::Result<Vec<Conversation>> {
+    let Some((place, row)) = store.run_called(agent, &conversation.run).await? else {
+        return Ok(Vec::new());
+    };
+    let found = store.runs_newest(agent, Some((place, row.run_n)), most);
+    let found = found.await?.into_iter().rev();
+    Ok(found.filter_map(|(_, r)| Conversation::of(r)).collect())
 }
 
 /// A run that was fed again from a conversation's turns.

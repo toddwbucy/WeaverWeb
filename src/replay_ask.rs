@@ -32,6 +32,44 @@ pub struct Report {
     /// The agent ran, and the person was told that it is unloaded first.
     pub unloads: bool,
     pub step: watch::Receiver<Step>,
+    /// The talk goes on after it with a message of the person's.
+    pub on: Option<PlaysOn>,
+}
+
+/// **The message that a talk goes on with**, and how far it came.
+#[derive(Debug, Clone)]
+pub struct PlaysOn {
+    pub words: Words,
+    pub sent: watch::Receiver<Sent>,
+}
+
+/// **What a person wrote for the agent**, which stands in memory until it is
+/// sent and enters no log, no record and no address. Its `Debug` names no part
+/// of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Words(pub String);
+
+impl std::fmt::Debug for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Words(..)")
+    }
+}
+
+/// **How far the message of a talk that plays on came.** It goes only once the
+/// agent says that every earlier turn came out again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sent {
+    Waits,
+    /// The agent takes messages, and this one is on its way.
+    Going,
+    /// The agent's gate has it, and the agent has not closed the turn yet.
+    Given,
+    Sent,
+    /// It did not reach the agent, and why.
+    Failed(String),
+    /// The talk did not open, so nothing was sent. The replay's own outcome
+    /// says why.
+    NotOpened,
 }
 
 /// **How far a replay's ask came.**
@@ -56,6 +94,27 @@ pub enum Stage {
     Unload,
     Make,
     Load,
+}
+
+impl Report {
+    /// The run that stands for it, once the agent took it.
+    pub fn new_run(&self) -> Option<String> {
+        match &*self.step.borrow() {
+            Step::Came(_, Came::Stands { run, .. }) => run.clone(),
+            _ => None,
+        }
+    }
+
+    /// **What its person wrote and nobody received**, for them alone.
+    pub fn unsent(&self, person: &str) -> Option<&Words> {
+        let on = self.on.as_ref().filter(|_| self.person_id == person)?;
+        let over = matches!(&*self.step.borrow(), Step::Came(_, came) if !matches!(came, Came::Stands { .. }));
+        match &*on.sent.borrow() {
+            Sent::Failed(_) | Sent::NotOpened => Some(&on.words),
+            Sent::Waits if over => Some(&on.words),
+            _ => None,
+        }
+    }
 }
 
 impl Step {
@@ -246,11 +305,13 @@ pub struct Seen {
     /// The replay that stood last and stands no more. Without an outcome, how
     /// it came out was not heard before it was unloaded.
     pub ended: Option<Stands>,
+    /// The run that the agent named as loaded, none where it named none.
+    pub run: Option<String>,
 }
 
 impl Seen {
     /// What the agent says now, after what it said before.
-    pub(crate) fn after(before: Option<&Seen>, replay: Named) -> Seen {
+    pub(crate) fn after(before: Option<&Seen>, replay: Named, run: Option<String>) -> Seen {
         let ended = match (&replay, before) {
             (Named::Stands(_), _) | (_, None) => None,
             (_, Some(before)) => match &before.replay {
@@ -262,6 +323,7 @@ impl Seen {
             at: Instant::now(),
             replay,
             ended,
+            run,
         }
     }
 
@@ -300,6 +362,20 @@ pub struct Stands {
 }
 
 impl Stands {
+    /// **Whether it plays on**: it stands then under its source's own session,
+    /// where a replay alone has a name that was drawn for it (the operator
+    /// contract's section 8.21.1).
+    pub fn plays_on(&self) -> bool {
+        self.session == self.source.session
+    }
+
+    /// **The agent talks**: it plays on, and every turn that it was fed came
+    /// out again.
+    pub fn talks(&self) -> bool {
+        let certified = self.outcome.as_ref().map(|o| o.kind == "certified");
+        self.plays_on() && certified == Some(true)
+    }
+
     /// **What a line of its own trace says of it**: a turn that closed was fed
     /// whole, and `replay.closed` holds the outcome (`weaver-diagnostic-Spec`
     /// section 3). None where the line changes nothing, or is another's.
@@ -375,6 +451,7 @@ mod tests {
             session: "replay-0000000000000001".to_owned(),
             unloads: false,
             step: watch::channel(Step::Making).1,
+            on: None,
         }
     }
 

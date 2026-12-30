@@ -23,7 +23,7 @@ pub struct ReplayAsk {
 }
 
 impl ReplayAsk {
-    /// **The ask of `stream`, a replay alone**: it plays nothing on, and asks
+    /// **The ask of `stream`**, a replay alone or one that plays on: it asks
     /// for no inner values of the model, no surprisal and no candidates, since
     /// no page draws them.
     pub fn of(stream: Arc<Stream>) -> ReplayAsk {
@@ -44,13 +44,17 @@ impl ReplayAsk {
         }
     }
 
+    pub(super) fn plays_on(&self) -> bool {
+        self.stream.on.is_some()
+    }
+
     pub(super) fn frame(self, id: u64, principal: Principal) -> ToClient {
         ToClient::Replay {
             id,
             principal,
             source: self.source(),
             session: self.stream.session.clone(),
-            go_on: serde_json::Value::Null,
+            go_on: self.stream.go_on(),
             elect: Elect {
                 readout: false,
                 surprisal: false,
@@ -143,15 +147,22 @@ impl Crossings {
 
 /// **The answer names the replay asked** (the operator contract's section
 /// 8.21): `replaying` under the session asked, its source as sent, at least
-/// one turn, and a run whose name says that it is a replay.
-pub(super) fn names_it(answer: &serde_json::Value, source: &Source, session: &str) -> bool {
+/// one turn, and a run whose name says that it is a replay or, where it
+/// `plays_on`, that it does.
+pub(super) fn names_it(
+    answer: &serde_json::Value,
+    source: &Source,
+    session: &str,
+    plays_on: bool,
+) -> bool {
     let text = |key: &str| answer.get(key).and_then(|v| v.as_str());
     let of = answer.get("source").cloned();
     let of = of.and_then(|of| serde_json::from_value::<Source>(of).ok());
     text("kind") == Some("replaying")
         && text("session") == Some(session)
         && of.as_ref() == Some(source)
-        && text("run").is_some_and(|run| run.ends_with("-replay"))
+        && text("run")
+            .is_some_and(|run| run.ends_with(if plays_on { "-play-on" } else { "-replay" }))
         && answer.get("turns").and_then(|t| t.as_u64()) >= Some(1)
 }
 
@@ -159,6 +170,26 @@ pub(super) fn names_it(answer: &serde_json::Value, source: &Source, session: &st
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// **An answer names the kind that was asked for**, by its run's ending: a
+    /// replay is not taken for a talk that plays on, and neither way round.
+    ///
+    /// Perturbation: take either ending.
+    #[test]
+    fn a_replay_is_not_taken_for_a_talk_that_plays_on() {
+        let source = Source {
+            session: "garden".to_owned(),
+            run: "r".to_owned(),
+            through: 1,
+        };
+        let taken = |run: &str, plays_on| {
+            let answer = serde_json::json!({"kind": "replaying", "session": "garden",
+                "source": {"session": "garden", "run": "r", "through": 1}, "run": run, "turns": 1});
+            names_it(&answer, &source, "garden", plays_on)
+        };
+        assert!(taken("r-replay", false) && taken("r-play-on", true));
+        assert!(!taken("r-replay", true) && !taken("r-play-on", false));
+    }
 
     /// **A part that is held too late gets none after it**, and nothing is owed
     /// under its ask from then on. The clock stands still but where it is moved.

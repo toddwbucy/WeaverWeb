@@ -10,7 +10,7 @@ use crate::analysis_tab_tests::{FIRST, SECOND, talked};
 use crate::analysis_tests::installed;
 use crate::conversations;
 use crate::link::admin_service::sha256_hex;
-use crate::replay_stream::{NOBODYS, PART, Stream, make};
+use crate::replay_stream::{NOBODYS, Of, PART, Stream, make};
 use crate::store::AgentId;
 use crate::verbs_tests::Operated;
 
@@ -24,9 +24,12 @@ async fn made(o: &Operated, program: &Program, run: &str, turn: &str) -> Result<
         store,
         &o.rig.trace_store(),
         &id,
-        &conversation,
-        turn,
-        crate::replay_stream::drawn()?,
+        Of {
+            conversation: &conversation,
+            turn,
+            session: crate::replay_stream::drawn()?,
+            plays_on: false,
+        },
     )
     .await
 }

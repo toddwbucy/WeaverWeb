@@ -169,6 +169,8 @@ pub mod past_talk;
 #[cfg(test)]
 mod past_talk_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod play_on_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod prepare_console_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_import_tests;

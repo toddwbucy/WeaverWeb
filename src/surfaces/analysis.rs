@@ -81,6 +81,9 @@ pub struct Seams {
     pub(crate) replays: Replays,
     pub(crate) results: super::analysis_replayed::Results,
     pages: Arc<Semaphore>,
+    /// The link's server half, which says what an agent's appliance takes.
+    /// [`routes`] gives it.
+    asker: Option<Listener>,
 }
 
 impl Seams {
@@ -93,6 +96,7 @@ impl Seams {
             replays: Replays::default(),
             results: Default::default(),
             pages: Arc::new(Semaphore::new(PAGES)),
+            asker: None,
         }
     }
 }
@@ -102,6 +106,10 @@ impl Seams {
 const FORM_MOST: usize = 1024 * 1024;
 
 pub fn routes(seams: Seams, asker: Listener) -> Router<Store> {
+    let seams = Seams {
+        asker: Some(asker.clone()),
+        ..seams
+    };
     let marking = seams.clone();
     super::analysis_replaying::routes(seams.clone(), asker)
         .route(
@@ -203,6 +211,9 @@ struct Side {
     to: String,
     /// The page of a replay up to the open turn.
     replay_to: String,
+    /// The page on which the talk goes on from the open turn, where the
+    /// agent's appliance takes that and a person's message stands there.
+    play_on: Option<String>,
     run: String,
     turn: String,
     marks: MarksView,
@@ -349,7 +360,7 @@ async fn mark(
     let Beside {
         judged, list, plan, ..
     } = beside;
-    let mut side = Side::of(&id, run, turn, &list);
+    let mut side = Side::of(seams, &id, run, turn, &list);
     side.marks = drawn(&kinds, judged, turn, &session, None, pressed);
     side.marks.plan = plan;
     side.swapped = true;
@@ -365,8 +376,12 @@ fn answered(status: StatusCode, html: askama::Result<String>) -> Response {
 
 impl Side {
     /// The column with nothing in it yet.
-    fn of(id: &AgentId, run: &str, turn: &str, list: &Marked) -> Side {
+    fn of(seams: &Seams, id: &AgentId, run: &str, turn: &str, list: &Marked) -> Side {
+        let asker = seams.asker.as_ref();
+        let plays_on = asker.is_some_and(|asker| asker.takes_play_on(id) == Some(true));
+        let play_on = || super::analysis_replaying::to_play_on(id, run, turn);
         Side {
+            play_on: plays_on.then(play_on).flatten(),
             to: format!("/workbench/analysis/{}/mark", id.as_str()),
             replay_to: super::analysis_replaying::to(id, run, turn),
             run: run.to_owned(),
@@ -669,17 +684,20 @@ async fn draw(
     let mut opened = None;
     if let (Some(conversation), Some(turns), Some(place)) = (open, &turns, place) {
         let turn = &turns[place];
-        let mut beside = Side::of(id, &conversation.run, &turn.turn, &list);
+        let mut beside = Side::of(seams, id, &conversation.run, &turn.turn, &list);
         let pressed = pressed.map_or(Pressed::default(), |(of_press, pressed)| {
             status = of_press;
             pressed
         });
         beside.marks = drawn(&kinds, judged, &turn.turn, person, turn.no_mark(), pressed);
         beside.marks.plan = plan;
-        side = Some(beside);
         match read_turn(store, seams, id, conversation, &turn.turn).await? {
             Ok((standing, exchange)) => {
                 let ran = conversation.ran(&seams.trace_store, id, &turn.turn).await;
+                // Nobody wrote it, so there is no message to take anew.
+                if exchange.typed().is_none() {
+                    beside.play_on = None;
+                }
                 opened = Some(Open {
                     heading: match wall(turn.started_wall_ms) {
                         Some(at) => at.format("%-d %B %Y, %H:%M UTC").to_string(),
@@ -689,8 +707,12 @@ async fn draw(
                     standing,
                 });
             }
-            Err(failed) => said.push(failed.said()),
+            Err(failed) => {
+                beside.play_on = None;
+                said.push(failed.said());
+            }
         }
+        side = Some(beside);
     }
     let at = open.and_then(|o| conversations.iter().position(|c| c.run == o.run));
     let next = turns

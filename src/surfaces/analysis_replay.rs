@@ -15,6 +15,7 @@ use tokio::time::Instant;
 
 use super::analysis::Seams;
 use super::analysis_plan::{self, NotReady};
+use super::analysis_play_on::{self, NO_TURN};
 use super::ask::{in_its_words, runs_already, unconfirmed};
 use super::unshown::plain;
 use crate::analysis::Failed;
@@ -22,7 +23,9 @@ use crate::conversations::{self, Conversation};
 use crate::link::frames::{Plane, VerbFault, VerbOutcome};
 use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::link::replay_crossing::ReplayAsk;
-use crate::replay_ask::{Again, Came, Named, Place, Replays, Report, Stage, Step, Taken};
+use crate::replay_ask::{
+    Again, Came, Named, Place, PlaysOn, Replays, Report, Sent, Stage, Stands, Step, Taken, Words,
+};
 use crate::replay_stream::{self, Stream};
 use crate::store::audit::Target;
 use crate::store::identity::Author;
@@ -52,6 +55,9 @@ pub struct Begin {
     pub turn: String,
     /// The agent runs, and the person said yes to its unload.
     pub unloads: bool,
+    /// The talk goes on after the turn, with this message in place of the one
+    /// that followed it.
+    pub on: Option<Words>,
 }
 
 /// **Why no replay can be asked of the agent now**, or none where one can.
@@ -92,9 +98,15 @@ const ENDS: Duration = Duration::from_secs(60);
 pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String> {
     let (store, by) = (&begin.store, &begin.by);
     let unload = begin.unloads.then_some(("unload", NO_UNLOAD));
-    let needs = [Some(("replay", NOT_YOURS)), unload];
+    let talks = begin.on.is_some().then_some(("turn", NO_TURN));
+    let needs = [Some(("replay", NOT_YOURS)), talks, unload];
     carried(store, by, &begin.agent, &needs).await?;
     if let Some(why) = not_offered(&begin.asker, &begin.agent) {
+        return Err(why.to_owned());
+    }
+    if begin.on.is_some()
+        && let Some(why) = analysis_play_on::not_offered(&begin.asker, &begin.agent)
+    {
         return Err(why.to_owned());
     }
     // The same press made twice leads to the replay that it began.
@@ -131,6 +143,7 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         true => Step::Unloading,
         false => Step::Making,
     });
+    let (sent, sent_seen) = watch::channel(Sent::Waits);
     let report = Report {
         agent: begin.agent.clone(),
         person_id: begin.by.person_id.clone(),
@@ -140,6 +153,10 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         session: session.clone(),
         unloads: begin.unloads,
         step: seen,
+        on: begin.on.clone().map(|words| PlaysOn {
+            words,
+            sent: sent_seen,
+        }),
     };
     let place = match begin.seams.replays.take(&report) {
         Ok(place) => place,
@@ -155,6 +172,7 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
             ));
         }
     };
+    let ours = report.clone();
     tokio::spawn(async move {
         let came = begin.run(admission, place, session, &step).await;
         let stage = step.borrow().stage();
@@ -162,7 +180,11 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         if begin.unloads && stage != Stage::Unload && matches!(came, Came::Refused(_)) {
             let _ = begin.asker.verb(&begin.agent, "show").await;
         }
+        let stands = matches!(came, Came::Stands { .. });
         step.send_replace(Step::Came(stage, came));
+        if stands {
+            begin.plays_on(&ours, &sent).await;
+        }
     });
     Ok(report)
 }
@@ -204,7 +226,7 @@ pub(super) async fn carried(
     Ok(())
 }
 
-fn unread(agent: &AgentId, e: anyhow::Error) -> String {
+pub(super) fn unread(agent: &AgentId, e: anyhow::Error) -> String {
     tracing::error!("{agent}: a replay is not begun, since the store failed: {e:#}");
     "The server could not read its own records, so nothing was asked. Try again.".to_owned()
 }
@@ -228,6 +250,7 @@ impl Begin {
         report.agent == self.agent
             && report.person_id == self.by.person_id
             && (&report.run, &report.turn) == (&self.conversation.run, &self.turn)
+            && report.on.as_ref().map(|on| &on.words) == self.on.as_ref()
     }
 
     async fn hear(&self) -> Result<(), String> {
@@ -238,21 +261,16 @@ impl Begin {
     /// none can be begun where another does.
     fn stands_already(&self) -> Result<Option<Report>, String> {
         let seen = self.asker.replays_seen();
-        let stands = seen
-            .borrow()
-            .get(&self.agent)
-            .map(|seen| seen.replay.clone());
-        let named = match stands {
-            None | Some(Named::None) => return Ok(None),
-            Some(Named::Stands(stands)) => Some(stands.session),
-            Some(Named::Unread) => None,
+        let said = seen.borrow().get(&self.agent).cloned();
+        let Some(said) = said.filter(|said| said.replay != Named::None) else {
+            return Ok(None);
         };
         let last = self
             .seams
             .replays
             .last(&self.agent)
             .filter(|r| self.is_of(r));
-        let ours = last.filter(|report| named.is_some_and(|session| report.names(&session)));
+        let ours = last.filter(|report| report.is_the_one(&said));
         match ours {
             Some(report) => Ok(Some(report)),
             None => Err("Nothing was begun, since a replay stands on this agent already. Load the agent again before the next one.".to_owned()),
@@ -266,6 +284,10 @@ impl Begin {
         mut session: String,
         step: &watch::Sender<Step>,
     ) -> Came {
+        let known = match self.known().await {
+            Ok(known) => known,
+            Err(why) => return Came::Refused(why),
+        };
         let mut ends = Instant::now();
         if self.unloads {
             admission = match unload(&self.asker, admission, &self.by, &self.agent).await {
@@ -328,7 +350,7 @@ impl Begin {
             )),
             Read::Lost => {
                 step.send_replace(Step::Lost);
-                self.settled(&session).await
+                self.settled(&session, known).await
             }
         }
     }
@@ -337,23 +359,55 @@ impl Begin {
     /// the page's plan was asked under another and may be old. A stream does
     /// not say itself that its turn can be replayed.
     async fn made(&self, session: String) -> Result<Stream, NotReady> {
-        self.planned(&session).await?;
+        if self.on.is_none() {
+            self.planned(&session).await?;
+        }
+        self.stream(session).await
+    }
+
+    async fn stream(&self, session: String) -> Result<Stream, NotReady> {
         // **Its trace as it stands now**: an unload has added to it.
         let conversation = &self.as_it_stands().await?;
         let (store, turn, agent) = (&self.store, &self.turn, &self.agent);
         let program = &self.seams.program;
         let dir = &self.seams.trace_store;
-        let stream = replay_stream::make(program, store, dir, agent, conversation, turn, session);
-        stream.await.map_err(|failed| match failed {
+        let was = match self.on {
+            Some(_) => {
+                Some(analysis_play_on::ready(store, &self.seams, agent, conversation, turn).await?)
+            }
+            None => None,
+        };
+        let of = replay_stream::Of {
+            conversation,
+            turn,
+            session,
+            plays_on: was.is_some(),
+        };
+        let stream = replay_stream::make(program, store, dir, agent, of).await;
+        let not = |failed| {
+            match failed {
             Failed::PastBounds => NotReady {
                 why: "The conversation up to here could not be made ready within the time and the size that a replay is held to.".to_owned(),
                 open: false,
             },
+            failed if self.on.is_some() => analysis_play_on::why_not(failed),
             failed => failed.into(),
-        })
+        }
+        };
+        let stream = stream.map_err(not)?;
+        if let (Some(on), Some(was)) = (&stream.on, &was) {
+            analysis_play_on::is_the_one(on, was)?;
+        }
+        Ok(stream)
     }
 
+    /// **Whether it can be made ready, and why not**, before anything is
+    /// unloaded. A talk that plays on has no plan to ask, so both its streams
+    /// are made and let go.
     async fn planned(&self, session: &str) -> Result<(), NotReady> {
+        if self.on.is_some() {
+            return self.stream(session.to_owned()).await.map(drop);
+        }
         let conversation = &self.as_it_stands().await?;
         let (store, seams, agent) = (&self.store, &self.seams, &self.agent);
         analysis_plan::ready(store, seams, agent, conversation, &self.turn, session).await
@@ -392,10 +446,36 @@ impl Begin {
         }
     }
 
+    /// **The run that played on from this turn before**, where one is known.
+    async fn known(&self) -> Result<Option<String>, String> {
+        let Some(through) = self.turn.strip_prefix("t-").and_then(|n| n.parse().ok()) else {
+            return Ok(None);
+        };
+        if self.on.is_none() {
+            return Ok(None);
+        }
+        let run = &self.conversation.run;
+        let last = self.store.played_on(&self.agent, run, through).await;
+        let last = last.map_err(|e| unread(&self.agent, e))?;
+        Ok(last.and_then(|run| run.run_id))
+    }
+
     /// **What the agent's next `show` says of a lost answer**: the replay
     /// stands where `show` names it by the name that this server drew, and
-    /// where it names another, or none, it does not.
-    async fn settled(&self, session: &str) -> Came {
+    /// where it names another, or none, it does not. A talk that plays on
+    /// has its source's name, so it stands where `show` names that source and
+    /// a run that was not `known` when it was asked (`weaver-link-Spec`).
+    async fn settled(&self, session: &str, known: Option<String>) -> Came {
+        let ours = |stands: &Stands, run: &Option<String>| match self.on {
+            None => stands.session == session,
+            Some(_) => {
+                stands.plays_on()
+                    && stands.source.run == self.conversation.run
+                    && self.turn == format!("t-{}", stands.source.through)
+                    && run.is_some()
+                    && *run != known
+            }
+        };
         let lost = Instant::now();
         let seen = self.asker.replays_seen();
         let told = async {
@@ -405,22 +485,22 @@ impl Begin {
                 }
                 let said = seen.borrow().get(&self.agent).cloned();
                 if let Some(said) = said.filter(|said| said.at > lost) {
-                    return said.replay;
+                    return (said.replay, said.run);
                 }
                 tokio::time::sleep(AGAIN).await;
             }
         };
         match tokio::time::timeout(LOST, told).await {
-            Ok(Named::Stands(stands)) if stands.session == session => Came::Stands {
+            Ok((Named::Stands(stands), run)) if ours(&stands, &run) => Came::Stands {
                 session: stands.session,
-                run: None,
+                run,
                 turns: stands.turns,
             },
-            Ok(Named::Stands(_) | Named::None) => Came::Refused(
+            Ok((Named::Stands(_) | Named::None, _)) => Came::Refused(
                 "The answer was lost, and the agent says that no such replay stands. Ask again."
                     .to_owned(),
             ),
-            Ok(Named::Unread) | Err(_) => Came::NotKnown,
+            Ok((Named::Unread, _)) | Err(_) => Came::NotKnown,
         }
     }
 }

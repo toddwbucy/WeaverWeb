@@ -616,6 +616,9 @@ struct LiveConnection {
     /// service opened at the operator contract's version 13, as `holds` is
     /// held.
     replays: bool,
+    /// **Whether it takes one that plays on** (Spec 7.16): its hello stated
+    /// [`capability::PLAY_ON`], which admin-con states beside `replay`.
+    plays_on: bool,
     /// **The replays' streams on their way over this connection** (Spec
     /// 7.16), gone with it.
     crossings: Crossings,
@@ -753,10 +756,12 @@ enum Expect {
     /// point (Spec 7.12; section 8.18).
     TablesInstalled(String, usize),
     /// `replaying`, naming the session and the source sent, the second
-    /// trace's run and the turns to feed (Spec 7.16; section 8.21).
+    /// trace's run and the turns to feed (Spec 7.16; section 8.21). One that
+    /// plays on stands under its source's own session (section 8.21.1).
     Replaying {
         source: crate::link::replay::Source,
         session: String,
+        plays_on: bool,
     },
 }
 
@@ -1217,8 +1222,9 @@ enum Needs {
     Named,
     /// A channel's conversation (Spec 7.12).
     Conversation,
-    /// A replay (Spec 7.16).
+    /// A replay (Spec 7.16), and one that plays on.
     Replay,
+    PlayOn,
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1470,7 +1476,8 @@ impl Act {
             }
             Act::Replay(ask) => Expect::Replaying {
                 source: ask.source(),
-                session: ask.stream().session.clone(),
+                session: ask.stream().stands_under().to_owned(),
+                plays_on: ask.plays_on(),
             },
             Act::GateRequest => Expect::GateRequest,
             Act::GateAdopt(_) => Expect::GateAdopted,
@@ -1547,6 +1554,7 @@ impl Act {
             Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
             Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(..) => Some(Needs::Named),
             Act::SetConversation(_) => Some(Needs::Conversation),
+            Act::Replay(ask) if ask.plays_on() => Some(Needs::PlayOn),
             Act::Replay(_) => Some(Needs::Replay),
             _ => None,
         }
@@ -2266,6 +2274,21 @@ pub enum AskPoint {
     AtRunsEnd,
 }
 
+/// Kept while the first message of a talk that plays on waits.
+pub(crate) struct FirstWaits(Listener, AgentId);
+
+impl Drop for FirstWaits {
+    fn drop(&mut self) {
+        let mut waits = self.0.inner.first_waits.lock().unwrap();
+        if let Some(count) = waits.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                waits.remove(&self.1);
+            }
+        }
+    }
+}
+
 /// A test's stop in a person's ask: reached, then released.
 #[cfg(test)]
 type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
@@ -2577,6 +2600,8 @@ struct Inner {
     /// **What each agent last said of a replay** (Spec 7.16), in memory
     /// alone: the admission's `show` says it anew after a restart.
     replays_seen: watch::Sender<HashMap<AgentId, crate::replay_ask::Seen>>,
+    /// The agents whose talk plays on and whose first message has not gone.
+    first_waits: Mutex<HashMap<AgentId, usize>>,
     /// When each agent was last heard to run, and to be unloaded.
     stood: Mutex<HashMap<AgentId, crate::replay_ask::Stood>>,
     /// The gap before a held turn's answer is asked again on `busy`, in
@@ -3029,6 +3054,7 @@ impl Listener {
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
                 holds: crate::link::hold::Holds::default(),
                 replays_seen: watch::Sender::new(HashMap::new()),
+                first_waits: Mutex::new(HashMap::new()),
                 stood: Mutex::new(HashMap::new()),
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
             }),
@@ -3539,6 +3565,29 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.replays)
+    }
+
+    /// **Whether it takes a replay that plays on** (Spec 7.16): its hello
+    /// stated [`capability::PLAY_ON`] beside it.
+    pub fn takes_play_on(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| c.replays && c.plays_on)
+    }
+
+    /// **The first message of a talk that plays on has not gone yet**, for as
+    /// long as what is given here is kept.
+    pub(crate) fn first_waits(&self, agent: &AgentId) -> FirstWaits {
+        let mut waits = self.inner.first_waits.lock().unwrap();
+        *waits.entry(agent.clone()).or_default() += 1;
+        drop(waits);
+        FirstWaits(self.clone(), agent.clone())
+    }
+
+    /// Whether one waits for `agent`.
+    pub(crate) fn waits_first(&self, agent: &AgentId) -> bool {
+        self.inner.first_waits.lock().unwrap().contains_key(agent)
     }
 
     /// **What each agent last said of a replay** (Spec 7.16), as it is said:
@@ -6104,6 +6153,15 @@ impl Inner {
                 "admin-con did not state the replay capability".into(),
             ));
         }
+        if needs == Some(Needs::PlayOn) && !(conn.replays && conn.plays_on) {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the capability of playing on".into(),
+            ));
+        }
         let Claimant { ask, person, at } = claimant;
         let in_flight = conn
             .asks
@@ -7364,8 +7422,13 @@ impl Answer {
                     )
                 }
             }
-            Expect::Replaying { source, session } => {
-                if answer.is_some_and(|a| replay_crossing::names_it(a, source, session)) {
+            Expect::Replaying {
+                source,
+                session,
+                plays_on,
+            } => {
+                let names = |a| replay_crossing::names_it(a, source, session, *plays_on);
+                if answer.is_some_and(names) {
                     Ok(())
                 } else {
                     Err(
@@ -9507,6 +9570,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::REPLAY));
+    let plays_on = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::PLAY_ON));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -9582,6 +9649,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         conversations,
                         named,
                         replays,
+                        plays_on,
                         crossings: crossings.clone(),
                         feeds,
                         takes_transfer,
@@ -10686,7 +10754,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         && let Some(said) = outcome.answer.as_ref()
                         && let Some(replay) = crate::replay_ask::said_of(&verb, said)
                     {
-                        inner.saw_replay(&agent.agent_id, replay);
+                        let of = said.get("load").unwrap_or(said).get("run");
+                        let run = of.and_then(|run| run.as_str()).map(str::to_owned);
+                        inner.saw_replay(&agent.agent_id, replay, run);
                     }
                     // **A held turn's answer and a `show` clear the hold**
                     // (Spec 6.3, 7.10; the contract's section 8.17): a
@@ -11614,9 +11684,9 @@ impl Inner {
     }
 
     /// What the agent says of a replay, kept as the last word.
-    fn saw_replay(&self, agent: &AgentId, replay: crate::replay_ask::Named) {
+    fn saw_replay(&self, agent: &AgentId, replay: crate::replay_ask::Named, run: Option<String>) {
         self.replays_seen.send_modify(|all| {
-            let seen = crate::replay_ask::Seen::after(all.get(agent), replay);
+            let seen = crate::replay_ask::Seen::after(all.get(agent), replay, run);
             all.insert(agent.clone(), seen);
         });
     }
@@ -11735,7 +11805,7 @@ impl Inner {
         // line of an earlier run, landed late, says nothing of the one that
         // stands.
         if kind.as_deref() == Some("unload") && !own && !behind {
-            self.saw_replay(agent, crate::replay_ask::Named::None);
+            self.saw_replay(agent, crate::replay_ask::Named::None, None);
         }
         if !own && !behind {
             self.told_of_replay(agent, &event);

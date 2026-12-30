@@ -23,6 +23,7 @@ use serde_json::Value;
 
 use super::analysis::Seams;
 use super::analysis_plan;
+use super::analysis_play_on::{self, NO_TURN};
 use super::analysis_replay::{
     Begin, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered,
 };
@@ -33,14 +34,19 @@ use super::unshown::plain;
 use crate::conversations::{self, Conversation};
 use crate::link::listener::{Admission, Asker, Listener, VerbError};
 use crate::link::register::Agent;
-use crate::replay_ask::{Again, Came, Named, Outcome, Reload, Report, Seen, Stage, Stands, Step};
-use crate::replay_stream::NOBODYS;
+use crate::replay_ask::{
+    Again, Came, Named, Outcome, Reload, Report, Seen, Sent, Stage, Stands, Step, Words,
+};
+use crate::replay_stream::{NOBODYS, TOOLS_SAID};
 use crate::store::identity::Author;
 use crate::store::{AgentId, Store};
 
 const REPLAY: &str = "Replay to here";
 const UNLOAD_AND_REPLAY: &str = "Unload the agent and replay";
+const PLAY_ON: &str = "Play on from here";
+const UNLOAD_AND_PLAY_ON: &str = "Unload the agent and play on";
 const AGAIN: &str = "Load the agent again";
+const TALK: &str = "Go to Talk";
 
 #[derive(Clone)]
 struct Page {
@@ -55,6 +61,12 @@ struct Ask {
     run: Option<String>,
     turn: Option<String>,
     seen: Option<String>,
+    /// The page is of a talk that plays on after the turn.
+    on: Option<String>,
+    /// What stood in the message's box as a press was refused, which no address
+    /// holds.
+    #[serde(skip)]
+    words: Option<Words>,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +78,9 @@ struct Press {
     unloads: Option<String>,
     /// The replay that the page showed as standing, by its session.
     shown: Option<String>,
+    on: Option<String>,
+    /// The message that a talk goes on with.
+    words: Option<String>,
 }
 
 pub(super) fn routes(seams: Seams, asker: Listener) -> Router<Store> {
@@ -125,6 +140,10 @@ struct View {
     /// The second button, in the box: the load again, where it is not the
     /// page's main act.
     beside: Option<&'static str>,
+    /// The message in its box, before a talk plays on.
+    words: Option<String>,
+    /// The message that did not reach the agent, for the one who wrote it.
+    unsent: Option<String>,
     /// What the main button does, `replay` or `again`.
     act: &'static str,
     unloads: bool,
@@ -152,6 +171,7 @@ struct Now {
     agent_id: String,
     run: String,
     turn: String,
+    on: bool,
     again: String,
     view: Drawn,
 }
@@ -163,6 +183,8 @@ struct Drawn {
     steps: Vec<Line>,
     ended: Option<String>,
     beside: Option<&'static str>,
+    words: Option<String>,
+    unsent: Option<String>,
     act: &'static str,
     unloads: bool,
     shown: String,
@@ -269,6 +291,8 @@ impl Page {
             run: press.run.clone().filter(|run| !run.is_empty()),
             turn: press.turn.clone().filter(|turn| !turn.is_empty()),
             seen: None,
+            on: press.on.clone().filter(|on| !on.is_empty()),
+            words: press.words.clone().map(Words),
         };
         let to = address(&id, "", &ask, None);
         let by = Asker {
@@ -295,6 +319,30 @@ impl Page {
                 match conversation {
                     None => Err(NOT_KEPT.to_owned()),
                     Some(conversation) => {
+                        let on = match (&ask.on, &ask.words) {
+                            (None, _) => Ok(None),
+                            (Some(_), Some(words)) if !words.0.trim().is_empty() => {
+                                let was = analysis_play_on::message(
+                                    &self.seams,
+                                    &id,
+                                    &conversation,
+                                    turn,
+                                );
+                                let was = was.await.map_err(|not| not.why);
+                                was.and_then(|was| analysis_play_on::typed(&words.0, &was))
+                                    .map(Some)
+                            }
+                            (Some(_), _) => {
+                                Err("The message is empty. Write one, and press again.".to_owned())
+                            }
+                        };
+                        let on = match on {
+                            Ok(on) => on,
+                            Err(why) => {
+                                let refused = Some((StatusCode::CONFLICT, why));
+                                return self.drawn(store, headers, agent, ask, refused).await;
+                            }
+                        };
                         let begins = Begin {
                             store: store.clone(),
                             seams: self.seams.clone(),
@@ -304,6 +352,7 @@ impl Page {
                             conversation,
                             turn: turn.clone(),
                             unloads: press.unloads.is_some(),
+                            on,
                         };
                         begin(admission, begins).await.map(|_| ())
                     }
@@ -412,9 +461,23 @@ impl Page {
             // A report of an earlier replay says nothing of the one that
             // stands, which another hand may have begun.
             let ours = report.as_ref().filter(|report| {
-                begins || matches!(stands, Named::Stands(s) if report.names(&s.session))
+                begins || seen.as_ref().is_some_and(|seen| report.is_the_one(seen))
             });
             let mut view = View::of_replay(ours, stands, begins);
+            view.of_talk(id, ours, stands, person);
+            // Another talk took the place of the one it was written for.
+            let last = report.as_ref().filter(|_| ours.is_none());
+            if let Some(words) = last.and_then(|last| last.unsent(person)) {
+                let step = last.map(|last| last.step.borrow().clone());
+                view.said.push(match step {
+                    Some(Step::Came(_, Came::Refused(why))) => plain(&why),
+                    Some(Step::Came(_, Came::NotKnown)) => "It was not known in time whether the talk that you asked for began, so your message was not sent.".to_owned(),
+                    _ => "Your message was written for the talk before this one, and it was not sent.".to_owned(),
+                });
+                view.unsent = Some(words.0.clone());
+            } else if ours.is_none() && matches!(stands, Named::Stands(stands) if stands.talks()) {
+                view.said.push("This server holds no message for this talk, since it did not begin it or was started again. Write it on Talk.".to_owned());
+            }
             view.offer_load(may_load(&granted, &row, true));
             if !row.admin.connected {
                 view.said.push("The agent's appliance is not connected, so this page hears nothing of the replay until it is.".to_owned());
@@ -425,7 +488,7 @@ impl Page {
             view
         } else {
             let mut view = self
-                .question(store, &granted, &row, id, ask, report.as_ref())
+                .question(store, &granted, &row, (id, person), ask, report.as_ref())
                 .await?;
             // **The load after a replay is told until the agent stands
             // otherwise**, a failure to everyone and a success on its own page.
@@ -452,6 +515,10 @@ impl Page {
             }
             view
         };
+        // A press that was refused where the page has no box for its words.
+        if view.words.is_none() && view.unsent.is_none() {
+            view.unsent = ask.words.clone().map(|words| words.0);
+        }
         view.shown = token(stands);
         let of = match (stands, &report) {
             (Named::Stands(stands), _) => Some((stands.source.run.clone(), stands.source.through)),
@@ -465,6 +532,14 @@ impl Page {
         };
         if let Some((run, through)) = of {
             view.heading = heading(store, id, &run, through).await?;
+            let on = match stands {
+                Named::Stands(stands) => stands.plays_on(),
+                _ if begins || loads => report.as_ref().is_some_and(|report| report.on.is_some()),
+                _ => ask.on.is_some(),
+            };
+            if on {
+                view.heading.push_str(", and on from there");
+            }
         }
         if begins && let Some(report) = &report {
             let who = match store.author(Some(&report.person_id)).await? {
@@ -486,6 +561,8 @@ impl Page {
             && let Some(ended) = ended.filter(|ended| of_page(ended))
         {
             view.ended = Some(match &ended.outcome {
+                _ if ended.talks() => "The last talk that was played on from here has ended. The agent remembers nothing of it.".to_owned(),
+                Some(outcome) if ended.plays_on() => format!("The last talk from here was not opened. {}", said_of(outcome).1),
                 Some(outcome) => format!("The last replay: {}", said_of(outcome).1),
                 None => "The last replay was unloaded before this server heard how it came out. Its conversation on the Analysis tab says what its trace holds.".to_owned(),
             });
@@ -499,7 +576,7 @@ impl Page {
         store: &Store,
         granted: &BTreeSet<String>,
         row: &Agent,
-        id: &AgentId,
+        (id, person): (&AgentId, &str),
         ask: &Ask,
         report: Option<&Report>,
     ) -> anyhow::Result<View> {
@@ -521,10 +598,17 @@ impl Page {
             };
             return Ok(view);
         };
-        let words = if runs { UNLOAD_AND_REPLAY } else { REPLAY };
+        let words = match (ask.on.is_some(), runs) {
+            (false, false) => REPLAY,
+            (false, true) => UNLOAD_AND_REPLAY,
+            (true, false) => PLAY_ON,
+            (true, true) => UNLOAD_AND_PLAY_ON,
+        };
         view.unloads = runs;
         // A start that stopped is told with its steps, and may be asked anew.
-        if let Some(report) = report.filter(|r| r.run == *run && r.turn == *turn)
+        let of_ask =
+            |r: &&Report| r.run == *run && r.turn == *turn && r.on.is_some() == ask.on.is_some();
+        if let Some(report) = report.filter(of_ask)
             && let Step::Came(_, Came::Refused(_) | Came::NotKnown) = &*report.step.borrow()
         {
             view.steps = steps(Some(report), &Named::None);
@@ -533,16 +617,37 @@ impl Page {
         let held = match conversation.first() {
             _ if !granted.contains("replay") => Some(NOT_YOURS.to_owned()),
             _ if runs && !granted.contains("unload") => Some(NO_UNLOAD.to_owned()),
+            _ if ask.on.is_some() && !granted.contains("turn") => Some(NO_TURN.to_owned()),
             None => Some(NOT_KEPT.to_owned()),
-            Some(conversation) => match not_offered(&self.asker, id) {
-                Some(why) => Some(why.to_owned()),
-                None => {
-                    let of = (id, conversation, turn.as_str());
-                    self.not_ready(store, &mut view, runs, of).await?
+            Some(conversation) => {
+                let on = ask
+                    .on
+                    .as_ref()
+                    .and_then(|_| analysis_play_on::not_offered(&self.asker, id));
+                match not_offered(&self.asker, id).or(on) {
+                    Some(why) => Some(why.to_owned()),
+                    None => {
+                        let of = (id, conversation, turn.as_str());
+                        self.not_ready(store, &mut view, runs, ask, of).await?
+                    }
                 }
-            },
+            }
         };
-        if held.is_none() {
+        if ask.on.is_some() {
+            // What was typed stands in the box though the press was refused,
+            // and so does what was not sent.
+            let last = report.filter(of_ask).and_then(|r| r.unsent(person));
+            if let Some(words) = ask.words.as_ref().or(last) {
+                view.words = Some(words.0.clone());
+            }
+            if ask.words.is_none() && last.is_some() {
+                view.said
+                    .push("The box holds what you wrote last, which was not sent.".to_owned());
+            }
+            if held.is_none() {
+                view.said.extend(of_play_on(runs));
+            }
+        } else if held.is_none() {
             if runs {
                 view.said.push("A replay needs the agent's model, so the agent is unloaded first. A conversation in progress ends.".to_owned());
             }
@@ -565,17 +670,30 @@ impl Page {
         store: &Store,
         view: &mut View,
         runs: bool,
+        ask: &Ask,
         (id, conversation, turn): (&AgentId, &Conversation, &str),
     ) -> anyhow::Result<Option<String>> {
-        let ready = analysis_plan::ready(store, &self.seams, id, conversation, turn, NOBODYS);
-        let Err(not) = ready.await else {
+        let ready = match ask.on {
+            None => analysis_plan::ready(store, &self.seams, id, conversation, turn, NOBODYS).await,
+            Some(_) => {
+                let was = analysis_play_on::message(&self.seams, id, conversation, turn).await;
+                view.words = was.ok().map(|was| was.0);
+                let ready = analysis_play_on::ready(store, &self.seams, id, conversation, turn);
+                ready.await.map(drop)
+            }
+        };
+        let Err(not) = ready else {
             return Ok(None);
         };
         if not.open && runs {
             let newest = store.runs_newest(id, None, 1).await?;
             let newest = newest.first().and_then(|(_, run)| run.run_id.as_deref());
             if newest == Some(&conversation.run) {
-                view.said.push("This conversation is the one in progress. Whether this turn can be replayed is known for certain only once it has ended.".to_owned());
+                let what = match ask.on {
+                    None => "Whether this turn can be replayed",
+                    Some(_) => "Whether the talk can go on from here",
+                };
+                view.said.push(format!("This conversation is the one in progress. {what} is known for certain only once it has ended."));
                 return Ok(None);
             }
         }
@@ -649,16 +767,57 @@ pub(super) fn to(id: &AgentId, run: &str, turn: &str) -> String {
     let ask = Ask {
         run: Some(run.to_owned()),
         turn: Some(turn.to_owned()),
-        seen: None,
+        ..Ask::default()
     };
     address(id, "", &ask, None)
 }
 
-/// Whether a replay stands on the agent, by its own last word.
-pub(super) fn stands(asker: &Listener, id: &AgentId) -> bool {
+/// **The page on which the message of `turn` is taken anew**, or none for a
+/// conversation's first.
+pub(super) fn to_play_on(id: &AgentId, run: &str, turn: &str) -> Option<String> {
+    let ask = Ask {
+        run: Some(run.to_owned()),
+        turn: Some(analysis_play_on::before(turn)?),
+        on: Some("yes".to_owned()),
+        ..Ask::default()
+    };
+    Some(address(id, "", &ask, None))
+}
+
+/// **Whether a replay holds the agent from talk**, by the agent's own last word:
+/// any but one that plays on, was fed whole and has its first message.
+pub(super) fn holds_talk(asker: &Listener, id: &AgentId) -> bool {
     let seen = asker.replays_seen();
     let seen = seen.borrow();
-    seen.get(id).is_some_and(|seen| seen.replay != Named::None)
+    seen.get(id).is_some_and(|seen| match &seen.replay {
+        Named::None => false,
+        Named::Stands(stands) => !stands.talks() || asker.waits_first(id),
+        Named::Unread => true,
+    })
+}
+
+/// The talk that the agent plays on now, where it takes messages.
+/// Its run is the one that the agent named.
+pub(super) fn talk_from(asker: &Listener, id: &AgentId) -> Option<(Stands, Option<String>)> {
+    let seen = asker.replays_seen();
+    let seen = seen.borrow();
+    let said = seen.get(id)?;
+    match &said.replay {
+        Named::Stands(stands) if stands.talks() => Some((stands.clone(), said.run.clone())),
+        _ => None,
+    }
+}
+
+/// What a person is told before a talk plays on.
+fn of_play_on(runs: bool) -> Vec<String> {
+    let unload =
+        "The agent must not be in use, so it is unloaded first. A conversation in progress ends.";
+    let first = runs.then(|| unload.to_owned());
+    let rest = [
+        "The model takes every turn before this one again, and each word is held against the first time's. Only where every word comes out again does the agent get the message below, and the talk goes on from there. It may take as long as the answers took the first time.".to_owned(),
+        format!("The new talk is a run of its own, and the conversation it leaves stays as it is. {TOOLS_SAID} Files and the world are as they are now, not as they were then. Once the agent is loaded again, it remembers nothing of the new talk."),
+    ];
+    first.into_iter().chain(rest).collect()
 }
 
 fn address(id: &AgentId, under: &str, ask: &Ask, seen: Option<&str>) -> String {
@@ -666,6 +825,7 @@ fn address(id: &AgentId, under: &str, ask: &Ask, seen: Option<&str>) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(pair("run", ask.run.as_deref()))
         .extend_pairs(pair("turn", ask.turn.as_deref()))
+        .extend_pairs(pair("on", ask.on.as_deref()))
         .extend_pairs(pair("seen", seen))
         .finish();
     let of = format!("/workbench/analysis/{id}/replay{under}");
@@ -682,6 +842,7 @@ impl Now {
             agent_id: id.as_str().to_owned(),
             run: ask.run.clone().unwrap_or_default(),
             turn: ask.turn.clone().unwrap_or_default(),
+            on: ask.on.is_some(),
             again: address(id, "/now", ask, Some(&seen)),
             view: Drawn {
                 heading: view.heading,
@@ -689,6 +850,8 @@ impl Now {
                 steps: view.steps,
                 ended: view.ended,
                 beside: view.beside,
+                words: view.words,
+                unsent: view.unsent,
                 act: view.act,
                 unloads: view.unloads,
                 shown: view.shown,
@@ -719,6 +882,8 @@ impl View {
             steps: Vec::new(),
             ended: None,
             beside: None,
+            words: None,
+            unsent: None,
             act: "replay",
             unloads: false,
             shown: String::new(),
@@ -753,6 +918,60 @@ impl View {
             }
         };
         view
+    }
+
+    /// **What is a play-on's own**, over the steps of its replay: the message
+    /// goes after the turns, and the talk is the page's end. Where the turns did
+    /// not come out again there is no talk, and that is said in its place.
+    fn of_talk(&mut self, id: &AgentId, report: Option<&Report>, stands: &Named, person: &str) {
+        let standing = match stands {
+            Named::Stands(stands) if stands.plays_on() => Some(stands),
+            _ => None,
+        };
+        let on = report.and_then(|report| report.on.as_ref());
+        if standing.is_none() && on.is_none() {
+            return;
+        }
+        let sent = on.map(|on| on.sent.borrow().clone());
+        let talks = standing.is_some_and(|stands| stands.talks());
+        if on.is_some() {
+            let (state, said) = match &sent {
+                Some(Sent::Going) => (PartState::Now, String::new()),
+                Some(Sent::Given | Sent::Sent) => (PartState::Done, String::new()),
+                Some(Sent::Failed(why)) => (PartState::Failed, plain(why)),
+                _ => (PartState::Waits, String::new()),
+            };
+            let name = "Your message is sent";
+            self.steps.push(Line { name, state, said });
+        }
+        let unsent = report.and_then(|report| report.unsent(person));
+        self.unsent = unsent.map(|words| words.0.clone());
+        let outcome = standing.and_then(|stands| stands.outcome.as_ref());
+        if talks {
+            let goes = matches!(sent, Some(Sent::Waits | Sent::Going));
+            self.ended =
+                Some("Every word came out again, and the agent talks on from there.".to_owned());
+            // One that the agent refuses is told here too.
+            self.polls = goes || sent == Some(Sent::Given);
+            self.beside = Some("End this talk and load the agent again");
+            self.go = match goes {
+                true => Go::Held {
+                    words: TALK,
+                    why: "Your message is on its way.".to_owned(),
+                },
+                false => Go::Link {
+                    words: TALK,
+                    href: format!("/workbench/talk/{id}"),
+                },
+            };
+        } else if let Some(outcome) = outcome {
+            // The words come back a moment after the outcome.
+            self.polls = sent == Some(Sent::Waits);
+            self.ended = Some(format!(
+                "The talk was not opened, and your message was not sent. {}",
+                said_of(outcome).1
+            ));
+        }
     }
 
     /// The load is offered only to who may ask it.
@@ -950,6 +1169,50 @@ fn said_of(outcome: &Outcome) -> (PartState, String) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// **The page of a talk that was not opened is read on until the words are
+    /// back**: the outcome is heard a moment before the message is given up.
+    ///
+    /// Perturbation: read it no more once the outcome is known.
+    #[test]
+    fn a_talk_that_was_not_opened_is_read_until_its_words_are_back() {
+        let source = json!({"session": "s", "run": "r", "through": 1});
+        let stands = Stands {
+            session: "s".to_owned(),
+            source: serde_json::from_value(source).unwrap(),
+            turns: 1,
+            done: 1,
+            outcome: Some(serde_json::from_value(json!({"kind": "stopped"})).unwrap()),
+        };
+        let stands = Named::Stands(stands);
+        for (sent, polls, unsent) in [
+            (Sent::Waits, true, None),
+            (Sent::NotOpened, false, Some("w")),
+        ] {
+            let came = Came::Stands {
+                session: "s".to_owned(),
+                run: Some("r-play-on".to_owned()),
+                turns: 1,
+            };
+            let report = Report {
+                agent: "ag-0000000000000001".parse().unwrap(),
+                person_id: "pe-0123456789abcdef".to_owned(),
+                at: chrono::Utc::now(),
+                run: "r".to_owned(),
+                turn: "t-1".to_owned(),
+                session: "s".to_owned(),
+                unloads: false,
+                step: tokio::sync::watch::channel(Step::Came(Stage::Load, came)).1,
+                on: Some(crate::replay_ask::PlaysOn {
+                    words: Words("w".to_owned()),
+                    sent: tokio::sync::watch::channel(sent).1,
+                }),
+            };
+            let mut view = View::of_replay(Some(&report), &stands, false);
+            view.of_talk(&report.agent, Some(&report), &stands, &report.person_id);
+            assert_eq!((view.polls, view.unsent.as_deref()), (polls, unsent));
+        }
+    }
 
     /// **Each outcome of the contract has its sentence**, and one that could
     /// not be judged is told as no difference.

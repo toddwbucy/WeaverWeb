@@ -1,5 +1,4 @@
 //! conforms: web-the-wire-file-is-empty-with-no-loop-saved
-//! conforms: web-the-prepare-address-answers-the-agents-loop-address
 //! conforms: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
 //! conforms: web-a-reload-asks-load-only-after-unload-exits-0
 //!
@@ -35,7 +34,7 @@
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -90,7 +89,8 @@ pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire
 /// J4. The forms' routes do not change.
 pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
 
-/// The loop page's routes, merged into the reading surface's.
+/// The loop page's routes, merged into the reading surface's. The page's own
+/// address is read in `surfaces::prepare`, with the database's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
     let (read_seams, assemble_seams) = (seams.clone(), seams.clone());
@@ -240,38 +240,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
         )
         .route(
             "/agents/{agent}/loop",
-            get(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      RawQuery(query): RawQuery| {
-                    let seams = seams.clone();
-                    async move {
-                        // **The database open** (Spec 6.3): what the
-                        // Prepare state page drew, on the agent page.
-                        if super::prepare::database_open(query.as_deref()) {
-                            return super::prepare::database(
-                                store,
-                                &seams,
-                                headers,
-                                agent,
-                                query.as_deref(),
-                            )
-                            .await;
-                        }
-                        // **The board** (Spec 6.3, act 2b) where the query
-                        // opens it, until R2 of section 6.5's act (e).
-                        if super::loop_grid::board_open(query.as_deref()) {
-                            return super::loop_grid::page(store, &seams, headers, agent, query)
-                                .await;
-                        }
-                        // **Else the data cycle** (Spec 6.5, act (e), R1):
-                        // the ring this address drew is gone.
-                        to_the_cycle(&agent)
-                    }
-                },
-            )
-            .post(
+            axum::routing::post(
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(agent): Path<String>,
@@ -282,28 +251,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
             )
             .layer(DefaultBodyLimit::max(LOOP_FORM_MOST)),
         )
-}
-
-/// **The loop's address, where its query opens neither the database nor
-/// the board** (Spec 6.5, act (e), R1): 303 to the agent page, the data
-/// cycle, reading nothing and carrying no member, since the ring's
-/// selection (`step`, `table`, `links`, `entries`, `entry`, `rows`, `row`,
-/// `wide`, `of`) names nothing there. An identity of another shape is
-/// refused 400 in the reading pages' words, as the page it leads to
-/// refuses it and as the Prepare state address's 303 does.
-fn to_the_cycle(agent: &str) -> Response {
-    if !is_agent_id(agent) {
-        return (
-            StatusCode::BAD_REQUEST,
-            "the agent asked for is not of its identity's shape",
-        )
-            .into_response();
-    }
-    (
-        StatusCode::SEE_OTHER,
-        [(header::LOCATION, format!("/agents/{agent}/cycle"))],
-    )
-        .into_response()
 }
 
 /// **A save**, in the admin writes' one order (Spec 2.13, 6.3).

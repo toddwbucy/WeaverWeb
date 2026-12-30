@@ -105,6 +105,11 @@ fn entry_of(query: Option<&str>) -> Option<String> {
         .filter(|e| is_entry_id(e))
         .map(str::to_owned)
 }
+
+/// **The loop's address**, read here and written by `surfaces::loop_page`: its
+/// `database=open` is the database's own address, which stays when the board
+/// goes.
+pub const LOOP_ADDRESS: &str = "/agents/{agent}/loop";
 /// Declaring an entry's address.
 pub const DECLARE_PATH: &str = "/agents/{agent}/prepare/entries";
 /// Revising or retiring an entry's address.
@@ -151,8 +156,20 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let (declare_seams, entry_seams) = (seams.clone(), seams.clone());
     let (draft_seams, held_seams, state_seed_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let prompt_save_seams = seams;
+    let (prompt_save_seams, loop_seams) = (seams.clone(), seams);
     Router::new()
+        .route(
+            LOOP_ADDRESS,
+            axum::routing::get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      RawQuery(query): RawQuery| {
+                    let seams = loop_seams.clone();
+                    async move { at_the_loops_address(store, &seams, headers, agent, query).await }
+                },
+            ),
+        )
         .route(
             PAGE_PATH,
             axum::routing::get(
@@ -900,6 +917,50 @@ fn moved(agent: &str, query: Option<&str>) -> Response {
         None => database_href(agent),
     };
     (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
+}
+
+/// **What the loop's address draws**, by its query (Spec 6.3).
+async fn at_the_loops_address(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    query: Option<String>,
+) -> Response {
+    // **The database open**: what the Prepare state page drew.
+    if database_open(query.as_deref()) {
+        return database(store, seams, headers, agent, query.as_deref()).await;
+    }
+    // **The board** (act 2b) where the query opens it, until R2 of section
+    // 6.5's act (e).
+    if super::loop_grid::board_open(query.as_deref()) {
+        return super::loop_grid::page(store, seams, headers, agent, query).await;
+    }
+    // **Else the data cycle** (Spec 6.5, act (e), R1): the ring this address
+    // drew is gone.
+    to_the_cycle(&agent)
+}
+
+/// **The loop's address, where its query opens neither the database nor
+/// the board** (Spec 6.5, act (e), R1): 303 to the agent page, the data
+/// cycle, reading nothing and carrying no member, since the ring's
+/// selection (`step`, `table`, `links`, `entries`, `entry`, `rows`, `row`,
+/// `wide`, `of`) names nothing there. An identity of another shape is
+/// refused 400 in the reading pages' words, as the page it leads to
+/// refuses it and as the Prepare state address's 303 does.
+fn to_the_cycle(agent: &str) -> Response {
+    if !crate::store::identity::is_agent_id(agent) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response();
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [(header::LOCATION, format!("/agents/{agent}/cycle"))],
+    )
+        .into_response()
 }
 
 /// **The agent page with its database open** (`GET

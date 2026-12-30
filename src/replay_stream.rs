@@ -91,7 +91,7 @@ impl On {
 }
 
 /// **The agent uses no tools in a talk that plays on**, on the operator's word
-/// of 2026-12-30, which he expects to change: the ask's word, and what a page
+/// of 2026-12-30, which is expected to change: the ask's word, and what a page
 /// says of it, stand here and nowhere else.
 pub const TOOLS: &str = "off";
 pub const TOOLS_SAID: &str = "Tools are off in it, so the agent can use none.";

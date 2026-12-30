@@ -103,5 +103,28 @@
   </table>
   </div>
 </section>
+<section class="pane">
+  <header><h2>Programs</h2><span class="backing built">built</span><span class="source">the store's entries</span></header>
+  {% if programs.is_empty() %}
+  <div class="body"><p>No program talks to an agent.</p></div>
+  {% else %}
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Program</th><th>Whose</th><th>Agent</th><th></th></tr></thead>
+    <tbody>
+    {% for program in programs %}
+    <tr>
+      <td>{{ program.name }}</td>
+      <td>{{ program.owner_name }}{% if !program.owner_may %} <span class="status fail">may not talk to the agent now, so the program cannot either</span>{% endif %}</td>
+      <td>{{ program.agent }}</td>
+      <td><form method="post" action="/admin/programs/end"><input type="hidden" name="program" value="{{ program.program_id }}"><button type="submit">End it</button></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <footer>A program sends messages to one agent with a key of its own, for a person who may talk to it. An ended program never works again.</footer>
+</section>
 </div>
 {% endblock %}

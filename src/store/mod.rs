@@ -63,6 +63,7 @@ pub mod model_check;
 pub mod model_pull;
 pub mod pack;
 pub mod plan;
+pub mod programs;
 pub mod prompt_record;
 pub mod read;
 pub mod replay_ask;

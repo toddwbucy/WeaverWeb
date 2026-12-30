@@ -1,0 +1,66 @@
+{% extends "instrument.html" %}
+{% block title %}programs of {{ label }} - weaver-web{% endblock %}
+{% block body %}
+{#- The programs that may talk to one agent. Each write posts a form, and is
+    offered to the program's owner alone. No inline script. -#}
+<h1>Programs that talk to {{ label }}</h1>
+<p class="lede">A program of yours can send messages to this agent and read its replies. It can do nothing else, and it works only while you may talk to the agent yourself. <a href="/agents/{{ agent_id }}">Back to the agent</a></p>
+<div class="stack">
+<section class="pane">
+  <header><h2>Programs</h2><span class="backing built">built</span><span class="source">the store's entries</span></header>
+  {% if rows.is_empty() %}
+  <div class="body"><p>No program talks to this agent.</p></div>
+  {% else %}
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Program</th><th>Whose</th><th>Sent today</th><th>Last message</th><th>Key made</th><th></th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td>{{ row.owner }}{% if row.own %} <span class="pill">you</span>{% endif %}{% if !row.owner_may %} <span class="status fail">may not talk to this agent now, so the program cannot either</span>{% endif %}</td>
+      <td>{{ row.today }} of {{ row.day_most }}</td>
+      <td>{{ row.last }}</td>
+      <td>{{ row.key_made }}</td>
+      <td>
+        {% if row.own %}
+        <div class="row">
+        <form method="post" action="/agents/{{ agent_id }}/programs/{{ row.program_id }}/day" autocomplete="off" class="row">
+          <input type="hidden" name="version" value="{{ row.version }}">
+          <label for="day-{{ row.program_id }}">Messages in a day</label>
+          <input id="day-{{ row.program_id }}" name="day_most" type="text" inputmode="numeric" maxlength="6" value="{{ row.day_most }}" required>
+          <button type="submit">Set</button>
+        </form>
+        <form method="post" action="/agents/{{ agent_id }}/programs/{{ row.program_id }}/key">
+          <input type="hidden" name="version" value="{{ row.version }}">
+          <button type="submit">Make a new key</button>
+        </form>
+        <form method="post" action="/agents/{{ agent_id }}/programs/{{ row.program_id }}/end">
+          <button type="submit">End it</button>
+        </form>
+        </div>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <footer>A new key ends the old one at once. An ended program never works again. A day is a day in UTC.</footer>
+</section>
+<section class="pane">
+  <header><h2>Make one</h2><span class="backing built">built</span><span class="source">the store's entries</span></header>
+  <div class="body">
+  <form method="post" action="/agents/{{ agent_id }}/programs" autocomplete="off" class="row">
+    <label for="program-name">Its name</label>
+    <input id="program-name" name="name" type="text" maxlength="{{ name_most }}" required>
+    <label for="program-day">Messages in a day</label>
+    <input id="program-day" name="day_most" type="text" inputmode="numeric" maxlength="6" value="{{ day_offered }}" required>
+    <button type="submit" class="primary">Make it and show its key</button>
+  </form>
+  </div>
+  <footer>The talk's page and the record name the program and you beside each message it sends.</footer>
+</section>
+</div>
+{% endblock %}

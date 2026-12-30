@@ -211,6 +211,10 @@ pub enum Target<'a> {
     /// A CSV import of a table's rows, by its identity (`si-`), one record
     /// for all its rows (Spec 6.4, migration `0072`).
     StateImport(&'a str),
+    /// A program that talks to an agent, by its identity (`pg-`), for its
+    /// making, its new key, its day's count and its end (Spec 2.18,
+    /// migration `0094`).
+    Program(&'a str),
 }
 
 impl Target<'_> {
@@ -247,6 +251,7 @@ impl Target<'_> {
             Target::SchemaVersion(_) => "schema_version",
             Target::StateRow(_) => "state_row",
             Target::StateImport(_) => "state_import",
+            Target::Program(_) => "program",
         }
     }
 
@@ -281,6 +286,7 @@ impl Target<'_> {
             | Target::SchemaVersion(id)
             | Target::StateRow(id)
             | Target::StateImport(id)
+            | Target::Program(id)
             | Target::Turn(id) => Some(id),
         }
     }

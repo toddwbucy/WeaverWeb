@@ -71,6 +71,15 @@ pub const HOOKS_SAID: &str = "What does not hold for a hooks session: the column
 pub const PANEL: &str = "/admin/claude-code";
 pub const CREDENTIAL: &str = "/admin/claude-code/credential";
 
+/// **The fixed pieces and ports a selection may name**, in the board's
+/// order (the board as the harness): the gate, the SPU and its ports (the
+/// decoder's, an adapter's and STE100's), the tee and state. A word this
+/// board does not draw, the harness's or an old connector's among them,
+/// selects nothing.
+pub(crate) const SELECTABLE: [&str; 7] = [
+    "gate", "spu", "decoder", "adapter", "ste100", "tee", "state",
+];
+
 /// The pages' routes, each answer kept by no cache.
 pub(super) fn routes(seams: Seams) -> Router<Store> {
     macro_rules! page {
@@ -244,10 +253,7 @@ pub fn part_of(context: &[Context]) -> Option<&'static str> {
     match context.first()? {
         Context::Text { name, .. } => {
             let part = name.strip_prefix(PART_TEXT)?;
-            super::loop_parts::SELECTABLE
-                .iter()
-                .find(|p| **p == part)
-                .copied()
+            SELECTABLE.iter().find(|p| **p == part).copied()
         }
         Context::File(_) => None,
     }
@@ -294,10 +300,7 @@ pub(crate) fn send_ask(
         // **A piece of the platform**: its contract card is the server's
         // own, built from the carried copies, never the browser's text.
         ("", "", part) => {
-            let part = super::loop_parts::SELECTABLE
-                .iter()
-                .find(|p| **p == part)
-                .ok_or(NOT_A_TIE)?;
+            let part = SELECTABLE.iter().find(|p| **p == part).ok_or(NOT_A_TIE)?;
             context.insert(
                 0,
                 Context::Text {

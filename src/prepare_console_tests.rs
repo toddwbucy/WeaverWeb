@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use crate::admin_tests::send_as;
 use crate::claude_column_tests::{post_turn, rigged, turn_of};
 use crate::claude_conversation_tests::{Turns, ended};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::surfaces::claude_code::NOT_AN_ENTRY;
 use crate::surfaces::claude_conversation::{ENTRIES_NOTE, NO_TURN_YET, NOT_A_PAGE, READ_ONLY};

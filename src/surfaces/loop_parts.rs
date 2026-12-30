@@ -18,16 +18,8 @@
 //! the Loop page's own, under its one grant check; nothing here writes.
 
 use crate::link::register::Agent;
+use crate::surfaces::claude_code_pages::SELECTABLE;
 use crate::surfaces::reading::when;
-
-/// **The fixed pieces and ports a selection may name**, in the board's
-/// order (the board as the harness): the gate, the SPU and its ports (the
-/// decoder's, an adapter's and STE100's), the tee and state. A word this
-/// board does not draw, the harness's or an old connector's among them,
-/// selects nothing.
-pub const SELECTABLE: [&str; 7] = [
-    "gate", "spu", "decoder", "adapter", "ste100", "tee", "state",
-];
 
 /// **A fixed piece or port in words**, as its link and its card say it.
 pub fn part_said(part: &str) -> &'static str {

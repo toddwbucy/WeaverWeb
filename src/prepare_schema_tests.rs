@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::schema_file::{self, TEMPLATE_1_V2, lines::line_of};
 use crate::store::AgentId;

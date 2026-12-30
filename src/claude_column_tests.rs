@@ -1,4 +1,5 @@
 //! conforms: web-claude-code-conversation-is-drawn-from-the-store
+//! conforms: web-a-drafts-file-names-who-last-wrote-it
 //!
 //! **The agent's conversation in the Loop page's Claude column**
 //! (`src/surfaces/claude_conversation.rs`; Spec 6.3, 2.16; act of
@@ -17,8 +18,10 @@ use crate::claude::client::Client;
 use crate::claude_code_tests::{Fake, post_form, tested_answers};
 use crate::claude_conversation_tests::{Turns, ended};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
+use crate::store::AgentId;
+use crate::store::draft_write::LastWriter;
 use crate::surfaces::claude_conversation::{
     APP, DEVELOPMENT, MEMORY, MEMORY_SAID, MODE, NO_TURN_YET, NOT_ADMITTED, READ_ONLY, SEND_AGAIN,
     SESSION_LOST, SESSION_LOST_NEXT, SWITCHED_TO_APP, SWITCHED_TO_DEVELOPMENT,
@@ -2278,4 +2281,47 @@ fn a_turn_carries_the_tests_within_the_room_left() {
         panic!("a text");
     };
     assert!(!text.is_empty() && text.len() < 8000);
+}
+
+/// **A column turn's files name the turn**: the bytes a turn's run listed
+/// are said written by that turn; bytes no record names are said changed
+/// outside Weaver Web.
+#[tokio::test]
+async fn a_column_turns_files_name_the_turn() {
+    let turns = Turns::new();
+    *turns.files.lock().unwrap() = vec!["put_turn.py"];
+    let Some((o, app, _claude, _tester)) = rigged_testing(&turns, |_| String::new()).await else {
+        return;
+    };
+    post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Draft put_turn."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    ended(o.rig.store(), 1).await;
+    let karl: AgentId = o.karl.parse().unwrap();
+    // The fake lists every file at the digest "ab".
+    let writer = o
+        .rig
+        .store()
+        .draft_last_writer(&karl, "put_turn.py", "ab")
+        .await
+        .unwrap();
+    assert!(
+        matches!(writer, LastWriter::Turn { sequence: 1, .. }),
+        "{writer:?}"
+    );
+    for (path, sha) in [("put_turn.py", "cd"), ("test_put_turn.py", "ab")] {
+        assert_eq!(
+            o.rig
+                .store()
+                .draft_last_writer(&karl, path, sha)
+                .await
+                .unwrap(),
+            LastWriter::Outside,
+            "{path}"
+        );
+    }
 }

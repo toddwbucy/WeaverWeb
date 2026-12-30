@@ -19,12 +19,12 @@ use crate::agents_tests::{Rig, rig};
 use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::state_install::InstallEntry;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::{ORIGIN, authenticator};
 use crate::store::AgentId;
 use crate::store::audit::Target;
-use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
+use crate::store::test_rows::session_of;
 use crate::surfaces::cycle::{
     BAND_UNLIT, ELECTION_DEFAULT, ELECTION_UNLAID, ENTRIES_SAID, FILTER_SAID, LOOP_NOT_FOUND,
     NO_ENTRY, NOT_IN_THIS_VERSION, STATE_SAID,

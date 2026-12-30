@@ -18,7 +18,7 @@ use serde_json::json;
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::host;
 use crate::link::frames::{FromClient, Position, ToClient, VerbOutcome, capability};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;

@@ -12,12 +12,12 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_assembly_tests::object;
 use crate::store::loop_object::{Card, Symbol};
-use crate::store::loop_sketch_tests::draw;
+use crate::store::test_rows::draw;
 use crate::surfaces::loop_object::legs_of;
 use crate::surfaces::loop_template::{A_TEMPLATE, CLOSES, OPENS};
 use crate::verbs_tests::{Operated, operated};

@@ -13,7 +13,7 @@ use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, ToClient, capability};
 use crate::link::state_install::TablesEntry;
 use crate::loop_library::LOOPS;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::state_row::{RowSource, StateRow};
 use crate::store::system_prompt::shipped_default;

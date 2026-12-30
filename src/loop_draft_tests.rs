@@ -15,10 +15,11 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::claude::client::Client;
 use crate::claude_code_tests::Fake;
 use crate::host;
-use crate::loop_tests::{decoded, saved};
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_text::{DRAFT_REFUSED_ACTION, digest, draft_action};
+use crate::store::test_rows::saved;
 use crate::surfaces::loop_page::{DRAFT_NOT_ADMIN, DRAFT_NOT_OPERATOR, draft_view};
 use crate::verbs_tests::{Operated, operated};
 

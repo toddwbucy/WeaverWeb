@@ -11,11 +11,11 @@
 
 use crate::schema_file::{TEMPLATE_1, parse, row::judge_row};
 use crate::store::audit::Target;
-use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{
     self, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, TEMPLATE_1_VERSION, VersionSource,
 };
 use crate::store::state_row::{self, RowWrote};
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::verbs_tests::operated;
 

@@ -22,7 +22,7 @@ use crate::claude::client::Client;
 use crate::claude::fixtures::sha256;
 use crate::claude_code_tests::Fake;
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_object::LoopObject;
 use crate::verbs_tests::{Operated, operated};
@@ -172,7 +172,7 @@ pub(crate) async fn step_drawn(o: &Operated, name: &str, legs: &str) {
     let card = Card::parse(&text).expect("the step's card");
     let karl: AgentId = o.karl.parse().unwrap();
     let (_, _, saved) =
-        crate::store::loop_sketch_tests::draw(o.rig.store(), &o.ada, &karl, 0, name, &card).await;
+        crate::store::test_rows::draw(o.rig.store(), &o.ada, &karl, 0, name, &card).await;
     assert!(
         matches!(saved, SketchSaved::Saved(Saved::Done { .. })),
         "{saved:?}"
@@ -189,7 +189,7 @@ pub(crate) async fn step_removed(o: &Operated, name: &str) {
         .removal_first(&o.ada, &removal, Kind::Step, name)
         .await
         .unwrap();
-    let session = crate::store::loop_object_tests::session_of(s, &o.ada).await;
+    let session = crate::store::test_rows::session_of(s, &o.ada).await;
     let acted = s
         .remove(session, &o.ada, &karl, &removal, Kind::Step, name, &first)
         .await
@@ -547,43 +547,4 @@ async fn the_object_pane_and_its_paths_stand_only_where_the_switch_is_on() {
         "{page}"
     );
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
-}
-
-/// **An object's tests are said with each test's Python and time**: the
-/// last test that is a pass is said as the pass, even where a failure
-/// shares its millisecond; a failure after a pass names its own Python
-/// beside the pass's; a version never passed names its last test's.
-///
-/// Perturbation: take the last test as the pass where the two share their
-/// time, and a failure recorded in the pass's millisecond is said as a
-/// pass.
-#[test]
-fn an_objects_tests_are_said_with_each_ones_python() {
-    use crate::store::loop_object::Tested;
-    use crate::surfaces::loop_page::tested_said;
-    let at = chrono::Utc::now();
-    let pass = Tested {
-        state: "passed".into(),
-        python: "3.15".into(),
-        at,
-    };
-    let failed = Tested {
-        state: "failed".into(),
-        python: "3.14".into(),
-        at,
-    };
-    assert_eq!(tested_said(None, None), "Never tested.");
-    assert!(tested_said(Some(&pass), Some(&pass)).starts_with("Passed under Python 3.15, "));
-    let said = tested_said(Some(&failed), Some(&pass));
-    assert!(
-        said.starts_with("Last test failed under Python 3.14, ")
-            && said.contains("; last passed under Python 3.15, "),
-        "{said}"
-    );
-    let said = tested_said(Some(&failed), None);
-    assert!(
-        said.starts_with("Last test failed under Python 3.14, ")
-            && said.ends_with("; never passed."),
-        "{said}"
-    );
 }

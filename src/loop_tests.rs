@@ -8,51 +8,17 @@
 //! `ada`, the agent `karl`, and `bea` holding `operator` on it. No name is
 //! a real one.
 
+use crate::page_words::{decoded, save_form};
+use crate::store::test_rows::saved;
 use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
 use crate::passkeys_tests::authenticator;
-use crate::store::loop_text::{Saved, digest};
+use crate::store::loop_text::digest;
 use crate::store::{AgentId, Store};
 use crate::surfaces::loop_page::{NO_LOOP_SAVED, NOT_ON_THE_APPLIANCE, ran_said};
 use crate::verbs_tests::operated;
-
-/// The page's text with every character reference decoded, as a browser
-/// reads it: askama writes `<`, `>`, `&`, `"` and `'` as references.
-pub(crate) fn decoded(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let end = rest.find(';').filter(|e| *e <= 8);
-        let named = end.and_then(|e| match &rest[1..e] {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            n if n.starts_with("#x") => u32::from_str_radix(&n[2..], 16)
-                .ok()
-                .and_then(char::from_u32),
-            n if n.starts_with('#') => n[1..].parse().ok().and_then(char::from_u32),
-            _ => None,
-        });
-        match (end, named) {
-            (Some(e), Some(c)) => {
-                out.push(c);
-                rest = &rest[e + 1..];
-            }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
 
 /// **The wire file's text as the browser reads it**: what stands between
 /// the textarea's tag and its end, less the one newline a browser drops
@@ -66,30 +32,6 @@ pub(crate) fn textarea(page: &str) -> String {
     let close = rest.find("</textarea>").expect("the textarea's end");
     let inner = &rest[open..close];
     decoded(inner.strip_prefix('\n').unwrap_or(inner))
-}
-
-/// The open session of `person`, by its row.
-pub(crate) async fn session_of(s: &Store, person: &str) -> i64 {
-    sqlx::query_scalar(
-        "SELECT session_id FROM session WHERE person_id = $1 AND closed_at IS NULL \
-         ORDER BY session_id DESC LIMIT 1",
-    )
-    .bind(person)
-    .fetch_one(&s.pool)
-    .await
-    .expect("the person's session")
-}
-
-/// A save through the store, as the page's own write makes it.
-pub(crate) async fn saved(s: &Store, person: &str, agent: &AgentId, read: i32, text: &str) {
-    let loop_id = s.mint_key("lp").await.unwrap();
-    let first = s.loop_save_first(person, &loop_id, text).await.unwrap();
-    let session = session_of(s, person).await;
-    let done = s
-        .save_loop(session, person, agent, read, &loop_id, text, &first)
-        .await
-        .unwrap();
-    assert!(matches!(done, Saved::Done { .. }), "{done:?}");
 }
 
 /// **A wire file written for these tests**, no loop of any agent's.
@@ -303,34 +245,6 @@ async fn the_agent_page_links_its_loop_page() {
         ))
         .expect("the link");
     assert!(link > declare, "under the Declare pane");
-}
-
-/// A form's value percent-encoded as a browser sends it: every byte but
-/// an unreserved one as `%XX`.
-pub(crate) fn encoded(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 3);
-    for b in bytes {
-        if b.is_ascii_alphanumeric() || b"-._~".contains(b) {
-            out.push(*b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// A save's form as the page posts it, its text's line breaks sent as
-/// CRLF, as a browser sends a textarea's.
-pub(crate) fn save_form(text: &[u8], version: &str) -> String {
-    let mut sent = Vec::with_capacity(text.len());
-    for b in text {
-        if *b == b'\n' {
-            sent.extend_from_slice(b"\r\n");
-        } else {
-            sent.push(*b);
-        }
-    }
-    format!("text={}&version={version}", encoded(&sent))
 }
 
 /// The loop records the audit holds: target, action, refusal and outcome.

@@ -23,7 +23,7 @@ use crate::link::frames::{
     FromClient, KeptPrompt, Principal, ToClient, UnkeptPrompt, UnknownPrompt, VerbOutcome,
     WireBytes, capability,
 };
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::system_prompt::shipped_default;

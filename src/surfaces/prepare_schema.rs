@@ -933,7 +933,7 @@ async fn answered(
             claude: ClaudePanel::of(
                 agent,
                 super::prepare::CLAUDE_RULES,
-                super::loop_grid::STRIP_OFF,
+                super::claude_conversation::STRIP_OFF,
                 seams.cfg.claude_code,
                 admin,
                 None,

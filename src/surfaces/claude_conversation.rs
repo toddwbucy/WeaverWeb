@@ -1022,6 +1022,9 @@ pub(crate) struct Tie {
     pub(crate) entry: Option<String>,
 }
 
+/// What Claude Code's tab says where the switch is off.
+pub(crate) const STRIP_OFF: &str = "Claude Code is off on this server: its config sets claude_code off. The config is the switch, read at the server's start; no page changes it.";
+
 /// **The Claude Code panel** (Spec 6.3, 2.16): one component, drawn by
 /// `claude_panel.html` on each page that includes it from a member named
 /// `claude`. It is the agent's one conversation with Claude Code: the head

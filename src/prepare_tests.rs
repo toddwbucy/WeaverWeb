@@ -17,7 +17,7 @@ use tower::ServiceExt;
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::{ORIGIN, authenticator};
 use crate::state_value::{ENTRIES_MOST, NOT_A_KEY, Shape};
 use crate::store::AgentId;

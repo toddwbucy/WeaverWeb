@@ -11,8 +11,8 @@
 
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::store::loop_object_tests::session_of;
 use crate::store::system_prompt::{ACTION, SaveOutcome, shipped_default};
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::verbs_tests::operated;
 

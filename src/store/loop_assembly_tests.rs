@@ -9,8 +9,8 @@
 
 use crate::store::loop_assembly::{assemble, assembled_action};
 use crate::store::loop_object::{Card, Leg, LoopObject, NewObject, Symbol, TestRun};
-use crate::store::loop_object_tests::{save, session_of};
 use crate::store::loop_text::{Saved, digest};
+use crate::store::test_rows::{save, session_of};
 use crate::store::{AgentId, Store};
 use crate::verbs_tests::operated;
 
@@ -104,7 +104,7 @@ pub(crate) async fn object(
     let c = card(ask);
     // **Its step drawn first** (the board as the business process, child
     // 5): code needs a drawn step, so the object is drawn and coded.
-    crate::store::loop_sketch_tests::draw(s, person, agent, 0, name, &c).await;
+    crate::store::test_rows::draw(s, person, agent, 0, name, &c).await;
     let python = format!("def {name}(board, text):\n    board.{ask}([])\n");
     let test = format!("import {name}\n");
     let new = NewObject {

@@ -9,67 +9,13 @@
 //! a real one.
 
 use crate::host;
-use crate::store::loop_object::{Card, Leg, NewObject, Symbol};
-use crate::store::loop_object_tests::{save as save_object, session_of};
+use crate::store::AgentId;
+use crate::store::loop_object::NewObject;
 use crate::store::loop_sketch::SketchSaved;
 use crate::store::loop_text::{Saved, digest};
-use crate::store::{AgentId, Store};
+use crate::store::test_rows::{MARKED, card, draw};
+use crate::store::test_rows::{save as save_object, session_of};
 use crate::verbs_tests::operated;
-
-/// A noun no other test holds, so a search of the audit finds it only
-/// where a write put it there.
-const MARKED: &str = "noun-marked-5e2a";
-
-/// A drawn card: a decode keeping `keeps`, then the end.
-pub(crate) fn card(keeps: &str) -> Card {
-    Card {
-        symbol: Symbol::Process,
-        from: "gate".into(),
-        to: "decoder".into(),
-        legs: vec![
-            Leg {
-                when: "always".into(),
-                verb: "put".into(),
-                noun: MARKED.into(),
-                ask: "decode".into(),
-                keeps: keeps.into(),
-            },
-            Leg {
-                when: "always".into(),
-                verb: "end".into(),
-                noun: "pass".into(),
-                ask: "end".into(),
-                keeps: "none".into(),
-            },
-        ],
-    }
-}
-
-/// One save as the surface makes it: the identity minted, the first record
-/// naming it, then the write, its refusal's outcome recorded.
-pub(crate) async fn draw(
-    s: &Store,
-    person: &str,
-    agent: &AgentId,
-    read: i32,
-    name: &str,
-    card: &Card,
-) -> (String, String, SketchSaved) {
-    let sketch_id = s.mint_key("dr").await.unwrap();
-    let first = s
-        .sketch_save_first(person, &sketch_id, name, card)
-        .await
-        .unwrap();
-    let session = session_of(s, person).await;
-    let saved = s
-        .save_sketch(session, person, agent, read, &sketch_id, name, card, &first)
-        .await
-        .unwrap();
-    if !matches!(saved, SketchSaved::Saved(Saved::Done { .. })) {
-        let _ = s.audit_outcome(&first, false).await;
-    }
-    (sketch_id, first, saved)
-}
 
 fn done(saved: &SketchSaved) -> Option<i32> {
     match saved {

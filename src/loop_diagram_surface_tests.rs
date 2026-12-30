@@ -15,12 +15,12 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::loop_object::NewObject;
-use crate::store::loop_object_tests::save;
-use crate::store::loop_sketch_tests::{card, draw};
+use crate::store::test_rows::save;
+use crate::store::test_rows::{card, draw};
 use crate::surfaces::loop_diagram::{END_NOT_STANDING, NOT_THE_WIRE_FORM, NOTHING_TO_UNDO};
 use crate::verbs_tests::{Operated, operated, send_hx};
 

@@ -17,7 +17,7 @@ use crate::agents_tests::Connector;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::prepare_move_tests::{MOVED, laid, template};
 use crate::prepare_rows_tests::stage;

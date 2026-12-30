@@ -27,8 +27,9 @@
   <p role="status"><b>{{ ended }}</b></p>
   {%- endif %}
   <input type="hidden" name="act" value="{{ now.view.act }}">
+  <input type="hidden" name="shown" value="{{ now.view.shown }}">
 </form>
 {%- if let Some(words) = now.view.beside %}
-<form method="post" action="/workbench/analysis/{{ now.agent_id }}/replay"><input type="hidden" name="act" value="again"><input type="hidden" name="run" value="{{ now.run }}"><input type="hidden" name="turn" value="{{ now.turn }}"><p><button type="submit">{{ words }}</button></p></form>
+<form method="post" action="/workbench/analysis/{{ now.agent_id }}/replay"><input type="hidden" name="act" value="again"><input type="hidden" name="shown" value="{{ now.view.shown }}"><input type="hidden" name="run" value="{{ now.run }}"><input type="hidden" name="turn" value="{{ now.turn }}"><p><button type="submit">{{ words }}</button></p></form>
 {%- endif %}
 </div>

@@ -22,7 +22,7 @@ use crate::conversations::{self, Conversation};
 use crate::link::frames::{Plane, VerbFault, VerbOutcome};
 use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::link::replay_crossing::ReplayAsk;
-use crate::replay_ask::{Again, Came, Named, Place, Replays, Report, Stage, Step};
+use crate::replay_ask::{Again, Came, Named, Place, Replays, Report, Stage, Step, Taken};
 use crate::replay_stream::{self, Stream};
 use crate::store::audit::Target;
 use crate::store::identity::Author;
@@ -67,7 +67,7 @@ pub fn not_offered(asker: &Listener, agent: &AgentId) -> Option<&'static str> {
             "The agent's appliance does not take a replay yet. It needs a newer version of the agent's programs.",
         ),
         (_, Some(false)) => Some(
-            "This agent was made before replays came, so its appliance does not allow one yet. The rule that lets this server ask must be laid anew there.",
+            "This agent was made before replays came, so its appliance does not allow one yet. Whoever keeps the appliance must first renew what it allows this server to ask.",
         ),
         (Some(true), Some(true)) => None,
     }
@@ -79,6 +79,9 @@ pub(super) const NOT_YOURS: &str = "Your roles on this agent do not carry a repl
 pub(super) const NO_UNLOAD: &str =
     "The agent runs, and your roles on it do not carry the unload that a replay needs.";
 
+const LOADS: &str =
+    "The agent is being loaded now, so no replay was begun. Ask again when that has ended.";
+
 /// **How long a conversation that the unload has just ended waits for the end
 /// of its trace**, which the feed brings after the unload's answer.
 const ENDS: Duration = Duration::from_secs(60);
@@ -88,23 +91,23 @@ const ENDS: Duration = Duration::from_secs(60);
 /// place, and it is read again at the ask, as every ask's is.
 pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String> {
     let (store, by) = (&begin.store, &begin.by);
-    let verbs = store.verbs_on(&by.person_id, &begin.agent).await;
-    let verbs = verbs.map_err(|e| unread(&begin.agent, e))?;
-    let needs = [
-        Some(("replay", NOT_YOURS)),
-        begin.unloads.then_some(("unload", NO_UNLOAD)),
-    ];
-    for (verb, said) in needs.into_iter().flatten() {
-        if !verbs.contains(verb) {
-            let target = Target::Agent(begin.agent.as_str());
-            let why = "the roles held on the agent do not carry the verb";
-            let record = store.audit_refusal(by.principal(), target, verb, why);
-            record.await.map_err(|e| unread(&begin.agent, e))?;
-            return Err(said.to_owned());
-        }
-    }
+    let unload = begin.unloads.then_some(("unload", NO_UNLOAD));
+    let needs = [Some(("replay", NOT_YOURS)), unload];
+    carried(store, by, &begin.agent, &needs).await?;
     if let Some(why) = not_offered(&begin.asker, &begin.agent) {
         return Err(why.to_owned());
+    }
+    // The same press made twice leads to the replay that it began.
+    let last = begin.seams.replays.last(&begin.agent);
+    let begins = |report: &Report| !matches!(*report.step.borrow(), Step::Came(..));
+    if let Some(report) = last.filter(|report| begin.is_of(report) && begins(report)) {
+        return Ok(report);
+    }
+    if begin.seams.replays.loads(&begin.agent) {
+        return Err(LOADS.to_owned());
+    }
+    if let Some(report) = begin.stands_already()? {
+        return Ok(report);
     }
     let session = replay_stream::drawn().map_err(|failed| failed.said())?;
     // **Nothing is unloaded for a turn that cannot be replayed.** A trace with
@@ -115,6 +118,14 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         if !ends {
             return Err(not.why);
         }
+    }
+    // **What stands is not unloaded for another**, whatever an old page says,
+    // and the agent is asked last, since its last word may be old too.
+    if begin.unloads {
+        begin.hear().await?;
+    }
+    if let Some(report) = begin.stands_already()? {
+        return Ok(report);
     }
     let (step, seen) = watch::channel(match begin.unloads {
         true => Step::Unloading,
@@ -132,7 +143,9 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
     };
     let place = match begin.seams.replays.take(&report) {
         Ok(place) => place,
-        Err(has) => {
+        Err(Taken::Loads) => return Err(LOADS.to_owned()),
+        Err(Taken::By(has)) if begin.is_of(&has) => return Ok(*has),
+        Err(Taken::By(has)) => {
             let who = match begin.store.author(Some(&has.person_id)).await {
                 Ok(Author::Person { name, .. }) => plain(&name),
                 _ => "Another person".to_owned(),
@@ -145,9 +158,50 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
     tokio::spawn(async move {
         let came = begin.run(admission, place, session, &step).await;
         let stage = step.borrow().stage();
+        // As after a load.
+        if begin.unloads && stage != Stage::Unload && matches!(came, Came::Refused(_)) {
+            let _ = begin.asker.verb(&begin.agent, "show").await;
+        }
         step.send_replace(Step::Came(stage, came));
     });
     Ok(report)
+}
+
+/// **The agent says how it stands now**, or why that is not known.
+pub(super) async fn hear(asker: &Listener, agent: &AgentId) -> Result<(), String> {
+    let seen = || asker.replays_seen().borrow().get(agent).map(|seen| seen.at);
+    let before = seen();
+    match asker.verb(agent, "show").await {
+        Ok(_) if seen() != before => Ok(()),
+        Ok(_) => Err(
+            "The agent is being loaded or unloaded now. Ask again when that has ended.".to_owned(),
+        ),
+        Err(e) => Err(format!(
+            "The agent did not say how it stands, so nothing was asked of it: {e}."
+        )),
+    }
+}
+
+/// **The person's grants carry each verb of `needs`**, read before anything is
+/// done. One that they do not carry is one refusal record, and its sentence.
+pub(super) async fn carried(
+    store: &Store,
+    by: &Asker,
+    agent: &AgentId,
+    needs: &[Option<(&str, &str)>],
+) -> Result<(), String> {
+    let verbs = store.verbs_on(&by.person_id, agent).await;
+    let verbs = verbs.map_err(|e| unread(agent, e))?;
+    for (verb, said) in needs.iter().flatten() {
+        if !verbs.contains(*verb) {
+            let target = Target::Agent(agent.as_str());
+            let why = "the roles held on the agent do not carry the verb";
+            let record = store.audit_refusal(by.principal(), target, verb, why);
+            record.await.map_err(|e| unread(agent, e))?;
+            return Err((*said).to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn unread(agent: &AgentId, e: anyhow::Error) -> String {
@@ -169,6 +223,42 @@ enum Read {
 }
 
 impl Begin {
+    /// Whether `report` is this same press, made twice.
+    fn is_of(&self, report: &Report) -> bool {
+        report.agent == self.agent
+            && report.person_id == self.by.person_id
+            && (&report.run, &report.turn) == (&self.conversation.run, &self.turn)
+    }
+
+    async fn hear(&self) -> Result<(), String> {
+        hear(&self.asker, &self.agent).await
+    }
+
+    /// **The report of this press where its replay stands already**, or why
+    /// none can be begun where another does.
+    fn stands_already(&self) -> Result<Option<Report>, String> {
+        let seen = self.asker.replays_seen();
+        let stands = seen
+            .borrow()
+            .get(&self.agent)
+            .map(|seen| seen.replay.clone());
+        let named = match stands {
+            None | Some(Named::None) => return Ok(None),
+            Some(Named::Stands(stands)) => Some(stands.session),
+            Some(Named::Unread) => None,
+        };
+        let last = self
+            .seams
+            .replays
+            .last(&self.agent)
+            .filter(|r| self.is_of(r));
+        let ours = last.filter(|report| named.is_some_and(|session| report.names(&session)));
+        match ours {
+            Some(report) => Ok(Some(report)),
+            None => Err("Nothing was begun, since a replay stands on this agent already. Load the agent again before the next one.".to_owned()),
+        }
+    }
+
     async fn run(
         &self,
         mut admission: Admission,
@@ -392,8 +482,7 @@ fn not_done(verb: &str, e: &VerbError) -> String {
 }
 
 /// **The agent loaded again after its replay**, on a press of its own: the
-/// replay's run is unloaded first where it still stands. False where one such
-/// load runs already.
+/// replay's run is unloaded first where it still stands.
 pub(super) fn load_again(
     replays: &Replays,
     asker: &Listener,
@@ -401,45 +490,54 @@ pub(super) fn load_again(
     by: Asker,
     agent: AgentId,
     unloads: bool,
-) -> bool {
-    let from = match unloads {
-        true => Again::Unloading,
-        false => Again::Loading,
-    };
-    let Some(step) = replays.load_again(&agent, from) else {
-        return false;
+    of: (Option<String>, Option<String>),
+) {
+    // The one that runs already is what the page shows.
+    let Some(step) = replays.load_again(&agent, unloads, of) else {
+        return;
     };
     let asker = asker.clone();
     tokio::spawn(async move {
-        let mut admission = admission;
-        if unloads {
-            admission = match unload(&asker, admission, &by, &agent).await {
-                Ok(admission) => admission,
-                Err(why) => {
-                    step.send_replace(Again::Failed(Stage::Unload, why));
-                    return;
-                }
-            };
-            step.send_replace(Again::Loading);
-        }
-        let act = Act::Verb("load".to_owned());
-        let answer = match asker.ask_as_person(admission, &by, &agent, act).await {
-            Ok(asked) => asked.answer().await,
-            Err(refused) => Err(refused),
-        };
-        step.send_replace(match answer {
-            Ok(outcome) if outcome.exit_code == Some(0) => Again::Loaded,
-            Ok(outcome) => Again::Failed(
-                Stage::Load,
-                format!(
-                    "The agent did not load. It says: {}",
-                    in_its_words(&outcome)
-                ),
-            ),
-            Err(e) => Again::Failed(Stage::Load, not_done("load", &e)),
-        });
+        let came = loaded(&asker, admission, &by, &agent, &step).await;
+        // **How the agent stands is heard before its end is told**, since the
+        // row may still say what stood before.
+        let _ = asker.verb(&agent, "show").await;
+        step.send_replace((came, Instant::now()));
     });
-    true
+}
+
+/// The unload where one is due, and the load.
+async fn loaded(
+    asker: &Listener,
+    mut admission: Admission,
+    by: &Asker,
+    agent: &AgentId,
+    step: &watch::Sender<(Again, Instant)>,
+) -> Again {
+    let unloads = step.borrow().0 == Again::Unloading;
+    if unloads {
+        admission = match unload(asker, admission, by, agent).await {
+            Ok(admission) => admission,
+            Err(why) => return Again::Failed(Stage::Unload, why),
+        };
+        step.send_replace((Again::Loading, Instant::now()));
+    }
+    let act = Act::Verb("load".to_owned());
+    let answer = match asker.ask_as_person(admission, by, agent, act).await {
+        Ok(asked) => asked.answer().await,
+        Err(refused) => Err(refused),
+    };
+    match answer {
+        Ok(outcome) if outcome.exit_code == Some(0) => Again::Loaded,
+        Ok(outcome) => {
+            let said = in_its_words(&outcome);
+            Again::Failed(
+                Stage::Load,
+                format!("The agent did not load. It says: {said}"),
+            )
+        }
+        Err(e) => Again::Failed(Stage::Load, not_done("load", &e)),
+    }
 }
 
 /// **The agent's answer to a replay's ask, read** (`weaver-link-Spec` section
@@ -459,7 +557,7 @@ fn read(answer: Result<VerbOutcome, VerbError>) -> Read {
                     "The agent's appliance is busy with another replay or another command. Ask again when it has ended.",
                 ),
                 VerbFault::NOT_GRANTED => said(
-                    "The agent's appliance does not allow a replay any more. The rule that lets this server ask must be laid anew there.",
+                    "The agent's appliance does not allow a replay any more. Whoever keeps it must first renew what it allows this server to ask.",
                 ),
                 _ => Read::Came(Came::Refused(format!(
                     "The replay was not started: {}",
@@ -560,7 +658,7 @@ mod tests {
         let cause = |cause: &str| outcome(1, json!({"kind": "replay_refused", "cause": cause}));
         for (answer, holds) in [
             (fault("busy"), "busy with another replay"),
-            (fault("not_granted"), "laid anew"),
+            (fault("not_granted"), "must first renew"),
             (fault("outside_ceiling"), "its own words"),
             (
                 outcome(1, json!({"kind": "agent_running"})),

@@ -2577,6 +2577,8 @@ struct Inner {
     /// **What each agent last said of a replay** (Spec 7.16), in memory
     /// alone: the admission's `show` says it anew after a restart.
     replays_seen: watch::Sender<HashMap<AgentId, crate::replay_ask::Seen>>,
+    /// When each agent was last heard to run, and to be unloaded.
+    stood: Mutex<HashMap<AgentId, crate::replay_ask::Stood>>,
     /// The gap before a held turn's answer is asked again on `busy`, in
     /// milliseconds: `HOLD_REASK`, which a test shortens.
     hold_reask_ms: AtomicU64,
@@ -3027,6 +3029,7 @@ impl Listener {
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
                 holds: crate::link::hold::Holds::default(),
                 replays_seen: watch::Sender::new(HashMap::new()),
+                stood: Mutex::new(HashMap::new()),
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
             }),
         };
@@ -3544,6 +3547,13 @@ impl Listener {
         self.inner.replays_seen.subscribe()
     }
 
+    /// **When the agent was last heard to run, and to be unloaded**, since this
+    /// server started.
+    pub fn stood(&self, agent: &AgentId) -> crate::replay_ask::Stood {
+        let stood = self.inner.stood.lock().unwrap();
+        stood.get(agent).copied().unwrap_or_default()
+    }
+
     /// **Whether a stream is on its way to the agent.**
     #[cfg(all(test, feature = "passkeys"))]
     pub(crate) fn crosses(&self, agent: &AgentId) -> bool {
@@ -4057,6 +4067,14 @@ impl Listener {
                 c.asks.lock().unwrap().len(),
             )
         })
+    }
+
+    /// What the agent last said of a replay, taken to be `by` older.
+    #[cfg(test)]
+    pub fn age_replay_word(&self, agent: &AgentId, by: Duration) {
+        self.inner.replays_seen.send_modify(|all| {
+            all.get_mut(agent).expect("it said something").at -= by;
+        });
     }
 
     /// The server's own close of the agent's admin link, once it is noted,
@@ -11610,14 +11628,10 @@ impl Inner {
             let Some(seen) = all.get_mut(agent) else {
                 return false;
             };
-            let crate::replay_ask::Named::Stands(stands) = &seen.replay else {
+            let Some(told) = seen.told(event.kind.as_deref(), &event.raw) else {
                 return false;
             };
-            let Some(told) = stands.told(event.kind.as_deref(), &event.raw) else {
-                return false;
-            };
-            *seen =
-                crate::replay_ask::Seen::after(Some(seen), crate::replay_ask::Named::Stands(told));
+            *seen = told;
             true
         });
     }
@@ -11981,7 +11995,18 @@ impl Inner {
             .land_observation(agent, &observation, self.epoch, arrival)
             .await
         {
-            Ok(true) => true,
+            Ok(true) => {
+                if let Some(state) = &observation.load_state {
+                    let mut all = self.stood.lock().unwrap();
+                    let stood = all.entry(agent.clone()).or_default();
+                    let now = Some(tokio::time::Instant::now());
+                    match state == "unloaded" {
+                        true => stood.unloaded = now,
+                        false => stood.ran = now,
+                    }
+                }
+                true
+            }
             Ok(false) => {
                 tracing::debug!("{agent}: an observation ordered below the stored one");
                 true

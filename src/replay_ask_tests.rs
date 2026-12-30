@@ -159,13 +159,21 @@ async fn turns_over(o: &mut Operated) {
 }
 
 /// The agent's answer to the next `show`.
-async fn shows(o: &mut Operated, replay: Value) {
+pub(crate) async fn shows(o: &mut Operated, replay: Value) {
     let ToClient::Verb { id, verb, .. } = next(o).await else {
         panic!("a show is due");
     };
     assert_eq!(verb, "show");
     let state = json!({"kind": "state", "state": "active", "replay": replay});
     says(o, id, Ok(answer("show", state, 0))).await;
+}
+
+/// The agent is asked, and no replay stands on it, so one may be begun.
+async fn none_stands(o: &mut Operated) {
+    let (listener, agent) = (o.rig.listener.clone(), id(o));
+    let heard = tokio::spawn(async move { listener.verb(&agent, "show").await });
+    shows(o, Value::Null).await;
+    assert!(heard.await.unwrap().is_ok());
 }
 
 pub(crate) fn replaying(session: &str, run: &str, through: u64) -> Value {
@@ -200,8 +208,8 @@ async fn a_replay_reaches_the_agent_whole() {
     // No task has run since, so the answer stands before the ask.
     let stands = replaying(&report.session, THIRD, 2);
     laid.service.with(|s| s.replay_answer = (0, stands));
-    let second = begun(&o).await.unwrap_err();
-    assert!(second.contains("bea has a replay made ready"), "{second}");
+    // The same press made twice leads to the one that it began.
+    assert_eq!(begun(&o).await.unwrap().session, report.session);
 
     let stands = Came::Stands {
         session: report.session.clone(),
@@ -346,7 +354,7 @@ async fn an_answer_that_names_another_replay_is_not_taken() {
 async fn a_replay_is_not_asked_where_none_can_be() {
     for (lines, stated, words) in [
         (&LINES[..], &[][..], "does not take a replay yet"),
-        (&LINES[..1], &[capability::REPLAY][..], "laid anew"),
+        (&LINES[..1], &[capability::REPLAY][..], "must first renew"),
     ] {
         let Some(mut o) = operated_saying(lines, stated).await else {
             return;
@@ -443,6 +451,7 @@ async fn an_answer_that_is_none_is_followed() {
 
     let another = Some("replay-ffffffffffffffff");
     for (stands, named) in [(true, None), (false, another), (false, Some(""))] {
+        none_stands(&mut o).await;
         let mut report = begun(&o).await.unwrap();
         let (ask, session, _) = ask_of(&mut o).await;
         says(&mut o, ask, Err(VerbFault::UNKNOWN)).await;
@@ -535,12 +544,7 @@ async fn a_stream_that_was_refused_is_made_anew() {
     says(&mut o, first, Ok(refused)).await;
     let (again, other, _) = ask_of(&mut o).await;
     assert_ne!(name, other);
-    assert!(
-        begun(&o)
-            .await
-            .unwrap_err()
-            .contains("bea has a replay made ready")
-    );
+    assert_eq!(begun(&o).await.unwrap().at, report.at);
     let stands = replaying(&other, THIRD, 2);
     says(&mut o, again, Ok(answer("replay", stands, 0))).await;
     match came(&mut report).await {
@@ -560,6 +564,7 @@ async fn a_stream_that_was_refused_is_made_anew() {
     };
     assert!(!format!("{alerts:?}").contains("tomatoes"), "{alerts:?}");
 
+    none_stands(&mut o).await;
     let mut report = begun(&o).await.unwrap();
     ask_of(&mut o).await;
     o.admin_con.shut().await;

@@ -10,12 +10,12 @@ use serde_json::{Value, json};
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::analysis_plan_tests::THIRD;
-use crate::analysis_tab_tests::{holds, page, turn};
+use crate::analysis_tab_tests::{holds, lacks, page, turn};
 use crate::host;
 use crate::link::frames::{FromClient, Position, ToClient};
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
-use crate::replay_ask_tests::{ask_of, marked_over, next, replaying, says};
+use crate::replay_ask_tests::{ask_of, id, marked_over, next, replaying, says, shows};
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, records};
 
@@ -52,6 +52,86 @@ async fn press(o: &Operated, session: &str, more: &[(&str, &str)]) -> (StatusCod
     (status, page)
 }
 
+/// bea's press, which asks the agent first how it stands.
+async fn begins(o: &mut Operated, session: &str, replay: Value) -> (StatusCode, String) {
+    let fields = [
+        ("run", THIRD),
+        ("turn", "t-2"),
+        ("act", "replay"),
+        ("unloads", "yes"),
+    ];
+    let (app, to, body) = (o.rig.app.clone(), uri(o, ""), form(&fields));
+    let session = session.to_owned();
+    let press = tokio::spawn(async move { send_as(&app, "POST", &to, Some(body), &session).await });
+    shows(o, replay).await;
+    let (status, _, page) = press.await.unwrap();
+    (status, page)
+}
+
+/// bea's replay stands: asked, the agent unloaded for it, and its stream taken.
+/// It is named by its session.
+async fn stands(o: &mut Operated) -> String {
+    let bea = o.bea_session.clone();
+    let (status, said) = begins(o, &bea, Value::Null).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    taken(o).await
+}
+
+/// The agent is unloaded for the replay that was asked for, and takes it.
+async fn taken(o: &mut Operated) -> String {
+    answers(o, "unload", json!({"kind": "left"}), 0).await;
+    let (ask, session, _) = ask_of(o).await;
+    let taken = answer("replay", replaying(&session, THIRD, 2), 0);
+    says(o, ask, Ok(taken)).await;
+    until(o, "0 of 2 turns").await;
+    session
+}
+
+/// The agent says how it stands, once it is asked after a load.
+async fn says_state(o: &mut Operated, state: &str) {
+    let state = json!({"kind": "state", "state": state, "replay": null});
+    answers(o, "show", state, 0).await;
+}
+
+/// The agent says how it stands, asked by the server.
+async fn is_now(o: &mut Operated, state: &str) {
+    let (listener, agent) = (o.rig.listener.clone(), id(o));
+    let heard = tokio::spawn(async move { listener.verb(&agent, "show").await });
+    says_state(o, state).await;
+    assert!(heard.await.unwrap().is_ok());
+}
+
+/// bea's press that loads the agent again, over the replay `session`, which
+/// asks the agent first how it stands.
+async fn presses_load(o: &mut Operated, session: &str, replay: Value) -> (StatusCode, String) {
+    let fields = [
+        ("run", THIRD),
+        ("turn", "t-2"),
+        ("act", "again"),
+        ("shown", session),
+    ];
+    let (app, to, body) = (o.rig.app.clone(), uri(o, ""), form(&fields));
+    let bea = o.bea_session.clone();
+    let press = tokio::spawn(async move { send_as(&app, "POST", &to, Some(body), &bea).await });
+    shows(o, replay).await;
+    let (status, _, said) = press.await.unwrap();
+    (status, said)
+}
+
+/// The same, taken.
+async fn loads(o: &mut Operated, session: &str, outcome: Value) {
+    let stands = json!({"session": session, "turns": 2, "done": 0, "outcome": outcome,
+        "source": {"session": "garden", "run": THIRD, "through": 2}});
+    let (status, said) = presses_load(o, session, stands).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+}
+
+/// Nothing is asked of the agent.
+async fn asks_nothing(o: &mut Operated) {
+    let (frames, _) = o.admin_con.frames_within(Duration::from_millis(100)).await;
+    assert!(frames.is_empty(), "{frames:?}");
+}
+
 /// The page once it holds `words`, within ten seconds.
 async fn until(o: &Operated, words: &str) -> String {
     let within = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -82,13 +162,14 @@ async fn answers(o: &mut Operated, verb: &str, said: Value, exit: i32) {
 /// A line of the trace of the replay that stands under `session`.
 async fn line(o: &mut Operated, seq: u64, session: &str, kind: &str, payload: Value) {
     let run = format!("{THIRD}-replay");
+    let (kind, turn) = kind.split_once(' ').unwrap_or((kind, ""));
     let event = TraceEvent {
         seq,
         mark: None,
         run: Some(run.clone()),
         turn: None,
         kind: Some(kind.into()),
-        raw: json!({"kind": kind, "session": session, "run": run, "wall_ms": 1, "payload": payload}),
+        raw: json!({"kind": kind, "session": session, "run": run, "turn": turn, "wall_ms": 1, "payload": payload}),
         replayed: false,
     };
     let position = Position {
@@ -128,7 +209,8 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
         ],
     );
 
-    let (status, said) = press(&o, &o.bea_session, &[("act", "replay"), ("unloads", "yes")]).await;
+    let bea = o.bea_session.clone();
+    let (status, said) = begins(&mut o, &bea, Value::Null).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
     holds(
         &shown(&o).await,
@@ -170,8 +252,8 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
     let again = format!("/workbench/analysis{again}").replace("&#38;", "&");
     let (status, same) = get(&o, &again, &o.bea_session).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{runs}\n{same}");
-    line(&mut o, 1, "another", "turn.closed", json!({})).await;
-    line(&mut o, 2, &session, "turn.closed", json!({})).await;
+    line(&mut o, 1, "another", "turn.closed t-1", json!({})).await;
+    line(&mut o, 2, &session, "turn.closed t-1", json!({})).await;
     until(&o, "1 of 2 turns").await;
     let (status, moved) = get(&o, &again, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK);
@@ -179,7 +261,7 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
     let parted = json!({"kind": "token_path", "position": 9, "recorded": 4, "recomputed": 5,
         "recorded_text": " basil", "recomputed_text": " thyme"});
     let outcome = json!({"outcome": {"kind": "diverged", "divergence": parted}});
-    line(&mut o, 3, &session, "replay.closed", outcome).await;
+    line(&mut o, 3, &session, "replay.closed", outcome.clone()).await;
     let words = "it wrote \" thyme\", and the first time \" basil\".";
     let ended = until(&o, words).await;
     holds(
@@ -191,11 +273,11 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
         "it reads again"
     );
 
-    let (status, said) = press(&o, &o.bea_session, &[("act", "again")]).await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
-    holds(&shown(&o).await, &["The replay's run is unloaded now"]);
+    loads(&mut o, &session, outcome["outcome"].clone()).await;
+    holds(&shown(&o).await, &["The replay is unloaded now"]);
     answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
     answers(&mut o, "load", json!({"kind": "ready"}), 0).await;
+    says_state(&mut o, "active").await;
     until(
         &o,
         &format!("The last replay: The model chose otherwise. At the first such place {words}"),
@@ -222,7 +304,8 @@ async fn nothing_is_replayed_where_the_agent_stays_up() {
         return;
     };
     let yes = [("act", "replay"), ("unloads", "yes")];
-    let (status, _) = press(&o, &o.bea_session, &yes).await;
+    let bea = o.bea_session.clone();
+    let (status, _) = begins(&mut o, &bea, Value::Null).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let not = json!({"kind": "activity_not_at_rest"});
     answers(&mut o, "unload", not, 1).await;
@@ -298,8 +381,8 @@ async fn the_conversation_in_progress_can_be_replayed() {
             "Unload the agent and replay",
         ],
     );
-    let yes = [("act", "replay"), ("unloads", "yes")];
-    let (status, said) = press(&o, &o.bea_session, &yes).await;
+    let bea = o.bea_session.clone();
+    let (status, said) = begins(&mut o, &bea, Value::Null).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
     answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
     until(&o, "The conversation is made ready now").await;
@@ -328,9 +411,12 @@ async fn the_conversation_in_progress_can_be_replayed() {
     stands_as(&o, &format!("{open}\n")).await;
     let later = "2026-12-30T08:00:00.000Z-a1-0000000000000004";
     crate::analysis_tab_tests::laid(&o, 4, later, &whole.replace(THIRD, later), "").await;
+    is_now(&mut o, "active").await;
+    let yes = [("act", "replay"), ("unloads", "yes")];
     let (status, said) = press(&o, &o.bea_session, &yes).await;
     assert_eq!(status, StatusCode::CONFLICT, "{said}");
     holds(&said, &["the trace that it needs has no end."]);
+    asks_nothing(&mut o).await;
 }
 
 /// The marked conversation's trace is `text`, committed.
@@ -347,4 +433,201 @@ async fn stands_as(o: &Operated, text: &str) {
         .execute(&o.rig.store().pool)
         .await
         .unwrap();
+}
+
+/// **No press of an old page stops a replay that stands**, the page having
+/// shown none, and none is begun beside it. The same press made twice leads to
+/// the one that it began. Who may not load the agent leaves no word on its
+/// page.
+///
+/// Perturbations: unload whatever stands for a new replay, or for a load whose
+/// page showed another; answer a double press with a refusal; or load on a
+/// press without the grant.
+#[tokio::test]
+async fn an_old_page_stops_no_replay() {
+    let Some(mut o) = marked_over("an_old_page_stops_no", &LINES).await else {
+        return;
+    };
+    let store = o.rig.store().clone();
+    let granted = host::grant_add(&store, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (cal, cal_session) = signed_in(&o.rig.app, &store, &mut authenticator(), "cal").await;
+    let granted = host::grant_add(&store, &cal, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (ada, bea) = (o.ada_session.clone(), o.bea_session.clone());
+    let named = |session: &str, turns: u64| {
+        json!({"session": session, "turns": turns, "done": 1, "outcome": null,
+               "source": {"session": "garden", "run": THIRD, "through": 2}})
+    };
+    // One that was begun on the appliance is known by the agent's word alone.
+    let (status, said) = begins(&mut o, &bea, named("by-hand", 9)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(
+        &said,
+        &["a replay stands on this agent already", "1 of 9 turns"],
+    );
+    asks_nothing(&mut o).await;
+    is_now(&mut o, "active").await;
+    let (status, said) = begins(&mut o, &bea, Value::Null).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let (status, said) = press(&o, &ada, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(&said, &["bea has a replay made ready on this server now"]);
+    // Her own press again leads to it, and asks the agent nothing.
+    let twice = [("act", "replay"), ("unloads", "yes")];
+    let (status, said) = press(&o, &bea, &twice).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let session = taken(&mut o).await;
+    until(&o, "0 of 2 turns").await;
+    let (status, said) = press(&o, &ada, &twice).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(
+        &said,
+        &["a replay stands on this agent already", "0 of 2 turns"],
+    );
+    let (status, said) = press(&o, &bea, &twice).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let (status, said) = press(&o, &ada, &[("act", "again")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(
+        &said,
+        &["this page showed something else than what stands now"],
+    );
+    let (status, said) = press(&o, &cal_session, &[("act", "again"), ("shown", &session)]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(&said, &["Your roles on this agent do not carry its load."]);
+    asks_nothing(&mut o).await;
+    assert!(o.rig.analysis.replays.again(&id(&o)).is_none());
+
+    // Another stands by now, which the page did not show.
+    let (status, said) = presses_load(&mut o, &session, named("by-hand", 9)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(
+        &said,
+        &["this page showed something else than what stands now"],
+    );
+    asks_nothing(&mut o).await;
+
+    // The page asks the agent where its last word is old.
+    let old = Duration::from_secs(3600);
+    o.rig.listener.age_replay_word(&id(&o), old);
+    let (app, to) = (o.rig.app.clone(), uri(&o, ""));
+    let read = tokio::spawn(async move { send_as(&app, "GET", &to, None, &ada).await });
+    shows(&mut o, named("by-hand", 8)).await;
+    let (_, _, page) = read.await.unwrap();
+    holds(&page, &["1 of 8 turns"]);
+    lacks(&page, &["The model loads"]);
+}
+
+/// **A load after a replay that failed is told until the agent runs**, and the
+/// question of a replay stands again then. A replay that was unloaded before
+/// its end was heard is not told as the one before it, and its own last line
+/// tells it still.
+///
+/// Perturbations: keep the failed load on the page, or tell it again after the
+/// next unload; tell a load that went through after a later one; begin a replay
+/// while the agent is being loaded; tell the outcome before it
+/// as the last one's; or take no line after the unload.
+#[tokio::test]
+async fn what_the_last_acts_came_to_is_told_as_it_was() {
+    let Some(mut o) = marked_over("what_the_last_acts_came", &LINES).await else {
+        return;
+    };
+    let bea = o.bea_session.clone();
+    let session = stands(&mut o).await;
+    // A line that lands late is of a turn that is counted already.
+    line(&mut o, 1, &session, "turn.closed t-2", json!({})).await;
+    until(&o, "2 of 2 turns").await;
+    line(&mut o, 2, &session, "turn.closed t-1", json!({})).await;
+    loads(&mut o, &session, Value::Null).await;
+    answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
+    until(&o, "The agent is loaded now").await;
+    let (status, said) = press(&o, &bea, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(
+        &said,
+        &["The agent is being loaded now, so no replay was begun."],
+    );
+    answers(&mut o, "load", json!({"kind": "gpu_busy", "card": 1}), 1).await;
+    says_state(&mut o, "unloaded").await;
+    let failed = until(&o, "The agent is loaded stopped").await;
+    holds(
+        &failed,
+        &[
+            "The replay is unloaded done",
+            "gpu_busy",
+            "was unloaded before this server heard how it came out",
+        ],
+    );
+    assert!(
+        failed.contains(">Load the agent again</button>"),
+        "{failed}"
+    );
+    line(
+        &mut o,
+        3,
+        &session,
+        "replay.closed",
+        json!({"outcome": {"kind": "certified"}}),
+    )
+    .await;
+    until(&o, "The last replay: Every word came out again.").await;
+
+    // It was loaded from its own page since, and later unloaded there.
+    for state in ["idle", "unloaded", "idle"] {
+        is_now(&mut o, state).await;
+        lacks(&shown(&o).await, &["gpu_busy", "The agent is loaded"]);
+    }
+    let asks = shown(&o).await;
+    holds(&asks, &["Unload the agent and replay"]);
+
+    // The next replay is no better known than it is, whatever the last was.
+    let next = stands(&mut o).await;
+    lacks(&shown(&o).await, &["The last replay"]);
+    loads(&mut o, &next, Value::Null).await;
+    answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
+    answers(&mut o, "load", json!({"kind": "ready"}), 0).await;
+    says_state(&mut o, "active").await;
+    let after = until(&o, "The agent is loaded done").await;
+    holds(
+        &after,
+        &[
+            "was unloaded before this server heard",
+            "The replay is unloaded done",
+        ],
+    );
+    lacks(&after, &["Every word came out again."]);
+    for state in ["unloaded", "idle"] {
+        is_now(&mut o, state).await;
+        lacks(&shown(&o).await, &["The agent is loaded"]);
+    }
+}
+
+/// **A page that was drawn while the agent was down unloads nothing**: its
+/// press says no word of an unload, and is refused where the agent runs by
+/// then. Where the appliance goes away, the page says that it hears nothing.
+///
+/// Perturbations: unload whatever the press says; or leave out the word that
+/// the appliance is away.
+#[tokio::test]
+async fn a_page_of_an_agent_that_was_down_unloads_nothing() {
+    let Some(mut o) = marked_over("a_page_of_an_agent_that_was_down", &LINES).await else {
+        return;
+    };
+    let (status, said) = press(&o, &o.bea_session, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let (ask, session, _) = ask_of(&mut o).await;
+    says(
+        &mut o,
+        ask,
+        Ok(answer("replay", json!({"kind": "agent_running"}), 1)),
+    )
+    .await;
+    until(&o, "a replay needs it unloaded").await;
+    asks_nothing(&mut o).await;
+    drop(session);
+
+    stands(&mut o).await;
+    o.admin_con.shut().await;
+    until(&o, "is not connected, so this page hears nothing").await;
 }

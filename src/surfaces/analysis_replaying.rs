@@ -7,6 +7,9 @@
 //! happened.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use askama::Template;
 use axum::Router;
@@ -20,15 +23,17 @@ use serde_json::Value;
 
 use super::analysis::Seams;
 use super::analysis_plan;
-use super::analysis_replay::{Begin, NO_UNLOAD, NOT_YOURS, begin, load_again, not_offered};
+use super::analysis_replay::{
+    Begin, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered,
+};
 use super::reading::{fault, live_ceiling, readable, readable_in_background};
 use super::setup::workbench::{Go, PartState};
 use super::talk::drawn_html;
 use super::unshown::plain;
 use crate::conversations::{self, Conversation};
-use crate::link::listener::{Asker, Listener, VerbError};
+use crate::link::listener::{Admission, Asker, Listener, VerbError};
 use crate::link::register::Agent;
-use crate::replay_ask::{Again, Came, Named, Outcome, Report, Seen, Stage, Stands, Step};
+use crate::replay_ask::{Again, Came, Named, Outcome, Reload, Report, Seen, Stage, Stands, Step};
 use crate::replay_stream::NOBODYS;
 use crate::store::identity::Author;
 use crate::store::{AgentId, Store};
@@ -59,6 +64,8 @@ struct Press {
     turn: Option<String>,
     /// The page said that the agent is unloaded first.
     unloads: Option<String>,
+    /// The replay that the page showed as standing, by its session.
+    shown: Option<String>,
 }
 
 pub(super) fn routes(seams: Seams, asker: Listener) -> Router<Store> {
@@ -121,6 +128,8 @@ struct View {
     /// What the main button does, `replay` or `again`.
     act: &'static str,
     unloads: bool,
+    /// The replay that stands ([`token`]).
+    shown: String,
     /// Something moves by itself, so the page reads again.
     polls: bool,
     go: Go,
@@ -156,6 +165,7 @@ struct Drawn {
     beside: Option<&'static str>,
     act: &'static str,
     unloads: bool,
+    shown: String,
     polls: bool,
 }
 
@@ -186,6 +196,7 @@ impl Page {
             Ok(read) => read,
             Err(answer) => return answer,
         };
+        self.hear(&id, HEARD, true).await;
         let read = async {
             let admin = store.is_admin(&session.person_id).await?;
             let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
@@ -199,7 +210,7 @@ impl Page {
         let mut status = StatusCode::OK;
         if let Some((of, why)) = refused {
             status = of;
-            view.said.insert(0, why);
+            view.said.insert(0, plain(&why));
         }
         let (now, go) = Now::of(&id, &ask, view);
         let page = ReplayPage {
@@ -223,6 +234,7 @@ impl Page {
             Ok(read) => read,
             Err(answer) => return answer,
         };
+        self.hear(&id, HEARD_AGAIN, false).await;
         let view = match self.view(&store, &session.person_id, &id, &ask).await {
             Ok((_, view)) => view,
             Err(e) => return fault(e),
@@ -270,19 +282,9 @@ impl Page {
         };
         let went = match (press.act.as_str(), &ask.run, &ask.turn) {
             ("again", ..) => {
-                let stands = !matches!(self.stands(&id), Named::None);
-                let began = load_again(
-                    &self.seams.replays,
-                    &self.asker,
-                    admission,
-                    by,
-                    id.clone(),
-                    stands,
-                );
-                match began {
-                    true => Ok(()),
-                    false => Err("The agent's load runs already.".to_owned()),
-                }
+                let shown = press.shown.unwrap_or_default();
+                let again = self.again(&store, admission, by, &id, &ask, &shown);
+                again.await
             }
             ("replay", Some(run), Some(turn)) => {
                 let found = conversations::called(&store, &id, std::slice::from_ref(run)).await;
@@ -318,6 +320,68 @@ impl Page {
         }
     }
 
+    /// **The agent's load on a press**: of the replay that the page showed and
+    /// of no other, and only where the person's grants carry each act.
+    async fn again(
+        &self,
+        store: &Store,
+        admission: Admission,
+        by: Asker,
+        id: &AgentId,
+        ask: &Ask,
+        shown: &str,
+    ) -> Result<(), String> {
+        if self.seams.replays.loads(id) {
+            return Ok(());
+        }
+        let mut stands = self.stands(id);
+        let unload = (stands != Named::None).then_some(("unload", NO_LOAD));
+        let needs = [Some(("load", NO_LOAD)), unload];
+        carried(store, &by, id, &needs).await?;
+        let other = "Nothing was asked, since this page showed something else than what stands now. Look at it as it is, and press again.";
+        if token(&stands) != shown {
+            return Err(other.to_owned());
+        }
+        // Its last word may be old, and no other replay is stopped for it.
+        if stands != Named::None {
+            hear(&self.asker, id).await?;
+            stands = self.stands(id);
+        }
+        if token(&stands) != shown {
+            return Err(other.to_owned());
+        }
+        if self.seams.replays.makes(id) {
+            return Err(
+                "A replay is made ready for this agent now, so it was not loaded.".to_owned(),
+            );
+        }
+        let row = store.agent(id).await.ok().flatten();
+        if stands == Named::None && row.is_some_and(|row| runs(&row)) {
+            return Err("The agent runs already.".to_owned());
+        }
+        let of = (ask.run.clone(), ask.turn.clone());
+        let (replays, asker) = (&self.seams.replays, &self.asker);
+        let unloads = stands != Named::None;
+        load_again(replays, asker, admission, by, id.clone(), unloads, of);
+        Ok(())
+    }
+
+    /// **The agent is asked how it stands** where its last word is older than
+    /// `than`: a replay may be begun on its appliance, and a line of a trace may
+    /// be lost. The page waits for the answer a little, or not at all.
+    async fn hear(&self, id: &AgentId, than: Duration, waits: bool) {
+        let old = self.seen(id).is_none_or(|seen| seen.at.elapsed() >= than);
+        let asks = self.asker.ceiling_carries(id, &["show"]) == Some(true);
+        if !old || !asks || !self.seams.replays.asks_anew(id, than) {
+            return;
+        }
+        let (asker, id) = (self.asker.clone(), id.clone());
+        let said = tokio::spawn(async move { asker.verb(&id, "show").await.is_ok() });
+        if waits {
+            let _ = tokio::time::timeout(HEARS, said).await;
+        }
+    }
+
     fn seen(&self, id: &AgentId) -> Option<Seen> {
         self.asker.replays_seen().borrow().get(id).cloned()
     }
@@ -341,25 +405,54 @@ impl Page {
         let stands = seen.as_ref().map_or(&Named::None, |seen| &seen.replay);
         let step = report.as_ref().map(|report| report.step.borrow().clone());
         let begins = step.is_some_and(|step| !matches!(step, Step::Came(..)));
-        let loads = matches!(again, Some(Again::Unloading | Again::Loading));
-        let mut view = if loads || (*stands == Named::None && again_failed(&again)) {
-            View::of_load(again.as_ref(), may_load(&granted, &row, false))
+        let loads = self.seams.replays.loads(id);
+        let mut view = if let Some(again) = again.as_ref().filter(|_| loads) {
+            View::of_load(again)
         } else if begins || *stands != Named::None {
             // A report of an earlier replay says nothing of the one that
-            // stands, which the host's own hand may have begun.
+            // stands, which another hand may have begun.
             let ours = report.as_ref().filter(|report| {
                 begins || matches!(stands, Named::Stands(s) if report.names(&s.session))
             });
             let mut view = View::of_replay(ours, stands, begins);
             view.offer_load(may_load(&granted, &row, true));
-            if let Some(Again::Failed(_, why)) = &again {
-                view.said.push(why.clone());
+            if !row.admin.connected {
+                view.said.push("The agent's appliance is not connected, so this page hears nothing of the replay until it is.".to_owned());
+            }
+            if let Some(Again::Failed(_, why)) = again.as_ref().map(|again| again.step().0) {
+                view.said.push(plain(&why));
             }
             view
         } else {
-            self.question(store, &granted, &row, id, ask, report.as_ref())
-                .await?
+            let mut view = self
+                .question(store, &granted, &row, id, ask, report.as_ref())
+                .await?;
+            // **The load after a replay is told until the agent stands
+            // otherwise**, a failure to everyone and a success on its own page.
+            if let Some(again) = &again {
+                let own = again.of == (ask.run.clone(), ask.turn.clone());
+                let ((step, at), stood) = (again.step(), self.asker.stood(id));
+                let since = |heard: Option<Instant>| heard.is_some_and(|heard| heard > at);
+                let failed = matches!(step, Again::Failed(..)) && !since(stood.ran);
+                if failed || (step == Again::Loaded && !since(stood.unloaded) && own) {
+                    view.steps = View::of_load(again).steps;
+                }
+                if failed && own {
+                    view.beside = None;
+                    view.act = "again";
+                    view.go = Go::Submit(AGAIN);
+                    view.offer_load(may_load(&granted, &row, false));
+                }
+            }
+            if seen.is_none() {
+                view.said.push(
+                    "This server has not heard yet whether a replay stands on this agent."
+                        .to_owned(),
+                );
+            }
+            view
         };
+        view.shown = token(stands);
         let of = match (stands, &report) {
             (Named::Stands(stands), _) => Some((stands.source.run.clone(), stands.source.through)),
             (_, Some(report)) if begins || loads => {
@@ -381,12 +474,21 @@ impl Page {
             let at = report.at.format("%H:%M UTC");
             view.said.push(format!("{who} asked for it at {at}."));
         }
-        // What the last one came to is said past its unload.
-        let ended = seen.and_then(|seen| seen.ended);
+        // What the last one came to is said past its unload, on its own page.
+        let ended = seen.as_ref().and_then(|seen| seen.ended.as_ref());
+        let of_page = |stood: &Stands| {
+            let turn = ask.turn.as_deref().map_or(0, number);
+            ask.run.is_none()
+                || (ask.run.as_ref(), turn) == (Some(&stood.source.run), stood.source.through)
+        };
         if view.ended.is_none()
-            && let Some(outcome) = ended.as_ref().and_then(|stands| stands.outcome.as_ref())
+            && !begins
+            && let Some(ended) = ended.filter(|ended| of_page(ended))
         {
-            view.ended = Some(format!("The last replay: {}", said_of(outcome).1));
+            view.ended = Some(match &ended.outcome {
+                Some(outcome) => format!("The last replay: {}", said_of(outcome).1),
+                None => "The last replay was unloaded before this server heard how it came out. Its conversation on the Analysis tab says what its trace holds.".to_owned(),
+            });
         }
         Ok((row, view))
     }
@@ -402,7 +504,7 @@ impl Page {
         report: Option<&Report>,
     ) -> anyhow::Result<View> {
         let mut view = View::empty();
-        let runs = row.load_state.as_deref().is_some_and(|s| s != "unloaded");
+        let runs = runs(row);
         if row.load_state.as_deref() == Some("unloaded") {
             view.said.push("The agent is unloaded now.".to_owned());
             if may_load(granted, row, false).is_none() {
@@ -410,7 +512,9 @@ impl Page {
             }
         }
         let (Some(run), Some(turn)) = (&ask.run, &ask.turn) else {
-            view.said.push("No replay stands on this agent.".to_owned());
+            if self.seen(id).is_some() {
+                view.said.push("No replay stands on this agent.".to_owned());
+            }
             view.go = Go::Link {
                 words: "Pick a turn",
                 href: format!("/workbench/analysis/{id}"),
@@ -446,7 +550,10 @@ impl Page {
         }
         view.go = match held {
             None => Go::Submit(words),
-            Some(why) => Go::Held { words, why },
+            Some(why) => Go::Held {
+                words,
+                why: plain(&why),
+            },
         };
         Ok(view)
     }
@@ -478,8 +585,27 @@ impl Page {
 
 const NOT_KEPT: &str = "The trace of this conversation is not kept any more.";
 
-fn again_failed(again: &Option<Again>) -> bool {
-    matches!(again, Some(Again::Failed(..)))
+const NO_LOAD: &str =
+    "Your roles on this agent do not carry its load. A person whose roles do can load it here.";
+
+/// How old the agent's last word may be when the page is opened, and while a
+/// page follows a replay.
+const HEARD: Duration = Duration::from_secs(10);
+const HEARD_AGAIN: Duration = Duration::from_secs(60);
+/// How long the page waits for that word.
+const HEARS: Duration = Duration::from_secs(2);
+
+fn runs(row: &Agent) -> bool {
+    row.load_state.as_deref().is_some_and(|s| s != "unloaded")
+}
+
+/// What a page says that it showed: the session of the replay that stands.
+fn token(stands: &Named) -> String {
+    match stands {
+        Named::None => String::new(),
+        Named::Stands(stands) => stands.session.clone(),
+        Named::Unread => "not read".to_owned(),
+    }
 }
 
 /// Why the person cannot load the agent again, by their roles and by what the
@@ -489,9 +615,7 @@ fn may_load(granted: &BTreeSet<String>, row: &Agent, unloads: bool) -> Option<&'
     let needs = [Some("load"), unloads.then_some("unload")];
     let has = |of: &dyn Fn(&str) -> bool| needs.into_iter().flatten().all(of);
     if !has(&|verb| granted.contains(verb)) {
-        Some(
-            "Your roles on this agent do not carry its load. A person whose roles do can load it here.",
-        )
+        Some(NO_LOAD)
     } else if !row.admin.connected {
         Some("The agent's appliance is not connected.")
     } else if !has(&|verb| ceiling.iter().any(|c| c == verb)) {
@@ -567,6 +691,7 @@ impl Now {
                 beside: view.beside,
                 act: view.act,
                 unloads: view.unloads,
+                shown: view.shown,
                 polls: view.polls,
             },
         };
@@ -577,7 +702,7 @@ impl Now {
 impl Report {
     /// Whether the replay under `session` is this one's, a name drawn anew
     /// among them.
-    fn names(&self, session: &str) -> bool {
+    pub(super) fn names(&self, session: &str) -> bool {
         let of = match &*self.step.borrow() {
             Step::Came(_, Came::Stands { session, .. }) => session.clone(),
             _ => self.session.clone(),
@@ -596,6 +721,7 @@ impl View {
             beside: None,
             act: "replay",
             unloads: false,
+            shown: String::new(),
             polls: false,
             go: Go::Submit(REPLAY),
         }
@@ -642,38 +768,34 @@ impl View {
     }
 
     /// The steps of the load after a replay.
-    fn of_load(again: Option<&Again>, not: Option<&'static str>) -> View {
+    fn of_load(again: &Reload) -> View {
         let mut view = View::empty();
         view.act = "again";
-        let (at, failed) = match again {
-            Some(Again::Failed(stage, why)) => (*stage, Some(why.clone())),
-            Some(Again::Unloading) => (Stage::Unload, None),
-            _ => (Stage::Load, None),
+        let (at, failed) = match again.step().0 {
+            Again::Failed(stage, why) => (Some(stage), Some(plain(&why))),
+            Again::Unloading => (Some(Stage::Unload), None),
+            Again::Loading => (Some(Stage::Load), None),
+            Again::Loaded => (None, None),
         };
         let line = |name, stage: Stage, waits: &str| {
-            let (state, said) = match (stage.cmp(&at), &failed) {
-                (std::cmp::Ordering::Less, _) => (PartState::Done, String::new()),
-                (std::cmp::Ordering::Equal, Some(why)) => (PartState::Failed, why.clone()),
-                (std::cmp::Ordering::Equal, None) => (PartState::Now, waits.to_owned()),
-                (std::cmp::Ordering::Greater, _) => (PartState::Waits, String::new()),
+            let (state, said) = match (at.map(|at| stage.cmp(&at)), &failed) {
+                (None | Some(std::cmp::Ordering::Less), _) => (PartState::Done, String::new()),
+                (Some(std::cmp::Ordering::Equal), Some(why)) => (PartState::Failed, why.clone()),
+                (Some(std::cmp::Ordering::Equal), None) => (PartState::Now, waits.to_owned()),
+                (Some(std::cmp::Ordering::Greater), _) => (PartState::Waits, String::new()),
             };
             Line { name, state, said }
         };
-        view.steps = vec![
-            line("The replay's run is unloaded", Stage::Unload, ""),
-            line("The agent is loaded", Stage::Load, LOADS),
-        ];
-        view.polls = failed.is_none();
-        view.go = match (failed, not) {
-            (None, _) => Go::Held {
-                words: AGAIN,
-                why: "The load runs by itself. You can leave this page.".to_owned(),
-            },
-            (Some(_), Some(why)) => Go::Held {
-                words: AGAIN,
-                why: why.to_owned(),
-            },
-            (Some(_), None) => Go::Submit(AGAIN),
+        if again.unloads {
+            let name = "The replay is unloaded";
+            view.steps.push(line(name, Stage::Unload, ""));
+        }
+        view.steps
+            .push(line("The agent is loaded", Stage::Load, LOADS));
+        view.polls = true;
+        view.go = Go::Held {
+            words: AGAIN,
+            why: "The load runs by itself. You can leave this page.".to_owned(),
         };
         view
     }
@@ -692,7 +814,7 @@ impl View {
     }
 }
 
-const LOADS: &str = "The model moves into the cards. This can take some minutes.";
+const LOADS: &str = "The model moves into the graphics cards. This can take some minutes.";
 
 /// **The replay's steps**: the start's as this server saw them, and the turns
 /// as the agent tells them. Without a report, as after this server's own
@@ -807,7 +929,7 @@ fn said_of(outcome: &Outcome) -> (PartState, String) {
             };
             (
                 PartState::Failed,
-                format!("It could not be judged, which is no difference between the two. {why}"),
+                format!("It could not be judged. That does not mean that the two differ. {why}"),
             )
         }
         "stopped" => (
@@ -853,7 +975,7 @@ mod tests {
             ),
             (
                 json!({"kind": "abandoned", "reason": refused}),
-                "could not be judged, which is no difference between the two. The agent says: other weights",
+                "could not be judged. That does not mean that the two differ. The agent says: other weights",
             ),
             (
                 json!({"kind": "abandoned", "reason": {"kind": "replay_ask_unanswered"}}),

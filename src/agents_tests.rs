@@ -39,6 +39,8 @@ pub(crate) struct Rig {
     authority: Arc<Authority>,
     pub(crate) listener: Listener,
     handover: Handover,
+    /// The Analysis tab's seams, the page's own.
+    pub(crate) analysis: crate::surfaces::analysis::Seams,
     pub(crate) app: axum::Router,
 }
 
@@ -236,8 +238,11 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         policy.clone(),
     );
     let analysis = gate::guard(
-        crate::surfaces::script_policy(crate::surfaces::analysis::routes(marking.clone()))
-            .with_state(fresh.store.clone()),
+        crate::surfaces::script_policy(crate::surfaces::analysis::routes(
+            marking.clone(),
+            listener.clone(),
+        ))
+        .with_state(fresh.store.clone()),
         policy.clone(),
     );
     let app = app(&fresh.store, Some(passkeys()))
@@ -252,6 +257,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         authority,
         listener,
         handover,
+        analysis: marking,
         app,
     })
 }
@@ -734,6 +740,11 @@ impl Connector {
             Ok(0) | Err(_) => None,
             Ok(_) => serde_json::from_str(line.trim_end()).ok(),
         }
+    }
+
+    /// Close this end, as an admin-con that stops.
+    pub(crate) async fn shut(&mut self) {
+        let _ = self.writer.shutdown().await;
     }
 
     pub(crate) async fn recv(&mut self) -> Option<ToClient> {

@@ -266,7 +266,7 @@ pub(crate) async fn records_on(rig: &Rig, karl: &str) -> Vec<Record> {
         "SELECT audit_id, person_id, method, action, answers, outcome, refusal FROM audit \
          WHERE principal = 'person' AND target_kind = 'agent' AND target_id = $1 \
          AND action IN ('show', 'validate', 'load', 'unload', 'stop', 'save-point', \
-         'restore', 'force-unload', 'turn') ORDER BY at, audit_id",
+         'restore', 'force-unload', 'turn', 'replay') ORDER BY at, audit_id",
     )
     .bind(karl)
     .fetch_all(&rig.store().pool)
@@ -2655,6 +2655,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         .chain(crate::store::identity::MOVE_LINES)
         .chain(crate::store::identity::HOLD_LINES)
         .chain(crate::store::identity::FACE_LINES)
+        .chain(crate::store::identity::REPLAY_LINES)
         .collect();
     for &line in &posted {
         assert!(

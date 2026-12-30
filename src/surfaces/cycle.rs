@@ -119,6 +119,8 @@ pub const TALK_NOT_CARRIED: &str =
 /// Why: gate-con is not connected.
 pub const TALK_NOT_CONNECTED: &str =
     "No turn: gate-con is not connected, so the agent takes no turn now.";
+/// Why: a replay stands, which takes no message (Spec 6.8).
+pub const TALK_REPLAYS: &str = "No turn: a replay stands on this agent. It takes one again once it is loaded after the replay.";
 /// **The shared-conversation note** (Spec 2.13), where more than one
 /// enabled person holds `turn` on the agent, in the agent page's words.
 pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";
@@ -1104,11 +1106,14 @@ pub(crate) async fn page_said(
         opened
     };
     let (mark_class, mark) = mark_said(row.load_state.as_deref());
-    let chat_why = talk_said(
-        row.admin_alone(),
-        granted.contains("turn"),
-        row.gate.connected,
-    );
+    let chat_why = match super::analysis_replaying::holds_talk(&seams.asker, &id) {
+        true => Some(TALK_REPLAYS),
+        false => talk_said(
+            row.admin_alone(),
+            granted.contains("turn"),
+            row.gate.connected,
+        ),
+    };
     let held = super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now());
     let window_held = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let mut stream = format!("/agents/{agent}/cycle/stream?after={}", turn.cursor);
@@ -1724,5 +1729,18 @@ mod tests {
         assert_eq!(mark_said(Some("unloaded")).0, " hold");
         assert_eq!(mark_said(Some("loaded")).1, "live: loaded");
         assert_eq!(mark_said(None).1, "load state not read");
+    }
+
+    /// **Why Talk to the agent's tab holds no composer**, in the agent page's
+    /// order (Spec 2.13): gate-con not made first, then no `turn`, then
+    /// gate-con not connected; with all three met, the composer.
+    #[test]
+    fn the_talk_tabs_reasons_take_the_agent_pages_order() {
+        assert_eq!(talk_said(true, false, false), Some(TALK_NO_GATE));
+        assert_eq!(talk_said(true, true, true), Some(TALK_NO_GATE));
+        assert_eq!(talk_said(false, false, true), Some(TALK_NOT_CARRIED));
+        assert_eq!(talk_said(false, false, false), Some(TALK_NOT_CARRIED));
+        assert_eq!(talk_said(false, true, false), Some(TALK_NOT_CONNECTED));
+        assert_eq!(talk_said(false, true, true), None);
     }
 }

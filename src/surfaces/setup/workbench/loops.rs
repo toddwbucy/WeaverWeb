@@ -218,7 +218,7 @@ pub(super) async fn stage(
         (_, None) => Some("The agent's row could not be read.".to_owned()),
         (Some(_), Some(_)) if read.is_none() => None,
         (Some(seams), Some(row)) => {
-            let (install, _) = crate::surfaces::loop_install::views(
+            let (install, _) = crate::surfaces::cycle_loops::views(
                 &store.verbs_on(person, agent).await?,
                 true,
                 seams.asker.takes_loops(agent),

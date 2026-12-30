@@ -1,0 +1,5 @@
+{#- The page of a replay read again: what moves, its heading, and the main
+    button swapped into the foot. -#}
+{% include "analysis_replay_now.html" %}
+<h2 id="replay-of" hx-swap-oob="true">{{ now.view.heading }}</h2>
+{% include "workbench_go.html" %}

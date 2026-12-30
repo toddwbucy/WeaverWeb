@@ -311,9 +311,10 @@ fn read_bytes(answer: Answer, which: &str) -> Result<Vec<u8>, Said> {
     }
 }
 
-/// **What a save under a name no step bears is refused with** (the board
-/// as the business process, child 5).
-pub const NO_STEP_DRAWN: &str = "No step on the board bears this name: draw the step first, or accept Claude Code's proposed diagram, then save its code.";
+/// **What a save or a draft under a name no step bears is refused with**,
+/// here and on the drafts page (`loop_hand`): no page draws a step, so no
+/// object of a new name is made here (the operator's word of 2026-12-30).
+pub const NO_STEP_DRAWN: &str = "This loop has no step of this name. No new step can be made here. Change a step that is here, or save a whole loop as a wire file.";
 
 /// A refusal of the pair's: 422, nothing saved.
 fn unsaved(why: impl std::fmt::Display) -> Said {
@@ -595,14 +596,14 @@ async fn landed(
             &first,
         )
         .await;
-    // **A saved version is shown selected on the board** (act J3, child 3),
-    // so its panel, with its Test, is the page the save lands on.
+    // **A saved version lands on the panes page**, whose objects pane
+    // holds its Test.
     match saved {
         Ok(Saved::Done { .. }) => (
             StatusCode::SEE_OTHER,
             [(
                 header::LOCATION,
-                format!("/agents/{agent}/loop?object={object_id}#board"),
+                super::loop_page::PANES_PATH.replace("{agent}", &agent),
             )],
         )
             .into_response(),
@@ -710,7 +711,7 @@ async fn test(
                     StatusCode::SEE_OTHER,
                     [(
                         header::LOCATION,
-                        format!("/agents/{agent}/loop?object={}#board", version.object_id),
+                        super::loop_page::PANES_PATH.replace("{agent}", &agent),
                     )],
                 )
                     .into_response(),

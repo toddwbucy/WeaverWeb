@@ -19,11 +19,11 @@ use crate::claude_conversation_tests::{Turns, ended, rigged, turn};
 use crate::host;
 use crate::state_value::{ENTRIES_MOST, Shape, written};
 use crate::store::audit::Target;
-use crate::store::loop_object_tests::session_of;
 use crate::store::state::{
     self, CONFIRM, DECLARE, DISCARD, DRAFT, FromClaude, PersonSource, RETIRE, REVISE, Revision,
     SeedEntry, Source, Wrote,
 };
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::verbs_tests::operated;
 

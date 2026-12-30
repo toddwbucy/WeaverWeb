@@ -25,6 +25,7 @@ use crate::store::identity::is_agent_id;
 use crate::store::trace_setting::{self, Changed, Outcome, TraceSetting};
 use crate::store::{AgentId, Store};
 use crate::surfaces::reading::{Seams, fault, in_place, not_found, readable, session_of, when};
+use crate::trace_facts::{Replay, ReplayKind};
 
 /// The audit's action for a person's change of the two settings, the
 /// action D1's store write names.
@@ -618,6 +619,8 @@ pub(super) async fn change(
 pub(super) struct RunLine {
     run_n: u64,
     run_id: String,
+    /// That it is a replay, and of what; empty for a conversation.
+    replay: String,
     started: String,
     size: String,
     on_full: String,
@@ -668,6 +671,11 @@ fn run_line(run: RunRow, feed_closed: bool) -> RunLine {
         }),
         run_n: run.run_n,
         run_id: run.run_id.unwrap_or_default(),
+        replay: run
+            .facts
+            .replay
+            .as_ref()
+            .map_or_else(String::new, replay_said),
         started: run.started.unwrap_or_default(),
         size: run
             .buffer
@@ -681,6 +689,18 @@ fn run_line(run: RunRow, feed_closed: bool) -> RunLine {
             (None, false) => "open".to_owned(),
         },
         bytes: run.file_bytes,
+    }
+}
+
+/// What a replay is, in words. No page shows its text as an answer.
+fn replay_said(replay: &Replay) -> String {
+    match (replay.kind, &replay.source) {
+        (ReplayKind::Replay, Some((run, turn))) => format!("A replay of {run}, up to turn {turn}."),
+        (ReplayKind::Replay, None) => "A replay of an earlier conversation.".to_owned(),
+        (ReplayKind::PlayOn, Some((run, turn))) => {
+            format!("Played on from {run} after turn {turn}.")
+        }
+        (ReplayKind::PlayOn, None) => "Played on from an earlier conversation.".to_owned(),
     }
 }
 
@@ -841,6 +861,9 @@ fn place_refused() -> Response {
     )
         .into_response()
 }
+
+/// A pack is deleted whole, on a page of its own (Spec 7.13).
+const IN_PACK: &str = "the run is in a pack, or is being packed: it is not dropped by itself";
 
 /// The audit's action for a person's drop of a run's trace.
 pub(super) const DROP_ACTION: &str = "trace_drop";
@@ -1037,6 +1060,9 @@ pub(super) async fn drop_run(
     if run.dropped.is_some() {
         return (StatusCode::CONFLICT, "the run's trace is dropped already").into_response();
     }
+    if run.packed.is_some() {
+        return (StatusCode::CONFLICT, IN_PACK).into_response();
+    }
     if !run.is_closed() {
         return (
             StatusCode::CONFLICT,
@@ -1150,6 +1176,7 @@ pub(super) async fn drop_run(
             (Dropped::Already, _) => {
                 (StatusCode::CONFLICT, "the run's trace is dropped already").into_response()
             }
+            (Dropped::InPack, _) => (StatusCode::CONFLICT, IN_PACK).into_response(),
         },
         Ok(Ok(Ok(Err(e)))) => fault(e),
         // The writer, stopping, closed the record and dropped the answer.

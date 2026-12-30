@@ -175,9 +175,6 @@ pub enum Target<'a> {
     /// An undo on the loop's drawing, by its row's own identity (`bu-`)
     /// (Spec 6.3, migration `0060`).
     Undo(&'a str),
-    /// A person's act on a diagram Claude Code proposed, by its row's own
-    /// identity (`pa-`) (Spec 6.3, migration `0061`).
-    Proposal(&'a str),
     /// A turn of an agent's conversation with Claude Code, by its own
     /// identity (`ct-`), for the server's follow of it (Spec 2.16,
     /// migration `0052`).
@@ -239,7 +236,6 @@ impl Target<'_> {
             Target::Wire(_) => "wire",
             Target::Removal(_) => "removal",
             Target::Undo(_) => "undo",
-            Target::Proposal(_) => "proposal",
             Target::Turn(_) => "turn",
             Target::AppPrompt => "app_prompt",
             Target::ClaudeMode => "claude_mode",
@@ -277,7 +273,6 @@ impl Target<'_> {
             | Target::Wire(id)
             | Target::Removal(id)
             | Target::Undo(id)
-            | Target::Proposal(id)
             | Target::SystemPrompt(id)
             | Target::StateEntry(id)
             | Target::StateDraft(id)

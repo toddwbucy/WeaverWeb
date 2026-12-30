@@ -1532,8 +1532,8 @@ pub(super) struct Placed {
 /// asks (Spec 7.6), without the move's two lines, which the schema's
 /// page alone asks (Spec 7.9), without a held turn's two answers,
 /// which go by the `held_turn` frame alone (the operator contract's
-/// section 8.17), and without the faces' three lines, each asked by a
-/// frame of its own (Spec 7.12); never by the page's plain forms.
+/// section 8.17), without the faces' three lines, each asked by a
+/// frame of its own (Spec 7.12), and without a replay (Spec 7.16); never by the page's plain forms.
 fn lifecycle(verb: &str) -> bool {
     verb != "turn"
         && !crate::store::identity::LOOP_LINES.contains(&verb)
@@ -1542,6 +1542,7 @@ fn lifecycle(verb: &str) -> bool {
         && !crate::store::identity::MOVE_LINES.contains(&verb)
         && !crate::store::identity::HOLD_LINES.contains(&verb)
         && !crate::store::identity::FACE_LINES.contains(&verb)
+        && !crate::store::identity::REPLAY_LINES.contains(&verb)
         && VOCABULARY.contains(&verb)
 }
 
@@ -1851,6 +1852,9 @@ async fn act(
     }
 }
 
+/// Why a turn is not taken while the first one of a talk that plays on waits.
+const FIRST_WAITS: &str = "this agent goes on with a talk from an earlier turn, and the first message of it is still on its way. Send yours once that one has gone";
+
 /// **The ask itself, as [`act`] and the Workbench's Talk place it** (Spec
 /// 2.13, 6.6): every check, the record and the answer, or the refusal drawn
 /// for the pane that asked.
@@ -1923,6 +1927,18 @@ pub(super) async fn asked(
         Ok(None) => return Err(refusal_of(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned())),
         Err(e) => return Err(fault(e)),
     };
+    // **The first message of a talk that plays on goes before any other**
+    // (Spec 6.8). Said to who may send one alone; the ask itself refuses
+    // anybody else, as at any time.
+    if turn && seams.asker.waits_first(&id) {
+        match store.verbs_on(&session.person_id, &id).await {
+            Ok(verbs) if verbs.contains("turn") => {
+                return Err(refusal_of(StatusCode::CONFLICT, FIRST_WAITS.to_owned()));
+            }
+            Ok(_) => {}
+            Err(e) => return Err(fault(e)),
+        }
+    }
     let asker = Asker {
         session_id: session.session_id,
         person_id: session.person_id.clone(),

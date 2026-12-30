@@ -32,6 +32,7 @@ use crate::link::register::Agent;
 use crate::past_talk::{self, Answer, Past, PastTurn, TurnKey, sentence};
 use crate::row_change::{ROWS_MOST, RowChange};
 use crate::store::Store;
+use crate::trace_facts::ReplayKind;
 use crate::traceview::TraceEvent;
 
 /// The composer's button.
@@ -169,6 +170,9 @@ struct NowAsk {
     /// What the page says of a lost memory ([`lost_said`]).
     #[serde(default)]
     lost: String,
+    /// The page was drawn while a replay stood, so it holds no composer.
+    #[serde(default)]
+    replays: bool,
 }
 
 /// **A turn's place on the page asks for what became of the turn.**
@@ -264,6 +268,8 @@ struct Now {
     no_stop: Option<&'static str>,
     seen: String,
     go: String,
+    /// The page holds no composer, since a replay stands.
+    replays: bool,
 }
 
 #[derive(Template)]
@@ -279,6 +285,8 @@ struct TalkPage {
     runs: Vec<RunView>,
     /// What the past says of itself, each line where it holds.
     past_said: Vec<&'static str>,
+    /// The talk plays on from an earlier turn.
+    on: Option<String>,
     shared: bool,
     wait: u64,
     held: Option<super::held::HeldPanel>,
@@ -368,7 +376,9 @@ fn lets_force(row: &Agent) -> bool {
 /// agent's newest run: nothing, that it was unloaded so, or that it serves
 /// on, with the forced unload where the person may ask it and otherwise why
 /// it is not offered. The window holds a new run's lines before the catalog
-/// names the run, so a run it names after the lost one ends the loss.
+/// names the run, so a run it names after the lost one ends the loss. **A
+/// recorded run that is fed again or played on ends it only while it stands**
+/// (Spec 7.13), since it leaves the agent as it was.
 async fn lost_said(
     store: &Store,
     person: &str,
@@ -378,11 +388,13 @@ async fn lost_said(
     let Some(lost) = store.state_lost(&row.agent_id).await? else {
         return Ok(Lost(""));
     };
-    let lives = events.iter().rev().find_map(|e| e.run.as_deref());
+    let down = standing(row) == "down";
+    let mut runs = events.iter().rev().filter_map(|e| e.run.as_deref());
+    let lives = runs.find(|run| !down || ReplayKind::named(run).is_none());
     if lost.is_some() && lives.is_some() && lost.as_deref() != lives {
         return Ok(Lost(""));
     }
-    Ok(Lost(if standing(row) == "down" {
+    Ok(Lost(if down {
         "down"
     } else if !row.admin.connected {
         "away"
@@ -526,13 +538,33 @@ fn view(turn: PastTurn, again: Option<String>) -> TurnView {
     }
 }
 
+/// What is said of a talk that plays on, for as long as it stands.
+fn on_from(turn: u64) -> String {
+    format!(
+        "This talk goes on from turn {turn} of an earlier conversation. {} The agent remembers nothing of it once it is loaded again.",
+        crate::replay_stream::TOOLS_SAID
+    )
+}
+
+/// Why nobody can talk to an agent that a replay stands on.
+const REPLAYS: &str =
+    "A replay stands on this agent. You can talk to it again once it is loaded after the replay.";
+
 /// **What the person may do now**: the composer's button, and the Stop's
 /// reason where it is not theirs. Presentation: each ask checks again.
 async fn may(
     store: &Store,
     person: &str,
     row: &Agent,
+    replays: bool,
 ) -> anyhow::Result<(Go, Option<&'static str>)> {
+    if replays {
+        let go = Go::Held {
+            words: SEND,
+            why: REPLAYS.to_owned(),
+        };
+        return Ok((go, None));
+    }
     let granted = store.verbs_on(person, &row.agent_id).await?;
     let unloaded = unloaded(row);
     let go = if unloaded && granted.contains("load") && !row.admin_alone() {
@@ -590,13 +622,14 @@ fn now_of(
     go: &Go,
     no_stop: Option<&'static str>,
     lost: Lost,
+    replays: bool,
 ) -> Now {
     let held = match go {
         Go::Held { why, .. } => why.as_str(),
         Go::Link { href, .. } => href.as_str(),
         Go::Submit(_) => "",
     };
-    let down = unloaded(row);
+    let down = unloaded(row) && !replays;
     let short =
         |state: String| crate::link::admin_service::sha256_hex(state.as_bytes())[..16].to_owned();
     // Why there is no Stop is drawn only while a turn runs.
@@ -609,6 +642,7 @@ fn now_of(
         down,
         stands: standing(row),
         lost: lost.0,
+        replays,
         no_stop,
         seen: short(state.unwrap_or_default()),
         go: short(held.to_owned()),
@@ -632,12 +666,27 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Ok(read) => read,
         Err(answer) => return answer,
     };
+    let replays = super::analysis_replaying::holds_talk(&seams.asker, &id);
     let read = async {
         let row = store
             .agent(&id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
-        let past = past_talk::read(&store, &seams.cfg.trace_store, &id).await?;
+        let dir = &seams.cfg.trace_store;
+        let mut past = past_talk::read(&store, dir, &id).await?;
+        // A talk that plays on is in no list of conversations, so its own run
+        // is read beside them, last.
+        let on = super::analysis_replaying::talk_from(&seams.asker, &id);
+        // Its trace may be caught late, and another may have played on from the
+        // same turn before.
+        if let Some((stands, named)) = &on {
+            let of = &stands.source;
+            let run = store.played_on(&id, &of.run, of.through).await?;
+            if let Some(run) = run.filter(|run| run.run_id == *named) {
+                past.runs.extend(past_talk::of_run(dir, &id, &run).await?);
+            }
+        }
+        let on = on.map(|(stands, _)| on_from(stands.source.through));
         let kept = store.latest_feed(&id).await?.is_some();
         // Said of the loop that serves, and of one Weaver Web knows alone:
         // what another loop does with earlier turns is its writer's to say.
@@ -653,22 +702,36 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         let admin = store.is_admin(&session.person_id).await?;
         let (tabs, side) = stands(&store, &session.person_id, &row).await?;
         let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
-        let (go, no_stop) = may(&store, &session.person_id, &row).await?;
+        let (go, no_stop) = may(&store, &session.person_id, &row, replays).await?;
         let granted = store.verbs_on(&session.person_id, &id).await?;
         let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
         let lost = lost_said(&store, &session.person_id, &row, &events).await?;
         Ok::<_, anyhow::Error>((
-            row, past, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop, granted,
-            lost,
+            row, past, on, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop,
+            granted, lost,
         ))
     };
-    let (row, past, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop, granted, lost) =
-        match read.await {
-            Ok(read) => read,
-            Err(e) => return fault(e),
-        };
+    let (
+        row,
+        past,
+        on,
+        kept,
+        remembers,
+        shared,
+        admin,
+        side,
+        tabs,
+        chrome,
+        go,
+        no_stop,
+        granted,
+        lost,
+    ) = match read.await {
+        Ok(read) => read,
+        Err(e) => return fault(e),
+    };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
-    let running = in_flight(&events, &row);
+    let running = in_flight(&events, &row).filter(|_| !replays);
     let (runs, mut past_said) = drawn_past(past, kept, id.as_str(), running.as_ref(), &events);
     if !runs.is_empty() {
         past_said.extend(remembers);
@@ -682,10 +745,11 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         tabs,
         runs,
         past_said,
+        on,
         shared: shared && matches!(go, Go::Submit(_)),
         wait: seams.asker.silence().as_secs(),
         held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
-        now: now_of(&row, running.as_ref(), &go, no_stop, lost),
+        now: now_of(&row, running.as_ref(), &go, no_stop, lost, replays),
         lost,
         go,
         swapped: false,
@@ -764,12 +828,17 @@ async fn now(
         Ok(read) => read,
         Err(answer) => return answer,
     };
+    let replays = super::analysis_replaying::holds_talk(&seams.asker, &id);
+    if ask.replays && !replays {
+        // The composer is back, and the page holds no typed word to lose.
+        return (StatusCode::OK, [("HX-Refresh", "true")]).into_response();
+    }
     let read = async {
         let row = store
             .agent(&id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
-        let may = may(&store, &session.person_id, &row).await?;
+        let may = may(&store, &session.person_id, &row, replays).await?;
         // Read after the row: a load the row names is then in the window.
         let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
         let lost = lost_said(&store, &session.person_id, &row, &events).await?;
@@ -787,8 +856,8 @@ async fn now(
         },
     };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
-    let running = in_flight(&events, &row);
-    let now = now_of(&row, running.as_ref(), &go, no_stop, lost);
+    let running = in_flight(&events, &row).filter(|_| !replays);
+    let now = now_of(&row, running.as_ref(), &go, no_stop, lost, ask.replays);
     let lost = (lost.0 != ask.lost).then_some(lost);
     let same = now.seen == ask.seen && now.go == ask.go;
     if same && stands.is_none() && lost.is_none() {

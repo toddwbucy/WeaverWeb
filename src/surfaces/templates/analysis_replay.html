@@ -1,0 +1,26 @@
+{% extends "instrument.html" %}
+{% block title %}Replay on {{ agent }} - weaver-web{% endblock %}
+{% block root %} data-theme="light"{% endblock %}
+{% block mainclass %} bench{% endblock %}
+{% block body %}
+{#- The page of an agent's replay (Spec 6.8): the question or the steps in the
+    box, and in the foot the one main button. -#}
+<div class="bench-head">
+  <h1>Replay</h1>
+  <span class="mono">{{ agent }}</span>
+  {%- let tab = "replay" %}
+  {%- let agent_id = now.agent_id.as_str() %}
+  {% include "agent_tabs.html" %}
+</div>
+<div class="bench-stage-row">
+<section class="bench-stage" aria-labelledby="replay-of">
+  <h2 id="replay-of">{{ now.view.heading }}</h2>
+  <div class="bench-box" tabindex="0" role="region" aria-labelledby="replay-of">
+  {% include "analysis_replay_now.html" %}
+  </div>
+</section>
+</div>
+<div class="bench-foot" id="bench-foot">
+  {% include "workbench_go.html" %}
+</div>
+{% endblock %}

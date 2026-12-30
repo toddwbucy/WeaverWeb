@@ -557,6 +557,7 @@ pub(crate) fn fault_event(seq: u64, run: &str, wall_ms: u64, word: &str) -> From
 /// where it names nothing, nothing is said to have come back.
 ///
 /// Perturbations: drop the reset check, and a reset load raises nothing;
+/// raise it for a replay's load too, and a loss that never was is said;
 /// leave `changes` unread, and the second loss says nothing came back
 /// (measured 2026-12-30); leave `lineage` unread, and an agent with no save
 /// point is said to have gone back to one.
@@ -566,6 +567,15 @@ async fn a_reset_load_raises_data_lost_once() {
         return;
     };
     o.admin_con.send(load_event(1, None)).await;
+    // A replay's load, and that of a run that is played on, lose nothing.
+    for (seq, run) in [(1, "run-0-replay"), (1, "run-0-play-on")] {
+        let waits = json!({"prior_run": "run-0", "reason": "no-clean-unload"});
+        let mut load = load_event(seq, Some(waits));
+        if let FromClient::Event { event, .. } = &mut load {
+            event.run = Some(run.into());
+        }
+        o.admin_con.send(load).await;
+    }
     let reset = json!({"prior_run": "run-1", "reason": "forced-unload"});
     o.admin_con.send(load_event(2, Some(reset.clone()))).await;
     let found = wait_alerts(&o.rig, &o.karl, "the loss", |a| !a.is_empty()).await;

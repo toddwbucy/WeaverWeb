@@ -142,14 +142,14 @@ fn file_of(value: &Value) -> (String, toml::Table) {
     (text, table)
 }
 
-/// **The kinds a row may name are the canonical kinds less the one the
-/// tee never sends, as read**: twenty-six read, `save_point` the one
-/// never sent, and the screen's list the other twenty-five in the
-/// enum's order. Each is admitted in a row; the one never sent and a
-/// kind outside the set are refused by their kind, naming the row's
-/// kind.
+/// **Every kind that crosses may be named in a row, and no other**: the
+/// thirty-nine of `weaver-link`, which holds them to the agent's own source
+/// by a test beside it. The kinds of the copy, read earlier, are the first of
+/// them, in the same order, less `save_point`, which the tee never sends.
+/// Each is admitted in a row; the two never sent and a kind outside the set
+/// are refused by their kind, naming the row's kind.
 #[test]
-fn the_kinds_a_row_may_name_are_the_canonical_kinds_less_save_point() {
+fn a_row_names_the_kinds_that_cross_and_no_other() {
     let canonical = canonical_kinds();
     assert_eq!(canonical.len(), 26, "the canonical kinds as read");
     let never = never_crosses();
@@ -159,7 +159,8 @@ fn the_kinds_a_row_may_name_are_the_canonical_kinds_less_save_point() {
         .map(String::as_str)
         .filter(|k| *k != never)
         .collect();
-    assert_eq!(KINDS.to_vec(), crossing, "the kinds a row may name");
+    assert_eq!(KINDS.len(), 39, "the kinds a row may name");
+    assert_eq!(KINDS[..crossing.len()], crossing, "as the copy has them");
 
     for kind in KINDS {
         let mut v = whole();
@@ -168,7 +169,13 @@ fn the_kinds_a_row_may_name_are_the_canonical_kinds_less_save_point() {
         let election = document.state_election.expect("the election is held");
         assert_eq!(election.keys[0].kind, kind);
     }
-    for kind in [never.as_str(), "message.users", "Message.user", ""] {
+    for kind in [
+        never.as_str(),
+        "admin.act",
+        "message.users",
+        "Message.user",
+        "",
+    ] {
         let mut v = whole();
         v["state_election"] = json!({"all_kinds": true, "keys": [{"kind": kind, "paths": []}]});
         let refused = Document::parse(&v)

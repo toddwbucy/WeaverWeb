@@ -13,7 +13,7 @@ use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, ToClient, capability};
 use crate::link::state_install::TablesEntry;
 use crate::loop_library::LOOPS;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::state_row::{RowSource, StateRow};
 use crate::store::system_prompt::shipped_default;
@@ -426,7 +426,14 @@ async fn a_press_over_what_moved_since_writes_nothing() {
     }
     let held = page(&o, &setup).await;
     assert!(held.contains("is not the one laid on it"), "{held}");
-    assert!(held.contains("Open its Prepare state page"), "{held}");
+    // The way on is the data cycle's schema column, on the version laid.
+    let laid = o.rig.store().schema_laid(&karl).await.unwrap().unwrap();
+    let column = format!(
+        "<a href=\"/agents/{karl}/cycle?open=schema&version={}\">Open the schema on the data cycle</a>",
+        laid.version_id
+    );
+    assert!(held.contains(&column), "{column}: {held}");
+    assert!(!held.contains("Open its Prepare state page"), "{held}");
     let (status, _, body) = press(&o, &setup, &shown, "p", "4242").await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("is not the one laid on it"), "{body}");

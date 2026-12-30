@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::trace_facts::RunFacts;
+use crate::trace_facts::{Replay, ReplayKind, RunFacts};
 
 fn digest() -> String {
     "a".repeat(64)
@@ -100,4 +100,50 @@ fn the_first_load_counts_and_a_making_is_listed_whole() {
     facts.line(9, &json!({"kind": "unload", "wall_ms": 9}));
     facts.line(10, &json!({"kind": "unload", "wall_ms": 10}));
     assert_eq!(facts.unload.map(|u| u.0), Some(9));
+}
+
+/// **A replay is known by its run's name on any line, and by its own lines
+/// where the name does not say so.** A source not named whole is none.
+///
+/// Perturbation: in `RunFacts::line`, leave out the look at the name, and a
+/// replay cut before its `replay.identity` is a conversation. Perturbation:
+/// take no `replay.opened`, and one with an older name is; take no
+/// `built_from`, and what a run was played on from is not said.
+#[test]
+fn a_replay_is_told_from_a_conversation() {
+    let after = |events: &[Value]| {
+        let mut facts = RunFacts::default();
+        for (n, event) in (3..).zip(events) {
+            assert_eq!(facts.line(n, event), None);
+        }
+        facts.replay
+    };
+    let load = |run: &str| json!({"kind": "load", "run": run, "payload": {}});
+    let identity = |of: Value| json!({"kind": "replay.identity", "run": "r9", "payload": of});
+    let is = |kind, source: Option<(&str, u64)>| {
+        let source = source.map(|(run, turn)| (run.to_owned(), turn));
+        Some(Replay { kind, source })
+    };
+    for run in ["r1", "r1-replay-2", "-replayed", "play-on"] {
+        assert_eq!(after(&[load(run)]), None, "{run}");
+    }
+    assert_eq!(after(&[load("r1-replay")]), is(ReplayKind::Replay, None));
+    assert_eq!(after(&[load("r1-play-on")]), is(ReplayKind::PlayOn, None));
+    let whole = identity(json!({"replayed_run": "r1", "through": 12, "fed_sha256": digest()}));
+    assert_eq!(
+        after(&[load("r2-play-on"), whole.clone()]),
+        is(ReplayKind::PlayOn, Some(("r1", 12)))
+    );
+    assert_eq!(after(&[whole]), is(ReplayKind::Replay, Some(("r1", 12))));
+    let half = identity(json!({"replayed_run": "r1"}));
+    assert_eq!(after(&[load("r2"), half]), is(ReplayKind::Replay, None));
+    let cut = |run: &str, of: Value| json!({"kind": "load", "run": run, "payload": {"lineage": {"built_from": of}}});
+    let of = json!({"parent": "s", "run": "r1", "through": 4});
+    for run in ["r2-play-on", "r2"] {
+        let played = after(&[cut(run, of.clone())]);
+        assert_eq!(played, is(ReplayKind::PlayOn, Some(("r1", 4))), "{run}");
+    }
+    assert_eq!(after(&[cut("r2", Value::Null)]), None);
+    let opened = json!({"kind": "replay.opened", "run": "r2", "payload": {}});
+    assert_eq!(after(&[load("r2"), opened]), is(ReplayKind::Replay, None));
 }

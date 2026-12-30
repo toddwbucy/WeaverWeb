@@ -1,0 +1,535 @@
+//! conforms: web-one-replay-is-made-at-a-time
+//!
+//! **The replays that this server asks, and those that its agents name**
+//! (Spec 7.16). One replay is made and asked at a time in the whole server,
+//! since its stream stands in memory until it is answered. What an agent says
+//! of a replay that stands is read from its `show`, whoever asked it.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+use crate::store::AgentId;
+
+/// **A replay under way**: whose it is, of what, and how far it came.
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub agent: AgentId,
+    pub person_id: String,
+    pub at: DateTime<Utc>,
+    /// The run and the turn it goes back to.
+    pub run: String,
+    pub turn: String,
+    /// The second trace's session. A stream made anew has another, which
+    /// [`Came::Stands`] names.
+    pub session: String,
+    /// The agent ran, and the person was told that it is unloaded first.
+    pub unloads: bool,
+    pub step: watch::Receiver<Step>,
+    /// The talk goes on after it with a message of the person's.
+    pub on: Option<PlaysOn>,
+}
+
+/// **The message that a talk goes on with**, and how far it came.
+#[derive(Debug, Clone)]
+pub struct PlaysOn {
+    pub words: Words,
+    pub sent: watch::Receiver<Sent>,
+}
+
+/// **What a person wrote for the agent**, which stands in memory until it is
+/// sent and enters no log, no record and no address. Its `Debug` names no part
+/// of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Words(pub String);
+
+impl std::fmt::Debug for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Words(..)")
+    }
+}
+
+/// **How far the message of a talk that plays on came.** It goes only once the
+/// agent says that every earlier turn came out again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sent {
+    Waits,
+    /// The agent takes messages, and this one is on its way.
+    Going,
+    /// The agent's gate has it, and the agent has not closed the turn yet.
+    Given,
+    Sent,
+    /// It did not reach the agent, and why.
+    Failed(String),
+    /// The talk did not open, so nothing was sent. The replay's own outcome
+    /// says why.
+    NotOpened,
+}
+
+/// **How far a replay's ask came.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// The agent is unloaded, since a replay needs its model.
+    Unloading,
+    /// The analysis program plans it and makes its stream.
+    Making,
+    /// It is asked of the agent, whose model loads once the stream is there.
+    Asked,
+    /// Its answer was lost, and the agent's next `show` tells what became of
+    /// it.
+    Lost,
+    /// What became of it, and the stage it had come to.
+    Came(Stage, Came),
+}
+
+/// **The stages of a replay's start**, in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    Unload,
+    Make,
+    Load,
+}
+
+impl Report {
+    /// The run that stands for it, once the agent took it.
+    pub fn new_run(&self) -> Option<String> {
+        match &*self.step.borrow() {
+            Step::Came(_, Came::Stands { run, .. }) => run.clone(),
+            _ => None,
+        }
+    }
+
+    /// **What its person wrote and nobody received**, for them alone.
+    pub fn unsent(&self, person: &str) -> Option<&Words> {
+        let on = self.on.as_ref().filter(|_| self.person_id == person)?;
+        let over = matches!(&*self.step.borrow(), Step::Came(_, came) if !matches!(came, Came::Stands { .. }));
+        match &*on.sent.borrow() {
+            Sent::Failed(_) | Sent::NotOpened => Some(&on.words),
+            Sent::Waits if over => Some(&on.words),
+            _ => None,
+        }
+    }
+}
+
+impl Step {
+    pub fn stage(&self) -> Stage {
+        match self {
+            Step::Unloading => Stage::Unload,
+            Step::Making => Stage::Make,
+            Step::Asked | Step::Lost => Stage::Load,
+            Step::Came(stage, _) => *stage,
+        }
+    }
+}
+
+/// **What became of the ask**, which is not how the replay ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Came {
+    /// The replay stands. The run is the second trace's, or none where the
+    /// answer was lost and `show` told it.
+    Stands {
+        session: String,
+        run: Option<String>,
+        turns: u64,
+    },
+    /// Nothing stands, and why, in a sentence for the page.
+    Refused(String),
+    /// Whether it stands could not be learned.
+    NotKnown,
+}
+
+/// **An agent loaded again after its replay**, and how far that came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Again {
+    /// The replay's run ends first.
+    Unloading,
+    Loading,
+    Loaded,
+    /// It stopped, at the unload or at the load, and why.
+    Failed(Stage, String),
+}
+
+impl Again {
+    fn ended(&self) -> bool {
+        matches!(self, Again::Loaded | Again::Failed(..))
+    }
+}
+
+/// **A load after a replay**, as its page follows it.
+#[derive(Debug, Clone)]
+pub struct Reload {
+    /// A replay was unloaded first.
+    pub unloads: bool,
+    /// The conversation's run and turn that the page stood on, where it named
+    /// one.
+    pub of: (Option<String>, Option<String>),
+    step: watch::Receiver<(Again, Instant)>,
+}
+
+impl Reload {
+    /// How far it came, and since when.
+    pub fn step(&self) -> (Again, Instant) {
+        self.step.borrow().clone()
+    }
+}
+
+/// **When an agent was last heard to run, and when to be unloaded**, so that
+/// what a load came to is told no longer than it is true.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stood {
+    pub ran: Option<Instant>,
+    pub unloaded: Option<Instant>,
+}
+
+/// Why no place is given for a replay.
+#[derive(Debug)]
+pub enum Taken {
+    /// The replay that has the place.
+    By(Box<Report>),
+    /// The agent is being loaded after its last one.
+    Loads,
+}
+
+/// **The server's one place for a replay**, the last one of each agent, and
+/// the load that follows it, in memory alone.
+#[derive(Clone, Default)]
+pub struct Replays(Arc<Mutex<Held>>);
+
+#[derive(Default)]
+struct Held {
+    now: Option<AgentId>,
+    last: HashMap<AgentId, Report>,
+    again: HashMap<AgentId, Reload>,
+    heard: HashMap<AgentId, Instant>,
+}
+
+/// The place, given back when it is dropped.
+pub struct Place(Replays);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.0.lock().unwrap().now = None;
+    }
+}
+
+impl Replays {
+    /// **The place for the replay `report`**, or the one that has it.
+    pub fn take(&self, report: &Report) -> Result<Place, Taken> {
+        let mut held = self.0.lock().unwrap();
+        if let Some(now) = held.now.as_ref().and_then(|agent| held.last.get(agent)) {
+            return Err(Taken::By(Box::new(now.clone())));
+        }
+        if held.again.get(&report.agent).is_some_and(runs) {
+            return Err(Taken::Loads);
+        }
+        held.now = Some(report.agent.clone());
+        held.last.insert(report.agent.clone(), report.clone());
+        held.again.remove(&report.agent);
+        Ok(Place(self.clone()))
+    }
+
+    /// The last replay asked of `agent` since this server started.
+    pub fn last(&self, agent: &AgentId) -> Option<Report> {
+        self.0.lock().unwrap().last.get(agent).cloned()
+    }
+
+    /// Whether a replay is made ready for `agent` now.
+    pub fn makes(&self, agent: &AgentId) -> bool {
+        self.0.lock().unwrap().now.as_ref() == Some(agent)
+    }
+
+    /// **The load after a replay begins**, or none where one runs or a replay is
+    /// made ready for the agent. One whose task is gone has ended, whatever it
+    /// said last.
+    pub fn load_again(
+        &self,
+        agent: &AgentId,
+        unloads: bool,
+        of: (Option<String>, Option<String>),
+    ) -> Option<watch::Sender<(Again, Instant)>> {
+        let mut held = self.0.lock().unwrap();
+        if held.now.as_ref() == Some(agent) || held.again.get(agent).is_some_and(runs) {
+            return None;
+        }
+        let from = match unloads {
+            true => Again::Unloading,
+            false => Again::Loading,
+        };
+        let (step, seen) = watch::channel((from, Instant::now()));
+        let reload = Reload {
+            unloads,
+            of,
+            step: seen,
+        };
+        held.again.insert(agent.clone(), reload);
+        Some(step)
+    }
+
+    /// The last load after a replay.
+    pub fn again(&self, agent: &AgentId) -> Option<Reload> {
+        self.0.lock().unwrap().again.get(agent).cloned()
+    }
+
+    /// Whether such a load runs now.
+    pub fn loads(&self, agent: &AgentId) -> bool {
+        self.0.lock().unwrap().again.get(agent).is_some_and(runs)
+    }
+
+    /// **Whether the agent may be asked anew how it stands**, once in each
+    /// `every`, whoever reads the page.
+    pub fn asks_anew(&self, agent: &AgentId, every: Duration) -> bool {
+        let mut held = self.0.lock().unwrap();
+        let due = held.heard.get(agent).is_none_or(|at| at.elapsed() >= every);
+        if due {
+            held.heard.insert(agent.clone(), Instant::now());
+        }
+        due
+    }
+}
+
+fn runs(reload: &Reload) -> bool {
+    !reload.step.borrow().0.ended() && reload.step.has_changed().is_ok()
+}
+
+/// **What an agent last said of a replay**, and when.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seen {
+    pub at: Instant,
+    pub replay: Named,
+    /// The replay that stood last and stands no more. Without an outcome, how
+    /// it came out was not heard before it was unloaded.
+    pub ended: Option<Stands>,
+    /// The run that the agent named as loaded, none where it named none.
+    pub run: Option<String>,
+}
+
+impl Seen {
+    /// What the agent says now, after what it said before.
+    pub(crate) fn after(before: Option<&Seen>, replay: Named, run: Option<String>) -> Seen {
+        let ended = match (&replay, before) {
+            (Named::Stands(_), _) | (_, None) => None,
+            (_, Some(before)) => match &before.replay {
+                Named::Stands(stood) => Some(stood.clone()),
+                _ => before.ended.clone(),
+            },
+        };
+        Seen {
+            at: Instant::now(),
+            replay,
+            ended,
+            run,
+        }
+    }
+
+    /// What a line of a replay's trace adds: to the one that stands, or to the
+    /// last one where its end lands after its unload.
+    pub(crate) fn told(&self, kind: Option<&str>, raw: &Value) -> Option<Seen> {
+        let mut seen = self.clone();
+        match (&self.replay, &self.ended) {
+            (Named::Stands(stands), _) => seen.replay = Named::Stands(stands.told(kind, raw)?),
+            (_, Some(ended)) => seen.ended = Some(ended.told(kind, raw)?),
+            _ => return None,
+        }
+        seen.at = Instant::now();
+        Some(seen)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Named {
+    /// None stands.
+    None,
+    Stands(Stands),
+    /// It names one that does not read, so one stands and no more is known.
+    Unread,
+}
+
+/// **A replay that stands**, `show`'s member `replay` (the operator contract's
+/// section 8.21).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Stands {
+    pub session: String,
+    pub source: crate::link::replay::Source,
+    pub turns: u64,
+    pub done: u64,
+    pub outcome: Option<Outcome>,
+}
+
+impl Stands {
+    /// **Whether it plays on**: it stands then under its source's own session,
+    /// where a replay alone has a name that was drawn for it (the operator
+    /// contract's section 8.21.1).
+    pub fn plays_on(&self) -> bool {
+        self.session == self.source.session
+    }
+
+    /// **The agent talks**: it plays on, and every turn that it was fed came
+    /// out again.
+    pub fn talks(&self) -> bool {
+        let certified = self.outcome.as_ref().map(|o| o.kind == "certified");
+        self.plays_on() && certified == Some(true)
+    }
+
+    /// **What a line of its own trace says of it**: a turn that closed was fed
+    /// whole, and `replay.closed` holds the outcome (`weaver-diagnostic-Spec`
+    /// section 3). None where the line changes nothing, or is another's.
+    pub(crate) fn told(&self, kind: Option<&str>, raw: &Value) -> Option<Stands> {
+        if raw.get("session")?.as_str()? != self.session || self.outcome.is_some() {
+            return None;
+        }
+        let mut told = self.clone();
+        match kind? {
+            // **By the turn's own number**, since a line that lands late may be
+            // of a turn that `show` has counted already.
+            "turn.closed" => {
+                let turn = raw.get("turn")?.as_str()?.strip_prefix("t-")?;
+                let turn = turn.parse().ok().filter(|turn| *turn <= told.turns)?;
+                if turn <= told.done {
+                    return None;
+                }
+                told.done = turn;
+            }
+            "replay.closed" => {
+                let outcome = raw.pointer("/payload/outcome")?;
+                told.outcome = Some(Outcome::deserialize(outcome).ok()?);
+            }
+            _ => return None,
+        }
+        Some(told)
+    }
+}
+
+/// How a replay ended, by the contract's word, with what stands beside it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Outcome {
+    pub kind: String,
+    pub divergence: Option<Value>,
+    pub reason: Option<Value>,
+}
+
+/// **What admin's answer to `verb` at exit 0 says of a replay**, or none where
+/// it says nothing. A `show` in transition claims no state and says nothing.
+pub(crate) fn said_of(verb: &str, answer: &Value) -> Option<Named> {
+    let kind = answer.get("kind").and_then(Value::as_str);
+    let read = |of: &Value| match Stands::deserialize(of) {
+        Ok(stands) => Named::Stands(stands),
+        Err(_) => Named::Unread,
+    };
+    match (verb, kind) {
+        ("show", Some("state")) => Some(match answer.get("replay") {
+            None | Some(Value::Null) => Named::None,
+            Some(of) => read(of),
+        }),
+        ("replay", Some("replaying")) => {
+            let mut of = answer.clone();
+            of["done"] = 0.into();
+            Some(read(&of))
+        }
+        ("unload" | "force-unload", _) => Some(Named::None),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report(agent: &str) -> Report {
+        Report {
+            agent: agent.parse().unwrap(),
+            person_id: "pe-0123456789abcdef".to_owned(),
+            at: Utc::now(),
+            run: "r".to_owned(),
+            turn: "t-1".to_owned(),
+            session: "replay-0000000000000001".to_owned(),
+            unloads: false,
+            step: watch::channel(Step::Making).1,
+            on: None,
+        }
+    }
+
+    /// **The server has one place**, whichever agent is asked, and the one who
+    /// comes second learns who has it. It is free again once it is given back,
+    /// and the last replay of an agent is still found.
+    ///
+    /// Perturbation: give a place for each agent, give none back, or give one
+    /// while the agent is being loaded.
+    #[test]
+    fn one_replay_has_the_place() {
+        let replays = Replays::default();
+        let (first, second) = ("ag-0000000000000001", "ag-0000000000000002");
+        let place = replays.take(&report(first)).ok().unwrap();
+        for agent in [first, second] {
+            match replays.take(&report(agent)).err().unwrap() {
+                Taken::By(has) => assert_eq!(has.agent.as_str(), first),
+                Taken::Loads => panic!("no load runs"),
+            }
+        }
+        assert!(replays.last(&second.parse().unwrap()).is_none());
+        let agent: AgentId = first.parse().unwrap();
+        assert!(replays.load_again(&agent, true, (None, None)).is_none());
+        drop(place);
+        assert!(replays.take(&report(second)).is_ok());
+        assert!(replays.last(&agent).is_some());
+        // An agent that is being loaded is not taken for a replay.
+        let load = replays.load_again(&agent, true, (None, None)).unwrap();
+        assert!(replays.load_again(&agent, true, (None, None)).is_none());
+        assert!(matches!(replays.take(&report(first)), Err(Taken::Loads)));
+        load.send_replace((Again::Loaded, Instant::now()));
+        assert!(replays.take(&report(first)).is_ok());
+    }
+
+    /// **An agent's answers say whether a replay stands**, by the contract's
+    /// own examples. A `show` in transition says nothing, and a member that
+    /// does not read is a replay that stands.
+    ///
+    /// Perturbation: read a member that does not read as no replay.
+    #[test]
+    fn an_answer_says_whether_a_replay_stands() {
+        let source = json!({"session": "s-a1", "run": "r", "through": 1});
+        let shown = |replay: Value| json!({"kind": "state", "state": "active", "replay": replay});
+        let stands = |outcome: Value| {
+            json!({"session": "s-a1.replay-1", "source": source, "turns": 40, "done": 17,
+                   "outcome": outcome})
+        };
+        match said_of("show", &shown(stands(Value::Null))) {
+            Some(Named::Stands(s)) => {
+                assert_eq!(
+                    (s.session.as_str(), s.turns, s.done),
+                    ("s-a1.replay-1", 40, 17)
+                );
+                assert_eq!((s.source.through, s.outcome), (1, None));
+            }
+            other => panic!("{other:?}"),
+        }
+        match said_of("show", &shown(stands(json!({"kind": "certified"})))) {
+            Some(Named::Stands(s)) => assert_eq!(s.outcome.unwrap().kind, "certified"),
+            other => panic!("{other:?}"),
+        }
+        let replaying = json!({"kind": "replaying", "run": "r-replay", "session": "s-a1.replay-1",
+                               "source": source, "turns": 1});
+        match said_of("replay", &replaying) {
+            Some(Named::Stands(s)) => assert_eq!((s.turns, s.done, s.outcome), (1, 0, None)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            said_of("show", &shown(json!({"a": 1}))),
+            Some(Named::Unread)
+        );
+        let unloaded = json!({"kind": "state", "state": "unloaded"});
+        assert_eq!(said_of("show", &unloaded), Some(Named::None));
+        assert_eq!(
+            said_of("unload", &json!({"kind": "left"})),
+            Some(Named::None)
+        );
+        assert_eq!(said_of("show", &json!({"kind": "in_transition"})), None);
+        assert_eq!(said_of("load", &json!({"kind": "ready"})), None);
+    }
+}

@@ -74,8 +74,8 @@ required-features = ["passkeys", "enrollment", "schema"]
 # tool reads by the connectors' own reader (the brief of 2026-12-29). They are
 # WeaverAgent's, taken at one exact commit, which these two lines and the two
 # under `[dev-dependencies]` name alike.
-weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d" }
-weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d" }
+weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "c7f96261b9317d77af982a5775c3b4c8f10ec27a" }
+weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "c7f96261b9317d77af982a5775c3b4c8f10ec27a" }
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 askama = "0.14"
@@ -130,6 +130,10 @@ caseless = "0.2"
 # crate and no other.
 similar = { version = "3.2", default-features = false, features = ["text"] }
 unicode-normalization = "0.1"
+# **A pack's runs are compressed with gzip** (Spec 7.13, by the measurement that
+# section states). The pure Rust backend, `miniz_oxide`, so nothing of C is
+# linked. It adds five small crates and no other.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Every bearer the server issues is read from the operating system's random
 # source (design section 6). getrandom directly, already in the tree through
 # rand: the source itself, with no generator between it and the bearer.
@@ -205,8 +209,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 ring = "0.17"
 
 [dev-dependencies]
-weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d", features = ["stand-ins"] }
-weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d", features = ["stand-ins"] }
+weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "c7f96261b9317d77af982a5775c3b4c8f10ec27a", features = ["stand-ins"] }
+weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "c7f96261b9317d77af982a5775c3b4c8f10ec27a", features = ["stand-ins"] }
 # A software authenticator for the passkey ceremonies' tests (act 11, PR 4b):
 # its soft passkey adds six crates beyond what webauthn-rs brings, none of
 # them in a build that is not a test's.

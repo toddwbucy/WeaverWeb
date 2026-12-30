@@ -170,8 +170,8 @@ pub(crate) async fn assemble_and_save(
             Err(e) => return fault(e),
         };
         // **A removed step is never assembled** (CodeRabbit on #370): its
-        // object stands, and the drawing's removal keeps it out of the next
-        // loop until the step is restored.
+        // object stands, and the removal an earlier drawing recorded keeps
+        // it out of the next loop.
         let removed = match store.removed_steps(&id).await {
             Ok(removed) => removed,
             Err(e) => return fault(e),
@@ -180,7 +180,7 @@ pub(crate) async fn assemble_and_save(
         for name in &names {
             if removed.contains(name) {
                 return unassembled(format!(
-                    "The step {name} is removed from the drawing; restore it before it is assembled."
+                    "The step {name} was removed from an earlier drawing, so it is not assembled; a whole loop can be saved as a wire file."
                 ));
             }
             let Some(head) = heads.iter().find(|h| &h.name == name) else {

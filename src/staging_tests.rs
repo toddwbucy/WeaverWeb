@@ -16,12 +16,13 @@ use crate::agents_tests::Connector;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, Plane, ToClient, VerbOutcome, capability};
-use crate::loop_tests::{decoded, saved, session_of};
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::hooks::Path as HeldPath;
 use crate::store::key::AgentId;
 use crate::store::loop_request::{Kind, Refused, STAGE_ACTION, Stage, Staged};
+use crate::store::test_rows::{saved, session_of};
 use crate::surfaces::cycle_loops::{DISMISS_NOT_GRANTED, NO_SUCH_REQUEST, NOT_THE_REQUEST, RAN_ON};
 use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 

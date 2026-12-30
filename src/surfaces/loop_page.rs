@@ -1,5 +1,4 @@
 //! conforms: web-the-wire-file-is-empty-with-no-loop-saved
-//! conforms: web-the-prepare-address-answers-the-agents-loop-address
 //! conforms: web-the-loop-page-says-a-saved-loop-is-not-on-the-appliance
 //! conforms: web-a-reload-asks-load-only-after-unload-exits-0
 //!
@@ -35,7 +34,7 @@
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -48,6 +47,7 @@ use crate::store::loop_assembly::assembled_said;
 use crate::store::loop_text::LoopVersion;
 use crate::store::{AgentId, Store};
 use crate::surfaces::alerts::Step;
+use crate::surfaces::claude_context::tested_said;
 use crate::surfaces::cycle_loop::{LOOP_FORM_MOST, first_and_save, landed_answer, ready};
 use crate::surfaces::reading::{
     NO_SUCH_AGENT, Seams, fault, live_ceiling, not_found, readable, refusal_status, session_of,
@@ -58,8 +58,8 @@ use crate::surfaces::reading::{
 /// read of 2026-11-26): a save lays nothing, and an install changes no
 /// running agent (Spec 7.4), so a reload runs what the appliance holds.
 /// **The mark of an object written for version 1 of the loop contract**
-/// (the Planner's answers of 2026-12-03 and 2026-12-04): the same words on
-/// the objects pane and on the grid's panel, where the object is drawn.
+/// (the Planner's answers of 2026-12-03 and 2026-12-04), as the objects pane
+/// says it.
 pub const VERSION_1_MARK: &str = "Written for version 1 of the loop contract: a leg names an ask versions 2 and 3 do not have. Assemble refuses it; save a new version of it without that ask.";
 
 /// **The mark of an object written for version 3 of the loop contract**
@@ -81,22 +81,18 @@ pub fn version_mark(card: &crate::store::loop_object::Card) -> Option<&'static s
 pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and is not on the appliance until it is installed. An install changes no running agent: a reload runs the loop the appliance holds, the one the last install laid.";
 
 /// What the pane says where no version is saved.
-pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire file below, or build its first loop on the board.";
+pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire file below.";
 
 /// **Today's panes** (Spec 6.3): the wire file, the objects, Install,
-/// Read back and Reload, one plain link from the Loop page's grid, which
-/// holds `/agents/{agent}/loop` from act J2 and Claude Code's strip from act
-/// J4. The forms' routes do not change.
+/// Read back and Reload, one plain link from the agent page.
 pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
 
-/// The loop page's routes, merged into the reading surface's.
+/// The loop page's routes, merged into the reading surface's. The page's own
+/// address is read in `surfaces::prepare`, with the database's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
     let (read_seams, assemble_seams) = (seams.clone(), seams.clone());
-    let (panes_seams, sketch_seams) = (seams.clone(), seams.clone());
-    let place_seams = seams.clone();
-    let (wire_seams, remove_seams, undo_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let proposal_seams = seams.clone();
+    let panes_seams = seams.clone();
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
     #[cfg(feature = "enrollment")]
@@ -154,81 +150,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
             ),
         )
         .route(
-            super::loop_sketch::SKETCHES_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = sketch_seams.clone();
-                    async move { super::loop_sketch::save(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_place::PLACE_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = place_seams.clone();
-                    async move { super::loop_place::place(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::WIRES_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = wire_seams.clone();
-                    async move { super::loop_diagram::add_wire(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::REMOVE_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = remove_seams.clone();
-                    async move { super::loop_diagram::remove(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::UNDO_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = undo_seams.clone();
-                    async move { super::loop_diagram::undo(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::PROPOSAL_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = proposal_seams.clone();
-                    async move {
-                        super::loop_diagram::act_on_proposal(store, &seams, headers, agent, body)
-                            .await
-                    }
-                },
-            ),
-        )
-        .route(
             PANES_PATH,
             get(
                 move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
@@ -239,38 +160,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
         )
         .route(
             "/agents/{agent}/loop",
-            get(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      RawQuery(query): RawQuery| {
-                    let seams = seams.clone();
-                    async move {
-                        // **The database open** (Spec 6.3): what the
-                        // Prepare state page drew, on the agent page.
-                        if super::prepare::database_open(query.as_deref()) {
-                            return super::prepare::database(
-                                store,
-                                &seams,
-                                headers,
-                                agent,
-                                query.as_deref(),
-                            )
-                            .await;
-                        }
-                        // **The board** (Spec 6.3, act 2b) where the query
-                        // opens it, until R2 of section 6.5's act (e).
-                        if super::loop_grid::board_open(query.as_deref()) {
-                            return super::loop_grid::page(store, &seams, headers, agent, query)
-                                .await;
-                        }
-                        // **Else the data cycle** (Spec 6.5, act (e), R1):
-                        // the ring this address drew is gone.
-                        to_the_cycle(&agent)
-                    }
-                },
-            )
-            .post(
+            axum::routing::post(
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(agent): Path<String>,
@@ -281,28 +171,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
             )
             .layer(DefaultBodyLimit::max(LOOP_FORM_MOST)),
         )
-}
-
-/// **The loop's address, where its query opens neither the database nor
-/// the board** (Spec 6.5, act (e), R1): 303 to the agent page, the data
-/// cycle, reading nothing and carrying no member, since the ring's
-/// selection (`step`, `table`, `links`, `entries`, `entry`, `rows`, `row`,
-/// `wide`, `of`) names nothing there. An identity of another shape is
-/// refused 400 in the reading pages' words, as the page it leads to
-/// refuses it and as the Prepare state address's 303 does.
-fn to_the_cycle(agent: &str) -> Response {
-    if !is_agent_id(agent) {
-        return (
-            StatusCode::BAD_REQUEST,
-            "the agent asked for is not of its identity's shape",
-        )
-            .into_response();
-    }
-    (
-        StatusCode::SEE_OTHER,
-        [(header::LOCATION, format!("/agents/{agent}/cycle"))],
-    )
-        .into_response()
 }
 
 /// **A save**, in the admin writes' one order (Spec 2.13, 6.3).
@@ -351,14 +219,14 @@ struct LoopPage {
     /// The reload pane: offered, or disabled with its reason.
     reload: ReloadView,
     /// The Install pane, and the saved version it lays.
-    install: super::loop_install::AskView,
+    install: super::cycle_loops::AskView,
     install_loop: String,
     /// The Read back pane.
-    read_back: super::loop_install::AskView,
+    read_back: super::cycle_loops::AskView,
     /// The From a draft pane, drawn where Claude Code's switch is on:
     /// offered, or its reason.
     drafts: bool,
-    draft: super::loop_install::AskView,
+    draft: super::cycle_loops::AskView,
     no_loop_saved: &'static str,
     not_on_the_appliance: &'static str,
     ran: String,
@@ -398,36 +266,6 @@ struct ObjectRow {
     version_mark: Option<&'static str>,
 }
 
-/// **An object's tests, said**: its last pass, and its last test where
-/// that is not a pass, each with its Python and its time (Spec 6.3). The
-/// last test is the pass where it passed, whatever its time, since two
-/// tests can share a millisecond.
-pub fn tested_said(
-    last: Option<&crate::store::loop_object::Tested>,
-    passed: Option<&crate::store::loop_object::Tested>,
-) -> String {
-    match (last, passed) {
-        (None, _) => "Never tested.".to_owned(),
-        (Some(last), Some(pass)) if last.state == "passed" => {
-            format!("Passed under Python {}, {}.", pass.python, when(pass.at))
-        }
-        (Some(last), Some(pass)) => format!(
-            "Last test {} under Python {}, {}; last passed under Python {}, {}.",
-            last.state,
-            last.python,
-            when(last.at),
-            pass.python,
-            when(pass.at)
-        ),
-        (Some(last), None) => format!(
-            "Last test {} under Python {}, {}; never passed.",
-            last.state,
-            last.python,
-            when(last.at)
-        ),
-    }
-}
-
 /// **The reload pane** (Spec 6.3): offered where the person holds
 /// `operator`, their grants carry `unload` and `load`, and the live
 /// connection's ceiling grants both; otherwise disabled with the reason,
@@ -438,8 +276,7 @@ pub(crate) struct ReloadView {
     pub(crate) reason: &'static str,
 }
 
-/// **The reload pane's offer**, by the first condition that fails, for
-/// today's panes and the Loop page's Apply and reload alike.
+/// **The reload pane's offer**, by the first condition that fails.
 pub(crate) fn reload_view(
     operator: bool,
     granted: &std::collections::BTreeSet<String>,
@@ -513,7 +350,7 @@ pub const DRAFT_NOT_ADMIN: &str =
 /// **The From a draft pane** (Spec 7.4): offered to a person holding
 /// `operator` on the agent, which a save takes, and the admin grant, which
 /// Claude Code's `read` takes; else the first of the two it lacks.
-pub fn draft_view(operator: bool, admin: bool) -> super::loop_install::AskView {
+pub fn draft_view(operator: bool, admin: bool) -> super::cycle_loops::AskView {
     let reason = if !operator {
         DRAFT_NOT_OPERATOR
     } else if !admin {
@@ -521,7 +358,7 @@ pub fn draft_view(operator: bool, admin: bool) -> super::loop_install::AskView {
     } else {
         ""
     };
-    super::loop_install::AskView {
+    super::cycle_loops::AskView {
         offered: reason.is_empty(),
         reason,
     }
@@ -561,7 +398,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     let reload = reload_view(operator, &granted, &row);
     let text = head.as_ref().map(|h| h.text.clone()).unwrap_or_default();
     let version = head.as_ref().map(|h| h.version).unwrap_or(0);
-    let (install, read_back) = super::loop_install::views(
+    let (install, read_back) = super::cycle_loops::views(
         &granted,
         head.is_some(),
         seams.asker.takes_loops(&id),

@@ -78,7 +78,8 @@ pub struct TurnRow {
 
 /// **The page a turn was asked from** (Spec 2.16, migration `0070`): the
 /// Loop page or the Prepare state page, each drawing the agent's one
-/// conversation. A turn saved before `0070` has none and is read as the
+/// conversation. **The agent's Claude Code page keeps the Loop page's word**,
+/// so every sentence of that word names both. A turn saved before `0070` has none and is read as the
 /// Loop page's, where every earlier turn was asked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TurnPage {
@@ -108,7 +109,7 @@ impl TurnPage {
     /// The page's name in a sentence.
     pub fn said(self) -> &'static str {
         match self {
-            TurnPage::Loop => "the Loop page",
+            TurnPage::Loop => "the agent's Claude Code page",
             TurnPage::Prepare => "the Prepare state page",
         }
     }
@@ -116,11 +117,9 @@ impl TurnPage {
     /// The page's address for an agent.
     pub fn href(self, agent: &str) -> String {
         match self {
-            // **The board** (Spec 6.3, act 2b), where the panel stands and
-            // the diagram a turn proposed is drawn. It stays the board's
-            // while the board stands: the data cycle draws neither (Spec
-            // 6.5, act (e), R0), and the board's retirement repoints it.
-            TurnPage::Loop => crate::surfaces::loop_grid::board_href(agent),
+            // **The agent's Claude Code page** (Spec 2.16), where its
+            // conversation stands.
+            TurnPage::Loop => crate::surfaces::claude_conversation::talk_href(agent),
             // **The agent page with its database open** (Spec 6.3), where
             // the Prepare state page stood.
             TurnPage::Prepare => crate::surfaces::prepare::database_href(agent),
@@ -641,47 +640,29 @@ impl Store {
         dropped: u64,
         files: &[Written],
     ) -> anyhow::Result<bool> {
-        self.claude_turn_end_proposed(
-            open,
-            end,
-            dropped,
-            files,
-            &crate::store::loop_proposal::Outcome::None,
-        )
-        .await
-    }
-
-    /// **A turn's end with the diagram its run proposed** (Spec 2.16 and
-    /// 6.3, migration `0061`): as [`Store::claude_turn_end`], the proposal,
-    /// where the run wrote one of its shape, kept in the end's own
-    /// transaction, so a turn ends with its proposal or without either.
-    pub async fn claude_turn_end_proposed(
-        &self,
-        open: &OpenTurn,
-        end: TurnEnd,
-        dropped: u64,
-        files: &[Written],
-        proposed: &crate::store::loop_proposal::Outcome,
-    ) -> anyhow::Result<bool> {
-        self.claude_turn_end_read(open, end, dropped, files, proposed, None)
+        self.claude_turn_end_read(open, end, dropped, files, None)
             .await
     }
 
-    /// **A turn's end with what its run wrote for the board and the
-    /// prepared state** (Spec 2.16, 6.3 and 6.4, migrations `0061` and
-    /// `0069`): as [`Store::claude_turn_end_proposed`], and Claude Code's
-    /// state file read back taken in the end's own transaction, each item
-    /// landed over its head or held over another, and what became of the
-    /// file kept, so a turn ends with all of it or none.
+    /// **A turn's end with what its run wrote for the prepared state**
+    /// (Spec 2.16 and 6.4, migration `0069`): as [`Store::claude_turn_end`],
+    /// and Claude Code's state file read back taken in the end's own
+    /// transaction, each item landed over its head or held over another, and
+    /// what became of the file kept, so a turn ends with all of it or none.
+    /// A drawing file the run listed is refused in the same transaction
+    /// (`loop_proposal::keep_refused`).
     pub async fn claude_turn_end_read(
         &self,
         open: &OpenTurn,
         end: TurnEnd,
         dropped: u64,
         files: &[Written],
-        proposed: &crate::store::loop_proposal::Outcome,
         state: Option<&crate::store::state_proposal::ReadBack>,
     ) -> anyhow::Result<bool> {
+        let drawing = end != TurnEnd::Lost
+            && files
+                .iter()
+                .any(|f| f.path == crate::store::loop_proposal::DRAWING_FILE);
         let files = serde_json::to_value(end_files(files))?;
         let mut tx = self.pool.begin().await?;
         let events: i64 =
@@ -706,7 +687,9 @@ impl Store {
             tx.rollback().await?;
             return Ok(false);
         }
-        crate::store::loop_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, proposed).await?;
+        if drawing {
+            crate::store::loop_proposal::keep_refused(&mut tx, &open.agent, &open.turn_id).await?;
+        }
         if let Some(state) = state {
             crate::store::state_proposal::keep_in(&mut tx, &open.agent, &open.turn_id, state)
                 .await?;
@@ -1122,21 +1105,20 @@ impl Store {
 mod tests {
     use super::TurnPage;
 
-    /// **A turn's page link leads where its outcome is drawn** (Spec 6.3,
-    /// 6.5, act (e), R0): a turn asked from the Loop page links the board,
-    /// which draws the diagram it proposed and holds the panel, and one
-    /// asked from the Prepare state page links the database. Neither is
-    /// repointed to the data cycle while its view stands.
+    /// **A turn's page link leads to the page that holds its panel** (Spec
+    /// 6.3, 6.5, act (e), R0): the agent's Claude Code page, or for a turn
+    /// asked from the Prepare state page the database. Neither is repointed
+    /// to the data cycle while its view stands.
     ///
-    /// Perturbation (measured 2026-12-24): lead the Loop page's turns to
-    /// the data cycle, and the link is not the board's address.
+    /// Perturbation (measured 2026-12-24): lead the Claude Code page's
+    /// turns to the data cycle, and the link is not that page's address.
     #[test]
     fn a_turns_page_link_leads_where_its_outcome_is_drawn() {
         let agent = "ag-0000000000000001";
         assert_eq!(
             TurnPage::Loop.href(agent),
-            "/agents/ag-0000000000000001/loop?board=open",
-            "a Loop page turn's link opens the board"
+            "/admin/claude-code/agents/ag-0000000000000001",
+            "a Loop page turn's link opens the Claude Code page"
         );
         assert_eq!(
             TurnPage::Prepare.href(agent),

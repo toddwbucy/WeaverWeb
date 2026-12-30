@@ -1538,12 +1538,12 @@ async fn contact_lost_with_an_agent_at_rest_raises_nothing() {
 /// state no `show` has read, an admission whose `show` did not answer, a
 /// ceiling that grants no `show`, admin's word that could not be written,
 /// the trace's door just opened, gate-con lost while admin-con runs a
-/// `load`, a `show` that went before the `load`, and a teardown the store
-/// did not take. Each loss is counted once and every one is loud, so a count is
+/// `load`, a `show` that went before the `load`, a teardown the store
+/// did not take, and a `replay` on its way. Each loss is counted once and every one is loud, so a count is
 /// reached by its own loss alone.
 ///
 /// Perturbations (measured 2026-12-30): take the row alone for the present
-/// reading, count no `load`, let the door's opening or the failed write leave
+/// reading, count no `load` or no `replay`, let the door's opening or the failed write leave
 /// the reading, order a `show` and a `load` by when they were asked, forget
 /// that admin-con left where its teardown was not written, or read a
 /// transition or a state never read as at rest, and
@@ -1655,6 +1655,13 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     drop(c);
     losses(&rig, &karl, "admin", 10, "a teardown that was not written").await;
     assert!(!rig.listener.at_rest(&id, Duration::ZERO));
+
+    // A replay loads the agent too.
+    let c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    rig.listener.went(&id, "replay");
+    drop(c);
+    losses(&rig, &karl, "admin", 11, "a replay on its way").await;
 }
 
 /// **A plane's loss is ordered before the restoration that follows it**:

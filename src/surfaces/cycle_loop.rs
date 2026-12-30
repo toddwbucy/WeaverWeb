@@ -28,8 +28,8 @@
 //! ([`parse_save`]), a wire file judged ([`judged`]), the steps before the
 //! first record ([`ready`]), the first record and the write
 //! ([`first_and_save`]) and the answer from how it landed
-//! ([`landed_answer`]). The board's wire file, its drafts and objects take
-//! them here while the board stands, and the hooks' door judges a session's
+//! ([`landed_answer`]). The panes page's wire file, its drafts and objects take
+//! them here, and the hooks' door judges a session's
 //! file by [`judged`]. They stood in `surfaces::loop_page` until the three
 //! old views began to retire (the operator's ruling of 2026-12-18).
 
@@ -557,7 +557,10 @@ pub(crate) async fn landed_answer(
     match landed {
         Ok(Saved::Done { .. }) => (
             StatusCode::SEE_OTHER,
-            [(header::LOCATION, super::loop_grid::board_href(agent))],
+            [(
+                header::LOCATION,
+                super::loop_page::PANES_PATH.replace("{agent}", agent),
+            )],
         )
             .into_response(),
         Ok(Saved::AuthorityGone) => {

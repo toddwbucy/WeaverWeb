@@ -10,7 +10,7 @@ use axum::http::{StatusCode, header};
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
-use crate::loop_tests::{decoded, save_form};
+use crate::page_words::{decoded, save_form};
 use crate::passkeys_tests::authenticator;
 use crate::store::loop_text::digest;
 use crate::store::{AgentId, Store};

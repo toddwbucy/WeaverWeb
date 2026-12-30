@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use crate::admin_tests::send_as;
 use crate::claude_column_tests::{post_turn, rigged, turn_of};
 use crate::claude_conversation_tests::{Turns, ended};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::surfaces::claude_code::NOT_AN_ENTRY;
 use crate::surfaces::claude_conversation::{ENTRIES_NOTE, NO_TURN_YET, NOT_A_PAGE, READ_ONLY};
@@ -141,15 +141,16 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         facts.contains("Selected on the Prepare state page: nothing."),
         "{facts}"
     );
-    assert!(!facts.contains("Selected on the Loop page"), "{facts}");
+    assert!(!facts.contains("Selected: "), "{facts}");
     *turns.hold.lock().unwrap() = false;
     ended(&s, 1).await;
     assert_eq!(pages(&s).await, vec![Some("prepare".to_owned())]);
 
-    // **The Loop page draws the same turn**, its composer posting `loop`.
+    // **The agent's Claude Code page draws the same turn**, its composer
+    // posting `loop`.
     let (status, page) = read(
         &app,
-        &format!("/agents/{}/loop?board=open", o.karl),
+        &format!("/admin/claude-code/agents/{}", o.karl),
         &o.ada_session,
     )
     .await;
@@ -160,10 +161,6 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         page.contains("<input type=\"hidden\" name=\"page\" value=\"loop\">"),
         "{page}"
     );
-    assert!(
-        page.contains("Claude Code <span class=\"pill\">edits the loop and the state</span>"),
-        "{page}"
-    );
 
     // **A form naming no page is the Loop page's**, as every form before
     // the page was carried.
@@ -171,15 +168,15 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         post_turn(&app, &o.karl, &[("message", "Draw it.")], &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(
-        decoded(&answer).contains("asked from the Loop page"),
+        decoded(&answer).contains("asked from the Loop page or the agent's Claude Code page"),
         "{answer}"
     );
     let facts = facts_of(&claude.seen());
-    assert!(facts.contains("Asked from: the Loop page."), "{facts}");
     assert!(
-        facts.contains("Selected on the Loop page: nothing."),
+        facts.contains("Asked from: the agent's Claude Code page."),
         "{facts}"
     );
+    assert!(facts.contains("Selected: nothing."), "{facts}");
     ended(&s, 2).await;
     assert_eq!(
         pages(&s).await,
@@ -261,15 +258,6 @@ async fn an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts() 
             vec![
                 ("message", "m"),
                 ("page", "prepare"),
-                ("entry", entry.as_str()),
-                ("part", "gate"),
-            ],
-            NOT_A_PAGE,
-        ),
-        (
-            vec![
-                ("message", "m"),
-                ("page", "prepare"),
                 ("entry", "se-0000000000000000"),
             ],
             NOT_AN_ENTRY,
@@ -317,8 +305,6 @@ async fn an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts() 
     let least = agent_context(
         &s,
         &karl,
-        None,
-        None,
         Asked {
             page: crate::store::claude_conversation::TurnPage::Prepare,
             entry: Some("greeting"),
@@ -398,7 +384,6 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
             .unwrap();
     }
     let prepare_href = format!("/agents/{}/loop?database=open", o.karl);
-    let loop_href = format!("/agents/{}/loop?board=open", o.karl);
     let (status, on_prepare) = read(&app, &box_of("prepare"), &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{on_prepare}");
     let (_, on_loop) = read(&app, &box_of("loop"), &o.ada_session).await;
@@ -410,9 +395,9 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
             "{drawn}"
         );
         assert!(
-            drawn.contains(&format!(
-                "None of the proposed diagram is drawn. a wire's label is not a way out. <a href=\"{loop_href}\">On the Loop page</a>"
-            )),
+            drawn.contains(
+                "None of the proposed diagram is drawn. a wire's label is not a way out.</p>"
+            ),
             "{drawn}"
         );
     }

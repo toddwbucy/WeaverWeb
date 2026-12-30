@@ -24,7 +24,9 @@ pub use weaver_connectors::link::{
     fake_server, fake_service, feed, feed_door, gate_con, key_config, pair_client, relay,
     service_invoker, setup_pull, transfer_box, verified,
 };
-pub use weaver_link::link::{admin_service, answer_file, dir_at, frames, names, pair_code, tls};
+pub use weaver_link::link::{
+    admin_service, answer_file, dir_at, frames, names, pair_code, replay, tls,
+};
 
 pub mod authority;
 pub mod catch;
@@ -42,6 +44,7 @@ pub mod listener;
 pub mod pairing;
 pub mod prompt_box;
 pub mod register;
+pub mod replay_crossing;
 #[cfg(feature = "enrollment")]
 pub mod request;
 mod rest;

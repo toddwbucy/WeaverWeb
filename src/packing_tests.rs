@@ -1,0 +1,837 @@
+//! **A pack made, stopped at each step and gone on with** (Spec 7.13), over a
+//! store of the test's own and run files in a temporary trace store. No test
+//! reaches an agent: [`Agent`] answers for its admin.
+
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use tokio::sync::watch;
+
+use crate::link::admin_service::sha256_hex;
+use crate::link::catch::{pack_file, run_file};
+use crate::packing::*;
+use crate::run_bytes::RunBytes;
+use crate::store::AgentId;
+use crate::store::audit::{Principal, Target};
+use crate::store::catch::RunRow;
+use crate::store::pack::{NewPack, NotBegun, PackRow, PackState, RunKey, draw_pack_id};
+use crate::store::read::tests::{Fresh, fresh_store};
+
+const FEED: &str = "tf-00000000000000a1";
+/// What no reason of a pack may hold.
+const SECRET: &str = "SECRET-TEXT";
+
+/// An agent's admin that answers `kept`, and what it was asked.
+pub(crate) struct Agent {
+    pub(crate) kept: Kept,
+    pub(crate) asked: Mutex<Vec<(String, String)>>,
+}
+
+impl Agent {
+    pub(crate) fn that(kept: Kept) -> Agent {
+        let asked = Mutex::new(Vec::new());
+        Agent { kept, asked }
+    }
+}
+
+impl Keeper for Agent {
+    fn keep<'a>(&'a self, _: &'a AgentId, digest: &'a str, pack: &'a str) -> BoxFuture<'a, Kept> {
+        let asked = (digest.to_owned(), pack.to_owned());
+        self.asked.lock().unwrap().push(asked);
+        Box::pin(async { self.kept.clone() })
+    }
+}
+
+/// Lines numbered from `from`, each naming the one before it, the first
+/// `prev`. Answers their bytes and the last one's hash.
+fn chain(from: u64, prev: &str, count: u64) -> (Vec<u8>, String) {
+    let (mut bytes, mut prev) = (Vec::new(), prev.to_owned());
+    for n in from..from + count {
+        let line =
+            format!("{{\"n\":{n},\"prev\":\"{prev}\",\"event\":{{\"said\":\"{SECRET} {n}\"}}}}");
+        prev = sha256_hex(line.as_bytes());
+        bytes.extend(line.into_bytes());
+        bytes.push(b'\n');
+    }
+    (bytes, prev)
+}
+
+pub(crate) const FULL: Pace = Pace {
+    pause: Duration::ZERO,
+    stop_after: None,
+};
+
+/// **Runs of a feed packed for another module's test**: a seal made in the
+/// first of them, and the pack made to its end. Answers its number.
+pub(crate) async fn pack_runs(
+    store: &crate::store::Store,
+    dir: &std::path::Path,
+    agent: &AgentId,
+    runs: &[RunKey],
+) -> String {
+    let seal = sha256_hex(runs[0].0.as_bytes());
+    sqlx::query(
+        "INSERT INTO trace.save_point (agent_id, digest, made_feed, made_run, made_line, \
+         made_name, made_at) VALUES ($1, $2, $3, $4, $4 + 1, 'evening', now())",
+    )
+    .bind(agent.as_str())
+    .bind(&seal)
+    .bind(&runs[0].0)
+    .bind(runs[0].1 as i64)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let target = Target::Agent(agent.as_str());
+    let record = store.audit_first(Principal::Server, target, "trace_pack");
+    let record = record.await.unwrap();
+    let pack_id = draw_pack_id();
+    let new = NewPack {
+        pack_id: &pack_id,
+        agent,
+        seal: &seal,
+        before: None,
+        runs,
+        record: &record,
+    };
+    assert!(store.begin_pack(&new).await.unwrap().is_ok());
+    let (keeper, going) = (Agent::that(Kept::Stands), watch::channel(false).0);
+    let made = go_on(store, dir, &pack_id, &keeper, FULL, &going.subscribe()).await;
+    assert_eq!(made.unwrap(), Some(Made::Sealed));
+    pack_id
+}
+
+struct Rig {
+    fresh: Fresh,
+    agent: AgentId,
+    dir: tempfile::TempDir,
+    /// Runs 2 to 6 and 7 to 9 of one feed, the second without its `end`.
+    files: [Vec<u8>; 2],
+    seal: String,
+    going: watch::Sender<bool>,
+}
+
+async fn rig() -> Option<Rig> {
+    let fresh = fresh_store().await?;
+    let store = &fresh.store;
+    let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let registered = store.register_agent("box-a", "karl", Some("lab"), &a, &b, &c);
+    let (agent, _) = registered.await.unwrap();
+    let dir = crate::test_dir::tempdir().unwrap();
+    sqlx::query(
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, closed_at) \
+         VALUES ($1, $2, '00000000000000a1', 1, now())",
+    )
+    .bind(FEED)
+    .bind(agent.as_str())
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let first = sha256_hex(b"line 1");
+    let (one, end) = chain(2, &first, 5);
+    let (two, _) = chain(7, &end, 3);
+    let runs = [(2, 6, &first, &one, Some(&end)), (7, 9, &end, &two, None)];
+    for (run_n, last, prev, bytes, end) in runs {
+        sqlx::query(
+            "INSERT INTO trace.run (feed_id, run_n, run_id, first_prev, last_n, closed, \
+             end_reason, end_hash, file_bytes, facts_read) \
+             VALUES ($1, $2, $3, $4, $5, true, $6, $7, $8, true)",
+        )
+        .bind(FEED)
+        .bind(run_n)
+        .bind(format!("run-{run_n}"))
+        .bind(prev)
+        .bind(last)
+        .bind(end.map(|_| "closed"))
+        .bind(end)
+        .bind(bytes.len() as i64)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let path = run_file(dir.path(), agent.as_str(), FEED, run_n as u64);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let seal = "5e".repeat(32);
+    sqlx::query(
+        "INSERT INTO trace.save_point (agent_id, digest, made_feed, made_run, made_line, \
+         made_name, made_at, covers_run, covers_turn) \
+         VALUES ($1, $2, $3, 2, 6, 'evening', now(), 'run-2', 4)",
+    )
+    .bind(agent.as_str())
+    .bind(&seal)
+    .bind(FEED)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    Some(Rig {
+        agent,
+        dir,
+        files: [one, two],
+        seal,
+        going: watch::channel(false).0,
+        fresh,
+    })
+}
+
+impl Rig {
+    async fn begin(&self, runs: &[RunKey]) -> (String, Result<u32, NotBegun>) {
+        let store = &self.fresh.store;
+        let target = Target::Agent(self.agent.as_str());
+        let record = store.audit_first(Principal::Server, target, "trace_pack");
+        let record = record.await.unwrap();
+        let pack_id = draw_pack_id();
+        let new = NewPack {
+            pack_id: &pack_id,
+            agent: &self.agent,
+            seal: &self.seal,
+            before: None,
+            runs,
+            record: &record,
+        };
+        let begun = store.begin_pack(&new).await.unwrap();
+        (pack_id, begun)
+    }
+
+    async fn both(&self) -> String {
+        let (pack_id, begun) = self.begin(&[key(2), key(7)]).await;
+        assert!(begun.is_ok(), "{begun:?}");
+        pack_id
+    }
+
+    async fn go_on(&self, pack_id: &str, keeper: &Agent, pace: Pace) -> Option<Made> {
+        let (store, dir) = (&self.fresh.store, self.dir.path());
+        go_on(store, dir, pack_id, keeper, pace, &self.going.subscribe())
+            .await
+            .unwrap()
+    }
+
+    /// A pack of both runs, sealed.
+    async fn sealed(&self) -> PackRow {
+        let pack_id = self.both().await;
+        let made = self.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+        assert_eq!(made, Some(Made::Sealed));
+        self.row(&pack_id).await
+    }
+
+    async fn row(&self, pack_id: &str) -> PackRow {
+        self.fresh.store.pack(pack_id).await.unwrap().unwrap()
+    }
+
+    async fn run(&self, run_n: u64) -> RunRow {
+        let run = self.fresh.store.run_on(&self.agent, FEED, run_n).await;
+        run.unwrap().unwrap().0
+    }
+
+    fn loose(&self, run_n: u64) -> PathBuf {
+        run_file(self.dir.path(), self.agent.as_str(), FEED, run_n)
+    }
+
+    fn pack(&self, pack_id: &str) -> PathBuf {
+        pack_file(self.dir.path(), self.agent.as_str(), pack_id)
+    }
+
+    /// What the folder of the packs holds.
+    fn packs(&self) -> Vec<String> {
+        let folder = self.dir.path().join(self.agent.as_str()).join("packs");
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let names = entries.map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.collect()
+    }
+
+    /// Both runs whole, as every reader of a run's bytes reads them.
+    async fn read(&self) -> [Vec<u8>; 2] {
+        let mut read = [Vec::new(), Vec::new()];
+        for (n, into) in [2, 7].into_iter().zip(&mut read) {
+            let row = self.run(n).await;
+            let bytes = RunBytes::of(self.dir.path(), self.agent.as_str(), &row);
+            let mut open = bytes.open().unwrap();
+            std::io::Read::read_to_end(&mut open, into).unwrap();
+            assert_eq!(open.len().unwrap(), into.len() as u64);
+        }
+        read
+    }
+
+    /// How the audit ends the making of the pack.
+    async fn outcome(&self, pack_id: &str) -> Option<String> {
+        let row = self.row(pack_id).await;
+        sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+            .bind(row.record)
+            .fetch_optional(&self.fresh.store.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn look(&self, row: &PackRow) -> Found {
+        let (store, dir) = (&self.fresh.store, self.dir.path());
+        look(store, dir, row, FULL, &self.going.subscribe())
+            .await
+            .unwrap()
+    }
+
+    async fn free(&self, row: &PackRow) -> bool {
+        let (store, dir) = (&self.fresh.store, self.dir.path());
+        free(store, dir, row, FULL, &self.going.subscribe())
+            .await
+            .unwrap()
+    }
+}
+
+fn key(run_n: u64) -> RunKey {
+    (FEED.to_owned(), run_n)
+}
+
+/// **A stop after any step loses no line and is gone on with** (the table of
+/// Spec 7.13): until the seal every reader reads the loose files, and after it
+/// the pack, the same bytes at every moment.
+///
+/// Perturbation: in `write`, take no notice of the renamed file, and it is
+/// written again after a stop at step 5; or in `seal_pack`, name no run's row,
+/// and the pack is sealed with nothing in it.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_stop_after_any_step_is_gone_on_with() {
+    for step in [2, 3, 4, 5] {
+        let Some(rig) = rig().await else { return };
+        let keeper = Agent::that(Kept::Stands);
+        let pack_id = rig.both().await;
+        let stop = Pace {
+            stop_after: Some(step),
+            ..FULL
+        };
+        let made = rig.go_on(&pack_id, &keeper, stop).await;
+        assert_eq!(made, Some(Made::Stopped), "step {step}");
+        assert_eq!(rig.row(&pack_id).await.state, PackState::Making);
+        assert_eq!(rig.read().await, rig.files, "step {step}");
+        assert_eq!(rig.run(2).await.packed, None, "step {step}");
+        assert_eq!(rig.outcome(&pack_id).await, None);
+        let file = || std::fs::metadata(rig.pack(&pack_id)).map(|file| file.ino());
+        let renamed = file().ok();
+        assert_eq!(renamed.is_some(), step == 5);
+
+        let made = rig.go_on(&pack_id, &keeper, FULL).await;
+        assert_eq!(made, Some(Made::Sealed), "step {step}");
+        assert_eq!(rig.packs(), [format!("{pack_id}.tar")], "step {step}");
+        assert_eq!(rig.read().await, rig.files, "step {step}");
+        assert!(renamed.is_none_or(|renamed| file().unwrap() == renamed));
+        for n in [2, 7] {
+            let packed = rig.run(n).await.packed.expect("packed");
+            assert_eq!(packed.pack_id, pack_id);
+        }
+        assert_eq!(rig.outcome(&pack_id).await.as_deref(), Some("ok"));
+        // The mark is asked for under the one number each time.
+        let asked = keeper.asked.lock().unwrap().clone();
+        assert_eq!(asked, vec![(rig.seal.clone(), pack_id.clone()); 2]);
+        // What is sealed is not made again.
+        assert_eq!(rig.go_on(&pack_id, &keeper, FULL).await, None);
+    }
+}
+
+/// **After the seal the pack is read, and no loose file is needed**: whole, by
+/// a range and by a line. Its row names the file as it is.
+///
+/// Perturbation: in `RunBytes::of`, take a packed run for a loose one, and
+/// nothing is read once its file is gone; or in `InPack::open`, look at no
+/// more than the run's name, and another pack answers for it.
+///
+/// conforms: web-a-packed-run-is-read-from-its-pack
+#[tokio::test]
+async fn a_sealed_pack_is_read_with_no_loose_file() {
+    let Some(rig) = rig().await else { return };
+    let row = rig.sealed().await;
+    let whole = std::fs::read(rig.pack(&row.pack_id)).unwrap();
+    let file = (whole.len() as u64, sha256_hex(&whole));
+    assert_eq!(
+        (row.count, row.state, row.file),
+        (1, PackState::Sealed, Some(file))
+    );
+    std::fs::remove_file(rig.loose(2)).unwrap();
+    std::fs::remove_file(rig.loose(7)).unwrap();
+    assert_eq!(rig.read().await, rig.files);
+
+    let run = rig.run(7).await;
+    let bytes = RunBytes::of(rig.dir.path(), rig.agent.as_str(), &run);
+    let text = String::from_utf8(rig.files[1].clone()).unwrap();
+    let last = text.lines().last().unwrap();
+    let line = bytes.line(9).await.unwrap().unwrap();
+    assert_eq!(String::from_utf8(line).unwrap(), last);
+    assert_eq!(bytes.line(10).await.unwrap(), None);
+    let packed = run.packed.clone().unwrap();
+    assert_eq!(packed.last_hash, sha256_hex(last.as_bytes()));
+    let mut part = vec![0; 30];
+    bytes.open().unwrap().read_exact_at(40, &mut part).unwrap();
+    assert_eq!(part, rig.files[1][40..70]);
+
+    // Another pack at its place, or another run in it, is no answer.
+    let row_says = |change: fn(&mut crate::store::catch::Packed)| {
+        let mut other = run.clone();
+        change(other.packed.as_mut().unwrap());
+        let path = rig.pack(&other.packed.as_ref().unwrap().pack_id);
+        if !path.exists() {
+            std::fs::write(path, &whole).unwrap();
+        }
+        let of = RunBytes::of(rig.dir.path(), rig.agent.as_str(), &other);
+        of.open().map(|_| ()).map_err(|e| e.kind())
+    };
+    let another = Err(std::io::ErrorKind::InvalidData);
+    assert_eq!(row_says(|_| {}), Ok(()));
+    assert_eq!(row_says(|p| p.sha256 = "0".repeat(64)), another);
+    assert_eq!(
+        row_says(|p| p.pack_id = "tp-00000000000000ff".into()),
+        another
+    );
+
+    std::fs::remove_file(rig.pack(&row.pack_id)).unwrap();
+    let missing = bytes.open().map(|_| ()).unwrap_err();
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+}
+
+/// **Every other way out leaves the runs loose and says why**, and holds
+/// nothing of a line. The count goes to the next pack.
+///
+/// Perturbation: in `write`, follow no line's hash, and a damaged run is
+/// sealed; in `end`, look at no line's number, and one that ends early is; or
+/// in `not_made`, leave the files, and a part file stays.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_pack_that_cannot_be_made_says_why_and_leaves_the_runs() {
+    let Some(rig) = rig().await else { return };
+    let pack_id = rig.both().await;
+    // The agent is away: nothing is decided.
+    let made = rig.go_on(&pack_id, &Agent::that(Kept::Away), FULL).await;
+    assert_eq!(made, Some(Made::Waits));
+    assert_eq!(rig.row(&pack_id).await.state, PackState::Making);
+    let refused = Agent::that(Kept::Refused("no such save point".to_owned()));
+    let made = rig.go_on(&pack_id, &refused, FULL).await;
+    assert_eq!(made, Some(Made::NotMade("no such save point".to_owned())));
+
+    // A byte of line 3 changed, a line more, a line less, and a file gone.
+    let good = rig.files[0].clone();
+    let at = good.iter().position(|b| *b == b'3').unwrap();
+    let mut changed = good.clone();
+    let word = at + 100;
+    changed[word] ^= 1;
+    let shorter = good[..good.len() - 1].to_vec();
+    let faults = [Some(changed), Some(shorter), None];
+    for fault in faults {
+        match &fault {
+            Some(bytes) => std::fs::write(rig.loose(2), bytes).unwrap(),
+            None => std::fs::remove_file(rig.loose(2)).unwrap(),
+        }
+        let pack_id = rig.both().await;
+        let made = rig.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+        let Some(Made::NotMade(why)) = made else {
+            panic!("{made:?}");
+        };
+        assert!(!why.contains("SECRET"), "{why}");
+        let row = rig.row(&pack_id).await;
+        assert_eq!((row.count, row.state), (1, PackState::NotMade), "{why}");
+        assert_eq!(row.why.as_ref(), Some(&why));
+        assert_eq!(rig.outcome(&pack_id).await.as_deref(), Some("failed"));
+        assert_eq!(rig.packs(), Vec::<String>::new(), "{why}");
+        assert_eq!(rig.run(2).await.packed, None);
+        std::fs::write(rig.loose(2), &good).unwrap();
+    }
+    // The file ends at another line than the row says, which is all that
+    // tells it where a run has no end line.
+    let row_ends = async |by: i64| {
+        let set = "UPDATE trace.run SET last_n = last_n + $1 WHERE run_n = 2";
+        let pool = &rig.fresh.store.pool;
+        sqlx::query(set).bind(by).execute(pool).await.unwrap();
+    };
+    row_ends(1).await;
+    let pack_id = rig.both().await;
+    let made = rig.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+    assert!(matches!(made, Some(Made::NotMade(_))), "{made:?}");
+    row_ends(-1).await;
+    assert_eq!(rig.sealed().await.count, 1);
+}
+
+/// **A pack that is not made costs no line**: its file at its place goes only
+/// where each run's own file is found the same beside it.
+///
+/// Perturbation: in `not_made`, take every file for one that is not needed,
+/// and the only copy of a run is removed; or take every one for needed, and
+/// the file stays though the runs have theirs.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_pack_that_is_not_made_costs_no_line() {
+    let Some(rig) = rig().await else { return };
+    let renamed = Pace {
+        stop_after: Some(5),
+        ..FULL
+    };
+    let refused = || Agent::that(Kept::Refused("no such save point".to_owned()));
+    let pack_id = rig.both().await;
+    rig.go_on(&pack_id, &Agent::that(Kept::Stands), renamed)
+        .await;
+    let made = rig.go_on(&pack_id, &refused(), FULL).await;
+    assert_eq!(made, Some(Made::NotMade("no such save point".to_owned())));
+    assert_eq!(rig.packs(), Vec::<String>::new());
+
+    let mut changed = rig.files[0].clone();
+    changed[100] ^= 1;
+    let mut kept = Vec::new();
+    for fault in [None, Some(changed)] {
+        for keeper in [refused(), Agent::that(Kept::Stands)] {
+            let pack_id = rig.both().await;
+            rig.go_on(&pack_id, &Agent::that(Kept::Stands), renamed)
+                .await;
+            match &fault {
+                Some(bytes) => std::fs::write(rig.loose(2), bytes).unwrap(),
+                None => std::fs::remove_file(rig.loose(2)).unwrap(),
+            }
+            let made = rig.go_on(&pack_id, &keeper, FULL).await;
+            let Some(Made::NotMade(why)) = made else {
+                panic!("{made:?}");
+            };
+            assert!(why.contains("Its file is kept"), "{why}");
+            assert_eq!(rig.row(&pack_id).await.why, Some(why));
+            kept.push(format!("{pack_id}.tar"));
+            std::fs::write(rig.loose(2), &rig.files[0]).unwrap();
+        }
+    }
+    let mut packs = rig.packs();
+    packs.sort();
+    kept.sort();
+    assert_eq!(packs, kept);
+}
+
+/// **One hand at an agent's packs at a time**: while another holds their
+/// folder, a pack waits, a look finds what it knew, and no loose file goes.
+///
+/// Perturbation: in `Files::lock`, take the folder without its lock, and the
+/// pack is made beside the other.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn one_hand_is_at_an_agents_packs_at_a_time() {
+    let Some(rig) = rig().await else { return };
+    let (first, begun) = rig.begin(&[key(2)]).await;
+    assert!(begun.is_ok(), "{begun:?}");
+    let keeper = Agent::that(Kept::Stands);
+    assert_eq!(rig.go_on(&first, &keeper, FULL).await, Some(Made::Sealed));
+    let (second, begun) = rig.begin(&[key(7)]).await;
+    assert!(begun.is_ok(), "{begun:?}");
+    let first = rig.row(&first).await;
+    let folder = rig.pack(&second).parent().unwrap().to_owned();
+    let other = std::fs::File::open(folder).unwrap();
+    other.try_lock().unwrap();
+    assert_eq!(rig.go_on(&second, &keeper, FULL).await, Some(Made::Waits));
+    let whole = std::fs::read(rig.pack(&first.pack_id)).unwrap();
+    std::fs::write(rig.pack(&first.pack_id), "another").unwrap();
+    assert_eq!(rig.look(&first).await, Found::AsBefore);
+    std::fs::write(rig.pack(&first.pack_id), whole).unwrap();
+    assert!(!rig.free(&first).await);
+    assert!(rig.loose(2).exists());
+    assert_eq!(rig.row(&first.pack_id).await, first);
+    drop(other);
+    assert_eq!(rig.go_on(&second, &keeper, FULL).await, Some(Made::Sealed));
+    assert!(rig.free(&first).await);
+    assert!(!rig.loose(2).exists());
+}
+
+/// **A run's numbers are followed too**: a hole that the catch kept as a break
+/// is packed, and a number that no break tells of is a damaged line. Its last
+/// line is held against the line after it, where it has no `end`.
+///
+/// Perturbation: in `end_line`, follow a line of the next number alone, and a
+/// damaged number is sealed; take one too low, and it is sealed beside a hole;
+/// look at no hole, and the skipped run is refused;
+/// or in `to_pack`, name no hash after the run, and a damaged last line is
+/// sealed.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_runs_numbers_and_its_last_line_are_followed() {
+    let Some(rig) = rig().await else { return };
+    let store = &rig.fresh.store;
+    let stands = Agent::that(Kept::Stands);
+    let not_made = async |what: &str| {
+        let pack_id = rig.both().await;
+        let made = rig.go_on(&pack_id, &stands, FULL).await;
+        assert!(matches!(made, Some(Made::NotMade(_))), "{what}: {made:?}");
+    };
+    let text = String::from_utf8(rig.files[0].clone()).unwrap();
+    for number in ["7", "1", "x"] {
+        let damaged = text.replacen("{\"n\":3,", &format!("{{\"n\":{number},"), 1);
+        std::fs::write(rig.loose(2), damaged).unwrap();
+        not_made(number).await;
+    }
+    std::fs::write(rig.loose(2), &rig.files[0]).unwrap();
+
+    // Run 7 has no `end`: the feed knows the hash of its last line.
+    let last = async |hash: &str| {
+        let set = "UPDATE trace.feed SET last_n = 9, last_hash = $1, last_body = 'event'";
+        let set = sqlx::query(set).bind(hash.to_owned());
+        set.execute(&store.pool).await.unwrap();
+    };
+    last(&"0".repeat(64)).await;
+    not_made("the last line").await;
+    let two = String::from_utf8(rig.files[1].clone()).unwrap();
+    last(&sha256_hex(two.lines().last().unwrap().as_bytes())).await;
+
+    // Line 8 of run 7 was skipped, which the catch kept.
+    let lines: Vec<&str> = two.split_inclusive('\n').collect();
+    let holed = [lines[0], lines[2]].concat();
+    std::fs::write(rig.loose(7), &holed).unwrap();
+    sqlx::query("UPDATE trace.run SET file_bytes = $1 WHERE run_n = 7")
+        .bind(holed.len() as i64)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    not_made("a hole that no break names").await;
+    breaks(&rig, 8, "skipped").await;
+
+    // Beside a hole a number too low is a damaged line too.
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let holed = [&lines[..2], &lines[3..]].concat().concat();
+    std::fs::write(rig.loose(2), holed.replacen("{\"n\":5,", "{\"n\":3,", 1)).unwrap();
+    sqlx::query("UPDATE trace.run SET file_bytes = $1 WHERE run_n = 2")
+        .bind(holed.len() as i64)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    breaks(&rig, 4, "skipped").await;
+    not_made("a number too low").await;
+    std::fs::write(rig.loose(2), &holed).unwrap();
+    assert_eq!(rig.sealed().await.state, PackState::Sealed);
+}
+
+/// A break that the catch kept on line `n`.
+async fn breaks(rig: &Rig, n: i64, kind: &str) {
+    sqlx::query("INSERT INTO trace.break (feed_id, n, kind, said) VALUES ($1, $2, $3, 'said')")
+        .bind(FEED)
+        .bind(n)
+        .bind(kind)
+        .execute(&rig.fresh.store.pool)
+        .await
+        .unwrap();
+}
+
+/// **No run is begun that may still grow, or whose chain is broken** (rules 1
+/// and 3 of Spec 7.13).
+///
+/// Perturbation: in `begin_pack`, leave out `FINISHED`, and the open run is
+/// begun; or the breaks, and the broken one is.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn an_open_run_and_a_broken_one_are_not_begun() {
+    let Some(rig) = rig().await else { return };
+    let pool = &rig.fresh.store.pool;
+    let sent = async |statement: &'static str| {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    };
+    sent("UPDATE trace.feed SET closed_at = NULL").await;
+    sent("UPDATE trace.run SET closed = false WHERE run_n = 7").await;
+    let (_, begun) = rig.begin(&[key(2), key(7)]).await;
+    assert_eq!(begun, Err(NotBegun::Run(key(7))));
+    sent("UPDATE trace.run SET closed = true WHERE run_n = 7").await;
+    for (n, kind) in [(3, "chain"), (4, "twice"), (5, "lost")] {
+        breaks(&rig, n, kind).await;
+        let (_, begun) = rig.begin(&[key(2), key(7)]).await;
+        assert_eq!(begun, Err(NotBegun::Run(key(2))), "{kind}");
+        sent("ALTER TABLE trace.break DISABLE TRIGGER USER").await;
+        sent("DELETE FROM trace.break").await;
+    }
+    breaks(&rig, 5, "gap").await;
+    rig.both().await;
+}
+
+/// **A second try at a pack takes nothing from the one that sealed it**: it
+/// began while the pack was being made, and ends after the seal.
+///
+/// Perturbation: in `go_on`, go on with the pack as it was before the ask, and
+/// the late refusal is an error; and in `pack_not_made`, remove the files
+/// before the row is looked at, and the sealed pack's file is gone too.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_second_try_leaves_a_sealed_pack_alone() {
+    let Some(rig) = rig().await else { return };
+    let pack_id = rig.both().await;
+    struct Late<'a>(&'a Rig, &'a str);
+    impl Keeper for Late<'_> {
+        fn keep<'a>(&'a self, _: &'a AgentId, _: &'a str, _: &'a str) -> BoxFuture<'a, Kept> {
+            Box::pin(async {
+                let first = self.0.go_on(self.1, &Agent::that(Kept::Stands), FULL).await;
+                assert_eq!(first, Some(Made::Sealed));
+                Kept::Refused("late".to_owned())
+            })
+        }
+    }
+    let (store, dir) = (&rig.fresh.store, rig.dir.path());
+    let late = Late(&rig, &pack_id);
+    let made = go_on(store, dir, &pack_id, &late, FULL, &rig.going.subscribe()).await;
+    assert_eq!(made.unwrap(), Some(Made::Sealed));
+    assert_eq!(rig.packs(), [format!("{pack_id}.tar")]);
+    assert_eq!(rig.row(&pack_id).await.state, PackState::Sealed);
+    assert_eq!(rig.outcome(&pack_id).await.as_deref(), Some("ok"));
+}
+
+/// **One pack of an agent at a time, and none of a run that is packed.**
+///
+/// Perturbation: in `begin_pack`, look at no run's own pack, and a packed run
+/// is begun again.
+#[tokio::test]
+async fn a_run_is_in_one_pack() {
+    let Some(rig) = rig().await else { return };
+    let (first, begun) = rig.begin(&[key(2)]).await;
+    assert_eq!(begun, Ok(1));
+    let (_, begun) = rig.begin(&[key(7)]).await;
+    assert_eq!(begun, Err(NotBegun::Another));
+    let made = rig.go_on(&first, &Agent::that(Kept::Stands), FULL).await;
+    assert_eq!(made, Some(Made::Sealed));
+    let (_, begun) = rig.begin(&[key(7), key(2)]).await;
+    assert_eq!(begun, Err(NotBegun::Run(key(2))));
+    let (_, begun) = rig.begin(&[key(7)]).await;
+    assert_eq!(begun, Ok(2));
+}
+
+/// **The loose files go only for a pack that is whole**, and each only at the
+/// length that was packed.
+///
+/// Perturbation: in `free`, read no SHA-256, and a changed pack costs the
+/// loose files; or remove a file of another length.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn the_loose_files_go_for_a_whole_pack_alone() {
+    let Some(rig) = rig().await else { return };
+    let row = rig.sealed().await;
+    let pack = rig.pack(&row.pack_id);
+    let whole = std::fs::read(&pack).unwrap();
+    let mut changed = whole.clone();
+    changed[600] ^= 1;
+    std::fs::write(&pack, changed).unwrap();
+    assert!(!rig.free(&row).await);
+    assert_eq!(rig.row(&row.pack_id).await.state, PackState::Missing);
+    assert!(rig.loose(2).exists() && rig.loose(7).exists());
+
+    std::fs::write(&pack, whole).unwrap();
+    let row = rig.row(&row.pack_id).await;
+    assert_eq!(rig.look(&row).await, Found::Back);
+    let mut longer = rig.files[1].clone();
+    longer.push(b'\n');
+    std::fs::write(rig.loose(7), longer).unwrap();
+    let row = rig.row(&row.pack_id).await;
+    assert!(rig.free(&row).await);
+    assert!(!rig.loose(2).exists() && rig.loose(7).exists());
+    assert!(rig.row(&row.pack_id).await.loose_gone_at.is_some());
+    assert_eq!(rig.read().await, rig.files);
+}
+
+/// **A sealed pack that is not there** has its runs loose again where each of
+/// them still has its own file, and is missing where one has not.
+///
+/// The same where its file is another, which goes.
+///
+/// Perturbation: in `look`, take a loose file by its length alone, and a
+/// changed one stands for what was packed; or in `unpack`, remove nothing, and
+/// the other file stays, or refuse a pack that step 7 was done for, and the
+/// runs that came back are not read.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_pack_that_is_not_there_gives_its_runs_back() {
+    let Some(rig) = rig().await else { return };
+    let row = rig.sealed().await;
+    assert_eq!(rig.look(&row).await, Found::AsBefore);
+    std::fs::remove_file(rig.pack(&row.pack_id)).unwrap();
+    let mut changed = rig.files[1].clone();
+    changed[100] ^= 1;
+    std::fs::write(rig.loose(7), changed).unwrap();
+    assert_eq!(rig.look(&row).await, Found::Missing);
+    let row = rig.row(&row.pack_id).await;
+    assert_eq!(row.state, PackState::Missing);
+    std::fs::write(rig.loose(7), &rig.files[1]).unwrap();
+    assert_eq!(rig.look(&row).await, Found::LooseAgain);
+    assert_eq!(rig.row(&row.pack_id).await.state, PackState::NotMade);
+    assert_eq!(rig.run(2).await.packed, None);
+    assert_eq!(rig.read().await, rig.files);
+
+    let row = rig.sealed().await;
+    assert_eq!(row.count, 1);
+    std::fs::write(rig.pack(&row.pack_id), "another").unwrap();
+    assert_eq!(rig.look(&row).await, Found::LooseAgain);
+    assert_eq!(rig.packs(), Vec::<String>::new());
+    assert_eq!(rig.read().await, rig.files);
+
+    // A trace store put back from a copy of before the seal: the loose files
+    // that step 7 removed are there again, and the pack is not.
+    let row = rig.sealed().await;
+    assert!(rig.free(&row).await);
+    std::fs::remove_file(rig.pack(&row.pack_id)).unwrap();
+    for (n, bytes) in [2, 7].into_iter().zip(&rig.files) {
+        std::fs::write(rig.loose(n), bytes).unwrap();
+    }
+    let row = rig.row(&row.pack_id).await;
+    assert_eq!(rig.look(&row).await, Found::LooseAgain);
+    assert_eq!(rig.read().await, rig.files);
+}
+
+/// **A run none of whose lines were kept is packed too**, with a file or
+/// without one: a start that set its feed back leaves such a row.
+///
+/// Perturbation: in `write`, open the file of every run, and the pack is not
+/// made; or in `look`, ask a file of every run, and the pack is missing.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_run_of_no_lines_is_packed() {
+    let Some(rig) = rig().await else { return };
+    sqlx::query(
+        "INSERT INTO trace.run (feed_id, run_n, first_prev, last_n, closed, file_bytes, \
+         facts_read) VALUES ($1, 10, repeat('9', 64), 10, true, 0, true)",
+    )
+    .bind(FEED)
+    .execute(&rig.fresh.store.pool)
+    .await
+    .unwrap();
+    let (pack_id, begun) = rig.begin(&[key(2), key(7), key(10)]).await;
+    assert!(begun.is_ok(), "{begun:?}");
+    let made = rig.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+    assert_eq!(made, Some(Made::Sealed));
+    let run = rig.run(10).await;
+    let bytes = RunBytes::of(rig.dir.path(), rig.agent.as_str(), &run);
+    assert_eq!(bytes.open().unwrap().len().unwrap(), 0);
+    assert_eq!(run.packed.unwrap().last_hash, "9".repeat(64));
+    std::fs::remove_file(rig.pack(&pack_id)).unwrap();
+    let row = rig.row(&pack_id).await;
+    assert_eq!(rig.look(&row).await, Found::LooseAgain);
+}
+
+/// **The catalog itself keeps what is packed**: no line is added to a packed
+/// run or taken from it, it is not dropped, and a pack's row is not taken back.
+///
+/// Perturbation: drop the trigger `run_packed_stands` from migration `0092`,
+/// and the first statement goes through.
+#[tokio::test]
+async fn the_catalog_keeps_what_is_packed() {
+    let Some(rig) = rig().await else { return };
+    let row = rig.sealed().await;
+    for statement in [
+        "UPDATE trace.run SET last_n = last_n + 1, file_bytes = file_bytes + 9 WHERE run_n = 7",
+        "UPDATE trace.run SET packed_last_hash = repeat('0', 64)",
+        "UPDATE trace.run SET pack_id = NULL",
+        "UPDATE trace.pack SET sha256 = repeat('0', 64)",
+        "UPDATE trace.pack SET state = 'making'",
+        "UPDATE trace.pack SET count = 7",
+        "DELETE FROM trace.pack_run",
+        "DELETE FROM trace.pack",
+        "TRUNCATE trace.pack CASCADE",
+    ] {
+        let sent = sqlx::query(sqlx::AssertSqlSafe(statement));
+        let sent = sent.execute(&rig.fresh.store.pool).await;
+        assert!(sent.is_err(), "{statement}");
+    }
+    assert_eq!(rig.row(&row.pack_id).await, row);
+}

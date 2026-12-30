@@ -1,20 +1,20 @@
 //! conforms: web-each-contract-the-board-names-is-carried-or-said-not-carried
 //!
-//! **The contracts the board names** (Spec 6.3, the board as the agent's
-//! business process; the brief of 2026-12-08): each fixture and connector
-//! of the platform carries the WeaverAgent contracts that govern it, and
-//! its one Contract card says each one's document ID, status,
-//! version, what crosses it and where Weaver Web read it.
+//! **The platform's contracts** (Spec 6.3; the brief of 2026-12-08): the
+//! WeaverAgent contracts that govern the platform, each with its document
+//! ID, status, version, what crosses it and where Weaver Web read it. A
+//! page or Claude Code's facts name one by its document ID alone; the list
+//! holds the names `surfaces::step_contracts` gives to the documents.
 //!
 //! **Read from copies Weaver Web carries**, taken byte for byte from
 //! WeaverAgent's main at [`PINNED_AT`], the organ channel's at
 //! [`RENAMED_AT`], each pinned below by its SHA-256 so a drifted copy fails
 //! a test. The loop contract is the copy section 2.16
 //! already carries (identical at its commit and at [`PINNED_AT`]). **One
-//! document is not
-//! carried**: `weaver-gate-world-contract` names a box's own accounts and
-//! groups, which this repository does not hold (its hard boundaries), so its card cites it by ID and WeaverAgent's digest
-//! and says why. Nothing here is read at run time from WeaverAgent: Weaver
+//! document is not carried**: `weaver-gate-world-contract` names a box's own
+//! accounts and groups, which this repository does not hold (its hard
+//! boundaries), so its row holds its ID and WeaverAgent's digest and says
+//! why. Nothing here is read at run time from WeaverAgent: Weaver
 //! Web never reaches the agent's source.
 
 use crate::claude::fixtures;
@@ -26,7 +26,7 @@ pub const PINNED_AT: &str = "286315685d0954bda9848a4d9d0b18a2b5c47091";
 /// coordinator, where a copy that differs only by that rename is read.
 pub const RENAMED_AT: &str = "982f5264bc1bcbb4f77d9d2b562c8d9804bcf37f";
 
-/// **One contract as the board says it**.
+/// **One contract as its document says it**.
 #[derive(Debug)]
 pub struct Contract {
     /// Its document ID, as the document's own `Document ID` line names it.
@@ -53,7 +53,7 @@ pub struct Contract {
 pub const GATE_WORLD_NOT_CARRIED: &str =
     "not carried: it names a box's own accounts and groups, which this repository does not hold";
 
-/// **Every contract the board names**, the platform's order.
+/// **Every contract that governs the platform**, in the platform's order.
 pub const CONTRACTS: [Contract; 11] = [
     Contract {
         id: "weaver-gate-world-contract",
@@ -196,91 +196,9 @@ pub const CONTRACTS: [Contract; 11] = [
     },
 ];
 
-/// **What the tee's Contract card quotes** (child 8 of the board as the
-/// agent's business process): each passage the card cites, its document,
-/// its section and its words, quoted only as the carried copy says them
-/// (a test finds each in its copy, its line breaks read as spaces).
-pub const TEE_CITES: [(&str, &str, &str); 2] = [
-    (
-        "weaver-harness-loop-contract",
-        "section 2.2",
-        "the state tee carries that event whole under every election",
-    ),
-    (
-        "weaver-harness-loop-contract",
-        "section 2.2",
-        "Nothing enters state except off the tee",
-    ),
-];
-
 /// **The contract by its document ID**.
 pub fn contract(id: &str) -> Option<&'static Contract> {
     CONTRACTS.iter().find(|c| c.id == id)
-}
-
-/// **The contracts governing a fixture or connector of the platform**, by
-/// the word its link's `part` member carries, in the order the card says
-/// them.
-pub fn of_part(part: &str) -> Vec<&'static Contract> {
-    let ids: &[&str] = match part {
-        "gate" => &["weaver-gate-world-contract", "weaver-harness-gate-contract"],
-        "harness" => &[
-            "weaver-harness-loop-contract",
-            "weaver-organ-channel",
-            "weaver-harness-trace-contract",
-        ],
-        "spu" => &[
-            "weaver-harness-spu-contract",
-            "weaver-harness-spu-decode-contract",
-            "weaver-harness-spu-classify-contract",
-            "weaver-harness-spu-ste100-contract",
-        ],
-        "residency" => &["weaver-harness-spu-contract", "weaver-organ-channel"],
-        "decoder" => &["weaver-harness-spu-decode-contract"],
-        "adapter" => &[
-            "weaver-harness-loop-contract",
-            "weaver-harness-spu-decode-contract",
-        ],
-        "classify" => &["weaver-harness-spu-classify-contract"],
-        "ste100" => &["weaver-harness-spu-ste100-contract"],
-        "state" => &["weaver-harness-state-contract"],
-        "tee" => &[
-            "weaver-harness-loop-contract",
-            "weaver-admin-harness-contract",
-        ],
-        _ => &[],
-    };
-    ids.iter().filter_map(|id| contract(id)).collect()
-}
-
-/// **One contract's card in words**: each line the card shows, what and
-/// its value.
-pub fn card_lines(c: &Contract) -> Vec<(&'static str, String)> {
-    let short = &c.sha256[..12];
-    vec![
-        ("document", c.id.to_owned()),
-        ("status", c.status.to_owned()),
-        (
-            "version",
-            c.version.unwrap_or("no version stated").to_owned(),
-        ),
-        ("what crosses it", c.crosses.to_owned()),
-        (
-            "read from",
-            match c.not_carried {
-                None => format!(
-                    "the copy Weaver Web carries, WeaverAgent {} at {}, sha256 {short}",
-                    c.path,
-                    &c.commit[..8]
-                ),
-                Some(why) => format!(
-                    "{why}; WeaverAgent {} at {}, sha256 {short}",
-                    c.path,
-                    &c.commit[..8]
-                ),
-            },
-        ),
-    ]
 }
 
 #[cfg(test)]
@@ -341,90 +259,10 @@ mod tests {
         }
         assert_eq!(carried, 10);
         let organ = contract("weaver-organ-channel").expect("listed");
-        assert!(
-            card_lines(organ)
-                .iter()
-                .any(|(_, v)| v.contains(" at 982f5264, "))
-        );
+        assert_eq!(organ.commit, RENAMED_AT);
         assert_eq!(
             contract("weaver-harness-loop-contract").map(|c| c.sha256),
             Some(fixtures::CONTRACT_SHA256)
         );
-    }
-
-    /// **Each fixture and connector names its contracts, and only the
-    /// listed ones**: STE100's is the one outside WeaverAgent's
-    /// `contracts/`, classify's and the decoder's are their own seams, and
-    /// nothing joins the gate and the SPU.
-    ///
-    /// Perturbation: give the gate the decoder's contract, and it fails.
-    #[test]
-    fn each_part_names_its_contracts() {
-        let ids = |p: &str| of_part(p).iter().map(|c| c.id).collect::<Vec<_>>();
-        assert_eq!(
-            ids("gate"),
-            ["weaver-gate-world-contract", "weaver-harness-gate-contract"]
-        );
-        for part in ["gate", "state", "tee", "harness"] {
-            assert!(
-                ids(part).iter().all(|id| !id.contains("spu")),
-                "{part}: no contract joins it to the SPU"
-            );
-        }
-        assert_eq!(ids("ste100"), ["weaver-harness-spu-ste100-contract"]);
-        assert!(
-            contract("weaver-harness-spu-ste100-contract")
-                .is_some_and(|c| c.path.contains("state-management"))
-        );
-        assert_eq!(ids("decoder"), ["weaver-harness-spu-decode-contract"]);
-        assert_eq!(ids("spu").len(), 4);
-        for part in crate::surfaces::loop_parts::SELECTABLE {
-            assert!(!of_part(part).is_empty(), "{part} names a contract");
-        }
-        // **The tee's card names the loop contract and admin's seam**, and
-        // the harness's names the trace's, since every event goes on the
-        // trace (child 8).
-        assert_eq!(
-            ids("tee"),
-            [
-                "weaver-harness-loop-contract",
-                "weaver-admin-harness-contract"
-            ]
-        );
-        assert!(ids("harness").contains(&"weaver-harness-trace-contract"));
-    }
-
-    /// **Every passage the tee's card quotes is in its carried copy**, its
-    /// line breaks read as spaces, under the section the card names (child
-    /// 8 of the board as the agent's business process).
-    ///
-    /// Perturbation: cite a passage the copy does not hold, and it fails.
-    #[test]
-    fn the_tees_card_quotes_its_copies() {
-        let flat = |b: &[u8]| {
-            std::str::from_utf8(b)
-                .expect("a copy is text")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        for (id, section, words) in TEE_CITES {
-            let c = contract(id).expect("a cited contract is listed");
-            let copy = flat(c.copy.expect("a cited contract is carried"));
-            let at = copy
-                .find(words)
-                .unwrap_or_else(|| panic!("{id} does not say: {words}"));
-            let number = section.trim_start_matches("section ");
-            let heading = copy[..at]
-                .rfind("## ")
-                .map(|h| &copy[h + 3..])
-                .and_then(|h| h.split_whitespace().next())
-                .unwrap_or_default();
-            assert!(
-                heading.trim_end_matches('.') == number,
-                "{id}: {words} stands under {heading}, not {section}"
-            );
-            assert!(of_part("tee").iter().any(|c| c.id == id), "{id}");
-        }
     }
 }

@@ -572,7 +572,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         // **The Analysis tab** (Spec 6.7): the past turns, as the analysis
         // program beside this binary reads them from the trace's catch.
         .merge(weaver_web::surfaces::script_policy(
-            weaver_web::surfaces::analysis::routes(analysis),
+            weaver_web::surfaces::analysis::routes(analysis, link.clone()),
         ))
         // **The Hugging Face account and the model cache** (Spec 2.15): a
         // console setting, the client fixed at `https://huggingface.co`,

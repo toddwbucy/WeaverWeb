@@ -331,6 +331,56 @@ async fn words_from_a_page_drawn_earlier_take_nothing_back() {
     assert_eq!(boxed(&column, "note"), "of Wrong");
 }
 
+/// **The list counts a mark of the open conversation only where its trace
+/// still bears it**, and says of the others, once, that they are not checked.
+#[tokio::test]
+async fn the_list_says_which_marks_are_not_checked() {
+    let Some(o) = talked("the_list_says_which").await else {
+        return;
+    };
+    const UNCHECKED: &str = "Only the marks of the open conversation are checked";
+    pressed(&o, &[("press", "correct")]).await;
+    let open = page(&o, &turn(SECOND, "t-1")).await;
+    holds(&open, &["28 Dec, 16:40 4 turns 1 marked"]);
+    lacks(&open, &[UNCHECKED]);
+    let first = form_of(FIRST, "t-1", &[("press", "correct")]);
+    let (status, first) = pressed_by(&o, &o.bea_session, first).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+
+    // Both turns hold other lines than their marks were made on.
+    let lines = kept(&o).into_iter().map(|mut line| {
+        line["turn_sha256"] = "0".repeat(64).into();
+        format!("{line}\n")
+    });
+    let file = o.rig.marks_dir().join(format!("{}.ndjson", o.karl));
+    std::fs::write(file, lines.collect::<String>()).unwrap();
+    let open = page(&o, &turn(SECOND, "t-1")).await;
+    holds(&open, &["20 Dec, 09:15 2 turns 1 marked", UNCHECKED]);
+    lacks(&open, &["28 Dec, 16:40 4 turns 1 marked"]);
+
+    // One that is open without a turn is held to its trace all the same.
+    let other = page(&o, &turn(SECOND, "t-99")).await;
+    lacks(&other, &["28 Dec, 16:40 4 turns 1 marked"]);
+
+    // Where its trace cannot be read, no mark of the list is checked.
+    let file = o
+        .rig
+        .trace_store()
+        .join(&o.karl)
+        .join("tf-00000000000000f1");
+    std::fs::write(file.join("run-2.ndjson"), b"").unwrap();
+    let unread = page(&o, &turn(SECOND, "t-1")).await;
+    holds(
+        &unread,
+        &[
+            "28 Dec, 16:40 1 marked",
+            "20 Dec, 09:15 1 marked",
+            "The marks in this list are not checked against their traces.",
+        ],
+    );
+    lacks(&unread, &[UNCHECKED]);
+}
+
 /// **A press runs to its end though nobody waits for it**: a person who
 /// marks a turn and goes on at once has marked it.
 #[tokio::test]

@@ -11,13 +11,15 @@
 //! Every string of a turn is a person's or the model's, so no type that
 //! holds one derives `Debug`, and each goes through [`plain`].
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::unshown::plain;
 use crate::conversations::Ran;
 use crate::past_talk;
-use crate::row_change::{Came, RowChange};
+use crate::row_change::{self, Came, RowChange};
 
 /// The most rows of one search a page draws.
 const FOUND_MOST: usize = 20;
@@ -60,6 +62,10 @@ pub(super) struct Standing {
     pub missing: Option<String>,
 }
 
+/// The answer is named, and its words are not there.
+/// Where the turn may be the sum-up at an unload, which ends so, or not.
+const NONE: &str = "The trace holds no answer, and does not say why.";
+const WORDLESS: &str = "The trace does not hold the words of this answer.";
 const MISSING: &str = "The trace that Weaver Web keeps does not hold all of their words.";
 
 /// An `exchange` line's members that the tab reads.
@@ -145,7 +151,8 @@ impl Exchange {
         match (self.turn_kind.as_deref(), first) {
             (Some("wind_down"), _) => "The sum-up as the agent was unloaded".to_owned(),
             (_, Some(line)) => cut(line, 200),
-            (_, None) => "Nothing was typed".to_owned(),
+            (_, None) if typed.is_some() => "Nothing was typed".to_owned(),
+            (_, None) => "The trace does not hold what was typed".to_owned(),
         }
     }
 
@@ -164,9 +171,23 @@ impl Exchange {
     pub fn view(self, ran: Ran) -> TurnView {
         let ran = self.ran(ran);
         let took = self.took();
+        // Without the words that were typed, those of the message that the
+        // agent made of them, and that is said.
+        let asked = self.request.as_deref().map(plain);
+        let made = || self.steps.iter().find_map(message);
+        let (asked, typed) = match asked {
+            Some(asked) => (Some(asked), "typed"),
+            None => match made() {
+                Some(made) => (
+                    Some(made),
+                    "sent a message, and the agent gave the model this:",
+                ),
+                None => (None, "sent something that the trace does not hold"),
+            },
+        };
         let asked_by = match (self.turn_kind.as_deref(), self.person.as_deref()) {
-            (None, None) => "A person typed".to_owned(),
-            (None, Some(name)) => format!("{} typed", plain(name)),
+            (None, None) => format!("A person {typed}"),
+            (None, Some(name)) => format!("{} {typed}", plain(name)),
             (Some("wind_down"), _) => "The system asked, as the agent was unloaded".to_owned(),
             (Some("unsettled"), _) => "The trace does not say who asked".to_owned(),
             (Some(other), _) => format!("Asked by: {}", plain(other)),
@@ -175,6 +196,10 @@ impl Exchange {
         let (answer, own) = self.answered(&mut notes);
         self.notes(&mut notes);
         let output = self.answer.as_ref().and_then(|a| a.output.as_deref());
+        let (before, after) = self.steps.split_at(answered_at(&self.steps, output));
+        // A row stands before its ask, and the answer may stand between them.
+        let rows = rows(&self.steps);
+        let (did, then) = (did(before, output, &rows), did(after, output, &rows));
         let mut sure = sure(self.unsure, self.no_unsure, output, answer.as_deref());
         let whole = |text: String| {
             vec![Part {
@@ -185,8 +210,9 @@ impl Exchange {
         TurnView {
             ran,
             asked_by,
-            asked: self.request.as_deref().map(plain),
-            did: did(&self.steps, output),
+            asked,
+            did,
+            then,
             answer: sure.answer.take().or(answer.map(whole)),
             own,
             notes,
@@ -212,7 +238,9 @@ impl Exchange {
     /// How long it took and how much the model wrote, each where it is known.
     fn took(&self) -> Option<String> {
         let ms = self.closed_wall_ms.zip(self.started_wall_ms);
-        let time = ms.map(|(closed, started)| match (closed - started + 500) / 1000 {
+        // A clock that was set back in between tells no time.
+        let ms = ms.map(|(closed, started)| closed - started);
+        let time = ms.filter(|ms| *ms >= 0).map(|ms| match (ms + 500) / 1000 {
             ..1 => "Less than a second".to_owned(),
             1 => "1 second".to_owned(),
             seconds => format!("{seconds} seconds"),
@@ -244,10 +272,15 @@ impl Exchange {
             }
             (Some("loop"), None) if answer.text_unmatched => Some(past_talk::MISMATCH),
             (Some("loop"), None) => Some(past_talk::OWN),
+            // The sum-up at an unload always ends so, and nobody chose it.
+            (Some("none"), None) if self.turn_kind.as_deref() == Some("wind_down") => None,
+            // It may be that sum-up, or not.
+            (Some("none"), None) if self.turn_kind.as_deref() == Some("unsettled") => Some(NONE),
             (Some("none"), None) if self.close.as_deref() == Some("clean") => {
                 Some(past_talk::NOTHING)
             }
             (Some("none"), None) => None,
+            (_, None) if answer.output.is_some() => Some(WORDLESS),
             (_, None) => Some(past_talk::UNTOLD),
         };
         notes.extend(why.map(str::to_owned));
@@ -296,6 +329,8 @@ pub(super) struct TurnView {
     pub asked_by: String,
     pub asked: Option<String>,
     pub did: Vec<Act>,
+    /// What it did after the answer, where the record names the answer.
+    pub then: Vec<Act>,
     /// The answer, in parts where the program cut it so.
     pub answer: Option<Vec<Part>>,
     pub own: bool,
@@ -306,7 +341,7 @@ pub(super) struct TurnView {
     pub sure: Sure,
 }
 
-/// **One thing the turn did between the question and the answer**, in a
+/// **One thing the turn did**, in a
 /// sentence, with what stands under it.
 pub(super) enum Act {
     /// A sentence alone.
@@ -335,9 +370,29 @@ fn rendered(step: &Value) -> Option<String> {
     text(step, "rendered").filter(|_| request).map(plain)
 }
 
+/// Where in `steps` the answer stands, or their end where the record does not
+/// name it.
+fn answered_at(steps: &[Value], output: Option<&str>) -> usize {
+    let is = |step: &Value| output.is_some() && text(step, "sequence") == output;
+    steps.iter().position(is).unwrap_or(steps.len())
+}
+
+/// The texts of a `message.user`.
+fn message(step: &Value) -> Option<String> {
+    let user = text(step, "kind") == Some("message.user");
+    let content = step.get("content").filter(|_| user)?;
+    let blocks = content.as_array().into_iter().flatten();
+    let texts: Vec<&str> = match content.as_str() {
+        Some(whole) => vec![whole],
+        None => blocks.filter_map(|block| text(block, "text")).collect(),
+    };
+    (!texts.is_empty()).then(|| plain(&texts.join("\n\n")))
+}
+
 /// **What the turn did, in its order.** `output` is the output that is the
 /// answer, which is drawn as the answer and not here.
-fn did(steps: &[Value], output: Option<&str>) -> Vec<Act> {
+/// `rows` are the rows of the whole turn.
+fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>) -> Vec<Act> {
     let mut acts = Vec::new();
     // The answer's own output comes last of what the model wrote, so where
     // the record does not name it nothing here is called an earlier text.
@@ -349,6 +404,13 @@ fn did(steps: &[Value], output: Option<&str>) -> Vec<Act> {
     for step in steps {
         let act = match text(step, "kind").unwrap_or_default() {
             "loop.ask" if text(step, "ask") == Some("query") => Some(Act::Search(search(step))),
+            // One whose row is a step of this turn stands as that row.
+            "loop.ask" if text(step, "ask") == Some("change_state") => {
+                let row = row_change::written(step);
+                let said = row.is_none_or(|row| !rows.contains(&row));
+                let said = said.then(|| change(step, row.is_some())).flatten();
+                said.map(|said| Act::Texts(said, named(step, "What it asked", "arguments")))
+            }
             "tool.call.started" => Some(Act::Texts(
                 format!("It used the tool {}.", name_of(text(step, "name"))),
                 named(step, "What it asked", "arguments"),
@@ -368,9 +430,7 @@ fn did(steps: &[Value], output: Option<&str>) -> Vec<Act> {
                 };
                 Act::Texts(said.to_owned(), vec![("What it wrote", words)])
             }),
-            "flush" => Some(Act::Line(
-                "The model's working memory was cleared to make room.".to_owned(),
-            )),
+            "flush" | "elision" => Some(Act::Line(cut_back(step))),
             "fault" => Some(Act::Line(format!(
                 "A fault of the agent stands here: {}.",
                 name_of(text(step, "case"))
@@ -391,6 +451,45 @@ fn did(steps: &[Value], output: Option<&str>) -> Vec<Act> {
         acts.extend(act);
     }
     acts
+}
+
+/// The sequences of the changed rows among `steps`.
+fn rows(steps: &[Value]) -> HashSet<u64> {
+    let row = |step: &&Value| {
+        let kind = text(step, "kind").unwrap_or_default();
+        RowChange::read(kind, step, Came::Unknown).is_some()
+    };
+    let sequence = |step: &Value| row_change::sequence(step.get("sequence")?);
+    steps.iter().filter(row).filter_map(sequence).collect()
+}
+
+/// **What came of a change whose row does not stand in its turn**: most often
+/// one that was refused before the record held a row. `row` says that the ask
+/// names one all the same. A record before that name shows its rows and says
+/// nothing of them at the ask, so a change that landed is not said twice.
+fn change(step: &Value, row: bool) -> Option<String> {
+    let value = step.get("value");
+    let refused = value.and_then(|v| v.get("refused"));
+    let came = match (Came::of(step), refused.filter(|why| !why.is_null())) {
+        (_, Some(why)) => format!(", and was refused: {}.", words(why)),
+        (Came::Refused, None) => ", and was refused.".to_owned(),
+        (Came::Landed, _) if !row => return None,
+        (Came::Landed, _) => ". It was done, and the trace does not show the row.".to_owned(),
+        _ if value.is_some_and(Value::is_null) => ". No answer came.".to_owned(),
+        _ => ". The trace does not say what came of it.".to_owned(),
+    };
+    Some(format!("It asked to change its tables{came}"))
+}
+
+/// The record gives no reason, and what is left may be some of it.
+fn cut_back(step: &Value) -> String {
+    let resident = |member| step.get(member).and_then(Value::as_u64);
+    match (resident("resident_before"), resident("resident_after")) {
+        (Some(before), Some(after)) => {
+            format!("The model's working memory was cut back from {before} tokens to {after}.")
+        }
+        _ => "The model's working memory was cut back.".to_owned(),
+    }
 }
 
 fn name_of(name: Option<&str>) -> String {
@@ -419,9 +518,10 @@ fn search(step: &Value) -> Search {
     let Some(rows) = rows else {
         let refused = step.pointer("/value/refused");
         return Search {
-            said: match refused.filter(|why| !why.is_null()) {
-                Some(why) => format!("{looked}. The search was refused: {}.", words(why)),
-                None => format!("{looked}. The trace does not say what came back."),
+            said: match (refused.filter(|why| !why.is_null()), step.get("value")) {
+                (Some(why), _) => format!("{looked}. The search was refused: {}.", words(why)),
+                (None, Some(Value::Null)) => format!("{looked}. No answer came."),
+                (None, _) => format!("{looked}. The trace does not say what came back."),
             },
             asked,
             rows: Vec::new(),
@@ -598,7 +698,9 @@ mod tests {
         let said = |value: Value| search(&json!({"name": "search_said", "value": value})).said;
         let refused = said(json!({"refused": "unknown_query"}));
         assert!(refused.ends_with("The search was refused: unknown_query."));
-        assert!(said(Value::Null).ends_with("The trace does not say what came back."));
+        assert!(said(Value::Null).ends_with(". No answer came."));
+        let absent = search(&json!({"name": "search_said"})).said;
+        assert!(absent.ends_with("The trace does not say what came back."));
         let rows = json!([["a"], ["b"], ["c"]]);
         let cut = said(json!({"columns": ["c"], "rows": rows, "more": true}));
         assert!(cut.ends_with(" More rows matched."), "{cut}");
@@ -609,6 +711,136 @@ mod tests {
             none.ends_with("got no row back. More rows matched."),
             "{none}"
         );
+    }
+
+    /// The turn as it is drawn, of an `exchange` with these members beside
+    /// the least that one holds.
+    fn view(more: Value) -> TurnView {
+        exchange(more).view(Ran::default())
+    }
+
+    fn exchange(more: Value) -> Exchange {
+        let mut exchange = json!({"run": "r", "turn": "t", "close": "clean"});
+        let members = more.as_object().unwrap().clone();
+        exchange.as_object_mut().unwrap().extend(members);
+        serde_json::from_value(exchange).unwrap()
+    }
+
+    fn lines(acts: &[Act]) -> Vec<String> {
+        let mut said = Vec::new();
+        for act in acts {
+            match act {
+                Act::Line(line) | Act::Texts(line, _) => said.push(line.clone()),
+                Act::Row(_) => said.push("a row".to_owned()),
+                Act::Search(_) => said.push("a search".to_owned()),
+            }
+        }
+        said
+    }
+
+    /// **The page says no more than the record does**: nobody chose to give
+    /// no answer to the sum-up at an unload, a shorter memory has no reason,
+    /// a time that runs back is no time, and words that are missing are not
+    /// called an answer that cannot be told.
+    #[test]
+    fn a_turn_says_no_more_than_the_record_does() {
+        let none = json!({"answer": {"by": "none"}, "request": "q"});
+        assert_eq!(view(none).notes, [past_talk::NOTHING]);
+        let end = view(json!({"answer": {"by": "none"}, "turn_kind": "wind_down"}));
+        assert!(end.notes.is_empty(), "{:?}", end.notes);
+        let unsettled = view(json!({"answer": {"by": "none"}, "turn_kind": "unsettled"}));
+        assert_eq!(unsettled.notes, [NONE]);
+
+        let named = view(json!({"answer": {"by": "model", "decode": 1, "output": "8"}}));
+        assert_eq!(named.notes, [WORDLESS]);
+        let unnamed = view(json!({"answer": {"by": "model", "decode": 3}}));
+        assert_eq!(unnamed.notes, [past_talk::UNTOLD]);
+
+        let took =
+            |closed: i64| view(json!({"started_wall_ms": 5_000, "closed_wall_ms": closed})).took;
+        assert_eq!(took(4_999), None);
+        assert_eq!(took(5_000).as_deref(), Some("Less than a second"));
+
+        let cut = view(json!({"steps": [
+            {"kind": "flush", "resident_before": 6400, "resident_after": 31},
+            {"kind": "elision"},
+        ]}));
+        assert_eq!(
+            lines(&cut.did),
+            [
+                "The model's working memory was cut back from 6400 tokens to 31.",
+                "The model's working memory was cut back.",
+            ]
+        );
+    }
+
+    /// **A request that is absent is not an empty one**: the words of the
+    /// message stand for it, and it is said that they are those.
+    #[test]
+    fn a_missing_question_is_not_called_an_empty_one() {
+        assert_eq!(
+            exchange(json!({"request": " "})).label(),
+            "Nothing was typed"
+        );
+        let absent = exchange(json!({}));
+        assert_eq!(absent.label(), "The trace does not hold what was typed");
+        let absent = view(json!({"person": "Ann"}));
+        assert_eq!(
+            absent.asked_by,
+            "Ann sent something that the trace does not hold"
+        );
+        assert_eq!(absent.asked, None);
+        let content = json!([{"type": "text", "text": "old"}, {"type": "text", "text": "words"}]);
+        let made = view(json!({"steps": [{"kind": "message.user", "content": content}]}));
+        assert_eq!(
+            made.asked_by,
+            "A person sent a message, and the agent gave the model this:"
+        );
+        assert_eq!(made.asked.as_deref(), Some("old\n\nwords"));
+    }
+
+    /// **A change that was refused before the record held its row is said**,
+    /// and one whose row is a step of its own is not said twice. What the
+    /// turn did after its answer stands after it.
+    #[test]
+    fn a_refused_change_is_said_and_the_answer_stands_in_its_place() {
+        let ask = |came: Value| {
+            let mut ask = json!({"kind": "loop.ask", "ask": "change_state",
+                "arguments": {"table": "notes"}});
+            let members = came.as_object().unwrap().clone();
+            ask.as_object_mut().unwrap().extend(members);
+            ask
+        };
+        let landed = json!({"landed": true});
+        let digest = |value: &str| crate::link::admin_service::sha256_hex(value.as_bytes());
+        let turn = view(json!({
+            "answer": {"by": "model", "output": "5", "text": "Hello."},
+            "steps": [
+                ask(json!({"value": {"refused": "no_such_table"}})),
+                {"kind": "state.append", "sequence": "2", "table": "notes", "values": {}},
+                ask(json!({"value_sha256": digest(r#"{"refused":"landing-refused"}"#)})),
+                ask(json!({"value": landed})),
+                ask(json!({"value": null})),
+                ask(json!({})),
+                ask(json!({"value": landed, "written": {"sequence": "9"}})),
+                {"kind": "model.output", "sequence": "5", "emission": "Hello."},
+                // Its row stands before the answer.
+                ask(json!({"value": landed, "written": {"sequence": "2"}})),
+                {"kind": "tool.call.started", "sequence": "6", "name": "late"},
+            ],
+        }));
+        assert_eq!(
+            lines(&turn.did),
+            [
+                "It asked to change its tables, and was refused: no_such_table.",
+                "a row",
+                "It asked to change its tables, and was refused.",
+                "It asked to change its tables. No answer came.",
+                "It asked to change its tables. The trace does not say what came of it.",
+                "It asked to change its tables. It was done, and the trace does not show the row.",
+            ]
+        );
+        assert_eq!(lines(&turn.then), ["It used the tool late."]);
     }
 
     /// **Who asked is said with the name that came with the message**, and a

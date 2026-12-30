@@ -242,7 +242,7 @@ async fn a_turn_is_drawn_as_the_program_tells_it() {
     holds(
         &t3,
         &[
-            "The model's working memory was cleared to make room.",
+            "The model's working memory was cut back from 6400 tokens to 31.",
             "It used the tool read_thermometer.",
             "The tool answered. Its answer 11 degrees",
             "Yes. It is 11 degrees, so there is no frost.",
@@ -397,6 +397,111 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
         .unwrap();
     let none = page(&o, "").await;
     holds(&none, &["No conversation of this agent is kept yet."]);
+}
+
+/// **A conversation whose messages were turned away does not say that nobody
+/// talked**, and what a turn did after its answer is drawn below it.
+#[tokio::test]
+async fn what_was_turned_away_and_what_came_after_the_answer_are_said() {
+    let Some(o) = talked("what_was_turned_away").await else {
+        return;
+    };
+    let event = |run: &str, n: usize, turn: Option<&str>, kind: &str, payload: &str| {
+        let turn = turn.map_or("null".to_owned(), |turn| format!("\"{turn}\""));
+        format!(
+            r#"{{"session":"garden","run":"{run}","turn":{turn},"sequence":"{n}","kind":"{kind}","subsystem":"harness","wall_ms":1798617600000,"monotonic_ns":"{n}","causal_parent":null,"payload":{payload}}}"#
+        )
+    };
+    let refused = |case: &str| format!(r#"{{"seam":"world","case":"{case}"}}"#);
+    let away = "2026-12-29T08:00:00.000Z-a1-0000000000000003";
+    let of_away = [
+        event(away, 0, None, "load", r#"{"declaration":"d"}"#),
+        event(away, 1, None, "refusal", &refused("no_model")),
+        event(away, 2, None, "refusal", &refused("no_model")),
+        event(away, 3, None, "refusal", &refused("a_later_word")),
+        event(away, 4, None, "refusal", &refused("report_unknown")),
+    ];
+    let trace = chained(away, &of_away.each_ref().map(String::as_str), true);
+    laid(&o, 3, away, &trace, "").await;
+    let page_of = page(&o, "").await;
+    holds(
+        &page_of,
+        &[
+            "29 Dec, 08:00 0 turns",
+            "No turn began in this conversation. 3 messages came and were turned away: the agent had no model, a_later_word.",
+        ],
+    );
+    lacks(&page_of, &["Nobody has talked"]);
+    // Past a number of them the agent keeps one line for all the rest.
+    let only = "2026-12-29T08:15:00.000Z-a1-0000000000000006";
+    let of_only = [
+        event(only, 0, None, "load", r#"{"declaration":"d"}"#),
+        event(only, 1, None, "refusal", &refused("report_unknown")),
+        event(only, 2, None, "refusal", &refused("more")),
+    ];
+    let trace = chained(only, &of_only.each_ref().map(String::as_str), true);
+    laid(&o, 4, only, &trace, "").await;
+    holds(
+        &page(&o, "").await,
+        &["No turn began in this conversation. Messages came and were turned away."],
+    );
+    let more = "2026-12-29T08:30:00.000Z-a1-0000000000000004";
+    let of_more = [
+        event(more, 0, None, "load", r#"{"declaration":"d"}"#),
+        event(more, 1, None, "refusal", &refused("no_loop")),
+        event(more, 2, None, "refusal", &refused("more")),
+    ];
+    let trace = chained(more, &of_more.each_ref().map(String::as_str), true);
+    laid(&o, 5, more, &trace, "").await;
+    holds(
+        &page(&o, "").await,
+        &["At least 1 message came and was turned away: the agent had no loop to answer it."],
+    );
+
+    let late = "2026-12-29T09:00:00.000Z-a1-0000000000000005";
+    let t = Some("t-1");
+    let of_late = [
+        event(late, 0, None, "load", r#"{"declaration":"d"}"#),
+        event(late, 1, t, "turn.started", r#"{"request":"q","loop":"l"}"#),
+        event(
+            late,
+            2,
+            t,
+            "model.output",
+            r#"{"emission":"Hello.","finish":"complete"}"#,
+        ),
+        event(
+            late,
+            3,
+            t,
+            "loop.ask",
+            r#"{"ask":"decode","tag":"1","arguments":{},"value":{"decode":1,"text":"Hello."}}"#,
+        ),
+        event(
+            late,
+            4,
+            t,
+            "state.append",
+            r#"{"table":"notes","append":1,"values":{"words":"kept"},"origin":"loop"}"#,
+        ),
+        event(
+            late,
+            5,
+            t,
+            "turn.closed",
+            r#"{"close":"clean","reply":{"decode":1}}"#,
+        ),
+    ];
+    let trace = chained(late, &of_late.each_ref().map(String::as_str), true);
+    laid(&o, 6, late, &trace, "").await;
+    let drawn = words(&page(&o, "").await);
+    let at = |text: &str| {
+        drawn
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {drawn}"))
+    };
+    assert!(at("Hello.") < at("After the answer:"), "{drawn}");
+    assert!(at("After the answer:") < at("notes"), "{drawn}");
 }
 
 /// **The list is 20 to a page**: one that is older opens on a page that

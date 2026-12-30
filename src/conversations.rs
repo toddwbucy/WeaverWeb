@@ -167,10 +167,11 @@ pub struct Ran {
 }
 
 /// **The model and the temperature that the turn `turn` names** in its
-/// `model.request` and `model.measurement`, the first of each. The program
-/// gives neither. A line is parsed only where it holds the turn's name, and
-/// the reading ends with the turn, at the next one's start where this one
-/// has no close, or after [`RAN_WITHIN`].
+/// `model.request` and `model.measurement`, each only where every one of
+/// them names the same. The program gives neither. A line is parsed only
+/// where it holds the turn's name, and the reading ends with the turn, or at
+/// the next one's start where this one has no close. One that lasts past
+/// [`RAN_WITHIN`] names nothing, since the rest may name another.
 fn ran_on(trace: impl Read, turn: &str) -> io::Result<Ran> {
     #[derive(Deserialize)]
     struct Line {
@@ -184,13 +185,16 @@ fn ran_on(trace: impl Read, turn: &str) -> io::Result<Ran> {
     }
     let mut trace = BufReader::new(trace);
     let name = serde_json::to_string(turn)?;
-    let mut ran = Ran::default();
+    let (mut models, mut temperatures) = (Named::Not, Named::Not);
     let mut line = Vec::new();
     let mut within = false;
     let until = Instant::now() + RAN_WITHIN;
-    while ran.model.is_none() || ran.temperature.is_none() {
+    loop {
         line.clear();
-        if trace.read_until(b'\n', &mut line)? == 0 || Instant::now() > until {
+        if Instant::now() > until {
+            return Ok(Ran::default());
+        }
+        if trace.read_until(b'\n', &mut line)? == 0 {
             break;
         }
         if !holds(&line, name.as_bytes()) {
@@ -211,17 +215,47 @@ fn ran_on(trace: impl Read, turn: &str) -> io::Result<Ran> {
         match event.kind.as_deref() {
             Some("model.request") => {
                 let at = payload.pointer("/sampling/temperature");
-                ran.temperature = ran.temperature.or(at.and_then(Value::as_f64));
+                // One that names none may have run on another.
+                temperatures.add(Some(at.and_then(Value::as_f64)));
             }
             Some("model.measurement") => {
                 let file = payload.get("model").and_then(Value::as_str);
-                ran.model = ran.model.or_else(|| file.and_then(stem));
+                models.add(file.and_then(stem));
             }
             Some("turn.closed") => break,
             _ => {}
         }
     }
-    Ok(ran)
+    Ok(Ran {
+        model: models.one(),
+        temperature: temperatures.one().flatten(),
+    })
+}
+
+/// What the lines of a turn name: nothing yet, one thing, or several.
+enum Named<T> {
+    Not,
+    One(T),
+    Several,
+}
+
+impl<T: PartialEq> Named<T> {
+    /// A line that names none says nothing against the others.
+    fn add(&mut self, name: Option<T>) {
+        let Some(name) = name else { return };
+        match self {
+            Named::Not => *self = Named::One(name),
+            Named::One(one) if *one != name => *self = Named::Several,
+            _ => {}
+        }
+    }
+
+    fn one(self) -> Option<T> {
+        match self {
+            Named::One(one) => Some(one),
+            _ => None,
+        }
+    }
 }
 
 fn holds(line: &[u8], name: &[u8]) -> bool {
@@ -277,6 +311,18 @@ mod tests {
                 r#"{"model":"/a/b/second-4.2.gguf"}"#,
             ),
             event("t-1", "turn.closed", "{}"),
+            event(
+                "t-7",
+                "model.request",
+                r#"{"sampling":{"temperature":0.5}}"#,
+            ),
+            event("t-7", "model.measurement", r#"{"model":"/a/one.gguf"}"#),
+            event("t-7", "model.request", r#"{"sampling":{"temperature":0}}"#),
+            event("t-7", "model.measurement", r#"{"model":"/b/one.gguf"}"#),
+            event("t-7", "turn.closed", "{}"),
+            event("t-8", "model.request", r#"{"sampling":{"temperature":2}}"#),
+            event("t-8", "model.request", "{}"),
+            event("t-8", "turn.closed", "{}"),
             event("t-2", "turn.closed", "{}"),
             event("t-4", "turn.started", "{}"),
             event("t-5", "turn.started", "{}"),
@@ -296,6 +342,14 @@ mod tests {
         assert_eq!(ran("t-3"), Ran::default());
         // One that never closed is read to the next one's start.
         assert_eq!(ran("t-4"), Ran::default());
+        // Two requests that differ name no temperature, and so does one of
+        // which another says nothing.
+        assert_eq!(ran("t-8").temperature, None);
+        let two = Ran {
+            model: Some("one".to_owned()),
+            temperature: None,
+        };
+        assert_eq!(ran("t-7"), two);
         assert_eq!(ran("t-6").model.as_deref(), Some("Of-2.5-7B"));
     }
 }

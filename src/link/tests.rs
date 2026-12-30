@@ -87,7 +87,7 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
 /// **Wait until the person's one ask of the agent stands on record.** The
 /// ask is put to the connection before its first record commits, so a stop
 /// after this never comes before it. A fixed wait from the spawn did: the ask
-/// is several commits, and on a slow disk they take longer.
+/// is several commits, and on a busy machine they take longer.
 ///
 /// Perturbation (measured 2026-12-30): return at once, and hold the ask back
 /// 700 ms, a turn 500 ms; the three tests that stop a connector over an ask

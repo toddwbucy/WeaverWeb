@@ -748,10 +748,13 @@ async fn an_alert_and_its_record_on_the_row_are_one() {
 /// **The drain is fair**: a row that failed is never chosen ahead of a row
 /// not tried since. Seventy rows whose every failure is slow, a batch of
 /// them outlasting the first backoffs, sit ahead of another run's entry,
-/// which is applied within a few batches.
+/// which is applied before thirty of them have failed again. **The tries
+/// are counted and no clock judges them**, so a slow machine reads as slow
+/// and never as unfair.
 ///
-/// Perturbation: choose due rows by their identity alone, and the slow
-/// failures are chosen again ahead of it, batch after batch.
+/// Perturbation (measured 2026-12-30): choose due rows by their identity
+/// alone, and the slow failures are chosen again ahead of it, batch after
+/// batch, past the count.
 #[tokio::test]
 async fn the_drain_is_fair_to_a_row_behind_slow_failures() {
     let Some(mut o) = operated(&["show"]).await else {
@@ -761,6 +764,8 @@ async fn the_drain_is_fair_to_a_row_behind_slow_failures() {
         .listener
         .alerts()
         .poison_run_slowly(RUN, Duration::from_millis(80));
+    // Every row stands in the inbox before the drainer takes the first.
+    let held = o.rig.listener.alerts().stall_worker().await;
     for seq in 1..=70 {
         send_entry(
             &mut o.admin_con,
@@ -778,13 +783,27 @@ async fn the_drain_is_fair_to_a_row_behind_slow_failures() {
             entry: json!({"kind": "probe", "message": "fresh"}),
         })
         .await;
-    let until = tokio::time::Instant::now() + Duration::from_secs(10);
-    while entry_lines(&o.rig).is_empty() {
+    // The bound ends a drainer that does nothing; fairness is the count's.
+    let until = tokio::time::Instant::now() + Duration::from_secs(60);
+    let inbox = async || -> (i64, i64) {
         assert!(
             tokio::time::Instant::now() < until,
-            "the fresh entry starved behind the slow failures"
+            "the inbox stood still or never filled"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        sqlx::query_as("SELECT count(*), coalesce(sum(attempts), 0)::bigint FROM entry_inbox")
+            .fetch_one(&o.rig.store().pool)
+            .await
+            .unwrap()
+    };
+    while inbox().await.0 < 71 {}
+    drop(held);
+    while entry_lines(&o.rig).is_empty() {
+        let tries = inbox().await.1;
+        assert!(
+            tries < 100,
+            "the fresh entry starved behind the slow failures, {tries} tries"
+        );
     }
     assert_eq!(entry_lines(&o.rig)[0]["entry"]["message"], "fresh");
 }

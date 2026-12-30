@@ -1335,12 +1335,17 @@ async fn a_view_of_no_run_takes_the_one_it_reads_after_a_lag() {
         return;
     };
     let mut stream = open(&rig, &karl, "after=0&turn=t1", &session).await;
-    for seq in 1..=1_500 {
-        land(&rig, &karl, Some("r1"), seq, "model.output", "x");
+    // What passes the broadcast's 1024 is of another turn, so the view has
+    // one card to draw and not a card for each event.
+    let windows = rig.listener.windows();
+    for seq in 1..1_500 {
+        let other = of_run(Some("r1"), seq, "t0", "model.output", 1_000, json!({}));
+        windows.ingest(&karl, other);
     }
+    land(&rig, &karl, Some("r1"), 1_500, "model.output", "x");
     let got = until(&mut stream, "event: entries").await;
-    assert!(got.contains("ev-1500"), "the lag is read again");
-    assert!(got.contains("run=r1&#38;turn=t1"), "its cards name the run");
+    assert!(got.contains("ev-1500"), "the lag is read again: {got}");
+    assert!(got.contains("run=r1&#38;turn=t1"), "{got}");
     land(&rig, &karl, Some("r2"), 1_501, "model.output", "not this");
     land(&rig, &karl, Some("r1"), 1_502, "model.output", "mine");
     let got = until(&mut stream, "ev-1502").await;

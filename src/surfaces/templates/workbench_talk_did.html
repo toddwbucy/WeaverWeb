@@ -2,10 +2,13 @@
     and what had arrived of an answer that was cut. Where the gate closed the
     turn first this place asks for it by itself, and what the gate said stays.
     `did` is a Did. -#}
-{%- if did.again.is_some() || did.own || did.said.is_some() || !did.rows.is_empty() -%}
+{%- if did.again.is_some() || did.own || did.said.is_some() || did.note.is_some() || !did.rows.is_empty() -%}
 <div class="talk-did{% if did.own %} own{% endif %}"{% if let Some(at) = &did.again %} hx-get="{{ at }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {%- if let Some(said) = &did.said %}
   <p class="talk-said">{{ said }}</p>
+  {%- endif %}
+  {%- if let Some(note) = &did.note %}
+  <p class="talk-note">{{ note }}</p>
   {%- endif %}
   {%- if !did.rows.is_empty() %}
   <details class="talk-rows"{% if did.rows_all < 4 %} open{% endif %}>

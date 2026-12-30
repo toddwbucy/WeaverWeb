@@ -58,8 +58,8 @@ use crate::surfaces::reading::{
 /// read of 2026-11-26): a save lays nothing, and an install changes no
 /// running agent (Spec 7.4), so a reload runs what the appliance holds.
 /// **The mark of an object written for version 1 of the loop contract**
-/// (the Planner's answers of 2026-12-03 and 2026-12-04): the same words on
-/// the objects pane and on the grid's panel, where the object is drawn.
+/// (the Planner's answers of 2026-12-03 and 2026-12-04), as the objects pane
+/// says it.
 pub const VERSION_1_MARK: &str = "Written for version 1 of the loop contract: a leg names an ask versions 2 and 3 do not have. Assemble refuses it; save a new version of it without that ask.";
 
 /// **The mark of an object written for version 3 of the loop contract**
@@ -81,12 +81,10 @@ pub fn version_mark(card: &crate::store::loop_object::Card) -> Option<&'static s
 pub const NOT_ON_THE_APPLIANCE: &str = "A saved loop is kept in Weaver Web and is not on the appliance until it is installed. An install changes no running agent: a reload runs the loop the appliance holds, the one the last install laid.";
 
 /// What the pane says where no version is saved.
-pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire file below, or build its first loop on the board.";
+pub const NO_LOOP_SAVED: &str = "No loop is saved for this agent. Write its wire file below.";
 
 /// **Today's panes** (Spec 6.3): the wire file, the objects, Install,
-/// Read back and Reload, one plain link from the Loop page's grid, which
-/// holds `/agents/{agent}/loop` from act J2 and Claude Code's strip from act
-/// J4. The forms' routes do not change.
+/// Read back and Reload, one plain link from the agent page.
 pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
 
 /// The loop page's routes, merged into the reading surface's. The page's own
@@ -94,10 +92,7 @@ pub const PANES_PATH: &str = "/agents/{agent}/loop/panes";
 pub fn routes(seams: Seams) -> Router<Store> {
     let (save_seams, reload_seams) = (seams.clone(), seams.clone());
     let (read_seams, assemble_seams) = (seams.clone(), seams.clone());
-    let (panes_seams, sketch_seams) = (seams.clone(), seams.clone());
-    let place_seams = seams.clone();
-    let (wire_seams, remove_seams, undo_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let proposal_seams = seams.clone();
+    let panes_seams = seams.clone();
     // **Install signs gate-con's request** (Spec 8.2): its route stands
     // where the `enrollment` feature does, the server's build.
     #[cfg(feature = "enrollment")]
@@ -151,81 +146,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
                     let seams = reload_seams.clone();
                     async move { reload(store, &seams, headers, agent).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_sketch::SKETCHES_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = sketch_seams.clone();
-                    async move { super::loop_sketch::save(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_place::PLACE_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = place_seams.clone();
-                    async move { super::loop_place::place(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::WIRES_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = wire_seams.clone();
-                    async move { super::loop_diagram::add_wire(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::REMOVE_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = remove_seams.clone();
-                    async move { super::loop_diagram::remove(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::UNDO_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = undo_seams.clone();
-                    async move { super::loop_diagram::undo(store, &seams, headers, agent, body).await }
-                },
-            ),
-        )
-        .route(
-            super::loop_diagram::PROPOSAL_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = proposal_seams.clone();
-                    async move {
-                        super::loop_diagram::act_on_proposal(store, &seams, headers, agent, body)
-                            .await
-                    }
                 },
             ),
         )
@@ -356,8 +276,7 @@ pub(crate) struct ReloadView {
     pub(crate) reason: &'static str,
 }
 
-/// **The reload pane's offer**, by the first condition that fails, for
-/// today's panes and the Loop page's Apply and reload alike.
+/// **The reload pane's offer**, by the first condition that fails.
 pub(crate) fn reload_view(
     operator: bool,
     granted: &std::collections::BTreeSet<String>,

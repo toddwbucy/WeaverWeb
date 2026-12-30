@@ -1063,10 +1063,8 @@ async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
 /// operator's walk notes 7 and 8, his design of 2026-12-15): once Confirm
 /// stands and the box is paired, the setup's last step is named Agent and
 /// opens the agent page, the data cycle since 2026-12-24 (Spec 6.5, act
-/// (e), R0), whose rail marks the Agent tab; the board and the database
-/// carry the same rail, Agent after Confirm, and the board's left column
-/// holds the deployment record as Confirm locked it. The ring, which drew
-/// the record at its model passes too, left at R1.
+/// (e), R0), whose rail marks the Agent tab; the database carries the same
+/// rail, Agent after Confirm.
 ///
 /// Perturbation (measured 2026-12-15, act 2a): leave the step on the
 /// setup's Agent step, and the rail's Agent links no agent page.
@@ -1095,13 +1093,11 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
         .paired
         .expect("paired")
         .0;
-    let confirmed = s
-        .deployment_tuple(&setup)
-        .await
-        .unwrap()
-        .expect("confirmed");
+    assert!(
+        s.deployment_tuple(&setup).await.unwrap().is_some(),
+        "confirmed"
+    );
     let href = format!("/agents/{agent}/cycle");
-    let looped = format!("/agents/{agent}/loop");
 
     let models = read(&app, &format!("/setup/{setup}/models"), &ada).await;
     assert!(
@@ -1114,14 +1110,6 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
         crate::page_words::decoded(&cycle)
             .contains(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>")),
         "the data cycle marks the Agent tab: {cycle}"
-    );
-    let board = format!("{looped}?board=open");
-    let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &board, None, &ada).await;
-    assert_eq!(status, StatusCode::OK, "{page}");
-    let page = crate::page_words::decoded(&page);
-    assert!(
-        page.contains(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>")),
-        "{page}"
     );
     // **The database carries the same rail** (Spec 6.3), Agent marked after
     // Confirm, the last step.
@@ -1140,50 +1128,26 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
     );
     assert!(confirm_at < agent_at, "{rail}");
     assert!(
-        page.contains(&format!(
+        shown.contains(&format!(
             "<a class=\"step\" href=\"/setup/{setup}/models\">Models</a>"
         )),
-        "{page}"
-    );
-    // **The record** stands on the board's left column.
-    let record = &page[page.find("id=\"deployment-record\"").expect("the record")..];
-    let record = &record[..record.find("</details>").expect("its end")];
-    for mark in [
-        format!(
-            "<th>tuple</th><td class=\"mono\">{}</td>",
-            confirmed.tuple_id
-        ),
-        format!(
-            "<th>context length</th><td class=\"mono\">{} tokens</td>",
-            confirmed.tuple.context_length
-        ),
-        format!("{}</td>", confirmed.tuple.decoder.choice),
-    ] {
-        assert!(record.contains(&mark), "{mark}: {record}");
-    }
-    assert!(
-        page.contains(&format!(
-            "<span class=\"pill\">{}</span>",
-            confirmed.tuple.decoder.choice
-        )),
-        "{page}"
+        "{shown}"
     );
 }
 
 /// **An open `replace box` setup hides no confirmed record** (Spec 6.3;
 /// the review of 2026-12-03): a setup begun since, paired to the same agent
 /// as `replace box` and still open, is the setup the rail shows, and the
-/// deployment record is still the confirmed setup's tuple.
+/// confirmed setup read for the agent's facts is still the one confirmed.
 ///
-/// Perturbation: read the record from the latest setup begun, and the page
-/// says no tuple is confirmed.
+/// Perturbation: read the confirmed setup from the latest setup begun, and
+/// the replacement is read.
 #[tokio::test]
 async fn an_open_replacement_setup_hides_no_confirmed_record() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
         return;
     };
     let s = rig.store();
-    let (app, _dir) = with_reading(&rig);
     let (status, body, _) = post(
         &rig,
         &ada,
@@ -1222,22 +1186,19 @@ async fn an_open_replacement_setup_hides_no_confirmed_record() {
         "the rail's setup is the open one"
     );
     assert_eq!(shown.state, "open");
-    let href = format!("/agents/{agent}/loop?board=open");
-    let (status, _, page) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
-    assert_eq!(status, StatusCode::OK, "{page}");
-    let page = crate::page_words::decoded(&page);
-    assert!(
-        !page.contains(crate::surfaces::loop_grid::RECORD_NONE),
-        "{page}"
-    );
-    let record = &page[page.find("id=\"deployment-record\"").expect("the record")..];
-    let record = &record[..record.find("</details>").expect("its end")];
-    assert!(
-        record.contains(&format!(
-            "<th>tuple</th><td class=\"mono\">{}</td>",
-            confirmed.tuple_id
-        )),
-        "{record}"
+    let read = s
+        .confirmed_setup_of_agent(&agent)
+        .await
+        .unwrap()
+        .expect("a confirmed setup");
+    assert_eq!(read.setup_id, setup, "the record is the confirmed setup's");
+    assert_eq!(
+        s.deployment_tuple(&read.setup_id)
+            .await
+            .unwrap()
+            .expect("its tuple")
+            .tuple_id,
+        confirmed.tuple_id
     );
 }
 

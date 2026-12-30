@@ -535,13 +535,12 @@ pub fn check_name(name: &str) -> Result<(), Refused> {
 pub const FIXED_PIECE_WORDS: [&str; 7] =
     ["state", "tee", "spu", "harness", "gate", "decoder", "trace"];
 
-/// **A step's name as a save writes it**, a drawn card's, an object's or a
-/// proposal's step: an object's name by [`check_name`], and never one of
-/// [`FIXED_PIECE_WORDS`]. A step saved under one before this rule stays
-/// in the record: it may still be moved, removed and assembled, which
-/// check its name by [`check_name`] alone, and its Contract card and
-/// Claude Code's work list name it as a difference
-/// (`loop_diagram::asks_against_wires`).
+/// **A step's name as a save writes it**, a drawn card's or an object's: an
+/// object's name by [`check_name`], and never one of [`FIXED_PIECE_WORDS`].
+/// A step saved under one before this rule stays in the record: it may still
+/// be moved, removed and assembled, which check its name by [`check_name`]
+/// alone, and Claude Code's note leaves it out of the names it offers and
+/// says why.
 pub fn check_step_name(name: &str) -> Result<(), Refused> {
     check_name(name)?;
     if FIXED_PIECE_WORDS.contains(&name) {
@@ -552,10 +551,10 @@ pub fn check_step_name(name: &str) -> Result<(), Refused> {
 
 /// **What a draft's card lacks**, each said (CodeRabbit on #384, round 3).
 pub const LACKS_START: &str =
-    "Its start: no flow wire runs into it, from turn in or a step; draw one.";
+    "Its start: From is empty and no flow wire of the drawing runs into it; write it in From.";
 pub const LACKS_END: &str =
-    "Its end: no flow wire runs out of it, to turn ends or a step; draw one.";
-pub const LACKS_LEG: &str = "A leg: draw at least one in its next version.";
+    "Its end: To is empty and no flow wire of the drawing runs out of it; write it in To.";
+pub const LACKS_LEG: &str = "A leg: write at least one in Its legs.";
 
 /// **Whether a draft's card takes the drafts' save** (CodeRabbit on
 /// #384, rounds 3 and 4; Spec 6.3), its empty ends already taken from its
@@ -604,16 +603,17 @@ pub fn draft_held(name: &str, card: &Card, filled: &Card) -> DraftHeld {
 /// **What a draft is told where its wires would take an end from a step
 /// named for a fixed piece** (CodeRabbit on #384, round 5).
 pub fn wired_end_fixed(side: &str, step: &str) -> String {
+    let field = if side == "start" { "From" } else { "To" };
     format!(
-        "Its {side} would be the step {step}, whose name is a fixed piece's word on the board, so the card would meet that piece and not the step; draw its {side} from another step."
+        "Its {side} would be the step {step}, whose name is a fixed piece's word, so the card would meet that piece and not the step; write its {side} in {field}, naming another step."
     )
 }
 
-/// **What a step named for a fixed piece is told**, at a save and as a
-/// difference.
+/// **What a step named for a fixed piece is told**, at a save and in Claude
+/// Code's note.
 pub fn fixed_piece_name(name: &str) -> String {
     format!(
-        "The name {name} is a fixed piece's word on the board, so no step is named so; name the step otherwise."
+        "The name {name} is a fixed piece's word, so no step is named so; name the step otherwise."
     )
 }
 
@@ -724,60 +724,6 @@ pub fn scan(name: &str, python: &str, card: &Card) -> Result<(), Refused> {
         ));
     }
     Ok(())
-}
-
-/// **Every way an object's code says otherwise than its drawn step**
-/// (Spec 6.3, drawing against code): the symbol and each end the two cards
-/// draw differently, then the scan's own findings of the object's Python
-/// against the step's card, each one named, where [`scan`] stops at the
-/// first. None where the code agrees with the drawing.
-pub fn differences(name: &str, python: &str, coded: &Card, drawn: &Card) -> Vec<String> {
-    let mut said = Vec::new();
-    if coded.symbol != drawn.symbol {
-        said.push(format!(
-            "The step is drawn as a {} and coded as a {}.",
-            drawn.symbol.word(),
-            coded.symbol.word()
-        ));
-    }
-    // **An end the step leaves empty is not compared**: the wires rule it.
-    if !drawn.from.is_empty() && coded.from != drawn.from {
-        said.push(format!(
-            "The step is drawn from {} and coded from {}.",
-            drawn.from, coded.from
-        ));
-    }
-    if !drawn.to.is_empty() && coded.to != drawn.to {
-        said.push(format!(
-            "The step is drawn to {} and coded to {}.",
-            drawn.to, coded.to
-        ));
-    }
-    let def = format!("def {name}(board, text):");
-    if !python.lines().any(|line| line == def) {
-        said.push(format!(
-            "The Python does not define the object's function as {def} at a line's start."
-        ));
-    }
-    match asks_of(python) {
-        Err(why) => said.push(why.0),
-        // **A step with no leg drawn has no asks to hold its code to**: its
-        // asks are not drawn yet, and Details says so.
-        Ok(_) if drawn.legs.is_empty() => {}
-        Ok(made) => {
-            let named: std::collections::BTreeSet<String> =
-                drawn.legs.iter().map(|leg| leg.ask.clone()).collect();
-            for ask in made.difference(&named) {
-                said.push(format!("The Python asks {ask}, which no drawn leg names."));
-            }
-            for ask in named.difference(&made) {
-                said.push(format!(
-                    "A drawn leg names the ask {ask}, which the Python never makes."
-                ));
-            }
-        }
-    }
-    said
 }
 
 /// **The asks a Python file makes**, read as [`scan`] reads them: each
@@ -1016,8 +962,8 @@ impl Store {
     }
 
     /// **Every object at its head with its code**, by name, in one read
-    /// and without its test: Claude Code's note builds its work list and
-    /// its objects from this one snapshot.
+    /// and without its test: Claude Code's note says its objects from this
+    /// one snapshot.
     pub async fn object_head_codes(&self, agent: &AgentId) -> anyhow::Result<Vec<ObjectCode>> {
         let rows = sqlx::query(
             "SELECT DISTINCT ON (o.name) o.object_id, o.name, o.version, o.card, o.sha256, o.python \
@@ -1264,12 +1210,7 @@ mod tests {
     /// **A step's card stands on its symbol alone** (the Planner's headless
     /// drive of 2026-12-08): no ends and no legs pass a step's check and
     /// read back as written, never an object's check; an end that is
-    /// written is still a field; and code held against such a step is not
-    /// compared on what the step leaves open, its ends and its asks.
-    ///
-    /// Perturbations: compare a coded end against an empty drawn end, and
-    /// the bare step names a difference; compare asks against a step with no
-    /// legs, and it names the Python's asks.
+    /// written is still a field.
     #[test]
     fn a_steps_card_stands_on_its_symbol_alone() {
         let bare = Card {
@@ -1287,22 +1228,6 @@ mod tests {
             ..bare.clone()
         };
         assert!(spaced.check_step().is_err(), "a written end is a field");
-
-        let python = "def put_turn(board, text):\n    reply = board.ask(\"decode\", text)\n    board.end(reply)\n";
-        let coded = turn_card();
-        let drawn = Card {
-            symbol: Symbol::Process,
-            ..bare.clone()
-        };
-        assert_eq!(
-            differences("put_turn", python, &coded, &drawn),
-            Vec::<String>::new()
-        );
-        let other = Card {
-            symbol: Symbol::Decision,
-            ..drawn.clone()
-        };
-        assert_eq!(differences("put_turn", python, &coded, &other).len(), 1);
     }
 
     /// **A card has one spelling, and reads back as it was written.**
@@ -1485,16 +1410,14 @@ mod tests {
     }
 
     /// **A step is never named for a fixed piece** (CodeRabbit on #384): a
-    /// save of a drawn card, an object or a proposal's step named `state`,
-    /// `tee`, `spu` or `harness` is refused with its sentence, while the
-    /// name by an object's rule, which a move, a removal and an assembly
-    /// check, still admits it, so a step saved under one before stays in
-    /// reach to move, remove and rename; and it is named as a difference
-    /// against its wires.
+    /// save of a drawn card or an object named `state`, `tee`, `spu` or
+    /// `harness` is refused with its sentence, while the name by an object's
+    /// rule, which a move, a removal and an assembly check, still admits it,
+    /// so a step saved under one before stays in reach to move, remove and
+    /// rename.
     ///
-    /// Perturbations: drop the fixed words from the step's rule, and a
-    /// drawn card named `state` is checked; name no difference, and the
-    /// step named `tee` agrees with its wires.
+    /// Perturbation: drop the fixed words from the step's rule, and a drawn
+    /// card named `state` is checked.
     #[test]
     fn a_step_is_never_named_for_a_fixed_piece() {
         for word in FIXED_PIECE_WORDS {
@@ -1514,11 +1437,6 @@ mod tests {
                 crate::store::loop_sketch::checked(word, &card).is_err(),
                 "{word}"
             );
-            assert_eq!(
-                crate::store::loop_diagram::asks_against_wires(word, &[], &[]),
-                vec![fixed_piece_name(word)],
-                "{word}"
-            );
         }
         // **The gate's two ends and the SPU's ports** fit no step's name
         // by their shape (CodeRabbit on #384, round 5).
@@ -1528,7 +1446,6 @@ mod tests {
         }
         assert_eq!(check_step_name("keep_state"), Ok(()));
         assert_eq!(check_step_name("gate_keeper"), Ok(()));
-        assert!(crate::store::loop_diagram::asks_against_wires("keep_state", &[], &[]).is_empty());
     }
 
     /// **The object's hash covers every part**: a change to a leg's keeps

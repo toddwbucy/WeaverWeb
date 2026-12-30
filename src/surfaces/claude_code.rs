@@ -343,7 +343,7 @@ async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Re
     if matches!(ask, ConsoleAsk::Claude(Ask::Write { .. })) {
         return bad(
             StatusCode::BAD_REQUEST,
-            "write is the Loop page's draft page's own ask, sent from its form",
+            "write is the draft page's own ask, sent from its form",
         );
     }
     asked(
@@ -876,8 +876,6 @@ async fn turn_of(
     // the app prompt says what never changes, this what the agent is now.
     // They take the room the person's context leaves, cut to it, and are
     // left out where it is under their floor.
-    let selected = super::claude_code_pages::chip_of(context);
-    let part = super::claude_code_pages::part_of(context);
     // **The entry selected on the Prepare state page**, one of the agent's
     // live entries, named by its key in the facts and on the turn's chip.
     let entry = match &from.entry {
@@ -895,10 +893,9 @@ async fn turn_of(
         page: from.page,
         entry: entry.as_deref(),
     };
-    if let Some(facts) =
-        super::claude_context::agent_context(store, &id, selected.as_deref(), part, asked, room)
-            .await
-            .map_err(fault)?
+    if let Some(facts) = super::claude_context::agent_context(store, &id, asked, room)
+        .await
+        .map_err(fault)?
     {
         context.push(facts);
     }
@@ -909,7 +906,7 @@ async fn turn_of(
             turn_id: draw_turn_id(),
             conversation_id: conversation.conversation_id,
             ordinal,
-            chip: entry.or_else(|| super::claude_code_pages::chip_of(context)),
+            chip: entry,
             app_prompt_sha256: None,
             mode,
             opens,

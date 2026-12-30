@@ -751,9 +751,9 @@ async fn under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_n
     let Some(rig) = Rig::new(Who::Bea, known()).await else {
         return;
     };
-    // **The Loop page's panel says the column holds the agent's sends**
+    // **The agent's Claude Code page's panel says the column holds the agent's sends**
     // under `column`, and that the hooks hold it under `hooks`.
-    let loop_page = format!("/agents/{}/loop?board=open", rig.o.karl);
+    let loop_page = format!("/admin/claude-code/agents/{}", rig.o.karl);
     let said = crate::surfaces::claude_conversation::HOOKS_HOLD_PANEL.replace('\'', "&#39;");
     // A turn the column ran, which stands in the log after the switch.
     let karl: AgentId = rig.o.karl.parse().unwrap();

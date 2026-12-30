@@ -48,23 +48,21 @@ use serde::Deserialize;
 
 use crate::schema_file::{self, FILE_BOUND, QUERIES_BOUND, SchemaFile, TABLES_BOUND};
 use crate::store::Store;
-use crate::store::audit::Target;
 use crate::store::claude_conversation::TurnPage;
 use crate::store::schema::{
-    NEW, SchemaVersion, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, Template as Kept,
-    VersionSource, WRITE_LINE, name_fits,
+    SchemaVersion, SchemaWrote, StageWrote, TEMPLATE_1_SCHEMA, Template as Kept, VersionSource,
+    WRITE_LINE,
 };
 use crate::surfaces::claude_conversation::{ClaudePanel, ConversationView, conversation_of};
-use crate::surfaces::reading::{Seams, fault, not_found, readable, session_of};
+use crate::surfaces::reading::{Seams, fault, not_found, readable};
 pub use crate::surfaces::schema_edit::{
     ColumnForm, FileForm, Fixed, GONE, MISFITS_NAMED, NOT_GRANTED, NOT_THE_FORM, StructureForm,
     TableAt, fixed_tables, is_version_id, misfits_said, parse_file, parse_fixed, parse_new,
     parse_stage, parse_structure, table_of,
 };
 use crate::surfaces::schema_edit::{
-    StructureView, agent_of, closed, granted, not_an_agent, ready, refused_at, rule_said,
-    save_next, save_said, schema_name, searched_by, stage_asked, stage_said, structure_view,
-    with_table,
+    StructureView, agent_of, new_asked, not_an_agent, ready, refused_at, rule_said, save_next,
+    save_said, schema_name, searched_by, stage_asked, stage_said, structure_view, with_table,
 };
 use crate::surfaces::setup::{RailStep, agent_rail};
 
@@ -1267,12 +1265,7 @@ pub async fn save_fixed(
     };
     let adding = fixed_tables(&file, which);
     if adding.is_empty() {
-        let said = refused(match which {
-            Fixed::Routes => "This version declares routes already.".to_owned(),
-            Fixed::Vocabulary => {
-                "This version declares the eight vocabulary tables already.".to_owned()
-            }
-        });
+        let said = refused(which.held().to_owned());
         return answered(
             &store,
             seams,
@@ -1379,7 +1372,7 @@ pub async fn stage(
 }
 
 /// **Make a template from the version loaded** (`POST`): the form (400),
-/// the session, the grant ([`NEW`], target the new template), the version
+/// the session, the grant ([`crate::store::schema::NEW`], target the new template), the version
 /// resolved (unknown 404), the name judged (422, kept), then the first
 /// record and the template, its version 1 the version's bytes (name taken
 /// 409); made, 303 to the page showing its version 1.
@@ -1397,29 +1390,9 @@ pub async fn new_template(
         Ok(form) => form,
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
-    let session = match session_of(&store, &seams.policy, &headers).await {
-        Ok(session) => session,
+    let (wrote, version_id) = match new_asked(&store, seams, &headers, &id, &from, &name).await {
+        Ok(wrote) => wrote,
         Err(answer) => return answer,
-    };
-    let (schema_id, version_id) = match (store.mint_key("sc").await, store.mint_key("sv").await) {
-        (Ok(s), Ok(v)) => (s, v),
-        (Err(e), _) | (_, Err(e)) => return fault(e),
-    };
-    if let Err(answer) = granted(
-        &store,
-        &session.person_id,
-        &id,
-        Target::Schema(&schema_id),
-        NEW,
-    )
-    .await
-    {
-        return answer;
-    }
-    let source = match store.schema_version(&from).await {
-        Ok(Some(source)) => source,
-        Ok(None) => return not_found(),
-        Err(e) => return fault(e),
     };
     let query = PageQuery {
         version: Some(from.clone()),
@@ -1432,41 +1405,6 @@ pub async fn new_template(
         pane: Pane::New,
         name: Some(name),
         ..Said::default()
-    };
-    if !name_fits(&name) {
-        let (status, outcome) = save_said(&SchemaWrote::BadName, "", "");
-        let said = kept(outcome, name);
-        return answered(&store, seams, &headers, &agent, status, query, said).await;
-    }
-    let step_store = store.clone();
-    let (step_schema, step_version, step_name) =
-        (schema_id.clone(), version_id.clone(), name.clone());
-    let stepped = super::admin::step_four_with(&seams.policy, async move {
-        let store = step_store;
-        let first = store
-            .state_first(&session.person_id, Target::Schema(&step_schema), NEW)
-            .await
-            .map_err(|e| fault(e.context("the first record could not be written")))?;
-        let wrote = store
-            .new_schema(
-                session.session_id,
-                &session.person_id,
-                &id,
-                &step_schema,
-                &step_name,
-                &step_version,
-                &source.text,
-                VersionSource::File,
-                Some(&source.version_id),
-                &first,
-            )
-            .await;
-        closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
-    })
-    .await;
-    let wrote = match stepped {
-        Ok(wrote) => wrote,
-        Err(answer) => return answer,
     };
     match wrote {
         SchemaWrote::Done(_) => Redirect::to(&page_href(&agent, &version_id, None)).into_response(),

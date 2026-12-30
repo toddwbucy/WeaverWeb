@@ -155,7 +155,7 @@ pub fn read(root: &Path, rel: &str, bound: u64) -> Result<Vec<u8>, Refusal> {
 /// **A draft not found in an agent's folder** (the Planner's ruling of
 /// 2026-12-05): one folder per agent, no fallback to the root, and the
 /// refusal says where older drafts stand and how a pair is written again.
-pub const NOT_IN_AGENT_FOLDER: &str = "no such draft stands in the agent's folder. Drafts written before 2026-12-05 stand at the drafts folder's root, and asking Claude Code in the agent's Loop page column writes the pair again";
+pub const NOT_IN_AGENT_FOLDER: &str = "no such draft stands in the agent's folder. Drafts written before 2026-12-05 stand at the drafts folder's root, and asking Claude Code on the agent's Claude Code page writes the pair again";
 
 /// A refusal of a read in an agent's folder: `not_found` said as
 /// [`NOT_IN_AGENT_FOLDER`], any other as it is.

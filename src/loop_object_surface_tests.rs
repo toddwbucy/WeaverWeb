@@ -224,13 +224,15 @@ fn asks(fake: &Fake) -> Vec<String> {
 /// **Code needs a drawn step, for a new save** (the board as the business
 /// process, child 5): a pair saved under a name no standing step bears is
 /// refused, 422, before anything is read, with no record and nothing
-/// saved, saying to draw the step first or accept Claude Code's proposed
-/// diagram; a step removed is no standing step. Once the step is drawn
+/// saved, saying the loop has no step of the name and that no new step can
+/// be made here, which the Loop page says beside its objects and beside the
+/// save of a draft too; a step removed is no standing step. Once the step is drawn
 /// the pair saves, and an object saved before stands: its next version
 /// saves with its step removed.
 ///
-/// Perturbation: allow a save without a step, and the first post reads
-/// the drafts and saves.
+/// Perturbations: allow a save without a step, and the first post reads
+/// the drafts and saves; take the sentence off one of the page's two panes,
+/// and it is found once.
 #[tokio::test]
 async fn code_needs_a_drawn_step_for_a_new_save() {
     use crate::surfaces::loop_object::NO_STEP_DRAWN;
@@ -253,6 +255,12 @@ async fn code_needs_a_drawn_step_for_a_new_save() {
     assert!(fake.seen().is_empty(), "nothing was read");
     assert!(heads(&o).await.is_empty());
     assert_eq!(records(s.clone()).await, before, "no record");
+    let uri = format!("/agents/{}/loop/panes", o.karl);
+    let (status, _, page) = send_as(&app, "GET", &uri, None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let said = "No new step can be made here. Change a step that is here, or save a whole loop as a wire file.";
+    assert_eq!(decoded(&page).matches(said).count(), 2, "{page}");
+    assert!(NO_STEP_DRAWN.ends_with(said));
 
     step_drawn(&o, "put_turn", LEGS).await;
     let (status, body) = post(&app, &o, &objects(&o), form(LEGS, 0, "")).await;
@@ -547,4 +555,74 @@ async fn the_object_pane_and_its_paths_stand_only_where_the_switch_is_on() {
         "{page}"
     );
     assert!(fake.seen().is_empty(), "a page's load asks nothing");
+}
+
+/// **The panes page offers Test, Assemble and the hand editor by grant**,
+/// and a saved object links the page that edits its code: ada, admin and
+/// observer, is offered none; bea, `operator` with no admin grant, is
+/// offered Assemble alone; ada given `operator` is offered all three, and
+/// the link answers. With the drafts switched off no link and no Test
+/// stand.
+///
+/// Perturbations (measured 2026-12-30): leave the link out, and ada's page
+/// links no draft; draw Test wherever the drafts are mounted, and the
+/// observer is offered it; draw the
+/// Assemble form for every grant holder, and the observer is offered it;
+/// draw the link with the drafts off, and the page names a path nothing
+/// serves.
+#[tokio::test]
+async fn the_panes_offer_test_assemble_and_the_hand_editor_by_grant() {
+    let Some(o) = rigged(false).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let kept =
+        crate::store::loop_assembly_tests::object(&s, &o.bea, &karl, "put_turn", "turn", true)
+            .await;
+    let granted = host::grant_add(&s, &o.ada, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let uri = format!("/agents/{}/loop/panes", o.karl);
+    let draft = format!("/agents/{}/loop/drafts/put_turn", o.karl);
+    let link = format!("<a href=\"{draft}\">Edit its code by hand</a>");
+    let test = format!(
+        "action=\"/agents/{}/loop/objects/{}/test\"",
+        o.karl, kept.object_id
+    );
+    let assemble = format!("action=\"/agents/{}/loop/assemble\"", o.karl);
+    let fake = serving(Answers::of(PYTHON)).await;
+    let app = switched_on(&o, &fake);
+    let read = async |app: &axum::Router, session: &str| {
+        let (status, _, page) = send_as(app, "GET", &uri, None, session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        decoded(&page)
+    };
+
+    let page = read(&app, &o.ada_session).await;
+    assert!(!page.contains(&link), "observer: {page}");
+    assert!(!page.contains(&test), "observer: {page}");
+    assert!(!page.contains(&assemble), "observer: {page}");
+    assert!(
+        page.contains("Assembling the loop is for a person holding operator"),
+        "{page}"
+    );
+
+    let page = read(&app, &o.bea_session).await;
+    assert!(!page.contains(&link), "no admin grant: {page}");
+    assert!(!page.contains(&test), "no admin grant: {page}");
+    assert!(page.contains(&assemble), "operator: {page}");
+
+    let granted = host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let page = read(&app, &o.ada_session).await;
+    assert!(page.contains(&link), "{page}");
+    assert!(page.contains(&test), "{page}");
+    assert!(page.contains(&assemble), "{page}");
+    let (status, _, drafted) = send_as(&app, "GET", &draft, None, &o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "the link answers: {drafted}");
+
+    let page = read(&o.rig.app, &o.ada_session).await;
+    assert!(!page.contains(&link), "drafts off: {page}");
+    assert!(!page.contains(&test), "drafts off: {page}");
+    assert!(page.contains(&assemble), "drafts off: {page}");
 }

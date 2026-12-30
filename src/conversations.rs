@@ -156,6 +156,34 @@ pub async fn called(
     Ok(found)
 }
 
+/// A run that was fed again from a conversation's turns.
+pub struct PlayedAgain {
+    pub trace: Conversation,
+    /// The last turn that it was fed.
+    pub through: u64,
+    /// Its trace is whole.
+    pub closed: bool,
+}
+
+/// **The newest replays of `run`**, at most `most`.
+pub async fn played_again(
+    store: &Store,
+    agent: &AgentId,
+    run: &str,
+    most: usize,
+) -> anyhow::Result<Vec<PlayedAgain>> {
+    let found = store.replays_of(agent, run, most as i64).await?;
+    let of = |(through, row): (u64, RunRow)| {
+        let closed = row.closed;
+        Conversation::of(row).map(|trace| PlayedAgain {
+            trace,
+            through,
+            closed,
+        })
+    };
+    Ok(found.into_iter().filter_map(of).collect())
+}
+
 /// **What a turn ran on**, by its own lines.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Ran {

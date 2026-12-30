@@ -19,9 +19,12 @@
     {%- endif %}
     {%- for row in rows %}
     <a class="talk-head" href="{{ row.href }}"{% if row.open.is_some() %} aria-expanded="true"{% endif %}>{{ row.began }}{% if let Some(turns) = row.turns %} <small>{{ turns }}</small>{% endif %} <small{% if row.open.is_some() %} id="look-open-marked"{% endif %}>{{ row.marked }}</small></a>
-    {%- if let Some(turns) = row.open %}
+    {%- if let Some((turns, replays)) = row.open %}
     {%- for t in turns %}
     <a class="turn-pick{% if t.here %} here{% endif %}" href="{{ t.href }}"{% if t.here %} aria-current="true"{% endif %}><time>{{ t.at }}</time><span>{{ t.label }}</span>{% if let Some(note) = t.note %}<small>{{ note }}</small>{% endif %}<small{% if t.here %} id="look-here-marks"{% endif %}>{{ t.marks }}</small></a>
+    {%- endfor %}
+    {%- for replay in replays %}
+    <p class="did">{{ replay }}</p>
     {%- endfor %}
     {%- endif %}
     {%- endfor %}

@@ -669,7 +669,7 @@ async fn facts_lays_the_note_read_only_and_changes_names_what_moved() {
     // **A loop's save is a change** (CodeRabbit on #507), its first record
     // naming the version and the version its agent.
     let karl: AgentId = rig.o.karl.parse().unwrap();
-    crate::loop_tests::saved(store, &rig.o.bea, &karl, 0, "loop = 1\n").await;
+    crate::store::test_rows::saved(store, &rig.o.bea, &karl, 0, "loop = 1\n").await;
     // `changes` comes at most once in two seconds (Spec 2.17).
     tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
     match rig.ask("changes").await {
@@ -751,9 +751,9 @@ async fn under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_n
     let Some(rig) = Rig::new(Who::Bea, known()).await else {
         return;
     };
-    // **The Loop page's panel says the column holds the agent's sends**
+    // **The agent's Claude Code page's panel says the column holds the agent's sends**
     // under `column`, and that the hooks hold it under `hooks`.
-    let loop_page = format!("/agents/{}/loop?board=open", rig.o.karl);
+    let loop_page = format!("/admin/claude-code/agents/{}", rig.o.karl);
     let said = crate::surfaces::claude_conversation::HOOKS_HOLD_PANEL.replace('\'', "&#39;");
     // A turn the column ran, which stands in the log after the switch.
     let karl: AgentId = rig.o.karl.parse().unwrap();
@@ -1658,7 +1658,7 @@ async fn the_loop_editor_names_a_hooks_save_and_who_last_wrote_its_file() {
             )
             .await;
             assert_eq!(status, StatusCode::OK, "{page}");
-            crate::loop_tests::decoded(&page)
+            crate::page_words::decoded(&page)
         }
     };
     // **Before the turn's end no record names the file's bytes.**
@@ -3171,7 +3171,7 @@ async fn a_staging_writes_one_request_and_sends_nothing() {
     rig.hooks().await;
     let store = rig.o.rig.store().clone();
     let karl = rig.karl();
-    crate::loop_tests::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
+    crate::store::test_rows::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
     let head = store.loop_head(&karl).await.unwrap().unwrap();
     let staged = rig
         .ask_with(
@@ -3413,7 +3413,7 @@ async fn the_four_asks_are_no_asks_and_their_stored_records_read_as_saved() {
         }
     );
     // **A hooks install as the tree before the staging recorded it.**
-    crate::loop_tests::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
+    crate::store::test_rows::saved(&store, &rig.o.bea, &karl, 0, WIRE).await;
     let head = store.loop_head(&karl).await.unwrap().unwrap();
     let hooks = || Principal::Hooks {
         person_id: &rig.o.bea,

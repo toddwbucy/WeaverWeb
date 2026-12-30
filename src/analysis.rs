@@ -178,6 +178,8 @@ pub struct Answer {
     /// The program refuses a mark or a plan in it, which the line itself
     /// says, and the rest of the answer holds.
     pub refuses: bool,
+    /// What it said beside its answer.
+    said: String,
 }
 
 /// Its size and never its words, so that no log line can hold them.
@@ -193,6 +195,18 @@ impl std::fmt::Debug for Answer {
 }
 
 impl Answer {
+    /// The whole of it, letter for letter.
+    pub(crate) fn into_text(self) -> String {
+        self.text
+    }
+
+    /// **What the program told of its answer beside it**: the first line of its
+    /// standard error that reads as a `T`.
+    pub(crate) fn report<T: serde::de::DeserializeOwned>(&self) -> Option<T> {
+        let mut lines = self.said.lines();
+        lines.find_map(|line| serde_json::from_str(line).ok())
+    }
+
     /// Each line, in its order, without its newline.
     pub fn lines(&self) -> impl Iterator<Item = &str> {
         self.text.lines().filter(|line| !line.is_empty())
@@ -271,6 +285,11 @@ const ASK_NOT_KNOWN: &str = "ask_not_known";
 const MARKS_LINE_NOT_KNOWN: &str = "marks_line_not_known";
 
 impl Failed {
+    /// Whether the program refused by the word `reason`.
+    pub fn is(&self, reason: &str) -> bool {
+        matches!(self, Failed::Refused { reason: Some(word), .. } if word == reason)
+    }
+
     /// **What a page says of it.** A word of the program's that this page
     /// does not know, or none, shows the program's sentence as it stands.
     pub fn said(&self) -> String {
@@ -560,6 +579,7 @@ fn read(code: Option<i32>, out: Vec<u8>, said: &[u8]) -> Result<Answer, Failed> 
             let answer = Answer {
                 text,
                 refuses: code == 1,
+                said: String::from_utf8_lossy(said).into_owned(),
             };
             let last = answer.lines().last();
             if answer.refuses && last.and_then(kind).as_deref() != Some("total") {

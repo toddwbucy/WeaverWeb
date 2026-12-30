@@ -61,9 +61,11 @@ pub mod loop_text;
 mod loop_text_tests;
 pub mod model_check;
 pub mod model_pull;
+pub mod pack;
 pub mod plan;
 pub mod prompt_record;
 pub mod read;
+pub mod replay_ask;
 pub mod schema;
 pub mod schema_move;
 #[cfg(all(test, feature = "passkeys"))]
@@ -78,6 +80,8 @@ pub(crate) mod state_tests;
 pub mod system_prompt;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod system_prompt_tests;
+#[cfg(all(test, feature = "passkeys"))]
+pub(crate) mod test_rows;
 pub mod trace_setting;
 pub mod transfer;
 pub mod tuple;

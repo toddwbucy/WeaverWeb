@@ -3,8 +3,7 @@
 {% block body %}
 {#- Claude Code's page, for an admin, where the switch is on (Spec 2.16):
     the switch's state, read from the config, where Claude Code is asked
-    (the strip of each agent's Loop page, act J4), Claude Code's mode and
-    its switch, each mode's app prompt editor and the credential. The page's load asks Claude Code nothing. No inline
+    (each agent's talk page), Claude Code's mode and its switch, each mode's app prompt editor and the credential. The page's load asks Claude Code nothing. No inline
     script. The textarea's first line feed is the one the browser drops,
     so a text that begins with one keeps it. -#}
 <h1>Claude Code</h1>
@@ -17,10 +16,18 @@
   </div>
 </section>
 <section class="pane">
-  <header><h2>Where Claude Code is asked</h2><span class="backing built">built</span><span class="source">each agent's Loop page</span></header>
+  <header><h2>Where Claude Code is asked</h2><span class="backing built">built</span><span class="source">each agent's Claude Code page</span></header>
   <div class="body">
   <p>{{ asks_where }}</p>
-  <p><a href="/agents">The agents</a></p>
+  {%- if talks.is_empty() %}
+  <p>You hold a grant on no agent.</p>
+  {%- else %}
+  <ul>
+    {%- for (label, href) in talks %}
+    <li><a href="{{ href }}">{{ label }}</a></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
   </div>
   <footer>One run at a time, at most 15 minutes. The message is kept in the record whole, since what is sent to Claude Code spends the console's credential. Claude Code writes code and tests and runs neither.</footer>
 </section>
@@ -35,7 +42,7 @@
     <div class="row"><button type="submit" class="verb primary">Switch to {{ mode.other }} mode</button></div>
   </form>
   </div>
-  <footer>Each switch is kept with who made it and when, and never changed or removed. The next message on each agent's Loop page begins a fresh session, so nothing of one mode is carried into the other; the transcript stands. weaver-claude runs development mode only where its own config admits it, and refuses a message in a mode it does not admit.</footer>
+  <footer>Each switch is kept with who made it and when, and never changed or removed. The next message in each agent's conversation begins a fresh session, so nothing of one mode is carried into the other; the transcript stands. weaver-claude runs development mode only where its own config admits it, and refuses a message in a mode it does not admit.</footer>
 </section>
 <section class="pane" id="paths">
   <header><h2>Which path holds each agent</h2><span class="backing built">built</span><span class="source">the console's store, <code>agent_path</code></span></header>
@@ -86,7 +93,7 @@
     <form method="post" action="/admin/claude-code/memory" hx-post="/admin/claude-code/memory" hx-trigger="load, submit" hx-target="#shared-memory-answer" hx-swap="innerHTML" hx-sync="this:drop"><button type="submit" class="verb">Read the shared memory again</button></form>
     <div id="shared-memory-answer"></div>
   </div>
-  <footer>Claude Code's user-level memory, shared by every agent, read when this page loads. Each agent's own memory is on its Loop page, beside the Claude column. Neither is edited here.</footer>
+  <footer>Claude Code's user-level memory, shared by every agent, read when this page loads. Each agent's own memory is on its Claude Code page, under the conversation. Neither is edited here.</footer>
 </section>
 {%- for app in apps %}
 <section class="pane" id="app-prompt-{{ app.mode }}">

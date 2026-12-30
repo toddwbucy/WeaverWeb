@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::link::frames::FromClient;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::traceview::parse_line;
 use crate::verbs_tests::{
@@ -1049,7 +1049,18 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     landed_in(&o, "run-1", 1, None, "load", json!({}));
     let page = talk(&o, &o.bea_session).await;
     assert!(page.contains(SAYS), "{page}");
-    landed_in(&o, "run-2", 2, None, "load", json!({}));
+    // What feeds a recorded run again has lost nothing while it stands, and
+    // leaves the agent as it was.
+    for (n, run) in [(2, "run-1-replay"), (3, "run-1-play-on")] {
+        landed_in(&o, run, n, None, "load", json!({}));
+        let page = talk(&o, &o.bea_session).await;
+        assert!(!page.contains("memory lost"), "{run}: {page}");
+        state_is(&o, "unloaded").await;
+        let page = talk(&o, &o.bea_session).await;
+        assert!(page.contains("before it was unloaded"), "{run}: {page}");
+        state_is(&o, "idle").await;
+    }
+    landed_in(&o, "run-2", 4, None, "load", json!({}));
     let page = talk(&o, &o.bea_session).await;
     assert!(!page.contains("memory lost"), "{page}");
     begins(9).await;

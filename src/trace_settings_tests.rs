@@ -1086,6 +1086,69 @@ async fn feed_row(o: &Operated, feed: &str) -> crate::store::catch::FeedRow {
         .unwrap()
 }
 
+/// **A run in a pack is not dropped by itself** (Spec 7.13), nor one of a
+/// pack that is being made: 409, and its file and its row stay. Of a sealed
+/// one the page offers no drop.
+///
+/// Perturbation: in `Store::drop_run`, look at no pack, and the run is
+/// dropped while it is packed.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_run_in_a_pack_is_not_dropped_by_itself() {
+    use crate::store::audit::{Principal, Target};
+    use crate::store::pack::{NewPack, PackedAs, draw_pack_id};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store();
+    let dir = crate::test_dir::tempdir().unwrap();
+    two_feeds(&o, dir.path()).await;
+    catch_on(&o, dir.path()).await;
+    let read = "UPDATE trace.run SET facts_read = true";
+    sqlx::query(read).execute(&s.pool).await.unwrap();
+    let agent: crate::store::AgentId = o.karl.parse().unwrap();
+    let record = s.audit_first(Principal::Server, Target::Agent(&o.karl), "trace_pack");
+    let record = record.await.unwrap();
+    let pack_id = draw_pack_id();
+    let new = NewPack {
+        pack_id: &pack_id,
+        agent: &agent,
+        seal: &"5e".repeat(32),
+        before: None,
+        runs: &[(B1.to_owned(), 2)],
+        record: &record,
+    };
+    assert_eq!(s.begin_pack(&new).await.unwrap(), Ok(1));
+    let file = dir.path().join(&o.karl).join(B1).join("run-2.ndjson");
+    let refused = async || {
+        let (status, _, body) = drop_post(&o, &o.bea_session, B1, "2").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains("the run is in a pack"), "{body}");
+        assert!(file.exists());
+        let run = s.run_on(&agent, B1, 2).await.unwrap().unwrap().0;
+        assert_eq!(run.dropped, None);
+    };
+    refused().await;
+    let failed = vec![(None, None), (None, Some("failed".to_owned()))];
+    assert_eq!(drop_records(&o).await, failed);
+
+    let packed = PackedAs {
+        feed_id: B1.to_owned(),
+        run_n: 2,
+        length: 7,
+        sha256: "ab".repeat(32),
+        last_hash: "c".repeat(64),
+    };
+    let (sha256, runs) = ("cd".repeat(32), [packed]);
+    assert!(s.seal_pack(&pack_id, 1024, &sha256, &runs).await.unwrap());
+    refused().await;
+    assert_eq!(drop_records(&o).await, failed, "refused before any record");
+    // Run 4 of the feed is not in it.
+    let (status, _, body) = drop_post(&o, &o.bea_session, B1, "4").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+}
+
 /// **A drop is an `operator` holder's, in the admin writes' order, and goes
 /// through the catch's writer** (Spec 7.11): the form's shape 400 and an
 /// unknown run 404, and a `before` not a feed's place 400, with no record;
@@ -1668,4 +1731,65 @@ fn no_code_says_a_word_of_a_backup_but_the_store_pages_line() {
         }
     }
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// **The store's page lists a replay's run and says what it is** (Spec 7.13),
+/// so a person can drop it as any other.
+///
+/// Perturbation: in `run_line`, leave `replay` empty, and nothing tells the
+/// two runs apart.
+///
+/// conforms: web-a-replay-is-no-conversation
+#[tokio::test]
+async fn the_store_page_says_that_a_run_is_a_replay() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let pool = &o.rig.store().pool;
+    sqlx::query(
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place, last_n, last_hash) \
+         VALUES ('tf-00000000000000b1', $1, '00000000000000b1', 1, 20, repeat('a', 64))",
+    )
+    .bind(&o.karl)
+    .execute(pool)
+    .await
+    .unwrap();
+    let source = Some(("r1", 7));
+    for (run_n, run, kind, source) in [
+        (2, "r1", None, None),
+        (4, "r2-replay", Some("replay"), source),
+        (6, "r3-replay", Some("replay"), None),
+        (8, "r4-play-on", Some("play_on"), source),
+    ] {
+        sqlx::query(
+            "INSERT INTO trace.run (feed_id, run_n, run_id, first_prev, last_n, closed, replay, \
+             replayed_run, replayed_through) \
+             VALUES ('tf-00000000000000b1', $1, $2, repeat('0', 64), $1, true, $3, $4, $5)",
+        )
+        .bind(run_n)
+        .bind(run)
+        .bind(kind)
+        .bind(source.map(|s| s.0))
+        .bind(source.map(|s| s.1))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let uri = format!("/agents/{}/trace/store", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let cell = |run: &str, said: &str| {
+        let note = match said {
+            "" => String::new(),
+            said => format!(" <span class=\"note\">{said}</span>"),
+        };
+        assert!(
+            page.contains(&format!("<td class=\"mono\">{run}{note}</td>")),
+            "{run}: {page}"
+        );
+    };
+    cell("r1", "");
+    cell("r2-replay", "A replay of r1, up to turn 7.");
+    cell("r3-replay", "A replay of an earlier conversation.");
+    cell("r4-play-on", "Played on from r1 after turn 7.");
 }

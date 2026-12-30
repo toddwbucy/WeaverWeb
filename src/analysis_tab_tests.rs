@@ -11,7 +11,7 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::verbs_tests::{Operated, operated};
 
@@ -45,7 +45,7 @@ pub(crate) fn events(run: &str) -> Vec<&'static str> {
 }
 
 /// A run laid as the catch lays one: its row, and its file with `after`
-/// behind the bytes that the row commits.
+/// behind the bytes that the row commits. Its end was caught, and its feed goes on.
 pub(crate) async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after: &str) {
     let feed = "tf-00000000000000f1";
     sqlx::query(
@@ -58,8 +58,9 @@ pub(crate) async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO trace.run (feed_id, run_n, run_id, started, first_prev, last_n, closed, \
-         file_bytes) VALUES ($1, $2, $3, $4, repeat('0', 64), $2, true, $5)",
+        "INSERT INTO trace.run (feed_id, run_n, run_id, started, first_prev, last_n, \
+         end_reason, end_hash, closed, file_bytes) \
+         VALUES ($1, $2, $3, $4, repeat('0', 64), $2, 'closed', repeat('1', 64), false, $5)",
     )
     .bind(feed)
     .bind(run_n as i64)
@@ -83,10 +84,15 @@ pub(crate) async fn laid(o: &Operated, run_n: u64, run: &str, trace: &str, after
 pub(crate) async fn talked(test: &str) -> Option<Operated> {
     installed(test)?;
     let o = operated(&["show"]).await?;
-    for (run_n, run) in [(1, FIRST), (2, SECOND)] {
-        laid(&o, run_n, run, &chained(run, &events(run), true), "").await;
-    }
+    talk_laid(&o).await;
     Some(o)
+}
+
+/// Both runs of the talk, laid in the rig's trace store.
+pub(crate) async fn talk_laid(o: &Operated) {
+    for (run_n, run) in [(1, FIRST), (2, SECOND)] {
+        laid(o, run_n, run, &chained(run, &events(run), true), "").await;
+    }
 }
 
 pub(crate) async fn asked(o: &Operated, query: &str, session: &str) -> (StatusCode, String) {
@@ -530,6 +536,36 @@ async fn an_older_conversation_opens_a_page_that_begins_with_it() {
     assert_eq!(status, StatusCode::OK);
     holds(&older, &["20 Dec, 09:15 2 turns", "<b>When</b> did I say"]);
     lacks(&older, &["28 Dec, 16:40"]);
+}
+
+/// **A replay is no conversation** (Spec 6.7): the list does not hold it, and
+/// its address is one that is not there.
+///
+/// Perturbation: in `runs_newest`, leave out `r.replay IS NULL`, and the tab
+/// opens on it.
+///
+/// conforms: web-a-replay-is-no-conversation
+#[tokio::test]
+async fn a_replay_is_not_listed() {
+    let Some(o) = talked("a_replay_is_not_listed").await else {
+        return;
+    };
+    let before = page(&o, "").await;
+    let run = "2026-12-29T10:00:00.000Z-a1-0000000000000003-replay";
+    let again = events(SECOND).into_iter().map(|e| e.replace(SECOND, run));
+    let again: Vec<String> = again.collect();
+    let again: Vec<&str> = again.iter().map(String::as_str).collect();
+    laid(&o, 3, run, &chained(run, &again, true), "").await;
+    sqlx::query("UPDATE trace.run SET replay = 'replay' WHERE run_id = $1")
+        .bind(run)
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(words(&page(&o, "").await), words(&before));
+    let (status, _) = asked(&o, &turn(run, "t-1"), &o.bea_session).await;
+    let (unknown, _) = asked(&o, &turn("nobody", "t-1"), &o.bea_session).await;
+    assert_eq!(status, unknown);
+    assert_ne!(status, StatusCode::OK);
 }
 
 /// **Whoever holds no grant on the agent is answered as for one that is not

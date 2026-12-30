@@ -2716,6 +2716,129 @@ async fn at_start_a_feed_set_back_takes_the_last_line_a_drop_took_as_held() {
     }
 }
 
+/// **A packed run needs no loose file at the server's start** (Spec 7.13):
+/// run 2's is gone and run 5's still stands, and neither is a loss. Run 5's
+/// stays as it is, since the packing removes it. A line of a packed run that
+/// comes again is compared with the pack's.
+///
+/// Perturbation: in `recover_feed`, count a packed run among the loose ones,
+/// and run 2's file gone is a loss; or leave a packed run's file among those
+/// no row names, and run 5's is removed. In `Catch::line`, take a packed run
+/// for a loose one, and line 3 is said as one the catch never held.
+///
+/// conforms: web-a-packed-run-is-read-from-its-pack
+#[tokio::test]
+async fn at_start_a_packed_run_needs_no_file_of_its_own() {
+    let Some(mut rig) = rig().await else { return };
+    let bodies = [
+        feed(I01),
+        RUN.into(),
+        event(1),
+        END.into(),
+        RUN.into(),
+        event(2),
+        END.into(),
+        RUN.into(),
+        event(3),
+    ];
+    let lines = chain(1, ZEROS, &bodies);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 9).await;
+    let row = rig.feed().await;
+    let runs = [(row.feed_id.clone(), 2), (row.feed_id.clone(), 5)];
+    let store = &rig.lab.store;
+    crate::packing_tests::pack_runs(store, rig.dir.path(), &rig.karl.id, &runs).await;
+    std::fs::remove_file(rig.file(&row.feed_id, "run-2.ndjson")).unwrap();
+    let five = rig.file(&row.feed_id, "run-5.ndjson");
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    assert_eq!(std::fs::read(&five).unwrap(), with_newlines(&lines[4..7]));
+    match catch.next(&rig.karl.id).await.unwrap() {
+        ToClient::FeedNext { instance, next } => {
+            assert_eq!((instance.as_deref(), next), (Some(I01), 9))
+        }
+        other => panic!("expected the feed's next line, got {other:?}"),
+    }
+
+    let captured = crate::test_log::Captured::default();
+    let _logging = crate::test_log::scoped(
+        tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .finish(),
+    );
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    let same = lines[2].clone();
+    catch.line(&rig.karl.id, I01, 3, same).await.unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    let logged = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    assert!(!logged.contains("line 3"), "{logged}");
+    let other = line(3, &sha256_hex(&lines[1]), &event(9));
+    catch.line(&rig.karl.id, I01, 3, other).await.unwrap();
+    let logged = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    assert!(logged.contains("line 3"), "{logged}");
+
+    // A loose file of another length than the packed copy is kept and said.
+    append(&five, b"more");
+    let _started = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    let said = alert(&rig.lab, &rig.karl.id, "trace store odd file").await;
+    let said = said.expect("an alert");
+    assert!(
+        said.contains("run-5.ndjson") && said.contains("is in a pack"),
+        "{said}"
+    );
+    assert!(five.exists());
+}
+
+/// **A feed set back at the start takes a packed run's last line as held**
+/// (Spec 7.13): run 2 is packed and its file gone, and a lost answer left run
+/// 5's cut to nothing. No loose file holds line 4, and the pack does.
+///
+/// Perturbation: in `recover_feed`, take no packed run's last line as held,
+/// and the feed is set back to line 1.
+///
+/// conforms: web-a-packed-run-is-read-from-its-pack
+#[tokio::test]
+async fn at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held() {
+    let Some(mut rig) = rig().await else { return };
+    let bodies = [
+        feed(I01),
+        RUN.into(),
+        event(1),
+        END.into(),
+        RUN.into(),
+        event(2),
+    ];
+    let lines = chain(1, ZEROS, &bodies);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 6).await;
+    let row = rig.feed().await;
+    let runs = [(row.feed_id.clone(), 2)];
+    let store = &rig.lab.store;
+    crate::packing_tests::pack_runs(store, rig.dir.path(), &rig.karl.id, &runs).await;
+    std::fs::remove_file(rig.file(&row.feed_id, "run-2.ndjson")).unwrap();
+    cut(&rig.file(&row.feed_id, "run-5.ndjson"), 0);
+    let _started = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+    let set = rig.feed().await;
+    let held = sha256_hex(&lines[3]);
+    assert_eq!((set.last_n, set.last_hash), (4, Some(held)));
+}
+
 /// A feed's row, by its identity.
 async fn feed_of_id(rig: &Rig, feed_id: &str) -> FeedRow {
     rig.lab
@@ -3764,7 +3887,8 @@ async fn forget(rig: &Rig) {
         "UPDATE trace.run SET facts_read = false, load_line = NULL, from_save_point = NULL, \
          reset_run = NULL, reset_reason = NULL, changes_run = NULL, changes_count = NULL, \
          changes_sequence = NULL, last_save_point = NULL, last_save_point_line = NULL, \
-         unload_line = NULL, unload_at = NULL \
+         unload_line = NULL, unload_at = NULL, replay = NULL, replayed_run = NULL, \
+         replayed_through = NULL \
          WHERE feed_id IN (SELECT feed_id FROM trace.feed WHERE agent_id = '{agent}')"
     );
     let mut tx = rig.lab.store.pool.begin().await.unwrap();
@@ -4095,4 +4219,145 @@ async fn the_servers_start_reads_the_old_runs() {
     };
     rig.lab.listener.catch_into(cfg).await.unwrap();
     wait_marks(&rig, &[(2, true), (6, true), (12, false)]).await;
+}
+
+/// **A replay is stored as every run is, and shown as no conversation** (Spec
+/// 7.13): its row says what it is, and the readers of conversations pass it
+/// over, the state that stopped before it still said. The live window takes
+/// its `load` and none of its words, and takes those of a run that is played
+/// on, which are new. The reader of old files says the same.
+///
+/// Perturbation: in `runs_newest`, leave out `r.replay IS NULL`, and the
+/// replay is the newest conversation; in `run_called`, and it is found by its
+/// name; in `state_lost`, and the loss is said no more. Perturbation: in
+/// `show_live`, take every event, and the replay's text is in the window; in
+/// `is_shown_live`, take none of either kind, and what is played on is not.
+///
+/// conforms: web-a-replay-is-no-conversation
+#[tokio::test]
+async fn a_replay_is_stored_and_is_no_conversation() {
+    let of = |run: &str, kind: &str, n: u64, payload: Value| {
+        let event = json!({"kind": kind, "run": run, "sequence": n.to_string(), "turn": "t-1",
+            "wall_ms": at_ms(n), "payload": payload});
+        format!(r#""event":{event}"#)
+    };
+    let (replay, played_on) = ("r2-replay", "r3-play-on");
+    let source = json!({"replayed_session": "s", "replayed_run": "r1", "through": 7});
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            of("r1", "load", 3, json!({})),
+            of(
+                "r1",
+                "fault",
+                4,
+                json!({"case": "state_lost", "account": {}}),
+            ),
+            END.into(),
+            RUN.into(),
+            of(replay, "load", 7, json!({})),
+            of(replay, "replay.identity", 8, source),
+            of(
+                replay,
+                "model.output",
+                9,
+                json!({"emission": "said before"}),
+            ),
+            END.into(),
+            RUN.into(),
+            of(
+                played_on,
+                "model.output",
+                12,
+                json!({"emission": "said now"}),
+            ),
+            END.into(),
+        ],
+    );
+    let Some(rig) = caught(&lines).await else {
+        return;
+    };
+    let (id, store) = (rig.karl.id.clone(), rig.lab.store.clone());
+    let feed_id = rig.feed().await.feed_id;
+    let facts = async || {
+        let runs = store.runs_of_feed(&feed_id).await.unwrap();
+        let said = runs.into_iter().map(|r| (r.run_n, r.facts.replay));
+        said.collect::<Vec<_>>()
+    };
+    let told = crate::trace_facts::Replay {
+        kind: crate::trace_facts::ReplayKind::Replay,
+        source: Some(("r1".to_owned(), 7)),
+    };
+    let on = crate::trace_facts::Replay {
+        kind: crate::trace_facts::ReplayKind::PlayOn,
+        source: None,
+    };
+    assert_eq!(facts().await, [(2, None), (6, Some(told)), (11, Some(on))]);
+    let newest = store.runs_newest(&id, None, 20).await.unwrap();
+    let newest: Vec<_> = newest.iter().map(|(_, r)| r.run_n).collect();
+    assert_eq!(newest, [2]);
+    assert!(store.run_called(&id, "r1").await.unwrap().is_some());
+    for run in [replay, played_on] {
+        assert!(store.run_called(&id, run).await.unwrap().is_none(), "{run}");
+    }
+    assert_eq!(
+        store.state_lost(&id).await.unwrap(),
+        Some(Some("r1".to_owned()))
+    );
+    let window = rig.lab.listener.windows().snapshot(id.as_str()).unwrap();
+    let mut runs: Vec<_> = window.iter().filter_map(|e| e.run.as_deref()).collect();
+    runs.dedup();
+    assert_eq!(runs, ["r1", replay, played_on]);
+    let of_replay = window.iter().filter(|e| e.run.as_deref() == Some(replay));
+    let kinds: Vec<_> = of_replay.map(|e| e.kind.as_deref()).collect();
+    assert_eq!(kinds, [Some("load")]);
+
+    let before = facts().await;
+    forget(&rig).await;
+    assert_ne!(facts().await, before);
+    read_pass(&rig).await;
+    assert_eq!(facts().await, before);
+}
+
+/// **The lines that the start takes again leave a replay out of the live
+/// window too** (Spec 7.13): they were synced and not yet in the catalog.
+///
+/// Perturbation: in `Catch::open_inner`, give the window every event, and the
+/// replay's is in it.
+///
+/// conforms: web-a-replay-is-no-conversation
+#[tokio::test]
+async fn at_start_a_replays_lines_are_taken_again_and_not_shown_live() {
+    let Some(mut rig) = rig().await else { return };
+    let replayed = event(1).replace("\"r1\"", "\"r1-replay\"");
+    let bodies = [
+        feed(I01),
+        RUN.into(),
+        event(1),
+        END.into(),
+        RUN.into(),
+        replayed,
+    ];
+    let lines = chain(1, ZEROS, &bodies);
+    rig.instance(I01).await;
+    for (i, bytes) in lines.iter().take(2).enumerate() {
+        rig.send(I01, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I01, 2).await;
+    let row = rig.feed().await;
+    for (name, of) in [
+        ("run-2.ndjson", &lines[2..4]),
+        ("run-5.ndjson", &lines[4..6]),
+    ] {
+        append(&rig.file(&row.feed_id, name), &with_newlines(of));
+    }
+    let windows = crate::traceview::TraceViews::new();
+    let (_catch, _tasks) = start_on(&rig, windows.clone()).await.unwrap();
+    rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    let window = windows.snapshot(rig.karl.id.as_str()).unwrap();
+    let runs: Vec<_> = window.iter().map(|e| e.run.as_deref()).collect();
+    assert_eq!(runs, [Some("r1")]);
 }

@@ -1,0 +1,419 @@
+//! conforms: web-a-talk-plays-on-only-once-it-is-fed-whole
+//!
+//! **A talk played on from an earlier turn** (Spec 6.8 and 7.16; the operator
+//! contract's section 8.21.1): the agent is fed the turns before one, and then
+//! takes that turn's message anew, in the words that the person left in the
+//! box. The way there is a replay's ([`super::analysis_replay`]). What is its
+//! own stands here: the message that stood there, why a talk cannot go on from
+//! a turn, and the message's own way once the agent talks.
+
+use std::time::Duration;
+
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+use super::analysis::Seams;
+use super::analysis_plan::NotReady;
+use super::analysis_replay::{Begin, hear, unread};
+use super::analysis_turn::Exchange;
+use crate::adapters::gate::request_line;
+use crate::analysis::Failed;
+use crate::conversations::Conversation;
+use crate::link::admin_service::sha256_hex;
+use crate::link::frames::Plane;
+use crate::link::listener::{Act, FirstWaits, Listener, TurnError, TurnText, fault_never_reached};
+use crate::link::register::CredentialState;
+use crate::replay_ask::{Named, Report, Seen, Sent, Words};
+use crate::replay_stream;
+use crate::store::{AgentId, Store};
+
+/// What a person is told whose roles carry no message to the agent.
+pub(super) const NO_TURN: &str =
+    "Your roles on this agent do not let you talk to it, so you cannot play on from here.";
+
+const NO_MESSAGE: &str =
+    "The trace does not hold a message of a person's after this turn, so there is none to change.";
+
+/// A play-on ends in a talk, so an agent that nobody can talk to has none.
+const NO_GATE: &str =
+    "This agent has no data plane, so nobody can talk to it, and no talk can go on.";
+
+const NO_SAVE_POINT: &str = "The agent had no save point when this conversation began, as at its first load, so its memory of then cannot be put back. Unload the agent and load it again: a conversation that begins then can be played on.";
+
+/// **Why the agent's appliance plays nothing on**, or none where it does or
+/// where that is a replay's own to say.
+pub(super) fn not_offered(asker: &Listener, agent: &AgentId) -> Option<&'static str> {
+    (asker.takes_play_on(agent) == Some(false)).then_some(
+        "The agent's appliance does not play on yet. It needs a newer version of the agent's programs.",
+    )
+}
+
+/// **The turn whose message is taken anew**, by the last one that is fed.
+pub(super) fn after(cut: &str) -> Option<String> {
+    let cut: u64 = cut.strip_prefix("t-")?.parse().ok()?;
+    Some(format!("t-{}", cut.checked_add(1)?))
+}
+
+/// **The turn that is fed last for a talk to go on at `turn`**, or none where
+/// it is the first.
+pub(super) fn before(turn: &str) -> Option<String> {
+    let turn: u64 = turn.strip_prefix("t-")?.parse().ok()?;
+    (turn > 1).then(|| format!("t-{}", turn - 1))
+}
+
+/// **The message after the turn `cut`, as it was typed**, where the talk can go
+/// on from there by all that is known before the agent is unloaded.
+pub(super) async fn ready(
+    store: &Store,
+    seams: &Seams,
+    id: &AgentId,
+    conversation: &Conversation,
+    cut: &str,
+) -> Result<Words, NotReady> {
+    // By the rows alone, so that no agent is unloaded to learn it.
+    let never = |why: &str| NotReady {
+        why: why.to_owned(),
+        open: false,
+    };
+    if conversation.began_on_nothing() {
+        return Err(never(NO_SAVE_POINT));
+    }
+    let row = store.agent(id).await.map_err(|e| never(&unread(id, e)))?;
+    if row.is_none_or(|row| row.gate.state != CredentialState::Live) {
+        return Err(never(NO_GATE));
+    }
+    let words = message(seams, id, conversation, cut).await?;
+    if !conversation.closed() {
+        return Err(NotReady {
+            why: "The trace of this conversation has no end yet. It gets one when the agent is unloaded, and never where the agent broke off before that.".to_owned(),
+            open: true,
+        });
+    }
+    let (program, dir) = (&seams.program, &seams.trace_store);
+    let on = replay_stream::plays_over(program, store, dir, id, conversation, cut).await;
+    is_the_one(&on.map_err(why_not)?, &words)?;
+    Ok(words)
+}
+
+/// The message after the turn `cut`, by the trace.
+pub(super) async fn message(
+    seams: &Seams,
+    id: &AgentId,
+    conversation: &Conversation,
+    cut: &str,
+) -> Result<Words, NotReady> {
+    let none = || NotReady {
+        why: NO_MESSAGE.to_owned(),
+        open: false,
+    };
+    let turn = after(cut).ok_or_else(none)?;
+    let options = ["--run", &conversation.run, "--turn", &turn];
+    let records = vec![conversation.record(&seams.trace_store, id)];
+    let answer = seams.program.ask_of(&["chat"], records, &options, None);
+    let told = match answer.await {
+        Ok(answer) => answer.of::<Exchange>("exchange")?.pop(),
+        Err(Failed::Refused { .. }) => None,
+        Err(failed) => return Err(failed.into()),
+    };
+    let typed = told.and_then(|told| told.typed().map(str::to_owned));
+    typed.map(Words).ok_or_else(none)
+}
+
+/// **The message that the page showed is the one that the ask names**, by the
+/// program's own digest of it.
+pub(super) fn is_the_one(on: &replay_stream::On, words: &Words) -> Result<(), NotReady> {
+    if on.from_sha256() == Some(sha256_hex(words.0.as_bytes()).as_str()) {
+        return Ok(());
+    }
+    Err(NotReady {
+        why: NO_MESSAGE.to_owned(),
+        open: false,
+    })
+}
+
+/// **What the person left in the box**, over what was recorded there: a
+/// browser writes a line's end in its own way, and words that were not changed
+/// are sent as they were.
+/// One that the gate cannot take is told here, before anything is unloaded.
+pub(super) fn typed(words: &str, was: &Words) -> Result<Words, String> {
+    let plain = |text: &str| text.replace("\r\n", "\n");
+    let words = plain(words);
+    if words == plain(&was.0) {
+        return Ok(was.clone());
+    }
+    match request_line(&words) {
+        Ok(_) => Ok(Words(words)),
+        Err(_) => Err(
+            "The message is longer than the agent's gate takes. Shorten it, and press again."
+                .to_owned(),
+        ),
+    }
+}
+
+/// **Why a talk cannot go on from a turn**, in a sentence by the program's word
+/// for it.
+pub(super) fn why_not(failed: Failed) -> NotReady {
+    let word = match &failed {
+        Failed::Refused { reason, .. } => reason.as_deref(),
+        _ => None,
+    };
+    let why = match word {
+        Some("no_save_point") => NO_SAVE_POINT,
+        Some("state_lost") => {
+            "The agent's memory had lost a part of its record before this turn, so it cannot be put back as it was."
+        }
+        Some("tables_carried") => {
+            "The rules of the agent's memory copy rows to other tables, and the analysis program cannot put those back yet."
+        }
+        Some("run_plays_on") => {
+            "This conversation was itself played on from another, or went on from one that was, and it is not yet possible to go back in it."
+        }
+        Some("run_not_held") => {
+            "The trace of an earlier conversation that the agent's memory goes back to is not kept."
+        }
+        Some("not_asked") => {
+            "The model was not asked anything in the turn before this one, so the talk cannot go on from there."
+        }
+        Some("turn_not_held") => "The trace does not hold the turn before this one.",
+        Some("not_ended") => "The turn before this one has no end in the trace.",
+        Some("record_past_bound") => {
+            "The trace is larger than the analysis program can read at once."
+        }
+        _ => return failed.into(),
+    };
+    NotReady {
+        why: why.to_owned(),
+        open: false,
+    }
+}
+
+/// How often the agent is asked how far its turns came, at first and at most.
+/// Its trace says nothing of them until they are all fed.
+const ASKS: (Duration, Duration) = match cfg!(test) {
+    true => (Duration::from_millis(50), Duration::from_millis(50)),
+    false => (Duration::from_secs(3), Duration::from_secs(30)),
+};
+
+/// **How long the message waits for the agent's gate**, whose connector comes
+/// back only once the agent stands.
+const GATE: Duration = match cfg!(test) {
+    true => Duration::from_secs(2),
+    false => Duration::from_secs(120),
+};
+
+impl Begin {
+    /// **The message goes once every earlier turn came out again**, by the
+    /// agent's own `show`, and never before: the person's own turn, with its
+    /// record, over the gate as any other. `report` is this replay's.
+    pub(super) async fn plays_on(&self, report: &Report, step: &watch::Sender<Sent>) {
+        let Some(on) = &report.on else { return };
+        // Until then Talk takes no other message, which would be the first.
+        let waits = self.asker.first_waits(&self.agent);
+        if !self.fed(report).await {
+            step.send_replace(Sent::NotOpened);
+            return;
+        }
+        step.send_replace(Sent::Going);
+        let sent = self.sends(report, &on.words, step, waits).await;
+        step.send_replace(match sent {
+            Ok(()) => Sent::Sent,
+            Err(why) => Sent::Failed(why),
+        });
+    }
+
+    /// **Whether the agent talks**, once that is known. What stands otherwise,
+    /// or not any more, was not opened.
+    async fn fed(&self, report: &Report) -> bool {
+        let seen = self.asker.replays_seen();
+        let mut each = ASKS.0;
+        loop {
+            let said = seen.borrow().get(&self.agent).cloned();
+            match said.as_ref().map(|said| (&said.replay, said)) {
+                Some((Named::Stands(stands), said)) if report.is_the_one(said) => {
+                    if stands.outcome.is_some() {
+                        return stands.talks();
+                    }
+                }
+                // It names one that does not read, which may be this one.
+                Some((Named::Unread, _)) => {}
+                _ => return false,
+            }
+            tokio::time::sleep(each).await;
+            each = (each * 5 / 4).min(ASKS.1);
+            if self.asker.connected(&self.agent, Plane::Admin) {
+                let _ = self.asker.verb(&self.agent, "show").await;
+            }
+        }
+    }
+
+    /// Whether this talk is still the one that stands.
+    fn still(&self, report: &Report) -> bool {
+        let seen = self.asker.replays_seen();
+        let seen = seen.borrow();
+        seen.get(&self.agent).is_some_and(|said| {
+            let talks = matches!(&said.replay, Named::Stands(stands) if stands.talks());
+            talks && report.is_the_one(said)
+        })
+    }
+
+    async fn sends(
+        &self,
+        report: &Report,
+        words: &Words,
+        step: &watch::Sender<Sent>,
+        waits: FirstWaits,
+    ) -> Result<(), String> {
+        let until = Instant::now() + GATE;
+        loop {
+            // **It is for this talk and for no other**, which may stand once
+            // the gate is back.
+            if !self.still(report) {
+                return Err(
+                    "The talk was ended before your message went, so it was not sent.".to_owned(),
+                );
+            }
+            // The last word may be old, so the agent is asked once more.
+            let gate = self.asker.connected(&self.agent, Plane::Gate);
+            if gate && hear(&self.asker, &self.agent).await.is_ok() {
+                if self.still(report) {
+                    break;
+                }
+                continue;
+            }
+            if Instant::now() >= until {
+                let which = if gate {
+                    "The agent did not say how it stands"
+                } else {
+                    "The agent's gate is not connected"
+                };
+                return Err(format!(
+                    "{which}, so your message was not sent. Send it on Talk once it is there again."
+                ));
+            }
+            tokio::time::sleep(ASKS.0).await;
+        }
+        let Some(admission) = self.asker.admit_ask(&self.by.person_id) else {
+            return Err("This server takes no more asks at this moment, so your message was not sent. Send it on Talk.".to_owned());
+        };
+        let act = Act::Turn(TurnText::first(words.0.clone(), &waits));
+        let asked = self
+            .asker
+            .ask_as_person(admission, &self.by, &self.agent, act)
+            .await;
+        let asked = asked.map_err(|e| format!("Your message was not sent: {e}."))?;
+        // The answer may take minutes, and Talk shows it.
+        step.send_replace(Sent::Given);
+        drop(waits);
+        match asked.close().await {
+            Ok(close) if close.kind == "refused" => Err(format!(
+                "The agent refused your message. It says: {}",
+                close.reason.as_deref().unwrap_or("nothing more")
+            )),
+            Err(TurnError::Gate(fault)) if fault_never_reached(&fault) => Err(format!(
+                "Your message did not reach the agent: {}",
+                fault.message
+            )),
+            Err(e @ (TurnError::NotConnected | TurnError::Refused(_))) => {
+                Err(format!("Your message was not sent: {e}."))
+            }
+            // **What may have reached the agent is not given back as unsent**:
+            // how it ended, the trace and Talk say.
+            Ok(_) | Err(TurnError::Unanswered | TurnError::Gate(_)) => Ok(()),
+        }
+    }
+}
+
+impl Report {
+    /// **Whether what stands is this replay**: by the name that was drawn for
+    /// it, or, where it plays on, by what it goes on from and by its own run,
+    /// since the same turn may be played on from twice.
+    pub(super) fn is_the_one(&self, said: &Seen) -> bool {
+        let Named::Stands(stands) = &said.replay else {
+            return false;
+        };
+        match &self.on {
+            None => self.names(&stands.session),
+            Some(_) => {
+                stands.plays_on()
+                    && stands.source.run == self.run
+                    && self.turn == format!("t-{}", stands.source.through)
+                    && said.run.is_some()
+                    && said.run == self.new_run()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Words that were not changed are sent as they were**, however a browser
+    /// ends their lines.
+    ///
+    /// Perturbation: send what the browser sent.
+    #[test]
+    fn unchanged_words_are_the_recorded_ones() {
+        for was in ["one\ntwo", "one\r\ntwo"] {
+            let was = Words(was.to_owned());
+            for left in ["one\r\ntwo", "one\ntwo"] {
+                assert_eq!(typed(left, &was).unwrap().0, was.0);
+            }
+            assert_eq!(typed("one\r\nthree", &was).unwrap().0, "one\nthree");
+            assert!(typed(&"x".repeat(60_000), &was).is_err());
+        }
+    }
+
+    /// **The message that is changed is the one that the page showed**, by the
+    /// program's own digest of what stands there.
+    ///
+    /// Perturbation: take any.
+    #[test]
+    fn a_message_is_the_one_that_the_page_showed() {
+        let shown = Words("Water them.".to_owned());
+        let of = |words: &str| replay_stream::On::of_message(Some(sha256_hex(words.as_bytes())));
+        assert!(is_the_one(&of("Water them."), &shown).is_ok());
+        assert!(is_the_one(&of("Leave them."), &shown).is_err());
+        assert!(is_the_one(&replay_stream::On::of_message(None), &shown).is_err());
+    }
+
+    #[test]
+    fn a_talk_goes_on_from_its_second_turn_at_the_earliest() {
+        assert_eq!(before("t-2").as_deref(), Some("t-1"));
+        assert_eq!(after("t-1").as_deref(), Some("t-2"));
+        for none in ["t-1", "t-0", "2", "t-x"] {
+            assert_eq!(before(none), None, "{none}");
+        }
+    }
+
+    /// **Each word of the program's has its sentence**, and one that this page
+    /// does not know shows the program's own.
+    #[test]
+    fn every_reason_has_its_sentence() {
+        let of = |word: &str| {
+            why_not(Failed::Refused {
+                reason: Some(word.to_owned()),
+                why: "the program's own".to_owned(),
+            })
+            .why
+        };
+        for (word, holds) in [
+            ("no_save_point", "no save point"),
+            ("state_lost", "had lost a part"),
+            ("tables_carried", "copy rows"),
+            ("run_plays_on", "itself played on"),
+            ("run_not_held", "earlier conversation"),
+            ("not_asked", "not asked anything"),
+            ("turn_not_held", "does not hold the turn"),
+            ("not_ended", "has no end"),
+            ("record_past_bound", "larger than"),
+        ] {
+            let said = of(word);
+            assert!(
+                said.contains(holds) && !said.contains("own"),
+                "{word}: {said}"
+            );
+        }
+        assert!(of("a_later_word").contains("the program's own"));
+    }
+}

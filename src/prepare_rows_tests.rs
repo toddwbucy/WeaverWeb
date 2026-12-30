@@ -1,7 +1,7 @@
 //! conforms: web-a-schema-template-is-kept-as-numbered-versions
 //!
 //! **A staged table's rows, one by one** (Spec 6.4;
-//! `src/surfaces/prepare_rows.rs`): the schema page's rows pane lists the
+//! `src/surfaces/prepare_rows.rs`): the page's rows pane lists the
 //! selected table's live rows on the staged version alone; a new row is
 //! saved, edited over the version read and removed, each a 303 back to the
 //! row; a save over a moved head, a key taken and a staging moved each
@@ -19,12 +19,12 @@ use axum::http::{HeaderMap, StatusCode, header};
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::host;
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::audit::Target;
-use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, StageWrote, TEMPLATE_1_VERSION, VersionSource};
 use crate::store::state_row::{CLEAR, REMOVE, RowSource, RowWrote, SAVE, rows_read};
+use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::NOT_GRANTED;
 use crate::surfaces::prepare_rows::{NO_SUCH_ROW, ROW_SAVE_SAID, ROWS_NOT_STAGED};

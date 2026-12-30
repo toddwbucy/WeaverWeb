@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use super::{AgentId, Store};
-use crate::trace_facts::{Changes, Point, Reset, RunFacts};
+use crate::trace_facts::{Changes, Point, Replay, ReplayKind, Reset, RunFacts};
 
 /// One feed's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +59,19 @@ pub struct RunRow {
     /// **Who dropped the run's trace and when** (migration `0082`): its file
     /// is then gone by its row, which is kept.
     pub dropped: Option<RunDrop>,
+    /// **The pack that holds the run** (Spec 7.13, migration `0092`), once it
+    /// is sealed: no reader needs its loose file from then on.
+    pub packed: Option<Packed>,
+}
+
+/// **What a packed run's row keeps of it.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packed {
+    pub pack_id: String,
+    /// Of its whole file.
+    pub sha256: String,
+    /// The hash of its last line, which the next line's `prev` names.
+    pub last_hash: String,
 }
 
 /// **A run's drop**, as its row names it.
@@ -78,15 +91,18 @@ impl RunRow {
         self.end_reason.is_some() || self.closed
     }
 
-    /// **Whether the run can be dropped** (Spec 7.11): its `end` caught,
-    /// or its feed closed. A run closed by the next `run` line with no
-    /// `end` keeps no last line's hash, so while its feed is open the
-    /// start would have no floor for the lines it held, and could set the
-    /// feed back below them and ask them again; a closed feed is never set
-    /// back. Rows dropped under the earlier rule are read as they stand:
-    /// none was written outside a test database.
+    /// **Whether the run can be dropped** (Spec 7.11): its `end` caught, or
+    /// its feed closed. A run closed by the next `run` line with no `end`
+    /// keeps no last line's hash, so while its feed is open the start would
+    /// have no floor for the lines it held, and could set the feed back below
+    /// them and ask them again; a closed feed is never set back. **A packed
+    /// run is not dropped by itself** (Spec 7.13). Rows dropped under the
+    /// earlier rule are read as they stand: none was written outside a test
+    /// database.
     pub fn droppable(&self, feed_closed: bool) -> bool {
-        self.dropped.is_none() && (self.end_reason.is_some() || feed_closed)
+        self.dropped.is_none()
+            && self.packed.is_none()
+            && (self.end_reason.is_some() || feed_closed)
     }
 }
 
@@ -102,6 +118,8 @@ pub enum Dropped {
     NotClosed,
     /// Another drop took the run first.
     Already,
+    /// The run is in a pack, or in one that is being made.
+    InPack,
 }
 
 /// One break, kept and said.
@@ -127,6 +145,14 @@ pub struct Commit {
     pub points: Vec<(u64, Point)>,
     pub idle: Option<(u64, DateTime<Utc>)>,
 }
+
+/// **That run `r` of feed `f` is finished**, so no line of it can still come
+/// (Spec 7.13). A later run finishes an earlier one only where its `run` line
+/// is within what the feed holds: a feed set back keeps the later run's row
+/// while the earlier one's lines come again.
+pub(super) const FINISHED: &str = "(r.end_reason IS NOT NULL OR r.closed OR f.closed_at IS NOT NULL \
+     OR EXISTS (SELECT 1 FROM trace.run l WHERE l.feed_id = r.feed_id \
+     AND l.run_n > r.run_n AND l.run_n <= f.last_n))";
 
 const FEED_COLUMNS: &str = "feed_id, agent_id, instance, place, began_at, last_n, last_hash, \
      last_body, last_at, feed_bytes, last_idle_next, last_idle_at, joined, closed_at IS NOT NULL AS closed, \
@@ -169,7 +195,7 @@ pub const FEEDS_SHOWN: i64 = 20;
 pub const RUNS_SHOWN: i64 = 100;
 pub const BREAKS_SHOWN: i64 = 100;
 
-fn break_of(r: &sqlx::postgres::PgRow) -> BreakRow {
+pub(super) fn break_of(r: &sqlx::postgres::PgRow) -> BreakRow {
     BreakRow {
         n: r.get::<i64, _>("n") as u64,
         kind: match r.get::<String, _>("kind").as_str() {
@@ -187,7 +213,7 @@ fn break_of(r: &sqlx::postgres::PgRow) -> BreakRow {
     }
 }
 
-fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
+pub(super) fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
     RunRow {
         feed_id: row.get("feed_id"),
         run_n: row.get::<i64, _>("run_n") as u64,
@@ -217,6 +243,13 @@ fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
             }),
             _ => None,
         },
+        packed: row
+            .get::<Option<String>, _>("pack_id")
+            .map(|pack_id| Packed {
+                pack_id,
+                sha256: row.get("packed_sha256"),
+                last_hash: row.get("packed_last_hash"),
+            }),
     }
 }
 
@@ -238,17 +271,26 @@ fn facts_of(row: &sqlx::postgres::PgRow) -> RunFacts {
         }),
         last_save_point: text("last_save_point").zip(n("last_save_point_line")),
         unload: n("unload_line").zip(row.get::<Option<DateTime<Utc>>, _>("unload_at")),
+        replay: text("replay")
+            .as_deref()
+            .and_then(ReplayKind::of_word)
+            .map(|kind| Replay {
+                kind,
+                source: text("replayed_run").zip(n("replayed_through")),
+            }),
     }
 }
 
 /// The facts' columns, in the order [`bind_facts`] binds them.
 const FACT_COLUMNS: &str = "load_line, from_save_point, reset_run, reset_reason, changes_run, \
-     changes_count, changes_sequence, last_save_point, last_save_point_line, unload_line, unload_at";
+     changes_count, changes_sequence, last_save_point, last_save_point_line, unload_line, unload_at, \
+     replay, replayed_run, replayed_through";
 
 type Query<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
 
 fn bind_facts<'q>(query: Query<'q>, f: &'q RunFacts) -> Query<'q> {
     let n = |v: u64| v as i64;
+    let source = f.replay.as_ref().and_then(|r| r.source.as_ref());
     query
         .bind(f.load_line.map(n))
         .bind(&f.from_save_point)
@@ -261,6 +303,9 @@ fn bind_facts<'q>(query: Query<'q>, f: &'q RunFacts) -> Query<'q> {
         .bind(f.last_save_point.as_ref().map(|p| n(p.1)))
         .bind(f.unload.map(|u| n(u.0)))
         .bind(f.unload.map(|u| u.1))
+        .bind(f.replay.as_ref().map(|r| r.kind.word()))
+        .bind(source.map(|s| &s.0))
+        .bind(source.map(|s| n(s.1)))
 }
 
 /// **One line's word of a save point, into the list** (Spec 7.13), in the
@@ -525,7 +570,7 @@ impl Store {
     ) -> anyhow::Result<Vec<(i32, RunRow)>> {
         let rows = sqlx::query(
             "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
-             WHERE f.agent_id = $1 AND r.dropped_at IS NULL \
+             WHERE f.agent_id = $1 AND r.dropped_at IS NULL AND r.replay IS NULL \
              AND ($2::integer IS NULL OR (f.place, r.run_n) < ($2, $3::bigint)) \
              ORDER BY f.place DESC, r.run_n DESC LIMIT $4",
         )
@@ -542,7 +587,8 @@ impl Store {
     }
 
     /// **The agent's run that calls itself `run`**, with its feed's place,
-    /// where its trace still stands. A dropped one has no file.
+    /// where its trace still stands. A dropped one has no file, and a replay
+    /// is no conversation (Spec 7.13).
     pub async fn run_called(
         &self,
         agent: &AgentId,
@@ -551,6 +597,7 @@ impl Store {
         let row = sqlx::query(
             "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
              WHERE f.agent_id = $1 AND r.run_id = $2 AND r.dropped_at IS NULL \
+             AND r.replay IS NULL \
              ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
         )
         .bind(agent.as_str())
@@ -560,13 +607,63 @@ impl Store {
         Ok(row.map(|row| (row.get::<i32, _>("place"), run_of(&row))))
     }
 
+    /// **The replays of the agent's run `run`**, newest first, at most
+    /// `limit`: each run that was fed again from it, whose trace still stands,
+    /// and the turn that it went to (Spec 6.7). One that played on is none.
+    pub async fn replays_of(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        limit: i64,
+    ) -> anyhow::Result<Vec<(u64, RunRow)>> {
+        let rows = sqlx::query(
+            "SELECT r.* FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.replay = $2 AND r.replayed_run = $3 \
+             AND r.replayed_through IS NOT NULL \
+             AND r.dropped_at IS NULL ORDER BY f.place DESC, r.run_n DESC LIMIT $4",
+        )
+        .bind(agent.as_str())
+        .bind(ReplayKind::Replay.word())
+        .bind(run)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        let through = |row: &sqlx::postgres::PgRow| row.get::<i64, _>("replayed_through") as u64;
+        Ok(rows.iter().map(|row| (through(row), run_of(row))).collect())
+    }
+
+    /// **The newest run that played on from the turn `through` of the agent's
+    /// run `run`**, with its feed's place, where its trace still stands.
+    pub async fn played_on(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        through: u64,
+    ) -> anyhow::Result<Option<RunRow>> {
+        let row = sqlx::query(
+            "SELECT r.* FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.replay = $2 AND r.replayed_run = $3 \
+             AND r.replayed_through = $4 \
+             AND r.dropped_at IS NULL ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(ReplayKind::PlayOn.word())
+        .bind(run)
+        .bind(i64::try_from(through)?)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(run_of))
+    }
+
     /// **Whether the agent's newest run says that its state stopped** (Spec
     /// 6.6), with that run's identity where its `load` was caught. The
-    /// agent's next load begins another run, which says nothing of it.
+    /// agent's next load begins another run, which says nothing of it. A
+    /// replay is passed over: it leaves the agent as it was.
     pub async fn state_lost(&self, agent: &AgentId) -> anyhow::Result<Option<Option<String>>> {
         let newest: Option<(bool, Option<String>)> = sqlx::query_as(
             "SELECT r.state_lost IS NOT NULL, r.run_id FROM trace.run r JOIN trace.feed f USING (feed_id) \
-             WHERE f.agent_id = $1 ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
+             WHERE f.agent_id = $1 AND r.replay IS NULL \
+             ORDER BY f.place DESC, r.run_n DESC LIMIT 1",
         )
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
@@ -680,6 +777,20 @@ impl Store {
         if run.dropped.is_some() {
             tx.rollback().await?;
             return Ok(Dropped::Already);
+        }
+        // Its pack's first step locks this row too, so one of the two sees
+        // the other.
+        let making: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM trace.pack_run r JOIN trace.pack p USING (pack_id) \
+             WHERE r.feed_id = $1 AND r.run_n = $2 AND p.state = 'making')",
+        )
+        .bind(feed_id)
+        .bind(run_n as i64)
+        .fetch_one(&mut *tx)
+        .await?;
+        if making || run.packed.is_some() {
+            tx.rollback().await?;
+            return Ok(Dropped::InPack);
         }
         if !run.droppable(feed.closed) {
             tx.rollback().await?;
@@ -976,20 +1087,14 @@ impl Store {
     }
 
     /// **The runs to read** (Spec 7.13), oldest first: unread, not dropped,
-    /// and finished, so no line can still come. A later run finishes an
-    /// earlier one only where its `run` line is within what the feed holds:
-    /// a feed set back keeps the later run's row while the earlier one's
-    /// lines come again.
+    /// and [`FINISHED`].
     pub async fn unread_runs(&self) -> anyhow::Result<Vec<UnreadRun>> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT f.agent_id, r.feed_id, r.run_n, r.last_n, r.file_bytes FROM trace.run r \
-             JOIN trace.feed f USING (feed_id) \
-             WHERE NOT r.facts_read AND r.dropped_at IS NULL \
-             AND (r.end_reason IS NOT NULL OR r.closed OR f.closed_at IS NOT NULL \
-             OR EXISTS (SELECT 1 FROM trace.run l WHERE l.feed_id = r.feed_id \
-             AND l.run_n > r.run_n AND l.run_n <= f.last_n)) \
-             ORDER BY f.began_at, f.agent_id, f.place, r.run_n",
-        )
+                 JOIN trace.feed f USING (feed_id) \
+                 WHERE NOT r.facts_read AND r.dropped_at IS NULL AND {FINISHED} \
+                 ORDER BY f.began_at, f.agent_id, f.place, r.run_n"
+        )))
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -1016,7 +1121,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let update = format!(
             "UPDATE trace.run SET ({FACT_COLUMNS}, facts_read) = \
-             ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true) \
+             ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, true) \
              WHERE feed_id = $1 AND run_n = $2 AND last_n = $3 AND file_bytes = $4 \
              AND dropped_at IS NULL AND NOT facts_read"
         );
@@ -1088,7 +1193,7 @@ impl Store {
                  first_prev, last_n, end_reason, end_hash, closed, file_bytes, state_lost, \
                  {FACT_COLUMNS}, facts_read) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22, $23, $24, true) \
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, true) \
                  ON CONFLICT (feed_id, run_n) DO UPDATE SET run_id = EXCLUDED.run_id, \
                  last_n = EXCLUDED.last_n, end_reason = EXCLUDED.end_reason, \
                  end_hash = EXCLUDED.end_hash, closed = EXCLUDED.closed, \
@@ -1096,7 +1201,8 @@ impl Store {
                  ({FACT_COLUMNS}) = (EXCLUDED.load_line, EXCLUDED.from_save_point, \
                  EXCLUDED.reset_run, EXCLUDED.reset_reason, EXCLUDED.changes_run, \
                  EXCLUDED.changes_count, EXCLUDED.changes_sequence, EXCLUDED.last_save_point, \
-                 EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at), \
+                 EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at, \
+                 EXCLUDED.replay, EXCLUDED.replayed_run, EXCLUDED.replayed_through), \
                  facts_read = r.facts_read \
                  AND (r.load_line IS NULL OR EXCLUDED.load_line IS NOT NULL) \
                  AND (r.last_save_point_line IS NULL \

@@ -283,6 +283,7 @@ impl ConRig {
             grants_bound: Duration::from_secs(super::client::HELLO_SECS),
             boundary_bound: admin_con::BOUNDARY_BOUND,
             drain_bound: admin_con::DRAIN_BOUND,
+            replay_waits: Default::default(),
         };
         let con = Running::start(cfg, invoker);
         let (hello, reader, write) = server.admit_hello(15).await;

@@ -156,6 +156,13 @@ impl Exchange {
         }
     }
 
+    /// **The message as a person typed it**, or none where nobody did or the
+    /// trace does not hold it.
+    pub fn typed(&self) -> Option<&str> {
+        let request = self.request.as_deref();
+        request.filter(|_| self.turn_kind.is_none())
+    }
+
     /// How it ended, in a word or two, where that was not normal.
     pub fn ended_so(&self) -> Option<String> {
         match (self.close.as_deref(), &self.no_mark) {

@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::admin_tests::{form, send_as};
 use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
 use crate::loop_library::{LOOPS, LibraryLoop};
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
 use crate::store::schema::TEMPLATE_1_V2_VERSION;

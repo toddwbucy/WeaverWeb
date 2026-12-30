@@ -106,13 +106,7 @@ mod listen_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_assemble_tests;
 #[cfg(all(test, feature = "passkeys"))]
-mod loop_diagram_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
 mod loop_draft_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_editor_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_grid_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_hand_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -121,15 +115,7 @@ pub mod loop_library;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
-mod loop_place_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
 mod loop_proposal_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_sketch_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_strip_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_template_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -151,6 +137,14 @@ mod migration_0090_tests;
 mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod navigation_tests;
+pub mod pack;
+#[cfg(test)]
+mod pack_tests;
+pub mod packing;
+#[cfg(test)]
+mod packing_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod page_words;
 #[cfg(feature = "passkeys")]
 pub mod passkeys;
 #[cfg(all(test, feature = "passkeys"))]
@@ -158,6 +152,8 @@ mod passkeys_tests;
 pub mod past_talk;
 #[cfg(test)]
 mod past_talk_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod play_on_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_console_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -178,6 +174,16 @@ mod prepare_tests;
 mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
+pub mod replay_ask;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_ask_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_page_tests;
+pub mod replay_stream;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_stream_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_under_tests;
 pub mod row_change;
 pub(crate) mod run_bytes;
 pub mod schema_file;
@@ -246,6 +252,8 @@ mod transfer_link_tests;
 mod transition_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod verbs_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod ways_to_a_loop_tests;
 #[cfg(test)]
 mod wire_test_tests;
 #[cfg(all(test, feature = "passkeys"))]

@@ -36,8 +36,7 @@ pub struct Conversation {
     /// The run it is, by its own name.
     pub run: String,
     pub began: Option<DateTime<Utc>>,
-    feed: String,
-    run_n: u64,
+    row: RunRow,
     pub committed: u64,
 }
 
@@ -46,18 +45,29 @@ impl Conversation {
     fn of(row: RunRow) -> Option<Conversation> {
         let began = row.started.as_deref();
         Some(Conversation {
-            run: row.run_id.filter(|_| row.file_bytes > 0)?,
+            run: row.run_id.clone().filter(|_| row.file_bytes > 0)?,
             began: began
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map(|t| t.with_timezone(&Utc)),
-            feed: row.feed_id,
-            run_n: row.run_n,
             committed: row.file_bytes,
+            row,
         })
     }
 
+    /// **Whether nothing more comes of its trace**: its end was caught, or its
+    /// feed was closed without one.
+    pub(crate) fn closed(&self) -> bool {
+        self.row.is_closed()
+    }
+
+    /// **Whether its `load` was caught and names no save point**, as an agent's
+    /// first does.
+    pub(crate) fn began_on_nothing(&self) -> bool {
+        self.row.facts.load_line.is_some() && self.row.facts.from_save_point.is_none()
+    }
+
     fn bytes(&self, dir: &Path, agent: &AgentId) -> RunBytes {
-        RunBytes::of(dir, agent.as_str(), &self.feed, self.run_n)
+        RunBytes::of(dir, agent.as_str(), &self.row)
     }
 
     /// Its trace, for the program to read.
@@ -168,6 +178,49 @@ pub async fn called(
         found.extend(row.and_then(|(_, row)| Conversation::of(row)));
     }
     Ok(found)
+}
+
+/// **The conversations before `conversation`**, oldest first, at most `most`.
+pub async fn before(
+    store: &Store,
+    agent: &AgentId,
+    conversation: &Conversation,
+    most: i64,
+) -> anyhow::Result<Vec<Conversation>> {
+    let Some((place, row)) = store.run_called(agent, &conversation.run).await? else {
+        return Ok(Vec::new());
+    };
+    let found = store.runs_newest(agent, Some((place, row.run_n)), most);
+    let found = found.await?.into_iter().rev();
+    Ok(found.filter_map(|(_, r)| Conversation::of(r)).collect())
+}
+
+/// A run that was fed again from a conversation's turns.
+pub struct PlayedAgain {
+    pub trace: Conversation,
+    /// The last turn that it was fed.
+    pub through: u64,
+    /// Nothing more comes of its trace.
+    pub closed: bool,
+}
+
+/// **The newest replays of `run`**, at most `most`.
+pub async fn played_again(
+    store: &Store,
+    agent: &AgentId,
+    run: &str,
+    most: usize,
+) -> anyhow::Result<Vec<PlayedAgain>> {
+    let found = store.replays_of(agent, run, most as i64).await?;
+    let of = |(through, row): (u64, RunRow)| {
+        let closed = row.is_closed();
+        Conversation::of(row).map(|trace| PlayedAgain {
+            trace,
+            through,
+            closed,
+        })
+    };
+    Ok(found.into_iter().filter_map(of).collect())
 }
 
 /// **What a turn ran on**, by its own lines.

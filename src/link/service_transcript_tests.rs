@@ -1,11 +1,10 @@
 //! conforms: web-the-service-transcript-is-its-pin
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
-//! section 8.10): `tests/fixtures/service-transcript.ndjson` is WeaverAgent's
-//! own transcript of its service, versions 1 to 11, carried byte for byte
-//! from its main at `3d54fb6d`, and pinned here by SHA-256. admin-con speaks
-//! version 11, as the transcript does: its one opening refused
-//! `version_unknown` asks 12 and names 1 to 11. Each line is one JSON
+//! section 8.10): WeaverAgent's own transcript of its service, versions 1 to
+//! 11 and 13, as `weaver-connectors` holds it at the pin. admin-con speaks
+//! version 13, as the transcript does: its one opening refused
+//! `version_unknown` asks 12 and names 1 to 11 and 13. Each line is one JSON
 //! object: the `case`, who sent the line (`connector`, `service`, or, for
 //! the one intake, `root` and `worker`), and the `line` itself.
 //!
@@ -88,14 +87,14 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 11 service**, so the one
-            // opening refused, which asked 12, names 11 as the highest, the
+            // **The transcript is of a version 13 service**, so the one
+            // opening refused, which asked 12, names 13 as the highest, the
             // version admin-con asks.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
                 assert_eq!(versions.iter().max(), Some(&admin_service::VERSION));
-                assert_eq!(*versions, (1..=11).collect::<Vec<u64>>());
+                assert_eq!(*versions, (1..=11).chain([13]).collect::<Vec<u64>>());
             }
             continue;
         }

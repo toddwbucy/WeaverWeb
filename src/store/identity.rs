@@ -34,8 +34,9 @@ pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 /// move's two lines at its version 8 (Spec 7.9; migration `0073`), and a
 /// held turn's two answers at its version 9 (the contract's section 8.17;
 /// migration `0076`), and the faces' three lines at its versions 9 and 10
-/// (its sections 8.18, 8.19 and 8.9; migration `0079`).
-pub const VOCABULARY: [&str; 22] = [
+/// (its sections 8.18, 8.19 and 8.9; migration `0079`), and a replay at its
+/// version 13 (its section 8.21; migration `0093`).
+pub const VOCABULARY: [&str; 23] = [
     "show",
     "validate",
     "load",
@@ -58,6 +59,7 @@ pub const VOCABULARY: [&str; 22] = [
     "install-tables",
     "set-conversation",
     "remove-loop",
+    "replay",
 ];
 
 /// **A held turn's two answers** (the operator contract's section 8.17):
@@ -77,6 +79,12 @@ pub const HOLD_LINES: [&str; 2] = ["release-turn", "refuse-turn"];
 /// lifecycle forms.
 pub const FACE_LINES: [&str; 3] = ["install-tables", "set-conversation", "remove-loop"];
 
+/// **A replay** (Spec 7.16; migration `0093`): in the vocabulary and the
+/// `operator` role, never `observer`'s, since it takes the agent's cards while
+/// the agent is down; asked only by its own frame, of a connection that stated
+/// `replay`, never among the agent page's plain lifecycle forms.
+pub const REPLAY_LINES: [&str; 1] = ["replay"];
+
 /// **The model's check** (Spec 7.6, 6.2): in the vocabulary and the
 /// `operator` role, and asked only from Confirm's pane once the setup is
 /// confirmed, by a `verb` frame of a connection that stated `check`; never
@@ -84,7 +92,8 @@ pub const FACE_LINES: [&str; 3] = ["install-tables", "set-conversation", "remove
 pub const CHECK_LINES: [&str; 1] = ["check-model"];
 
 /// **The move's two lines** (Spec 7.9): in the vocabulary and the
-/// `operator` role, and asked only from the Prepare state page's schema, by
+/// `operator` role, and asked only from the Prepare state page's Move pane
+/// and the schema's column, by
 /// frames of their own carrying the schema file or the state, of a
 /// connection that stated `move`; never among the agent page's plain
 /// lifecycle forms.

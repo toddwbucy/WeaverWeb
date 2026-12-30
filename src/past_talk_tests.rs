@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use crate::past_talk::{Answer, Bounds, MOST, Past, TURNS, TurnKey, read, read_within, turn_of};
+use crate::past_talk::{
+    Answer, Bounds, MOST, Past, TURNS, TurnKey, of_run, read, read_within, turn_of,
+};
 use crate::store::AgentId;
 use crate::store::read::tests::{Fresh, fresh_store};
 
@@ -393,6 +395,35 @@ async fn a_missing_file_is_said_and_older_runs_are_read() {
     let past = rig.read().await;
     assert_eq!(ids(&past), named(1, 1));
     assert!(past.unread);
+}
+
+/// **A run that is read beside the others says what it lacks**, as they do.
+///
+/// Perturbation: in `of_run`, keep the turns alone.
+#[tokio::test]
+async fn a_run_read_by_itself_says_what_it_lacks() {
+    let Some(rig) = rig().await else { return };
+    let feed = rig.feed("1", 1).await;
+    rig.run(&feed, 2, "", turns(1, TURNS + 3).as_bytes()).await;
+    let store = &rig.fresh.store;
+    let agent = &rig.agent;
+    let (_, run) = store.runs_newest(agent, None, 1).await.unwrap().remove(0);
+    let alone = async || {
+        let mut past = Past {
+            runs: Vec::new(),
+            earlier: false,
+            unread: false,
+        };
+        let read = of_run(&mut past, rig.dir.path(), agent, &run).await;
+        read.unwrap();
+        past
+    };
+    let past = alone().await;
+    assert_eq!(ids(&past), named(4, TURNS + 3));
+    assert_eq!((past.earlier, past.unread), (true, false));
+    std::fs::remove_file(rig.path(&feed, 2)).unwrap();
+    let past = alone().await;
+    assert_eq!((past.runs.len(), past.unread), (0, true));
 }
 
 /// A file shorter than its row says is said; what it still holds is drawn.

@@ -50,7 +50,7 @@ pub const NAME_BYTES: usize = 100;
 pub enum VersionSource {
     /// Made by the migration (template 1).
     Template,
-    /// Saved from the Structure form.
+    /// Saved from a table's form.
     Form,
     /// Saved from the whole-file editor.
     File,

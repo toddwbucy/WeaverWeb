@@ -23,7 +23,7 @@ use crate::link::frames::{
     FromClient, KeptPrompt, Principal, ToClient, UnkeptPrompt, UnknownPrompt, VerbOutcome,
     WireBytes, capability,
 };
-use crate::loop_tests::decoded;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::system_prompt::shipped_default;
@@ -1426,8 +1426,7 @@ async fn restore_names_a_loadable_save_point() {
 /// box still reads back; a connection that did not state `prompt` draws the
 /// version line in place of the box's answer and the list, both verbs
 /// disabled and nothing asked, while the box still takes text (the
-/// operator's word of 2026-12-08). The Loop page keeps one line linking
-/// the box on the Prepare state page.
+/// operator's word of 2026-12-08).
 ///
 /// Perturbations: draw Install prompt offered whatever its reason, and the
 /// observer's page carries an enabled button; let Restore ignore the
@@ -1484,24 +1483,6 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     assert!(
         page.contains("<button type=\"submit\" class=\"verb\">Save</button>"),
         "{page}"
-    );
-
-    let (status, _, loop_page) = send_as(
-        &o.rig.app,
-        "GET",
-        &format!("/agents/{}/loop?board=open", o.karl),
-        None,
-        &session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{loop_page}");
-    assert!(
-        loop_page.contains(&format!(
-            "id=\"system-prompt\">\n    <summary>System prompt <span class=\"backing built\">built</span></summary><div class=\"body\"><p class=\"note read\"><a href=\"/agents/{0}/loop?database=open#system-prompt\">{1}</a>",
-            o.karl,
-            crate::surfaces::loop_grid::PROMPT_LINK
-        )),
-        "{loop_page}"
     );
 
     let Some(mut older) = operated_saying(&CEILING, &[]).await else {

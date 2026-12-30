@@ -1,3 +1,5 @@
+//! conforms: web-a-replay-is-no-conversation
+//!
 //! **What a line of the trace says** (Spec 7.13): the facts a run's row and
 //! the list of save points keep. The catch and the reader of old files both
 //! take a run's lines through [`RunFacts::line`], so there is one reading of
@@ -9,8 +11,9 @@
 //! or an error here.
 //!
 //! The members stand in the event's `payload` (WeaverAgent's trace Spec,
-//! section 3): a `load`'s `lineage`, `reset` and `changes`, and a
-//! `save_point`'s own six. A line's time is the event's `wall_ms`.
+//! section 3): a `load`'s `lineage`, `reset` and `changes`, a `save_point`'s
+//! own six, and what a replay was made from. A line's time is the event's
+//! `wall_ms`.
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -33,6 +36,48 @@ pub struct RunFacts {
     pub last_save_point: Option<(String, u64)>,
     /// The line of its `unload`, and the time that line carries.
     pub unload: Option<(u64, DateTime<Utc>)>,
+    /// What it replays, where it is no conversation.
+    pub replay: Option<Replay>,
+}
+
+/// **A run that is no conversation** (WeaverAgent's admin-operator contract,
+/// section 8.21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replay {
+    pub kind: ReplayKind,
+    /// The run it was made from and the last turn taken from it, as its own
+    /// `replay.identity` names them, or the `built_from` of its `load`.
+    pub source: Option<(String, u64)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayKind {
+    /// A recorded run fed again.
+    Replay,
+    /// A run played on from a turn of a recorded one.
+    PlayOn,
+}
+
+impl ReplayKind {
+    /// **By the run's name**, which ends in it and which every line carries.
+    pub fn named(run: &str) -> Option<ReplayKind> {
+        let ends = |end| run.ends_with(end);
+        (ends("-replay").then_some(ReplayKind::Replay))
+            .or(ends("-play-on").then_some(ReplayKind::PlayOn))
+    }
+
+    /// The word its row keeps.
+    pub fn word(self) -> &'static str {
+        match self {
+            ReplayKind::Replay => "replay",
+            ReplayKind::PlayOn => "play_on",
+        }
+    }
+
+    pub fn of_word(word: &str) -> Option<ReplayKind> {
+        let all = [ReplayKind::Replay, ReplayKind::PlayOn];
+        all.into_iter().find(|kind| kind.word() == word)
+    }
 }
 
 /// The run that did not end cleanly, as a `load` names it.
@@ -111,11 +156,24 @@ fn time(event: &Value) -> Option<DateTime<Utc>> {
 }
 
 impl RunFacts {
+    /// The run is a replay, `kind` where its name did not say which, and of
+    /// this run up to this turn where both are named.
+    fn replays(&mut self, kind: ReplayKind, run: Option<&Value>, through: Option<&Value>) {
+        let replay = self.replay.get_or_insert(Replay { kind, source: None });
+        let source = run_name(run).zip(number(through));
+        replay.source = replay.source.take().or(source);
+    }
+
     /// **Take the run's event of line `n`**, the lines given in order, and
     /// answer what it says of a save point.
     pub fn line(&mut self, n: u64, event: &Value) -> Option<Point> {
         let payload = event.get("payload");
         let member = |name: &str| payload.and_then(|p| p.get(name));
+        if self.replay.is_none() {
+            let run = event.get("run").and_then(Value::as_str);
+            let kind = run.and_then(ReplayKind::named);
+            self.replay = kind.map(|kind| Replay { kind, source: None });
+        }
         match event.get("kind").and_then(Value::as_str)? {
             // **The first `load` of a run counts.**
             "load" if self.load_line.is_none() => {
@@ -135,6 +193,10 @@ impl RunFacts {
                     })
                 });
                 let lineage = member("lineage")?;
+                // `built_from` means a run that is played on and nothing else.
+                if let Some(of) = lineage.get("built_from").filter(|of| of.is_object()) {
+                    self.replays(ReplayKind::PlayOn, of.get("run"), of.get("through"));
+                }
                 let from = digest(lineage.get("save_point"))?;
                 self.from_save_point = Some(from.clone());
                 Some(Point {
@@ -161,6 +223,12 @@ impl RunFacts {
                     sequence: number(member("sequence")),
                     turn: number(member("turn")),
                 })
+            }
+            // A run that says so is one, whatever its name.
+            "replay.opened" | "replay.identity" => {
+                let (run, through) = (member("replayed_run"), member("through"));
+                self.replays(ReplayKind::Replay, run, through);
+                None
             }
             "unload" if self.unload.is_none() => {
                 self.unload = time(event).map(|at| (n, at));

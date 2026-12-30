@@ -1789,83 +1789,56 @@ fn stand_in_only(cfg: &ClaudeConfig) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// **The board's section of a prompt**: from its heading to the next.
-    fn board_section(prompt: &str) -> Option<&str> {
-        let at = prompt.find("\n## The board comes first\n")?;
+    /// **The section of a prompt on which objects to work on**: from its
+    /// heading to the next.
+    fn objects_section(prompt: &str) -> Option<&str> {
+        let at = prompt.find("\n## Which objects you may work on\n")?;
         let rest = &prompt[at + 1..];
         let end = rest[3..].find("\n## ").map_or(rest.len(), |e| e + 3);
         Some(&rest[..end])
     }
 
-    /// **Both modes' prompts carry the board's rules** (Spec 2.16): the
-    /// development prompt carries the application's section whole, after
-    /// its drafts and before the source it may read, the person named the
-    /// developer, as this deployment names them, and nothing else changed.
+    /// **Both modes' prompts carry the same rules of which objects to work
+    /// on** (Spec 2.16): the development prompt carries the application's
+    /// section whole, after its drafts and before the source it may read, the
+    /// person named the developer, as this deployment names them, and nothing
+    /// else changed.
     ///
     /// Perturbation: remove the section from the development prompt, and
     /// it is missing.
     #[test]
-    fn both_prompts_carry_the_boards_rules() {
-        let app = board_section(APP_PROMPT).expect("the application's prompt carries it");
+    fn both_prompts_say_which_objects_may_be_worked_on() {
+        let app = objects_section(APP_PROMPT).expect("the application's prompt carries it");
         let development =
-            board_section(DEVELOPMENT_APP_PROMPT).expect("the development prompt carries it");
+            objects_section(DEVELOPMENT_APP_PROMPT).expect("the development prompt carries it");
         let changed = app
             .replace("The operator", "The developer")
             .replace("the operator", "the developer");
         assert_eq!(development, changed);
         let at = |heading: &str| DEVELOPMENT_APP_PROMPT.find(heading).expect(heading);
-        assert!(at("## Drafts, as in the application") < at("## The board comes first"));
-        assert!(at("## The board comes first") < at("## The source you may read"));
+        assert!(at("## Drafts, as in the application") < at("## Which objects you may work on"));
+        assert!(at("## Which objects you may work on") < at("## The source you may read"));
     }
 
     /// **Both prompts say the console stands on two pages as one
-    /// conversation** (the Prepare console, 2026-12-11, child 3): the Loop
-    /// page and the Prepare state page, the note's `Asked from:` line, the
-    /// note the same whichever page asked, and both files read back from
-    /// either; the development text names the developer where the
+    /// conversation** (the Prepare console, 2026-12-11, child 3): the agent's
+    /// Claude Code page and the Prepare state page, the note's `Asked from:`
+    /// line, the note the same whichever page asked, and the state file read
+    /// back from either; the development text names the developer where the
     /// application's names the operator.
     ///
-    /// Perturbation (measured 2026-12-11): drop the passage from the
-    /// development text, and the test fails.
+    /// Perturbation: drop the passage from the development text, and the test
+    /// fails.
     #[test]
     fn both_prompts_say_the_console_stands_on_two_pages() {
         let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         let said = |who: &str| {
             format!(
-                "You stand on two pages as one conversation: the Loop page, where the loop is drawn and its files are made, and the Prepare state page, where the agent's prepared state is kept. The {who} may ask from either. The note's line `Asked from:` names the page and what is selected on it, an object or piece on the Loop page or an entry on the Prepare state page; the rest of the note is the same whichever page asked, and both files you may write, a proposed drawing and a proposed state, are read back whichever page asked."
+                "You stand on two pages as one conversation: the agent's Claude Code page, where the files of its loop are worked on, and the Prepare state page, where the agent's prepared state is kept. The {who} may ask from either. The note's line `Asked from:` names the page and what is selected on it; the rest of the note is the same whichever page asked. The one file by which you propose values, `proposed-state.json`, is read back whichever page asked."
             )
         };
         assert!(flat(APP_PROMPT).contains(&said("operator")));
         assert!(flat(DEVELOPMENT_APP_PROMPT).contains(&said("developer")));
-    }
-
-    /// **The gate's two ends are said as a save writes them** (CodeRabbit
-    /// on #384, round 5): both prompts and the note's wires tell Claude
-    /// Code that an object's card writes `turn-in` and `turn-ends`, as the
-    /// drafts' save takes them from the wires, and that `gate` is the older
-    /// word the board still reads; neither says to write `gate`.
-    ///
-    /// Perturbation: put back the sentence that writes either as `gate`,
-    /// in a prompt or in the note, and the test fails (measured
-    /// 2026-12-08).
-    #[test]
-    fn the_gate_ends_are_said_as_a_save_writes_them() {
-        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let prompt_said = "with turn in and turn ends written `turn-in` and `turn-ends`, as the note gives them. An older card writes `gate` for either; the board still reads it, but write the two ends.";
-        for (which, prompt) in [
-            ("application", APP_PROMPT),
-            ("development", DEVELOPMENT_APP_PROMPT),
-        ] {
-            let text = flat(prompt);
-            assert!(text.contains(prompt_said), "{which}");
-            assert!(!text.contains("written as `gate`"), "{which}");
-        }
-        let note = crate::surfaces::claude_context::WIRES_SAID;
-        assert!(
-            note.contains("an object's card writes them turn-in and turn-ends, as its wires do; an older card writes gate for either, which the board still reads, but write the two ends."),
-            "{note}"
-        );
-        assert!(!note.contains("writes either as gate"), "{note}");
     }
 
     /// **A run starts in the folder its check held**: the agent's folder

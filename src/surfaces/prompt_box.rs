@@ -143,8 +143,12 @@ pub const LATEST_INSTALLED: &str = "The latest saved version is installed.";
 pub const NOT_THE_RESTORE_FORM: &str =
     "The form is not Restore's: it names one save point, once, of a save point's shape.";
 
+/// The longest a reason in Build may be, so it holds one line in the left
+/// column at its floor.
+pub const WHY_MOST: usize = 36;
+
 /// **Each verb's reasons, the first condition that fails**, each at most
-/// `loop_grid::WHY_MOST` characters (Spec 6.3).
+/// [`WHY_MOST`] characters (Spec 6.3).
 pub mod why {
     pub const SEED_NOT_GRANTED: &str = "Your grants lack seed.";
     pub const READ_NOT_GRANTED: &str = "Your grants lack read-prompt.";
@@ -1713,10 +1717,7 @@ mod tests {
             Some(why::SEED_NOT_GRANTED)
         );
         for reason in why::ALL {
-            assert!(
-                reason.chars().count() <= crate::surfaces::loop_grid::WHY_MOST,
-                "{reason}"
-            );
+            assert!(reason.chars().count() <= super::WHY_MOST, "{reason}");
         }
     }
 

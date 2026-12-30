@@ -141,6 +141,12 @@ mod migration_0090_tests;
 mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod navigation_tests;
+pub mod pack;
+#[cfg(test)]
+mod pack_tests;
+pub mod packing;
+#[cfg(test)]
+mod packing_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod page_words;
 #[cfg(feature = "passkeys")]
@@ -150,6 +156,8 @@ mod passkeys_tests;
 pub mod past_talk;
 #[cfg(test)]
 mod past_talk_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod play_on_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod prepare_console_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -170,6 +178,16 @@ mod prepare_tests;
 mod prompt_box_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod reading_tests;
+pub mod replay_ask;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_ask_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_page_tests;
+pub mod replay_stream;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_stream_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod replay_under_tests;
 pub mod row_change;
 pub(crate) mod run_bytes;
 pub mod schema_file;

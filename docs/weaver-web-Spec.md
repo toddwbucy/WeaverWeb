@@ -2376,7 +2376,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   adds `install-tables`, `set-conversation` and `remove-loop` to `operator`
   alone where it holds exactly `0076`'s nineteen, an `operator` an admin
   narrowed or widened left as it stands, an observer's rule granting none;
-  each
+  and at its version 13 (section 7.16) migration `0093` adds `replay` to
+  `operator` alone where it holds exactly `0079`'s twenty-two, on the same
+  rule, an observer's rule granting none; each
   an authored row whose
   verbs the admin may change within the vocabulary above; server-wide,
   `admin`, which governs the connections (the register verbs), the who and
@@ -6303,9 +6305,10 @@ state_election  {"all_kinds": true | false,
   the kinds named. **Its rows**, each a kind and the payload key paths
   that cross beside that kind's envelope, each path dotted from the
   payload root:
-  - **the kind is closed** to the twenty-five kinds that can cross: the
-    trace's canonical kinds, twenty-six by ruling, less `save_point`, which
-    the tee never sends whatever the election. The agent's own parse
+  - **the kind is closed** to the thirty-nine kinds that can cross: the
+    trace's canonical kinds less `save_point` and `admin.act`, which
+    the tee never sends whatever the election. `weaver-link` holds the list
+    to the agent's own source. The agent's own parse
     admits any text there, an entry naming another kind electing nothing;
     the screen refuses it, since nothing it could mean is lost. A kind is
     named once: **a kind named twice is refused**, since the agent would
@@ -6321,7 +6324,7 @@ state_election  {"all_kinds": true | false,
   nothing, as it does at the agent, since checking it needs every kind's
   payload shape copied from the trace; a payload key holding a dot cannot
   be spelled, as the agent's dotted spelling cannot spell it either; and a
-  kind outside the twenty-five cannot be named, which could never match.
+  kind outside the thirty-nine cannot be named, which could never match.
   **The agent reads the table's absence as the default election**, every
   kind with its envelope and no paths, which admin resolves at inventory,
   so the document admits it absent. **Admin refuses a present table
@@ -6329,10 +6332,10 @@ state_election  {"all_kinds": true | false,
   screen refuses an election beside `none` and writes no table there: the
   screen saying at save what the agent refuses at load, as the tunable
   ranges do. **The form** is a choice of which kinds cross and a row for
-  each kind, its kind a choice of the twenty-five or none and its paths a
+  each kind, its kind a choice of the thirty-nine or none and its paths a
   text of one path per line, each line trimmed and a blank line none;
   rows are offered one past the last filled, at least two, and `?kinds=`
-  asks for that many in all, at most twenty-five. Beside `sqlite` it
+  asks for that many in all, at most thirty-nine. Beside `sqlite` it
   writes the election at every save; beside `none` its default writes
   nothing and anything else is refused. **A new declaration's form starts
   at the default**, every kind and no rows; a row saved before the act
@@ -6370,7 +6373,7 @@ outside its kind or outside its range in the table above; the residual
 readout's election missing; an election outside its values (a turn
 context other than `continuous` or `independent`, a boolean election that
 is not true or false, null among them); a state election out of its
-shape (a member missing, a kind outside the twenty-five, a kind named
+shape (a member missing, a kind outside the thirty-nine, a kind named
 twice, a path with an empty segment or a control character, more than 32
 paths for a kind or a path over 256 characters), or present beside the
 store `none`; a tool other than `sh`; and an
@@ -8888,8 +8891,8 @@ shell, is not known here: the page names no version laid and the agent refuses a
 another `laid`.
 
 - **The file's grammar is the agent's**, S1 of weaver-types-Spec section 2.1, as read at
-  WeaverAgent `60c253e3` (`schema_file::SCHEMA_FILE_READ_AT`; the passage is held beside
-  the module, `schema-file-60c253e3.md`). `schema_file::parse`
+  WeaverAgent `d8b59a99` (`schema_file::SCHEMA_FILE_READ_AT`; the passage is held beside
+  the module, `schema-file-d8b59a99.md`). `schema_file::parse`
   takes the file whole and answers its first refusal, naming the field (a dotted path such as
   `table.0.column.1.type`). The bounds are the agent's: 65,536 bytes a file, 32 tables, 32
   columns a table, 32 named queries, 32 named appends, 32 prepared writes, 32 rules,
@@ -8925,7 +8928,7 @@ another `laid`.
     (`table.<n>.search.name`). The table's key is one `integer` column, and no fixed table carries
     an index. No append and no rule names a searched table.
   - **A trace filter rule**, `[[rule]]` (`schema_file::rule`), names one kind of the trace's
-    thirty-eight (`TRACE_KINDS`, none of the eight the agent refuses there), 0 to 8 conditions
+    forty-one (`TRACE_KINDS`, none of the eight the agent refuses there), 0 to 8 conditions
     (`match`, each a `path` and what it `equals`, a string, an integer or a boolean), one declared
     table and the members it copies (`copy`, each a `column` and a `path`). The agent's state
     member runs it as each line of the trace lands, so its table's rows are the rule's alone: no
@@ -10732,7 +10735,8 @@ works for one that is unloaded, away or retired. It writes a person's marks and 
 **On the left are the conversations**, the newest first, 20 to a page, and under the open one its
 turns. A conversation is one run today, from a load to its unload. One module alone knows that
 (`src/conversations.rs`), so that a conversation of its own can take a run's place. A run whose
-trace was dropped is not listed. An older conversation opens on a page that begins with it. Each
+trace was dropped is not listed, and neither is a replay (section 7.13). An older conversation opens
+on a page that begins with it. Each
 says when it began and how many turns it holds. **The counts of one page read at most 64 MiB of
 trace**, the open one always among it, and one past that stands without its count, as every other
 does where the ask for the page is refused, passes a bound or meets a trace that cannot be read.
@@ -10834,10 +10838,20 @@ words, what each takes the place of and what may be written with it are the prog
 - One person's presses are done one after the other, since the agent's file is held from the
   reading of what stands until the last line is on the disk.
 - **A turn that is marked Replay says whether it can be replayed**, by whomever it is marked, in
-  the plan that the program gives (`replay-plan`). The page starts none and says so. Where the
+  the plan that the program gives (`replay-plan`). Where it can, a link leads to the page of
+  section 6.8, "Replay to here", and nothing is started by it. Where the
   program names earlier conversations that hold the standing instructions (`runs_not_held`), it is
   asked once more with them, and where the trace of those is not kept, that is why. Each word of
   the contract's list has a sentence here, and a later word shows the program's.
+- **Under the open conversation's turns stand its replays**, newest first and three at most
+  (`src/surfaces/analysis_replayed.rs`): when each was made, up to which turn, and what the program
+  says that it came to (`replay-result`). It is asked with the replay's trace first and the
+  conversation's after it. A difference is told by its turn, one that could not be judged is never
+  called a difference, and a trace with no end was stopped. No word that a replay wrote is shown,
+  and a replay takes no mark. One that has not ended is not asked about, and what a whole one came
+  to is kept in memory, since it cannot change. An answer that failed is asked for again after five
+  minutes. The trace store page lists every replay and drops
+  each alone.
 
 The keys 1 to 9 press the mark that shows the number, U takes the open one back, N goes to its
 note, and in a box every key is the box's own until Escape. While a press is on its way the boxes
@@ -10854,6 +10868,14 @@ edge: asserts
 from: weaver-web
 to: web-the-analysis-tab-shows-what-the-program-says
 
+node: web-a-replay-stands-under-its-conversation
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-stands-under-its-conversation
+
 node: web-a-mark-is-one-press-and-no-words-are-lost
 kind: assertion
 tag: perturbation
@@ -10869,6 +10891,127 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-replay-is-planned-and-not-started
+```
+
+### 6.8 The page of a replay
+
+**`/workbench/analysis/{agent}/replay`** (`src/surfaces/analysis_replaying.rs`) asks for a replay of
+a conversation up to one of its turns, shows how far it comes and how it ended, and loads the agent
+again. Whoever may read the agent may read it. What stands on the agent goes before what the address
+asks for, so a person who comes later, or from another page, finds the replay that runs. A page that
+is opened asks the agent for a `show` where its last word is 10 seconds old, and waits 2 seconds at
+most for it, so a replay that was begun on the appliance itself is found too.
+
+- **The question comes first.** An agent that runs is unloaded for a replay, since the model is
+  needed. The page says so, and that a conversation in progress ends, and the button names both
+  acts. A page that was drawn while the agent was down unloads nothing: its press is refused where
+  the agent runs by then. The page says how long it may take and that the agent remembers nothing of
+  it.
+- **No press stops a replay that its page did not show.** A replay is begun only where none stands,
+  by the agent's own `show` just before the unload, and a load names the replay that its page
+  showed, which the agent's `show` must name too. Any other press asks nothing more and the page is
+  drawn as it stands. No replay is begun while the agent is being loaded. The same press made twice
+  leads to the replay that it began.
+- **Nothing is unloaded for a turn that cannot be replayed.** The plan is asked before the unload.
+  Only the conversation in progress is let through without an end of its trace, since the unload
+  gives it one. The page says that it is not certain until then, and the server waits up to 60
+  seconds after the unload for that end.
+- **The press takes the grant of each act**: `replay`, and `unload` where the agent runs, or `load`
+  and `unload` for the load after it. The button is not offered without them, and says why, and each
+  is read before anything is done. The unload and the replay are the person's own asks,
+  each with its records, under one place among the asks.
+- **Four steps**, each told only once it happened: the agent is unloaded, the conversation is made
+  ready, the model loads, and the turns play again with their count. A failure stands on its own
+  step with what to do next. The page reads them again every 2 seconds without refreshing the
+  session's last use, and nothing is sent where nothing changed. They go on without the page. A turn
+  is counted by its own number, so a line that lands late counts nothing twice, and the agent is
+  asked once a minute while a page follows a replay, since a line may be lost. Where the appliance
+  is not connected, the page says that it hears nothing.
+- **How it ended is a sentence.** Every word came out again. Or the model chose otherwise, with both
+  words at the first such place, a piece with no text of its own said so. Or it could not be judged,
+  with the agent's reason, and that is never called a difference. Or it was unloaded before its end
+  was heard, which is all that the page says of it, unless the end lands after. The last one's
+  sentence stands on the page of its own conversation and turn. No page shows a replay's text as an
+  answer.
+- **The agent is loaded again only on a press**, "Load the agent again", the main button once the
+  replay ended and a second one while it runs, which stops it. It unloads the replay's run first. It
+  is there too on this page while the agent is unloaded, and the agent's own page offers the load as
+  before. The agent is asked by a `show` once the load has ended. A load that failed says so until
+  the agent is heard to run, and one that went through says so on the page that asked for it until
+  the agent is heard to be unloaded.
+- **No message is offered while a replay stands**, which has no gate to take one, unless it plays on
+  and is `certified`. Talk draws no
+  composer and says so with a link here, and draws one again once the replay is gone. The data
+  cycle's chat says why it is held.
+
+The steps are kept in memory. After a restart of this server the page shows what the agent's `show`
+says: the turns, their count and the outcome.
+
+**"Play on from here"** stands beside an open turn of the Analysis tab, on the operator's word of
+2026-12-30: the agent is taken back to just before that turn, and gets its message anew, in the
+words that the person left in a box. The same page asks it, follows it and ends it, with these
+things of its own (`src/surfaces/analysis_play_on.rs`):
+
+- **It is offered at a turn whose message a person typed**, but not at a conversation's first, and
+  only where admin-con states `play_on` beside `replay`. It needs no mark.
+- **The box holds the message as it was typed.** Words that were not changed are sent as they stand
+  in the trace, however a browser ends their lines. An empty message, and one that the gate cannot
+  take, are refused before anything is unloaded, and a refused press leaves what was typed in the
+  box.
+- **The page says what it costs**: the agent must not be in use, so it is unloaded first; the talk
+  begins only where every word before it comes out again; it is a run of its own; tools are off;
+  files and the world are as they are now; and the agent remembers nothing of it once it is loaded
+  again. The word about tools stands in one place of the code beside the ask's, since the operator
+  expects that to change.
+- **Nothing is unloaded for a talk that cannot go on.** Both streams of section 7.15 are made before
+  the unload as well as after it. A conversation in progress has no end in its trace yet, so its
+  streams are made only after the unload that ends it, and the page says so before the press. A
+  conversation that began on no save point, as an agent's first does, and an agent with no data
+  plane are told by their rows, so that no unload is needed to learn it. The program's reasons have
+  sentences of their own, and one that this page does not know is shown in the program's words.
+- **The press takes the grants `replay` and `turn`**, and `unload` where the agent runs.
+- **The message goes only once the agent's `show` says `certified`.** The server asks for it after 3
+  seconds, then less often, down to every 30 seconds. The message is then the person's own turn over
+  the gate, admitted and recorded as every turn is, once the gate's connector is back, for which it
+  waits two minutes. With any other outcome no message goes, and the page says why in place of the
+  talk, and offers the load.
+- **The message goes into its own talk and into no other.** The server asks `show` once
+  more before it sends it: the answer must name the same source and the run that took this ask. Two
+  talks from one turn have one session and one source, so the run alone tells them apart. **Until the
+  message has gone, no page takes another turn for that agent**, which would be the first one: Talk
+  draws no box, and a turn that is sent all the same is answered 409 with a sentence, with no
+  record, to a person who may send one. **A turn that was asked before that and has not left
+  is judged at its frame**, under the lock by which the wait is taken: it is not sent, is answered the
+  same, and its first record gets the outcome `failed`.
+- **A message that did not go is given back** on the page to the person who wrote it, and to nobody
+  else: where the start or the feed failed, where the talk was ended before it went, and where the
+  gate or the agent refused it, which the page reads on for until the turn is closed. **Only a
+  fault that proves the agent never had it is said so** (`busy`, `not_started`, `unloaded` and
+  `line_too_long`): after any other it may have been answered, and nobody is told to send it again.
+  Where a press is not taken, the reason and the message stand beside what the page reads again, so
+  that they stay while another replay runs. Until it is
+  sent it stands in memory alone and enters no address, record or log line. A server that was started
+  again holds none, and the page says so.
+- **Then Talk takes the next message.** It says that the talk goes on from an earlier turn, and
+  shows the new run's turns under the agent's conversations. The new run is no conversation of the
+  list. The load that ends it is the same second button as a replay's.
+
+```graph
+node: web-a-person-asks-for-a-replay-and-reads-how-it-ended
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-person-asks-for-a-replay-and-reads-how-it-ended
+
+node: web-a-talk-plays-on-only-once-it-is-fed-whole
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-talk-plays-on-only-once-it-is-fed-whole
 ```
 
 ## 7. The seams
@@ -11035,9 +11178,9 @@ section 2.13 before it is sent. **The operator's reason holds**, that a root
 process parsing arguments which arrived over a network is where a CVE comes
 from: the server sends admin-con an abstract verb and a principal, and
 admin-con sends the service the verb among the lines of the version its
-connection opened at, eight at version 1 and twenty-three from version 10
-(section 7.12), and the principal for its record, which the service runs as
-fixed lines alone. The invoker is one
+connection opened at, eight at version 1, twenty-three at version 10
+(section 7.12) and twenty-four at version 13 (section 7.16), and the principal for its record, which
+the service runs as fixed lines alone. The invoker is one
 module, `crates/weaver-connectors/src/link/service_invoker.rs`, over the socket's client of the
 paragraph below, and `tests/no_privilege.rs` pins that nothing in the
 repository invokes privilege, per section 9.
@@ -11888,15 +12031,18 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 11, and falls back below it.** Each control connection opens naming
-version 11 (the trace's feed, section 7.11, which changes no control exchange). A service that
+**admin-con opens at version 13, and falls back below it.** Each control connection opens naming
+version 13 (a replay, section 7.16). A service that
 speaks an earlier version alone refuses `version_unknown`, naming the versions it speaks.
-admin-con then opens at the highest of them below 11 for the life of that service's start, which
+admin-con then opens at the highest of them below 13 that it speaks, which 12 is not, for the
+life of that service's start, which
 is the `instance` that connection opened under: a later connection that meets another `instance`
-asks 11 again, since the restarted service may speak it. A service that refuses the kept version
+asks 13 again, since the restarted service may speak it. A service that refuses the kept version
 `version_unknown` has restarted speaking less: the kept version is dropped, and the opening goes
-again from 11 and steps down as a first opening does. A refusal naming no version below 11 stands
-as the refusal. At 10 every control ask stands as at 11. At 9 admin-con names no loop: an install
+again from 13 and steps down as a first opening does. A refusal naming no version below 13 stands
+as the refusal. At 11 (the trace's feed, section 7.11, which changes no control exchange) it
+leaves the `replay` and `play_on` capabilities out of its hello. At 10 every control ask stands
+as at 11. At 9 admin-con names no loop: an install
 and a read are the loop `default`'s, the list and a removal are not asked, and it leaves the
 `named` capability out of its hello (section 7.12). At 8 it sends no channel's conversation
 either, and leaves the `conversation` and `hold` capabilities out of its hello and is sent no
@@ -11917,8 +12063,9 @@ fifteen and then `check-model`; at version 6 the same sixteen, its one ask being
 version 7 the same sixteen again, its final lines carrying the run's time; at version 8 eighteen,
 the sixteen and then `lay-schema` and `install-state`; at version 9 twenty-two, the eighteen and
 then `release-turn`, `refuse-turn`, `install-tables` and `set-conversation`; at version 10
-twenty-three, the twenty-two and then `remove-loop`; and the hello's ceiling carries every one the
-answer names. A ceiling of twenty-three is the listener's bound exactly (`CEILING_BOUND`), and a
+twenty-three, the twenty-two and then `remove-loop`; at version 13 twenty-four, the twenty-three
+and then `replay`; and the hello's ceiling carries every one the
+answer names. A ceiling of twenty-four is the listener's bound exactly (`CEILING_BOUND`), and a
 test pins the bound to the lines admin-con's version can name, so a later version's lines move it in
 the same act. The bound only loosens here, so no hello it admitted before is refused, and no stored
 row holds it.
@@ -12199,7 +12346,7 @@ section is checked again then.
 is WeaverAgent's kept transcript of its service, versions 1 to 11 (contract section 8.10),
 byte for byte at WeaverAgent's main `3d54fb6d`: 228 lines, SHA-256
 `e151b42a35c953644eef317b651c1a1859feca8f518f3b5e3e1d952264f8da3b`. Its pin is a test.
-admin-con speaks version 11 (section 7.11), as the transcript's service does, whose one
+admin-con speaks version 13 (section 7.16), as the transcript's service does, whose one
 opening refused `version_unknown` asks 12. Every connector line this
 repository's types can say is said byte for byte, the contract's deliberate refusals alone
 excepted; every service line parses to this
@@ -13733,7 +13880,30 @@ command that gives it, so nothing is half moved. Weaver Web keeps the list in tw
     run, the count and the last sequence number, WeaverAgent's #966);
   - the last save point it made, and its line;
   - the line of its `unload`, and the time that line carries;
+  - that it is a replay, below, with the run and the turn it was made from;
   - and whether every line of it has been read for this.
+
+**A replay is a run and no conversation** (2026-12-30). An agent can feed a recorded run again, or
+play on from a turn of one (WeaverAgent's admin-operator contract, section 8.21), and its trace
+comes in as every run's does. The end of the run's name says which, `-replay` or `-play-on`, and
+every line carries the name, so one line is enough. A run that carries `replay.opened` or
+`replay.identity` is a replay whatever its name, and one whose `load` names `built_from` was played
+on. `replay.identity` and `built_from` name the run it was made from and the last turn taken from
+it. The answers of a run that is fed again are the recorded text, also where the model chose
+otherwise, so **no page shows them as new ones**. A run that is played on says new words, and leaves
+the agent's own state and its line of runs as they were. It belongs beside the run it was cut from
+and in no list of the agent's conversations. A row from before this is marked by its run's name
+alone:
+
+| Reader of a run's row | What it does with a replay |
+|---|---|
+| The conversations of the Analysis tab (section 6.7) | Leaves it out of the list and of the count. Its address is one that is not there |
+| The past talk (section 6.6) | Passes it over |
+| The word that an agent's state stopped (section 6.6) | Passes it over, so what was said before it stands. While the replay itself is loaded, nothing is said |
+| The live window (section 7.11), and the pages that read it | Takes the `load` and the `unload` of a run that is fed again and no other line, by its name alone. The catch keeps each. A run that is played on serves, so its lines are taken |
+| The alert of a load that lost what came before (section 2.14) | Raises none. The agent's own next load lands what still waits, and says what is lost |
+| The trace store page (section 7.11) | Lists it and says what it replays. A person drops it as any other |
+| The packs, below | As any run. It makes no save point, so it is never a pack's last |
 
 **A save point made twice is one row**: a run that changed nothing makes the bytes again and so the
 digest again. The row keeps the first making, and each run's row names the last one it made. **A
@@ -13783,20 +13953,43 @@ packed, with its reason.** A pack never covers up a loss.
 
 **One pack is one plain tar file.** It holds `manifest.json` first, then each run's file,
 compressed by itself, under a name that says its feed and its number, since each feed counts its
-runs anew. Any machine opens it with `tar` and one more standard program, without Weaver Web. The
-program that compresses is not decided, and the manifest names it.
+runs anew. Any machine opens it with `tar` and `gzip`, without Weaver Web (`src/pack.rs`).
+
+**The program is gzip, by a measurement of 2026-12-30** on the longest single runs of a real model
+that this work had, which are experiments' prompts and no person's talk, each in pieces as below.
+The rule stood before it: zstd only where it leaves half or less of what gzip leaves. At its
+strongest it leaves 72 to 80 percent. Bytes:
+
+| Run | Plain | gzip 6 | gzip 9 | zstd 3 | zstd 9 | zstd 19 |
+|---|---|---|---|---|---|---|
+| 830 turns | 9412774 | 2010355 | 2047387 | 1778505 | 1626944 | 1444699 |
+| 165 turns | 1762922 | 293367 | 300814 | 276670 | 258045 | 233384 |
+| 87 turns | 1025717 | 220727 | 225232 | 194490 | 184416 | 165637 |
+
+The manifest names the program all the same.
 
 **A run is compressed in pieces**, each of whole lines, at most 4 MiB of them or one line where a
-line is longer, each piece complete by itself and all one after another. Both programs in question
-read such a file as one. The manifest gives for each piece its first line, where it begins, its
+line is longer, each piece complete by itself and all one after another. `gzip` reads such a file
+as one. The manifest gives for each piece its first line, where it begins, its
 length and its length unpacked. So a reader that wants a run's last turns, or one line of it,
-unpacks the pieces it needs and never a run of gigabytes.
+unpacks the pieces it needs and never a run of gigabytes. A run of no bytes has no piece, and its
+entry is one empty member, since `gzip` refuses a file of none.
+
+**A run read from a pack is the one its row names**: the pack's serial number, and the run's length
+and SHA-256 by the manifest. Another whole pack at that place is an error.
+
+**A pack is checked whenever it is opened**, before any run of it is read: the format and the
+program, names that are safe in a path, each run once, pieces that follow each other and add up to
+their run, each entry's header, which is made again and compared whole, and the file's end. A
+piece that does not unpack to its length is an error of its own. **No error holds a word of a
+run.** What these do not see, a manifest that was changed and still agrees, the SHA-256 of the
+whole pack does.
 
 **A feed's own file, `feed.ndjson`, is never packed.** It stays loose, and goes with the feed's
 last run as section 7.11 says. A packed run is still one of the feed's, and one whose pack was
 deleted is not.
 
-**The serial number** is `pk-` and 16 hex digits, and the file is named by it. A person is shown a
+**The serial number** is `tp-` and 16 hex digits, and the file is named by it. A person is shown a
 plain count beside it: "pack 3 of this agent". **The file stands at `<trace
 store>/<agent>/packs/`**, beside the feeds' folders and in none of them. The start's walk of
 section 7.11 looks into feed folders alone, so it touches nothing there. A copy of the trace store
@@ -13813,7 +14006,8 @@ takes the packs with it.
   length, the SHA-256 of its whole file, the save points in it and the one it started from, and
   its pieces;
 - **what is missing**: each dropped run, with who and when, each run that ended without a save
-  point, and each gap the trace itself reports.
+  point, and each break the catch kept on a line of its runs (section 7.11), a gap that the trace
+  itself reports among them.
 
 The SHA-256 of a run's whole file is new. It is made while packing and checked against the chain of
 the lines, which already proves each line to the one before.
@@ -13825,30 +14019,42 @@ the lines, which already proves each line to the one before.
 | 1 | A row "being made" with the serial number, the runs and the seal | The row alone | Goes on with it |
 | 2 | The mark is asked of admin under that number, and admin answers that it stands | The row and a mark | Asks once more, which is no fault, and goes on |
 | 3 | The file is written beside its place, under a name that ends `.part`, and synced | A part file | Deletes it and begins again |
-| 4 | The part file is read back from the disk: every run is unpacked and compared with its loose file, byte for byte | The same | The same |
+| 4 | The part file is read back: every run is unpacked and compared with its loose file, byte for byte | The same | The same |
 | 5 | It is renamed to its place, and the folder is synced | A whole file, the row "being made" | Compares again, and goes on |
 | 6 | **One transaction:** the pack is "sealed" with its length and SHA-256, each run's row names it and keeps the SHA-256 of its whole file and the hash of its last line, and the audit has its record. It is refused where a run's length is no longer the one packed | The pack and the loose files | Nothing: they stay for step 7 |
 | 7 | **Seven days later** the pack's whole SHA-256 is checked, then the loose files are removed, each only where its length is the packed copy's, and the folder is synced | Some loose files | Removes the rest by the same rule |
 
 Where admin answers that the save point is not there, the row ends as "not made", with the reason,
-and the job takes the next save point on that branch. **Every other way out ends the row the
-same**: another refusal of admin's, an agent retired or away for a day, a compare that fails, a
-pack refused at step 6. The part file goes, or the renamed one, the mark is taken off once the
-agent answers, and the loose files stand as before. The job tries again a day later at the
-earliest. **Until step 6 every reader reads the loose file, and after it the pack.** At no moment
-does a line stand in neither. Where the free space is under twice what the pack can need at most,
-nothing begins, and the page says so. From step 1 a drop of a run in the pack is refused: "this run
-is being packed".
+and the job takes the next save point on that branch. **Every other way out ends the row the same**:
+another refusal of admin's, an agent retired or away for a day, a compare that fails, a pack refused
+at step 6. The part file goes, or the renamed one, the mark is taken off once the agent answers, and
+the loose files stand as before. **A renamed file goes only where each run's own file is found the
+same beside it.** Else it may be the one whole copy of a run, so it stays at its place, and the row
+says so. The job tries again a day later at the earliest. **Until step 6 every reader reads the
+loose file, and after it the pack.** At no moment does a line stand in neither. Where the free space
+is under twice what the pack can need at most, nothing begins, and the page says so. From step 1 a
+drop of a run in the pack is refused: "this run is being packed".
+
+**One hand is at an agent's packs at a time.** Whoever makes a pack, looks at one or does step 7
+holds the lock of the agent's `packs` folder until its last write is done, also where the one who
+asked has gone. Another that comes meanwhile waits for a later turn.
+
+**A run's lines are followed while it is packed**: each carries the next number and names the hash
+of the line before it. Numbers may be missing only where a `skipped` or `gone` break says so, and
+the last line is held against its `end`, or against the line after it. A run that does not pass is
+not packed.
 
 **The loose files stay seven days after the seal, for a restore's sake** (section 8.5). The dump is
 taken first and the trace store is copied after it, so a pack may be sealed between the two. The
 restored database then knows nothing of that pack, and it finds the loose files where it knows them
 to be. Seven is the number of daily dumps that are kept. So a pack frees space a week after it is
-made. A pack file that no row names is never read into the list and never deleted: the page names
-it with the mark it may have at the agent, which a person may take off, and the job makes a new
-pack of those runs under a new number. **The other way round**, a database newer than the store, a
-sealed pack is not there. Where each of its runs still has its loose file with the SHA-256 its row
-keeps, the start sets the pack to "not made" and the runs are loose again.
+made. A pack file that no row names is never read into the list and never deleted: the page names it
+with the mark it may have at the agent, which a person may take off, and the job makes a new pack of
+those runs under a new number. **The other way round**, a database newer than the store, a sealed
+pack is not there. Where each of its runs still has its loose file with the SHA-256 its row keeps,
+the start sets the pack to "not made" and the runs are loose again, also where step 7 had been done
+and a copy brought them back. The same holds for a pack whose file is another than the one sealed,
+and that file is removed.
 
 **One job in the server makes packs**, for all agents, one pack at a time. It wakes at the start,
 after an `unload` is stored, and once an hour. It reads and writes at low speed, and stops at once
@@ -13874,9 +14080,7 @@ packed. A test fails where a second place builds the path of a run's file.
 **WeaverAnalysis reads no pack.** Weaver Web gives it the plain bytes of each whole run through the
 one function: one pipe for each run, each with a writer of its own, or one run alone on standard
 input. A rebuild needs every run back along its chain, so it may need several packs, and Weaver
-Web refuses it in words, naming the pack, where one of them is deleted. **No page gives
-`replay-plan` or `replay-result` a pipe yet**: as WeaverAnalysis stands on 2026-12-29 the two hang
-on one, and its next act mends that.
+Web refuses it in words, naming the pack, where one of them is deleted.
 
 **Deleting a pack** is a person's act, an `operator` holder's as a drop is, and it says what goes
 with it. It is written in this order:
@@ -13887,6 +14091,10 @@ with it. It is written in this order:
 | 2 | The file is removed, and each loose file of its runs that still stands, and the folders are synced | The row, and some files or none | Sees "being deleted", reports no loss, and goes on with step 3 |
 | 3 | **One transaction:** the row says "deleted", and that the mark at the agent is still to go, and the audit has its outcome | The mark | Goes on with step 4 |
 | 4 | The mark is taken off once the agent is connected, and the row says so | Nothing | Nothing |
+
+**A pack may hold the run whose `load` carries a prompt that later runs stand under.** Without it no
+turn of those runs can be replayed. So the page that deletes a pack, or drops such a run, says so
+first and names the later runs.
 
 From step 1 no reader opens the pack, and the page says "being deleted". **To every reader the runs
 of a deleted pack are dropped runs** (section 7.11): their rows stay, with who and when, no start
@@ -13911,6 +14119,11 @@ three:
 
 Where a run has no `unload` line and the load after it has no `reset`, or cannot be read since its
 run was dropped, the words are "nothing says how this run ended".
+
+**A load may fail before it says anything of the crash**, and leaves a short run that a later
+load's `reset` leads back through. Such runs stand between the crashed run and the one whose
+`load` said so, go into that same pack with them, and the manifest names them beside the crashed
+run. A rebuild needs them all.
 
 **The crashed run goes into one pack with the run whose `load` said so**, whichever of the three it
 is, and never into another. Where its changes were landed, the save point that seals the pack holds
@@ -14089,6 +14302,172 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-marks-file-has-one-writer-and-only-grows
+
+node: web-a-replay-is-no-conversation
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-is-no-conversation
+
+node: web-a-pack-opens-whole-or-not-at-all
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-pack-opens-whole-or-not-at-all
+
+node: web-a-packed-run-is-read-from-its-pack
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-packed-run-is-read-from-its-pack
+
+node: web-a-stop-while-a-pack-is-made-loses-no-line
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-stop-while-a-pack-is-made-loses-no-line
+```
+
+### 7.15 What a replay is fed
+
+**A replay is the agent fed a recorded run again**, up to one of its turns, each token compared with
+the recorded one (WeaverAgent's admin-operator contract, section 8.21). Weaver Web makes what it is
+fed, the **stream**, and sends it over the link (`weaver-link-Spec`, section 5).
+
+**The stream is the analysis program's** (`src/replay_stream.rs`): `preload <trace>... -
+--diagnostic --through <run>:<turn> --as <session>`, started within the bounds of section 7.14, so in
+30 seconds and at most 64 MiB, which is the ask's own bound too. The program's `chat` names the
+run's session and the earlier runs that hold its standing instructions, and their traces are handed
+over with it. What the stream holds is the program's to say, and a refusal is shown in its words.
+**A stream does not say that its turn can be replayed**: the program leaves a turn in which the
+model was asked nothing out of it and refuses nothing. A turn that a person stopped while the model
+wrote is in it. The plan of section 6.7 says which turn can be replayed, and is asked again before a
+start.
+
+**It holds everything that was said, so it stands in memory alone.** It enters no disk, no log and no
+audit record. Those name the run, the turn, the bytes and the digest.
+
+**Its session name is drawn anew for each stream**, `replay-` and 16 hex digits. An agent's `show`
+tells a replay by that name, so one that an agent may have seen is never used again. The plan of
+section 6.7 is asked under a name of the same length, since the length counts in a stream's size.
+
+**It crosses the link in parts of 1 MiB**, the last what remains.
+
+**A talk that plays on needs a second stream behind it, the state's** (the operator contract,
+section 8.21.1): `preload <trace>... - --through <run>:<turn> --over-save-point`, what the run landed
+over the save point that it opened on. The program's report beside it names that save point, the turn
+whose message is changed and the digest of the message that stood there. The server repeats them, and
+asks for nothing where the digest is not that of the message its page showed. Where the program
+lacks a run, the three conversations before this one are handed over with it, once. The two streams
+together hold to the same 64 MiB, and the ask's bytes and digest are of both.
+
+Section 7.16 is the ask that carries it.
+
+```graph
+node: web-a-replays-stream-is-the-programs-and-stays-in-memory
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replays-stream-is-the-programs-and-stays-in-memory
+```
+
+### 7.16 The ask of a replay
+
+**A replay is a person's ask by the line `replay`** (`src/surfaces/analysis_replay.rs`, over
+`Listener::ask_as_person`), admitted and checked as every ask is, each refusal one record. Its line
+joins the vocabulary and an unedited `operator` (section 2.13), and it is no plain verb on the page
+or in a `verb` frame. **The grant is read before anything is made** and again at the ask, since a
+stream is large and the server has one place for it. What ends it before the ask, as a plan that
+says no, is no ask and writes no record. The page that begins one is section 6.8's.
+
+**It is offered only where the agent's appliance takes one.** admin-con's hello states `replay`, and
+its ceiling holds the line. Without the word, the appliance is older than replays. With the word and
+without the line, the agent was made before replays came, and the rule that lets this server ask
+must be laid anew on its appliance. Each case has a sentence of its own.
+
+**The plan is asked again first**, under the name that the replay will have, and then the stream is
+made. The page's plan may be old, and a name counts in a stream's size.
+
+**One replay at a time is made and asked in the whole server** (`src/replay_ask.rs`), since its
+stream stands in memory until it is answered. A second person is told so. The place is free once the
+answer is there or is lost, while the replay itself goes on.
+
+**The ask goes first and the parts after it** (`src/link/replay_crossing.rs`; `weaver-link-Spec`
+section 5). The frame `replay` names the source, the new session, the stream's bytes and digest, and
+elects nothing beside the tokens. `go_on` is null, or for a talk that plays on it holds `tools`
+`off`, and the `change` and the `state` of section 7.15. **Its lost answer** is found by the source
+and by a run in `load` that was not known when it was asked, since the session is the source's own
+(`weaver-link-Spec` section 5). admin-con answers `replay_held` with the count of
+parts it holds, 0 before the first, and only then does the next part go. So every other frame of the
+link waits behind one part at most. A count that is not the number of parts sent is refused as
+malformed and closes the connection. One that comes more than 30 seconds after its part gets no
+further part, and admin-con's own bound ends the ask.
+
+**No record, alert, log line or page holds a word of what was said by way of an answer.** The root
+program's detail beside a refusal, its `stderr`, may quote a line of the stream, so the server lets
+it go as the answer lands, and shows the refusal's own members alone. Beside the ask's first record
+stand the run, the turn, the new session, the bytes and the digest (`replay_ask`, migration `0093`).
+
+**The answer is read as the link's table says:**
+
+- **`replaying`** stands only where it names the session and the source that were sent, a run whose
+  name ends in `-replay` and at least one turn. A talk that plays on stands under its source's own
+  session, and its run's name ends in `-play-on`. Any other is outside the contract's shape: it closes
+  the connection and is a lost answer.
+- **A refusal** is shown in a sentence: the agent runs, another command holds it, the model or the
+  size of its context is not the recorded one, or a word that admin names.
+- **`not_started`** goes once more, the same stream under a new ask, since nothing read it.
+- **A refusal by cause `frame`, `digest` or `stream`** goes once more too, with the stream made anew
+  under another name: a name that the root program has read is not used again. A second time ends
+  either.
+- **A lost answer** (`unknown`, `fault`, or a connection that ended) is no refusal. The agent's next
+  `show` says whether a replay stands under the session's name. It is waited for 20 minutes, and the
+  server asks for one itself every 30 seconds while admin-con is connected, since a `show` that is
+  answered in transition says nothing.
+
+**What an agent says of a replay is kept in memory**, the last word of each agent: the member
+`replay` of `show`, whoever asked it, and a `replaying`. Its trace moves that word on: each
+`turn.closed` of its session counts a turn, and its `replay.closed` says how it ended. A talk that
+plays on has the session of what it goes on from, so a line is told of it by its run alone. A run
+that is fed again has no `load` and no `unload` in its trace, so its end is told by the answer of its
+unload, or by the next `show`, which names no replay. How the last one ended is kept past that.
+After a restart the admission's `show` says it anew. A member that does not read is a replay of
+which no more is known.
+
+```graph
+node: web-a-replay-crosses-the-link-part-by-part
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-crosses-the-link-part-by-part
+
+node: web-a-replay-is-asked-as-the-link-says
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-replay-is-asked-as-the-link-says
+
+node: web-one-replay-is-made-at-a-time
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-one-replay-is-made-at-a-time
 ```
 
 ## 8. Placement and the link
@@ -14443,7 +14822,8 @@ service opened at version 6. The eighth is `move`: the connector takes the
 `lay_schema` and `install_state` frames of section 7.9, and states it only where
 its service opened at version 8 or later. The ninth is `hold`: the connector takes the `held_turn`
 and `install_tables` frames of section 7.10, and states it only where its service opened
-at version 9. The server holds
+at version 9. `replay` says that it takes the `replay` and `replay_part` frames of section 7.16, and
+it states it only where its service opened at version 13. The server holds
 the answers with the live connection, fixed for its life, as it holds the
 ceiling.
 
@@ -14500,6 +14880,10 @@ the service's `on_full`, `buffer` and `ceiling`; `refused`, the service's word a
 `buffer_refused`, the ceiling it names; or a fault, admin-con's own, where no answer came
 within its bound. It is sent only where the hello stated `feed`, and admin-con answers it
 outside its invocation slot.
+
+**A replay rides the admin plane as its own frames at version 13** (section 7.16): from the server,
+`replay`, the ask, and `replay_part`, one part of its stream, at most 1 MiB in base64; from
+admin-con, `replay_held`, and then the one `verb` frame that answers the ask.
 
 ```graph
 node: web-server-never-asks-a-verb-outside-the-ceiling
@@ -17335,9 +17719,9 @@ ran.
 | the manifest names every directory and file with its owner, group, mode and sum, parents first | perturbation in `src/stage_tests.rs`, the manifest read line by line against the parameters: give a connector config another mode or owner, list a file before its directory, or leave a binary's sum out, and the read fails |
 | a staged backfill is bounded as admin-con bounds it | perturbation in `src/stage_tests.rs`, `a_staged_backfill_is_bounded_as_admin_con_bounds_it`: absent, the staged admin-con config carries no member and loads with admin-con's default; zero and admin-con's bound each stage and load as given, the other agent untouched, and gate-con's config carries none; one past the bound is refused naming the agent's parameter, and no `<out>` is made; drop the bound, tighten it to refuse the bound itself, refuse zero, leave the value out of admin-con's config or put it in gate-con's, and the case fails |
 | the staging tool never runs as root | perturbation in `src/stage_tests.rs`: the refusal is a function of the effective uid it is handed, and dropping it lets a uid of 0 stage |
-| a declaration's document refuses every field out of shape | perturbation in `src/declarations_tests.rs`: `every_refusal_names_its_field_and_its_reason`, one case per refusal of section 6.1 judged on the document by its field and its kind (a missing required field, a requirement that names nothing, a class giving both a family and a list, a requirement naming more than one kind, a roster the framework would not load, a format other than GGUF, an adapter out of shape, a name outside its grammar, a control character, a tunable value outside its kind (a count above the largest whole number TOML holds among them), an election outside its values (a turn context neither `continuous` nor `independent`, one not text, a null one; a boolean election that is text, a number or null), a state election out of its shape (a member of it or of an entry missing or of another shape, `all_kinds` not true or false, a kind outside the twenty-five or `save_point`, a kind named twice, the refusal saying the agent would take the first entry and drop the rest, a path empty, with an empty segment or a control character, more than 32 paths or a path of 257 characters, an unknown member; 32 paths of 256 characters admitted, and a path of 256 characters of two bytes each, a path's length being counted in characters) and the default election beside the store `none`, the refusal naming admin's, a tool other than `sh`, an unknown member): drop each check and its case is admitted, or refused for another reason, which the case's kind and field catch; and `a_long_class_is_judged_in_one_pass`: a class of 20,000 distinct models is judged inside 5 s, and its first model typed again at its end is refused naming that slot; restore the scan of every earlier name, and the judgement takes minutes (101 s for 16,000 in the test build, measured 2026-11-12) |
+| a declaration's document refuses every field out of shape | perturbation in `src/declarations_tests.rs`: `every_refusal_names_its_field_and_its_reason`, one case per refusal of section 6.1 judged on the document by its field and its kind (a missing required field, a requirement that names nothing, a class giving both a family and a list, a requirement naming more than one kind, a roster the framework would not load, a format other than GGUF, an adapter out of shape, a name outside its grammar, a control character, a tunable value outside its kind (a count above the largest whole number TOML holds among them), an election outside its values (a turn context neither `continuous` nor `independent`, one not text, a null one; a boolean election that is text, a number or null), a state election out of its shape (a member of it or of an entry missing or of another shape, `all_kinds` not true or false, a kind outside the thirty-nine or `save_point`, a kind named twice, the refusal saying the agent would take the first entry and drop the rest, a path empty, with an empty segment or a control character, more than 32 paths or a path of 257 characters, an unknown member; 32 paths of 256 characters admitted, and a path of 256 characters of two bytes each, a path's length being counted in characters) and the default election beside the store `none`, the refusal naming admin's, a tool other than `sh`, an unknown member): drop each check and its case is admitted, or refused for another reason, which the case's kind and field catch; and `a_long_class_is_judged_in_one_pass`: a class of 20,000 distinct models is judged inside 5 s, and its first model typed again at its end is refused naming that slot; restore the scan of every earlier name, and the judgement takes minutes (101 s for 16,000 in the test build, measured 2026-11-12) |
 | the document's three elections are the agent's at the build's pin, as read | perturbation in `src/declaration/elections.rs`: `the_three_elections_are_the_agents_as_read`, each member's name, its table in the file, whether a serving load requires it and what its absence means read from the passages held in `elections-5ec7ecf8.md` (`AgentConfig`'s `turn_context` and the enum `TurnContext`, `DecoderInstruction`'s `residual_readout_election` and `surprisal_election`), and the turn context's values from the enum, and the decoder's `field_election` read as an option with a default that the file names in its last block and never writes; give a member a default in the copy or take one away, rename it, or write a member at another place, and the case fails; and `the_elections_were_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
-| the document's state election is the agent's at the build's pin, as read, and its rows name only the kinds that cross | perturbation of `crates/weaver-link/src/declaration/state_election.rs` in `src/declaration/state_election_tests.rs`: `the_kinds_a_row_may_name_are_the_canonical_kinds_less_save_point`, the twenty-six renames of the trace's `Kind` and the kind the tee never sends read from the passages held in `state-election-5ec7ecf8.md`, the screen's twenty-five the rest in the enum's order, each admitted in a row, and `save_point`, a misspelt kind and an empty one refused; add, drop or reorder a kind, or admit `save_point`, and the case fails; `the_state_election_is_the_agents_as_read`, `AgentConfig`'s `state_election` an option with a default, `StateElection` and `ElectedKindConfig` closed and kebab-case with no member defaulted, the default spelled every kind and no keys, each member written under its kebab-case name at its place and refused naming its path where a present table lacks it, the absence said in a comment and never written, and admin's refusal beside `none` held as the screen's; give a member a default, rename it, write it elsewhere, or admit the default beside `none`, and the case fails; and `the_state_election_was_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
+| the document's state election is the agent's at the build's pin, as read, and its rows name only the kinds that cross | perturbation of `crates/weaver-link/src/declaration/state_election.rs` in `src/declaration/state_election_tests.rs`: `a_row_names_the_kinds_that_cross_and_no_other`, the thirty-nine kinds of `weaver-link`, the first of them the ones of the passages held in `state-election-5ec7ecf8.md` in their order, each admitted in a row, and `save_point`, `admin.act`, a misspelt kind and an empty one refused; add, drop or reorder a kind, or admit `save_point`, and the case fails; `crates/weaver-link/src/declaration/state_election/tests.rs` holds the list to the agent's own source; `the_state_election_is_the_agents_as_read`, `AgentConfig`'s `state_election` an option with a default, `StateElection` and `ElectedKindConfig` closed and kebab-case with no member defaulted, the default spelled every kind and no keys, each member written under its kebab-case name at its place and refused naming its path where a present table lacks it, the absence said in a comment and never written, and admin's refusal beside `none` held as the screen's; give a member a default, rename it, write it elsewhere, or admit the default beside `none`, and the case fails; and `the_state_election_was_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
 | an agent's state election in a document derives as the agent's own file holds it | perturbation in `src/declarations_tests.rs`, `an_agents_state_election_derives_as_its_file_holds_it`: every kind with the content of each user and each assistant message, typed as two rows beside `sqlite`, derives a `[state-election]` that parses equal to the agent's file's, and the file no longer names the table undeclared; write a member under another name, drop a row, or reorder the keys, and the case fails |
 | an election beside no store is refused, and none is written | perturbation in `src/declarations_tests.rs`, `an_election_beside_no_store_is_refused_and_none_is_written`: beside `none` the form's default writes no member and the file says why; only the kinds named, or a kind's row, is refused naming the member and admin's refusal; beside `sqlite` the default is written as the agent spells it; write the default beside `none`, or drop the refusal, and the case fails |
 | the document's required tunable set is the agent's at the build's pin, as read | perturbation in `src/declaration/tunable_set.rs`: `the_tunable_set_is_the_agents_as_read`, the eight names read from the passages held in `tunable-set-5ec7ecf8.md` (the six of `SAMPLING_DEFAULT_NAMES`, and the `OperatorTunable` members of `SESSION_PARAMETERS` under the names `tunable_names` gives them; the conditional field-election rule held and not required); add a name to the copy or drop one from the screen, and the case fails; and `the_tunable_set_was_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
@@ -17548,7 +17932,7 @@ ran.
 | an agent's prepared state is kept in Weaver Web: an entry declared, revised and retired as versions, its key the same in each, at most one live per key and at most 32 live, under the agent's state lock; a person's draft landing over the head it was made over, kept in the board's spelling with its digest and length, a save over a moved head answering the head now, an unchanged value and one not of the entry's shape refused, a retired entry taking none; Claude Code's write landing over the head it read, the turn's own with no first record, and held otherwise, a held change confirmed over the head standing or discarded, never acted on twice; every write re-checking the grant carrying `seed` inside its transaction, audited with a first record and an outcome, no value in any record; a seed's record holding versions, digests and lengths alone; every table append-only by trigger and holding its own rules (section 6.4) | in `src/store/state_tests.rs`, `an_entry_is_declared_revised_and_retired_as_versions`: drop the key's check, and the second `verbs` is declared; drop the version's check, and the revision over version 1 is answered unchanged, not stale; read the list by newest version's time, and the revised entry moves to the end; `at_most_32_entries_are_live`: count every version rather than the live entries, and the first retire-then-declare is refused; `a_draft_lands_over_its_head_and_a_moved_head_answers_it`: drop the head's check, and the save over version 1 lands as version 3; drop the shape's check, and the number lands on the text entry; `each_write_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's declaring lands; `claude_codes_write_lands_over_its_head_and_is_held_otherwise`: land a write whatever head it was made over, and the second write is version 2, not held; drop the confirm's head check, and the confirm over version 0 lands; `a_seeds_record_holds_digests_alone_and_the_tables_are_append_only`: drop the drafts' row trigger, and their update is taken; `the_tables_hold_their_own_rules`: drop the person's-record check, and the draft with no first record is taken (each measured 2026-12-10) |
 | a state value is the loop contract's write grammar in the board's own spelling: null never whole, no fraction, exponent or -0, integers from -2^63 to 2^64 - 1, nesting at most 64, at most 61,440 bytes spelled; object members in the order written, a key named twice refused, a lone surrogate refused; the spelling byte for byte the board fixture's `encode` (section 6.4) | in `crates/weaver-link/src/state_value.rs`, `a_value_is_spelled_as_the_board_writes_it`: spell the value again through `serde_json::Value`, whose map sorts its keys, and the first value is spelled with `a` before `b`; `the_spelling_is_the_boards_encode`: spell `/` as `\/`, and the first value's spelling differs from the board's; `a_value_the_grammar_refuses_is_refused`: let -0 through, and it is spelled (each measured 2026-12-10) |
 | a schema template is kept in Weaver Web as numbered versions (section 6.4): Template 1 made byte for byte by `0072`; a version saved over the newest the page read, a moved newest answering the newest now and the newest's own bytes answering unchanged; a refused file answering the line that fails; a table's form saved written again so that it parses as the form's structure; one version staged for an agent, over the staging the page read; a row of a table kept under its key as versions, judged by the staged version's table, at most one live under a key; each write's first record before it, after its grant and every reference are checked | perturbations, each measured 2026-12-14: in `src/store/schema_tests.rs`, `a_template_is_saved_as_numbered_versions`: drop the read check, and the save over a moved newest lands; `a_row_is_kept_under_the_staged_version`: drop the key check, and a second live row lands under a held key; in `src/prepare_schema_tests.rs`, `the_import_form_stands_on_the_staged_version_alone`: offer the form on any version shown, and it stands on a version not staged; measured 2026-12-30: in `src/prepare_schema_tests.rs`, `the_page_links_the_column_and_edits_no_schema`: take a post at the old File save again, and it no longer answers 404; `the_staged_pill_follows_a_staging`: show Template 1's newest whatever is staged, and the page links another version; `no_grant_is_unknown_and_an_observer_is_offered_no_write`: take every reader as carrying `seed`, and the observer is told nothing; in `src/cycle_schema_tests.rs`, `the_whole_file_is_saved_in_place_and_a_refusal_names_its_line`: say the refusal without its line, and the 422 lacks it; `a_table_is_saved_in_place_as_the_next_version`: drop the Add column row, and the saved version lacks the column; `every_save_is_refused_by_the_grant_and_over_a_moved_newest`: redraw a refused form with the newest now rather than the read posted, and it carries `2`; `a_version_is_staged_from_the_column`: send no `read`, and the staging over the version read is refused as stale; `a_version_is_staged_only_where_every_row_fits`: stage without judging the rows, and a version adding a required column is staged over rows without it; `schema_file::tests::a_table_named_file_is_refused`: rename `file` on the reserved list, and the file parses; `a_template_is_saved_as_numbered_versions`: check line breaks alone, and a NUL in a name answers a fault after the first record; `a_row_is_kept_under_the_staged_version`: read a row's versions without its agent, and another agent's lookup finds them; `schema_file::lines`'s `a_quoted_key_holding_a_dot_is_found`: follow the path one part at a time, and the key is named at the wrong line; in `src/prepare_rows_tests.rs`, `rows_are_listed_on_the_staged_version_alone`: draw the rows pane on every version loaded, and the page of a version not staged carries the rows' count, and offer the row form whatever the grant, and the observer's page carries it; `a_save_over_a_moved_head_answers_409_twice`: redraw the form with the head's version rather than the read posted, and the redrawn form no longer keeps the read; `no_grant_answers_404_and_an_observer_is_refused`: check the grant after the references, and a person with no grant meets 404 with no record; `a_refused_field_answers_422_naming_its_column`: write the first record before the field is judged, and a record is left; `a_table_is_cleared_over_the_rows_read`: skip the rows-read check, and a clear over a stale read removes a row written since, draw the confirm whatever the grant, and the observer's page carries it, draw it after a refused clear, and its redraw carries a fresh read, and check the rows read before an emptied table, and the empty table is said as rows to read again; `an_edit_into_a_key_held_answers_409`: check a key taken for new rows alone, and the edit lands a second live row under the key; `a_clear_stays_in_its_table_and_its_agent`: drop the table from the clear's read with the rows-read check, and the clear writes a version of the other table's row, and drop the staging check from the clear, and a clear under a version no longer staged lands; `store::schema_tests`'s `a_row_is_kept_under_the_staged_version`: drop the staging check from the removal, and a removal under a version no longer staged lands; `a_key_taken_and_a_staging_moved_answer_409`: draw the pane as on the staged version whatever is staged, and the redraw of a version no longer staged lists the rows; `surfaces::prepare_rows`'s `a_cell_is_cut_at_its_characters`: cut at 120 bytes, and 61 two-byte characters are cut; `surfaces::tests::the_pickers_decode_strictly`: keep the selection on a refused file, and it fails; `surfaces::tests::the_pickers_decode_strictly`: read the entries' file with `file.text()`, and it fails; `a_row_is_saved_again_from_its_form_as_drawn`: draw every `json` field indented, and the untouched form's post answers 413; `surfaces::prepare_rows`'s `every_line_break_is_taken_to_lf`: take CR LF alone to LF, and a lone CR stands in the field; the round trip `parse(write(f)) == f` is a unit test in `crates/weaver-link/src/schema_file/write.rs` |
-| a schema file is the agent's grammar as read (section 6.4): the copy of weaver-types-Spec section 2.1 at WeaverAgent `60c253e3` is held beside the module and its reserved names, bounds, template 1, nine fixed shapes and that of `queries` are compared with it; a key is one required column or two, named once; a named append binds text columns of a declared table not among the nine, once each, `origin` to `origin`, every other required column but its one integer key, the key refused at a binding as not text, at most 32, its name apart from every query's; `translate-returns` is a boolean; `turn` is reserved; the nine keep their shape and the eight vocabulary tables come together; the election's rendering is at most 8,192 bytes; a file faulty in two places is refused where the agent's parse meets the first; template 1's version 2 takes the template's next number; a stored version is read by the rules of its day, a new save and a lay by today's; a two-column key's row is held under the list of its two values; Add routes and Add the vocabulary tables save the next version in the fixed shape; a table's search index and a trace filter rule are judged as the agent judges them, WeaverAgent's own fixtures held byte for byte, and written back whole by every form's save; a table's `access` is one of four words, read only where unstated and adding where the file lays an append or a rule for it, and an append, a rule and a prepared write each stay inside it; a prepared write takes what its action needs | perturbations, each measured 2026-12-16: in `crates/weaver-link/src/schema_file/tests.rs`, `a_table_named_turn_is_refused`: take `turn` off the reserved list, and the file parses; `a_key_is_one_column_or_two`: take a list of three as two, or drop the named-once check, and the file parses; `each_refusal_of_an_append_names_its_member`: drop, one at a time, the check of a table among the nine, of a text column (the case binding the key is the one that parses, measured again after B1), of a column bound twice, of `origin` bound to `origin`, of every required column bound, of the one integer key, or of a name a query holds, and that case's file parses or is refused elsewhere; `the_appends_are_bounded`: drop the bound, and 33 appends parse; `a_fixed_table_keeps_its_shape`: judge no table's shape, and a changed column parses; `the_eight_come_together_and_routes_alone`: drop the together check, and seven of the eight parse; `the_nine_shapes_are_the_agents_as_read`: type `routes.caller` as text, and the shapes differ from the copy's; `the_elections_rendering_is_bounded`: drop the bound, and the long election parses; `a_query_may_translate_its_returns`: take `translate-returns` off a query's members, and it is refused; `a_saved_version_is_read_by_the_rules_of_its_day`: read a stored version by today's rules, and the version holding `turn` is refused; drop the together rule, and `vocabulary` alone is not refused (measured again 2026-12-16 after the case was split from the shape's); `a_file_faulty_twice_is_refused_where_the_agent_refuses_it`, each measured 2026-12-16 after the Planner's review: judge a table's name taken after the whole table, and the case names `table.1.column.0.type`; a query's, and it names `query.1.sql`; an append's, and it names `append.0.table`; read the bindings before the append's table, and it names `append.0.binding`; judge a binding's column before the key, and it names `append.0.binding.0.column`; judge a binding's input before its column, and it names `append.0.binding.0.input`; in `src/migration_0077_tests.rs`, `migration_0077_takes_the_next_number`: number the version 2 again, and the migration fails on `schema_version_one_row_per_version`; and in `src/prepare_schema_tests.rs` `a_version_saved_before_todays_rules_loads` fails; `crates/weaver-link/src/schema_file/row.rs`'s `a_two_column_key_is_spelled_as_a_list`: spell the key from its first column, and the spelling differs, and in `src/prepare_rows_tests.rs` `rows_of_a_two_column_key_are_held_under_both`'s second row answers 409; in `src/cycle_schema_tests.rs`, `the_fixed_tables_are_added_from_the_column`: offer an Add whatever is declared, and the disabled one is not found (measured 2026-12-30); `a_table_save_of_a_two_column_key_lands`: read no second key from the form, and the saved key is one column; `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the lay's `routes` check, and Lay schema is not disabled for template 1's version 1, which declares no `routes`; measured 2026-12-27, in `crates/weaver-link/src/schema_file/filter_tests.rs`, `the_fixtures_parse_and_write_back_whole`: leave the search index, or the rules, out of `write::write`, and the fixture holding one writes back without it, as do the forms' saves of `a_forms_save_keeps_the_search_index_and_the_rules` (`src/cycle_schema_tests.rs`), which also fails where `schema_edit::with_table` keeps no index; `each_refusal_of_a_search_index_names_its_member`: drop `search::judge_shadows`, and a table named as an index's shadow parses; `each_refusal_of_a_rule_names_its_member`: carry a payload path of `turn.path`, or drop the check that no append names the table, and that case's file parses; `the_election_with_the_rules_paths_is_bounded`: judge the rendering without what the rules read, and the long rules parse; measured 2026-12-29, in `crates/weaver-link/src/schema_file/access_tests.rs`, `a_table_states_its_access_or_is_read_only`: read an unmarked table as `read` whatever the file lays for it, and the append's file is refused; `what_lands_in_a_table_stays_inside_its_access`: drop the append's check, the write's or the rule's, and that case's file parses; `a_write_takes_what_its_action_needs`: drop the check of a column's type, of one taken twice, of one the agent fills or of the action's needs, and that case's file parses; `write_names_are_unique_and_the_writes_are_bounded`: leave the writes out of the names a rule is judged against, and the rule named as a write parses; `a_rules_table_and_a_fixed_one_take_no_write`: drop either check, and that case's file parses; `the_marks_and_the_writes_are_written_back`: leave the `access` or the writes out of `write::write`, and the file read again differs; `src/cycle_schema_tests.rs`, `the_editor_says_each_tables_access`: keep no `access` in `schema_edit::with_table`, and the saved file loses it |
+| a schema file is the agent's grammar as read (section 6.4): the copy of weaver-types-Spec section 2.1 at WeaverAgent `d8b59a99` is held beside the module and its reserved names, bounds, template 1, nine fixed shapes and that of `queries` are compared with it; a key is one required column or two, named once; a named append binds text columns of a declared table not among the nine, once each, `origin` to `origin`, every other required column but its one integer key, the key refused at a binding as not text, at most 32, its name apart from every query's; `translate-returns` is a boolean; `turn` is reserved; the nine keep their shape and the eight vocabulary tables come together; the election's rendering is at most 8,192 bytes; a file faulty in two places is refused where the agent's parse meets the first; template 1's version 2 takes the template's next number; a stored version is read by the rules of its day, a new save and a lay by today's; a two-column key's row is held under the list of its two values; Add routes and Add the vocabulary tables save the next version in the fixed shape; a table's search index and a trace filter rule are judged as the agent judges them, WeaverAgent's own fixtures held byte for byte, and written back whole by every form's save; a table's `access` is one of four words, read only where unstated and adding where the file lays an append or a rule for it, and an append, a rule and a prepared write each stay inside it; a prepared write takes what its action needs | perturbations, each measured 2026-12-16: in `crates/weaver-link/src/schema_file/tests.rs`, `a_table_named_turn_is_refused`: take `turn` off the reserved list, and the file parses; `a_key_is_one_column_or_two`: take a list of three as two, or drop the named-once check, and the file parses; `each_refusal_of_an_append_names_its_member`: drop, one at a time, the check of a table among the nine, of a text column (the case binding the key is the one that parses, measured again after B1), of a column bound twice, of `origin` bound to `origin`, of every required column bound, of the one integer key, or of a name a query holds, and that case's file parses or is refused elsewhere; `the_appends_are_bounded`: drop the bound, and 33 appends parse; `a_fixed_table_keeps_its_shape`: judge no table's shape, and a changed column parses; `the_eight_come_together_and_routes_alone`: drop the together check, and seven of the eight parse; `the_nine_shapes_are_the_agents_as_read`: type `routes.caller` as text, and the shapes differ from the copy's; `the_elections_rendering_is_bounded`: drop the bound, and the long election parses; `a_query_may_translate_its_returns`: take `translate-returns` off a query's members, and it is refused; `a_saved_version_is_read_by_the_rules_of_its_day`: read a stored version by today's rules, and the version holding `turn` is refused; drop the together rule, and `vocabulary` alone is not refused (measured again 2026-12-16 after the case was split from the shape's); `a_file_faulty_twice_is_refused_where_the_agent_refuses_it`, each measured 2026-12-16 after the Planner's review: judge a table's name taken after the whole table, and the case names `table.1.column.0.type`; a query's, and it names `query.1.sql`; an append's, and it names `append.0.table`; read the bindings before the append's table, and it names `append.0.binding`; judge a binding's column before the key, and it names `append.0.binding.0.column`; judge a binding's input before its column, and it names `append.0.binding.0.input`; in `src/migration_0077_tests.rs`, `migration_0077_takes_the_next_number`: number the version 2 again, and the migration fails on `schema_version_one_row_per_version`; and in `src/prepare_schema_tests.rs` `a_version_saved_before_todays_rules_loads` fails; `crates/weaver-link/src/schema_file/row.rs`'s `a_two_column_key_is_spelled_as_a_list`: spell the key from its first column, and the spelling differs, and in `src/prepare_rows_tests.rs` `rows_of_a_two_column_key_are_held_under_both`'s second row answers 409; in `src/cycle_schema_tests.rs`, `the_fixed_tables_are_added_from_the_column`: offer an Add whatever is declared, and the disabled one is not found (measured 2026-12-30); `a_table_save_of_a_two_column_key_lands`: read no second key from the form, and the saved key is one column; `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the lay's `routes` check, and Lay schema is not disabled for template 1's version 1, which declares no `routes`; measured 2026-12-27, in `crates/weaver-link/src/schema_file/filter_tests.rs`, `the_fixtures_parse_and_write_back_whole`: leave the search index, or the rules, out of `write::write`, and the fixture holding one writes back without it, as do the forms' saves of `a_forms_save_keeps_the_search_index_and_the_rules` (`src/cycle_schema_tests.rs`), which also fails where `schema_edit::with_table` keeps no index; `each_refusal_of_a_search_index_names_its_member`: drop `search::judge_shadows`, and a table named as an index's shadow parses; `each_refusal_of_a_rule_names_its_member`: carry a payload path of `turn.path`, or drop the check that no append names the table, and that case's file parses; `the_election_with_the_rules_paths_is_bounded`: judge the rendering without what the rules read, and the long rules parse; measured 2026-12-29, in `crates/weaver-link/src/schema_file/access_tests.rs`, `a_table_states_its_access_or_is_read_only`: read an unmarked table as `read` whatever the file lays for it, and the append's file is refused; `what_lands_in_a_table_stays_inside_its_access`: drop the append's check, the write's or the rule's, and that case's file parses; `a_write_takes_what_its_action_needs`: drop the check of a column's type, of one taken twice, of one the agent fills or of the action's needs, and that case's file parses; `write_names_are_unique_and_the_writes_are_bounded`: leave the writes out of the names a rule is judged against, and the rule named as a write parses; `a_rules_table_and_a_fixed_one_take_no_write`: drop either check, and that case's file parses; `the_marks_and_the_writes_are_written_back`: leave the `access` or the writes out of `write::write`, and the file read again differs; `src/cycle_schema_tests.rs`, `the_editor_says_each_tables_access`: keep no `access` in `schema_edit::with_table`, and the saved file loses it |
 | the nine tables' rows are judged by their checks, and approved by Approve alone (sections 6.4 and 7.9): a route's position, caller kind, caller range and loop name, a behaviour row's `chains_to` pairs and a rule's `conditions` refused naming the column at a save and an import, an approval in its form; an approval written only by Approve, by an `operator` holder, its form never drawn beside a refused save's fields as typed, a form naming a way back refused 400, as the row's next version with the source `approve`, the role read again in the write, a typed or imported approval refused and an edit saving the row not approved, a CSV header free to leave the approval out; the rows pane warning of what the checks find; Install state refusing a refused value, a row not approved, an empty `routes` and a chained pair no `state_output` row holds; each row sent kept by its place | perturbations, each measured 2026-12-17: `crates/weaver-link/src/schema_file/fixed_rows/tests.rs`, `a_routes_values_are_judged_by_their_column`: admit any `caller` not negative, and 4294967296 passes; judge `loop` for emptiness alone, and `Main` passes; `chains_to_is_a_list_of_pairs`: drop the two-member bound, and a pair carrying `side` passes; `a_rules_conditions_are_two_or_three_on_distinct_sides`: drop the distinct-side check, and two conditions on `gate_input` pass; `an_approval_is_judged_and_never_typed`: drop the typed-approval refusal, and a typed `approved_by` saves; `src/link/state_install/tests.rs`, `install_judges_the_fixed_tables_rows`: drop `approval_stands`'s person check, or its source check, and a route approved by another person, or typed, is sent; drop the empty `routes` refusal, the unchained refusal or the approval refusal, and each such install is sent; `src/prepare_routes_tests.rs`, `approve_needs_the_operator_role`: drop the route's role check, and the refusal is not the role's; drop it and the store's check too, and the approval lands; `a_route_is_approved_by_approve_alone_and_an_edit_clears_it`: keep `0078`'s source check at `typed` and `import`, and the approval is not written; drop `judge_saved` from the row form, and a caller past 4294967295 saves; leave the pane's warnings out, and the warning of the row not approved is not drawn; `src/prepare_move_tests.rs`, `install_state_sends_the_laid_tables_rows_and_keeps_the_save_point`: write no `state_install_row`, and the rows sent are not kept; `src/schema_file/csv.rs`, `an_import_of_routes_is_judged_and_carries_no_approval`: hold the approval's columns required at a save, and the plain route import is refused; drop the header's exemption, and a header without the approval is refused; drop `judge_saved` from the import, and a caller past 4294967295 is imported; `src/prepare_routes_tests.rs`, `approve_is_offered_on_the_values_shown_and_answers_where_pressed`: drop the redraw's condition from the form's, and a stale save's redraw draws Approve; the Details column's `back=loop` and its two perturbations left with the ring at R1 of section 6.5's act (e) (2026-12-24) |
 | the nine tables' rows are judged by every check B1b makes on one row alone (section 6.4): a behaviour row's `receives`, its `window` by what it receives, a `file` receiver, `chains_to` by its kind; a rule's `receives`; for both the side effects, the kind, `saves` with `state-append` and the action fitting its kind; a tool's digest in form and over its `script`, its placement, timeout, and an internal tool's reach and returns; a vocabulary row's part and a noun kind's forms; a setting's name and value; a condition of exactly three members, an approval's time spelled back as read and no leap second; the Approve form drawn for an `operator` holder alone; the rows an install sends written in one statement | perturbations, each measured 2026-12-17: `crates/weaver-link/src/schema_file/fixed_rows/tests.rs`, `a_tools_values_are_judged`: admit a `timeout_ms` of 0, drop the digest's comparison with `script`, judge the digest's form for emptiness alone, admit any placement, drop an internal tool's reach check, or its returns check, and each such tool passes; `a_behaviour_rows_values_are_judged`: admit any `receives`, drop the window's tie to `sentences`, read a negative window as unsigned, drop the file receiver's check, the `chains_to` kind check, the kind's list, `saves` without `state-append`, the action's fit or the side effects' distinctness, and each such row passes; `a_rules_values_are_judged`: admit any rule's `receives`, and `noun` passes; `a_vocabulary_row_and_a_setting_are_judged`: admit any part, a noun kind without `forms`, forms not text, any setting's name or a value of 0, and each passes; `a_rules_conditions_are_two_or_three_on_distinct_sides`: admit a condition of more than three members, and a fourth member passes; `an_approval_is_judged_and_never_typed`: drop the spelling back, and `+026-12-17T01:02:03Z` passes, or the leap second's check, and `23:59:60` passes; `src/prepare_move_tests.rs`, `an_install_keeps_its_rows_sent_in_a_bounded_count_of_statements`: write each row sent in a statement of its own, and the install of 1001 rows passes the bound of 40; `src/prepare_routes_tests.rs`, `approve_needs_the_operator_role`: drop the role from the form's condition, and a `seed` holder without `operator` is shown the Approve form |
 | the agent's laying refusals are said and two of its checks run first (sections 6.4 and 7.9): `tables_refused` naming `check` said with its check of the contract's 30, its column where present and its row by its key from the install sent, counted from 0; a lay refused naming `routes`, or `grammar` at `query.<n>` with the query's name and the page's note of the forms; a row of an appended table holds `origin` `operator`, prefilled, refused otherwise at a save and an import, and at Install state before anything is sent; `routes` holds at most 16 `group` rows, refused at a save, an import and Install state, `uid` rows and another table's `caller_kind` uncounted; rows stored before either rule warned of on the pane; the fake refusing a lay without `routes` at version 9 alone and mirroring the two checks at every version; gate-con's line bound 48,894 octets; a table a rule names left out of Install state, empty or not, and an install refused naming `entries` said with the agent's sentence | perturbations, each measured 2026-12-17: `src/link/client_tests.rs`, `the_gate_request_line_bound_is_48894_octets`: set the bound back to 49,041, and the line one octet past 48,894 is built; `src/prepare_move_tests.rs`, `the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first`: drop the origin check from `StateInstall`, and the note of origin `turn` leaves Install state offered; let the group bound pass one more there, and the page does not name the 17th group route; read the refused row's key one place on in `install_said`, and the sentence names another key; drop the column's note of the query forms, and the column lacks it; `src/cycle_schema_tests.rs`, `the_schema_column_draws_the_library_and_the_parts_and_asks_nothing`: draw the note whatever the file declares, and template 1's column, which declares no append, carries it (both measured 2026-12-30); `src/surfaces/tables_refused.rs`, `a_check_is_said_with_its_row_and_column`: say every check alike, and the spelling check's sentence lacks its words; `a_lay_refusal_names_routes_or_the_query`: read the query's place from 1, and the query `notes`, at `query.1`, is not named; `crates/weaver-link/src/schema_file/fixed_rows/tests.rs`, `an_appended_rows_origin_is_operator`: compare the origin without case, and `Operator` passes; `src/surfaces/prepare_rows.rs`, `appended_only_where_the_version_parses_and_names_it`: read a file that does not parse as appended, and it reads true; `src/surfaces/tables_refused.rs`, `an_unknown_check_keeps_its_name`: look the row up in the first table's keys where none is named, and a key is named; drop the cut, and the 80-character name stands whole; `a_lay_refusal_names_routes_or_the_query`: say any `grammar` refusal as a query's, and `append.0.table` is said; `the_seventeenth_group_route_is_named`: let the bound pass one more, and no 17th is named; `src/prepare_routes_tests.rs`, `an_appended_tables_row_holds_origin_operator`: drop the origin check from `judge_saved`, and the row of origin `turn` saves; prefill no origin, and the new row's field is empty; warn of no stored origin, and the pane lacks the count; `sixteen_group_routes_and_no_more_at_a_save_and_an_import`: refuse a save only past 16 others, and the 17th saves; count no stored group rows at an import, and the file's 17th is taken; `src/link/service_invoker_tests.rs`, `the_fake_mirrors_the_layings_refusals_at_every_version`: require `routes` at every version, and the version 8 lay is refused; judge no origin, and the note of origin `turn` installs; judge no group bound, and the 17th group route installs; `src/link/state_install/tests.rs`, `group_rows_are_counted_in_routes_alone` (measured on CodeRabbit's review of #462): count every appended table's `group` rows at Install state, and the 17th row of a table an append names is refused; measured 2026-12-27, `src/link/state_install/tests.rs`, `a_table_a_rule_fills_is_left_out`, and `src/link/service_invoker_tests.rs`, `an_install_leaves_out_a_rules_table_and_an_entry_of_it_refuses`: send every table of the version laid, and the rule's table is among those sent and the fake refuses the install; `src/surfaces/tables_refused.rs`, `an_entry_refused_is_said_with_admins_sentence`: say the refusal as a seed's, and the sentence is gone; `src/prepare_schema_tests.rs`, `a_search_index_and_a_rule_are_said`: drop the rows pane's note, and the rule's table says nothing; `src/prepare_move_tests.rs`, `a_rules_table_is_left_out_of_the_install_and_said`: send every table, and a stored row under the rule's table refuses the install; leave the rule out of the State lane's reading, and the lane says no rows were sent; measured 2026-12-29, `src/surfaces/tables_refused.rs`, `a_lay_refusal_names_routes_or_the_query`, and `src/prepare_move_tests.rs`, `the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first`: read no place as an older agent's, and a refusal at `write` is said as admin's own words; leave the connector's own refusal as it came, and the page says a malformed frame; `src/link/state_install/tests.rs`, `a_written_tables_rows_are_the_operators`: hold the appends' tables alone to `origin` `operator`, and the row is sent |
@@ -17802,9 +18186,20 @@ ran.
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
 | the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit; `a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes`, hand over the whole file, leave the folder, take the answer of a record that was cut, or wait for a program that never opens the pipe |
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, one that was not kept is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file, or forget the place where the cutting failed; `a_line_that_was_not_kept_is_not_read_though_its_cutting_failed`, read a file whose last line is whole as it stands, or write the newline with the line; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
+| a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
+| once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
+| a stop after any step of a pack's making loses no line and is gone on with, a pack that cannot be made leaves its runs loose, the reason without a word of a run, and no file but one that may hold the only whole copy of a run, a damaged run is not packed, one hand is at an agent's packs at a time, and the loose files go only for a pack that is whole, each at the length that was packed (section 7.13) | perturbations in `src/packing_tests.rs`: `a_stop_after_any_step_is_gone_on_with`, take no notice of a file that was renamed, or name no run's row; `a_pack_that_cannot_be_made_says_why_and_leaves_the_runs`, follow no line's hash, look at no line's number, or leave the files; `the_loose_files_go_for_a_whole_pack_alone`, read no SHA-256, or remove a file of another length; `a_second_try_leaves_a_sealed_pack_alone`, remove the files before the row is looked at; `a_run_of_no_lines_is_packed`, open the file of every run; `a_pack_that_is_not_there_gives_its_runs_back`, take a loose file by its length alone, leave a file that is another, or refuse a pack that step 7 was done for; `a_pack_that_is_not_made_costs_no_line`, take every file for one that is not needed, or for one that is; `one_hand_is_at_an_agents_packs_at_a_time`, take the folder without its lock; `a_runs_numbers_and_its_last_line_are_followed`, follow the next number alone, take one too low, look at no hole, or name no hash after the run; `a_stop_is_heard_in_the_first_run`, open every run's file before the first is read, or count a run's bytes with no look at the stop; and `an_open_run_and_a_broken_one_are_not_begun`, begin either |
+| a replay's stream is the program's own, up to its turn and no further, under a name drawn for it alone, its size and digest are of the bytes that cross in parts of 1 MiB, and none of its words stand on a disk, in a log or in an error (section 7.15) | perturbations in `src/replay_stream_tests.rs`: `a_stream_is_made_up_to_its_turn`, hand the conversation over alone, draw no name, take one turn more, name the digest of other bytes, or write the text where the stream is logged; `a_stream_that_is_not_made_says_why`, read a turn's number where there is none; and `a_stream_is_cut_as_the_link_says`, cut parts of another size |
+| a replay crosses the link one part at a time (section 7.16): the ask names the stream's size and digest, a part goes only once the count before it is held, a `show` goes between two parts, a count that no part made closes the connection, and nothing is owed after the answer | perturbations: in `src/replay_ask_tests.rs` `the_parts_go_one_at_a_time`, take a count that no part made, send two parts at once, send the first part again, or name another digest, and `an_answer_that_is_none_is_followed`, keep the stream after its answer; and in `src/link/replay_crossing.rs` `a_part_held_too_late_gets_no_other`, leave the time unread |
+| a replay is asked as the link says (section 7.16): only of an admin-con that stated `replay` and whose ceiling and the person's grant hold the line, with the run, the turn, the bytes and the digest beside its first record and none of its words, `replaying` taken only where it names what was sent, the same stream once more after `not_started` and one made anew after a refusal of the stream, what the root program says beside its word in no alert, a lost answer settled by the agent's next `show`, and the word given to an unedited `operator` alone (section 2.13) | perturbations: in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, name another digest in the record; `a_replay_is_not_asked_where_none_can_be`, ask an admin-con that did not state the word; `a_replay_is_not_begun_without_its_grant`, leave the grant to the ask; `an_answer_that_names_another_replay_is_not_taken`, take any `replaying`; `an_answer_that_is_none_is_followed`, ask no second time, read a lost answer as a refusal, take any replay that stands for ours, take no unload or any run's for the replay's, or make a stream with no plan; and `a_stream_that_was_refused_is_made_anew`, send the same stream again, keep the refusal's `stderr`, or leave out the name of the replay that stands; in `src/surfaces/analysis_replay.rs` `every_answer_is_read_as_the_link_says`, read `unknown` as a refusal, or `not_started` as lost; in `src/replay_ask.rs` `an_answer_says_whether_a_replay_stands`, read a member that does not read as none; and in `src/verbs_tests.rs` `the_plain_forms_never_offer_or_take_the_loops_lines`, count the line among the plain verbs, and in `src/store/identity_tests.rs` `the_unedited_operator_gains_a_replays_line_and_an_edited_one_is_left`, give the word to a narrowed or a widened `operator` |
+| one replay is made at a time in the whole server (section 7.16): a second is told so whichever agent it is for, and the place is free after the answer | perturbations: in `src/replay_ask.rs` `one_replay_has_the_place`, give a place for each agent, or give none back; and in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, keep the place |
+| a person asks for a replay on a page, is told first that the agent is unloaded, reads each step once it happened and how the replay ended, and loads the agent again on a press of its own; nothing is unloaded for a turn that cannot be replayed, the conversation in progress is replayed once its trace has its end, no press stops a replay that its page did not show, and no message is offered while a replay stands (sections 6.8 and 7.16) | perturbations: in `src/replay_page_tests.rs` `a_replay_is_asked_followed_and_the_agent_loaded_again`, count any session's turn, take no outcome from the trace, send the page again where nothing changed, leave Talk its composer, load without the unload, forget the outcome at the unload, or leave the page of Talk without its composer once the replay is gone; `nothing_is_replayed_where_the_agent_stays_up`, go on after an unload that stopped, offer the button without the grant of the replay or of the unload, or take the press without the unload's; `the_conversation_in_progress_can_be_replayed`, refuse every trace with no end, wait for none after the unload, or let any open trace through; `an_old_page_stops_no_replay`, unload whatever stands for a new replay, or for a load whose page showed another, answer a double press with a refusal, load without the grant, or ask no `show` when the page is opened; `what_the_last_acts_came_to_is_told_as_it_was`, keep a failed load on the page once the agent runs or tell it again after the next unload, tell a load that went through after a later one, begin a replay while the agent is being loaded, tell the outcome before as the last one's, take no line after the unload, or count each closed turn as one more; `a_page_of_an_agent_that_was_down_unloads_nothing`, unload whatever the press says, or leave out that the appliance is away; and in `src/surfaces/analysis_replaying.rs` `every_outcome_has_its_sentence`, read one that could not be judged as a difference |
+| a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; `a_marks_answer_offers_no_message_that_nobody_wrote`, offer it by the turn's place alone; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
+| a replay stands under the conversation that it was made from and under no other, with what the analysis program says that it came to and no word that it wrote; one that has not ended is not judged, and past three the page says where the older ones are (section 6.7) | perturbations: in `src/replay_under_tests.rs` `a_replay_stands_under_its_conversation`, list the replays under every conversation, judge one that has not ended, keep a dropped one, take one that played on, say nothing of the older ones, or hand the program the conversation first; and in `src/surfaces/analysis_replayed.rs` `every_state_has_its_sentence`, read one that could not be judged as a difference, or say nothing of one that nothing ties |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_yes_is_to_the_words_that_were_shown`, take a mark back without the words that its boxes did not show, or take any yes as one to all words; `a_list_without_the_others_marks_says_so`, say nothing of an ask that failed; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
 | a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; `no_mark_is_made_while_a_drop_is_on_its_way`, let the run be marked once the drop is asked, or refuse for any run that goes; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
+| a replay's trace is stored as every run's is and shown as no conversation: a run's row says that it is one, by its name on any line, by its own `replay.opened` or `replay.identity` or by the `built_from` of its `load`, with the run and the turn it was made from; the Analysis tab's list, a conversation's address, the past talk and the word that a state stopped pass it over, the live window takes no line of a run that is fed again but its `load` and its `unload`, no alert says that its load lost anything, and the trace store page lists it and says what it replays (sections 6.7 and 7.13) | perturbations: in `src/trace_facts_tests.rs` `a_replay_is_told_from_a_conversation`, look at no name, or take no `replay.opened` or no `built_from`; in `src/link/catch_tests.rs` `a_replay_is_stored_and_is_no_conversation`, leave a replay in the newest runs, in the run called by a name or in the state that stopped, or give the live window every event, or none that is played on; `at_start_a_replays_lines_are_taken_again_and_not_shown_live`, give the window every event; in `src/workbench_talk_tests.rs` `a_lost_memory_is_said_until_the_next_load`, let a replay end the loss for good, or not while it stands; in `src/entries_tests.rs` `a_reset_load_raises_data_lost_once`, raise it for a replay's load; in `src/analysis_tab_tests.rs` `a_replay_is_not_listed`, leave it in the newest runs; and in `src/trace_settings_tests.rs` `the_store_page_says_that_a_run_is_a_replay`, say nothing of it |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

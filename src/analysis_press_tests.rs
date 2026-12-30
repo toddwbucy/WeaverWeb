@@ -72,7 +72,8 @@ pub(crate) fn stood_in(o: &mut Operated, program: &std::path::Path, body: &str) 
         o.rig.trace_store(),
         crate::marks::Marks::at(o.rig.marks_dir()),
     );
-    o.rig.app = crate::surfaces::analysis::routes(seams).with_state(o.rig.store().clone());
+    o.rig.app = crate::surfaces::analysis::routes(seams, o.rig.listener.clone())
+        .with_state(o.rig.store().clone());
 }
 
 pub(crate) async fn pressed(o: &Operated, fields: &[(&str, &str)]) -> String {

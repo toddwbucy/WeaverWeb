@@ -239,7 +239,7 @@ pub(super) struct MarksView {
     pub failed: Option<String>,
     pub question: Option<Question>,
     /// Whether the turn can be replayed, where it is marked so.
-    pub plan: Option<String>,
+    pub plan: Option<super::analysis_plan::Planned>,
     pub others: Vec<Other>,
 }
 

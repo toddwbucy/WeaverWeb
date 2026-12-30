@@ -59,8 +59,8 @@ const FAST: Backoff = Backoff {
 /// **One agent's box, as the install lays it**: the fake service and its
 /// relay, admin-con's config in a temporary directory, and admin-con run
 /// as the binary runs it, its invoker chosen by the config.
-struct Laid {
-    service: FakeService,
+pub(crate) struct Laid {
+    pub(crate) service: FakeService,
     _relay: FakeRelay,
     _dir: tempfile::TempDir,
     stop: tokio::sync::watch::Sender<bool>,
@@ -79,6 +79,11 @@ impl Drop for Laid {
 /// the service granting `grants`; `speaking` false lays no service socket,
 /// so admin-con runs with no verbs and states no capability.
 async fn lay(config: &str, grants: &[&str], speaking: bool) -> Laid {
+    lay_over(config, FakeService::start(grants, "unloaded"), speaking).await
+}
+
+/// As [`lay`], over a service that the test made.
+pub(crate) async fn lay_over(config: &str, service: FakeService, speaking: bool) -> Laid {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -87,7 +92,6 @@ async fn lay(config: &str, grants: &[&str], speaking: bool) -> Laid {
     std::fs::write(&trace, "").unwrap();
     let mut relay = FakeRelay::new(&trace);
     relay.start();
-    let service = FakeService::start(grants, "unloaded");
     service.with(|s| s.relay = Some(relay.socket.clone()));
     let mut table: toml::Table = config.parse().unwrap();
     let key = table.remove("key").unwrap();

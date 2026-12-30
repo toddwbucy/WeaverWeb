@@ -113,7 +113,8 @@ the same point in time as the trace store.
 the first dump:
 
 1. **A Postgres role named as the server's account**, which can read every table and
-   sequence of the server's database: pg_dump takes `SELECT` on each. The role that owns
+   sequence of the server's database: pg_dump takes `SELECT` on each, and `USAGE` on the
+   schema `trace`, which holds the trace's tables. The role that owns
    the store's tables has it, and that is this role wherever the server itself reaches
    Postgres over the local socket, since the server makes every table at its start. Where
    the server connects as another role, make this role a member of that one. The dump

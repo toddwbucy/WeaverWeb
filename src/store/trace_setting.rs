@@ -162,7 +162,7 @@ impl Store {
             "SELECT agent_id, on_full, buffer, version, set_by, set_at, asked_at, \
              answered_on_full, answered_buffer, answered_ceiling, answered_at, outcome, \
              outcome_record, outcome_at, refused_word, refused_ceiling \
-             FROM trace_setting WHERE agent_id = $1",
+             FROM trace.setting WHERE agent_id = $1",
         )
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
@@ -175,7 +175,7 @@ impl Store {
     /// landing of the ask meets a row that does not yet name it.
     pub async fn trace_asked(&self, agent: &AgentId, record: &str) -> anyhow::Result<()> {
         sqlx::query(
-            "INSERT INTO trace_setting (agent_id, asked_record, asked_at) \
+            "INSERT INTO trace.setting (agent_id, asked_record, asked_at) \
              VALUES ($1, $2, clock_timestamp()) \
              ON CONFLICT (agent_id) DO UPDATE \
              SET asked_record = EXCLUDED.asked_record, asked_at = EXCLUDED.asked_at",
@@ -207,7 +207,7 @@ impl Store {
             anyhow::bail!("a test fault refused the answer's landing");
         }
         sqlx::query(
-            "UPDATE trace_setting SET answered_on_full = $2, answered_buffer = $3, \
+            "UPDATE trace.setting SET answered_on_full = $2, answered_buffer = $3, \
              answered_ceiling = $4, answered_at = clock_timestamp(), \
              outcome = CASE WHEN asked_record = $5 THEN 'answered' ELSE outcome END, \
              outcome_record = CASE WHEN asked_record = $5 THEN asked_record \
@@ -240,7 +240,7 @@ impl Store {
         ceiling: Option<u64>,
     ) -> anyhow::Result<()> {
         sqlx::query(
-            "UPDATE trace_setting SET outcome = 'refused', outcome_record = asked_record, \
+            "UPDATE trace.setting SET outcome = 'refused', outcome_record = asked_record, \
              outcome_at = clock_timestamp(), refused_word = $3, refused_ceiling = $4 \
              WHERE agent_id = $1 AND asked_record = $2",
         )
@@ -260,7 +260,7 @@ impl Store {
     /// alone.
     pub async fn trace_faulted(&self, agent: &AgentId, record: &str) -> anyhow::Result<()> {
         sqlx::query(
-            "UPDATE trace_setting SET outcome = 'unconfirmed', outcome_record = asked_record, \
+            "UPDATE trace.setting SET outcome = 'unconfirmed', outcome_record = asked_record, \
              outcome_at = clock_timestamp(), refused_word = NULL, refused_ceiling = NULL \
              WHERE agent_id = $1 AND asked_record = $2",
         )
@@ -277,7 +277,7 @@ impl Store {
     /// was written.
     pub async fn trace_unconfirmed(&self, agent: &AgentId, record: &str) -> anyhow::Result<bool> {
         let done = sqlx::query(
-            "UPDATE trace_setting SET outcome = 'unconfirmed', outcome_record = $2, \
+            "UPDATE trace.setting SET outcome = 'unconfirmed', outcome_record = $2, \
              outcome_at = clock_timestamp(), refused_word = NULL, refused_ceiling = NULL \
              WHERE agent_id = $1 AND asked_record = $2 \
              AND outcome_record IS DISTINCT FROM $2",
@@ -326,14 +326,14 @@ pub async fn change(
     // **A first change makes the row or moves one an ask made**, at
     // version 0 alone; a later one moves the version it read.
     let sql = if version == 0 {
-        "INSERT INTO trace_setting (agent_id, on_full, buffer, version, set_by, set_at, set_record) \
+        "INSERT INTO trace.setting (agent_id, on_full, buffer, version, set_by, set_at, set_record) \
          VALUES ($1, $2, $3, 1, $4, clock_timestamp(), $5) \
          ON CONFLICT (agent_id) DO UPDATE SET on_full = EXCLUDED.on_full, \
-         buffer = EXCLUDED.buffer, version = trace_setting.version + 1, \
+         buffer = EXCLUDED.buffer, version = setting.version + 1, \
          set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at, set_record = EXCLUDED.set_record \
-         WHERE trace_setting.version = $6"
+         WHERE setting.version = $6"
     } else {
-        "UPDATE trace_setting SET on_full = $2, buffer = $3, version = version + 1, \
+        "UPDATE trace.setting SET on_full = $2, buffer = $3, version = version + 1, \
          set_by = $4, set_at = clock_timestamp(), set_record = $5 \
          WHERE agent_id = $1 AND version = $6"
     };

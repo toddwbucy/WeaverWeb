@@ -111,26 +111,28 @@ fn console_fingerprint(authority: &Authority) -> String {
     pair_code::grouped(&authority.fingerprint())
 }
 
-/// Every table of the store, each as a digest of its rows: what a write of
-/// any kind would change.
+/// Every table of the store, in every schema of ours, each as a digest of its
+/// rows: what a write of any kind would change.
 async fn every_table(rig: &Rig) -> Vec<(String, String)> {
-    let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT table_name::text FROM information_schema.tables
-          WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-          ORDER BY table_name",
+    let tables: Vec<(String, String)> = sqlx::query_as(
+        "SELECT table_schema::text, table_name::text FROM information_schema.tables
+          WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+            AND table_type = 'BASE TABLE'
+          ORDER BY table_schema, table_name",
     )
     .fetch_all(&rig.fresh.store.pool)
     .await
     .unwrap();
     let mut digests = Vec::new();
-    for table in tables {
+    for (schema, table) in tables {
         let digest: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '') FROM \"{table}\" t"
+            "SELECT coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '') \
+             FROM \"{schema}\".\"{table}\" t"
         )))
         .fetch_one(&rig.fresh.store.pool)
         .await
         .unwrap();
-        digests.push((table, digest));
+        digests.push((format!("{schema}.{table}"), digest));
     }
     digests
 }

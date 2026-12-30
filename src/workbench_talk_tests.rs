@@ -949,7 +949,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     let _gate = dial_gate(&o).await;
     state_is(&o, "idle").await;
     sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place) \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place) \
          VALUES ('tf-00000000000000f1', $1, '00000000000000f1', 1)",
     )
     .bind(&o.karl)
@@ -958,7 +958,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     .unwrap();
     let begins = async |run_n: i64| {
         sqlx::query(
-            "INSERT INTO trace_run (feed_id, run_n, first_prev, last_n) \
+            "INSERT INTO trace.run (feed_id, run_n, first_prev, last_n) \
              VALUES ('tf-00000000000000f1', $1, repeat('0', 64), $1 + 6)",
         )
         .bind(run_n)
@@ -974,7 +974,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     assert!(page.contains(r#"id="talk-lost""#), "{page}");
     assert!(!page.contains("memory lost"), "{page}");
 
-    sqlx::query("UPDATE trace_run SET state_lost = 5 WHERE run_n = 2")
+    sqlx::query("UPDATE trace.run SET state_lost = 5 WHERE run_n = 2")
         .execute(&s.pool)
         .await
         .unwrap();
@@ -1020,7 +1020,7 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     // **The agent reads loaded before the catalog names its new run**: the
     // window's run says that the loss is over.
     state_is(&o, "idle").await;
-    sqlx::query("UPDATE trace_run SET run_id = 'run-1' WHERE run_n = 2")
+    sqlx::query("UPDATE trace.run SET run_id = 'run-1' WHERE run_n = 2")
         .execute(&s.pool)
         .await
         .unwrap();

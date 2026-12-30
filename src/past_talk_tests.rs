@@ -43,7 +43,7 @@ impl Rig {
     async fn feed(&self, tag: &str, place: i32) -> String {
         let id = format!("tf-{tag:0>16}");
         sqlx::query(
-            "INSERT INTO trace_feed (feed_id, agent_id, instance, place, joined) \
+            "INSERT INTO trace.feed (feed_id, agent_id, instance, place, joined) \
              VALUES ($1, $2, $3, $4, CASE WHEN $4 > 1 THEN 'joined' END)",
         )
         .bind(&id)
@@ -74,7 +74,7 @@ impl Rig {
         committed: u64,
     ) {
         sqlx::query(
-            "INSERT INTO trace_run (feed_id, run_n, started, first_prev, last_n, closed, \
+            "INSERT INTO trace.run (feed_id, run_n, started, first_prev, last_n, closed, \
              file_bytes) VALUES ($1, $2, NULLIF($3, ''), repeat('0', 64), $2, true, $4)",
         )
         .bind(feed)
@@ -366,7 +366,7 @@ async fn a_dropped_run_is_skipped() {
     .await
     .unwrap();
     sqlx::query(
-        "UPDATE trace_run SET dropped_by = $1, dropped_at = now(), \
+        "UPDATE trace.run SET dropped_by = $1, dropped_at = now(), \
          dropped_record = 'au-00000000000000d1' WHERE run_n = 9",
     )
     .bind(person)
@@ -541,7 +541,7 @@ async fn an_agent_with_no_rows_has_an_empty_past() {
 pub(crate) async fn two_runs(store: &crate::store::Store, dir: &std::path::Path, agent: &str) {
     let feed = "tf-00000000000000f1";
     sqlx::query(
-        "INSERT INTO trace_feed (feed_id, agent_id, instance, place) \
+        "INSERT INTO trace.feed (feed_id, agent_id, instance, place) \
          VALUES ($1, $2, '00000000000000f1', 1)",
     )
     .bind(feed)
@@ -560,7 +560,7 @@ pub(crate) async fn two_runs(store: &crate::store::Store, dir: &std::path::Path,
         .replace(r#""run":"r""#, &format!(r#""run":"r-{word}""#));
         assert!(bytes.contains(word) && bytes.contains(&format!("r-{word}")));
         sqlx::query(
-            "INSERT INTO trace_run (feed_id, run_n, started, first_prev, last_n, closed, \
+            "INSERT INTO trace.run (feed_id, run_n, started, first_prev, last_n, closed, \
              file_bytes) VALUES ($1, $2, '2026-12-28T17:00:00Z', repeat('0', 64), $2, true, $3)",
         )
         .bind(feed)

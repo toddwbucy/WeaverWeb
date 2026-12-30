@@ -157,6 +157,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/reading.rs", "turn_shown", Join),  // a turn's answer, 202
     ("src/surfaces/trace_settings.rs", "landed_within", Join), // the trace setting's answer
     ("src/surfaces/trace_settings.rs", "drop_run", Join), // the catch's writer, which takes the drop past the page's wait
+    ("src/trace_reader.rs", "stopped_within", Channel), // the server's stop, seen in the reader's rest
 ];
 
 /// The calls as the list holds them and as the scan finds them agree, file

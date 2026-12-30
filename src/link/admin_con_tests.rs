@@ -10,9 +10,9 @@ use super::admin_service::{LogEvent, Purpose, word};
 use super::entries::Entries;
 use super::fake_relay::FakeRelay;
 use super::frames::{Plane, Principal, VerbFault, VerbOutcome};
-use super::listener::{Listener, VerbError};
+use super::listener::{Asker, Listener, VerbError};
 use super::relay::Dial;
-use super::tests::{Lab, SILENCE, SOON, lab_config, operator, saved_install};
+use super::tests::{Lab, SILENCE, SOON, lab_config, on_record, operator, saved_install};
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
 use serde_json::json;
@@ -148,11 +148,22 @@ pub(super) async fn verb(
     id: &AgentId,
     verb: &str,
 ) -> Result<VerbOutcome, VerbError> {
+    // The tests' driving asks are a person's, holding `operator` on
+    // the agent: the server asks `show` only (Spec 2.13).
+    let asker = operator(listener.store(), id).await;
+    verb_by(listener, &asker, id, verb).await
+}
+
+/// [`verb`] by a person made before it, for a test that times the ask.
+async fn verb_by(
+    listener: &Listener,
+    asker: &Asker,
+    id: &AgentId,
+    verb: &str,
+) -> Result<VerbOutcome, VerbError> {
     tokio::time::timeout(
         Duration::from_secs(20),
-        // The tests' driving asks are a person's, holding `operator` on
-        // the agent: the server asks `show` only (Spec 2.13).
-        listener.verb_for_person(&operator(listener.store(), id).await, id, verb),
+        listener.verb_for_person(asker, id, verb),
     )
     .await
     .unwrap_or_else(|_| panic!("the verb {verb} was never answered"))
@@ -689,7 +700,11 @@ async fn one_verb_runs_at_a_time() {
     let listener = lab.listener.clone();
     let asked = id.clone();
     let slow = tokio::spawn(async move { verb(&listener, &asked, "show").await });
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    let until = tokio::time::Instant::now() + SOON;
+    while invoker.ran().len() < 2 {
+        assert!(tokio::time::Instant::now() < until, "the verb never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     invoker.set_state("unloaded");
     let fast = verb(&lab.listener, &id, "show").await;
     slow.await.unwrap().unwrap();
@@ -1126,6 +1141,8 @@ async fn a_verb_still_waiting_at_shutdown_is_answered_not_started() {
     })
     .await;
 
+    let person = operator(lab.listener.store(), &id).await;
+    let waits = person.person_id.clone();
     invoker.script(Step {
         delay: Duration::from_millis(1500),
         ..Step::default()
@@ -1140,7 +1157,8 @@ async fn a_verb_still_waiting_at_shutdown_is_answered_not_started() {
     }
     let listener = lab.listener.clone();
     let asked = id.clone();
-    let queued = tokio::spawn(async move { verb(&listener, &asked, "show").await });
+    let queued = tokio::spawn(async move { verb_by(&listener, &person, &asked, "show").await });
+    on_record(lab.listener.store(), &waits, &id).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     con.stop().await;
 
@@ -1175,10 +1193,13 @@ async fn a_verb_still_draining_at_a_stop_is_answered_not_started() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
+    let person = operator(lab.listener.store(), &id).await;
+    let waits = person.person_id.clone();
     trace.relay.hold(true);
     let listener = lab.listener.clone();
     let asked = id.clone();
-    let pending = tokio::spawn(async move { verb(&listener, &asked, "show").await });
+    let pending = tokio::spawn(async move { verb_by(&listener, &person, &asked, "show").await });
+    on_record(lab.listener.store(), &waits, &id).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let Running { stop, task, .. } = con;
     let _ = stop.send(true);

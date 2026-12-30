@@ -409,6 +409,48 @@ fn a_hold_is_asked_again_by_one_press_at_a_time() {
     assert_eq!(holds.still_asking(&ag, RUN, TURN, refuse), Still::Cleared);
 }
 
+/// **A refusal that was sent stands before every release pressed before
+/// it** (Spec 7.10): the answers are judged by the order of their presses,
+/// under one lock with their sending; a release pressed after the refusal is
+/// sent, though an earlier refusal is sent again after it; and the same hold
+/// read again from a replay keeps the order.
+///
+/// Perturbation (measured 2026-12-30): let the hold read again begin its
+/// numbers anew, and the release goes out behind the refusal.
+#[test]
+fn a_release_is_judged_at_its_frame_against_the_refusals_sent() {
+    let holds = Holds::default();
+    let ag = agent();
+    assert_eq!(holds.press(&ag, RUN, TURN), 0, "no hold in view");
+    holds.observe(&ag, read(&held_record(), at(1)));
+    let sent = |answer, press| {
+        let mut left = false;
+        let said = holds.sending(&ag, (RUN, TURN), answer, press, || left = true);
+        assert_eq!(said, left, "it says whether the frame left");
+        said
+    };
+    let [early, refusal, late] = [(); 3].map(|()| holds.press(&ag, RUN, TURN));
+    assert_eq!((early, refusal, late), (1, 2, 3));
+    assert!(sent(HeldAnswer::Release, early));
+    assert!(!holds.overtaken(&ag, RUN, TURN, early));
+    let Start::Started(asking) = holds.start_asking(&ag, RUN, TURN, HeldAnswer::Release) else {
+        panic!("the release is asked again");
+    };
+    assert!(sent(HeldAnswer::Refuse, refusal));
+    assert_eq!(
+        holds.still_asking(&ag, RUN, TURN, asking),
+        Still::Superseded(HeldAnswer::Refuse)
+    );
+    assert!(holds.overtaken(&ag, RUN, TURN, early));
+    assert!(!sent(HeldAnswer::Release, early));
+    assert!(sent(HeldAnswer::Release, late), "a new word");
+    assert!(sent(HeldAnswer::Refuse, refusal), "asked again");
+    assert!(sent(HeldAnswer::Release, late), "and still a new word");
+    holds.observe(&ag, read(&held_record(), at(2)));
+    assert!(!sent(HeldAnswer::Release, early), "the hold read again");
+    assert_eq!(holds.press(&ag, RUN, TURN), 4);
+}
+
 /// **The deadline as the panel says it, and how long the server asks
 /// again**: the wall time to the second in UTC, lapsed past it, and asked
 /// again until 30 s past it by the agent's clock and, where the record

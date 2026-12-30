@@ -74,8 +74,8 @@ required-features = ["passkeys", "enrollment", "schema"]
 # tool reads by the connectors' own reader (the brief of 2026-12-29). They are
 # WeaverAgent's, taken at one exact commit, which these two lines and the two
 # under `[dev-dependencies]` name alike.
-weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d" }
-weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d" }
+weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "1340e8a5dad4af704c0c33f714e992260c1c95e2" }
+weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "1340e8a5dad4af704c0c33f714e992260c1c95e2" }
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 askama = "0.14"
@@ -209,8 +209,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 ring = "0.17"
 
 [dev-dependencies]
-weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d", features = ["stand-ins"] }
-weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "855584e0f94215f443608e306dfb6c09f3bbd06d", features = ["stand-ins"] }
+weaver-link = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "1340e8a5dad4af704c0c33f714e992260c1c95e2", features = ["stand-ins"] }
+weaver-connectors = { git = "https://github.com/toddwbucy/WeaverAgent", rev = "1340e8a5dad4af704c0c33f714e992260c1c95e2", features = ["stand-ins"] }
 # A software authenticator for the passkey ceremonies' tests (act 11, PR 4b):
 # its soft passkey adds six crates beyond what webauthn-rs brings, none of
 # them in a build that is not a test's.

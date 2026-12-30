@@ -3178,7 +3178,16 @@ impl Listener {
         }
     }
 
-    /// Resolves with why, once the listener has halted itself.
+    /// The monitor's own end, which is a halt's, seen without waiting on
+    /// [`Listener::halted`].
+    #[cfg(test)]
+    pub(crate) async fn monitor_ended(&self) {
+        let monitor = self.inner.monitor.lock().unwrap().take();
+        let _ = monitor.expect("the monitor is taken once").await;
+    }
+
+    /// Resolves with why, once the listener has halted itself, or at once
+    /// where it has already.
     pub async fn halted(&self) -> String {
         let mut rx = self.inner.halted.subscribe();
         loop {
@@ -6509,11 +6518,13 @@ impl Inner {
     }
 
     /// Stop everything: no more accepts, every live connection closed,
-    /// and `halted` set with why. Nothing is reacquired.
+    /// and `halted` set with why, whoever waits for it yet: a plain `send`
+    /// keeps nothing where nobody does, and the server's process waits only
+    /// once its other doors stand. Nothing is reacquired.
     async fn halt(&self, why: String) {
         tracing::error!("the listener halts: {why}");
         self.quiesce().await;
-        let _ = self.halted.send(Some(why));
+        self.halted.send_replace(Some(why));
     }
 
     /// Stop accepting and notifying, tell every connection task to end
@@ -6542,7 +6553,8 @@ impl Inner {
             worker.abort();
             let _ = worker.await;
         }
-        let _ = self.halting.send(true);
+        // Kept for a connection's task that has yet to look (see `halt`).
+        self.halting.send_replace(true);
         let closes: Vec<watch::Sender<bool>> = self
             .live
             .lock()

@@ -483,13 +483,28 @@ async fn an_answer_that_is_none_is_followed() {
     assert!(frames.is_empty(), "{frames:?}");
 }
 
-/// The trace tells an unload of an earlier run, which changes nothing, and the
-/// replay's own, after which none stands.
+/// The trace tells an unload of an earlier run and of an earlier replay, which
+/// change nothing, and the replay's own, after which none stands.
 async fn unloads(o: &mut Operated) {
     let mut seen = o.rig.listener.replays_seen();
     let agent = id(o);
-    assert!(matches!(seen.borrow()[&agent].replay, Named::Stands(_)));
-    for (seq, run) in [(1, "r"), (2, "r-replay")] {
+    let Named::Stands(stands) = seen.borrow()[&agent].replay.clone() else {
+        panic!("none stands");
+    };
+    // The agent names the run that stands.
+    let (listener, of) = (o.rig.listener.clone(), agent.clone());
+    let heard = tokio::spawn(async move { listener.verb(&of, "show").await });
+    let ToClient::Verb { id, .. } = next(o).await else {
+        panic!("a show is due");
+    };
+    let source = json!({"session": "garden", "run": THIRD, "through": 2});
+    let replay = json!({"session": stands.session, "source": source, "turns": 2, "done": 0,
+                        "outcome": null});
+    let state = json!({"kind": "state", "state": "active", "load": {"run": "r-replay"},
+                       "replay": replay});
+    says(o, id, Ok(answer("show", state, 0))).await;
+    assert!(heard.await.unwrap().is_ok());
+    for (seq, run) in [(1, "r"), (2, "r-before-replay"), (3, "r-replay")] {
         let raw = json!({"kind": "unload", "run": run, "wall_ms": 1, "payload": {}});
         let event = TraceEvent {
             seq,
@@ -513,7 +528,7 @@ async fn unloads(o: &mut Operated) {
         o.admin_con.send(frame).await;
         // The acknowledgement comes once the line is taken.
         while !matches!(o.admin_con.recv().await, Some(ToClient::Ack { .. })) {}
-        if run == "r" {
+        if run != "r-replay" {
             assert!(matches!(seen.borrow()[&agent].replay, Named::Stands(_)));
         }
     }
@@ -572,4 +587,37 @@ async fn a_stream_that_was_refused_is_made_anew() {
     let lost = |step: &Step| matches!(step, Step::Lost);
     let lost = tokio::time::timeout(Duration::from_secs(10), report.step.wait_for(lost)).await;
     assert!(lost.is_ok(), "the answer is lost with its connection");
+}
+
+/// **A line of a talk that plays on is told of the run that stands alone**: two
+/// that go on from one conversation have its session both, and a late end of the
+/// first says nothing of the second. Where the agent named no run, only the
+/// agent says how it comes out.
+///
+/// Perturbations: know the line by its session; or take any where the agent
+/// named no run.
+#[test]
+fn a_late_line_of_an_earlier_talk_certifies_no_later_one() {
+    let source = json!({"session": "garden", "run": "r", "through": 1});
+    let stands = json!({"session": "garden", "source": source, "turns": 1, "done": 0,
+                        "outcome": null});
+    let of = |run: Option<&str>| {
+        let stands = serde_json::from_value(stands.clone()).unwrap();
+        Seen::after(None, Named::Stands(stands), run.map(str::to_owned))
+    };
+    let closed = |run: &str| {
+        json!({"session": "garden", "run": run,
+               "payload": {"outcome": {"kind": "certified"}}})
+    };
+    let told = |seen: Seen, run: &str| seen.told(Some("replay.closed"), &closed(run));
+    assert_eq!(told(of(Some("b-play-on")), "a-play-on"), None);
+    assert_eq!(told(of(None), "a-play-on"), None);
+    let own = told(of(Some("b-play-on")), "b-play-on").expect("its own line");
+    assert!(matches!(&own.replay, Named::Stands(stands) if stands.talks()));
+
+    // After its unload as well.
+    let ended = Seen::after(Some(&of(Some("b-play-on"))), Named::None, None);
+    assert_eq!(told(ended.clone(), "a-play-on"), None);
+    let ended = told(ended, "b-play-on").and_then(|seen| seen.ended);
+    assert!(ended.is_some_and(|stands| stands.talks()));
 }

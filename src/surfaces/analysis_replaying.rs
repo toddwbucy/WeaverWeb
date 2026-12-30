@@ -162,6 +162,8 @@ struct ReplayPage {
     admin: bool,
     chrome: super::Chrome,
     agent: String,
+    /// Why a press was not taken, and the message that came with it.
+    refused: Option<(String, Option<String>)>,
     now: Now,
     go: Go,
     swapped: bool,
@@ -225,15 +227,20 @@ impl Page {
             let (row, view) = self.view(&store, &session.person_id, &id, &ask).await?;
             Ok::<_, anyhow::Error>((admin, chrome, row, view))
         };
-        let (admin, chrome, row, mut view) = match read.await {
+        let (admin, chrome, row, view) = match read.await {
             Ok(read) => read,
             Err(e) => return fault(e),
         };
         let mut status = StatusCode::OK;
-        if let Some((of, why)) = refused {
+        // **It stands beside what the page reads again**, so that it stays while
+        // another replay moves there. A message that no box holds stays with it.
+        let refused = refused.map(|(of, why)| {
             status = of;
-            view.said.insert(0, plain(&why));
-        }
+            let held = [&view.words, &view.unsent];
+            let words = ask.words.as_ref().map(|words| words.0.clone());
+            let words = words.filter(|w| !w.trim().is_empty() && !held.contains(&&Some(w.clone())));
+            (plain(&why), words)
+        });
         let (now, go) = Now::of(&id, &ask, view);
         let page = ReplayPage {
             here: if admin { "workbench" } else { "agents" },
@@ -241,6 +248,7 @@ impl Page {
             admin,
             chrome,
             agent: row.name,
+            refused,
             now,
             go,
             swapped: false,
@@ -515,10 +523,6 @@ impl Page {
             }
             view
         };
-        // A press that was refused where the page has no box for its words.
-        if view.words.is_none() && view.unsent.is_none() {
-            view.unsent = ask.words.clone().map(|words| words.0);
-        }
         view.shown = token(stands);
         let of = match (stands, &report) {
             (Named::Stands(stands), _) => Some((stands.source.run.clone(), stands.source.through)),
@@ -1183,6 +1187,7 @@ mod tests {
             turns: 1,
             done: 1,
             outcome: Some(serde_json::from_value(json!({"kind": "stopped"})).unwrap()),
+            run: Some("r-play-on".into()),
         };
         let stands = Named::Stands(stands);
         for (sent, polls, unsent) in [

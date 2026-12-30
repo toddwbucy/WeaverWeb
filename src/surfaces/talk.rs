@@ -683,7 +683,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             let of = &stands.source;
             let run = store.played_on(&id, &of.run, of.through).await?;
             if let Some(run) = run.filter(|run| run.run_id == *named) {
-                past.runs.extend(past_talk::of_run(dir, &id, &run).await?);
+                past_talk::of_run(&mut past, dir, &id, &run).await?;
             }
         }
         let on = on.map(|(stands, _)| on_from(stands.source.through));

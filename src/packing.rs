@@ -378,6 +378,41 @@ fn loose_of(dir: &Path, agent: &str, r: &RunRow) -> io::Result<Box<dyn Read + Se
     Ok(Box::new(reader.take(r.file_bytes)))
 }
 
+/// **A run's bytes from a file that is opened at the first read**: a pack may
+/// hold more runs than one process may have files open, and they are read one
+/// after the other.
+struct AtFirst<F>(Result<Box<dyn Read + Send>, Option<F>>);
+
+impl<F: FnOnce() -> io::Result<Box<dyn Read + Send>>> Read for AtFirst<F> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if let Err(open) = &mut self.0 {
+            let open = open.take().ok_or(io::ErrorKind::NotFound)?;
+            self.0 = Ok(open()?);
+        }
+        match &mut self.0 {
+            Ok(from) => from.read(into),
+            Err(_) => Ok(0),
+        }
+    }
+}
+
+/// How many bytes `from` gives, `step` told of each piece, so that a stop ends
+/// the read of a large run.
+fn length_of(from: &mut dyn Read, step: pack::Step) -> io::Result<u64> {
+    let (mut piece, mut length) = (vec![0; 1 << 20], 0);
+    loop {
+        match from.read(&mut piece) {
+            Ok(0) => return Ok(length),
+            Ok(n) => {
+                length += n as u64;
+                step(n as u64)?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// **Whether a pack's file is needed though the pack is not made**: it stands
 /// at its place, and a run of it has no whole file of its own beside it. Where
 /// that cannot be told, it is.
@@ -395,7 +430,7 @@ fn is_needed(of: &ToPack, dir: &Path, step: pack::Step) -> io::Result<bool> {
         let same = match held {
             Some(mut held) => pack::compare(&mut held, &mut own, &mut *step),
             // The file holds nothing of this run that could be read.
-            None => match io::copy(&mut own, &mut io::sink())? == r.run.file_bytes {
+            None => match length_of(&mut own, &mut *step)? == r.run.file_bytes {
                 true => Ok(()),
                 false => return Ok(true),
             },
@@ -436,11 +471,12 @@ fn write(
                 &r.breaks,
             )));
             seen.push(follow.clone());
+            let (dir, agent, run) = (dir.to_owned(), agent.to_owned(), r.run.clone());
             sources.push(Source {
                 about: about(r),
                 length: r.run.file_bytes,
                 bytes: Box::new(Followed {
-                    from: loose(&r.run)?,
+                    from: AtFirst(Err(Some(move || loose_of(&dir, &agent, &run)))),
                     seen: follow,
                 }),
             });

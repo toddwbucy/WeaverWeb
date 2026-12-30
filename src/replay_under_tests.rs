@@ -109,7 +109,7 @@ async fn a_replay_stands_under_its_conversation() {
     );
 
     let last = fed_again(&o, 4, Some(certified), 7).await;
-    set(&o, &last, "closed = false").await;
+    set(&o, &last, "end_reason = NULL, end_hash = NULL").await;
     let four = page(&o, &here).await;
     holds(
         &four,
@@ -119,11 +119,15 @@ async fn a_replay_stands_under_its_conversation() {
         ],
     );
     lacks(&four, &["11:00, up to"]);
-    set(&o, &last, "closed = true").await;
-    holds(
-        &page(&o, &here).await,
-        &["14:00, up to turn 2. Every word came out again."],
-    );
+    // By its own end, or by its feed's close without one.
+    let ended = "end_reason = 'closed', end_hash = repeat('1', 64)";
+    for to in ["closed = true", &format!("closed = false, {ended}")] {
+        set(&o, &last, to).await;
+        holds(
+            &page(&o, &here).await,
+            &["14:00, up to turn 2. Every word came out again."],
+        );
+    }
     set(
         &o,
         &last,

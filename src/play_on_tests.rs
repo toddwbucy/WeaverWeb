@@ -14,11 +14,13 @@ use crate::adapters::gate::GateClose;
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::analysis_plan_tests::{THIRD, replayable};
+use crate::analysis_press_tests::{answered, form_of};
 use crate::analysis_tab_tests::{chained, holds, lacks, laid, page, talk_laid, turn, words};
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, ToClient, capability};
+use crate::link::frames::{FromClient, ToClient, TurnFault, capability};
+use crate::link::listener::AskPoint;
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask_tests::{next, says};
 use crate::replay_page_tests::get;
@@ -559,7 +561,7 @@ async fn a_talk_goes_on_only_where_it_can() {
     holds(&said, &["The message is empty."]);
 
     // By its row alone, so nobody unloads an agent to learn it.
-    sqlx::query("UPDATE trace.run SET load_line = run_n + 1, closed = false WHERE run_id = $1")
+    sqlx::query("UPDATE trace.run SET load_line = run_n + 1, end_reason = NULL, end_hash = NULL WHERE run_id = $1")
         .bind(THIRD)
         .execute(&o.rig.store().pool)
         .await
@@ -593,4 +595,140 @@ async fn a_talk_goes_on_only_where_it_can() {
 async fn asks_nothing(o: &mut Operated) {
     let (frames, _) = o.admin_con.frames_within(Duration::from_millis(100)).await;
     assert!(frames.is_empty(), "{frames:?}");
+}
+
+/// **Only what proves that the agent never had the message gives it back as
+/// unsent.** After any other fault it may have been answered, so nobody is told
+/// to send it again.
+///
+/// Perturbation: take every fault of the gate for one that proves it.
+#[tokio::test]
+async fn a_message_that_may_have_arrived_is_not_called_unsent() {
+    for (kind, given_back) in [("busy", true), ("delivery_lost", false)] {
+        let trace = over_a_save_point();
+        let Some(mut o) = talked("a_message_that_may_have", &trace, &BOTH).await else {
+            return;
+        };
+        let mut gate = dial_gate(&o).await;
+        taken(&mut o).await;
+        for _ in 0..2 {
+            shows(&mut o, stands(1, json!({"kind": "certified"}))).await;
+        }
+        let (id, _) = take_turn(&mut gate).await;
+        let fault = TurnFault {
+            kind: kind.to_owned(),
+            message: "the line broke".to_owned(),
+        };
+        let (close, error) = (None, Some(fault));
+        gate.send(FromClient::Turn { id, close, error }).await;
+        if given_back {
+            let said = until(&o, "This is what you wrote:").await;
+            holds(&said, &["did not reach the agent: the line broke", NEW]);
+        } else {
+            // The page reads on until the answer is there.
+            let within = tokio::time::Instant::now() + Duration::from_secs(10);
+            let said = loop {
+                let page = shown(&o, &o.bea_session).await;
+                if !page.contains("hx-get=\"/workbench/analysis") {
+                    break page;
+                }
+                assert!(tokio::time::Instant::now() < within, "{page}");
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            };
+            lacks(&said, &["did not reach", "This is what you wrote:"]);
+            holds(&said, &["Your message is sent done", "Go to Talk"]);
+        }
+    }
+}
+
+/// **A turn that was asked before the talk stood does not go before its first
+/// message**: it is judged at its frame, and answered as one asked later.
+///
+/// Perturbation: judge it only where it is asked.
+#[tokio::test]
+async fn a_turn_already_on_its_way_waits_for_the_first_message_too() {
+    let Some(o) = operated_saying(&LINES, &BOTH).await else {
+        return;
+    };
+    let mut gate = dial_gate(&o).await;
+    let (reached, release) = o.rig.listener.pause_ask_at(AskPoint::UnderHold);
+    let (app, session) = (o.rig.app.clone(), o.bea_session.clone());
+    let to = format!("/agents/{}/turn", o.karl);
+    let sent = Some(form(&[("text", "Good morning.")]));
+    let sent = tokio::spawn(async move { send_as(&app, "POST", &to, sent, &session).await });
+    reached.notified().await;
+    let waits = o.rig.listener.first_waits(&o.karl.parse().unwrap());
+    release.notify_one();
+    let (status, _, not) = sent.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{not}");
+    assert!(not.contains("is still on its way"), "{not}");
+    assert_eq!(turns_within(&mut gate, 200).await, [""; 0]);
+    let of = records(&o).await;
+    let failed = of.iter().any(|r| r.outcome.as_deref() == Some("failed"));
+    assert!(failed, "{of:?}");
+    drop(waits);
+}
+
+/// **A press that was not taken leaves its message on the page**, beside what
+/// is read again every two seconds while another replay runs.
+///
+/// Perturbations: write the refusal into what is read again; or leave the
+/// message out.
+#[tokio::test]
+async fn a_refused_press_keeps_its_message_while_another_replay_runs() {
+    let trace = over_a_save_point();
+    let Some(mut o) = talked("a_refused_press_keeps", &trace, &BOTH).await else {
+        return;
+    };
+    let source = json!({"session": "garden", "run": THIRD, "through": 2});
+    let other = json!({"session": "by-hand", "source": source, "turns": 9, "done": 1,
+                       "outcome": null});
+    let (listener, agent) = (o.rig.listener.clone(), o.karl.parse().unwrap());
+    let heard = tokio::spawn(async move { listener.verb(&agent, "show").await });
+    shows_as(&mut o, "r-replay", other).await;
+    assert!(heard.await.unwrap().is_ok());
+    let (status, said) = press(&o, &o.bea_session, NEW, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    let (stays, moves) = said.split_once("<div id=\"replay-now\"").unwrap();
+    assert!(moves.contains("hx-get="), "{said}");
+    holds(
+        stays,
+        &[
+            "a replay stands on this agent already",
+            "This is what you wrote:",
+            NEW,
+        ],
+    );
+    lacks(moves, &["This is what you wrote:"]);
+}
+
+/// **A mark's answer offers to play on where the whole page does**: only from a
+/// turn whose message a person wrote.
+///
+/// Perturbation: offer it by the turn's place alone.
+#[tokio::test]
+async fn a_marks_answer_offers_no_message_that_nobody_wrote() {
+    let typed = over_a_save_point();
+    let asked = r#""request":"Every Tuesday and Friday, before breakfast.","#;
+    let untyped = typed.replacen(asked, "", 1);
+    assert_ne!(untyped, typed);
+    let events: Vec<&str> = untyped
+        .lines()
+        .filter_map(|line| line.split_once(r#""event":"#)?.1.strip_suffix('}'))
+        .filter(|e| !(e.contains(r#""turn":"t-2""#) && e.contains(r#""kind":"message.user""#)))
+        .collect();
+    let untyped = chained(THIRD, &events, true);
+    for (trace, offers) in [(typed.clone(), true), (untyped, false)] {
+        let Some(o) = talked("a_marks_answer_offers", &trace, &BOTH).await else {
+            return;
+        };
+        let has = |page: &str| page.contains(">Play on from here</a>");
+        assert_eq!(has(&page(&o, &turn(THIRD, "t-2")).await), offers);
+        let marked = form_of(THIRD, "t-2", &[("press", "correct")]);
+        let (status, _, column) = answered(&o, &o.bea_session, marked).await;
+        // The program ties no mark to a turn whose question the trace lacks, and
+        // the column comes back all the same.
+        assert_eq!(status == StatusCode::OK, offers, "{column}");
+        assert_eq!(has(&column), offers, "{column}");
+    }
 }

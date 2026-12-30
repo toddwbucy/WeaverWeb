@@ -957,6 +957,9 @@ pub enum VerbError {
     /// **A refusal pressed after this release was sent before it** (Spec
     /// 7.10): the release was not sent, and its first is answered `failed`.
     Overtaken,
+    /// **The first message of a talk that plays on waits still** (Spec 6.8):
+    /// this turn was not sent before it, and its first is answered `failed`.
+    FirstWaits,
     /// The server is taking no more asks now, or none more of this
     /// person's: nothing was asked and nothing recorded.
     Shed,
@@ -1027,6 +1030,7 @@ impl std::fmt::Display for VerbError {
                 f,
                 "a refusal pressed since was sent first, so the release was not sent"
             ),
+            VerbError::FirstWaits => f.write_str(FIRST_WAITS),
             VerbError::Shed => write!(
                 f,
                 "the server is taking no more asks now; nothing was asked, ask again"
@@ -1399,11 +1403,27 @@ pub enum LoopsBack {
 /// **A turn's text, which goes into its frame and nowhere else** (Spec
 /// 2.13: the agent's trace on its box is the record of what was said): not
 /// the audit, not a log line, not an error. Its `Debug` names no part of it.
-pub struct TurnText(String);
+pub struct TurnText {
+    text: String,
+    /// It is the message that every other one waits for ([`FirstWaits`]).
+    first: bool,
+}
 
 impl TurnText {
     pub fn new(text: impl Into<String>) -> Self {
-        Self(text.into())
+        Self {
+            text: text.into(),
+            first: false,
+        }
+    }
+
+    /// **The first message of a talk that plays on**, by whoever keeps the
+    /// others waiting for it.
+    pub(crate) fn first(text: impl Into<String>, _waits: &FirstWaits) -> Self {
+        Self {
+            text: text.into(),
+            first: true,
+        }
     }
 }
 
@@ -1675,7 +1695,7 @@ impl Act {
                     person_id: person_id.to_owned(),
                 },
             },
-            Act::Turn(TurnText(text)) => ToClient::Turn { id, text },
+            Act::Turn(TurnText { text, .. }) => ToClient::Turn { id, text },
             Act::InstallLoop(LoopInstall {
                 sha256,
                 bytes,
@@ -2273,6 +2293,10 @@ pub enum AskPoint {
     /// read.
     AtRunsEnd,
 }
+
+/// What is said of a turn that would go before the first message of a talk that
+/// plays on.
+pub(crate) const FIRST_WAITS: &str = "this agent goes on with a talk from an earlier turn, and the first message of it is still on its way. Send yours once that one has gone";
 
 /// Kept while the first message of a talk that plays on waits.
 pub(crate) struct FirstWaits(Listener, AgentId);
@@ -5893,6 +5917,16 @@ impl Inner {
             if !self.holds.sending(agent, named, held.answer(), press, send) {
                 return Err(VerbError::Overtaken);
             }
+        } else if let Act::Turn(TurnText { first, .. }) = &act {
+            // **Judged at its frame, under the lock that takes the wait**: a
+            // turn asked before the talk stood, and still here when it does,
+            // would else go before its first message.
+            let waits = self.first_waits.lock().unwrap();
+            if waits.contains_key(agent) && !first {
+                return Err(VerbError::FirstWaits);
+            }
+            permit.send(act.frame(id, &asker.person_id));
+            drop(waits);
         } else {
             // **Nothing is owed under a replay's ask before it goes**, so one
             // that never leaves keeps no stream.
@@ -7563,6 +7597,18 @@ enum TurnAnswer {
     Fault(TurnFault),
 }
 
+/// **Whether a turn's fault proves that the message never reached the agent**,
+/// by an allow-list ([`TurnAnswer::audited`]).
+pub(crate) fn fault_never_reached(fault: &TurnFault) -> bool {
+    const NEVER_REACHED: [&str; 4] = [
+        "busy",
+        crate::link::frames::TURN_NOT_STARTED,
+        "unloaded",
+        "line_too_long",
+    ];
+    NEVER_REACHED.contains(&fault.kind.as_str())
+}
+
 impl TurnAnswer {
     /// **The door**: a turn frame checked against the ask it answers, which
     /// must be a turn, and the contract's shape, exactly one of a close and
@@ -7598,19 +7644,13 @@ impl TurnAnswer {
     fn audited(&self) -> Option<bool> {
         const CLOSED_CLEAN: [&str; 2] = ["answered", "ended"];
         const ENDED_UNANSWERED: [&str; 2] = ["stopped", "refused"];
-        const NEVER_REACHED: [&str; 4] = [
-            "busy",
-            crate::link::frames::TURN_NOT_STARTED,
-            "unloaded",
-            "line_too_long",
-        ];
         match self {
             TurnAnswer::Close(close) if CLOSED_CLEAN.contains(&close.kind.as_str()) => Some(true),
             TurnAnswer::Close(close) if ENDED_UNANSWERED.contains(&close.kind.as_str()) => {
                 Some(false)
             }
             TurnAnswer::Close(_) => None,
-            TurnAnswer::Fault(fault) if NEVER_REACHED.contains(&fault.kind.as_str()) => Some(false),
+            TurnAnswer::Fault(fault) if fault_never_reached(fault) => Some(false),
             TurnAnswer::Fault(_) => None,
         }
     }
@@ -11805,7 +11845,16 @@ impl Inner {
         // line of an earlier run, landed late, says nothing of the one that
         // stands.
         if kind.as_deref() == Some("unload") && !own && !behind {
-            self.saw_replay(agent, crate::replay_ask::Named::None, None);
+            self.replays_seen.send_if_modified(|all| {
+                let before = all.get(agent);
+                if !before.is_none_or(|seen| seen.unloaded_with(event.run.as_deref())) {
+                    return false;
+                }
+                let none = crate::replay_ask::Named::None;
+                let seen = crate::replay_ask::Seen::after(before, none, None);
+                all.insert(agent.clone(), seen);
+                true
+            });
         }
         if !own && !behind {
             self.told_of_replay(agent, &event);

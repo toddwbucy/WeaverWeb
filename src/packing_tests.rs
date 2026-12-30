@@ -835,3 +835,37 @@ async fn the_catalog_keeps_what_is_packed() {
     }
     assert_eq!(rig.row(&row.pack_id).await, row);
 }
+
+/// **The runs' files are opened one after the other**, and a stop ends each
+/// read of a whole run, also the one that only counts a run's bytes: here the
+/// server stops, and nothing is found of a file that is gone or of a pack that
+/// does not read.
+///
+/// Perturbations: open every run's file before the first is read; or count the
+/// bytes with no look at the stop.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_stop_is_heard_in_the_first_run() {
+    let Some(rig) = rig().await else { return };
+    let stands = || Agent::that(Kept::Stands);
+    let pack_id = rig.both().await;
+    std::fs::remove_file(rig.loose(7)).unwrap();
+    rig.going.send_replace(true);
+    let made = rig.go_on(&pack_id, &stands(), FULL).await;
+    assert_eq!(made, Some(Made::Stopped));
+    std::fs::write(rig.loose(7), &rig.files[1]).unwrap();
+
+    rig.going.send_replace(false);
+    let renamed = Pace {
+        stop_after: Some(5),
+        ..FULL
+    };
+    rig.go_on(&pack_id, &stands(), renamed).await;
+    let place = pack_file(rig.dir.path(), rig.agent.as_str(), &pack_id);
+    std::fs::write(place, "no pack").unwrap();
+    rig.going.send_replace(true);
+    let made = rig.go_on(&pack_id, &stands(), FULL).await;
+    assert_eq!(made, Some(Made::Stopped));
+    assert_eq!(rig.row(&pack_id).await.why, None);
+}

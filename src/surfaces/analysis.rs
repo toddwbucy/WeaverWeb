@@ -363,6 +363,11 @@ async fn mark(
     let mut side = Side::of(seams, &id, run, turn, &list);
     side.marks = drawn(&kinds, judged, turn, &session, None, pressed);
     side.marks.plan = plan;
+    if side.play_on.is_some() {
+        let read = read_turn(&store, seams, &id, &conversation, turn).await;
+        let read = read.map_err(fault)?.ok();
+        side.taken_anew(read.as_ref().map(|(_, exchange)| exchange));
+    }
     side.swapped = true;
     Ok(answered(status, side.render()))
 }
@@ -390,6 +395,14 @@ impl Side {
             here: list.on(run, turn).unwrap_or_default(),
             marked: marked_words(list.marked(run)),
             swapped: false,
+        }
+    }
+
+    /// **Playing on is offered where a person wrote the turn's message**: where
+    /// nobody did, or the turn cannot be read, there is none to take anew.
+    fn taken_anew(&mut self, turn: Option<&Exchange>) {
+        if turn.and_then(Exchange::typed).is_none() {
+            self.play_on = None;
         }
     }
 }
@@ -694,10 +707,7 @@ async fn draw(
         match read_turn(store, seams, id, conversation, &turn.turn).await? {
             Ok((standing, exchange)) => {
                 let ran = conversation.ran(&seams.trace_store, id, &turn.turn).await;
-                // Nobody wrote it, so there is no message to take anew.
-                if exchange.typed().is_none() {
-                    beside.play_on = None;
-                }
+                beside.taken_anew(Some(&exchange));
                 opened = Some(Open {
                     heading: match wall(turn.started_wall_ms) {
                         Some(at) => at.format("%-d %B %Y, %H:%M UTC").to_string(),
@@ -708,7 +718,7 @@ async fn draw(
                 });
             }
             Err(failed) => {
-                beside.play_on = None;
+                beside.taken_anew(None);
                 said.push(failed.said());
             }
         }

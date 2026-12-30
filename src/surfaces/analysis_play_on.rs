@@ -21,7 +21,7 @@ use crate::analysis::Failed;
 use crate::conversations::Conversation;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::Plane;
-use crate::link::listener::{Act, FirstWaits, Listener, TurnError, TurnText};
+use crate::link::listener::{Act, FirstWaits, Listener, TurnError, TurnText, fault_never_reached};
 use crate::link::register::CredentialState;
 use crate::replay_ask::{Named, Report, Seen, Sent, Words};
 use crate::replay_stream;
@@ -295,7 +295,7 @@ impl Begin {
         let Some(admission) = self.asker.admit_ask(&self.by.person_id) else {
             return Err("This server takes no more asks at this moment, so your message was not sent. Send it on Talk.".to_owned());
         };
-        let act = Act::Turn(TurnText::new(words.0.clone()));
+        let act = Act::Turn(TurnText::first(words.0.clone(), &waits));
         let asked = self
             .asker
             .ask_as_person(admission, &self.by, &self.agent, act)
@@ -309,15 +309,16 @@ impl Begin {
                 "The agent refused your message. It says: {}",
                 close.reason.as_deref().unwrap_or("nothing more")
             )),
-            Err(TurnError::Gate(fault)) => Err(format!(
+            Err(TurnError::Gate(fault)) if fault_never_reached(&fault) => Err(format!(
                 "Your message did not reach the agent: {}",
                 fault.message
             )),
             Err(e @ (TurnError::NotConnected | TurnError::Refused(_))) => {
                 Err(format!("Your message was not sent: {e}."))
             }
-            // How a lost one ended, the trace and Talk say.
-            Ok(_) | Err(TurnError::Unanswered) => Ok(()),
+            // **What may have reached the agent is not given back as unsent**:
+            // how it ended, the trace and Talk say.
+            Ok(_) | Err(TurnError::Unanswered | TurnError::Gate(_)) => Ok(()),
         }
     }
 }

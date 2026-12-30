@@ -303,6 +303,15 @@ fn number(turn: &str) -> Result<u64, Failed> {
     })
 }
 
+/// Why the second asking failed, or the first where the runs before it did not
+/// help.
+fn the_cause(first: Failed, again: Failed) -> Failed {
+    match again.is("run_not_held") {
+        true => first,
+        false => again,
+    }
+}
+
 /// **The state's stream up to `cut`**, and what playing on names of it. Asked
 /// with the conversation alone, and once more with those before it where the
 /// program lacks a run and names none.
@@ -331,7 +340,10 @@ async fn over(
             })?;
             match before.is_empty() {
                 true => return Err(first),
-                false => asked(before).await.map_err(|_| first)?,
+                // With them another cause may stand, which is then the one to say.
+                false => asked(before)
+                    .await
+                    .map_err(|again| the_cause(first, again))?,
             }
         }
         made => made?,
@@ -355,4 +367,25 @@ async fn over(
         sha256: told.sha256,
     };
     Ok((text, on))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **What failed with the runs before it is what is said**, but where they
+    /// did not help.
+    ///
+    /// Perturbation: say the first always.
+    #[test]
+    fn the_second_cause_is_said_where_it_is_another() {
+        let refused = |why: &str| Failed::Refused {
+            reason: Some("run_not_held".to_owned()),
+            why: why.to_owned(),
+        };
+        let said = the_cause(refused("first"), Failed::PastBounds);
+        assert!(matches!(said, Failed::PastBounds));
+        let said = the_cause(refused("first"), refused("again"));
+        assert!(matches!(said, Failed::Refused { why, .. } if why == "first"));
+    }
 }

@@ -6,8 +6,9 @@
 //! is the analysis program's ([`crate::analysis`]), drawn as plain text; the
 //! list alone is the catalog's ([`crate::conversations`]).
 //!
-//! The page is read and never written, starts no replay and asks the agent
-//! nothing, so it works for an agent that is unloaded, away or retired.
+//! **On the right are the marks** ([`super::analysis_marks`]), which a press
+//! makes ([`super::analysis_press`]). The page starts no replay and asks the
+//! agent nothing, so it works for an agent that is unloaded, away or retired.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,29 +17,34 @@ use std::time::Duration;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::rejection::FormRejection;
+use axum::extract::{DefaultBodyLimit, Form, Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use chrono::{DateTime, Datelike, Utc};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
+use super::analysis_marks::{Judged, Listed as Marked, MarksView, Pressed};
+use super::analysis_press::{every, judged_of, press};
 use super::analysis_turn::{Act, Exchange, RunLine, Standing, TurnView};
-use super::gate::Policy;
+use super::gate::{Policy, Session};
 use super::reading::{fault, readable};
 use super::setup::workbench::Go;
-use crate::analysis::{Answer, Failed, Program, Record};
+use crate::analysis::{Answer, Failed, MarkKind, Program, Record};
 use crate::conversations::{self, COUNTED, Conversation, Listed};
 use crate::deadline;
+use crate::marks::Marks;
 use crate::store::{AgentId, Store};
 
 /// **The pages drawn at once.** A page holds its answers while it reads them,
 /// each as large as the program may give, so this bounds the memory they take.
 const PAGES: usize = 4;
-/// How long a page waits for its place.
-const WAITS: Duration = Duration::from_secs(10);
+/// How long a page waits for its place, and for the marks file while a press
+/// holds it.
+pub(super) const WAITS: Duration = Duration::from_secs(10);
 
 /// Where a conversation is asked for that the trace does not hold.
 const NOT_KEPT: &str = "The trace that Weaver Web keeps holds no such conversation. It was dropped, or the address is wrong.";
@@ -60,33 +66,61 @@ pub struct Seams {
     pub policy: Policy,
     pub program: Program,
     pub trace_store: PathBuf,
+    pub marks: Marks,
     pages: Arc<Semaphore>,
 }
 
 impl Seams {
-    pub fn new(policy: Policy, program: Program, trace_store: PathBuf) -> Seams {
+    pub fn new(policy: Policy, program: Program, trace_store: PathBuf, marks: Marks) -> Seams {
         Seams {
             policy,
             program,
             trace_store,
+            marks,
             pages: Arc::new(Semaphore::new(PAGES)),
         }
     }
 }
 
+/// The most that a press sends: the words of a mark twice, as typed and as
+/// drawn, each letter written as nine at the worst.
+const FORM_MOST: usize = 1024 * 1024;
+
 pub fn routes(seams: Seams) -> Router<Store> {
-    Router::new().route(
-        "/workbench/analysis/{agent}",
-        get(
-            move |State(store): State<Store>,
-                  headers: HeaderMap,
-                  Path(agent): Path<String>,
-                  Query(ask): Query<Ask>| {
-                let seams = seams.clone();
-                async move { page(store, &seams, headers, agent, ask).await }
-            },
-        ),
-    )
+    let marking = seams.clone();
+    Router::new()
+        .route(
+            "/workbench/analysis/{agent}",
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Query(ask): Query<Ask>| {
+                    let seams = seams.clone();
+                    async move { page(store, &seams, headers, agent, ask).await }
+                },
+            ),
+        )
+        .route(
+            "/workbench/analysis/{agent}/mark",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      form: Result<Form<HashMap<String, String>>, FormRejection>| {
+                    let seams = marking.clone();
+                    async move {
+                        let script = headers.contains_key("hx-request");
+                        match begun(store, seams, headers, agent, form).await {
+                            Ok(drawn) => drawn,
+                            Err(refused) if script => beside(refused),
+                            Err(refused) => refused,
+                        }
+                    }
+                },
+            )
+            .layer(DefaultBodyLimit::max(FORM_MOST)),
+        )
 }
 
 /// The conversation and the turn that are asked for.
@@ -102,6 +136,8 @@ struct Row {
     began: String,
     /// How many turns, where they were counted.
     turns: Option<String>,
+    /// How many of them are marked.
+    marked: String,
     /// The open one's turns.
     open: Option<Vec<TurnRow>>,
 }
@@ -111,6 +147,8 @@ struct TurnRow {
     at: String,
     label: String,
     note: Option<String>,
+    /// The marks in force on it, whoever made them.
+    marks: String,
     here: bool,
 }
 
@@ -137,7 +175,31 @@ struct AnalysisPage {
     /// Why no turn is drawn, or why some of the page is missing.
     said: Vec<String>,
     go: Go,
+    /// The right column, where a turn is open.
+    side: Option<Side>,
     swapped: bool,
+}
+
+/// The marks beside the open turn, as the page and a press draw them.
+#[derive(Template)]
+#[template(path = "analysis_marks.html")]
+struct Side {
+    to: String,
+    run: String,
+    turn: String,
+    marks: MarksView,
+    /// What the list says of the open turn, and of its conversation.
+    here: String,
+    marked: String,
+    /// Drawn alone, in the place of the one that stands.
+    swapped: bool,
+}
+
+fn marked_words(turns: usize) -> String {
+    match turns {
+        0 => String::new(),
+        n => format!("{n} marked"),
+    }
 }
 
 fn address(agent: &str, run: &str, turn: Option<&str>) -> String {
@@ -174,9 +236,179 @@ async fn page(
     };
     let place = deadline::before(seams.pages.acquire(), Instant::now() + WAITS).await;
     let Ok(_place) = place else {
-        let said = Failed::Busy.said();
-        return (StatusCode::SERVICE_UNAVAILABLE, said).into_response();
+        return no_place();
     };
+    whole_page(store, seams, session, id, ask, None).await
+}
+
+fn no_place() -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, Failed::Busy.said()).into_response()
+}
+
+/// **A press runs to its end once it began**, though the person has gone on
+/// to another page and nobody waits for its answer.
+async fn begun(
+    store: Store,
+    seams: Seams,
+    headers: HeaderMap,
+    agent: String,
+    form: Result<Form<HashMap<String, String>>, FormRejection>,
+) -> Result<Response, Response> {
+    let Form(form) = form.map_err(FormRejection::into_response)?;
+    let press = async move { mark(store, &seams, headers, agent, form).await };
+    match tokio::spawn(press).await {
+        Ok(done) => done,
+        Err(_) => Err(fault(anyhow::anyhow!("the task of a press ended early"))),
+    }
+}
+
+/// **An answer that draws no marks, put in the column's own line for it**, as
+/// text: in the column's place it would take the words that were typed. One
+/// that is a page of its own, or that the browser would not draw, is said in
+/// a sentence.
+fn beside(refused: Response) -> Response {
+    let said = match refused.status() {
+        StatusCode::UNAUTHORIZED => Some((
+            StatusCode::UNAUTHORIZED,
+            "You are signed out, so this is not saved. Sign in again in another window, and then press again: what you typed still stands here.",
+        )),
+        StatusCode::PAYLOAD_TOO_LARGE => Some((
+            StatusCode::CONFLICT,
+            "These words are too long, so nothing is saved. Shorten them, and press again.",
+        )),
+        StatusCode::INTERNAL_SERVER_ERROR => Some((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Weaver Web failed at this, so it may not be saved. Its own log says why: ask who keeps the server.",
+        )),
+        _ => None,
+    };
+    let mut refused = said.map_or(refused, |said| said.into_response());
+    let headers = refused.headers_mut();
+    headers.insert("hx-retarget", HeaderValue::from_static("#look-said"));
+    headers.insert("hx-reswap", HeaderValue::from_static("textContent"));
+    refused
+}
+
+/// **A press beside a turn** (Spec 6.7), by whoever may read it. Answered
+/// with the marks alone where the page's own script asked, and else with the
+/// whole page. An `Err` draws no marks.
+async fn mark(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    form: HashMap<String, String>,
+) -> Result<Response, Response> {
+    let (session, id, _) = readable(&store, &seams.policy, &headers, &agent).await?;
+    let (Some(run), Some(turn)) = (form.get("run"), form.get("turn")) else {
+        return Err((StatusCode::BAD_REQUEST, "the form names no turn").into_response());
+    };
+    let place = deadline::before(seams.pages.acquire(), Instant::now() + WAITS).await;
+    let Ok(_place) = place else {
+        return Err(no_place());
+    };
+    let found = conversations::called(&store, &id, std::slice::from_ref(run)).await;
+    let conversation = found.map_err(fault)?.pop();
+    let conversation =
+        conversation.ok_or_else(|| (StatusCode::NOT_FOUND, NOT_KEPT).into_response())?;
+    let kinds = seams
+        .program
+        .mark_kinds()
+        .await
+        .map_err(|failed| (StatusCode::SERVICE_UNAVAILABLE, failed.said()).into_response())?;
+    let done = press(seams, &id, &conversation, turn, &session, &kinds, &form).await;
+    let Some((status, pressed)) = done else {
+        return Err((StatusCode::BAD_REQUEST, "the form names no mark there is").into_response());
+    };
+    if !headers.contains_key("hx-request") {
+        let ask = Ask {
+            run: Some(run.clone()),
+            turn: Some(turn.clone()),
+        };
+        return Ok(whole_page(store, seams, session, id, ask, Some((status, pressed))).await);
+    }
+    let (judged, list) = marks_of(seams, &id, &kinds, Some(&conversation)).await;
+    let mut side = Side::of(&id, run, turn, &list);
+    side.marks = drawn(&kinds, judged, turn, &session, None, pressed);
+    side.swapped = true;
+    Ok(answered(status, side.render()))
+}
+
+fn answered(status: StatusCode, html: askama::Result<String>) -> Response {
+    match html {
+        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Err(e) => fault(anyhow::Error::new(e)),
+    }
+}
+
+impl Side {
+    /// The column with nothing in it yet.
+    fn of(id: &AgentId, run: &str, turn: &str, list: &Marked) -> Side {
+        Side {
+            to: format!("/workbench/analysis/{}/mark", id.as_str()),
+            run: run.to_owned(),
+            turn: turn.to_owned(),
+            marks: MarksView::default(),
+            here: list.on(run, turn).unwrap_or_default(),
+            marked: marked_words(list.marked(run)),
+            swapped: false,
+        }
+    }
+}
+
+/// The marks as they stand beside a turn, or why they cannot be read.
+fn drawn(
+    kinds: &[MarkKind],
+    judged: Result<Vec<Judged>, Failed>,
+    turn: &str,
+    person: &Session,
+    none: Option<String>,
+    pressed: Pressed,
+) -> MarksView {
+    match judged {
+        Ok(judged) => MarksView::of(kinds, &judged, turn, &person.person_id, none, pressed),
+        Err(failed) => MarksView::failed(kinds, &failed, pressed),
+    }
+}
+
+/// **The marks of the open conversation, held to its trace, and what the
+/// list says of every one**, by the file alone. A list without them says
+/// nothing of marks: the column says why.
+async fn marks_of(
+    seams: &Seams,
+    id: &AgentId,
+    kinds: &[MarkKind],
+    open: Option<&Conversation>,
+) -> (Result<Vec<Judged>, Failed>, Marked) {
+    let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
+    let file = match file {
+        Ok(Ok(file)) => file,
+        Err(_) => return (Err(Failed::Busy), Marked::default()),
+        Ok(Err(e)) => {
+            tracing::error!("an agent's marks could not be read: {}", e.kind());
+            let how = "the marks file could not be read".to_owned();
+            return (Err(Failed::Broke(how)), Marked::default());
+        }
+    };
+    let list = every(seams, file.path()).await;
+    let list = list.map_or(Marked::default(), |all| Marked::of(kinds, &all));
+    let judged = match open {
+        Some(open) => judged_of(seams, id, open, file.path()).await,
+        None => Ok(Vec::new()),
+    };
+    (judged, list)
+}
+
+/// The page, with what a press left to say.
+async fn whole_page(
+    store: Store,
+    seams: &Seams,
+    session: Session,
+    id: AgentId,
+    ask: Ask,
+    pressed: Option<(StatusCode, Pressed)>,
+) -> Response {
+    let agent = id.as_str().to_owned();
     let read = async {
         let row = store
             .agent(&id)
@@ -184,7 +416,7 @@ async fn page(
             .ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
         let admin = store.is_admin(&session.person_id).await?;
         let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
-        let drawn = draw(&store, seams, &id, &ask).await?;
+        let drawn = draw(&store, seams, &id, &ask, &session, pressed).await?;
         Ok::<_, anyhow::Error>((row, admin, chrome, drawn))
     };
     let (row, admin, chrome, drawn) = match read.await {
@@ -204,17 +436,10 @@ async fn page(
         open: drawn.open,
         said: drawn.said,
         go: drawn.go,
+        side: drawn.side,
         swapped: false,
     };
-    match page.render() {
-        Ok(html) => (
-            drawn.status,
-            [(header::CACHE_CONTROL, "no-store")],
-            Html(html),
-        )
-            .into_response(),
-        Err(e) => fault(e),
-    }
+    answered(drawn.status, page.render())
 }
 
 /// What the page draws beside its frame.
@@ -226,6 +451,7 @@ struct Drawn {
     open: Option<Open>,
     said: Vec<String>,
     go: Go,
+    side: Option<Side>,
 }
 
 /// **The main button where there is no turn to go to**, with its reason.
@@ -237,10 +463,17 @@ fn no_next(why: &str) -> Go {
 }
 const NEXT: &str = "Next turn";
 
-async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::Result<Drawn> {
+async fn draw(
+    store: &Store,
+    seams: &Seams,
+    id: &AgentId,
+    ask: &Ask,
+    person: &Session,
+    pressed: Option<(StatusCode, Pressed)>,
+) -> anyhow::Result<Drawn> {
     let agent = id.as_str();
     let held = conversations::listed(store, id, ask.run.as_deref()).await?;
-    let (status, asked, listed) = match held {
+    let (mut status, asked, listed) = match held {
         Some(listed) => (StatusCode::OK, true, listed),
         // The newest page beside the word that the one asked for is not kept.
         None => {
@@ -260,11 +493,19 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
         (_, false) => None,
     };
     let mut said = Vec::new();
-    let mut of_run = match read_turns(seams, id, &conversations, open).await {
-        Ok(of_run) => of_run,
+    let read = async {
+        // Asked first: a program that does not know this ask is too old for
+        // the page (Spec 7.14).
+        let kinds = seams.program.mark_kinds().await?;
+        let of_run = read_turns(seams, id, &conversations, open).await?;
+        Ok((kinds, of_run))
+    };
+    let (kinds, mut of_run) = match read.await {
+        Ok(read) => read,
         Err(failed) => {
+            let failed: Failed = failed;
             said.push(failed.said());
-            HashMap::new()
+            Default::default()
         }
     };
     let counts: HashMap<String, usize> = of_run
@@ -292,9 +533,21 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
         }
     }
     let now = Utc::now();
+    let (judged, list) = match kinds.is_empty() {
+        true => (Ok(Vec::new()), Marked::default()),
+        false => marks_of(seams, id, &kinds, open).await,
+    };
+    let mut side = None;
     let mut opened = None;
     if let (Some(conversation), Some(turns), Some(place)) = (open, &turns, place) {
         let turn = &turns[place];
+        let mut beside = Side::of(id, &conversation.run, &turn.turn, &list);
+        let pressed = pressed.map_or(Pressed::default(), |(of_press, pressed)| {
+            status = of_press;
+            pressed
+        });
+        beside.marks = drawn(&kinds, judged, &turn.turn, person, turn.no_mark(), pressed);
+        side = Some(beside);
         match read_turn(store, seams, id, conversation, &turn.turn).await? {
             Ok((standing, exchange)) => {
                 let ran = conversation.ran(&seams.trace_store, id, &turn.turn).await;
@@ -344,6 +597,7 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
             1 => "1 turn".to_owned(),
             n => format!("{n} turns"),
         }),
+        marked: marked_words(list.marked(&c.run)),
         open: (open.is_some_and(|o| o.run == c.run)).then(|| {
             let each = turns.iter().flatten().enumerate();
             each.map(|(n, t)| TurnRow {
@@ -352,6 +606,7 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
                     .map_or(String::new(), |at| at.format("%H:%M").to_string()),
                 label: t.label(),
                 note: t.ended_so(),
+                marks: list.on(&c.run, &t.turn).unwrap_or_default(),
                 here: place == Some(n),
             })
             .collect()
@@ -365,6 +620,7 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
         open: opened,
         said,
         go,
+        side,
     })
 }
 
@@ -372,16 +628,13 @@ async fn draw(store: &Store, seams: &Seams, id: &AgentId, ask: &Ask) -> anyhow::
 /// those that fit [`COUNTED`], the open one always among them. Where that is
 /// refused, by a trace of an older one that the program cannot read, or
 /// passes a bound, the open one is asked alone and the others stand without
-/// their count. **The marks
-/// there are are asked first**, since a program that does not know that ask
-/// is too old for this page (Spec 7.14).
+/// their count.
 async fn read_turns(
     seams: &Seams,
     id: &AgentId,
     conversations: &[Conversation],
     open: Option<&Conversation>,
 ) -> Result<HashMap<String, Vec<Exchange>>, Failed> {
-    seams.program.mark_kinds().await?;
     let mut left = COUNTED.saturating_sub(open.map_or(0, |c| c.committed));
     let of_page = conversations.iter().filter(|c| {
         let is_open = open.is_some_and(|o| o.run == c.run);

@@ -254,11 +254,14 @@ impl Exchange {
         (answer.text.clone(), own)
     }
 
+    /// Why the turn takes no mark, in the program's words.
+    pub fn no_mark(&self) -> Option<String> {
+        self.no_mark.as_ref().map(|why| plain(&why.words))
+    }
+
     /// How it ended, and what else a reader of the answer has to know.
     fn notes(&self, notes: &mut Vec<String>) {
-        if let Some(why) = &self.no_mark {
-            notes.push(plain(&why.words));
-        }
+        notes.extend(self.no_mark());
         match (self.close.as_deref(), self.capped) {
             (Some("clean"), Some(cap)) => notes.push(format!(
                 "{} It answered with what it had.",

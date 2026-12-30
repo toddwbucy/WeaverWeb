@@ -12145,7 +12145,7 @@ pictures, 2026-12-30). `GET /workbench/analysis/{agent}` is for whoever holds a 
 agent, and an agent without one answers as an unknown one. Talk's head and the agent's page lead
 to it. It has the Workbench's look (section 6.6): one screen that does not scroll, each box on it
 scrolling alone, and one main button in the foot's right corner. It asks the agent nothing, so it
-works for one that is unloaded, away or retired, and it writes nothing.
+works for one that is unloaded, away or retired. It writes a person's marks and nothing else.
 
 **On the left are the conversations**, the newest first, 20 to a page, and under the open one its
 turns. A conversation is one run today, from a load to its unload. One module alone knows that
@@ -12198,8 +12198,43 @@ one waits 10 seconds for its place before it is answered 503.
 
 **The main button is "Next turn"**, then "Next conversation" at a conversation's end, onto the
 list's next page where this one ends. The keys Up and Down go to the turn before and after, but
-within a box that has more to show, where they scroll it. They press the page's own links, so all
-of it works without the browser's module (`assets/surfaces/analysis.js`).
+where a box itself has the focus and more to show, which they scroll. They press the page's own
+links, so all of it works without the browser's module (`assets/surfaces/analysis.js`).
+
+**On the right are the marks of the open turn** (the operator's approval of 2026-12-30). `POST
+/workbench/analysis/{agent}/mark` is for whoever may read the turn: a mark is a person's judgement
+of an answer, it changes nothing on the agent, and it is that person's own. The buttons, their
+words, what each takes the place of and what may be written with it are the program's (section
+7.14).
+
+- **One press saves a mark at once**, and the page stays on the turn. It runs to its end once it
+  began, though the person has gone on to another page. The open mark's boxes stand
+  below for its words, with "Save the words" and "Take back". The list on the left names the marks
+  of a turn, and how many turns of a conversation are marked.
+- **No press loses a word unasked.** The words typed for the open mark are saved first, whichever
+  other mark is pressed. Where a mark takes another's place, the words that it can hold go over to
+  it. Where some would be dropped, or where a mark with words is taken back, the page shows them
+  and asks first, and that mark is made or taken back only on the answer. A mark without words is
+  taken back at once.
+- **A page that was drawn earlier takes nothing back.** Each box is sent with the text that it was
+  drawn with, and only what the person changed is written. Where another window has written in that
+  box since, or the mark went, the words are not saved, stay in their boxes, and the page says
+  what stands now.
+- **The program judges each mark** against the trace, and its refusal is shown as its sentence,
+  409. A line that does not reach the disk answers 503, and so does a marks file that another press
+  holds for 10 seconds. In each the words stay in their boxes, and an answer that draws no marks
+  is put in the column's own line, so that it replaces none.
+- **The marks of others are shown with their names** and cannot be changed, and so are a person's
+  own that no longer count, with the program's reason.
+- **A turn that takes no mark says why**, in the program's sentence, and has no button.
+- One person's presses are done one after the other, since the agent's file is held from the
+  reading of what stands until the last line is on the disk.
+
+The keys 1 to 9 press the mark that shows the number, U takes the open one back, N goes to its
+note, and in a box every key is the box's own until Escape. While a press is on its way the boxes
+take no letter, and a further press or a link waits for its answer: it goes on by itself, but not
+where that answer asks or refuses. The browser asks before a page is left that holds words which
+are not saved.
 
 ```graph
 node: web-the-analysis-tab-shows-what-the-program-says
@@ -12209,6 +12244,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-analysis-tab-shows-what-the-program-says
+
+node: web-a-mark-is-one-press-and-no-words-are-lost
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-mark-is-one-press-and-no-words-are-lost
 ```
 
 ## 7. The seams
@@ -15391,7 +15434,8 @@ keeps, letter for letter:
 - **A last line without its newline** was cut by a server that died while it wrote. Before the next
   line and before the program reads, that part is removed, with a line in the log. Its mark was
   never said to be kept.
-- While the program reads the file, no line is added to it. An agent with no mark has an empty file.
+- While the program reads the file, no line is added to it. A page's press holds the file through
+  its reading and its lines (section 6.7). An agent with no mark has an empty file.
 - The folder is made when it is first needed, at 0700, and each file at 0600. A link in a file's
   place is refused. A `marks_dir` that is not an absolute path refuses the start.
 
@@ -19186,6 +19230,7 @@ ran.
 | the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit; `a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes`, hand over the whole file, leave the folder, take the answer of a record that was cut, or wait for a program that never opens the pipe |
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, a part line of a dead server is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
+| a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the
 act that lands it states what removal makes it fail and confirms it does.

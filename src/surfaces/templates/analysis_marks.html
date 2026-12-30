@@ -1,0 +1,68 @@
+{#- The marks beside the open turn (Spec 6.7): one form, whose buttons each
+    say what they do and to which mark, so that words typed for one mark
+    travel with every press. The words of a box stand after a newline, which
+    a browser drops there. `marks` is a MarksView. -#}
+<section class="look-marks" id="look-marks" aria-labelledby="look-marks-title">
+  <h2 id="look-marks-title">Your marks</h2>
+  <form class="bench-box" tabindex="0" method="post" action="{{ to }}" hx-post="{{ to }}" hx-target="#look-marks" hx-swap="outerHTML" hx-sync="this:drop"{% if marks.unsaved() %} data-unsaved{% endif %}>
+    <input type="hidden" name="run" value="{{ run }}">
+    <input type="hidden" name="turn" value="{{ turn }}">
+    <p class="not-kept" id="look-said" role="alert">{% if let Some(failed) = marks.failed %}{{ failed }}{% endif %}</p>
+    {%- if let Some(none) = marks.none %}
+    <p>This turn takes no mark. {{ none }}</p>
+    {%- endif %}
+    {%- if !marks.buttons.is_empty() %}
+    <div class="mark-row">
+      {%- for b in marks.buttons %}
+      <button type="submit" id="mark-{{ b.mark }}" name="press" value="{{ b.mark }}" aria-pressed="{{ b.on }}"{% if let Some(key) = b.key %} data-key="{{ key }}" aria-keyshortcuts="{{ key }}"{% endif %}>{% if let Some(key) = b.key %}<kbd>{{ key }}</kbd> {% endif %}{{ b.words }}</button>
+      {%- endfor %}
+    </div>
+    {%- endif %}
+    {%- if let Some(q) = marks.question %}
+    <div class="mark-ask" role="alert">
+      <p>{{ q.says }}</p>
+      {%- for (name, text) in q.drops %}
+      <p><b>{{ name }}</b> <span class="said">{{ text }}</span></p>
+      {%- endfor %}
+      <div class="row">
+        <button type="submit" id="mark-yes" name="{{ q.act }}" value="{{ q.mark }}">{{ q.yes }}</button>
+        <button type="submit" id="mark-no" name="keep" value="{{ q.keeps }}">{{ q.no }}</button>
+      </div>
+    </div>
+    {%- endif %}
+    {%- if let Some(done) = marks.done %}
+    <p class="now-kept" role="status">{{ done }}</p>
+    {%- endif %}
+    {%- if let Some(open) = marks.open %}
+    <input type="hidden" name="open" value="{{ open.mark }}">
+    {%- for one in open.boxes %}
+    <input type="hidden" name="was-{{ one.member }}" value="{{ one.was }}">
+    <label>{{ one.words }}<textarea id="text-{{ one.member }}" name="text-{{ one.member }}" rows="2">
+{{ one.text }}</textarea></label>
+    {%- endfor %}
+    <div class="row">
+      {%- if !open.boxes.is_empty() %}
+      <button type="submit" id="mark-save" name="save" value="{{ open.mark }}">Save the words</button>
+      {%- endif %}
+      <button type="submit" id="mark-back" name="back" value="{{ open.mark }}" data-key="u" aria-keyshortcuts="U">Take back {{ open.words }} <kbd>U</kbd></button>
+    </div>
+    {%- endif %}
+    {%- if !marks.others.is_empty() %}
+    <h3>Marks of others, and marks that no longer count</h3>
+    {%- for one in marks.others %}
+    <p class="other">{{ one.by }}: {{ one.words }} <small>{{ one.at }}</small>
+      {%- for (name, text) in one.texts %}
+      <small>{{ name }}: <span class="said">{{ text }}</span></small>
+      {%- endfor %}
+      {%- if let Some(why) = one.why %}
+      <small>It no longer counts: {{ why }}</small>
+      {%- endif %}
+    </p>
+    {%- endfor %}
+    {%- endif %}
+  </form>
+</section>
+{%- if swapped %}
+<small id="look-here-marks" hx-swap-oob="true">{{ here }}</small>
+<small id="look-open-marked" hx-swap-oob="true">{{ marked }}</small>
+{%- endif %}

@@ -1,19 +1,96 @@
 // The Analysis tab's keys (Spec 6.7): Up and Down go to the turn before and after the open one, by
-// the links the page itself draws. In a field a key is the field's own, and in the turn's box Up and
-// Down scroll while it has more to show. It sends nothing, reads no text of a turn and keeps nothing.
+// the links the page itself draws; a number presses the mark that shows it, U takes the open mark
+// back and N goes to its note. In a field a key is the field's own, and Escape leaves it. A box that
+// is itself the focused thing and has more to show is scrolled by Up and Down.
+//
+// While a press is on its way the boxes take no letter, since the answer draws them anew, and a
+// further press or link waits for that answer. Where the answer asks or refuses, it is let go. A
+// page that holds words which are not saved asks before it is left. This module sends nothing
+// itself, reads no text of a turn and keeps nothing.
 "use strict";
 (() => {
   const open = document.querySelector(".turn-pick.here");
   open?.scrollIntoView({ block: "nearest" });
+  const column = () => document.getElementById("look-marks");
+  const boxes = () => [...(column()?.querySelectorAll("textarea") ?? [])];
+
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
-    if (event.target.closest("input, textarea, select, [contenteditable]")) return;
-    const box = event.target.closest(".look [tabindex]");
-    if (box && box.scrollHeight > box.clientHeight) return;
+    if (event.target.closest("input, textarea, select, [contenteditable]")) {
+      if (event.key === "Escape") event.target.blur();
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === "n") {
+      const note = document.getElementById("text-note");
+      if (!note) return;
+      event.preventDefault();
+      note.focus();
+      return;
+    }
+    if (/^[1-9u]$/.test(key)) {
+      if (!event.repeat) column()?.querySelector(`[data-key="${key}"]`)?.click();
+      return;
+    }
+    const box = event.target;
+    if (box.matches(".look [tabindex]") && box.scrollHeight > box.clientHeight) return;
     const to = { ArrowUp: "previousElementSibling", ArrowDown: "nextElementSibling" }[event.key];
     const turn = to && open?.[to];
     if (!turn?.matches(".turn-pick")) return;
     event.preventDefault();
     turn.click();
+  });
+
+  // The form whose answer is awaited, what was pressed meanwhile, and whether the focus was in it.
+  let asking = null;
+  let next = null;
+  let within = false;
+  let leaving = false;
+  const ours = (event) => event.detail?.elt?.matches?.("#look-marks form");
+  const answered = () => {
+    asking = null;
+    const to = next;
+    next = null;
+    if (within && document.activeElement === document.body) {
+      const buttons = column()?.querySelector("#mark-no, [aria-pressed=true], button");
+      buttons?.focus();
+    }
+    if (!to || column()?.querySelector(".mark-ask, #look-said:not(:empty)")) return;
+    ((to.id && document.getElementById(to.id)) || to).click();
+  };
+  document.addEventListener("htmx:beforeRequest", (event) => {
+    if (!ours(event)) return;
+    asking = event.detail.elt;
+    within = asking.contains(document.activeElement);
+    for (const box of boxes()) box.readOnly = true;
+  });
+  document.addEventListener("htmx:afterRequest", (event) => {
+    if (!ours(event) || !asking?.isConnected) return;
+    // The answer drew no boxes, so these still hold what was typed.
+    for (const box of boxes()) box.readOnly = false;
+    if (!event.detail.xhr?.status) {
+      document.getElementById("look-said").textContent =
+        "Weaver Web did not answer, so this may not be saved. Press again.";
+    }
+    answered();
+  });
+  document.addEventListener("htmx:afterSettle", () => {
+    if (asking && !asking.isConnected) answered();
+  });
+  document.addEventListener("click", (event) => {
+    if (!asking || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const to = event.target.closest?.("a[href], #look-marks button");
+    if (!to) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    next = to;
+  }, true);
+  document.addEventListener("submit", (event) => {
+    if (event.target.closest("#look-marks") && !event.defaultPrevented) leaving = true;
+  });
+  window.addEventListener("beforeunload", (event) => {
+    if (leaving) return;
+    const typed = boxes().some((box) => box.value !== box.defaultValue);
+    if (typed || column()?.querySelector("form[data-unsaved]")) event.preventDefault();
   });
 })();

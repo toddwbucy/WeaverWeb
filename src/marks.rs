@@ -92,23 +92,22 @@ impl Marks {
         Ok(Reading { path, _held: held })
     }
 
-    /// **`line` added**, as the program gave it. Answered once it is on the
-    /// disk. A line that failed on its way leaves the file as it was, or a
-    /// part line that the next opening removes.
-    pub async fn add(&self, agent: &AgentId, line: &str) -> io::Result<()> {
-        if line.is_empty() || line.contains('\n') || line.len() > MOST_LINE {
-            return Err(io::Error::other("this is not one line of a marks file"));
-        }
-        let line = format!("{line}\n");
-        self.held(agent, move |path, named| {
-            let (mut file, end) = whole(path, named)?;
-            let added = file
-                .write_all(line.as_bytes())
-                .and_then(|()| file.sync_all());
-            kept(&file, end, added)
+    /// **The agent's file for one person's act**, which reads what stands
+    /// and adds to it: nobody else reads or adds until it is dropped, so what
+    /// was read still stands when the line is added.
+    pub async fn writing(&self, agent: &AgentId) -> io::Result<Writing> {
+        let whole = |path: &Path, named| whole(path, named).map(drop);
+        Ok(Writing {
+            path: self.path(agent),
+            folder: self.folder.clone(),
+            held: Some(self.held(agent, whole).await?),
         })
-        .await
-        .map(drop)
+    }
+
+    /// One line added, with nothing read before it.
+    #[cfg(test)]
+    pub async fn add(&self, agent: &AgentId, line: &str) -> io::Result<()> {
+        self.writing(agent).await?.add(line).await
     }
 
     fn of(&self, agent: &AgentId) -> Arc<RwLock<Named>> {
@@ -124,15 +123,62 @@ impl Marks {
         agent: &AgentId,
         act: impl FnOnce(&Path, Named) -> io::Result<()> + Send + 'static,
     ) -> io::Result<OwnedRwLockWriteGuard<Named>> {
-        let (path, folder) = (self.path(agent), self.folder.clone());
-        let mut held = self.of(agent).write_owned().await;
-        let done = tokio::task::spawn_blocking(move || {
-            standing(&folder, *held)?;
-            act(&path, *held)?;
-            *held = true;
-            Ok(held)
-        });
-        done.await.map_err(io::Error::other)?
+        let held = self.of(agent).write_owned().await;
+        on_disk(held, self.path(agent), self.folder.clone(), act).await
+    }
+}
+
+/// `act` with the file that `held` holds, on a thread that may wait for a
+/// disk, and the holding given back.
+async fn on_disk(
+    mut held: OwnedRwLockWriteGuard<Named>,
+    path: PathBuf,
+    folder: PathBuf,
+    act: impl FnOnce(&Path, Named) -> io::Result<()> + Send + 'static,
+) -> io::Result<OwnedRwLockWriteGuard<Named>> {
+    let done = tokio::task::spawn_blocking(move || {
+        standing(&folder, *held)?;
+        act(&path, *held)?;
+        *held = true;
+        Ok(held)
+    });
+    done.await.map_err(io::Error::other)?
+}
+
+/// **An agent's file held by one act** ([`Marks::writing`]).
+#[derive(Debug)]
+pub struct Writing {
+    path: PathBuf,
+    folder: PathBuf,
+    /// None once a line failed: what stands is then read anew.
+    held: Option<OwnedRwLockWriteGuard<Named>>,
+}
+
+impl Writing {
+    /// The file, whole to its last line, for the program to read.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// **`line` added**, as the program gave it. Answered once it is on the
+    /// disk. A line that failed on its way leaves the file as it was, or a
+    /// part line that the next opening removes.
+    pub async fn add(&mut self, line: &str) -> io::Result<()> {
+        if line.is_empty() || line.contains('\n') || line.len() > MOST_LINE {
+            return Err(io::Error::other("this is not one line of a marks file"));
+        }
+        let held = self.held.take();
+        let held = held.ok_or_else(|| io::Error::other("a line before this one failed"))?;
+        let line = format!("{line}\n");
+        let add = move |path: &Path, named| {
+            let (mut file, end) = whole(path, named)?;
+            let added = file
+                .write_all(line.as_bytes())
+                .and_then(|()| file.sync_all());
+            kept(&file, end, added)
+        };
+        self.held = Some(on_disk(held, self.path.clone(), self.folder.clone(), add).await?);
+        Ok(())
     }
 }
 

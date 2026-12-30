@@ -2,9 +2,9 @@
 //!
 //! **State lays the schema** (Spec 6.6): a list of the schemas offered,
 //! [`CHOICES`], and one press that stages the one picked where it is not
-//! the one staged and then lays it, both by the schema page's own steps
-//! (Spec 6.4, 7.9), each with its own record. A staging refused asks no
-//! lay.
+//! the one staged and then lays it, by the shared schema steps and the Move
+//! pane's (Spec 6.4, 7.9), each with its own record. A staging refused asks
+//! no lay.
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};

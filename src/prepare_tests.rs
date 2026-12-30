@@ -169,7 +169,7 @@ async fn the_page_carries_three_panes_for_every_grant_holder() {
 /// Perturbations (measured 2026-12-15): answer the Prepare address 200 in
 /// the place of 303, and its status is 200; take out the loop address's
 /// branch on `database=open`, and the address answers 303 to the data
-/// cycle in the database's place; mark the database current on the Schema page, and two links
+/// cycle in the database's place; mark the database current on the page of rows, and two links
 /// carry `aria-current`.
 #[tokio::test]
 async fn the_prepare_address_answers_the_agents_loop_address() {
@@ -238,8 +238,8 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
             "{query}"
         );
     }
-    // **The Schema tab is the one current page** on its own page: the rail
-    // marks the database without `aria-current`, the strip's Schema tab
+    // **The Rows and install tab is the one current page** on its own page:
+    // the rail marks the database without `aria-current`, the strip's tab
     // carries it.
     let (status, _, schema) = plain(
         &o.rig.app,
@@ -273,7 +273,7 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
         "{rail} {strip}"
     );
     assert!(
-        strip.contains("class=\"here\" aria-current=\"page\">Schema</a>"),
+        strip.contains("class=\"here\" aria-current=\"page\">Rows and install</a>"),
         "{strip}"
     );
 }

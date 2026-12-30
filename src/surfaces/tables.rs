@@ -7,7 +7,7 @@
 //! that names the version laid and the digest the page showed
 //! ([`parse_move`]), and what the answer page says of a form gone stale or
 //! a save point not kept. The State lane's "Install the tables"
-//! (`surfaces::cycle_tables`) reads them, and so does the schema page's
+//! (`surfaces::cycle_tables`) reads them, and so does the page of rows'
 //! Install state (`surfaces::prepare_move`) while that page stands: the
 //! tables' install sends the rows Install state sends (the operator's
 //! ruling Q3 of 2026-12-18).
@@ -36,7 +36,7 @@ pub const INSTALL_UNCHECKED: &str =
     "This server could not check whether the save point was kept beside the install's record.";
 
 /// **Why an install cannot be made, the first condition that fails**,
-/// each short enough to stand beside its button. The schema page's Move
+/// each short enough to stand beside its button. The page of rows' Move
 /// pane lists them with its own (`prepare_move::why`).
 pub mod why {
     /// No version is laid.
@@ -177,7 +177,7 @@ pub fn parse_move(
 ) -> Result<(String, String), &'static str> {
     match super::prepare::fields(body, [version, "digest"]) {
         Some([Some(read), Some(digest)])
-            if super::prepare_schema::is_version_id(&read)
+            if super::schema_edit::is_version_id(&read)
                 && crate::link::admin_service::is_sha256(&digest) =>
         {
             Ok((read, digest))

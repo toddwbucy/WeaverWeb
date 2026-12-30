@@ -27,12 +27,14 @@ use crate::store::schema::{
 };
 use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_schema::{
-    FILE_PATH, FIXED_PATH, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID, NEW_PATH, NO_SUCH_PART,
-    NONE_LAID, NONE_STAGED, NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE, RULES_IN_THE_FILE, SAVE_ACT,
-    STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH, TRANSLATES, UNREADABLE,
+    FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID,
+    NEW_PATH, NO_SUCH_PART, NONE_LAID, NONE_STAGED, NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE,
+    RULES_IN_THE_FILE, SAVE_ACT, STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH, TRANSLATES,
+    UNREADABLE,
 };
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::{Fixed, NOT_GRANTED};
+use crate::surfaces::tables_refused::QUERY_FORMS;
 use crate::verbs_tests::{Operated, operated, operated_saying};
 
 /// **A schema written for these tests**, no agent's: the move tests' node
@@ -51,7 +53,7 @@ fn fixture() -> String {
 }
 
 /// The fixture with a second query that does not prove, as a version
-/// saved by the File pane may hold one.
+/// saved from the whole file may hold one.
 fn fixture_with_an_unproved_query() -> String {
     format!(
         "{}\n[[query]]\nname = \"nowhere\"\nsql = \"SELECT id FROM nowhere\"\n",
@@ -265,6 +267,12 @@ const UNPROVED: &str = "SELECT id FROM nowhere WHERE label = :label";
 /// loaded is kept through a turn drawn in place, and every select of such a
 /// form marks one option, so one nobody touched is not read as chosen.
 ///
+/// The note of the query forms the lay refuses stands where a table takes a
+/// running agent's rows, and not on template 1. Perturbation (measured
+/// 2026-12-30): in `cycle_schema::column`, draw it whatever the file
+/// declares, and template 1's column carries it; count no table in the
+/// bounds' line, and the version's own numbers are not found.
+///
 /// Perturbations: in the page's template, draw a form in the State lane
 /// beside the link, and the lanes hold a form (measured 2026-12-24); in
 /// the column's template, drop the picker's `data-keep`, and the picker's
@@ -349,6 +357,10 @@ async fn the_schema_column_draws_the_library_and_the_parts_and_asks_nothing() {
     for said in [STAGE_ACT, LAY_ACT, RULES_IN_THE_FILE] {
         assert!(page.contains(said), "{said}: {page}");
     }
+    // Template 1 declares no named append, so the note of the query forms
+    // the lay refuses is not drawn (Spec 7.9).
+    assert!(!page.contains("id=\"schema-query-forms\""), "{page}");
+    assert!(new.contains("placeholder=\"Add column\""), "{new}");
 
     // The fixture loaded: its parts.
     let (status, _, page) = plain(&r, "GET", &column(&r, "schema", &r.v1), None, &bea).await;
@@ -378,6 +390,32 @@ async fn the_schema_column_draws_the_library_and_the_parts_and_asks_nothing() {
     );
     assert!(
         page.contains("only the kinds named; turn.started: request"),
+        "{page}"
+    );
+    // The version against the file's bounds, and the way to its rows.
+    let fixed = fixture();
+    let file = schema_file::parse(fixed.as_bytes()).unwrap();
+    assert!(
+        page.contains(&format!(
+            "This version holds {} of 32 tables and {} of 32 named queries, in {} of 65536 bytes.",
+            file.tables.len(),
+            file.queries.len(),
+            fixed.len()
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<a href=\"/agents/{}/prepare/schema\">Rows and install</a>",
+            r.o.karl
+        )),
+        "{page}"
+    );
+    // The fixture lays a named append, so the note is drawn.
+    assert!(
+        page.contains(&format!(
+            "<p class=\"note read\" id=\"schema-query-forms\">{QUERY_FORMS}</p>"
+        )),
         "{page}"
     );
     assert!(
@@ -478,7 +516,7 @@ async fn an_observer_reads_the_forms_disabled_with_their_reason() {
 
 /// **A table is saved in place as the template's next version, and the
 /// sentence stands above its Save** (Spec 6.5, act c): the column's table
-/// form holds the Structure form's fields; above Save stands "Saving makes
+/// form holds the table's fields; above Save stands "Saving makes
 /// the next version of this schema. A changed schema is a new agent: this
 /// agent keeps the schema laid on it.", and the form says a save reaches
 /// no agent; a save lands 303 on the column at the new version's table,
@@ -490,7 +528,7 @@ async fn an_observer_reads_the_forms_disabled_with_their_reason() {
 ///
 /// Perturbations (each measured 2026-12-24): in the template, draw the
 /// sentence after the button, and the order check fails; in
-/// `cycle_schema::finish`, land a done save on the Schema tab's address,
+/// `cycle_schema::finish`, land a done save on the page of rows' address,
 /// and the `Location` is not the column's; in `finish`, redraw a refusal
 /// with no form kept, and the typed column is gone; in `cycle.js`, drop
 /// the loop over the forms marked `data-keep`, and the script keeps no
@@ -530,6 +568,7 @@ async fn a_table_is_saved_in_place_as_the_next_version() {
     );
     assert!(said < save, "the sentence stands above Save: {form}");
     assert!(page.contains(SAVE_ACT), "{page}");
+    assert!(page.contains(FORM_KEEPS), "{page}");
     assert!(!page.contains("data-unsaved"), "{page}");
     assert!(!page.contains("data-page="), "{page}");
 
@@ -556,6 +595,13 @@ async fn a_table_is_saved_in_place_as_the_next_version() {
     let before = schema_file::parse(fixture().as_bytes()).unwrap();
     assert_eq!(file.tables[0].columns.len(), 4);
     assert_eq!(file.tables[0].columns[3].name, "weight");
+    assert!(!file.tables[0].columns[3].required);
+    assert_eq!(
+        file.tables[0].columns[..3],
+        before.tables[0].columns[..],
+        "the columns not edited stand as they were"
+    );
+    assert_eq!(file.about, before.about);
     assert_eq!(file.tables[1..], before.tables[1..]);
     assert_eq!(
         (&file.queries, &file.appends, &file.election),
@@ -844,7 +890,7 @@ async fn a_querys_translate_returns_is_said_and_kept() {
 }
 
 /// **The whole file is saved in place as typed, and a refusal names its
-/// line** (Spec 6.5, act c; the File pane's rules): the box holds the
+/// line** (Spec 6.5, act c): the box holds the
 /// version's text; a save lands as the next version, its bytes the text
 /// typed, its source the file; a text the grammar refuses is 422 naming
 /// the line, kept in the box, no record. The whole file reaches what the
@@ -874,8 +920,10 @@ async fn the_whole_file_is_saved_in_place_and_a_refusal_names_its_line() {
         "the sentence stands above Save: {form}"
     );
 
+    assert!(page.contains(FILE_KEEPS), "{page}");
+
     // An append's binding and the election, changed in the text.
-    let text = fixture()
+    let text = format!("# Kept, as written.\n{}", fixture())
         .replace("input = \"received\"", "input = \"noun\"")
         .replace("paths = [\"request\"]", "paths = [\"request\", \"loop\"]");
     let posted = file_form(&r.v1, 1, &text.replace('\n', "\r\n"));
@@ -891,9 +939,50 @@ async fn the_whole_file_is_saved_in_place_and_a_refusal_names_its_line() {
         (saved.version, saved.source, saved.text.as_str()),
         (2, VersionSource::File, text.as_str())
     );
+    let shown = s.schema_version(&r.v1).await.unwrap().unwrap();
+    assert_eq!(saved.based_on.as_deref(), Some(r.v1.as_str()));
+    assert_eq!(saved.schema_id, shown.schema_id);
     let file = schema_file::parse(saved.text.as_bytes()).unwrap();
     assert_eq!(file.appends[0].binding[1].input.as_str(), "noun");
     assert_eq!(file.election.unwrap().keys[0].paths, ["request", "loop"]);
+
+    // Load this version: each its own bytes, nothing written.
+    let (_, _, page) = plain(&r, "GET", &column(&r, "schema-file", &v2), None, &bea).await;
+    assert!(page.contains(&format!(">\n{text}</textarea>")), "{page}");
+    assert!(page.contains(", based on v1"), "{page}");
+    let (_, _, page) = plain(&r, "GET", &column(&r, "schema-file", &r.v1), None, &bea).await;
+    assert!(
+        page.contains(&format!(">\n{}</textarea>", fixture())),
+        "{page}"
+    );
+
+    // Refused: a value the grammar does not take, its own line named.
+    let bad = text.replacen("type = \"json\"", "type = \"float\"", 1);
+    let refused = schema_file::parse(bad.as_bytes()).unwrap_err();
+    let line = schema_file::lines::line_of(&bad, &refused.field);
+    assert_eq!(bad.lines().nth(line - 1), Some("type = \"float\""));
+    let form = file_form(&v2, 2, &bad);
+    let (status, _, page) = plain(&r, "POST", &at(&r, FILE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(
+        page.contains(&format!(
+            "Refused at line {line} ({}): BadValue: is text, integer, boolean or json.",
+            refused.field
+        )),
+        "{page}"
+    );
+
+    // Refused: a text that is not TOML names its error's line.
+    let broken = text.replacen("name = \"node\"", "name = \"node", 1);
+    let line = schema_file::lines::line_of(&broken, "");
+    assert!(line > 1, "the error's own line");
+    let form = file_form(&v2, 2, &broken);
+    let (status, _, page) = plain(&r, "POST", &at(&r, FILE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(
+        page.contains(&format!("Refused at line {line}: Malformed")),
+        "{page}"
+    );
 
     // Refused: a table with no key, named by its line.
     let bad = format!("{text}\n[[table]]\nname = \"keyless\"\n");
@@ -1016,6 +1105,12 @@ async fn every_save_is_refused_by_the_grant_and_over_a_moved_newest() {
                 "{path}: {page}"
             );
             assert!(page.contains(" data-keep data-unsaved>"), "{path}: {page}");
+            let kept = match path {
+                TABLE_PATH => "value=\"weight\"".to_owned(),
+                QUERY_PATH => format!(">\n{PROVED}</textarea>"),
+                _ => format!(">\n{text}</textarea>"),
+            };
+            assert!(page.contains(&kept), "{path}: {kept}: {page}");
         }
     }
     let after = records(&s).await;
@@ -1052,6 +1147,22 @@ async fn the_fixed_tables_are_added_from_the_column() {
         Some(format!("version={version}&read={read}&which={which}"))
     };
     let first = TEMPLATE_1_VERSION;
+    // Template 1's version 2 declares routes, so it offers the other Add
+    // alone.
+    let second = column(&r, "schema", TEMPLATE_1_V2_VERSION);
+    let (_, _, page) = plain(&r, "GET", &second, None, &bea).await;
+    assert!(
+        page.contains(&disabled(
+            "Add routes",
+            "schema-routes-why",
+            Fixed::Routes.held()
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains("<button type=\"submit\" class=\"verb\">Add the vocabulary tables</button>"),
+        "{page}"
+    );
     let (_, _, page) = plain(&r, "GET", &column(&r, "schema", first), None, &bea).await;
     for label in ["Add routes", "Add the vocabulary tables"] {
         let offered = format!("<button type=\"submit\" class=\"verb\">{label}</button>");
@@ -1100,6 +1211,21 @@ async fn the_fixed_tables_are_added_from_the_column() {
     let v4 = led_to(&headers);
     let saved = s.schema_version(&v4).await.unwrap().unwrap();
     let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    assert_eq!(file.tables.len(), 10);
+    let (_, _, page) = plain(&r, "GET", &column(&r, "schema", &v4), None, &bea).await;
+    for (label, id, which) in [
+        ("Add routes", "schema-routes-why", Fixed::Routes),
+        (
+            "Add the vocabulary tables",
+            "schema-vocabulary-why",
+            Fixed::Vocabulary,
+        ),
+    ] {
+        assert!(
+            page.contains(&disabled(label, id, which.held())),
+            "{label}: {page}"
+        );
+    }
     // `queries` is a template's to declare, and the Add writes it to none.
     for shape in schema_file::fixed::FIXED {
         let added = shape.name != schema_file::fixed::QUERIES;
@@ -1186,7 +1312,8 @@ async fn a_version_that_does_not_read_offers_no_add_and_no_template() {
 ///
 /// Perturbations (measured 2026-12-30): keep no name on a refusal, and the
 /// field is empty; take the newest version's bytes, and the template made
-/// from an older one holds others.
+/// from an older one holds others; say no newest number in the library, and
+/// its pills are empty.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -1224,6 +1351,15 @@ async fn a_new_template_is_made_from_the_column() {
     assert_eq!(version.based_on.as_deref(), Some(TEMPLATE_1_VERSION));
     let (_, _, page) = plain(&r, "GET", &column(&r, "schema", &made), None, &bea).await;
     assert!(page.contains("Loaded: Nodes v1 "), "{page}");
+    // The library names each template with its newest number.
+    for (name, newest) in [("Nodes", "v1"), ("Template 1", "v2")] {
+        assert!(
+            page.contains(&format!(
+                "<span>{name}</span> <span class=\"pill\">{newest}</span>"
+            )),
+            "{name}: {page}"
+        );
+    }
 
     let (status, _, page) = plain(&r, "POST", &new_at, form("nodes"), &bea).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
@@ -1378,6 +1514,35 @@ async fn a_version_is_staged_from_the_column() {
             .version
             .version_id,
         r.v1
+    );
+
+    // Over the version the page read, the staging lands, there and back.
+    for (version, read) in [
+        (TEMPLATE_1_V2_VERSION, r.v1.as_str()),
+        (r.v1.as_str(), TEMPLATE_1_V2_VERSION),
+    ] {
+        let posted = Some(form(version, read));
+        let (status, _, body) = plain(&r, "POST", &stage_at, posted, &bea).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let staged = s.staged_schema(&karl).await.unwrap().unwrap();
+        assert_eq!(staged.version.version_id, version);
+    }
+    let asked = records(&s).await;
+    let outcomes: Vec<_> = asked[1..].iter().map(|r| r.1.as_deref()).collect();
+    assert_eq!(
+        outcomes,
+        [
+            None,
+            Some("ok"),
+            None,
+            Some("failed"),
+            None,
+            Some("failed"),
+            None,
+            Some("ok"),
+            None,
+            Some("ok"),
+        ]
     );
 
     // Once laid, a staging of another version is refused.
@@ -1794,94 +1959,145 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
     nothing_asked(&mut r.o.admin_con).await;
 }
 
-/// **The Schema tab and the column write through one module** (Spec 6.5,
-/// act c: nothing is removed): a version saved from the column loads on
-/// the Schema tab, a version saved from the Schema tab's File pane loads
-/// in the column, each the next number of the one template, and a staging
-/// made on the Schema tab is the one the column says. The Schema tab's own
-/// suite (`prepare_schema_tests`, `prepare_move_tests`) runs through the
-/// shared steps unchanged.
+/// **The page of rows reads what the column saves and stages** (Spec 6.4,
+/// 6.5 act c): a version saved from the column shows on that page by its
+/// `version`, with what it is based on, and a staging made in the column is
+/// the one the page's pill names; the page links back to the column on the
+/// version it shows.
+///
+/// Perturbation (measured 2026-12-30): in `prepare_schema::answered`, link
+/// the column with no version, and the link is not found.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
-async fn the_schema_tab_and_the_column_save_through_one_module() {
+async fn the_page_of_rows_reads_what_the_column_saves_and_stages() {
     let Some(r) = rigged().await else {
         return;
     };
     let s = r.o.rig.store().clone();
     let bea = r.o.bea_session.clone();
-    let tab = format!("/agents/{}/prepare/schema", r.o.karl);
-    // From the column: version 2.
-    let (status, headers, body) = plain(
-        &r,
-        "POST",
-        &at(&r, TABLE_PATH),
-        Some(table_form(&r.v1, 1, "weight")),
-        &bea,
-    )
-    .await;
+    let rows = format!("/agents/{}/prepare/schema", r.o.karl);
+    let form = table_form(&r.v1, 1, "weight");
+    let (status, headers, body) = plain(&r, "POST", &at(&r, TABLE_PATH), Some(form), &bea).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let v2 = led_to(&headers);
-    let (status, _, page) = plain(&r, "GET", &format!("{tab}?version={v2}"), None, &bea).await;
+    let (status, _, page) = plain(&r, "GET", &format!("{rows}?version={v2}"), None, &bea).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("<h2>Fixture v2</h2>"), "{page}");
     assert!(page.contains("based on v1"), "{page}");
-    // From the Schema tab's File pane, over the column's version: 3.
-    let text = format!(
-        "{}# from the tab\n",
-        s.schema_version(&v2).await.unwrap().unwrap().text
+    assert!(
+        page.contains(&format!("href=\"{}\"", column(&r, "schema", &v2))),
+        "{page}"
     );
-    let (status, headers, body) = plain(
-        &r,
-        "POST",
-        &format!("{tab}/file"),
-        Some(file_form(&v2, 2, &text)),
-        &bea,
-    )
-    .await;
+    let form = Some(format!("version={v2}&read="));
+    let (status, _, body) = plain(&r, "POST", &at(&r, STAGE_PATH), form, &bea).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let v3 = led_to(&headers);
-    let (status, _, page) = plain(&r, "GET", &column(&r, "schema-file", &v3), None, &bea).await;
+    let (_, _, page) = plain(&r, "GET", &rows, None, &bea).await;
+    assert!(
+        page.contains(
+            "<span class=\"pill\" id=\"staged-pill\">Staged: Fixture v2, based on v1</span>"
+        ),
+        "{page}"
+    );
+    assert_eq!(s.schema_version(&v2).await.unwrap().unwrap().version, 2);
+}
+
+/// **A key of two columns is marked on the table's form**: the key and a
+/// second key column, saved as the list of the two in that order and drawn
+/// back with both marks; both marks on one column are refused by the parse's
+/// words, the form kept.
+///
+/// Perturbation (measured 2026-12-30): in `schema_edit::table_of`, read the
+/// form's key alone, and the saved table is keyed by one column.
+///
+/// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[tokio::test]
+async fn a_table_save_of_a_two_column_key_lands() {
+    let Some(r) = rigged().await else {
+        return;
+    };
+    let s = r.o.rig.store().clone();
+    let bea = r.o.bea_session.clone();
+    let form = |read: i64, key2: &str| {
+        format!(
+            "version={TEMPLATE_1_V2_VERSION}&read={read}&table=new&name=pairs&about=&key=1&key2={key2}\
+             &c0_name=verb&c0_type=text&c0_required=on&c0_about=\
+             &c1_name=kind&c1_type=text&c1_required=on&c1_about=\
+             &c2_name=note&c2_type=text&c2_about="
+        )
+    };
+    let posted = Some(form(2, "0"));
+    let (status, headers, body) = plain(&r, "POST", &at(&r, TABLE_PATH), posted, &bea).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let saved = s.schema_version(&led_to(&headers)).await.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    assert_eq!(
+        file.table("pairs").unwrap().key,
+        schema_file::TableKey::Two(["kind".to_owned(), "verb".to_owned()])
+    );
+    assert!(
+        saved.text.contains("key = [\"kind\", \"verb\"]"),
+        "{}",
+        saved.text
+    );
+    let location = headers[header::LOCATION].to_str().unwrap().to_owned();
+    let (_, _, page) = plain(&r, "GET", &location, None, &bea).await;
+    assert!(
+        page.contains("name=\"key\" value=\"1\" checked")
+            && page.contains("name=\"key2\" value=\"0\" checked")
+            && !page.contains("name=\"key2\" value=\"\" checked"),
+        "{page}"
+    );
+
+    let posted = Some(form(3, "1"));
+    let (status, _, page) = plain(&r, "POST", &at(&r, TABLE_PATH), posted, &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(
+        page.contains("BadValue at table.2.key: names a column once."),
+        "{page}"
+    );
+    assert!(
+        page.contains("name=\"key2\" value=\"1\" checked"),
+        "kept: {page}"
+    );
+}
+
+/// **A version saved before today's rules opens in the column, and a save
+/// from it meets them**: a stored version declaring a table named `turn`,
+/// which the grammar took until the store reserved the name, draws its
+/// table's form; a save from it is refused with today's sentence and no
+/// record, since what the new rule refuses is left out of any new write.
+///
+/// Perturbation (measured 2026-12-30): in `cycle_schema::column`, read a
+/// stored version by today's rules, and the column draws no table form.
+///
+/// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[tokio::test]
+async fn a_save_from_a_version_saved_before_todays_rules_meets_them() {
+    let Some(r) = rigged().await else {
+        return;
+    };
+    let s = r.o.rig.store().clone();
+    let bea = r.o.bea_session.clone();
+    let kept = crate::prepare_schema_tests::saved_before_the_rules(&s).await;
+    let opened = column(&r, "schema-table:1", &kept);
+    let (status, _, page) = plain(&r, "GET", &opened, None, &bea).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
-        page.contains("<h2 id=\"open-title\">Fixture v3</h2>"),
+        page.contains("name=\"name\" class=\"mono\" value=\"turn\""),
         "{page}"
     );
-    assert!(page.contains("# from the tab\n</textarea>"), "{page}");
-    assert!(page.contains("name=\"read\" value=\"3\""), "{page}");
-    // Staged on the Schema tab, said in the column.
-    let (status, _, body) = plain(
-        &r,
-        "POST",
-        &format!("{tab}/stage"),
-        Some(format!("version={v3}&read=")),
-        &bea,
-    )
-    .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let (_, _, page) = plain(
-        &r,
-        "GET",
-        &format!("/agents/{}/cycle?open=schema", r.o.karl),
-        None,
-        &bea,
-    )
-    .await;
+    let form = format!(
+        "version={kept}&read=3&table=1&name=turn&about=&key=0\
+         &c0_name=position&c0_type=integer&c0_required=on&c0_about="
+    );
+    let (status, _, page) = plain(&r, "POST", &at(&r, TABLE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
     assert!(
-        page.contains(&format!("Staged for this agent: Fixture v3 ({v3}).")),
+        page.contains("Refused: BadValue at table.1.name: is a name"),
         "{page}"
     );
-    assert_eq!(
-        records(&s).await,
-        vec![
-            record(SAVE, None, None),
-            record(SAVE, Some("ok"), None),
-            record(SAVE, None, None),
-            record(SAVE, Some("ok"), None),
-            record(STAGE, None, None),
-            record(STAGE, Some("ok"), None),
-        ]
-    );
+    assert!(records(&s).await.is_empty(), "no record");
 }
 
 /// The fixture with a table searched by an index and the agent's own rule
@@ -1995,13 +2211,47 @@ async fn a_forms_save_keeps_the_search_index_and_the_rules() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let file = read(led_to(&headers)).await;
+    let v4 = led_to(&headers);
+    let file = read(v4.clone()).await;
     assert!(file.queries.iter().any(|q| q.sql == sql));
     kept(&file);
+
+    // An Add of the fixed tables writes the file whole, both kept.
+    let form = Some(format!("version={v4}&read=4&which=vocabulary"));
+    let (status, headers, body) = plain(&r, "POST", &at(&r, FIXED_PATH), form, &bea).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let v5 = led_to(&headers);
+    let file = read(v5.clone()).await;
+    assert!(file.table("vocabulary").is_some());
+    kept(&file);
+
+    // A table a query reads, renamed: the table's form refuses no unproved
+    // query, so the save lands, and the column says the query does not
+    // prove.
+    let form = table_form(&v5, 5, "weight").replace("name=node", "name=papers");
+    let (status, headers, body) = plain(&r, "POST", &at(&r, TABLE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let v6 = led_to(&headers);
+    let file = read(v6.clone()).await;
+    assert_eq!(file.tables[0].name, "papers");
+    kept(&file);
+    #[cfg(feature = "schema")]
+    {
+        let (_, _, page) = plain(&r, "GET", &column(&r, "schema", &v6), None, &bea).await;
+        assert!(
+            page.contains("<span class=\"status fail\">refused</span>"),
+            "{page}"
+        );
+    }
 }
 
-/// **The loop editor's schema says the same** (Spec 6.5): each table's
-/// `access` in the list and on its form, and each prepared write.
+/// **The column says each table's `access`** (Spec 6.4, 6.5): in the list
+/// and on its form, and each prepared write; a form's save keeps both.
+///
+/// Perturbations (measured 2026-12-30): keep no `access` in
+/// `schema_edit::with_table`, and the saved file loses it; say none of it on
+/// the form, and the sentence is not found; leave out what a write is for,
+/// and its `about` is not found.
 #[tokio::test]
 async fn the_editor_says_each_tables_access() {
     use weaver_link::examples::MARKED;
@@ -2018,11 +2268,43 @@ async fn the_editor_says_each_tables_access() {
         "2 columns, key id. read only: the running agent may read its rows",
         "id=\"schema-writes\"",
         "changes one row of notes, given id, rule",
+        // What the file says the write is for.
+        "<br><span class=\"note read\">Another text for one note.</span>",
     ] {
         assert!(page.contains(said), "{said}: {page}");
     }
     let opened = column(&r, "schema-table:1", &r.v1);
     let (_, _, page) = plain(&r, "GET", &opened, None, &bea).await;
     let said = "The table is open: the running agent may add, change, remove and read its rows.";
-    assert!(page.contains(said), "{page}");
+    assert!(
+        page.contains(&format!("{said} This form keeps that as saved")),
+        "{page}"
+    );
+    let (_, _, fresh) = plain(
+        &r,
+        "GET",
+        &column(&r, "schema-table:new", &r.v1),
+        None,
+        &bea,
+    )
+    .await;
+    assert!(fresh.contains("id=\"schema-table-form\""), "{fresh}");
+    assert!(!fresh.contains("id=\"schema-table-access\""), "{fresh}");
+
+    // A form's save keeps each table's access and the prepared writes.
+    let s = r.o.rig.store().clone();
+    let before = schema_file::parse(MARKED.as_bytes()).unwrap();
+    let form = format!(
+        "version={}&read=1&table=0&name=rules&about=Ours&key=0&c0_name=id&c0_type=integer\
+         &c0_required=on&c1_name=rule&c1_type=text&c1_required=on",
+        r.v1
+    );
+    let (status, headers, body) = plain(&r, "POST", &at(&r, TABLE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let saved = s.schema_version(&led_to(&headers)).await.unwrap().unwrap();
+    let file = schema_file::parse(saved.text.as_bytes()).unwrap();
+    assert_eq!(file.tables[0].about.as_deref(), Some("Ours"));
+    assert_eq!(file.tables[0].access, before.tables[0].access);
+    assert_eq!(file.tables[1..], before.tables[1..]);
+    assert_eq!(file.writes, before.writes);
 }

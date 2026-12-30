@@ -24,6 +24,7 @@ use crate::store::state_row::{APPROVE, RowWrote, SAVE, StateRow};
 use crate::store::system_prompt::{SaveOutcome, shipped_default};
 use crate::store::{AgentId, Store};
 use crate::surfaces::ask::Came;
+use crate::surfaces::cycle_schema::{Item, column_href};
 use crate::surfaces::prepare::GONE;
 use crate::surfaces::prepare_move::{self, INSTALL_ACTION, LayRefused, install_asked};
 use crate::surfaces::prepare_rows::{NOT_AN_OPERATOR, closed};
@@ -47,7 +48,7 @@ const NO_OPERATOR: &str = "Approving who may talk to the agent needs the operato
 const NO_WRITING: &str = "Your roles on this agent do not carry seed, which writing its prompt and its first route takes. Another admin can add it on the Grants page.";
 const NO_GATE_YET: &str = "Waiting for gate-con, the line that carries the talk. It connects by itself, in a minute or less.";
 const OTHER_ROUTES: &str = "This agent's routes hold more than the first one. Remove the others on its Prepare state page, then come back here.";
-const OTHER_STAGED: &str = "The schema staged for this agent is not the one laid on it. Stage the laid one again on its Prepare state page, then come back here.";
+const OTHER_STAGED: &str = "The schema staged for this agent is not the one laid on it. Stage the laid one again in the schema's column on the data cycle, then come back here.";
 const LAID_MOVED: &str =
     "The schema laid on this agent is not the one this page read. Load the page again.";
 const ROUTE_MOVED: &str = "This agent's first route changed while the press ran, so nothing was installed. Load the page again and read who may talk.";
@@ -83,8 +84,11 @@ pub(super) struct StartStage {
     pub(super) types: bool,
     /// Whether other rows and entries saved for the agent go with it.
     pub(super) beside: i64,
-    /// The agent's Prepare state page, where the button waits on that.
+    /// The agent's Prepare state page, where the button waits on its rows.
     pub(super) prepare: Option<String>,
+    /// The data cycle's schema column on the version laid, where the button
+    /// waits on the staging.
+    pub(super) schema: Option<String>,
 }
 
 /// **The first route as the press writes it**, its approval left out: the
@@ -146,7 +150,9 @@ pub(super) async fn stage(
         digest: queries::digest(&queries)?,
         queries,
         template: queries::template_said(store, agent, laid.as_deref()).await?,
-        prepare: (others || other_staged).then(|| format!("/agents/{agent}/prepare/schema")),
+        prepare: others.then(|| format!("/agents/{agent}/prepare/schema")),
+        schema: other_staged
+            .then(|| column_href(&agent.to_string(), &Item::Overview, laid.as_deref())),
         laid: laid.unwrap_or_default(),
         read: saved.as_ref().map_or(0, |s| s.version),
         prompt: saved.map_or_else(
@@ -521,7 +527,7 @@ impl Writer<'_> {
     }
 }
 
-/// **The install of what the store holds now**, by the schema page's own
+/// **The install of what the store holds now**, by the Move pane's own
 /// ask (Spec 7.9), unless another press's landed while this one wrote.
 async fn installed(
     store: &Store,

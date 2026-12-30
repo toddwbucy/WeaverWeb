@@ -91,7 +91,7 @@ pub struct Imported {
 /// browser posts every line break of a textarea as CR LF, so a file read
 /// in by the picker would otherwise reach the rows with CR LF inside its
 /// quoted cells, and grow a byte a line against the file's bound; as the
-/// File pane's text is (`prepare_schema`). A lone CR is taken to LF too, as
+/// whole file's text is (`schema_edit`). A lone CR is taken to LF too, as
 /// a browser takes it to CR LF, so no text cell holds a CR and a row's form
 /// gives its value back byte for byte ([`super::prepare_rows::line_feeds`]).
 pub fn parse_import(body: &[u8]) -> Result<Imported, &'static str> {
@@ -200,7 +200,7 @@ struct Refused {
     chrome: super::Chrome,
     agent_id: String,
     table: String,
-    /// The schema page to go back to: the staged version with the table
+    /// The page of rows to go back to: the staged version with the table
     /// selected by its place, where it is known.
     back: String,
     said: String,
@@ -394,7 +394,7 @@ pub async fn import(
             said,
         )
     };
-    // **Where the person goes back to**: the schema page, which loads the
+    // **Where the person goes back to**: the page of rows, which shows the
     // version staged; once the table's place in it is read, that version
     // with the table selected, since the page selects a table by its place.
     let page_path = format!("/agents/{agent}/prepare/schema");

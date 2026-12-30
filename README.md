@@ -18,8 +18,9 @@ The older pages still stand:
 - **The data cycle**, `/agents/{agent}/cycle`: the agent's loop, trace, filter and state, and
   a chat with it. `/agents/{agent}/loop` leads there.
 - **The database**, `/agents/{agent}/loop?database=open`: the system prompt and save points,
-  the state entries and Seed. Its Schema tab, `/agents/{agent}/prepare/schema`, holds the
-  schema and its tables' rows. `/agents/{agent}/prepare` leads to the database.
+  the state entries and Seed. Its tab Rows and install, `/agents/{agent}/prepare/schema`, holds
+  the rows of the schema's tables and the move onto the agent. The schema itself is edited on
+  the data cycle. `/agents/{agent}/prepare` leads to the database.
 
 ## The system prompt and the save points
 

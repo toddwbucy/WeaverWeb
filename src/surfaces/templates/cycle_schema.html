@@ -2,16 +2,15 @@
     version, the staged one and the one laid, each with its source; on
     `open=schema` the library with Load this version, a GET that changes
     nothing, the version's parts as links, the two Adds of the fixed
-    tables, Stage this version, New template and Lay the schema; on a part,
-    its form. Every form is a plain post that says which of two acts it is,
-    a save or an ask of the agent, and one that does not apply is drawn
-    disabled with its reason, never hidden. A save
-    form and the version picker are marked `data-keep`, and a save form
-    `data-unsaved` where it holds what a refused save typed, so a turn
-    drawn in place keeps it (cycle.js). The
-    answer of a write stands under the forms. Drawing the column asked
-    nothing. A textarea's text starts on the line after its tag, since a
-    browser drops one newline right after it. -#}
+    tables, Stage this version, New template and Lay the schema; on a
+    part, its form. Every form is a plain post that says which of two acts
+    it is, a save or an ask of the agent, and one that does not apply is
+    drawn disabled with its reason, never hidden. A save form and the
+    version picker are marked `data-keep`, and a save form `data-unsaved`
+    where it holds what a refused save typed, so a turn drawn in place
+    keeps it (cycle.js). The answer of a write stands under the forms.
+    Drawing the column asked nothing. A textarea's text starts on the line
+    after its tag, since a browser drops one newline right after it. -#}
   <p class="note read" id="schema-loaded">{{ s.loaded }}</p>
   <p class="note read" id="schema-staged">{{ s.staged }}</p>
   <p class="note read" id="schema-laid">{{ s.laid }}</p>
@@ -74,9 +73,12 @@
   <p class="note">{{ s.save_act }}</p>
   <p class="note">{{ o.fixed_said }}</p>
   <p class="crumb">Named queries</p>
+  {%- if let Some(said) = o.query_forms %}
+  <p class="note read" id="schema-query-forms">{{ said }}</p>
+  {%- endif %}
   <ul class="schema-list" id="schema-queries">
     {%- for part in o.queries %}
-    <li><a href="{{ part.href }}"><span class="mono">{{ part.name }}</span></a>{% if let Some(why) = part.refused %} <span class="status fail">refused</span> <span class="note read">{{ why }}</span>{% else %} <span class="note read">{{ part.said }}</span>{% endif %}</li>
+    <li><a href="{{ part.href }}"><span class="mono">{{ part.name }}</span></a>{% if let Some(why) = part.refused %} <span class="status fail">refused</span> <span class="note read">{{ why }}</span>{% else %} <span class="note read">{{ part.said }}</span>{% endif %}{% if let Some(about) = part.about %}<br><span class="note read">{{ about }}</span>{% endif %}</li>
     {%- endfor %}
     {%- if o.queries.is_empty() %}
     <li><span class="note read">No named query.</span></li>
@@ -85,7 +87,7 @@
   <p class="crumb">Named appends</p>
   <ul class="schema-list" id="schema-appends">
     {%- for part in o.appends %}
-    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span></li>
+    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span>{% if let Some(about) = part.about %}<br><span class="note read">{{ about }}</span>{% endif %}</li>
     {%- endfor %}
     {%- if o.appends.is_empty() %}
     <li><span class="note read">No named append.</span></li>
@@ -95,7 +97,7 @@
   <p class="crumb">Prepared writes</p>
   <ul class="schema-list" id="schema-writes">
     {%- for part in o.writes %}
-    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span></li>
+    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span>{% if let Some(about) = part.about %}<br><span class="note read">{{ about }}</span>{% endif %}</li>
     {%- endfor %}
   </ul>
   {%- endif %}
@@ -103,7 +105,7 @@
   <p class="crumb">Rules</p>
   <ul class="schema-list" id="schema-rules">
     {%- for part in o.rules %}
-    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span></li>
+    <li><span class="mono">{{ part.name }}</span> <span class="note read">{{ part.said }}</span>{% if let Some(about) = part.about %}<br><span class="note read">{{ about }}</span>{% endif %}</li>
     {%- endfor %}
   </ul>
   {%- endif %}
@@ -111,7 +113,9 @@
   <ul class="schema-list" id="schema-rest">
     <li><span>The election</span> <span class="note read">{{ o.election_said }}</span></li>
     <li><a href="{{ o.file_href }}">The whole file</a> <span class="note read">for what the forms do not reach</span></li>
+    <li><a href="{{ o.rows_href }}">Rows and install</a> <span class="note read">the rows of the staged version's tables, and the move onto the agent</span></li>
   </ul>
+  <p class="note read" id="schema-bounds">{{ o.bounds_said }}</p>
   <p class="note">{{ s.rules_in_the_file }}</p>
   <p class="crumb">Stage this version</p>
   <form method="post" action="/agents/{{ agent_id }}/cycle/schema/stage" id="schema-stage-form">

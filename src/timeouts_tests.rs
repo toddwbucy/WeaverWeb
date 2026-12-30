@@ -139,6 +139,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),     // the decision, 202 pending
     ("src/surfaces/analysis_replay.rs", "settled", Reads), // the agent's next `show`, after an answer that was lost
+    ("src/surfaces/analysis_replaying.rs", "hear", Join),  // the agent's `show`, which runs on
     ("src/surfaces/loop_install.rs", "install", Join),     // the install, 202 pending
     ("src/surfaces/loop_install.rs", "read", Join),        // the read, 202 pending
     ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending

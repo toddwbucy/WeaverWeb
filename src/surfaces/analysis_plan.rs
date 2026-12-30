@@ -38,6 +38,14 @@ struct Plan {
     last_turn: Option<String>,
 }
 
+/// What the tab says of a replay of the open turn, and whether the way to it is
+/// offered: also where the trace has no end yet, which the replay's own page
+/// tells of.
+pub(super) struct Planned {
+    pub said: String,
+    pub offered: bool,
+}
+
 /// **What the page says of a replay of `turn`**, or none where nobody's
 /// Replay mark is in force there. `file` is the marks file, held by the
 /// caller.
@@ -49,7 +57,7 @@ pub(super) async fn planned(
     turn: &str,
     file: &Path,
     judged: &[Judged],
-) -> Option<String> {
+) -> Option<Planned> {
     let here = || judged.iter().filter(|j| j.mark.turn == turn);
     if !here().any(|j| j.stands() && j.mark.mark == REPLAY) {
         return None;
@@ -64,17 +72,23 @@ pub(super) async fn planned(
         of_marks: here().filter_map(|j| j.reason.as_deref()).collect(),
         session: NOBODYS,
     };
-    let said = match desk.plan(store, file).await {
+    let (said, offered) = match desk.plan(store, file).await {
         Ok(plan) => {
             let last = desk.last_of(&plan).await;
-            plan.said(last)
+            (plan.said(last), plan.state == "ready" || plan.open())
         }
-        Err(failed) => format!(
-            "Whether this turn can be replayed is not known. {}",
-            failed.said()
+        Err(failed) => (
+            format!(
+                "Whether this turn can be replayed is not known. {}",
+                failed.said()
+            ),
+            false,
         ),
     };
-    Some(plain(&said))
+    Some(Planned {
+        said: plain(&said),
+        offered,
+    })
 }
 
 /// **Whether `turn` can be replayed under `session`, or why not**, asked anew
@@ -87,7 +101,7 @@ pub(super) async fn ready(
     conversation: &Conversation,
     turn: &str,
     session: &str,
-) -> Result<(), String> {
+) -> Result<(), NotReady> {
     let known = async {
         let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
         let file = file.map_err(|_| Failed::Busy)?.map_err(|e| {
@@ -97,10 +111,13 @@ pub(super) async fn ready(
         let judged = judged_of(seams, id, conversation, file.path()).await?;
         Ok::<_, Failed>((file, judged))
     };
-    let (file, judged) = known.await.map_err(|failed| failed.said())?;
+    let (file, judged) = known.await.map_err(NotReady::from)?;
     let here = || judged.iter().filter(|j| j.mark.turn == turn);
     if !here().any(|j| j.stands() && j.mark.mark == REPLAY) {
-        return Err("This turn is not marked for a replay any more.".to_owned());
+        return Err(NotReady {
+            why: "This turn is not marked for a replay any more.".to_owned(),
+            open: false,
+        });
     }
     let desk = Desk {
         seams,
@@ -111,12 +128,31 @@ pub(super) async fn ready(
         session,
     };
     let plan = desk.plan(store, file.path()).await;
-    let plan = plan.map_err(|failed| failed.said())?;
+    let plan = plan?;
     if plan.state == "ready" {
         return Ok(());
     }
     let last = desk.last_of(&plan).await;
-    Err(plan.said(last))
+    Err(NotReady {
+        why: plan.said(last),
+        open: plan.open(),
+    })
+}
+
+/// **Why a turn cannot be replayed now.** `open` where a trace that it needs
+/// has no end, which the agent's unload may give it.
+pub(super) struct NotReady {
+    pub why: String,
+    pub open: bool,
+}
+
+impl From<Failed> for NotReady {
+    fn from(failed: Failed) -> NotReady {
+        NotReady {
+            why: failed.said(),
+            open: false,
+        }
+    }
 }
 
 struct Desk<'a> {
@@ -196,12 +232,16 @@ impl Desk<'_> {
 }
 
 impl Plan {
+    fn open(&self) -> bool {
+        self.reason.as_deref() == Some("record_open")
+    }
+
     /// **The plan in a sentence.** `last` is when the last turn began that
     /// can be replayed. A word that this page does not know shows the
     /// program's sentence as it stands.
     fn said(&self, last: Option<String>) -> String {
         if self.state == "ready" {
-            return "This turn can be replayed. No replay starts from this page yet.".to_owned();
+            return "This turn can be replayed.".to_owned();
         }
         let why = match self.reason.as_deref() {
             Some("prompt_run_not_held") => "its standing instructions were given in an earlier conversation, and the trace of that one is not kept.".to_owned(),

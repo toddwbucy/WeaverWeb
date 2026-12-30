@@ -1,0 +1,35 @@
+{#- What moves on the page of a replay, read again every 2 seconds while it
+    can. The one form is the main button's, and a second button in it says its
+    own act. -#}
+<div id="replay-now"{% if now.view.polls %} hx-get="{{ now.again }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<form id="bench-form" method="post" action="/workbench/analysis/{{ now.agent_id }}/replay">
+  <input type="hidden" name="run" value="{{ now.run }}">
+  <input type="hidden" name="turn" value="{{ now.turn }}">
+  {%- if now.view.unloads %}
+  <input type="hidden" name="unloads" value="yes">
+  {%- endif %}
+  {%- for line in now.view.said %}
+  <p>{{ line }}</p>
+  {%- endfor %}
+  {%- if !now.view.steps.is_empty() %}
+  <ol class="bench-parts" aria-live="polite">
+    {%- for step in now.view.steps %}
+    <li>
+      <b>{{ step.name }}</b> <span class="status {{ step.state.hue() }}">{{ step.state.word() }}</span>
+      {%- if !step.said.is_empty() %}
+      <p>{{ step.said }}</p>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ol>
+  {%- endif %}
+  {%- if let Some(ended) = now.view.ended %}
+  <p role="status"><b>{{ ended }}</b></p>
+  {%- endif %}
+  <input type="hidden" name="act" value="{{ now.view.act }}">
+  <input type="hidden" name="shown" value="{{ now.view.shown }}">
+</form>
+{%- if let Some(words) = now.view.beside %}
+<form method="post" action="/workbench/analysis/{{ now.agent_id }}/replay"><input type="hidden" name="act" value="again"><input type="hidden" name="shown" value="{{ now.view.shown }}"><input type="hidden" name="run" value="{{ now.run }}"><input type="hidden" name="turn" value="{{ now.turn }}"><p><button type="submit">{{ words }}</button></p></form>
+{%- endif %}
+</div>

@@ -76,6 +76,7 @@ pub struct Seams {
     pub trace_store: PathBuf,
     pub marks: Marks,
     pub(crate) replays: Replays,
+    pub(crate) results: super::analysis_replayed::Results,
     pages: Arc<Semaphore>,
 }
 
@@ -87,6 +88,7 @@ impl Seams {
             trace_store,
             marks,
             replays: Replays::default(),
+            results: Default::default(),
             pages: Arc::new(Semaphore::new(PAGES)),
         }
     }
@@ -148,8 +150,8 @@ struct Row {
     turns: Option<String>,
     /// How many of them are marked.
     marked: String,
-    /// The open one's turns.
-    open: Option<Vec<TurnRow>>,
+    /// The open one's turns, and its replays.
+    open: Option<(Vec<TurnRow>, Vec<String>)>,
 }
 
 struct TurnRow {
@@ -224,7 +226,7 @@ fn address(agent: &str, run: &str, turn: Option<&str>) -> String {
 }
 
 /// "28 Dec, 16:39", with its year where that is not this one.
-fn began(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
+pub(super) fn began(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
     match at {
         None => "At a time the trace does not say".to_owned(),
         Some(at) if at.year() == now.year() => at.format("%-d %b, %H:%M").to_string(),
@@ -701,6 +703,10 @@ async fn draw(
         },
         (None, _) => no_next("There is no turn here."),
     };
+    let mut replays = match open.filter(|_| turns.is_some()) {
+        Some(open) => super::analysis_replayed::under(store, seams, id, open, now).await?,
+        None => Vec::new(),
+    };
     let mut others = conversations
         .iter()
         .filter(|c| !held || open.is_none_or(|o| o.run != c.run));
@@ -715,7 +721,7 @@ async fn draw(
         marked: marked_words(list.marked(&c.run)),
         open: (open.is_some_and(|o| o.run == c.run)).then(|| {
             let each = turns.iter().flatten().enumerate();
-            each.map(|(n, t)| TurnRow {
+            let each = each.map(|(n, t)| TurnRow {
                 href: address(agent, &c.run, Some(&t.turn)),
                 at: wall(t.started_wall_ms)
                     .map_or(String::new(), |at| at.format("%H:%M").to_string()),
@@ -723,8 +729,8 @@ async fn draw(
                 note: t.ended_so(),
                 marks: list.on(&c.run, &t.turn).unwrap_or_default(),
                 here: place == Some(n),
-            })
-            .collect()
+            });
+            (each.collect(), std::mem::take(&mut replays))
         }),
     });
     Ok(Drawn {

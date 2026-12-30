@@ -607,6 +607,31 @@ impl Store {
         Ok(row.map(|row| (row.get::<i32, _>("place"), run_of(&row))))
     }
 
+    /// **The replays of the agent's run `run`**, newest first, at most
+    /// `limit`: each run that was fed again from it, whose trace still stands,
+    /// and the turn that it went to (Spec 6.7). One that played on is none.
+    pub async fn replays_of(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        limit: i64,
+    ) -> anyhow::Result<Vec<(u64, RunRow)>> {
+        let rows = sqlx::query(
+            "SELECT r.* FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.replay = $2 AND r.replayed_run = $3 \
+             AND r.replayed_through IS NOT NULL \
+             AND r.dropped_at IS NULL ORDER BY f.place DESC, r.run_n DESC LIMIT $4",
+        )
+        .bind(agent.as_str())
+        .bind(ReplayKind::Replay.word())
+        .bind(run)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        let through = |row: &sqlx::postgres::PgRow| row.get::<i64, _>("replayed_through") as u64;
+        Ok(rows.iter().map(|row| (through(row), run_of(row))).collect())
+    }
+
     /// **Whether the agent's newest run says that its state stopped** (Spec
     /// 6.6), with that run's identity where its `load` was caught. The
     /// agent's next load begins another run, which says nothing of it. A

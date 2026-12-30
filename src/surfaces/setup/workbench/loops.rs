@@ -389,7 +389,9 @@ async fn install(
 ) -> Option<Response> {
     use crate::link::gate_enrollment::{Console, Gate, Installed};
     use crate::link::listener::LoopInstall;
-    use crate::surfaces::ask::{admitted, carried, in_its_words, refused_answer, unconfirmed};
+    use crate::surfaces::ask::{
+        admitted, asked_already, carried, in_its_words, refused_answer, unconfirmed,
+    };
     use crate::surfaces::cycle_loops::{
         INSTALL_ACTION, INSTALL_NOT_GRANTED, NO_SUCH_VERSION, gate_said,
     };
@@ -487,7 +489,9 @@ async fn install(
             }
             (
                 refusal_status(&refused),
-                format!("Not installed: {refused}. Press Install this loop again."),
+                asked_already(&refused).unwrap_or_else(|| {
+                    format!("Not installed: {refused}. Press Install this loop again.")
+                }),
             )
         }
         Ok(Err(e)) => return Some(fault(anyhow::anyhow!("the install's task ended: {e}"))),

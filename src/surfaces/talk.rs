@@ -331,9 +331,9 @@ struct StopFragment {
 
 #[derive(Template)]
 #[template(path = "workbench_talk_forced.html")]
-struct ForcedFragment {
-    ok: bool,
-    said: String,
+pub(super) struct ForcedFragment {
+    pub(super) ok: bool,
+    pub(super) said: String,
 }
 
 fn unloaded(row: &Agent) -> bool {
@@ -818,7 +818,7 @@ async fn now(
     )
 }
 
-fn drawn_html(status: StatusCode, html: askama::Result<String>) -> Response {
+pub(super) fn drawn_html(status: StatusCode, html: askama::Result<String>) -> Response {
     match html {
         Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
         Err(e) => fault(e),

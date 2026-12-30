@@ -137,6 +137,32 @@ pub(super) fn refused_answer(refused: &VerbError) -> Option<Response> {
     }
 }
 
+/// **A press that met one of the same person's not yet answered** (Spec
+/// 2.13), said with what to do: this one sent nothing, and the page read
+/// again shows whether the first did it. `None` for any other refusal.
+pub(super) fn asked_already(refused: &VerbError) -> Option<String> {
+    let VerbError::AlreadyAsked { at, .. } = refused else {
+        return None;
+    };
+    Some(format!(
+        "This was asked already at {}, and its answer has not come yet. This press sent nothing. Load the page again in a few seconds, and press once more if it is still to do.",
+        at.format("%Y-%m-%d %H:%M:%S UTC")
+    ))
+}
+
+/// **Whether admin refused since the agent runs** (WeaverAgent's operator
+/// contract, section 4.1): a run stands, or what a broken one left does. An
+/// `unload` ends either.
+pub(super) fn runs_already(outcome: &VerbOutcome) -> bool {
+    outcome.exit_code == Some(1)
+        && outcome
+            .answer
+            .as_ref()
+            .and_then(|a| a.get("kind"))
+            .and_then(|k| k.as_str())
+            == Some("agent_running")
+}
+
 /// **The root program's answer in its words** (Spec 7.4): its `kind`,
 /// then each other member as it came, so no refusal is renamed here.
 pub fn in_its_words(outcome: &VerbOutcome) -> String {
@@ -241,7 +267,7 @@ pub(crate) fn written(
             None => Ok((
                 refusal_status(&refused),
                 Came::NotAsked,
-                format!("Not asked: {refused}"),
+                asked_already(&refused).unwrap_or_else(|| format!("Not asked: {refused}")),
             )),
         },
         Ok(Err(e)) => Err(Box::new(fault(anyhow::anyhow!(

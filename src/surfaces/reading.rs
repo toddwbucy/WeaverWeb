@@ -1695,7 +1695,7 @@ pub(super) struct Shown {
     pub(super) detail: String,
     pub(super) exit: Option<i32>,
     took: Option<String>,
-    missed: Option<String>,
+    pub(super) missed: Option<String>,
     stderr: Option<Said>,
     /// admin's answer itself, where it came, for what the page says of it.
     pub(super) outcome: Option<crate::link::frames::VerbOutcome>,

@@ -7,11 +7,11 @@
 //! own, and it reads no fact out of the file: every fact about a mark comes
 //! from the program.
 //!
-//! **A line is added whole and synced before the page says that it is
-//! kept.** A file whose last line has no newline was cut while it was
-//! written, by a server that died: that part is removed before the next
-//! line, since the program would refuse the whole file for it. Its mark was
-//! never said to be kept.
+//! **A line is synced before its newline is written, and that before the page
+//! says that it is kept.** A last line without its newline was therefore
+//! never said to be kept: its server died, or its disk failed. That part is
+//! removed before the next line and before the program reads, since the
+//! program would refuse the whole file for it.
 //!
 //! The file lies apart from the trace store and from the database: a trace
 //! that is dropped leaves the marks, and a mark is no row.
@@ -36,20 +36,48 @@ pub const MOST_LINE: usize = 512 * 1024;
 #[derive(Debug, Clone)]
 pub struct Marks {
     folder: PathBuf,
-    files: Arc<Mutex<HashMap<AgentId, Arc<RwLock<Named>>>>>,
+    files: Arc<Mutex<HashMap<AgentId, Arc<RwLock<Known>>>>>,
+    going: Arc<Mutex<Vec<(AgentId, String)>>>,
 }
 
-/// Whether the file's name and its folder's are on the disk, by this
-/// server's own sync. Not before its first use: one that died, or a sync
-/// that failed, may have left a name that a crash takes away with its marks.
-type Named = bool;
+/// **A run whose trace is on its way out**, until this is dropped
+/// ([`Marks::goes`]).
+#[derive(Debug)]
+pub struct Going {
+    all: Arc<Mutex<Vec<(AgentId, String)>>>,
+    run: (AgentId, String),
+}
+
+impl Drop for Going {
+    fn drop(&mut self) {
+        let mut all = self.all.lock().expect("the runs that go");
+        // One of them alone: another drop of the run may have been asked.
+        if let Some(at) = all.iter().position(|run| *run == self.run) {
+            all.swap_remove(at);
+        }
+    }
+}
+
+/// **What this server knows of an agent's file** beside its bytes.
+#[derive(Debug, Default)]
+pub(crate) struct Known {
+    /// Whether the file's name and its folder's are on the disk, by this
+    /// server's own sync. Not before its first use: one that died, or a sync
+    /// that failed, may have left a name that a crash takes away with its
+    /// marks.
+    named: bool,
+    /// **Where the file ends after a line that failed and could not be cut
+    /// off again.** What lies past it was said not to be kept, so it is cut
+    /// before anybody reads or adds.
+    pub(crate) ends: Option<u64>,
+}
 
 /// **An agent's file while the program reads it**: no line is added until it
 /// is dropped, so the program never meets a line half written.
 #[derive(Debug)]
 pub struct Reading {
     path: PathBuf,
-    _held: OwnedRwLockReadGuard<Named>,
+    _held: OwnedRwLockReadGuard<Known>,
 }
 
 impl Reading {
@@ -65,7 +93,27 @@ impl Marks {
         Marks {
             folder,
             files: Arc::default(),
+            going: Arc::default(),
         }
+    }
+
+    /// **`run` takes no mark until the answer is dropped**, since its trace is
+    /// being dropped. Who then counts its marks counts them all: a press asks
+    /// [`Marks::is_going`] with the agent's file held, and one that held it
+    /// before is waited for.
+    pub fn goes(&self, agent: &AgentId, run: &str) -> Going {
+        let run = (agent.clone(), run.to_owned());
+        let mut all = self.going.lock().expect("the runs that go");
+        all.push(run.clone());
+        Going {
+            all: Arc::clone(&self.going),
+            run,
+        }
+    }
+
+    pub fn is_going(&self, agent: &AgentId, run: &str) -> bool {
+        let all = self.going.lock().expect("the runs that go");
+        all.iter().any(|(of, one)| of == agent && one == run)
     }
 
     /// The agent's file, whether it stands yet or not.
@@ -80,12 +128,13 @@ impl Marks {
         let path = self.path(agent);
         let held = self.of(agent).read_owned().await;
         let look = path.clone();
-        let look = tokio::task::spawn_blocking(move || (is_whole(&look), held));
+        let look =
+            tokio::task::spawn_blocking(move || (held.ends.is_none() && is_whole(&look), held));
         let held = match look.await.map_err(io::Error::other)? {
             (true, held) => held,
             (false, held) => {
                 drop(held);
-                let mended = self.held(agent, |path, named| whole(path, named).map(drop));
+                let mended = self.held(agent, |path, known| whole(path, known).map(drop));
                 mended.await?.downgrade()
             }
         };
@@ -96,7 +145,7 @@ impl Marks {
     /// and adds to it: nobody else reads or adds until it is dropped, so what
     /// was read still stands when the line is added.
     pub async fn writing(&self, agent: &AgentId) -> io::Result<Writing> {
-        let whole = |path: &Path, named| whole(path, named).map(drop);
+        let whole = |path: &Path, known: &mut Known| whole(path, known).map(drop);
         Ok(Writing {
             path: self.path(agent),
             folder: self.folder.clone(),
@@ -110,7 +159,13 @@ impl Marks {
         self.writing(agent).await?.add(line).await
     }
 
-    fn of(&self, agent: &AgentId) -> Arc<RwLock<Named>> {
+    /// As a line past `end` left the file whose cutting off failed too.
+    #[cfg(test)]
+    pub async fn left_past(&self, agent: &AgentId, end: u64) {
+        self.of(agent).write_owned().await.ends = Some(end);
+    }
+
+    fn of(&self, agent: &AgentId) -> Arc<RwLock<Known>> {
         let mut files = self.files.lock().expect("the files");
         files.entry(agent.clone()).or_default().clone()
     }
@@ -121,8 +176,8 @@ impl Marks {
     async fn held(
         &self,
         agent: &AgentId,
-        act: impl FnOnce(&Path, Named) -> io::Result<()> + Send + 'static,
-    ) -> io::Result<OwnedRwLockWriteGuard<Named>> {
+        act: impl FnOnce(&Path, &mut Known) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<OwnedRwLockWriteGuard<Known>> {
         let held = self.of(agent).write_owned().await;
         on_disk(held, self.path(agent), self.folder.clone(), act).await
     }
@@ -131,15 +186,15 @@ impl Marks {
 /// `act` with the file that `held` holds, on a thread that may wait for a
 /// disk, and the holding given back.
 async fn on_disk(
-    mut held: OwnedRwLockWriteGuard<Named>,
+    mut held: OwnedRwLockWriteGuard<Known>,
     path: PathBuf,
     folder: PathBuf,
-    act: impl FnOnce(&Path, Named) -> io::Result<()> + Send + 'static,
-) -> io::Result<OwnedRwLockWriteGuard<Named>> {
+    act: impl FnOnce(&Path, &mut Known) -> io::Result<()> + Send + 'static,
+) -> io::Result<OwnedRwLockWriteGuard<Known>> {
     let done = tokio::task::spawn_blocking(move || {
-        standing(&folder, *held)?;
-        act(&path, *held)?;
-        *held = true;
+        standing(&folder, held.named)?;
+        act(&path, &mut held)?;
+        held.named = true;
         Ok(held)
     });
     done.await.map_err(io::Error::other)?
@@ -151,7 +206,7 @@ pub struct Writing {
     path: PathBuf,
     folder: PathBuf,
     /// None once a line failed: what stands is then read anew.
-    held: Option<OwnedRwLockWriteGuard<Named>>,
+    held: Option<OwnedRwLockWriteGuard<Known>>,
 }
 
 impl Writing {
@@ -162,39 +217,58 @@ impl Writing {
 
     /// **`line` added**, as the program gave it. Answered once it is on the
     /// disk. A line that failed on its way leaves the file as it was, or a
-    /// part line that the next opening removes.
+    /// part that the next opening removes.
     pub async fn add(&mut self, line: &str) -> io::Result<()> {
         if line.is_empty() || line.contains('\n') || line.len() > MOST_LINE {
             return Err(io::Error::other("this is not one line of a marks file"));
         }
         let held = self.held.take();
         let held = held.ok_or_else(|| io::Error::other("a line before this one failed"))?;
-        let line = format!("{line}\n");
-        let add = move |path: &Path, named| {
-            let (mut file, end) = whole(path, named)?;
-            let added = file
-                .write_all(line.as_bytes())
-                .and_then(|()| file.sync_all());
-            kept(&file, end, added)
+        let line = line.to_owned();
+        let add = move |path: &Path, known: &mut Known| {
+            let (mut file, end) = whole(path, known)?;
+            let added = written(&mut file, &line, File::sync_all);
+            kept(&file, end, known, added)
         };
         self.held = Some(on_disk(held, self.path.clone(), self.folder.clone(), add).await?);
         Ok(())
     }
 }
 
+/// **A line, and its newline only once the line is on the disk**, so that a
+/// line whose own sync failed is a part line to every later start.
+pub(crate) fn written<F: Write>(
+    file: &mut F,
+    line: &str,
+    sync: impl Fn(&F) -> io::Result<()>,
+) -> io::Result<()> {
+    file.write_all(line.as_bytes())?;
+    sync(file)?;
+    file.write_all(b"\n")?;
+    sync(file)
+}
+
 /// **What a line's end on the disk means**: kept where it was synced, and
 /// else what reached the file goes, so that a mark that a page says was not
-/// kept does not stand there later.
-pub(crate) fn kept(file: &File, end: u64, added: io::Result<()>) -> io::Result<()> {
+/// kept does not stand there later. Where even that fails, `known` holds the
+/// file's end until it is cut.
+pub(crate) fn kept(
+    file: &File,
+    end: u64,
+    known: &mut Known,
+    added: io::Result<()>,
+) -> io::Result<()> {
     if added.is_err() {
+        known.ends = Some(end);
         file.set_len(end).and_then(|()| file.sync_all())?;
+        known.ends = None;
     }
     added
 }
 
 /// The folder made at 0700 where it does not stand, its name synced but
 /// where `named` says that it is.
-fn standing(folder: &Path, named: Named) -> io::Result<()> {
+fn standing(folder: &Path, named: bool) -> io::Result<()> {
     let made = match DirBuilder::new().mode(0o700).create(folder) {
         Ok(()) => true,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
@@ -224,10 +298,10 @@ fn is_whole(path: &Path) -> bool {
     look().unwrap_or(false)
 }
 
-/// **The file open at its end, whole to its last line**, and that end. A
-/// new one is made at 0600, and its name is synced before a line is written
-/// but where `named` says that it is. A link is not followed.
-fn whole(path: &Path, named: Named) -> io::Result<(File, u64)> {
+/// **The file open at its end, whole to its last line that was kept**, and
+/// that end. A new one is made at 0600, and its name is synced before a line
+/// is written but where `known` says that it is. A link is not followed.
+fn whole(path: &Path, known: &mut Known) -> io::Result<(File, u64)> {
     let open = |new: bool| {
         OpenOptions::new()
             .read(true)
@@ -241,20 +315,23 @@ fn whole(path: &Path, named: Named) -> io::Result<(File, u64)> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => (open(true)?, true),
         opened => (opened?, false),
     };
-    if made || !named {
+    if made || !known.named {
         sync(path.parent().unwrap_or(Path::new("/")))?;
     }
     let held = file.seek(SeekFrom::End(0))?;
-    let end = last_newline(&mut file, held)?;
-    if end < held {
+    let kept = known.ends.map_or(held, |end| end.min(held));
+    let end = last_newline(&mut file, kept)?;
+    // A cut whose sync failed is made again, though the length is right.
+    if end < held || known.ends.is_some() {
         tracing::warn!(
-            "{}: {} bytes after its last whole line, of a mark that was never kept, are removed",
+            "{}: {} bytes after its last kept line, of a mark that was never kept, are removed",
             path.display(),
             held - end
         );
         file.set_len(end)?;
         file.sync_all()?;
     }
+    known.ends = None;
     file.seek(SeekFrom::Start(end))?;
     Ok((file, end))
 }

@@ -7,10 +7,10 @@
 use axum::http::StatusCode;
 
 use crate::admin_tests::{form, send_as, signed_in};
-use crate::analysis_press_tests::{answered, form_of, kept, pressed};
+use crate::analysis_press_tests::{answered, form_of, kept, pressed, stood_in};
 use crate::analysis_tab_tests::{FIRST, SECOND, chained, events, holds, lacks, laid, page};
 use crate::analysis_tab_tests::{talked, turn};
-use crate::passkeys_tests::{ORIGIN, authenticator};
+use crate::passkeys_tests::authenticator;
 use crate::trace_settings_tests::{catch_on, drop_records};
 use crate::verbs_tests::Operated;
 use crate::{host, test_dir};
@@ -105,29 +105,13 @@ async fn a_plan_is_found_among_its_lines_and_names_its_last_turn() {
 
     let dir = test_dir::tempdir().unwrap();
     let program = dir.path().join("stand-in");
-    let real = std::env::var("WEAVER_ANALYSIS").unwrap();
-    let body = r#"[ "$1" = replay-plan ] || exec 'REAL' "$@"
+    let body = r#"if [ "$1" = replay-plan ]; then
 echo '{"line":"replay","state":"refused","reason":"turn_changed","why":"of the old mark"}'
 echo '{"line":"replay","state":"refused","reason":"too_long","last_turn":"t-3","why":"long"}'
 echo '{"line":"total"}'
 exit 1
-"#;
-    test_dir::script(&program, &body.replace("REAL", &real));
-    let policy = crate::surfaces::gate::Policy {
-        origin: Some(ORIGIN.to_owned()),
-        idle: std::time::Duration::from_secs(3600),
-        absolute: std::time::Duration::from_secs(12 * 3600),
-        write_bound: std::time::Duration::from_secs(60),
-        standing: None,
-    };
-    let seams = crate::surfaces::analysis::Seams::new(
-        policy,
-        crate::analysis::Program::at(program),
-        o.rig.trace_store(),
-        crate::marks::Marks::at(o.rig.marks_dir()),
-    );
-    o.rig.app = crate::surfaces::analysis::routes(seams, o.rig.listener.clone())
-        .with_state(o.rig.store().clone());
+fi"#;
+    stood_in(&mut o, &program, body);
     holds(
         &page(&o, &turn(SECOND, "t-1")).await,
         &[
@@ -236,4 +220,41 @@ async fn a_drop_says_first_how_many_turns_are_marked() {
     assert!(unknown.contains(r#"name="marked" value="not-known""#));
     let (status, done) = drop_of(&o, "3", Some("not-known")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
+}
+
+/// **No mark is made between the number and the drop**: while the writer has
+/// the drop still to do, past the page's own wait too, a press on that
+/// conversation is refused and says why, so no turn is marked whose person was
+/// never told that its trace goes. Every other conversation takes its marks.
+///
+/// Perturbations (measured 2026-12-30): let the run be marked once the drop is asked, and the press
+/// is kept on a trace that the writer then removes; refuse for any run that
+/// goes, and the other conversation takes no mark.
+#[tokio::test]
+async fn no_mark_is_made_while_a_drop_is_on_its_way() {
+    use crate::surfaces::trace_settings::DROP_WAIT_FOR_TEST;
+    let Some(o) = talked("no_mark_is_made_while").await else {
+        return;
+    };
+    catching(&o).await;
+    let mut busy = o.rig.store().pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM trace.feed WHERE feed_id = 'tf-00000000000000f1' FOR UPDATE")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    DROP_WAIT_FOR_TEST.with(|w| w.set(Some(std::time::Duration::ZERO)));
+    let (status, asked) = drop_of(&o, "2", None).await;
+    DROP_WAIT_FOR_TEST.with(|w| w.set(None));
+    assert_eq!(status, StatusCode::ACCEPTED, "{asked}");
+
+    let press = |run| form_of(run, "t-1", &[("press", "correct")]);
+    let (status, _, said) = answered(&o, &o.bea_session, press(SECOND)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(&said, &["is being dropped, so it takes no more marks."]);
+    let (status, _, other) = answered(&o, &o.bea_session, press(FIRST)).await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    let marks = kept(&o);
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0]["run"], FIRST);
+    busy.rollback().await.unwrap();
 }

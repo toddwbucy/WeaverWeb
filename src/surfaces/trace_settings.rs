@@ -1089,7 +1089,11 @@ pub(super) async fn drop_run(
         None => format!("/agents/{}/trace/store", id.as_str()),
     };
     // Asked again where the marks are others than the person was told of.
-    let marks = marks_said(analysis, &id, run.run_id.as_deref()).await;
+    // **The number stands until the run is gone**: from before the counting
+    // it takes no mark, past this page's wait too, so none is lost unasked.
+    let run_id = run.run_id.as_deref();
+    let going = run_id.map(|run| analysis.marks.goes(&id, run));
+    let marks = marks_said(analysis, &id, run_id).await;
     if let Some((marked, says)) = marks.filter(|(marked, _)| form.marked.as_ref() != Some(marked)) {
         let (admin, chrome) = match (
             store.is_admin(&session.person_id).await,
@@ -1145,9 +1149,14 @@ pub(super) async fn drop_run(
             return fault(e);
         }
     };
+    let taken = tokio::spawn(async move {
+        let done = taken.await;
+        drop(going);
+        done
+    });
     let wait = drop_wait();
     match tokio::time::timeout(wait, taken).await {
-        Ok(Ok(Ok(done))) => match (done.dropped, done.left) {
+        Ok(Ok(Ok(Ok(done)))) => match (done.dropped, done.left) {
             (Dropped::Done { .. }, None) => (
                 StatusCode::SEE_OTHER,
                 [(axum::http::header::LOCATION, back)],
@@ -1169,9 +1178,9 @@ pub(super) async fn drop_run(
             }
             (Dropped::InPack, _) => (StatusCode::CONFLICT, IN_PACK).into_response(),
         },
-        Ok(Ok(Err(e))) => fault(e),
+        Ok(Ok(Ok(Err(e)))) => fault(e),
         // The writer, stopping, closed the record and dropped the answer.
-        Ok(Err(_)) => (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response(),
+        Ok(Ok(Err(_)) | Err(_)) => (StatusCode::SERVICE_UNAVAILABLE, NOT_TAKEN).into_response(),
         Err(_) => (
             StatusCode::ACCEPTED,
             format!(

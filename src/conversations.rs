@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::analysis::Record;
+use crate::deadline;
 use crate::run_bytes::RunBytes;
 use crate::store::catch::RunRow;
 use crate::store::{AgentId, Store};
@@ -71,15 +72,26 @@ impl Conversation {
         let (bytes, committed) = (self.bytes(dir, agent), self.committed);
         let turn = turn.to_owned();
         let read = move || ran_on(bytes.open()?.take(committed), &turn);
-        match tokio::task::spawn_blocking(read).await {
-            Ok(Ok(ran)) => ran,
-            Ok(Err(e)) => {
-                tracing::warn!("what a turn ran on could not be read: {}", e.kind());
-                Ran::default()
-            }
-            Err(_) => Ran::default(),
+        read_within(read, RAN_WITHIN).await
+    }
+}
+
+/// What `read` gives within `most`, and nothing past it: a disk that does
+/// not answer holds a thread, and not the page that waits for it.
+async fn read_within(
+    read: impl FnOnce() -> io::Result<Ran> + Send + 'static,
+    most: Duration,
+) -> Ran {
+    let until = tokio::time::Instant::now() + most;
+    match deadline::before(tokio::task::spawn_blocking(read), until).await {
+        Ok(Ok(Ok(ran))) => return ran,
+        Ok(Ok(Err(e))) => tracing::warn!("what a turn ran on could not be read: {}", e.kind()),
+        Ok(Err(_)) => {}
+        Err(deadline::Passed) => {
+            tracing::warn!("what a turn ran on was not read within {most:?}");
         }
     }
+    Ran::default()
 }
 
 /// A page of the list, newest first.
@@ -304,6 +316,24 @@ fn stem(file: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A disk that does not answer holds no page**: past its time the
+    /// reading names nothing, though its thread waits on.
+    ///
+    /// Perturbation (measured 2026-12-30): wait for the thread with no bound, and the reading
+    /// never ends.
+    #[tokio::test]
+    async fn a_reading_that_stalls_names_nothing_at_its_time() {
+        let (answers, disk) = std::sync::mpsc::channel::<()>();
+        let stalled = move || {
+            let _ = disk.recv();
+            Ok(Ran::default())
+        };
+        let read = read_within(stalled, Duration::from_millis(50));
+        let read = tokio::time::timeout(Duration::from_secs(20), read).await;
+        drop(answers);
+        assert!(read.is_ok(), "the reading waited for its disk");
+    }
 
     /// **A turn's own lines name what it ran on**, and no other turn's, one
     /// whose name begins alike among them.

@@ -4,7 +4,8 @@
 // is itself the focused thing and has more to show is scrolled by Up and Down.
 //
 // While a press is on its way the boxes take no letter, since the answer draws them anew, and a
-// further press or link waits for that answer. Where the answer asks or refuses, it is let go. A
+// further press or link waits for that answer. Where the answer asks or refuses, or draws another mark
+// in the pressed button's place, it is let go. A
 // page that holds words which are not saved asks before it is left. This module sends nothing
 // itself, reads no text of a turn and keeps nothing.
 "use strict";
@@ -56,7 +57,9 @@
       buttons?.focus();
     }
     if (!to || column()?.querySelector(".mark-ask, #look-said:not(:empty)")) return;
-    ((to.id && document.getElementById(to.id)) || to).click();
+    // The new column's button of that name may be another mark's by now: then nothing is pressed.
+    const now = (to.id && document.getElementById(to.id)) || to;
+    if (now.name === to.name && now.value === to.value) now.click();
   };
   document.addEventListener("htmx:beforeRequest", (event) => {
     if (!ours(event)) return;

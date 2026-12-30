@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use chrono::DateTime;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use super::unshown::plain;
 use crate::analysis::{Failed, MarkKind, MarkText};
@@ -209,6 +210,24 @@ pub(super) struct Asks {
     pub drops: Vec<(String, String)>,
 }
 
+/// **The words of a question by their digests**, as its form carries them
+/// back: a yes is to these words and to no others.
+fn shown_as(drops: &[(String, String)]) -> String {
+    let of = |(name, words): &(String, String)| {
+        let digest = Sha256::digest(format!("{name}\0{words}"));
+        crate::claude::drafts::hex(&digest)
+    };
+    drops.iter().map(of).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the question that was answered showed all of `drops`, by what its
+/// form carries of it.
+pub(super) fn were_shown(drops: &[(String, String)], shown: Option<&str>) -> bool {
+    let shown: Vec<&str> = shown.unwrap_or_default().split(' ').collect();
+    let now = shown_as(drops);
+    drops.is_empty() || now.split(' ').all(|one| shown.contains(&one))
+}
+
 /// The right column.
 #[derive(Default)]
 pub(super) struct MarksView {
@@ -260,6 +279,8 @@ impl MarksView {
 pub(super) struct Question {
     pub says: String,
     pub drops: Vec<(String, String)>,
+    /// The same by [`shown_as`], for the answer to carry.
+    pub shown: String,
     /// The button that goes on, by its act, and its mark.
     pub act: &'static str,
     pub mark: String,
@@ -342,6 +363,7 @@ impl MarksView {
             };
             Some(Question {
                 says,
+                shown: shown_as(&drops),
                 drops,
                 act,
                 mark,

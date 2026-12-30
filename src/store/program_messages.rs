@@ -129,6 +129,7 @@ pub struct Sent {
     /// What cut the reply short: `length` or `capacity`.
     pub cut: Option<String>,
     pub sent_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
 }
 
 fn sent(r: &sqlx::postgres::PgRow) -> anyhow::Result<Sent> {
@@ -146,6 +147,7 @@ fn sent(r: &sqlx::postgres::PgRow) -> anyhow::Result<Sent> {
         why: r.get("why"),
         cut: r.get("cut"),
         sent_at: r.get("sent_at"),
+        ended_at: r.get("ended_at"),
     })
 }
 
@@ -266,7 +268,7 @@ async fn numbers_on(conn: &mut PgConnection, program: &str) -> anyhow::Result<Nu
 }
 
 const MESSAGE: &str = "SELECT number, run, text_sha256, first_record, turn, state, why, cut, \
-     sent_at \
+     sent_at, ended_at \
      FROM program_message ";
 
 async fn message_on(
@@ -460,5 +462,139 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(done.rows_affected() == 1)
+    }
+
+    /// **The messages that are under way**: agent, program and number.
+    pub(crate) async fn waiting_messages(&self) -> anyhow::Result<Vec<(String, String, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT g.agent_id, m.program_id, m.number FROM program_message m \
+             JOIN program g USING (program_id) WHERE m.state = 'waiting'",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// **A message whose turn was found and is not over**: it has the turn,
+    /// and is under way again, unless another of its program is by now.
+    pub(crate) async fn program_message_runs(
+        &self,
+        program: &str,
+        first: &str,
+        turn: &str,
+    ) -> anyhow::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM program WHERE program_id = $1 FOR UPDATE")
+            .bind(program)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE program_message m SET turn = $2, \
+             state = CASE WHEN w.other THEN m.state ELSE 'waiting' END, \
+             why = CASE WHEN w.other THEN m.why END \
+             FROM (SELECT EXISTS (SELECT 1 FROM program_message o WHERE o.program_id = $3 \
+               AND o.state = 'waiting' AND o.first_record <> $1) AS other) w \
+             WHERE m.first_record = $1 AND m.state IN ('waiting', 'not_known')",
+        )
+        .bind(first)
+        .bind(turn)
+        .bind(program)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// **The turns of a run that programs' messages have**, but for the one
+    /// under `first`.
+    pub(crate) async fn turns_of_programs(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        first: &str,
+    ) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT m.turn FROM program_message m JOIN program g USING (program_id) \
+             WHERE g.agent_id = $1 AND m.run = $2 AND m.turn IS NOT NULL AND m.first_record <> $3",
+        )
+        .bind(agent.as_str())
+        .bind(run)
+        .bind(first)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// **Whether anyone else asked the agent for a turn that may have begun
+    /// between `since` and `until`**, by the record. An agent takes one turn
+    /// after another, so an ask is over that had its answer before, that came
+    /// before one that had its answer before, or that came before the run
+    /// `began`. One of a program whose turn is known is that turn.
+    pub(crate) async fn another_asked_a_turn(
+        &self,
+        agent: &AgentId,
+        first: &str,
+        began: Option<DateTime<Utc>>,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM audit a WHERE a.target_kind = 'agent' \
+             AND a.target_id = $1 AND a.action = 'turn' AND a.answers IS NULL \
+             AND a.refusal IS NULL AND a.audit_id <> $2 AND a.at <= $4 \
+             AND ($5::timestamptz IS NULL OR a.at >= $5) \
+             AND NOT EXISTS (SELECT 1 FROM audit o WHERE o.answers = a.audit_id AND o.at < $3) \
+             AND NOT EXISTS (SELECT 1 FROM audit b JOIN audit o ON o.answers = b.audit_id \
+               WHERE b.target_kind = 'agent' AND b.target_id = $1 AND b.action = 'turn' \
+               AND b.at > a.at AND o.outcome = 'ok' AND o.at < $3) \
+             AND NOT EXISTS (SELECT 1 FROM program_message m \
+               WHERE m.first_record = a.audit_id AND m.turn IS NOT NULL))",
+        )
+        .bind(agent.as_str())
+        .bind(first)
+        .bind(since)
+        .bind(until)
+        .bind(began)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// **Which program sent the turn**: its identity, its name and the
+    /// message's number.
+    pub async fn program_of_turn(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        turn: &str,
+    ) -> anyhow::Result<Option<(String, String, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT g.program_id, g.name, m.number FROM program_message m \
+             JOIN program g USING (program_id) \
+             WHERE g.agent_id = $1 AND m.run = $2 AND m.turn = $3 \
+             ORDER BY m.sent_at DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(run)
+        .bind(turn)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Whether a program's message of that run and text has no turn yet, so
+    /// a turn with that text may be its.
+    pub async fn a_program_may_have_sent(
+        &self,
+        agent: &AgentId,
+        run: &str,
+        text_sha256: &str,
+    ) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM program_message m JOIN program g USING (program_id) \
+             WHERE g.agent_id = $1 AND m.run = $2 AND m.text_sha256 = $3 AND m.turn IS NULL \
+             AND m.state IN ('waiting', 'not_known'))",
+        )
+        .bind(agent.as_str())
+        .bind(run)
+        .bind(text_sha256)
+        .fetch_one(&self.pool)
+        .await?)
     }
 }

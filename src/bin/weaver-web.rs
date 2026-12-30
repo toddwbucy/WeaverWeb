@@ -716,11 +716,11 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     // **The programs' door stands outside it** (Spec 2.18): no browser asks
     // there, and it reads no cookie, so nothing of a person's session can be
     // spent by another site.
-    let programs = weaver_web::surfaces::program_door::routes(
-        weaver_web::surfaces::program_door::Door::new(link.clone()),
-    );
-    let app = weaver_web::surfaces::program_door::beside(
-        programs.with_state(store.clone()),
+    use weaver_web::surfaces::program_door;
+    let programs = program_door::Door::new(link.clone(), cfg.trace_store.clone());
+    tokio::spawn(program_door::tell_lost(store.clone(), programs.clone()));
+    let app = program_door::beside(
+        program_door::routes(programs).with_state(store.clone()),
         weaver_web::surfaces::gate::guard(instrument, policy),
     );
     // The listener halting itself (its lock session lost) ends the process,

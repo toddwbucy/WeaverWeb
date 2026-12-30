@@ -161,16 +161,18 @@ What is this repository's own:
 The toolchain is pinned to `nightly-2026-02-13` with rustfmt and clippy (the WeaverTools pin,
 carried over). The edition is 2024.
 
-**Three packages in one workspace** (Spec section 8): `weaver-web` at the root, the server;
-`crates/weaver-link`, the language both ends of the link speak; `crates/weaver-connectors`,
-gate-con and admin-con. A command that names no package takes all three, and `-p` takes one. The
-modules keep their paths (`link::frames`), and the server names `weaver-link`'s by the same. Of
-`weaver-connectors` the server uses the config's reader alone, in `src/stage.rs`; its tests use all.
-A guard that reads the sources reads all three.
+**One package here, and two of WeaverAgent's at one exact commit** (Spec section 8): `weaver-link`,
+the language both ends of the link speak, and `weaver-connectors`, gate-con and admin-con. Their
+sources, guards and own tests stand in WeaverAgent, under `crates/`, and a change to them is made
+there. The modules keep their paths (`link::frames`), and the server names `weaver-link`'s by the
+same. Of `weaver-connectors` the server uses the config's reader alone, in `src/stage.rs`; its tests
+use all. **To take a newer commit**, write it in the four lines of `Cargo.toml` that name it, run
+`cargo update -p weaver-link -p weaver-connectors`, and see that `Cargo.lock` changes in the two
+packages' entries alone. The first build after it needs the network, or a `cargo fetch --locked`
+done before.
 
 ```sh
 cargo build --locked                     # the `passkeys` feature is on by default
-cargo build --locked --release -p weaver-connectors   # gate-con and admin-con for an agent box: no OpenSSL
 cargo test --locked                      # DB-backed tests pass by skipping without DATABASE_URL
 cargo clippy --all-targets --locked
 cargo fmt
@@ -188,8 +190,6 @@ cargo run -- --config <config.toml> person end-sessions <pe-id|name>   # end eve
 cargo run -- --config <config.toml> grant add <person> <role> [--agent <ag-id|box/name>]
 cargo run -- --config <config.toml> grant remove <person> <role> [--agent <ag-id|box/name>]
 cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
-cargo run --bin gate-con -- --config <gate-con.toml>                # the data plane's connector, on the agent's box
-cargo run --bin admin-con -- --config <admin-con.toml>              # the management plane's connector, on the agent's box
 ```
 
 - **DB-backed unit tests** (those that take their store from `store::read::tests::store` or
@@ -224,8 +224,9 @@ cargo run --bin admin-con -- --config <admin-con.toml>              # the manage
   `DATABASE_URL=... cargo test --test startup -- --ignored`.
 - **Passkeys and OpenSSL**: the `passkeys` feature (default on) carries `webauthn-rs` 0.5 and
   its OpenSSL, and the `weaver-web` binary requires it. **The connectors' package does not know it**: its
-  dependency graph holds no `openssl-sys` (`crates/weaver-connectors/tests/connectors_link.rs`
-  checks both that and `ldd` on the test build's binaries). Clippy runs both ways (`--no-default-features` too). The passkey tests use
+  dependency graph holds no `openssl-sys` (WeaverAgent's
+  `crates/weaver-connectors/tests/connectors_link.rs` checks both that and `ldd` on the test
+  build's binaries). Clippy runs both ways (`--no-default-features` too). The passkey tests use
   `webauthn-authenticator-rs`'s soft passkey, a dev-dependency. `GET /enroll` is the page where a
   person pastes their enrollment token to register their first passkey (`surfaces::enroll`,
   `src/passkeys.rs` for the ceremony table: 64 in flight, five minutes, used once); it opens no

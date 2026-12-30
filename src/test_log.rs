@@ -1,5 +1,5 @@
 //! **The suite's log captures** are `weaver_link::test_log`'s. The guard that
-//! every test of the three packages takes them stands here.
+//! every test of the server takes them stands here.
 
 pub(crate) use weaver_link::test_log::*;
 

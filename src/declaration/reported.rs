@@ -28,7 +28,7 @@
 
 use serde_json::Value;
 
-use super::state_election::{ElectedKind, StateElection};
+use super::state_election::ElectedKind;
 use super::{Document, Engine, Function, TurnContext};
 
 /// **The commit the reported shapes were read at**: moves only with a
@@ -120,6 +120,10 @@ pub enum Verdict {
         declared: String,
         reported: String,
     },
+    /// The declaration does not say the member and the agent takes it from
+    /// elsewhere, so the report is shown and set beside nothing: the state
+    /// election, which the laid schema holds.
+    NotCompared(String),
     /// The report's shape carries no such member, or carries it null.
     NotInReport,
     /// The report carries the member in a shape this build does not read.
@@ -134,6 +138,7 @@ impl Verdict {
             Verdict::Differs { declared, reported } => {
                 format!("differs (declared {declared}, reported {reported})")
             }
+            Verdict::NotCompared(reported) => format!("not compared (reported {reported})"),
             Verdict::NotInReport => "not in this report".to_owned(),
             Verdict::Unreadable(raw) => {
                 format!("in this report in a shape this build does not read: {raw}")
@@ -187,11 +192,13 @@ impl Declared {
     }
 }
 
-/// The words of an absence the agent has no reading for.
+/// The words of an absence that the agent reads no value from.
 const NOT_DECLARED: &str = "nothing";
 
 /// **A member as the document declares it** (Spec 6.1): an absence read as
-/// the agent reads it, the residual readout's having no reading.
+/// the agent reads it, the residual readout's having no reading. **The state
+/// election of a declaration that names none stands in the laid schema**, so
+/// nothing here is read for it.
 pub fn declared(document: &Document, member: Member) -> Declared {
     match member {
         Member::Artifact => document
@@ -221,13 +228,7 @@ pub fn declared(document: &Document, member: Member) -> Declared {
         },
         Member::StateElection => match &document.state_election {
             Some(e) => Declared::keyed(election(e.all_kinds, &e.keys), None),
-            None => {
-                let d = StateElection::agents_default();
-                Declared::keyed(
-                    election(d.all_kinds, &d.keys),
-                    Some("by absence, the default admin resolves"),
-                )
-            }
+            None => Declared::absent(NOT_DECLARED, "the schema laid on the agent elects it"),
         },
         Member::Store => Declared::stated(document.store.word().to_owned()),
     }
@@ -380,7 +381,9 @@ pub fn verdict(document: &Document, member: Member, tuple: &Value, source: Sourc
     match read(member, value, source) {
         Ok((reported, key)) => {
             let declared = declared(document, member);
-            if declared.by_absence.is_some() && declared.words == NOT_DECLARED {
+            if member == Member::StateElection && declared.by_absence.is_some() {
+                Verdict::NotCompared(reported)
+            } else if declared.by_absence.is_some() && declared.words == NOT_DECLARED {
                 Verdict::Differs {
                     declared: declared.shown(),
                     reported,
@@ -1008,9 +1011,10 @@ mod tests {
     }
 
     /// **An absence is set beside the report as the agent reads it**: the
-    /// turn context's as continuous, the surprisal's as false, the state
-    /// election's as the default; the residual readout's, which the agent
-    /// has no reading for, differs from whatever is reported.
+    /// turn context's as continuous and the surprisal's as false; the residual
+    /// readout's, which the agent has no reading for, differs from whatever is
+    /// reported. **The state election's is set beside nothing**, whatever the
+    /// agent reports: the laid schema holds it.
     #[test]
     fn an_absence_is_set_beside_the_report_as_the_agent_reads_it() {
         let mut d = document();
@@ -1022,11 +1026,7 @@ mod tests {
         tuple["turn_context"] = json!("continuous");
         tuple["surprisal"] = json!(false);
         tuple["tee"] = json!({"all_kinds": true, "keys": []});
-        for m in [
-            Member::TurnContext,
-            Member::Surprisal,
-            Member::StateElection,
-        ] {
+        for m in [Member::TurnContext, Member::Surprisal] {
             assert_eq!(
                 verdict(&d, m, &tuple, Source::Event),
                 Verdict::Equal,
@@ -1037,6 +1037,12 @@ mod tests {
             verdict(&d, Member::ResidualReadout, &tuple, Source::Event).words(),
             "differs (declared nothing (not declared on this row; a serving load refuses its absence), reported false)"
         );
+        for all_kinds in [true, false] {
+            tuple["tee"] = json!({"all_kinds": all_kinds, "keys": []});
+            let said = verdict(&d, Member::StateElection, &tuple, Source::Event);
+            assert!(matches!(said, Verdict::NotCompared(_)), "{said:?}");
+            assert!(said.words().starts_with("not compared (reported "));
+        }
     }
 
     /// **`show`'s `composer` carries the load event's three members**, so

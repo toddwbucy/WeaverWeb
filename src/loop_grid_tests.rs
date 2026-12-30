@@ -1130,7 +1130,7 @@ async fn the_board_scripts_one_write_is_a_move() {
 #[tokio::test]
 async fn the_staged_parts_are_selected_by_their_query_member() {
     use crate::surfaces::loop_parts::{
-        GATE_CROSSES, NO_DECLARATION, RECORD_FROM, RUNNER_UNKNOWN, TEE_IS, TEE_RULED_DEFAULT,
+        ELECTION_LAID, ELECTION_LINK, GATE_CROSSES, RECORD_FROM, RUNNER_UNKNOWN, TEE_IS,
         TEE_UNKNOWN, TEE_WHOLE, part_said,
     };
     let Some(o) = rigged().await else {
@@ -1239,7 +1239,8 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=state").await);
     for mark in [
         "<summary>Contract <span class=\"pill\">the state member</span> <span class=\"pill\">fixture of the platform</span>",
-        NO_DECLARATION,
+        ELECTION_LAID,
+        ELECTION_LINK,
         TEE_WHOLE,
         crate::surfaces::loop_grid::PROMPT_IN_THE_BOX,
     ] {
@@ -1247,14 +1248,18 @@ async fn the_staged_parts_are_selected_by_their_query_member() {
     }
 
     // **The tee's panel** (child 8): what it is, each passage its card
-    // quotes from the copies carried, the election as declared (here none,
-    // so the ruled default) and what Weaver Web cannot know.
+    // quotes from the copies carried, that the laid schema holds the election,
+    // with the way to the page that reads it, and what Weaver Web cannot know.
     let panel = panel_of(&grid(&o, &o.bea_session, "?part=tee").await);
     let mut marks = vec![
         "<summary>Contract <span class=\"pill\">the tee</span> <span class=\"pill\">fixture of the platform</span>".to_owned(),
         TEE_WHOLE.to_owned(),
         TEE_IS.to_owned(),
-        TEE_RULED_DEFAULT.to_owned(),
+        ELECTION_LAID.to_owned(),
+        format!(
+            "<a href=\"/agents/{}/cycle?open=election\">{ELECTION_LINK}</a>",
+            o.karl
+        ),
         TEE_UNKNOWN.to_owned(),
         "weaver-harness-loop-contract".to_owned(),
         "weaver-admin-harness-contract".to_owned(),
@@ -2061,10 +2066,7 @@ async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
 /// **Details shows what is set on the selection** (Spec 6.3; the operator's
 /// walk 3 of 2026-12-08, and the Planner's hold of that day): for a saved
 /// object, its head's Python and test, read only, and the version whose
-/// test last passed beside it where that is another, named; for the tee and
-/// for state, the state election as declared under the agent's name, or the
-/// ruled default where none is, read only, with the line that how their
-/// schema is set is under decision and whose decision it is, and no form
+/// test last passed beside it where that is another, named, with no form
 /// but the column's own fold; for anything else, and with nothing selected,
 /// no column: Details is its rail, saying there is nothing to set, with no
 /// open form and no drawer, and the page draws it folded whatever is kept.
@@ -2072,16 +2074,13 @@ async fn a_steps_contract_card_and_a_wires_say_where_each_crosses() {
 ///
 /// Perturbations (child 7 of the board as the harness, 2026-12-08): show
 /// the passed version whatever it is, and the object whose head passed
-/// draws a second script; draw no election for the tee, and its Details is
-/// the empty rail; leave the page's folds as they were after a selection,
+/// draws a second script; leave the page's folds as they were after a selection,
 /// and the script's line is missing.
 #[tokio::test]
 async fn details_shows_what_is_set_on_the_selection() {
     use crate::store::loop_object::NewObject;
     use crate::store::loop_object_tests::save as save_object;
-    use crate::surfaces::loop_details::{
-        ALL_KINDS, DECISION_WHOSE, NO_DECLARATION_FROM, NOTHING_TO_SET, UNDER_DECISION,
-    };
+    use crate::surfaces::loop_details::NOTHING_TO_SET;
     let Some(o) = rigged().await else {
         return;
     };
@@ -2121,29 +2120,8 @@ async fn details_shows_what_is_set_on_the_selection() {
         "the decoder",
     );
 
-    // **The tee and state, no declaration saved**: the ruled default.
-    for piece in ["tee", "state"] {
-        let page = grid(&o, &o.bea_session, &format!("?part={piece}")).await;
-        let details = details_of(&page).unwrap_or_else(|| panic!("{piece}: {page}"));
-        for mark in [
-            format!("<summary>State election <span class=\"pill\">{piece}</span></summary>"),
-            format!("<tr><th>all_kinds</th><td class=\"mono\">{ALL_KINDS}</td></tr>"),
-            format!("<tr><th>read from</th><td>{NO_DECLARATION_FROM}</td></tr>"),
-            format!("<p class=\"note read body\">{UNDER_DECISION}</p>"),
-            format!("<p class=\"note read body\">{DECISION_WHOSE}</p>"),
-        ] {
-            assert!(details.contains(&mark), "{piece}: {mark}: {details}");
-        }
-        // **Nothing is staged**: the column's own fold is its one form,
-        // and it links nowhere.
-        assert_eq!(details.matches("<form").count(), 1, "{details}");
-        assert!(details.contains("class=\"column-fold\""), "{details}");
-        assert!(!details.contains("<a "), "no link: {details}");
-        assert!(!rail_of(&page).contains(NOTHING_TO_SET), "{piece}");
-        assert!(!page.contains("fold-details"), "{piece}: open: {page}");
-    }
-
-    // **A declaration saved under the name**: its election, its version.
+    // **The tee and state**: their election is the laid schema's, which a
+    // saved declaration says nothing of (the operator's ruling of 2026-12-11).
     crate::declarations_tests::save(
         &s,
         &o.ada_session,
@@ -2154,13 +2132,10 @@ async fn details_shows_what_is_set_on_the_selection() {
         ),
     )
     .await;
-    let details = details_of(&grid(&o, &o.bea_session, "?part=tee").await).expect("the tee");
-    assert!(
-        details.contains(
-            "<tr><th>read from</th><td>the declaration saved under this name, version 1</td></tr>"
-        ),
-        "{details}"
-    );
+    for piece in ["tee", "state"] {
+        let page = grid(&o, &o.bea_session, &format!("?part={piece}")).await;
+        empty(&page, piece);
+    }
 
     // **A saved object**: version 1 passed, version 2 its head, untested.
     let first = object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
@@ -2200,7 +2175,7 @@ async fn details_shows_what_is_set_on_the_selection() {
 
     // **A kept fold stands where something is set**, its rail opening it.
     let kept = format!("{}; {}=fd", o.bea_session, crate::surfaces::columns::COOKIE);
-    let page = grid(&o, &kept, "?part=tee").await;
+    let page = grid(&o, &kept, &format!("?object={head}")).await;
     assert!(
         page.contains("<div class=\"loop-page fold-details\">"),
         "{page}"

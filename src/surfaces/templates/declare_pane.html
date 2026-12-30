@@ -29,6 +29,9 @@
       </tbody>
     </table>
     </div>
+    {%- if let Some((href, words)) = &declaration.election %}
+    <div class="body"><p class="note"><a href="{{ href }}">{{ words }}</a></p></div>
+    {%- endif %}
     {%- endif %}
     <footer>Partly: which saved version an agent's file came from waits on Provision.</footer>
   </section>

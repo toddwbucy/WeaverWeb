@@ -26,8 +26,8 @@ use crate::store::audit::Target;
 use crate::store::loop_object_tests::session_of;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
 use crate::surfaces::cycle::{
-    BAND_UNLIT, ENTRIES_SAID, FILTER_SAID, LOOP_NOT_FOUND, NO_ENTRY, NOT_IN_THIS_VERSION,
-    STATE_SAID,
+    BAND_UNLIT, ELECTION_DEFAULT, ELECTION_UNLAID, ENTRIES_SAID, FILTER_SAID, LOOP_NOT_FOUND,
+    NO_ENTRY, NOT_IN_THIS_VERSION, STATE_SAID,
 };
 use crate::traceview::TraceEvent;
 
@@ -167,6 +167,11 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
     let (status, page) = read(&rig, &format!("/agents/{karl}/cycle"), &session).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("No schema is laid on this agent"), "{page}");
+    // **The election opened says why it shows none**, before a lay and after
+    // one of a file that names none.
+    let election = format!("/agents/{karl}/cycle?open=election");
+    let (_, page) = read(&rig, &election, &session).await;
+    assert!(page.contains(ELECTION_UNLAID), "{page}");
 
     let text = "[[table]]\nname = \"note\"\nkey = \"id\"\n\
         [[table.column]]\nname = \"id\"\ntype = \"integer\"\nrequired = true\n\
@@ -304,6 +309,11 @@ async fn the_lanes_read_the_laid_schema_and_the_rows_sent() {
     )
     .await;
     assert!(page.contains("<dt>body</dt><dd>text</dd>"), "{page}");
+    let (_, page) = read(&rig, &election, &session).await;
+    assert!(
+        page.contains(ELECTION_DEFAULT) && !page.contains(ELECTION_UNLAID),
+        "{page}"
+    );
 
     // **An opened rule lists the behaviour rows that name it** (Spec 6.5).
     assert!(

@@ -849,7 +849,7 @@ pub fn asked_from_said(page: TurnPage) -> &'static str {
 
 /// **A turn's proposal kept**, in its box.
 pub const PROPOSAL_KEPT_SAID: &str =
-    "Its proposed diagram was kept over the board for the operator to accept or discard.";
+    "Its proposed diagram was kept. No page draws, accepts or discards it now.";
 
 /// **A turn's proposal in its box**: the word, its hue and the words.
 pub fn proposal_line(
@@ -1046,14 +1046,8 @@ pub(crate) fn talk_href(agent: &str) -> String {
     TALK.replace("{agent}", agent)
 }
 
-/// **The panel's rule** on the Loop page and the talk page (the unified
-/// design's LoopWide).
-pub const CLAUDE_RULES: &str =
-    "Edits this loop's files. Changes reach the agent only through Assemble, Apply and Reload.";
-
-/// **The same rule on the agent's Claude Code page**, which stands apart from
-/// the loop and its three buttons.
-const TALK_RULES: &str = "Edits the files of this agent's loop. Changes reach the agent only through Assemble, Apply and Reload on the Loop page.";
+/// **The panel's rule on the agent's Claude Code page** (Spec 6.3).
+const TALK_RULES: &str = "Edits the files of this agent's loop. Changes reach the agent only through Assemble, Install and Reload.";
 
 #[derive(Template)]
 #[template(path = "claude_talk.html")]
@@ -1860,13 +1854,12 @@ mod tests {
     /// **The message's field grows with the message and can be drawn
     /// taller** (Spec 6.3; the operator's walk of 2026-12-10): the
     /// composer's rule sizes the field by its content and keeps it
-    /// resizable: up to a third of the laptop pattern's fixed strip, so the
-    /// log keeps its rows (CodeRabbit on #411), and up to a third of the
-    /// window in the wide grid's full-height column.
+    /// resizable: up to a third of the strip's height, so the log keeps its
+    /// rows (CodeRabbit on #411), and up to a third of the window beside the
+    /// Prepare state page's panes.
     ///
     /// Perturbation (measured 2026-12-10): drop `field-sizing`, and the
-    /// rule is missing; bound the field by the window in the strip too, and
-    /// the strip's rule is missing.
+    /// rule is missing.
     #[test]
     fn the_message_field_grows_with_the_message() {
         let sheet = include_str!("../../assets/surfaces/instrument.css");
@@ -1877,13 +1870,13 @@ mod tests {
             "the composer's rule in the strip"
         );
         let wide = sheet
-            .split("@container fit (min-width: 3072px) {")
+            .split("@container prepare (min-width: 2108px) {")
             .nth(1)
             .and_then(|rest| rest.split("\n}").next())
-            .expect("the wide grid's block");
+            .expect("the wide page's block");
         assert!(
-            wide.contains(".loop-strip .strip-compose textarea { max-height: 33vh; }"),
-            "the composer's rule in the wide grid"
+            wide.contains(".prepare-claude .strip-compose textarea { max-height: 33vh; }"),
+            "the composer's rule beside the panes"
         );
     }
 

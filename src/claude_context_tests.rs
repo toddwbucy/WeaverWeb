@@ -817,3 +817,38 @@ fn an_objects_tests_are_said_with_each_ones_python() {
         "{said}"
     );
 }
+
+/// **The work list says a coded step by whether its code agrees** (Spec
+/// 6.3, drawing against code): an object whose drawn step it agrees with
+/// is drawn and coded; one whose step is drawn to another end is coded and
+/// the code says otherwise, the difference named.
+///
+/// Perturbation: say every coded step agrees, and the second is drawn and
+/// coded too.
+#[tokio::test]
+async fn the_work_list_says_whether_the_code_agrees_with_its_step() {
+    use crate::surfaces::claude_context::{CODE_SAYS_OTHERWISE, DRAWN_AND_CODED};
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    draw(&s, &o.bea, &karl, 0, "agreed", &card("none")).await;
+    object(&s, &o.bea, &karl, "agreed").await;
+    let mut to_state = card("none");
+    to_state.to = "state".into();
+    draw(&s, &o.bea, &karl, 0, "other", &to_state).await;
+    object(&s, &o.bea, &karl, "other").await;
+    let said = whole(&s, &karl, None).await;
+    let work = &said[said.find(WORK_SAID).expect("the work list")..];
+    assert!(
+        work.contains(&format!("- agreed: {DRAWN_AND_CODED}.")),
+        "{said}"
+    );
+    assert!(
+        work.contains(&format!(
+            "- other: {CODE_SAYS_OTHERWISE}: The step is drawn to state and coded to decoder."
+        )),
+        "{said}"
+    );
+}

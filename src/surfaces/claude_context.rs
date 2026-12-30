@@ -58,10 +58,32 @@ use crate::store::Store;
 use crate::store::claude_conversation::TurnPage;
 use crate::store::loop_diagram::{Wire, WireKind, asks_against_wires, end_said, kind_of};
 use crate::store::loop_object::Card;
-use crate::surfaces::loop_board::{
-    CODE_NO_STEP_DREW, CODE_SAYS_OTHERWISE, DRAWN_AND_CODED, DRAWN_NO_ASKS, DRAWN_NO_CODE,
-};
 use crate::surfaces::reading::when;
+
+/// **Each state in its own words**: a drawn step against its code (Spec
+/// 6.3, drawing against code).
+pub const DRAWN_NO_CODE: &str = "drawn, no code yet";
+/// **A drawn card with no ask drawn yet** (the Planner's headless drive of
+/// 2026-12-08): the first state, said with what the step still lacks.
+pub const DRAWN_NO_ASKS: &str = "drawn, no asks or code yet";
+pub const DRAWN_AND_CODED: &str = "drawn and coded";
+pub const CODE_SAYS_OTHERWISE: &str = "coded, but the code says otherwise";
+pub const CODE_NO_STEP_DREW: &str = "code no step drew";
+
+/// **A drawn card's ends in words**: "from to to" where it writes both,
+/// else the words for an end its wires rule.
+pub(crate) fn step_ends_said(from: &str, to: &str) -> String {
+    match (from.is_empty(), to.is_empty()) {
+        (false, false) => format!("{from} to {to}"),
+        (true, true) => ENDS_BY_WIRES.to_owned(),
+        (true, false) => format!("to {to}, its start by its wires"),
+        (false, true) => format!("from {from}, its end by its wires"),
+    }
+}
+
+/// **The words for a step whose card writes no ends**: its wires rule its
+/// connections (the Planner's headless drive of 2026-12-08).
+pub const ENDS_BY_WIRES: &str = "ends by its wires";
 
 /// **The system prompt saved in Weaver Web, in the note** (Spec 2.16,
 /// 6.3): the latest saved version by its number and SHA-256, or the
@@ -467,7 +489,7 @@ pub async fn agent_context(
                 k.version,
                 k.card.symbol.word(),
                 if k.card.from.is_empty() || k.card.to.is_empty() {
-                    crate::surfaces::loop_board::step_ends_said(&k.card.from, &k.card.to)
+                    step_ends_said(&k.card.from, &k.card.to)
                 } else {
                     format!("from {} to {}", k.card.from, k.card.to)
                 },

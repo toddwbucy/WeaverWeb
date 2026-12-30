@@ -117,11 +117,9 @@ impl TurnPage {
     /// The page's address for an agent.
     pub fn href(self, agent: &str) -> String {
         match self {
-            // **The board** (Spec 6.3, act 2b), where the panel stands and
-            // the diagram a turn proposed is drawn. It stays the board's
-            // while the board stands: the data cycle draws neither (Spec
-            // 6.5, act (e), R0), and the board's retirement repoints it.
-            TurnPage::Loop => crate::surfaces::loop_grid::board_href(agent),
+            // **The agent's Claude Code page** (Spec 2.16), where its
+            // conversation stands.
+            TurnPage::Loop => crate::surfaces::claude_conversation::talk_href(agent),
             // **The agent page with its database open** (Spec 6.3), where
             // the Prepare state page stood.
             TurnPage::Prepare => crate::surfaces::prepare::database_href(agent),
@@ -1136,8 +1134,8 @@ mod tests {
         let agent = "ag-0000000000000001";
         assert_eq!(
             TurnPage::Loop.href(agent),
-            "/agents/ag-0000000000000001/loop?board=open",
-            "a Loop page turn's link opens the board"
+            "/admin/claude-code/agents/ag-0000000000000001",
+            "a Loop page turn's link opens the Claude Code page"
         );
         assert_eq!(
             TurnPage::Prepare.href(agent),

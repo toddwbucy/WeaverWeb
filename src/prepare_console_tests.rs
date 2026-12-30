@@ -146,10 +146,11 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
     ended(&s, 1).await;
     assert_eq!(pages(&s).await, vec![Some("prepare".to_owned())]);
 
-    // **The Loop page draws the same turn**, its composer posting `loop`.
+    // **The agent's Claude Code page draws the same turn**, its composer
+    // posting `loop`.
     let (status, page) = read(
         &app,
-        &format!("/agents/{}/loop?board=open", o.karl),
+        &format!("/admin/claude-code/agents/{}", o.karl),
         &o.ada_session,
     )
     .await;
@@ -158,10 +159,6 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
     assert!(page.contains("asked from the Prepare state page"), "{page}");
     assert!(
         page.contains("<input type=\"hidden\" name=\"page\" value=\"loop\">"),
-        "{page}"
-    );
-    assert!(
-        page.contains("Claude Code <span class=\"pill\">edits the loop and the state</span>"),
         "{page}"
     );
 
@@ -401,7 +398,7 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
             .unwrap();
     }
     let prepare_href = format!("/agents/{}/loop?database=open", o.karl);
-    let loop_href = format!("/agents/{}/loop?board=open", o.karl);
+    let loop_href = format!("/admin/claude-code/agents/{}", o.karl);
     let (status, on_prepare) = read(&app, &box_of("prepare"), &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{on_prepare}");
     let (_, on_loop) = read(&app, &box_of("loop"), &o.ada_session).await;
@@ -414,7 +411,7 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
         );
         assert!(
             drawn.contains(&format!(
-                "None of the proposed diagram is drawn. a wire's label is not a way out. <a href=\"{loop_href}\">On the Loop page</a>"
+                "None of the proposed diagram is drawn. a wire's label is not a way out. <a href=\"{loop_href}\">On the agent's Claude Code page</a>"
             )),
             "{drawn}"
         );

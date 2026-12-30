@@ -76,9 +76,9 @@ pub const DRAFT_REFUSED_ACTION: &str = "draft by hand";
 pub const OPERATOR_ONLY: &str =
     "only a person holding operator on the agent reads, writes or tests its drafts";
 /// **A name no drawn step and no saved object bears** (the board as the
-/// business process): a draft is written for a step on the board.
+/// business process): a draft is written for a step drawn for the agent.
 pub const NO_STEP_DRAWN: &str =
-    "No step on the board bears this name: draw the step first, then write its code.";
+    "No step drawn for this agent bears this name, and no page draws a step now.";
 /// The form's refusal.
 pub const NOT_THE_DRAFT_FORM: &str =
     "The form names the file (wire or test), the digest the page showed and the text, each once.";

@@ -343,7 +343,7 @@ async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Re
     if matches!(ask, ConsoleAsk::Claude(Ask::Write { .. })) {
         return bad(
             StatusCode::BAD_REQUEST,
-            "write is the Loop page's draft page's own ask, sent from its form",
+            "write is the draft page's own ask, sent from its form",
         );
     }
     asked(

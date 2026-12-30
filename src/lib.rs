@@ -100,13 +100,7 @@ mod listen_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_assemble_tests;
 #[cfg(all(test, feature = "passkeys"))]
-mod loop_diagram_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
 mod loop_draft_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_editor_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_grid_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_hand_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -115,15 +109,7 @@ pub mod loop_library;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_object_surface_tests;
 #[cfg(all(test, feature = "passkeys"))]
-mod loop_place_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
 mod loop_proposal_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_sketch_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_strip_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_template_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_tests;
 #[cfg(all(test, feature = "passkeys"))]

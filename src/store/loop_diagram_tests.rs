@@ -642,3 +642,64 @@ async fn two_wires_added_at_once_take_two_numbers() {
     numbers.sort_unstable();
     assert_eq!(numbers, (1..=16).collect::<Vec<_>>());
 }
+
+/// **Each pair of ends is admitted as its one kind or refused** (Spec 6.3,
+/// the board as the harness, child 3): a flow between two steps and the
+/// gate's two ends, never turn in straight to turn ends; a call from a
+/// step to the decoder's port; a write from a step to state and a read
+/// back; the tee's wire to state; nothing else, and no wire to itself. The
+/// words no wire ends on are each refused with their sentence.
+///
+/// Perturbations: let a call start at turn in, or a flow run from turn in
+/// to turn ends, and its pair is admitted.
+#[test]
+fn each_pair_of_ends_is_its_one_kind_or_refused() {
+    use crate::store::loop_diagram::{
+        CALL_FROM_A_STEP, DECODER, NOT_CALLABLE_YET, NOT_THE_HARNESS, NOT_THE_SPU, STATE, TEE,
+        TEE_TO_STATE, WIRE_PAST_EVERY_STEP, WIRE_TO_ITSELF, WireKind, check_ends,
+    };
+    let ends = [
+        "check_room",
+        "put_turn",
+        TURN_IN,
+        TURN_ENDS,
+        DECODER,
+        TEE,
+        STATE,
+    ];
+    let step = |end: &str| end == "check_room" || end == "put_turn";
+    for from in ends {
+        for to in ends {
+            let want = if from == to {
+                None
+            } else if (step(from) || from == TURN_IN)
+                && (step(to) || to == TURN_ENDS)
+                && !(from == TURN_IN && to == TURN_ENDS)
+            {
+                Some(WireKind::Flow)
+            } else if step(from) && to == DECODER {
+                Some(WireKind::Call)
+            } else if step(from) && to == STATE {
+                Some(WireKind::Write)
+            } else if from == STATE && step(to) {
+                Some(WireKind::Read)
+            } else if from == TEE && to == STATE {
+                Some(WireKind::Keeps)
+            } else {
+                None
+            };
+            assert_eq!(check_ends(from, to).ok(), want, "{from} to {to}");
+        }
+    }
+    for (from, to, said) in [
+        ("check_room", "spu", NOT_THE_SPU),
+        ("harness", "check_room", NOT_THE_HARNESS),
+        ("check_room", "spu.adapter", NOT_CALLABLE_YET),
+        (TURN_IN, DECODER, CALL_FROM_A_STEP),
+        (TEE, "check_room", TEE_TO_STATE),
+        (TURN_IN, TURN_ENDS, WIRE_PAST_EVERY_STEP),
+        ("put_turn", "put_turn", WIRE_TO_ITSELF),
+    ] {
+        assert_eq!(check_ends(from, to), Err(said.to_owned()), "{from} to {to}");
+    }
+}

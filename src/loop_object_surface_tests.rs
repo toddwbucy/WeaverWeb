@@ -224,8 +224,8 @@ fn asks(fake: &Fake) -> Vec<String> {
 /// **Code needs a drawn step, for a new save** (the board as the business
 /// process, child 5): a pair saved under a name no standing step bears is
 /// refused, 422, before anything is read, with no record and nothing
-/// saved, saying to draw the step first or accept Claude Code's proposed
-/// diagram; a step removed is no standing step. Once the step is drawn
+/// saved, saying no step drawn bears the name and no page draws one
+/// now; a step removed is no standing step. Once the step is drawn
 /// the pair saves, and an object saved before stands: its next version
 /// saves with its step removed.
 ///

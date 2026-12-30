@@ -3,9 +3,10 @@
 //! conforms: web-an-accepted-proposal-is-the-persons-own-act-naming-it
 //!
 //! **A diagram Claude Code proposes** (`src/store/loop_proposal.rs`, the
-//! proposal's route in `src/surfaces/loop_diagram.rs`, the follow's read in
-//! `src/claude/follow.rs`; Spec 2.16 and 6.3, migration `0061`; the board as
-//! the agent's business process, child 7). Each test runs on the verbs'
+//! follow's read in `src/claude/follow.rs`; Spec 2.16 and 6.3, migration
+//! `0061`; the board as the agent's business process, child 7). No page
+//! draws a proposal or acts on it since the Board went, so an accept and a
+//! discard are driven at the store. Each test runs on the verbs'
 //! rig, an admin `ada`, the agent `karl` and `bea` holding `operator` on
 //! it, with Claude Code's surface mounted over a fake weaver-claude whose
 //! runs list the proposal file and whose reads answer it; no test starts a
@@ -18,18 +19,18 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use serde_json::json;
 
-use crate::admin_tests::{form, send_as};
+use crate::admin_tests::send_as;
 use crate::claude::client::Client;
 use crate::claude_code_tests::{Fake, ask, policy};
 use crate::claude_conversation_tests::{Turns, ended};
 use crate::host;
 use crate::page_words::decoded;
 use crate::store::AgentId;
-use crate::store::loop_proposal::PROPOSAL_FILE;
+use crate::store::loop_proposal::{Act, PROPOSAL_FILE, Piece, ProposalActed};
+use crate::store::test_rows::session_of;
 use crate::surfaces::claude_code::{Seams, routes};
 use crate::surfaces::gate;
-use crate::surfaces::loop_board::proposed_by;
-use crate::verbs_tests::{Operated, operated, send_hx};
+use crate::verbs_tests::{Operated, operated};
 
 /// A wire's row as the test reads it: ends, label, author, proposal.
 type Row5 = (String, String, Option<String>, String, Option<String>);
@@ -158,35 +159,43 @@ impl Proposing {
         .unwrap()
     }
 
-    /// The Loop page for `session`, decoded.
-    async fn page(&self, session: &str) -> String {
-        let uri = format!("/agents/{}/loop?board=open", self.o.karl);
-        let (status, _, page) = send_as(&self.o.rig.app, "GET", &uri, None, session).await;
-        assert_eq!(status, StatusCode::OK, "{page}");
-        decoded(&page)
+    /// An act on a proposal as `person`, at the store: the first record,
+    /// then the write, a refusal's outcome recorded.
+    async fn act(&self, person: &str, proposal: &str, piece: &str, act: Act) -> ProposalActed {
+        let s = self.o.rig.store();
+        let piece = Piece::of(piece).expect("a piece");
+        let act_id = s.mint_key("pa").await.unwrap();
+        let first = s
+            .proposal_first(person, &act_id, act, &piece, proposal)
+            .await
+            .unwrap();
+        let session = session_of(s, person).await;
+        let acted = s
+            .act_on_proposal(
+                session, person, &self.karl, &act_id, proposal, &piece, act, &first,
+            )
+            .await
+            .unwrap();
+        if !matches!(acted, ProposalActed::Done { .. }) {
+            s.audit_outcome(&first, false).await.unwrap();
+        }
+        acted
     }
+}
 
-    /// An act on a proposal, posted by htmx.
-    async fn act(
-        &self,
-        session: &str,
-        proposal: &str,
-        piece: &str,
-        act: &str,
-    ) -> (StatusCode, String) {
-        let (status, _, body) = send_hx(
-            &self.o.rig.app,
-            "POST",
-            &format!("/agents/{}/loop/proposal", self.o.karl),
-            Some(form(&[
-                ("proposal", proposal),
-                ("piece", piece),
-                ("act", act),
-            ])),
-            session,
-        )
-        .await;
-        (status, body)
+/// The pieces an accept that wrote something left, each in words.
+fn left_of(acted: ProposalActed) -> Vec<String> {
+    match acted {
+        ProposalActed::Done { left, .. } => left,
+        other => panic!("written: {other:?}"),
+    }
+}
+
+/// Why nothing of the piece could be written.
+fn nothing_of(acted: ProposalActed) -> String {
+    match acted {
+        ProposalActed::Nothing(why) => why,
+        other => panic!("nothing written: {other:?}"),
     }
 }
 
@@ -229,14 +238,14 @@ async fn a_proposal_file_not_of_its_shape_is_kept_as_nothing() {
 /// child 8): the run's files list the proposal file, the read is answered
 /// with a refusal, not a file, so no proposal is kept and none stands, and
 /// the turn ends as any other. **It is said as not read back, not as a
-/// file refused** (CodeRabbit on #411): beside the board, the turn's box
+/// file refused** (CodeRabbit on #411): the turn's box
 /// says "proposal not read" in the hold hue, and the next turn's facts say
 /// the file was not read back and ask it written again, no fix of it.
 ///
 /// Perturbation: skip the turn's end on an answer that is not a file, and
 /// the turn does not end; keep a proposal on it, and one is kept; say every
 /// refusal alike (measured 2026-12-10), and the box says "proposal
-/// refused"; badge every refusal alike, and the board marks it "refused".
+/// refused".
 #[tokio::test]
 async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
     use crate::store::loop_proposal::NOT_READ_BACK;
@@ -251,21 +260,7 @@ async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
             .await
             .unwrap()
             .expect("the refusal is kept");
-    let bar = crate::surfaces::loop_grid::refused_said(&refused);
-    assert_eq!(
-        bar,
-        format!(
-            "Claude Code's proposal of turn 1 was not read back, so none of it is drawn: {NOT_READ_BACK}"
-        )
-    );
-    let page = p.page(&p.o.bea_session).await;
-    assert!(
-        page.contains(&format!(
-            "<span class=\"status hold\">not read</span> <span class=\"proposal-said\">{bar}</span>"
-        )),
-        "{page}"
-    );
-    assert!(!page.contains(">refused</span>"), "{page}");
+    assert_eq!((refused.turn, refused.said.as_str()), (1, NOT_READ_BACK));
     let first = box_of(&p, 1).await;
     assert!(
         first.contains(&format!(
@@ -302,11 +297,11 @@ async fn a_proposal_read_answered_with_an_error_keeps_nothing() {
 /// greet drawn by bea before the proposal is accepted, accepting the whole
 /// writes check_room, its place and the wire from turn in, leaves greet
 /// and the two wires naming it (CodeRabbit on #384, round 5), and answers
-/// 200 with the rows written and greet's reason, a success and never a
-/// refusal; the accept is recorded.
+/// the rows written and greet's reason, a success and never a refusal; the
+/// accept is recorded.
 ///
-/// Perturbation: answer the whole as a plain write, and the accept is 204
-/// with nothing said.
+/// Perturbation: answer the whole as a plain write, and nothing is said
+/// left.
 #[tokio::test]
 async fn the_whole_says_what_it_left() {
     use crate::store::test_rows::{card, draw};
@@ -317,19 +312,14 @@ async fn the_whole_says_what_it_left() {
     let s = p.o.rig.store().clone();
     let pd = p.kept().await.remove(0).0;
     draw(&s, &p.o.bea, &p.karl, 0, "greet", &card("none")).await;
-    let (status, body) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.starts_with("Accepted: "), "{body}");
+    let acted = p.act(&p.o.bea, &pd, "all", Act::Accept).await;
+    let ProposalActed::Done { written, left } = acted else {
+        panic!("written: {acted:?}");
+    };
+    assert!(written > 0);
     assert!(
-        body.contains(&format!(
-            "Left: {}",
-            crate::store::loop_proposal::drawn_before("greet")
-        )),
-        "{body}"
-    );
-    assert!(
-        body.contains(&format!("/agents/{}/loop", p.o.karl)),
-        "{body}"
+        left.contains(&crate::store::loop_proposal::drawn_before("greet")),
+        "{left:?}"
     );
     let acts: i64 =
         sqlx::query_scalar("SELECT count(*) FROM loop_proposal_act WHERE act = 'accepted'")
@@ -356,61 +346,12 @@ async fn a_proposal_read_otherwise_than_listed_keeps_nothing() {
     assert!(p.kept().await.is_empty(), "nothing kept");
 }
 
-/// **A proposal is drawn as Claude Code's, never as the drawing**: the
-/// board draws it as its own layer, marked `proposed` and labelled
-/// "proposed by Claude Code, turn 1", each proposed step inside it and none
-/// a step of the drawing (no link, no `data-name`, no port); the bar under
-/// the board offers accept all, accept one piece and discard as plain forms
-/// to bea, holding `operator`, and none to ada, holding `observer` alone.
-///
-/// Perturbation: draw the layer with no mark and no label, and the page
-/// holds neither.
-#[tokio::test]
-async fn a_proposal_is_never_drawn_as_the_operators() {
-    let Some(p) = proposing(&[PROPOSED]).await else {
-        return;
-    };
-    p.turn("Propose the steps.", 1).await;
-    let page = p.page(&p.o.bea_session).await;
-    let label = proposed_by(1);
-    let at = page
-        .find(&format!(
-            "<g class=\"proposed\" role=\"group\" aria-label=\"{label}\""
-        ))
-        .unwrap_or_else(|| panic!("the layer, marked: {page}"));
-    let layer = &page[at..at + page[at..].find("</svg>").unwrap()];
-    assert!(layer.contains(&format!(">{label}</text>")), "{layer}");
-    for name in ["check_room", "greet"] {
-        assert!(layer.contains(&format!(">{name}</text>")), "{layer}");
-        assert!(
-            !page.contains(&format!("data-name=\"{name}\"")),
-            "{name} is no step of the drawing: {page}"
-        );
-        assert!(!page.contains(&format!("data-port=\"{name}\"")), "{page}");
-    }
-    assert!(layer.contains("class=\"proposed-symbol\""), "{layer}");
-    assert!(!layer.contains("<a "), "nothing in it is a link: {layer}");
-    assert!(page.contains("value=\"accept\""), "{page}");
-    assert!(page.contains("value=\"discard\""), "{page}");
-    assert!(page.contains("<option value=\"step:greet\">"), "{page}");
-    assert!(page.contains("<option value=\"wire:2\">"), "{page}");
-
-    let granted =
-        host::grant_add(p.o.rig.store(), &p.o.ada, "observer", Some(&p.o.karl), None).await;
-    assert!(granted.ok, "{}", granted.value);
-    let page = p.page(&p.o.ada_session).await;
-    assert!(page.contains(&label), "an observer sees it: {page}");
-    assert!(!page.contains("value=\"discard\""), "{page}");
-    assert!(!page.contains("/loop/proposal\""), "{page}");
-}
-
 /// **Accepting writes the person's own acts, each naming the proposal**:
 /// bea accepts one step, then the whole; the step is a drawn card at
 /// version 1 with no ends and no legs, its place the proposal's, every
 /// wire drawn and numbered, each row bea's and naming the proposal, each act an audit
-/// record of bea's with its `ok` outcome; the proposal then stands no more
-/// and the page draws no layer. ada, an observer, is refused 403 with one
-/// refusal record; a piece already accepted is refused 422 with none; a
+/// record of bea's with its `ok` outcome; the proposal then stands no more.
+/// ada, an observer, writes nothing; a piece already accepted is stale; a
 /// later proposal is discarded as a record, and nothing is drawn of it.
 ///
 /// Perturbation: write the drawn card with no link to the proposal, and its
@@ -427,19 +368,17 @@ async fn accepting_writes_the_operators_acts_naming_the_proposal() {
 
     let granted = host::grant_add(&s, &p.o.ada, "observer", Some(&p.o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let (status, body) = p.act(&p.o.ada_session, &pd, "all", "accept").await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-
-    let (status, body) = p
-        .act(&p.o.bea_session, &pd, "step:check_room", "accept")
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let (status, body) = p
-        .act(&p.o.bea_session, &pd, "step:check_room", "accept")
-        .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let (status, body) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(matches!(
+        p.act(&p.o.ada, &pd, "all", Act::Accept).await,
+        ProposalActed::AuthorityGone
+    ));
+    let step = "step:check_room";
+    assert!(left_of(p.act(&p.o.bea, &pd, step, Act::Accept).await).is_empty());
+    assert!(matches!(
+        p.act(&p.o.bea, &pd, step, Act::Accept).await,
+        ProposalActed::Stale
+    ));
+    assert!(left_of(p.act(&p.o.bea, &pd, "all", Act::Accept).await).is_empty());
 
     let sketches: Vec<SketchRow> = sqlx::query_as(
         "SELECT name, version, card, saved_by, proposal_id FROM loop_sketch ORDER BY name",
@@ -488,38 +427,37 @@ async fn accepting_writes_the_operators_acts_naming_the_proposal() {
     .unwrap();
     assert_eq!(numbers, [1, 2, 3]);
 
-    let records: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT a.person_id, a.refusal, o.outcome FROM audit a \
-         LEFT JOIN audit o ON o.answers = a.audit_id \
-         WHERE a.target_kind = 'proposal' AND a.answers IS NULL ORDER BY a.at, a.audit_id",
+    let records: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT o.outcome FROM audit a LEFT JOIN audit o ON o.answers = a.audit_id \
+         WHERE a.target_kind = 'proposal' AND a.answers IS NULL AND a.person_id = $1 \
+         ORDER BY a.at, a.audit_id",
     )
+    .bind(&p.o.bea)
     .fetch_all(&s.pool)
     .await
     .unwrap();
     assert_eq!(
-        records.len(),
-        3,
-        "the refusal and the two acts: {records:?}"
+        records,
+        [
+            Some("ok".to_owned()),
+            Some("failed".to_owned()),
+            Some("ok".to_owned())
+        ]
     );
-    assert_eq!(records[0].0.as_deref(), Some(p.o.ada.as_str()));
-    assert!(records[0].1.is_some(), "a refusal");
-    for r in &records[1..] {
-        assert_eq!(r.0.as_deref(), Some(p.o.bea.as_str()));
-        assert_eq!(r.2.as_deref(), Some("ok"));
-    }
     assert!(s.standing_proposal(&p.karl).await.unwrap().is_none());
-    let page = p.page(&p.o.bea_session).await;
-    assert!(!page.contains("class=\"proposed\""), "{page}");
     assert!(
-        page.contains("data-name=\"greet\""),
-        "now the drawing's: {page}"
+        s.sketch_heads(&p.karl)
+            .await
+            .unwrap()
+            .iter()
+            .any(|k| k.name == "greet"),
+        "now the drawing's"
     );
 
     // **A discard is a record**, and draws nothing.
     p.turn("Propose one more.", 2).await;
     let later = p.kept().await.remove(1).0;
-    let (status, body) = p.act(&p.o.bea_session, &later, "all", "discard").await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(left_of(p.act(&p.o.bea, &later, "all", Act::Discard).await).is_empty());
     let discarded: Vec<(String, String)> =
         sqlx::query_as("SELECT piece, act FROM loop_proposal_act WHERE proposal_id = $1")
             .bind(&later)
@@ -557,23 +495,23 @@ async fn keep_older(s: &crate::store::Store, karl: &AgentId, body: &str, sequenc
 
 /// **A proposal kept before a step named for a fixed piece and a wire at
 /// the tee were refused still stands** (CodeRabbit on #384): read by the
-/// rule it was kept under, the Loop page draws it and a discard takes it;
+/// rule it was kept under, it stands and a discard takes it;
 /// accepting its step named `tee` alone, or its wire at the tee alone, is
 /// refused with the piece's sentence and writes nothing; accepting the
 /// whole writes every other piece and leaves those two, each said. **A
 /// proposal kept before the wire kinds stands too** (CodeRabbit on #384,
 /// round 3): a step named `harness` wired from turn in, and one named
-/// `state` wired from turn in, each refused by today's rule, are each drawn
-/// on the Loop page and discarded; accepting either's wire alone is refused
+/// `state` wired from turn in, each refused by today's rule, each stand and
+/// are discarded; accepting either's wire alone is refused
 /// with today's sentence and writes nothing, and accepting the second whole
 /// writes its other step and wire and leaves the step and the wire today's
 /// rule refuses, each said. Each wire to a kept step `tee`, `harness` or
 /// `state` is said as naming that step (CodeRabbit on #384, round 4).
 ///
-/// Perturbations: read a kept proposal by the new file's rule, and the
-/// page answers 500; write a kept step named for a fixed piece, and a card
+/// Perturbations: read a kept proposal by the new file's rule, and its read
+/// fails; write a kept step named for a fixed piece, and a card
 /// named `tee` is drawn; read a kept file's ends by today's rule alone, and
-/// the page with the `harness` proposal answers 500; write a kept wire
+/// the `harness` proposal's read fails; write a kept wire
 /// today's rule refuses, and the wire from turn in to `state` is written;
 /// read a wire naming a refused step by its ends alone, and the wire to the
 /// step `tee` is said as a wire at the tee (measured 2026-12-08).
@@ -592,19 +530,15 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
     let older = r#"{"steps":[{"name":"tee","symbol":"process"},{"name":"greet","symbol":"process"}],"wires":[{"from":"tee","to":"state"},{"from":"turn-in","to":"greet"}]}"#;
     assert!(crate::store::loop_proposal::parse(older.as_bytes()).is_err());
     let first = keep_older(&s, &p.karl, older, 1).await;
-    let page = p.page(&p.o.bea_session).await;
-    assert!(page.contains("id=\"proposal\""), "{page}");
-    let (status, body) = p.act(&p.o.bea_session, &first, "step:tee", "accept").await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body, crate::store::loop_object::fixed_piece_name("tee"));
-    let (status, body) = p.act(&p.o.bea_session, &first, "wire:1", "accept").await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body, refused_step_wire(1, "tee", "state", "tee"));
-    let (status, body) = p.act(&p.o.bea_session, &first, "all", "accept").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(s.standing_proposal(&p.karl).await.unwrap().is_some());
+    let why = nothing_of(p.act(&p.o.bea, &first, "step:tee", Act::Accept).await);
+    assert_eq!(why, crate::store::loop_object::fixed_piece_name("tee"));
+    let why = nothing_of(p.act(&p.o.bea, &first, "wire:1", Act::Accept).await);
+    assert_eq!(why, refused_step_wire(1, "tee", "state", "tee"));
+    let left = left_of(p.act(&p.o.bea, &first, "all", Act::Accept).await).join(" ");
     assert!(
-        body.contains(&crate::store::loop_object::fixed_piece_name("tee")),
-        "{body}"
+        left.contains(&crate::store::loop_object::fixed_piece_name("tee")),
+        "{left}"
     );
     let names: Vec<String> = s
         .sketch_heads(&p.karl)
@@ -623,12 +557,9 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
     assert_eq!(tee_wires, 0);
 
     let second = keep_older(&s, &p.karl, older, 2).await;
-    let page = p.page(&p.o.bea_session).await;
-    assert!(page.contains("id=\"proposal\""), "{page}");
-    let (status, body) = p.act(&p.o.bea_session, &second, "all", "discard").await;
-    assert!(status.is_success(), "{status}: {body}");
-    let page = p.page(&p.o.bea_session).await;
-    assert!(!page.contains("id=\"proposal\""), "{page}");
+    assert!(s.standing_proposal(&p.karl).await.unwrap().is_some());
+    left_of(p.act(&p.o.bea, &second, "all", Act::Discard).await);
+    assert!(s.standing_proposal(&p.karl).await.unwrap().is_none());
 
     // **Kept before the wire kinds**: an end today's rule refuses, each
     // body read and discarded, and the second accepted whole once.
@@ -643,24 +574,21 @@ async fn a_kept_proposal_of_the_older_rule_still_stands() {
         .unwrap();
     for (older, sequence) in [(harness, 3), (state, 4)] {
         let kept = keep_older(&s, &p.karl, older, sequence).await;
-        let page = p.page(&p.o.bea_session).await;
-        assert!(page.contains("id=\"proposal\""), "{older}: {page}");
-        let (status, body) = p.act(&p.o.bea_session, &kept, "wire:1", "accept").await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            s.standing_proposal(&p.karl).await.unwrap().is_some(),
+            "{older}"
+        );
+        let why = nothing_of(p.act(&p.o.bea, &kept, "wire:1", Act::Accept).await);
         let step = if older == harness { "harness" } else { "state" };
-        assert_eq!(body, refused_step_wire(1, "turn-in", step, step));
-        let (status, body) = p.act(&p.o.bea_session, &kept, "all", "discard").await;
-        assert!(status.is_success(), "{older}: {status}: {body}");
-        let page = p.page(&p.o.bea_session).await;
-        assert!(!page.contains("id=\"proposal\""), "{older}: {page}");
+        assert_eq!(why, refused_step_wire(1, "turn-in", step, step));
+        left_of(p.act(&p.o.bea, &kept, "all", Act::Discard).await);
         assert!(
             s.standing_proposal(&p.karl).await.unwrap().is_none(),
             "{older}"
         );
     }
     let fifth = keep_older(&s, &p.karl, state, 5).await;
-    let (status, body) = p.act(&p.o.bea_session, &fifth, "all", "accept").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = left_of(p.act(&p.o.bea, &fifth, "all", Act::Accept).await).join(" ");
     assert!(
         body.contains(&refused_step_wire(1, "turn-in", "state", "state")),
         "{body}"
@@ -720,11 +648,9 @@ async fn a_kept_wire_from_a_kept_step_state_is_left_with_it() {
         .unwrap();
     let sixth = keep_older(&s, &p.karl, from_state, 1).await;
     let said = refused_step_wire(1, "state", "welcome", "state");
-    let (status, body) = p.act(&p.o.bea_session, &sixth, "wire:1", "accept").await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body, said);
-    let (status, body) = p.act(&p.o.bea_session, &sixth, "all", "accept").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let why = nothing_of(p.act(&p.o.bea, &sixth, "wire:1", Act::Accept).await);
+    assert_eq!(why, said);
+    let body = left_of(p.act(&p.o.bea, &sixth, "all", Act::Accept).await).join(" ");
     let from_state_wires: i64 =
         sqlx::query_scalar("SELECT count(*) FROM loop_wire WHERE from_end = 'state'")
             .fetch_one(&s.pool)
@@ -792,12 +718,10 @@ async fn a_proposals_step_a_board_step_bears_is_left_with_its_wires() {
         }
     };
     let said = drawn_step_wire(1, "alpha", "beta", "alpha");
-    let (status, answer) = p.act(&p.o.bea_session, &pd, "wire:1", "accept").await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
-    assert_eq!(answer, said);
+    let why = nothing_of(p.act(&p.o.bea, &pd, "wire:1", Act::Accept).await);
+    assert_eq!(why, said);
     assert_eq!(wires_of("alpha", "beta").await, 0, "no wire to bea's alpha");
-    let (status, answer) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let answer = left_of(p.act(&p.o.bea, &pd, "all", Act::Accept).await).join(" ");
     assert!(answer.contains(&said), "{answer}");
     assert!(answer.contains(&drawn_before("alpha")), "{answer}");
     assert_eq!(wires_of("alpha", "beta").await, 0, "no wire to bea's alpha");
@@ -821,15 +745,10 @@ async fn a_proposals_step_a_board_step_bears_is_left_with_its_wires() {
     p.turn("Propose two more.", 2).await;
     let placed = r#"{"steps":[{"name":"gamma","symbol":"process"},{"name":"delta","symbol":"process"}],"wires":[{"from":"gamma","to":"delta"}]}"#;
     let second = keep_older(&s, &p.karl, placed, 2).await;
-    let (status, answer) = p
-        .act(&p.o.bea_session, &second, "step:gamma", "accept")
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
-    let (status, answer) = p.act(&p.o.bea_session, &second, "wire:1", "accept").await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
-    assert!(answer.contains("an end does not stand"), "{answer}");
-    let (status, answer) = p.act(&p.o.bea_session, &second, "all", "accept").await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert!(left_of(p.act(&p.o.bea, &second, "step:gamma", Act::Accept).await).is_empty());
+    let why = nothing_of(p.act(&p.o.bea, &second, "wire:1", Act::Accept).await);
+    assert!(why.contains("an end does not stand"), "{why}");
+    assert!(left_of(p.act(&p.o.bea, &second, "all", Act::Accept).await).is_empty());
     assert_eq!(
         wires_of("gamma", "delta").await,
         1,
@@ -877,23 +796,19 @@ fn facts_of(send: &serde_json::Value) -> String {
         .to_owned()
 }
 
-/// **A refused proposal is said on the board, in its turn's box and to
-/// Claude Code** (Spec 2.16 and 6.3; the operator's walk of 2026-12-10,
+/// **A refused proposal is said in its turn's box and to Claude Code** (Spec 2.16 and 6.3; the operator's walk of 2026-12-10,
 /// item 8): the first turn's file names a step it does not hold, so none
-/// of it is kept, and the refusal's row holds why; the Loop page says
-/// beside the board that turn 1's proposal was refused with why, and the
-/// turn's box says "proposal refused" with it; the second turn's send
-/// carries it in the agent's facts. The second turn's file is kept, so the
-/// board no longer says the refusal, its box says "proposed", and the third
+/// of it is kept, and the refusal's row holds why; the turn's box says
+/// "proposal refused" with it; the second turn's send
+/// carries it in the agent's facts. The second turn's file is kept, so its
+/// box says "proposed", and the third
 /// send's facts name the proposal standing.
 ///
 /// Perturbations (measured 2026-12-10): keep no row for a refused file, and
 /// no refusal is read; leave the refusal out of the note, and the
-/// second send's facts hold none; read the latest refusal whatever was kept
-/// later, and the page still says it after turn 2.
+/// second send's facts hold none.
 #[tokio::test]
-async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code() {
-    use crate::surfaces::loop_grid::refused_said;
+async fn a_refused_proposal_is_said_in_its_box_and_to_claude_code() {
     let Some(p) = proposing(&[MALFORMED, PROPOSED]).await else {
         return;
     };
@@ -907,15 +822,6 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
             .unwrap()
             .expect("the refusal is kept");
     assert_eq!((refused.turn, refused.said.as_str()), (1, why));
-    let page = p.page(&p.o.bea_session).await;
-    assert!(page.contains("id=\"proposal-refused\""), "{page}");
-    assert!(
-        page.contains(&format!(
-            "<span class=\"status fail\">refused</span> <span class=\"proposal-said\">{}</span>",
-            refused_said(&refused)
-        )),
-        "{page}"
-    );
     let first = box_of(&p, 1).await;
     assert!(
         first.contains(&format!(
@@ -938,9 +844,6 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
         !facts_of(&sent[0]).contains("proposed-diagram.json"),
         "the first turn knew of none"
     );
-    let page = p.page(&p.o.bea_session).await;
-    assert!(!page.contains("id=\"proposal-refused\""), "{page}");
-    assert!(page.contains("id=\"proposal\""), "{page}");
     let second = box_of(&p, 2).await;
     assert!(
         second.contains(&format!(
@@ -962,13 +865,12 @@ async fn a_refused_proposal_is_said_on_the_board_in_its_box_and_to_claude_code()
 /// **A label on a wire that is not a flow is left out, and the proposal
 /// kept** (the Planner's answer of 2026-12-10, D5): Claude Code's file
 /// labels its call to the decoder's port `decode, T=0`; the proposal is
-/// kept with no label on that wire, the board's bar and the turn's box say
-/// the label was left out, and accepting the whole draws the call with no
-/// label.
+/// kept with no label on that wire, the turn's box says the label was left
+/// out, and accepting the whole draws the call with no label.
 ///
 /// Perturbations (measured 2026-12-10): check every label by a way out's
 /// rule, and nothing is kept; keep the dropped label's words out of the
-/// row, and the bar does not say it.
+/// row, and the box does not say it.
 #[tokio::test]
 async fn a_label_on_a_call_is_left_out_and_the_proposal_kept() {
     use crate::store::loop_diagram::WireKind;
@@ -981,11 +883,6 @@ async fn a_label_on_a_call_is_left_out_and_the_proposal_kept() {
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(!kept[0].2.contains("decode, T=0"), "{}", kept[0].2);
     let left = label_dropped(2, WireKind::Call);
-    let page = p.page(&p.o.bea_session).await;
-    assert!(
-        page.contains(&format!("Left out when it was kept: {left}")),
-        "{page}"
-    );
     let first = box_of(&p, 1).await;
     assert!(
         first.contains(&format!(
@@ -994,8 +891,7 @@ async fn a_label_on_a_call_is_left_out_and_the_proposal_kept() {
         )),
         "{first}"
     );
-    let (status, body) = p.act(&p.o.bea_session, &kept[0].0, "all", "accept").await;
-    assert!(status.is_success(), "{status} {body}");
+    left_of(p.act(&p.o.bea, &kept[0].0, "all", Act::Accept).await);
     let call: Option<String> = sqlx::query_scalar(
         "SELECT label FROM loop_wire WHERE from_end = 'ask_model' AND to_end = 'spu.decoder'",
     )
@@ -1008,7 +904,7 @@ async fn a_label_on_a_call_is_left_out_and_the_proposal_kept() {
 /// **A kept proposal's label on a call is read as saved and left out of
 /// an accept's write** (rule B; D5): a proposal kept before the rule, its
 /// call labelled `decode` (a way out's characters, which the older rule
-/// took on any wire), still stands and is offered with its label; accepting
+/// took on any wire), still stands and reads with its label; accepting
 /// the whole writes its step and the call with no label and says so, a
 /// success.
 ///
@@ -1025,13 +921,13 @@ async fn a_kept_label_on_a_call_is_left_out_of_the_accept() {
     let s = p.o.rig.store().clone();
     let older = r#"{"steps":[{"name":"ask_model","symbol":"process"}],"wires":[{"from":"ask_model","to":"spu.decoder","label":"decode"}]}"#;
     let pd = keep_older(&s, &p.karl, older, 1).await;
-    let page = p.page(&p.o.bea_session).await;
-    assert!(
-        page.contains(", labelled decode</option>"),
-        "read as saved: {page}"
+    let standing = s.standing_proposal(&p.karl).await.unwrap().expect("stands");
+    assert_eq!(
+        standing.proposed.wires[0].label.as_deref(),
+        Some("decode"),
+        "read as saved"
     );
-    let (status, body) = p.act(&p.o.bea_session, &pd, "all", "accept").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = left_of(p.act(&p.o.bea, &pd, "all", Act::Accept).await).join(" ");
     assert!(body.contains(&label_dropped(1, WireKind::Call)), "{body}");
     let call: Option<String> = sqlx::query_scalar(
         "SELECT label FROM loop_wire WHERE from_end = 'ask_model' AND to_end = 'spu.decoder'",

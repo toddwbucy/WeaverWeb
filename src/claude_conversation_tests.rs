@@ -976,27 +976,24 @@ async fn one_ended_turn(o: &Operated, app: &axum::Router) -> String {
     turn
 }
 
-/// **One conversation, drawn alike**: a sent turn's log on the talk page is
-/// the Board's, its box and its Read forms among it.
+/// **The talk page draws the conversation whole**: a sent turn's log holds
+/// its box and its Read forms.
 ///
 /// Perturbation: in `talk`, give `conversation_of` `false` for `writes`, and
 /// the talk page's box holds no Read.
 #[tokio::test]
-async fn the_talk_page_draws_the_boards_log() {
+async fn the_talk_page_draws_the_turns_log() {
     let turns = Turns::new();
     let Some((o, app, _claude, _tester)) = crate::claude_column_tests::rigged(&turns).await else {
         return;
     };
     let turn = one_ended_turn(&o, &app).await;
-    let board = format!("/agents/{}/loop?board=open", o.karl);
-    let (_, board) = read(&app, &board, &o.ada_session).await;
     let (_, talk) = read(&app, &talk_href(&o.karl), &o.ada_session).await;
     assert!(
         log_of(&talk).contains(&format!("id=\"turn-{turn}\"")),
         "{talk}"
     );
     assert!(log_of(&talk).contains("/admin/claude-code/read"), "{talk}");
-    assert_eq!(log_of(&talk), log_of(&board));
 }
 
 /// **A send made without htmx lands on the talk page**, and the memory

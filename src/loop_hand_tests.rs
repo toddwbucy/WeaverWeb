@@ -598,9 +598,8 @@ async fn a_write_answered_with_other_bytes_records_no_person() {
 }
 
 /// **The drafts' paths stand with Claude Code's column off, and the
-/// column's do not**: the draft page answers, the column's page and the
-/// ask path answer 404, and the board links a drawn step to its draft
-/// page and offers its pair's save as its object.
+/// column's do not**: the draft page answers, and the column's page and
+/// the ask path answer 404.
 #[tokio::test]
 async fn the_drafts_paths_stand_with_the_column_off() {
     let drafts = Drafts::default();
@@ -615,29 +614,6 @@ async fn the_drafts_paths_stand_with_the_column_off() {
     let (status, _, _) =
         crate::claude_code_tests::ask(&app, r#"{"ask":"status"}"#, &o.ada_session).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let sketch: String =
-        sqlx::query_scalar("SELECT sketch_id FROM loop_sketch WHERE name = 'put_turn'")
-            .fetch_one(&o.rig.store().pool)
-            .await
-            .unwrap();
-    let (status, board) = get(
-        &app,
-        &o,
-        &format!("/agents/{}/loop?object={sketch}", o.karl),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{board}");
-    assert!(
-        board.contains(&format!(
-            r#"<a href="/agents/{}/loop/drafts/put_turn">Write its code and test by hand</a>"#,
-            o.karl
-        )),
-        "{board}"
-    );
-    assert!(
-        board.contains("Save put_turn.py and test_put_turn.py as put_turn"),
-        "the pair is saved as its object with the column off: {board}"
-    );
 }
 
 /// **A write is the draft page's own ask**: posted to the ask path with

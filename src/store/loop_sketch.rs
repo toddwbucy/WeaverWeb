@@ -136,9 +136,7 @@ impl Store {
     }
 
     /// **Every step the agent has drawn and not removed**, each name's
-    /// latest drawn card, an object of the name saved or not (the board as
-    /// the business process, child 5): what the board holds an object's
-    /// code against.
+    /// latest drawn card, an object of the name saved or not.
     pub async fn drawn_steps(&self, agent: &AgentId) -> anyhow::Result<Vec<Sketch>> {
         let rows = sqlx::query(
             "SELECT DISTINCT ON (s.name) s.sketch_id, s.name, s.version, s.card, s.card_sha256, \

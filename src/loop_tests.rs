@@ -121,12 +121,12 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     };
     let s = o.rig.store().clone();
     let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
-    let uri = format!("/agents/{}/loop?board=open", o.karl);
+    let uri = format!("/agents/{}/loop/panes", o.karl);
     let (none, _, unheld) = send_as(&o.rig.app, "GET", &uri, None, &cay_session).await;
     let (unknown_status, _, unknown) = send_as(
         &o.rig.app,
         "GET",
-        "/agents/ag-0000000000000000/loop?board=open",
+        "/agents/ag-0000000000000000/loop/panes",
         None,
         &cay_session,
     )
@@ -140,7 +140,7 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     let (bad, _, _) = send_as(
         &o.rig.app,
         "GET",
-        "/agents/karl/loop?board=open",
+        "/agents/karl/loop/panes",
         None,
         &cay_session,
     )
@@ -148,8 +148,7 @@ async fn the_loop_page_is_read_by_grant_holders_alone() {
     assert_eq!(bad, StatusCode::BAD_REQUEST);
     let granted = host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let panes = format!("/agents/{}/loop/panes", o.karl);
-    let (status, _, page) = send_as(&o.rig.app, "GET", &panes, None, &cay_session).await;
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &cay_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(textarea(&page), "");
 }
@@ -222,7 +221,10 @@ async fn which_loop_ran_is_said_from_the_row() {
 
 /// **The agent page links its loop page**, under the Declare pane, for
 /// every grant holder: the agent page drawing its data cycle (Spec 6.5,
-/// act (e), R1), and its board, where the wire file is, until R2.
+/// act (e), R1), and the panes page, where the loop's saved versions are.
+///
+/// Perturbation (measured 2026-12-30): call the data cycle's page "its
+/// agent page" again, and the sentence is not found.
 #[tokio::test]
 async fn the_agent_page_links_its_loop_page() {
     let Some(o) = operated(&["show"]).await else {
@@ -240,7 +242,7 @@ async fn the_agent_page_links_its_loop_page() {
     let declare = page.find("id=\"declaration\"").expect("the Declare pane");
     let link = page
         .find(&format!(
-            "<a href=\"/agents/{}/cycle\">its agent page</a>, and the wire file it runs is on <a href=\"/agents/{}/loop?board=open\">its board</a>",
+            "Its data cycle is drawn on <a href=\"/agents/{}/cycle\">a page of its own</a>, and the saved versions of its loop are on <a href=\"/agents/{}/loop/panes\">the loop's page</a>.",
             o.karl, o.karl
         ))
         .expect("the link");
@@ -325,10 +327,10 @@ async fn a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8() {
     assert!(s.loop_head(&karl).await.unwrap().is_none());
     let (status, headers, answer) = post(save_form(WIRES.as_bytes(), "0")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
-    // A save goes back to the board, where the wire file is (act 2b).
+    // A save goes back to the panes page, whose form posted it.
     assert_eq!(
         headers[axum::http::header::LOCATION],
-        format!("{uri}?board=open").as_str()
+        format!("{uri}/panes").as_str()
     );
     let head = s.loop_head(&karl).await.unwrap().unwrap();
     assert_eq!(head.sha256, digest(WIRES), "the text keeps its digest");

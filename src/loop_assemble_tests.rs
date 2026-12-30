@@ -196,12 +196,11 @@ async fn an_object_stored_for_version_1_is_marked_and_not_assembled() {
 /// **An object written for version 3 of the loop contract is assembled
 /// and marked** (the Planner's answer of 2026-12-04): a head whose card
 /// names `write`, its test passed, is assembled with the others named, and
-/// the objects pane and the board's panel mark it, in the same words, as
-/// needing an agent whose loop runner is at `weaver-loop/3`; a version 2
+/// the objects pane marks it as needing an agent whose loop runner is at `weaver-loop/3`; a version 2
 /// object of the same head carries no mark.
 ///
-/// Perturbation: read a card naming `write` as version 2, and neither the
-/// pane nor the panel says what agent it needs; have the assembler take
+/// Perturbation: read a card naming `write` as version 2, and the pane
+/// does not say what agent it needs; have the assembler take
 /// version 2 alone, and the order is refused.
 #[tokio::test]
 async fn an_object_written_for_version_3_is_assembled_and_marked() {
@@ -228,14 +227,6 @@ async fn an_object_written_for_version_3_is_assembled_and_marked() {
         !page.contains(crate::surfaces::loop_page::VERSION_1_MARK),
         "{page}"
     );
-
-    for (id, marked) in [(&keep.object_id, true), (&put.object_id, false)] {
-        let uri = format!("/agents/{}/loop?object={id}", o.karl);
-        let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
-        assert_eq!(status, StatusCode::OK);
-        let panel = decoded(&page[page.find("id=\"panel\"").expect("the panel")..]);
-        assert_eq!(panel.contains(mark), marked, "{id}: {panel}");
-    }
 }
 
 /// **Without `operator`, assembly is refused before anything is read**: no
@@ -272,17 +263,16 @@ async fn assembling_without_operator_is_refused_with_one_record() {
 }
 
 /// **A removed step is never assembled** (CodeRabbit on #370): with two
-/// passed heads, the Assemble form offers both; once one's step is removed
-/// from the drawing, its object stands on the board but the form offers the
-/// other alone, and a post naming the removed one is refused 422 with
-/// nothing saved; restored by an undo, it is offered again.
+/// passed heads, one's step removed from the drawing, a post naming it is
+/// refused 422 with nothing saved, the refusal saying a whole loop can be
+/// saved as a wire file; restored by an undo at the store, it is assembled.
 ///
-/// Perturbations: offer a removed step, and the form names it; drop the
-/// route's check, and the post saves.
+/// Perturbations (measured 2026-12-30): drop the route's check, and the post
+/// saves; say the old sentence, and the refusal sends a person to restore.
 #[tokio::test]
 async fn a_removed_step_is_not_assembled() {
-    use crate::admin_tests::form;
-    use crate::verbs_tests::send_hx;
+    use crate::store::loop_diagram::{Acted, Kind, Undone};
+    use crate::store::loop_diagram_tests::{remove, undo};
     let Some(o) = operated(&["show"]).await else {
         return;
     };
@@ -290,60 +280,18 @@ async fn a_removed_step_is_not_assembled() {
     let karl: AgentId = o.karl.parse().unwrap();
     object(&s, &o.bea, &karl, "check_room", "fullness", true).await;
     object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
-    let page = |o: &Operated| {
-        let uri = format!("/agents/{}/loop?board=open", o.karl);
-        let app = o.rig.app.clone();
-        let session = o.bea_session.clone();
-        async move {
-            let (status, _, page) = send_as(&app, "GET", &uri, None, &session).await;
-            assert_eq!(status, StatusCode::OK, "{page}");
-            decoded(&page)
-        }
-    };
-    let offered = |page: &str| {
-        let at = page
-            .find("name=\"order\" value=\"")
-            .expect("the Assemble form")
-            + 20;
-        page[at..at + page[at..].find('"').unwrap()].to_owned()
-    };
-    assert_eq!(offered(&page(&o).await), "check_room put_turn");
-
-    let remove = |target: &'static str| form(&[("kind", "step"), ("target", target)]);
-    let uri = format!("/agents/{}/loop/remove", o.karl);
-    let (status, _, body) = send_hx(
-        &o.rig.app,
-        "POST",
-        &uri,
-        Some(remove("check_room")),
-        &o.bea_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let after = page(&o).await;
-    assert!(
-        after.contains("data-name=\"check_room\""),
-        "its object stands: {after}"
-    );
-    assert_eq!(offered(&after), "put_turn");
+    let removed = remove(&s, &o.bea, &karl, Kind::Step, "check_room").await;
+    assert_eq!(removed, Acted::Done);
 
     let (status, body) = post_assemble(&o, &o.bea_session, 0, "check_room put_turn").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(
-        body.contains("check_room is removed from the drawing"),
+        body.contains("check_room was removed from an earlier drawing, so it is not assembled; a whole loop can be saved as a wire file."),
         "{body}"
     );
     assert!(s.loop_head(&karl).await.unwrap().is_none(), "nothing saved");
 
-    let undo = format!("/agents/{}/loop/undo", o.karl);
-    let (status, _, body) = send_hx(
-        &o.rig.app,
-        "POST",
-        &undo,
-        Some(String::new()),
-        &o.bea_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    assert_eq!(offered(&page(&o).await), "check_room put_turn");
+    assert_eq!(undo(&s, &o.bea, &karl).await, Some(Undone::Done));
+    let (status, body) = post_assemble(&o, &o.bea_session, 0, "check_room put_turn").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
 }

@@ -791,9 +791,8 @@ pub struct TurnBox {
     /// **What became of the state file the run wrote** (Spec 6.4): its
     /// status word and hue and its words, none where it wrote none.
     pub state: Option<(&'static str, &'static str, String)>,
-    /// Where each outcome lives: the Loop page, which draws the proposed
-    /// diagram, and the Prepare state page, which draws the entries.
-    pub loop_href: String,
+    /// Where the state file's outcome links: the Prepare state page, which
+    /// draws the entries. No page draws a drawing, so its line links nowhere.
     pub prepare_href: String,
     /// **The page the box stands on**, whose word its re-read carries.
     pub viewing: &'static str,
@@ -847,9 +846,9 @@ pub fn asked_from_said(page: TurnPage) -> &'static str {
     }
 }
 
-/// **A turn's proposal kept**, in its box.
+/// **A drawing an older turn kept**, in its box.
 pub const PROPOSAL_KEPT_SAID: &str =
-    "Its proposed diagram was kept over the board for the operator to accept or discard.";
+    "A drawing was kept with this turn. No page draws it any more.";
 
 /// **A turn's proposal in its box**: the word, its hue and the words.
 pub fn proposal_line(
@@ -981,7 +980,6 @@ impl TurnBox {
             proposal: proposal_line(turn.proposal),
             asked_from: asked_from_said(turn.page),
             state: state_line(turn.state),
-            loop_href: TurnPage::Loop.href(agent),
             prepare_href: TurnPage::Prepare.href(agent),
             viewing: viewing.word(),
             entries_note: None,
@@ -1013,25 +1011,18 @@ impl TurnBox {
     }
 }
 
-/// **The composer's tie to the selection** (act J3, child 3): the selected
-/// object's or drawn card's name and its card's text, carried by the
-/// composer and sent with the message.
+/// **The composer's tie to the selection**: the entry selected on the
+/// Prepare state page, carried by the composer and sent with the message.
 #[derive(Debug, Clone)]
 pub(crate) struct Tie {
     pub(crate) name: String,
-    pub(crate) card: String,
-    /// **A piece of the platform** (Todd's walk of main, 2026-12-08, item
-    /// 4): the send names it alone, and the server carries its contract
-    /// card.
-    pub(crate) part: bool,
-    /// The chip's word: an object, or a drawn card.
+    /// The chip's word.
     pub(crate) kind: &'static str,
     /// The chip's removal: the page's address with no selection, so it
     /// needs no script.
     pub(crate) clear: String,
-    /// **A state entry**, on the Prepare state page: its identity, which
-    /// the send carries in place of an object and its card.
-    pub(crate) entry: Option<String>,
+    /// **The state entry's identity**, which the send carries.
+    pub(crate) entry: String,
 }
 
 /// What Claude Code's tab says where the switch is off.
@@ -1046,14 +1037,8 @@ pub(crate) fn talk_href(agent: &str) -> String {
     TALK.replace("{agent}", agent)
 }
 
-/// **The panel's rule** on the Loop page and the talk page (the unified
-/// design's LoopWide).
-pub const CLAUDE_RULES: &str =
-    "Edits this loop's files. Changes reach the agent only through Assemble, Apply and Reload.";
-
-/// **The same rule on the agent's Claude Code page**, which stands apart from
-/// the loop and its three buttons.
-const TALK_RULES: &str = "Edits the files of this agent's loop. Changes reach the agent only through Assemble, Apply and Reload on the Loop page.";
+/// **The panel's rule on the agent's Claude Code page** (Spec 6.3).
+const TALK_RULES: &str = "Edits the files of this agent's loop. Changes reach the agent only through Assemble, Install and Reload.";
 
 #[derive(Template)]
 #[template(path = "claude_talk.html")]
@@ -1484,20 +1469,12 @@ async fn drawn(
 }
 
 /// **The composer's form**: the message, the drafts folder's files to read
-/// with it, and the selection's tie, as the strip's send carries them.
+/// with it, and the selected state entry, as the strip's send carries them.
 #[derive(Deserialize)]
 pub(super) struct TurnForm {
     message: String,
     #[serde(default)]
     context: String,
-    #[serde(default)]
-    object: String,
-    #[serde(default)]
-    card: String,
-    /// **The piece of the platform the send is tied to** (Todd's walk of
-    /// main, 2026-12-08, item 4), by its word, or none.
-    #[serde(default)]
-    part: String,
     /// **The page the composer stands on** (migration `0070`): `loop` or
     /// `prepare`, the Loop page's where a form names none.
     #[serde(default)]
@@ -1522,13 +1499,7 @@ fn asked_from(form: &TurnForm) -> Result<AskedFrom, &'static str> {
     };
     let entry = match form.entry.as_str() {
         "" => None,
-        entry
-            if page == TurnPage::Prepare
-                && crate::store::state_proposal::is_entry_id(entry)
-                && form.object.is_empty()
-                && form.card.is_empty()
-                && form.part.is_empty() =>
-        {
+        entry if page == TurnPage::Prepare && crate::store::state_proposal::is_entry_id(entry) => {
             Some(entry.to_owned())
         }
         _ => return Err(NOT_A_PAGE),
@@ -1580,15 +1551,8 @@ async fn post_turn(
     let htmx = super::reading::in_place(&headers);
     let ask = match form {
         Ok(Form(f)) => asked_from(&f).and_then(|from| {
-            super::claude_code_pages::send_ask(
-                f.message,
-                &f.context,
-                &f.object,
-                &f.card,
-                &f.part,
-                Some(agent.clone()),
-            )
-            .map(|ask| (ask, from))
+            super::claude_code_pages::send_ask(f.message, &f.context, Some(agent.clone()))
+                .map(|ask| (ask, from))
         }),
         Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),
     };
@@ -1860,13 +1824,12 @@ mod tests {
     /// **The message's field grows with the message and can be drawn
     /// taller** (Spec 6.3; the operator's walk of 2026-12-10): the
     /// composer's rule sizes the field by its content and keeps it
-    /// resizable: up to a third of the laptop pattern's fixed strip, so the
-    /// log keeps its rows (CodeRabbit on #411), and up to a third of the
-    /// window in the wide grid's full-height column.
+    /// resizable: up to a third of the strip's height, so the log keeps its
+    /// rows (CodeRabbit on #411), and up to a third of the window beside the
+    /// Prepare state page's panes.
     ///
     /// Perturbation (measured 2026-12-10): drop `field-sizing`, and the
-    /// rule is missing; bound the field by the window in the strip too, and
-    /// the strip's rule is missing.
+    /// rule is missing.
     #[test]
     fn the_message_field_grows_with_the_message() {
         let sheet = include_str!("../../assets/surfaces/instrument.css");
@@ -1877,13 +1840,13 @@ mod tests {
             "the composer's rule in the strip"
         );
         let wide = sheet
-            .split("@container fit (min-width: 3072px) {")
+            .split("@container prepare (min-width: 2108px) {")
             .nth(1)
             .and_then(|rest| rest.split("\n}").next())
-            .expect("the wide grid's block");
+            .expect("the wide page's block");
         assert!(
-            wide.contains(".loop-strip .strip-compose textarea { max-height: 33vh; }"),
-            "the composer's rule in the wide grid"
+            wide.contains(".prepare-claude .strip-compose textarea { max-height: 33vh; }"),
+            "the composer's rule beside the panes"
         );
     }
 

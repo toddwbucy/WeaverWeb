@@ -2371,7 +2371,13 @@ async fn a_rewritten_file_below_an_acknowledgement_past_the_boundary_is_replayed
 /// restarted admin-con's opening uses its whole bound reading a slow relay,
 /// its boundary falls short of the server's position, and the relay then
 /// holds the verification dial's header. The verification fails at once,
-/// the door reported closed within one bound of the start, not two.
+/// the door reported closed within one bound of the start, not two. **The
+/// server's own time to admit the connector is left out**, as the bound
+/// leaves it out: a suite whose database stood still for two seconds there
+/// failed this test once (2026-12-30).
+///
+/// Perturbation (measured 2026-12-30): give the opening a bound of 4 s, and
+/// it reads for 3 s and verifies for 1 s.
 #[tokio::test]
 async fn the_verification_gets_only_what_remains_of_the_openings_bound() {
     use std::sync::atomic::Ordering;
@@ -2410,8 +2416,8 @@ async fn the_verification_gets_only_what_remains_of_the_openings_bound() {
     let dialed = trace.relay.counts.connections.load(Ordering::SeqCst);
     let mut cfg = config(&path);
     cfg.boundary_bound = Duration::from_secs(2);
-    let started = tokio::time::Instant::now();
-    let con = Running::start(cfg, Arc::new(NoVerbs));
+    let (started, began) = (tokio::time::Instant::now(), chrono::Utc::now());
+    let mut con = Running::start(cfg, Arc::new(NoVerbs));
     while trace.relay.counts.connections.load(Ordering::SeqCst) == dialed {
         assert!(started.elapsed() < SOON, "the opening never dialed");
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2421,15 +2427,19 @@ async fn the_verification_gets_only_what_remains_of_the_openings_bound() {
         .counts
         .header_delay_ms
         .store(10_000, Ordering::SeqCst);
+    con.wait("admitted again", |s| s.admitted).await;
+    let admitted = chrono::Utc::now();
     let row = lab
         .wait_for(&id, "the door reported closed", |a| {
             a.admin.connected && a.trace_door == Some(false)
         })
         .await;
+    // The hello's arrival at the server, before its admission is written.
+    let read = row.admin.link_at.expect("a connected plane has a time") - began;
+    let verified = row.trace_door_at.expect("the door's word has a time") - admitted;
     assert!(
-        started.elapsed() < Duration::from_millis(3200),
-        "the opening took {:?}: {row:?}",
-        started.elapsed()
+        read + verified < chrono::TimeDelta::milliseconds(3200),
+        "the opening read for {read} and verified for {verified}: {row:?}"
     );
     con.stop().await;
 }

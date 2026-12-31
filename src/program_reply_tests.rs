@@ -275,9 +275,15 @@ async fn a_lost_message_is_found_in_the_record() {
     };
     r.restarts(LONG);
     mode(0o000);
-    assert_eq!(r.talk().await.1["under_way"], Value::Null);
     assert_eq!(r.reads(1).await["state"], "not_known");
+    // Nor is it told that the run has no turn yet.
+    let read = get(&r.key, "/programs/v1/talk");
+    let read = r.door.clone().oneshot(read).await.unwrap();
+    assert_eq!(read.status(), StatusCode::SERVICE_UNAVAILABLE);
     mode(0o600);
+    let (_, talk) = r.talk().await;
+    assert_eq!(talk["under_way"], Value::Null);
+    assert_eq!(talk["last_turn"]["turn"], "t-2");
     let turn = whole("t-2", SAID, "yes", "stopped");
     r.record(&(earlier + &turn), "").await;
     let told = json!(["answered", "t-2", "yes", "capacity"]);
@@ -595,6 +601,10 @@ async fn an_old_ask_with_no_answer_stands_in_no_messages_way() {
     let two = one + &whole("t-2", "and then", "so", "completed");
     r.record(&two, "").await;
     assert_eq!(r.reads(2).await["state"], "not_known");
+    // One that came right after it may have gone first, whatever the order of
+    // the two records.
+    r.anothers("172799.9 seconds", Some("40 hours")).await;
+    assert_eq!(r.reads(2).await["state"], "not_known", "it may run yet");
     r.anothers("1 day", Some("20 hours")).await;
     assert_eq!(r.reads(2).await["state"], "answered", "a later one ended");
 }
@@ -678,9 +688,29 @@ async fn a_long_answer_says_that_it_was_cut_and_a_removed_one_is_forgotten() {
         r.o.bea,
         r.record_of_a_turn(None).await
     );
-    r.record("", &dropped).await;
-    assert_eq!(r.reads(2).await["state"], "gone");
+    let gone = dropped.clone();
+    // An older message's run being gone takes nothing from this one.
+    r.record("", "").await;
+    assert_eq!(r.sends(3, RUN, SAID).await.0, StatusCode::ACCEPTED);
+    let (id, _) = take_turn(&mut r.gate).await;
+    r.answers(id, "the third", None).await;
+    r.comes_to(3, "answered").await;
+    let s = r.o.rig.store().clone();
+    for statement in [
+        "INSERT INTO trace.run (feed_id, run_n, run_id, first_prev, last_n, closed, file_bytes) \
+         VALUES ('tf-0000000000000001', 2, 'an-older-run', repeat('0', 64), 2, true, 0)",
+        "UPDATE program_message SET run = 'an-older-run' WHERE number = 1",
+    ] {
+        sqlx::query(statement).execute(&s.pool).await.unwrap();
+    }
+    let dropped = format!("UPDATE trace.run SET {dropped} WHERE run_n = 2");
+    let dropped = sqlx::query(sqlx::AssertSqlSafe(dropped));
+    dropped.execute(&s.pool).await.unwrap();
+    assert_eq!(r.reads(1).await["state"], "gone");
+    assert_eq!(r.reads(3).await["text"], "the third");
+    r.record("", &gone).await;
+    assert_eq!(r.reads(3).await["state"], "gone");
     // Were the row to change back, nothing would be left to give.
     r.record("", "").await;
-    assert_eq!(r.reads(2).await["text"], Value::Null);
+    assert_eq!(r.reads(3).await["text"], Value::Null);
 }

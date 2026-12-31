@@ -111,7 +111,7 @@ pub(crate) struct Chat {
 }
 
 /// Why Talk to the agent's tab holds no composer: the agent's gate-con is
-/// not made yet, in the agent page's words.
+/// not made yet.
 pub const TALK_NO_GATE: &str = "No turn: gate-con is created at the loop's install.";
 /// Why: the person's grants on the agent carry no `turn`.
 pub const TALK_NOT_CARRIED: &str =
@@ -122,11 +122,11 @@ pub const TALK_NOT_CONNECTED: &str =
 /// Why: a replay stands, which takes no message (Spec 6.8).
 pub const TALK_REPLAYS: &str = "No turn: a replay stands on this agent, so it takes none now.";
 /// **The shared-conversation note** (Spec 2.13), where more than one
-/// enabled person holds `turn` on the agent, in the agent page's words.
+/// enabled person holds `turn` on the agent.
 pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";
 
 /// **Why Talk to the agent's tab holds no composer**, or `None` where it
-/// holds one, in the agent page's order (Spec 2.13): an agent whose
+/// holds one, in this order (Spec 2.13): an agent whose
 /// gate-con is not made yet, then grants carrying no `turn`, then gate-con
 /// not connected. Presentation alone: the turn's route checks everything
 /// again.
@@ -1731,11 +1731,11 @@ mod tests {
         assert_eq!(mark_said(None).1, "load state not read");
     }
 
-    /// **Why Talk to the agent's tab holds no composer**, in the agent page's
+    /// **Why Talk to the agent's tab holds no composer**, in their
     /// order (Spec 2.13): gate-con not made first, then no `turn`, then
     /// gate-con not connected; with all three met, the composer.
     #[test]
-    fn the_talk_tabs_reasons_take_the_agent_pages_order() {
+    fn the_talk_tabs_reasons_take_their_order() {
         assert_eq!(talk_said(true, false, false), Some(TALK_NO_GATE));
         assert_eq!(talk_said(true, true, true), Some(TALK_NO_GATE));
         assert_eq!(talk_said(false, false, true), Some(TALK_NOT_CARRIED));

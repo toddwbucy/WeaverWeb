@@ -23,7 +23,7 @@ use crate::workbench_tests::drawn;
 
 type Answered = (StatusCode, axum::http::HeaderMap, String);
 
-/// An event of karl's trace, in his window as the listener lands it.
+/// An event of karl's trace, in its window as the listener lands it.
 fn landed(o: &Operated, seq: u64, turn: &str, kind: &str, payload: Value) {
     landed_in(o, "run-1", seq, Some(turn), kind, payload);
 }
@@ -58,6 +58,46 @@ fn posted(o: &Operated, to: &str, fields: String) -> tokio::task::JoinHandle<Ans
     let (app, session) = (o.rig.app.clone(), o.bea_session.clone());
     let uri = format!("/workbench/talk/{}/{to}", o.karl);
     tokio::spawn(async move { send_hx(&app, "POST", &uri, Some(fields), &session).await })
+}
+
+/// **Where a turn is placed, the page says the conversation is shared**: where
+/// more than one enabled person holds `turn` on the agent, not with one, and
+/// not once the second is disabled. A second press while one is on its way is
+/// dropped.
+///
+/// Perturbation: say it whoever holds `turn`, or never, and it fails; drop the
+/// form's `hx-sync` or its disabled button, and it fails.
+#[tokio::test]
+async fn talk_says_when_the_conversation_is_shared() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let _gate = dial_gate(&o).await;
+    state_is(&o, "loaded").await;
+    let page = async || {
+        let page = talk(&o, &o.bea_session).await;
+        let form = page.find("id=\"bench-form\"").expect("the composer");
+        let form = &page[form..form + page[form..].find("</form>").unwrap()];
+        for part in [
+            "hx-sync=\"this:drop\"",
+            "hx-disabled-elt=\"#bench-go button\"",
+        ] {
+            assert!(form.contains(part), "{part}: {form}");
+        }
+        form.contains("Others talk with this agent too, in the same conversation.")
+    };
+    assert!(!page().await, "one holder: no note");
+    let s = o.rig.store();
+    let (cara, _) = signed_in(&o.rig.app, s, &mut authenticator(), "cara").await;
+    let granted = crate::host::grant_add(s, &cara, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    assert!(page().await, "two holders: the note");
+    sqlx::query("UPDATE person SET enabled = false, version = version + 1 WHERE person_id = $1")
+        .bind(&cara)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    assert!(!page().await, "the second disabled: no note");
 }
 
 /// An ask's answer past the page's wait, `cons` kept alive meanwhile: a
@@ -126,7 +166,7 @@ async fn gate_closes(
 }
 
 fn has_stop(page: &str) -> bool {
-    page.contains(">Stop this answer</button>")
+    page.contains(">Stop the answer now running</button>")
 }
 
 /// **Talk stops the turn in flight and keeps what arrived of it** (Spec
@@ -147,7 +187,9 @@ fn has_stop(page: &str) -> bool {
 /// window unread after a stop that failed, and its warning stands over a turn
 /// that ended (measured 2026-12-29); draw the
 /// gate's close alone, and what arrived is gone; offer the forced unload
-/// whatever the grants, and a person who may only stop is offered it.
+/// whatever the grants, and a person who may only stop is offered it. Say
+/// "this answer" on the button or after the press, and the words are not
+/// found, which name the answer now running in every window.
 #[tokio::test]
 async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     let Some(mut o) = operated(&["show", "stop", "load", "force-unload"]).await else {
@@ -235,7 +277,9 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     say(&mut o, stop, done).await;
     let (_, _, body) = pressed.await.unwrap();
     assert!(
-        body.contains("This answer is stopped. What had arrived"),
+        body.contains(
+            "The answer that was running is stopped. What had arrived of it stays. A message that waits behind it goes on."
+        ),
         "{body}"
     );
     assert!(!body.contains("force-unload"), "{body}");
@@ -679,7 +723,7 @@ async fn a_turn_is_known_by_its_run_and_its_name() {
     let page = talk(&o, &o.bea_session).await;
     assert!(!has_stop(&page), "{page}");
     let load = format!(
-        r#"<a class="btn primary" href="/agents/{}">Load it again</a>"#,
+        r#"<a class="btn primary" id="bench-go-to" href="/agents/{}">Load it again</a>"#,
         o.karl
     );
     let (_, foot) = again(&o, &before, &o.bea_session).await;

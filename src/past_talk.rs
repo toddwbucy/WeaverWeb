@@ -218,18 +218,25 @@ pub async fn named(
             since,
             ..Backwards::default()
         };
-        use std::io::ErrorKind::{InvalidData, NotFound, UnexpectedEof};
-        match backwards.file(&bytes, committed, u64::MAX, CHUNK) {
-            Err(e) if matches!(e.kind(), NotFound | InvalidData | UnexpectedEof) => {
-                tracing::warn!(run = run_n, kind = ?e.kind(), "a run's file does not hold it");
-            }
-            read => read?,
-        }
+        not_there(backwards.file(&bytes, committed, u64::MAX, CHUNK), run_n)?;
         std::io::Result::Ok(backwards.out.turns.pop())
     };
     let found = tokio::task::spawn_blocking(read).await;
     let found = found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))?;
     found.with_context(|| format!("run {run_n} could not be read"))
+}
+
+/// A file that is not there or is damaged holds nothing, however often it is
+/// read. Any other failure is one of this moment, and stays an error.
+fn not_there(read: std::io::Result<()>, run_n: u64) -> std::io::Result<()> {
+    use std::io::ErrorKind::{InvalidData, NotFound, UnexpectedEof};
+    match read {
+        Err(e) if matches!(e.kind(), NotFound | InvalidData | UnexpectedEof) => {
+            tracing::warn!(run = run_n, kind = ?e.kind(), "a run's file does not hold it");
+            Ok(())
+        }
+        read => read,
+    }
 }
 
 /// **Every turn of a run since `since`**, by the agent's clock, oldest first.
@@ -263,7 +270,8 @@ pub async fn all_since(
     found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))
 }
 
-/// **A run's latest turns**, at most `wanted`, oldest first.
+/// **A run's latest turns**, at most `wanted`, oldest first. A file that could
+/// not be read this time is an error ([`named`]), and never a run with no turn.
 pub async fn latest(
     dir: &Path,
     agent: &AgentId,
@@ -272,10 +280,18 @@ pub async fn latest(
 ) -> anyhow::Result<Vec<PastTurn>> {
     let bytes = RunBytes::of(dir, agent.as_str(), run);
     let (committed, run_n) = (run.file_bytes, run.run_n);
-    let read = move || read_run(bytes, run_n, committed, wanted, MOST, CHUNK);
+    let read = move || {
+        let mut backwards = Backwards {
+            wanted,
+            ..Backwards::default()
+        };
+        not_there(backwards.file(&bytes, committed, MOST, CHUNK), run_n)?;
+        backwards.out.turns.reverse();
+        std::io::Result::Ok(backwards.out.turns)
+    };
     let found = tokio::task::spawn_blocking(read).await;
     let found = found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))?;
-    Ok(found.turns)
+    found.with_context(|| format!("run {run_n} could not be read"))
 }
 
 impl Past {

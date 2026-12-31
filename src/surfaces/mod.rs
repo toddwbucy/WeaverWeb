@@ -241,7 +241,7 @@ pub(crate) fn gate_up(row: &crate::link::register::Agent) -> bool {
 /// word else. Where a plane has no live credential the sentence says so,
 /// since then its connector could not call in whatever the machine does.
 pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
-    use crate::link::register::CredentialState::Live;
+    use crate::link::register::CredentialState::{Live, None as Never};
     let stands = |word, hue, said: String| Standing { word, hue, said };
     let (admin_live, gate_live) = (row.admin.state == Live, row.gate.state == Live);
     if !admin_live && !gate_live {
@@ -263,6 +263,11 @@ pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
             .unwrap_or_default()
     };
     if admin_up(row) {
+        // One that was never enrolled is the setup's to say, and no loss.
+        let more = match gate_live || row.gate.state == Never {
+            true => "",
+            false => " Also, gate-con has no live credential, so no message reaches the agent.",
+        };
         let read = |at: Option<chrono::DateTime<chrono::Utc>>| {
             at.map(|at| format!(" as last read at {}", reading::when(at)))
                 .unwrap_or_default()
@@ -271,7 +276,7 @@ pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
             return stands(
                 "in transition",
                 "hold",
-                "Its machine runs. What is under way stands below.".to_owned(),
+                format!("Its machine runs. What is under way stands below.{more}"),
             );
         }
         return match loaded(row) {
@@ -279,7 +284,7 @@ pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
                 "loaded",
                 "ok",
                 format!(
-                    "Its machine runs, and the agent is loaded{}.",
+                    "Its machine runs, and the agent is loaded{}.{more}",
                     read(row.load_state_at)
                 ),
             ),
@@ -287,14 +292,14 @@ pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
                 "ready",
                 "ok",
                 format!(
-                    "Its machine runs, and the agent is not loaded{}.",
+                    "Its machine runs, and the agent is not loaded{}.{more}",
                     read(row.load_state_at)
                 ),
             ),
             None => stands(
                 "connected",
                 "ok",
-                "Its machine runs. It has not said yet if the agent is loaded.".to_owned(),
+                format!("Its machine runs. It has not said yet if the agent is loaded.{more}"),
             ),
         };
     }
@@ -329,7 +334,9 @@ pub(crate) fn standing(row: &crate::link::register::Agent) -> Standing {
     }
     let more = match (admin_live, gate_live) {
         (false, _) => format!(" Also, {revoked}"),
-        (_, false) => " Also, gate-con has no live credential, so it cannot call in.".to_owned(),
+        (_, false) if row.gate.state != Never => {
+            " Also, gate-con has no live credential, so it cannot call in.".to_owned()
+        }
         _ => String::new(),
     };
     stands(
@@ -1980,6 +1987,29 @@ mod presence_tests {
             said.ends_with("Also, gate-con has no live credential, so it cannot call in."),
             "{said}"
         );
+        // It is said beside a connected admin-con too, whatever it reads, and a
+        // gate-con that was never enrolled is not called so.
+        let more = " Also, gate-con has no live credential, so no message reaches the agent.";
+        for (state, moving) in [
+            (Some("idle"), false),
+            (Some("unloaded"), false),
+            (None, false),
+            (None, true),
+        ] {
+            for (gate, said) in [(Revoked, true), (CredentialState::None, false)] {
+                let half = Agent {
+                    load_state: state.map(str::to_owned),
+                    in_transition_at: moving.then_some(at),
+                    ..row(plane(Live, true), plane(gate, false))
+                };
+                let stands = super::standing(&half).said;
+                assert_eq!(stands.ends_with(more), said, "{stands}");
+                assert_eq!(stands.contains("credential"), said, "{stands}");
+            }
+        }
+        let half = row(plane(Live, false), plane(CredentialState::None, false));
+        let said = super::standing(&half).said;
+        assert!(!said.contains("credential"), "{said}");
         // Paired and never heard of: nothing is said of its machine.
         let new = Agent {
             setup_running: true,

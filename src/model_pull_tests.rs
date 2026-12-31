@@ -1978,8 +1978,8 @@ async fn a_pull_whose_asks_answer_was_lost_still_runs() {
 }
 
 /// **A cancel whose answer was lost still reaches the puller**: the
-/// cancel's commit outlasts the read-back's bound, so the page answers the
-/// server's failure, and the running file stops at once all the same.
+/// cancel's commit outlasts the read-back's bound, so the page says
+/// that it is not known, and the running file stops at once all the same.
 /// While the store still calls the pull running, the puller takes it again
 /// and resumes by range from its partial, so a signal for a cancel that has
 /// not landed costs one fetch again. The cancel then lands.
@@ -2018,7 +2018,10 @@ async fn a_cancel_whose_answer_was_lost_still_reaches_the_puller() {
     )
     .await;
     crate::store::commit::READ_BACK_BOUND_FOR_TEST.with(|b| b.set(None));
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, crate::fault::UNKNOWN)
+    );
     // The stalled read ended at the signal, before the cancel landed.
     cdn_asked(&rig, 2).await;
     assert_eq!(

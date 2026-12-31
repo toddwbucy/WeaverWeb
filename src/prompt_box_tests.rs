@@ -166,18 +166,26 @@ async fn prompt_read_asked(o: &mut Operated) -> u64 {
 /// **The prompt's read `id` answered**, then the listing.
 async fn answer_from(o: &mut Operated, id: u64, answer: Answer, list: serde_json::Value) {
     o.admin_con.send(prompt_frame(id, &answer)).await;
+    let id = listing_asked(o).await;
+    answer_listing(o, id, list).await;
+}
+
+/// The listing's ask reaching admin-con: its id.
+async fn listing_asked(o: &mut Operated) -> u64 {
     match next(&mut o.admin_con).await {
-        ToClient::Verb { id, verb, .. } if verb == "list-save-points" => {
-            o.admin_con
-                .send(FromClient::Verb {
-                    id,
-                    outcome: Some(outcome("list-save-points", 0, list)),
-                    error: None,
-                })
-                .await;
-        }
+        ToClient::Verb { id, verb, .. } if verb == "list-save-points" => id,
         other => panic!("expected the listing, got {other:?}"),
     }
+}
+
+/// **The listing `id` answered.**
+async fn answer_listing(o: &mut Operated, id: u64, list: serde_json::Value) {
+    let answer = FromClient::Verb {
+        id,
+        outcome: Some(outcome("list-save-points", 0, list)),
+        error: None,
+    };
+    o.admin_con.send(answer).await;
 }
 
 /// No frame but acknowledgements reaches admin-con within its bound.
@@ -897,6 +905,32 @@ async fn htmx_post(
     (status, decoded(std::str::from_utf8(&bytes).unwrap()))
 }
 
+/// **A save that may have landed is not said to be refused** (Spec 2.13;
+/// issue #527): the box says that it is not confirmed, and keeps the text.
+///
+/// Perturbation: in `prompt_box::in_place`, read the status alone, and the
+/// box says "Refused".
+#[tokio::test]
+async fn a_save_whose_outcome_is_not_known_is_not_confirmed() {
+    use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer};
+    use crate::surfaces::prompt_box::{NOT_CONFIRMED_SAID, REFUSED_SAID};
+    let Some(older) = operated_saying(&CEILING, &[]).await else {
+        return;
+    };
+    set_state(&older, "unloaded").await;
+    let kind = crate::store::system_prompt::ACTION;
+    lose_the_commits_answer(kind);
+    FAIL_THE_READ_BACK.with(|f| f.set(Some(kind)));
+    let uri = format!("/agents/{}/prepare/prompt/save", older.karl);
+    let body = "prompt=Be+brief.&base=0".to_owned();
+    let (status, page) = htmx_post(&older.rig.app, &uri, body, &older.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let said = format!("{NOT_CONFIRMED_SAID} (503 {})", crate::fault::UNKNOWN);
+    assert!(page.contains(&said), "{page}");
+    assert!(!page.contains(REFUSED_SAID), "{page}");
+    assert!(page.contains("Be brief."), "{page}");
+}
+
 /// **Each write answers in the box where htmx posted it** (Spec 6.4; the
 /// operator's walk of 2026-12-10, which found Save leading to a page of its
 /// own): Save, Install prompt and Restore each post through htmx into
@@ -1263,6 +1297,112 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
     nothing_asked(&mut older.admin_con).await;
 }
 
+/// **A write's redraw shows no saved text to a person who may no longer
+/// read the agent** (Spec 6.3; #398): the grant is taken away once the
+/// redraw has asked the agent and before it is answered. A save that landed
+/// answers 200 with its outcome and no saved text and no editor; a stale
+/// save answers 409 with its outcome and its own text read only, never the
+/// saved one.
+///
+/// Perturbation: in `prompt_box::redrawn`, load the saved text without
+/// asking `readable`, and the box holds it in its editor.
+#[tokio::test]
+async fn a_grant_ended_before_the_redraw_shows_no_saved_text() {
+    use crate::surfaces::prompt_box::NO_LONGER_READ;
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let session = o.bea_session.clone();
+    for (text, base, settled, words) in [
+        ("Be brief.", 0, StatusCode::OK, "Saved: version 1, sha256 "),
+        ("Be terse.", 0, StatusCode::CONFLICT, SAVE_STALE),
+    ] {
+        let page = asked(
+            &o,
+            "POST",
+            "prompt/save",
+            Some(format!("prompt={}&base={base}", encoded(text))),
+            &session,
+        );
+        let read = prompt_read_asked(&mut o).await;
+        let ToClient::Verb { id: list, .. } = next(&mut o.admin_con).await else {
+            panic!("expected the listing");
+        };
+        let removed = host::grant_remove(&s, &o.bea, "operator", Some(&o.karl), None).await;
+        assert!(removed.ok, "{}", removed.value);
+        o.admin_con.send(prompt_frame(read, &Answer::None)).await;
+        o.admin_con
+            .send(FromClient::Verb {
+                id: list,
+                outcome: Some(outcome("list-save-points", 0, listing(None))),
+                error: None,
+            })
+            .await;
+        let (status, _, page) = page.await.unwrap();
+        let page = decoded(&page);
+        assert_eq!(status, settled, "{page}");
+        assert!(page.contains(words), "{page}");
+        assert!(page.contains(NO_LONGER_READ), "{page}");
+        assert!(!page.contains("<form"), "no editor: {page}");
+        assert!(!page.contains(LATEST), "nothing else of the box: {page}");
+        if settled == StatusCode::OK {
+            assert!(!page.contains("<textarea"), "{page}");
+            assert!(!page.contains("Be brief."), "{page}");
+        } else {
+            assert!(page.contains("\nBe terse.</textarea>"), "{page}");
+            assert!(!page.contains("Be brief."), "{page}");
+        }
+        let again = host::grant_add(&s, &o.bea, "operator", Some(&o.karl), None).await;
+        assert!(again.ok, "{}", again.value);
+    }
+}
+
+/// **A read of the box asks for its reader again after the agent's reads**,
+/// which take as long as the agent does: one whose grant ended meanwhile
+/// meets the unknown agent and no saved text, whether the listing was asked
+/// before the grant ended or not. In the second case the listing's own check
+/// refuses it, and nothing of it reaches the agent.
+///
+/// Perturbation: in `prompt_box::box_read`, load the saved text without
+/// asking `readable` again, and the box is drawn.
+#[tokio::test]
+async fn a_grant_ended_during_a_read_shows_no_saved_text() {
+    use crate::surfaces::prompt_box::LIST_HELD_FOR_TEST;
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let session = o.bea_session.clone();
+    let (status, page) = saved_reading(&mut o, &session, "Be brief.", 0, Answer::None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for listing_first in [true, false] {
+        let (let_go, held) = tokio::sync::oneshot::channel();
+        if !listing_first {
+            LIST_HELD_FOR_TEST.with(|h| h.set(Some(held)));
+        }
+        let page = asked(&o, "GET", "prompt", None, &session);
+        let read = prompt_read_asked(&mut o).await;
+        let list = match listing_first {
+            true => Some(listing_asked(&mut o).await),
+            false => None,
+        };
+        let removed = host::grant_remove(&s, &o.bea, "operator", Some(&o.karl), None).await;
+        assert!(removed.ok, "{}", removed.value);
+        let _ = let_go.send(());
+        o.admin_con.send(prompt_frame(read, &Answer::None)).await;
+        if let Some(id) = list {
+            answer_listing(&mut o, id, listing(None)).await;
+        }
+        let (status, _, page) = page.await.unwrap();
+        assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+        assert!(!page.contains("Be brief."), "{page}");
+        nothing_asked(&mut o.admin_con).await;
+        let again = host::grant_add(&s, &o.bea, "operator", Some(&o.karl), None).await;
+        assert!(again.ok, "{}", again.value);
+    }
+}
+
 /// **An answer in the box keeps its outcome though the box is not read**
 /// (CodeRabbit on #411): a save that landed, its box's saved-version read
 /// then failing, comes back through htmx at 200 as the box's answer, its
@@ -1523,6 +1663,9 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
 ///
 /// Perturbation (measured 2026-12-05): decode the bytes lossily, and
 /// `a%FFb` is taken.
+///
+/// Perturbation: keep a `%` not before two hex digits as it stands, in
+/// `strict`, and `a%QZb` is saved.
 #[test]
 fn the_forms_are_decoded_strictly() {
     let text = |body: &[u8]| parse_save(body).map(|(text, _)| text);
@@ -1531,7 +1674,18 @@ fn the_forms_are_decoded_strictly() {
     assert!(parse_restore(b"save_point=a%FFb").is_err());
     assert_eq!(text(b"prompt=%EF%BF%BD&base=0").unwrap(), "\u{fffd}");
     assert_eq!(text(b"prompt=a+b%0D%0Ac&base=0").unwrap(), "a b\r\nc");
-    assert_eq!(text(b"prompt=100%25+%zz%&base=0").unwrap(), "100% %zz%");
+    assert_eq!(text(b"prompt=100%25+%25QZ&base=0").unwrap(), "100% %QZ");
+    // **A `%` not before two hex digits refuses the form** (#427), at the
+    // end of a member too.
+    for body in [
+        &b"prompt=a%QZb&base=0"[..],
+        b"prompt=a%4&base=0",
+        b"prompt=a%&base=0",
+        b"prompt=a%4G&base=0",
+        b"prom%pt=a&base=0",
+    ] {
+        assert_eq!(parse_save(body), Err(NOT_THE_PROMPT_FORM), "{body:?}");
+    }
     assert_eq!(text(b"base=3&prompt=caf%C3%A9").unwrap(), "caf\u{e9}");
     assert_eq!(parse_save(b"prompt=&base=7").unwrap(), (String::new(), 7));
     assert!(text(b"prompt=a&prompt=b&base=0").is_err());

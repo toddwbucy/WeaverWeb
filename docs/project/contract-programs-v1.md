@@ -180,7 +180,8 @@ though nothing was sent,** so send the very same ask, and not another text with 
 ## 8. What counts, and what is kept
 
 - **The day's count counts messages that were taken** (status 202). A refusal and a repeated number
-  do not count.
+  do not count. A number that stays used though its message never left counts too: Weaver Web could
+  not give it back. Its state is `refused`, or `not_known` where not even that could be written.
 - **Kept with each number:** the run, the turn, a digest of the text, the times and the state. **Not
   the text and not the reply:** both are read from the agent's record, which a person may remove.
 - The key is kept as a digest. A lost key cannot be shown again: the owner makes a new one, and the

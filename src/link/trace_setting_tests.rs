@@ -1420,7 +1420,7 @@ async fn one_agents_waiting_send_never_holds_another_agents_ask() {
     ));
 }
 
-/// karl connected stating `feed`, his first opening asked and answered
+/// karl connected stating `feed`, its first opening asked and answered
 /// `hold` and the ceiling; the row as it then stands.
 async fn first_answered(lab: &Lab, karl: &Registered) -> (Fake, TraceSetting) {
     let mut fake = connected(lab, karl, true).await;

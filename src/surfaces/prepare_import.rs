@@ -408,7 +408,7 @@ pub async fn import(
     }
     let file = match schema_file::parse_saved(staged.version.text.as_bytes()) {
         Ok(file) => file,
-        Err(r) => return fault(anyhow::anyhow!("a staged version does not parse: {r}")),
+        Err(why) => return super::schema_edit::staged_unread(&why),
     };
     let Some(place) = file.tables.iter().position(|t| t.name == table) else {
         return (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response();
@@ -556,6 +556,9 @@ mod tests {
 
     /// **The import form is read strictly**: each field once, no other,
     /// `staged` not empty.
+    ///
+    /// Perturbation: keep a `%` not before two hex digits as it stands, in
+    /// `prompt_box::strict`, and the file `a%QZb` is imported.
     #[test]
     fn the_import_form_is_read_strictly() {
         assert_eq!(
@@ -574,6 +577,7 @@ mod tests {
             b"csv=a&staged=sv-1&staged=sv-2",
             b"csv=a&staged=sv-1&other=1",
             b"csv=%FF&staged=sv-1",
+            b"csv=a%QZb&staged=sv-1",
         ] {
             assert_eq!(
                 parse_import(refused),

@@ -115,6 +115,7 @@ pub(super) async fn on_the_page(
     if a_page && !(htmx && ended) {
         return answer;
     }
+    let not_known = crate::fault::not_known(&answer);
     let words = if ended {
         "the session has ended, so nothing was changed:".to_owned()
     } else {
@@ -129,7 +130,9 @@ pub(super) async fn on_the_page(
         words = ?words,
         "a setup page's write was refused"
     );
-    let label = if status.is_server_error() {
+    let label = if not_known {
+        "not known"
+    } else if status.is_server_error() {
         "failed"
     } else {
         "refused"

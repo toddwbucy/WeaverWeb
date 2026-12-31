@@ -137,7 +137,8 @@ const NO_PICK: &str = "Pick a model from the list first.";
 
 pub(super) fn routes(seams: &Seams) -> Router<Store> {
     let (reads, builds, lays) = (seams.clone(), seams.clone(), seams.clone());
-    let (start, waits, made, picks, places) = (
+    let (start, waits, names, made, picks, places) = (
+        seams.clone(),
         seams.clone(),
         seams.clone(),
         seams.clone(),
@@ -161,6 +162,17 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                       Query(ask): Query<WaitingAsk>| {
                     let seams = waits.clone();
                     async move { waiting(store, &seams, headers, ask).await }
+                },
+            ),
+        )
+        .route(
+            "/workbench/name",
+            get(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Query(ask): Query<NameAsk>| {
+                    let seams = names.clone();
+                    async move { name_said(store, &seams, headers, ask).await }
                 },
             ),
         )
@@ -560,6 +572,15 @@ fn refused_said(kept: &mut Kept) -> askama::Result<String> {
     .render()
 }
 
+/// What is said beside the name, alone.
+#[derive(Template)]
+#[template(path = "pair_beside.html")]
+struct Beside {
+    beside: String,
+    /// Swapped in out of band, beside another answer.
+    swapped: bool,
+}
+
 /// The first step's button, held while no appliance waits.
 fn pair_go(first: &FirstPage) -> Go {
     if !first.live {
@@ -655,7 +676,8 @@ async fn pair_page(
 
 /// **A Finalize refused, on the Workbench's Pair** (Spec 6.6): to htmx the
 /// refusal alone, into the step's notice region, so every field stands as
-/// it was; to a plain post the step drawn again with it.
+/// it was, with what is said beside the name where the name is taken; to a
+/// plain post the step drawn again with it.
 #[cfg(feature = "enrollment")]
 pub(super) async fn pair_answer(
     store: &Store,
@@ -668,7 +690,15 @@ pub(super) async fn pair_answer(
     if !htmx {
         return pair_page(store, seams, session, status, kept).await;
     }
-    match refused_said(&mut kept) {
+    let beside = Beside {
+        beside: std::mem::take(&mut kept.beside),
+        swapped: true,
+    };
+    let said = match beside.beside.is_empty() {
+        true => Ok(String::new()),
+        false => beside.render(),
+    };
+    match refused_said(&mut kept).and_then(|html| Ok(html + &said?)) {
         Ok(html) => (
             StatusCode::OK,
             [("hx-retarget", "#refusal"), ("hx-reswap", "innerHTML")],
@@ -722,25 +752,81 @@ pub(super) struct WaitingAsk {
     /// The appliance chosen on the page, kept chosen.
     #[serde(default)]
     appliance: String,
+    /// The name as typed so far.
+    #[serde(default)]
+    name: String,
+}
+
+/// An admin's session, read without refreshing its last use, for the reads
+/// the page makes by itself.
+async fn reads_by_itself(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+) -> Result<Session, Response> {
+    let session =
+        match crate::surfaces::gate::session_in_background(store, &seams.policy, headers).await {
+            Ok(Some(session)) => session,
+            Ok(None) => return Err(crate::surfaces::record::NoSession.into_response()),
+            Err(e) => return Err(fault(e)),
+        };
+    match store.is_admin(&session.person_id).await {
+        Ok(true) => Ok(session),
+        Ok(false) => Err((StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response()),
+        Err(e) => Err(fault(e)),
+    }
+}
+
+#[derive(Deserialize)]
+struct NameAsk {
+    #[serde(default)]
+    name: String,
+    /// The appliance chosen on the page, by its handle.
+    #[serde(default)]
+    appliance: String,
+}
+
+/// **What is said of a name as it is typed** (Spec 8.2), beside it on
+/// Pair: whether an agent of that name stands on the machine the
+/// chosen appliance claims to be. Nothing where no appliance is chosen.
+async fn name_said(store: Store, seams: &Seams, headers: HeaderMap, ask: NameAsk) -> Response {
+    if let Err(answer) = reads_by_itself(&store, seams, &headers).await {
+        return answer;
+    }
+    let waiting = seams.enrollment.as_ref().map(|e| e.listener.waiting());
+    let chosen = waiting
+        .unwrap_or_default()
+        .into_iter()
+        .find(|w| w.handle == ask.appliance);
+    let beside = match chosen {
+        Some(w) => match super::pair::said_of(&store, &ask.name, &w.r#box).await {
+            Ok(beside) => beside,
+            Err(e) => return fault(e),
+        },
+        None => String::new(),
+    };
+    match (Beside {
+        beside,
+        swapped: false,
+    })
+    .render()
+    {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => fault(e),
+    }
 }
 
 /// **Pair's list, read again every 3 seconds** (Spec 6.6), without
 /// refreshing the session's last use: 204 where the same appliances wait,
 /// which htmx swaps nothing for, so the form is never touched for no news.
 async fn waiting(store: Store, seams: &Seams, headers: HeaderMap, ask: WaitingAsk) -> Response {
-    let session =
-        match crate::surfaces::gate::session_in_background(&store, &seams.policy, &headers).await {
-            Ok(Some(session)) => session,
-            Ok(None) => return crate::surfaces::record::NoSession.into_response(),
-            Err(e) => return fault(e),
-        };
-    match store.is_admin(&session.person_id).await {
-        Ok(true) => {}
-        Ok(false) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
-        Err(e) => return fault(e),
-    }
+    let session = match reads_by_itself(&store, seams, &headers).await {
+        Ok(session) => session,
+        Err(answer) => return answer,
+    };
     let kept = Kept {
         appliance: ask.appliance,
+        name: ask.name,
         ..Kept::default()
     };
     let first = match first_view(&store, seams, &session, kept).await {

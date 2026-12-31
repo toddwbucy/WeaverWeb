@@ -3,7 +3,7 @@
     alert a reader announces, and on an unknown outcome the register's live
     rows holding the name. Included by `pair_start.html`. -#}
 {%- if let Some(entered) = entered %}
-<p class="note" role="alert"><span class="status {{ entered.status }}">{{ entered.status }}</span> {{ entered.words }}{% if entered.retire %}: retire it on <a href="/admin/agents">the register</a>, and pair the appliance again{% endif %}</p>
+<p class="note" role="alert"><span class="status {{ entered.status }}">{{ entered.status }}</span> {{ entered.words }}</p>
 {%- endif %}
 {%- if let Some(rows) = rows %}
 {%- if rows.is_empty() %}

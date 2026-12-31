@@ -550,6 +550,104 @@ mod pairing {
         assert_eq!(headers[header::LOCATION], to.as_str());
     }
 
+    /// **A name taken is said as it is typed, and at the press beside it**
+    /// (Spec 6.6, 8.2): the read a typed name makes says that an agent of
+    /// that name stands on the chosen appliance's machine, and nothing for
+    /// another name, for a name not typed to its end, or with no appliance
+    /// chosen; the list says it where the appliance dials after the name was
+    /// typed, and takes it back where that appliance waits no longer. A press
+    /// says beside the name that it is taken and above the step what the
+    /// press came to, to htmx and to a plain post.
+    ///
+    /// Perturbations: say nothing of a name as it is typed; say nothing as
+    /// the appliance arrives; leave what is said beside the name out of the
+    /// press's answer; leave it standing where the appliance is gone.
+    #[tokio::test]
+    async fn a_name_taken_is_said_beside_it_as_it_is_typed_and_at_the_press() {
+        let Some(rig) = rig().await else { return };
+        let s = rig.store();
+        let (_, ada) = admin(rig.app(), s, &mut authenticator(), "ada").await;
+        let (_, bea) = signed_in(rig.app(), s, &mut authenticator(), "bea").await;
+        crate::enrollment_tests::registered(s, "box-a", "karl", rig.authority()).await;
+        let dialed = dial(&rig, &box_keys("box-a").claim).await;
+        let code = dialed.code().to_string();
+        let handle = handle_of(&rig, "box-a").await;
+        let said =
+            "An agent named karl on the machine box-a exists already. Give this one another name.";
+
+        let typed =
+            |name: &str, handle: &str| format!("/workbench/name?name={name}&appliance={handle}");
+        assert!(
+            drawn(rig.app(), &typed("karl", &handle), &ada)
+                .await
+                .contains(said)
+        );
+        for (name, handle) in [("otto", handle.as_str()), ("k", &handle), ("karl", "")] {
+            let page = drawn(rig.app(), &typed(name, handle), &ada).await;
+            assert_eq!(page.trim(), "", "{name} on {handle}");
+        }
+        let (status, _, body) =
+            send_as(rig.app(), "GET", &typed("karl", &handle), None, &bea).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let list = drawn(rig.app(), "/workbench/waiting?seen=&name=karl", &ada).await;
+        assert!(
+            list.contains(r#"<div id="name-said" hx-swap-oob="innerHTML">"#),
+            "{list}"
+        );
+        assert!(list.contains(said), "{list}");
+        let list = drawn(rig.app(), "/workbench/waiting?seen=&name=otto", &ada).await;
+        assert!(!list.contains("name taken"), "{list}");
+        // The appliance it was about waits no longer: nothing is said of the
+        // name any more.
+        let gone = "/workbench/waiting?appliance=0000&name=karl";
+        let list = drawn(rig.app(), gone, &ada).await;
+        assert!(list.contains("waits no longer"), "{list}");
+        assert!(
+            list.contains(r#"<div id="name-said" hx-swap-oob="innerHTML"></div>"#),
+            "{list}"
+        );
+
+        let page = drawn(rig.app(), "/workbench/make", &ada).await;
+        let field = page.split(r#"name="name""#).nth(1).unwrap();
+        let field = field.split_once('>').unwrap().0;
+        assert!(field.contains(r#"hx-get="/workbench/name""#), "{field}");
+        assert!(!page.contains("name taken"), "{page}");
+
+        let fields = || {
+            form(&[
+                ("compared", "on"),
+                ("name", "karl"),
+                ("appliance", &handle),
+                ("code", &code),
+            ])
+        };
+        let top = "The name is taken, so nothing was sent to the appliance. The code on its console still counts.";
+        let (status, headers, body) = send_htmx(rig.app(), "/workbench/make", fields(), &ada).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(headers["hx-retarget"], "#refusal");
+        assert!(body.contains(top), "{body}");
+        let beside = body
+            .split(r#"<div id="name-said" hx-swap-oob="innerHTML">"#)
+            .nth(1);
+        assert!(beside.is_some_and(|b| b.contains(said)), "{body}");
+        let (status, _, body) =
+            send_as(rig.app(), "POST", "/workbench/make", Some(fields()), &ada).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains(top), "{body}");
+        assert_eq!(body.matches(said).count(), 1, "{body}");
+        let beside = body.split(r#"id="name-said""#).nth(1).unwrap();
+        assert!(
+            beside.split_once("</div>").unwrap().0.contains(said),
+            "{body}"
+        );
+        assert_eq!(
+            rig.listener().waiting().len(),
+            1,
+            "the appliance still waits"
+        );
+        drop(dialed);
+    }
+
     /// **The list of appliances is read again, and an unchanged one is
     /// 204** (Spec 6.6). With none waiting and none held by the page, the
     /// read answers 204. After a dial it answers the radio and the main

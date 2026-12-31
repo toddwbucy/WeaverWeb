@@ -33,6 +33,10 @@
 //! and the stop says so: from then on the register's verbs alone move the
 //! gate.
 //!
+//! **A stop is said by its step** (issue #521): a page draws one fixed
+//! sentence for the step, and why it stopped, which may hold the text of a
+//! store's or a file's error, goes to the server's log alone ([`Why`]).
+//!
 //! **One enrollment of an agent at a time** (Spec 8.2; issue #522): the box
 //! keeps one request, a request asked again replaces its key, and an adopt
 //! against an earlier request is refused `key_mismatch`. Two enrollments
@@ -51,7 +55,7 @@ use crate::link::answer_file::AnswerFile;
 use crate::link::authority::Authority;
 use crate::link::frames::{Plane, VerbOutcome};
 use crate::link::listener::{Act, Admission, Asker, GateAnswer, Listener, LoopInstall, VerbError};
-use crate::link::register::{CredentialState, Enrolling};
+use crate::link::register::{CredentialState, Enrolling, GateNotEnrolled};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::{AgentId, Store};
 use std::collections::HashMap;
@@ -200,21 +204,70 @@ pub struct Installed {
     pub gate: Gate,
 }
 
-/// **The step of the enrollment that stopped it.**
+/// **The step of the enrollment that stopped it**, split where the person's
+/// next act differs, since a page says each in one fixed sentence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-    /// The row's read.
+    /// The row's read: nothing asked, and what the row reads is not known.
     Row,
-    /// `gate_request`: the row's gate still `none`.
+    /// admin-con's ceiling lacks `gate-request` or `gate-adopt`: the row's
+    /// gate still `none`.
+    Ceiling,
+    /// Too many asks open, or this ask in flight already: the row's gate
+    /// still `none`.
+    Busy,
+    /// The person's session or their `install-loop` grant went since the
+    /// install was asked: the row's gate still `none`.
+    Grant,
+    /// admin refused `gate_request`: the row's gate still `none`.
+    Refused,
+    /// The server could not record or send `gate_request`: the row's gate
+    /// still `none`.
+    Unasked,
+    /// `gate_request` got no usable answer: the row's gate still `none`.
     Request,
     /// The request's own signature: the row's gate still `none`.
     Verify,
-    /// The signature and the row's write: the row's gate `none` unless the
-    /// write's outcome is unknown.
+    /// The authority lock, held by another register write past the wait:
+    /// the row's gate still `none`.
+    AuthorityBusy,
+    /// The authority the server loaded is not the one configured and on
+    /// disk, or cannot be checked: the row's gate still `none`.
+    Authority,
+    /// The signature, the lock's own error, the first record or the row's
+    /// write failed: the row's gate still `none`.
     Sign,
+    /// The row changed under the enrollment, so its write was refused: this
+    /// install wrote nothing, and what the row reads is not known here.
+    Moved,
+    /// The row's write answered unknown: the gate reads `none` or `live`.
+    WriteUnknown,
     /// `gate_adopt`: the row's gate `live`, gate-con's config not laid as
     /// far as the console knows.
     Adopt,
+}
+
+/// **Why an enrollment stopped, for the server's log alone** (issue #521).
+/// It may hold the text of a store's or a file's error, so it has no
+/// `Display`, its `Debug` shows none of it, and nothing outside this module
+/// reads it.
+pub struct Why(String);
+
+impl std::fmt::Debug for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Why(in the server's log)")
+    }
+}
+
+#[cfg(test)]
+impl Why {
+    pub(crate) fn new(why: &str) -> Why {
+        Why(why.to_owned())
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
 }
 
 /// **What came of gate-con at an install.**
@@ -236,8 +289,8 @@ pub enum Gate {
         fingerprint: String,
         config_sha256: String,
     },
-    /// Stopped at `step`, and why.
-    Stopped { step: Step, why: String },
+    /// Stopped at `step`, which a page says, and why, which it does not.
+    Stopped { step: Step, why: Why },
     /// **The install was a hooks session's** (Spec 2.17): a session mints
     /// no credential, so nothing of gate-con was asked, and a person's own
     /// install on the agent page enrolls it.
@@ -305,7 +358,8 @@ impl Console<'_> {
         match &gate {
             Gate::Stopped { step, why } => {
                 tracing::error!(
-                    "{agent}: gate-con was not enrolled at the install ({step:?}): {why}"
+                    "{agent}: gate-con was not enrolled at the install ({step:?}): {}",
+                    why.0
                 );
             }
             Gate::AnotherEnrolling => tracing::warn!(
@@ -334,7 +388,10 @@ impl Console<'_> {
         let Some(_enrolling) = EnrollmentLock::within(agent, enrollment_wait()).await else {
             return Gate::AnotherEnrolling;
         };
-        let stop = |step, why: String| Gate::Stopped { step, why };
+        let stop = |step, why: String| Gate::Stopped {
+            step,
+            why: Why(why),
+        };
         let row = match self.store.agent(agent).await {
             Ok(Some(row)) => row,
             Ok(None) => return stop(Step::Row, "the agent's row is gone".into()),
@@ -357,14 +414,14 @@ impl Console<'_> {
             != Some(true)
         {
             return stop(
-                Step::Request,
+                Step::Ceiling,
                 "admin-con's ceiling does not carry both gate-request and gate-adopt, so nothing was asked"
                     .into(),
             );
         }
         let Some(admission) = admission.or_else(|| self.listener.admit_ask(&asker.person_id))
         else {
-            return stop(Step::Request, VerbError::Shed.to_string());
+            return stop(Step::Busy, VerbError::Shed.to_string());
         };
 
         // 1. gate-con's key and request, made on the box.
@@ -393,11 +450,11 @@ impl Console<'_> {
                 .map(str::to_owned),
             Ok(o) => {
                 return stop(
-                    Step::Request,
+                    Step::Refused,
                     format!("admin refused it: {}", refusal_of(&o)),
                 );
             }
-            Err(e) => return stop(Step::Request, e.to_string()),
+            Err(e) => return stop(request_step(&e), e.to_string()),
         };
         // The door checked the answer names a request; a `None` here is
         // that check's defect.
@@ -418,7 +475,7 @@ impl Console<'_> {
             .await
         {
             Ok(signed) => signed,
-            Err(why) => return stop(Step::Sign, why),
+            Err((step, why)) => return stop(step, why),
         };
 
         // 4. The gate plane's answer, adopted on the box.
@@ -477,7 +534,7 @@ impl Console<'_> {
     /// **Step 3**: the authority lock, the authority checked against the
     /// config and the disk, the request signed as the gate plane's, and the
     /// row's write, its first record before it. Answers the fingerprint and
-    /// the certificate, or why nothing stands.
+    /// the certificate, or the step that stopped it and why.
     async fn sign(
         &self,
         asker: &Asker,
@@ -485,27 +542,33 @@ impl Console<'_> {
         name: &str,
         key: &crate::link::request::Verified,
         asked_over: &str,
-    ) -> Result<(String, String), String> {
+    ) -> Result<(String, String), (Step, String)> {
         let end = tokio::time::Instant::now() + LOCK_WAIT;
         let mut lock = match self.store.authority_lock_by(end).await {
             Ok(Some(lock)) => lock,
             Ok(None) => {
-                return Err(format!(
-                    "the authority lock was held past {LOCK_WAIT:?} by another write"
+                return Err((
+                    Step::AuthorityBusy,
+                    format!("the authority lock was held past {LOCK_WAIT:?} by another write"),
                 ));
             }
-            Err(e) => return Err(format!("the authority lock: {e:#}")),
+            Err(e) => return Err((Step::Sign, format!("the authority lock: {e:#}"))),
         };
         // **The server signs under the authority it loaded**, so a rotation
         // on disk since its start is refused, as every register write
         // through the server refuses it.
         crate::link::verbs::name_agrees(self.cfg, self.authority)
             .and_then(|_| crate::link::verbs::authority_still_stands(self.cfg, self.authority))
-            .map_err(|e| format!("{e:#}; restart the server after a rotation"))?;
+            .map_err(|e| {
+                (
+                    Step::Authority,
+                    format!("{e:#}; restart the server after a rotation"),
+                )
+            })?;
         let signed = self
             .authority
             .sign_client(name, Plane::Gate, key)
-            .map_err(|e| format!("the signature: {e:#}"))?;
+            .map_err(|e| (Step::Sign, format!("the signature: {e:#}")))?;
         let principal = Principal::Person {
             person_id: &asker.person_id,
             method: PersonMethod::Session,
@@ -515,7 +578,10 @@ impl Console<'_> {
             .audit_first(principal, Target::Agent(agent.as_str()), "enroll-gate")
             .await
             .map_err(|e| {
-                format!("the first record could not be written, nothing written: {e:#}")
+                (
+                    Step::Sign,
+                    format!("the first record could not be written, nothing written: {e:#}"),
+                )
             })?;
         let by = Enrolling {
             session_id: asker.session_id,
@@ -533,21 +599,42 @@ impl Console<'_> {
         )
         .await;
         drop(lock);
-        let failed = async |why: String| {
+        let failed = async |step: Step, why: String| {
             if let Err(e) = self.store.audit_outcome(&first, false).await {
                 tracing::error!(
                     "{agent}: the enrollment's failed outcome could not be written: {e:#}"
                 );
             }
-            Err(why)
+            Err((step, why))
         };
         match written {
             Ok(Ok(())) => Ok((signed.fingerprint, signed.certificate_pem)),
-            Ok(Err(not)) => failed(format!("the row's write refused it: {}", not.reason())).await,
-            Err(e) if e.is::<crate::store::commit::OutcomeUnknown>() => Err(format!(
-                "the row's write answered unknown, so whether the gate reads live is unknown: {e:#}"
+            Ok(Err(not)) => {
+                let step = match not {
+                    GateNotEnrolled::AuthorityGone => Step::Grant,
+                    GateNotEnrolled::NotNone
+                    | GateNotEnrolled::AdminNotLive
+                    | GateNotEnrolled::AdminReplaced => Step::Moved,
+                };
+                failed(
+                    step,
+                    format!("the row's write refused it: {}", not.reason()),
+                )
+                .await
+            }
+            Err(e) if e.is::<crate::store::commit::OutcomeUnknown>() => Err((
+                Step::WriteUnknown,
+                format!(
+                    "the row's write answered unknown, so whether the gate reads live is unknown: {e:#}"
+                ),
             )),
-            Err(e) => failed(format!("the row's write failed, nothing written: {e:#}")).await,
+            Err(e) => {
+                failed(
+                    Step::Sign,
+                    format!("the row's write failed, nothing written: {e:#}"),
+                )
+                .await
+            }
         }
     }
 }
@@ -560,7 +647,20 @@ fn adopt_stopped(why: &str) -> String {
     )
 }
 
-/// The kind of admin's refusal, for the stop's words.
+/// **The step of a `gate_request` that was not answered**, by what the
+/// person does next.
+fn request_step(refused: &VerbError) -> Step {
+    match refused {
+        VerbError::Busy | VerbError::Shed | VerbError::AlreadyAsked { .. } => Step::Busy,
+        VerbError::OutsideCeiling { .. } => Step::Ceiling,
+        VerbError::NoGrant | VerbError::NotGranted { .. } => Step::Grant,
+        // The server's own store or audit, before anything was sent.
+        VerbError::Server(_) | VerbError::Stalled | VerbError::Audit => Step::Unasked,
+        _ => Step::Request,
+    }
+}
+
+/// The kind of admin's refusal, for the log's words.
 fn refusal_of(outcome: &VerbOutcome) -> String {
     outcome
         .answer
@@ -569,4 +669,44 @@ fn refusal_of(outcome: &VerbOutcome) -> String {
         .and_then(|k| k.as_str())
         .unwrap_or("a refusal of no kind")
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A `gate_request` that got no answer stops at the step whose next act
+    /// is the person's** (Spec 8.2; issue #521).
+    ///
+    /// Perturbation: say a store that failed as a request with no usable
+    /// answer, and the page sends the person to the appliance.
+    #[test]
+    fn a_request_not_answered_stops_at_its_step() {
+        for (refused, step) in [
+            (VerbError::Busy, Step::Busy),
+            (VerbError::Shed, Step::Busy),
+            (
+                VerbError::OutsideCeiling {
+                    verb: "gate-request".into(),
+                    ceiling: Vec::new(),
+                },
+                Step::Ceiling,
+            ),
+            (VerbError::NoGrant, Step::Grant),
+            (
+                VerbError::NotGranted {
+                    verb: "install-loop".into(),
+                },
+                Step::Grant,
+            ),
+            (VerbError::Server("the store".into()), Step::Unasked),
+            (VerbError::Stalled, Step::Unasked),
+            (VerbError::Audit, Step::Unasked),
+            (VerbError::NotConnected, Step::Request),
+            (VerbError::Unanswered, Step::Request),
+            (VerbError::Lost, Step::Request),
+        ] {
+            assert_eq!(request_step(&refused), step, "{refused:?}");
+        }
+    }
 }

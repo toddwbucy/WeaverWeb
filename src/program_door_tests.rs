@@ -43,8 +43,25 @@ pub(crate) async fn rig(most: i32) -> Option<Rig> {
     let traces = crate::test_dir::tempdir().unwrap();
     let at = traces.path().to_owned();
     let door = routes(Door::new(o.rig.listener.clone(), at)).with_state(s.clone());
+    let (program, key) = made(&o, most).await;
+    let mut rig = Rig {
+        o,
+        gate,
+        door,
+        program,
+        key,
+        traces,
+    };
+    rig.shows(json!({"state": "idle", "load": {"run": RUN}}))
+        .await;
+    Some(rig)
+}
+
+/// Bea's program `example` on karl, and its key.
+pub(crate) async fn made(o: &Operated, most: i32) -> (String, String) {
+    let s = o.rig.store();
     let program = "pg-0123456789abcdef".to_owned();
-    let asker = bea_asker(&o).await;
+    let asker = bea_asker(o).await;
     let by = By {
         session_id: asker.session_id().unwrap(),
         person: &o.bea,
@@ -60,17 +77,7 @@ pub(crate) async fn rig(most: i32) -> Option<Rig> {
     let Ok(Key(key)) = made.await.unwrap() else {
         panic!("it is made");
     };
-    let mut rig = Rig {
-        o,
-        gate,
-        door,
-        program,
-        key,
-        traces,
-    };
-    rig.shows(json!({"state": "idle", "load": {"run": RUN}}))
-        .await;
-    Some(rig)
+    (program, key)
 }
 
 impl Rig {

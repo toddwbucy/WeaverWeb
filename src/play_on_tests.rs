@@ -21,6 +21,7 @@ use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, ToClient, TurnFault, capability};
 use crate::link::listener::AskPoint;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask_tests::{next, says};
 use crate::replay_page_tests::get;
@@ -291,6 +292,24 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
     holds(
         &talks,
         &["This talk goes on from turn 1 of an earlier conversation. Tools are off"],
+    );
+
+    // A turn that was fed again is whose it was the first time.
+    let run = format!("{THIRD}-play-on");
+    let trace = over_a_save_point().replace(THIRD, &run);
+    laid(&o, 9, &run, &trace, "").await;
+    let facts = "UPDATE trace.run SET replay = 'play_on', replayed_run = $1, \
+                 replayed_through = 1 WHERE run_id = $2";
+    let facts = sqlx::query(facts).bind(THIRD).bind(&run);
+    facts.execute(&o.rig.store().pool).await.unwrap();
+    let (program, _) = crate::program_door_tests::made(&o, 5).await;
+    assert!(!talk(&o).await.contains("a program of"));
+    crate::program_shown_tests::sent(&o, &program, 1, THIRD, "Good morning.", Some("t-1")).await;
+    let talks = decoded(&talk(&o).await);
+    let named = talks.matches("example, a program of bea's").count();
+    assert_eq!(
+        named, 2,
+        "beside the turn and beside the one fed again: {talks}"
     );
 
     let of = records(&o).await;

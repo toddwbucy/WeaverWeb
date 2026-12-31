@@ -28,10 +28,12 @@ use serde::Deserialize;
 
 use super::reading::{Asking, Seams, asked, fault, live_ceiling, readable, readable_in_background};
 use super::setup::workbench::{Go, Tab, side_facts, talk_tabs};
+use super::unshown::plain;
 use crate::link::register::Agent;
 use crate::past_talk::{self, Answer, Past, PastTurn, TurnKey, sentence};
 use crate::row_change::{ROWS_MOST, RowChange};
 use crate::store::Store;
+use crate::store::program_messages::Spoke;
 use crate::trace_facts::ReplayKind;
 use crate::traceview::TraceEvent;
 
@@ -205,6 +207,8 @@ struct TurnView {
     again: Option<String>,
     /// The system asked it, as the agent was unloaded.
     system: bool,
+    /// The program that sent it and whose it is, none where a person did.
+    who: Option<String>,
     /// The reply is the loop's own text, whose columns stand by its spaces.
     own: bool,
     asked: Option<String>,
@@ -514,7 +518,7 @@ fn clock(at: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// A turn as the trace tells it, `again` where it is the one in flight.
-fn view(turn: PastTurn, again: Option<String>) -> TurnView {
+fn view(turn: PastTurn, spoke: &Spoke, again: Option<String>) -> TurnView {
     let open = match again {
         Some(_) => "The agent has not answered yet.",
         None => "The trace holds no end of this turn.",
@@ -528,6 +532,14 @@ fn view(turn: PastTurn, again: Option<String>) -> TurnView {
     };
     TurnView {
         again,
+        who: spoke
+            .who(
+                &turn.key.run,
+                &turn.key.turn,
+                turn.asked.as_deref(),
+                turn.at,
+            )
+            .map(|who| plain(&who)),
         system: turn.system,
         own: turn.own,
         asked: turn.asked,
@@ -679,11 +691,13 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         let on = super::analysis_replaying::talk_from(&seams.asker, &id);
         // Its trace may be caught late, and another may have played on from the
         // same turn before.
+        let mut fed = None;
         if let Some((stands, named)) = &on {
             let of = &stands.source;
             let run = store.played_on(&id, &of.run, of.through).await?;
             if let Some(run) = run.filter(|run| run.run_id == *named) {
                 past_talk::of_run(&mut past, dir, &id, &run).await?;
+                fed = run.run_id.map(|run| (run, of.run.clone(), of.through));
             }
         }
         let on = on.map(|(stands, _)| on_from(stands.source.through));
@@ -707,7 +721,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
         let lost = lost_said(&store, &session.person_id, &row, &events).await?;
         Ok::<_, anyhow::Error>((
-            row, past, on, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop,
+            row, past, on, fed, kept, remembers, shared, admin, side, tabs, chrome, go, no_stop,
             granted, lost,
         ))
     };
@@ -715,6 +729,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         row,
         past,
         on,
+        fed,
         kept,
         remembers,
         shared,
@@ -732,7 +747,21 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row).filter(|_| !replays);
-    let (runs, mut past_said) = drawn_past(past, kept, id.as_str(), running.as_ref(), &events);
+    let runs = past.runs.iter().flat_map(|run| &run.turns);
+    let mut runs: Vec<String> = runs.map(|turn| turn.key.run.clone()).collect();
+    runs.extend(running.as_ref().map(|turn| turn.run.clone()));
+    runs.sort();
+    runs.dedup();
+    runs.extend(fed.as_ref().map(|(_, source, _)| source.clone()));
+    let mut spoke = match store.spoke_in(&id, &runs).await {
+        Ok(spoke) => spoke,
+        Err(e) => return fault(e),
+    };
+    if let Some((run, source, through)) = &fed {
+        spoke.played_on(run, source, *through);
+    }
+    let running = running.as_ref();
+    let (runs, mut past_said) = drawn_past(past, kept, id.as_str(), running, &events, &spoke);
     if !runs.is_empty() {
         past_said.extend(remembers);
     }
@@ -749,7 +778,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         shared: shared && matches!(go, Go::Submit(_)),
         wait: seams.asker.silence().as_secs(),
         held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
-        now: now_of(&row, running.as_ref(), &go, no_stop, lost, replays),
+        now: now_of(&row, running, &go, no_stop, lost, replays),
         lost,
         go,
         swapped: false,
@@ -770,6 +799,7 @@ fn drawn_past(
     agent: &str,
     running: Option<&TurnKey>,
     events: &[TraceEvent],
+    spoke: &Spoke,
 ) -> (Vec<RunView>, Vec<&'static str>) {
     let mut said = Vec::new();
     if past.earlier {
@@ -784,7 +814,7 @@ fn drawn_past(
     let drawn = |turn: PastTurn| {
         let runs = running == Some(&turn.key);
         let again = runs.then(|| address(agent, "turn", &turn.key, &[]));
-        view(turn, again)
+        view(turn, spoke, again)
     };
     let in_files = past
         .runs
@@ -936,6 +966,7 @@ async fn turn(
     let mut t = TurnView {
         again: None,
         system: false,
+        who: None,
         own: false,
         asked: None,
         said: None,
@@ -1062,7 +1093,11 @@ async fn turn_again(
     }
     let t = match turn {
         Some(turn) => {
-            let t = view(turn, None);
+            let spoke = match store.spoke_in(&id, std::slice::from_ref(&of.run)).await {
+                Ok(spoke) => spoke,
+                Err(e) => return fault(e),
+            };
+            let t = view(turn, &spoke, None);
             TurnView {
                 asked: t.asked.filter(|_| !ask.mine),
                 ..t
@@ -1071,6 +1106,7 @@ async fn turn_again(
         None => TurnView {
             again: None,
             system: false,
+            who: None,
             own: false,
             asked: None,
             said: None,

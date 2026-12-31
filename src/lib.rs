@@ -103,6 +103,8 @@ mod program_door_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod program_reply_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod program_shown_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod programs_tests;
 /// Each log line's journal priority (#477).
 pub use weaver_link::journal;

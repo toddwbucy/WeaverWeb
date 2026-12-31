@@ -41,6 +41,7 @@ use crate::deadline;
 use crate::link::listener::Listener;
 use crate::marks::Marks;
 use crate::replay_ask::Replays;
+use crate::store::program_messages::EITHER;
 use crate::store::{AgentId, Store};
 
 /// **The pages drawn at once.** A page holds its answers while it reads them,
@@ -705,7 +706,19 @@ async fn draw(
         beside.marks = drawn(&kinds, judged, &turn.turn, person, turn.no_mark(), pressed);
         beside.marks.plan = plan;
         match read_turn(store, seams, id, conversation, &turn.turn).await? {
-            Ok((standing, exchange)) => {
+            Ok((standing, mut exchange)) => {
+                let runs = std::slice::from_ref(&conversation.run);
+                let spoke = store.spoke_in(id, runs).await?;
+                let who = spoke.who(
+                    &conversation.run,
+                    &turn.turn,
+                    exchange.typed(),
+                    wall(exchange.started_wall_ms),
+                );
+                exchange.program = who.map(|who| match who == EITHER {
+                    true => "A person or a program".to_owned(),
+                    false => format!("{who},"),
+                });
                 let ran = conversation.ran(&seams.trace_store, id, &turn.turn).await;
                 beside.taken_anew(Some(&exchange));
                 opened = Some(Open {

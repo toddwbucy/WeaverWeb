@@ -30,7 +30,7 @@
   {%- endif %}
   <p>An adapter is optional: without one the agent loads its base alone.</p>
   {%- if !adapter_picked %}
-  <form method="get" action="/setup/{{ frame.setup_id }}/placement"><button type="submit">No adapter, go on</button></form>
+  <form method="get" action="/workbench/make/{{ frame.setup_id }}"><button type="submit">No adapter, go on</button></form>
   {%- endif %}
   </div>
 </section>

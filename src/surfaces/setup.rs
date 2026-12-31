@@ -180,7 +180,7 @@ impl Page {
         match self {
             Page::Models => "Model",
             Page::Adapter => "Adapter",
-            Page::Placement => "Placement",
+            Page::Placement => "Place",
             Page::Confirm => "Confirm",
             Page::Agent => "Agent",
         }
@@ -190,6 +190,7 @@ impl Page {
     fn step(self) -> Option<workbench::Step> {
         match self {
             Page::Models => Some(workbench::Step::Model),
+            Page::Placement => Some(workbench::Step::Place),
             _ => None,
         }
     }
@@ -376,7 +377,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     router
         .route("/setup/{setup}/directories", get(directories_moved))
         .merge(models::routes(&seams))
-        .merge(placement::routes(&seams))
+        .merge(placement::routes())
         .merge(confirm::routes(&seams))
         .merge(workbench::routes(&seams))
 }

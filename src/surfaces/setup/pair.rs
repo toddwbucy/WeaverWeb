@@ -1,11 +1,11 @@
 //! conforms: web-the-pairing-page-reads-an-entry-in-crockfords-form-and-a-malformed-entry-is-no-miss
 //! conforms: web-on-unknown-the-pairing-page-shows-what-the-write-made
 //! conforms: web-a-code-that-matches-another-waiting-appliance-and-not-the-chosen-one-is-a-miss-one-refusal-record-and-writes-no-setup
-//! conforms: web-a-name-an-open-setup-holds-is-refused-on-new-agent-before-any-code-is-compared
-//! conforms: web-new-agents-entry-runs-from-its-comparison-to-its-outcome-in-a-task-the-request-cannot-cancel
+//! conforms: web-a-name-an-open-setup-holds-is-refused-at-pairing-before-any-code-is-compared
+//! conforms: web-a-pairings-entry-runs-from-its-comparison-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-a-name-a-live-agent-holds-on-the-appliances-machine-is-said-beside-the-name-before-its-code-is-spent
-//! conforms: web-a-malformed-entry-on-new-agent-is-drawn-back-into-the-page-with-no-record
-//! conforms: web-on-an-unknown-outcome-new-agent-draws-the-registers-live-rows-holding-the-name
+//! conforms: web-a-malformed-entry-on-the-pair-step-is-drawn-back-into-it-with-no-record
+//! conforms: web-on-an-unknown-outcome-the-pair-step-draws-the-registers-live-rows-holding-the-name
 //!
 //! **The Pair page's waiting box and the code's entry** (Spec 8.2, 6.2).
 //! The pane lists the boxes waiting, each by the name it claims, its peer

@@ -5,7 +5,7 @@
 //! conforms: web-the-person-who-confirms-an-agent-holds-operator-on-it
 //! conforms: web-a-base-outside-the-closed-list-is-refused-at-confirm-naming-its-file-type-and-the-list
 //! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
-//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-its-page-saying-so-and-every-tuple-written-from-migration-0065-names-one-of-the-list
+//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-every-tuple-written-from-migration-0065-names-one-of-the-list
 //!
 //! **The deployment tuple** (Spec 6.2, migration `0029`): every member the
 //! box is laid from, each read from its source, and Confirm, which writes

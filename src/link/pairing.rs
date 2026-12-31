@@ -1,6 +1,6 @@
 //! conforms: web-three-misses-close-the-chosen-connection-alone-the-box-told-code-missed
 //! conforms: web-a-chosen-appliance-whose-wait-ended-is-said-so-apart-from-one-gone-with-no-record
-//! conforms: web-every-compared-miss-new-agent-learns-of-leaves-its-record
+//! conforms: web-every-compared-miss-a-pairing-learns-of-leaves-its-record
 //! conforms: web-a-chosen-appliance-that-does-not-answer-is-said-so-and-never-called-gone
 //! conforms: web-misses-on-one-chosen-connection-leave-anothers-tries-whole
 //!

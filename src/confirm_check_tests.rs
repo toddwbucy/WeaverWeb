@@ -1,4 +1,4 @@
-//! conforms: web-check-the-model-follows-confirm-in-confirms-own-pane-and-once-passed-leads-to-the-loop-page
+//! conforms: web-check-the-model-follows-confirm-on-the-build-step-and-once-passed-leads-to-state
 //! conforms: web-each-models-check-is-kept-against-the-tuple-and-the-latest-stands
 //! conforms: web-an-agents-load-is-refused-while-its-tuple-has-no-model-checked
 //!

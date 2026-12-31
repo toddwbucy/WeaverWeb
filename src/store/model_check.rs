@@ -214,22 +214,13 @@ pub const REASONS: [(&str, &str); 12] = [
     ),
 ];
 
-/// **A reason in plain words**, where it is one of the contract's.
+/// **A reason in plain words**, where it is one of the contract's. A word
+/// outside the list, which admin never sends, is said as it came.
 pub fn reason_said(word: &str) -> Option<&'static str> {
     REASONS
         .iter()
         .find(|(w, _)| *w == word)
         .map(|(_, said)| *said)
-}
-
-/// **A reason as the pane says it**: the word and what it means; a word
-/// outside the list, which admin never sends, said as it came and marked
-/// so. A row kept before the list closed reads by the same rule.
-pub fn reason_words(word: &str) -> String {
-    match reason_said(word) {
-        Some(said) => format!("{word}: {said}"),
-        None => format!("{word}: not a word of the contract's list, said as admin sent it"),
-    }
 }
 
 /// **A mismatch's declared and found values as the pane says them** (the
@@ -586,16 +577,12 @@ mod words_tests {
         // #420), not read back from the list under test.
         for (word, meaning) in words {
             assert_eq!(reason_said(word), Some(meaning), "{word}");
-            assert_eq!(reason_words(word), format!("{word}: {meaning}"));
         }
         let mut seen: Vec<&str> = REASONS.iter().map(|(w, _)| *w).collect();
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), 12);
-        assert_eq!(
-            reason_words("gone"),
-            "gone: not a word of the contract's list, said as admin sent it"
-        );
+        assert_eq!(reason_said("gone"), None);
         assert_eq!(
             mismatch_words("file-type", "bf16", "1"),
             (

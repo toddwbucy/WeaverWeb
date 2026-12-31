@@ -1,4 +1,4 @@
-//! conforms: web-the-start-page-refuses-every-name-the-box-refuses
+//! conforms: web-a-pairing-refuses-every-name-the-box-refuses
 //! conforms: web-an-open-setups-adapter-pick-can-be-dropped-and-a-confirmed-setups-cannot
 //! conforms: web-a-new-setups-checkbox-starts-checked
 //!

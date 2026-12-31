@@ -146,7 +146,7 @@ async fn the_page_shows_the_rows_facts_and_the_persons_roles() {
 /// agent's rule in the page, and the agent answers as an unknown one; drop
 /// the rule from the Register page, and it is missing.
 #[tokio::test]
-async fn an_agent_whose_name_new_agent_refuses_still_opens() {
+async fn an_agent_whose_name_a_pairing_refuses_still_opens() {
     let Some((rig, admin_session, _, _, bea, session)) = granted().await else {
         return;
     };

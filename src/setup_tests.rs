@@ -1,6 +1,6 @@
-//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
+//! conforms: web-every-pane-of-the-pair-and-adapter-pages-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-the-agent-tab-replaces-prepare-state-and-the-loop
-//! conforms: web-the-start-page-refuses-every-name-the-box-refuses
+//! conforms: web-a-pairing-refuses-every-name-the-box-refuses
 //! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
 //!
 //! The Pair step, the start page and the setup pages (Spec 6.2, 8.2,

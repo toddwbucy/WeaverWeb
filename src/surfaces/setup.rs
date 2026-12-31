@@ -1,13 +1,13 @@
-//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
+//! conforms: web-every-pane-of-the-pair-and-adapter-pages-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-the-agent-tab-replaces-prepare-state-and-the-loop
-//! conforms: web-the-start-page-refuses-every-name-the-box-refuses
+//! conforms: web-a-pairing-refuses-every-name-the-box-refuses
 //! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-the-pair-page-shows-the-pairing-stages-report-read-only-once-paired
-//! conforms: web-new-agent-holds-what-an-agent-needs-the-steps-at-the-appliance-and-one-form-with-no-click-before-them
-//! conforms: web-new-agent-gives-weaver-webs-management-address-and-never-the-data-doors-and-says-so-where-one-door-serves-both-planes
-//! conforms: web-new-agent-lists-each-open-setup-not-paired-with-a-link-to-its-own-pair-page
+//! conforms: web-the-pair-step-holds-the-steps-at-the-appliance-and-one-form
+//! conforms: web-the-pair-step-gives-weaver-webs-management-address-and-never-the-data-doors
+//! conforms: web-the-pair-step-lists-each-open-setup-not-paired-with-a-link-to-its-own-pair-page
 //! conforms: web-the-retired-screens-answer-not-found
 //!
 //! **The Pair step, and Declare's path** (Spec 6.2, 8.2), an admin's, the

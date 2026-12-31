@@ -324,6 +324,11 @@ async fn a_pack_is_deleted_once_its_person_was_told() {
     assert_eq!(p.row().await.deletion.unwrap().mark_off, None);
     assert!(unmark(store, &there, &p.row().await).await.unwrap());
     assert!(!unmark(store, &there, &p.row().await).await.unwrap());
+    let (asked, lets_go) = (
+        there.asked.lock().unwrap().clone(),
+        format!("off {}", row.seal),
+    );
+    assert_eq!(asked[0], (lets_go, row.pack_id));
     let page = p.page(&o.bea_session).await;
     assert!(!page.contains("keeps its save point"), "{page}");
 }

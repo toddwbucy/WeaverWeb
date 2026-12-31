@@ -441,6 +441,74 @@ async fn an_agent_without_the_ask_is_asked_nothing() {
     assert_eq!(leads(refused).await, "?said=away");
 }
 
+/// **The page offers and says no more than is so.** It names 50 save points
+/// beside every marked one. The button for the list stands only for a person
+/// whose roles carry that ask too. Where the agent's answer could not be written
+/// down, the press says so, since the page shows an older one.
+///
+/// Perturbations: count the marked ones among the 50; look for the right to keep
+/// alone; or take an answer that no row took for one that the page shows.
+#[tokio::test]
+async fn the_page_says_no_more_than_is_so() {
+    let Some(mut o) = operated_saying(&LINES, &STATES).await else {
+        return;
+    };
+    let many: Vec<Value> = (1..=54)
+        .map(|n| {
+            json!({
+                "name": format!("{n:04}-20261201T100000Z.save-point"),
+                "sha256": format!("{n:064x}"), "ordinal": n,
+                "taken": "2026-12-01T10:00:00Z", "how": "published", "prompt": null,
+                "loadable": true,
+                "marks": if n > 51 { vec!["person"] } else { Vec::new() },
+            })
+        })
+        .collect();
+    let many = json!({"kind": "save_points", "keep": 10, "cut": false, "lines": many});
+    lists(&mut o, many).await;
+    let shown = page(&o, &o.bea_session, "").await;
+    assert_eq!(shown.matches("Take the mark off").count(), 3);
+    assert_eq!(shown.matches("Keep this one").count(), 50);
+    holds(
+        &shown,
+        &["1 earlier ones that nobody marked are not shown."],
+    );
+
+    // The number is set, and the row does not take the answer.
+    let of = |sql: &'static str| sqlx::raw_sql(sql).execute(&o.rig.store().pool);
+    let refuses = "CREATE FUNCTION no_write() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'no room'; END $$; \
+         CREATE TRIGGER no_write BEFORE UPDATE ON trace.kept_points \
+         FOR EACH ROW EXECUTE FUNCTION no_write()";
+    of(refuses).await.unwrap();
+    let pressed = press(&o, &o.bea_session, "keep", "2");
+    let (id, _, ask) = asked(&mut o).await;
+    assert_eq!(ask, json!({"keep": 2}));
+    let marks: Vec<Value> = (52..=54)
+        .map(|n| json!({"save_point": format!("{n:064x}"), "owner": "person"}))
+        .collect();
+    let now = json!({"kind": "save_points_kept", "keep": 2, "marks": marks});
+    says(&mut o, id, Ok(answer(LINE, now, 0))).await;
+    assert_eq!(leads(pressed).await, "?said=unwritten");
+    let shown = page(&o, &o.bea_session, "?said=unwritten").await;
+    let said = "It is done at the agent, and Weaver Web could not write its answer down";
+    holds(&shown, &[said, "The agent keeps its last 10 states"]);
+
+    let s = o.rig.store();
+    let only = ["show", LINE].map(str::to_owned);
+    let set = host::role_set(s, "operator", &only, None).await;
+    assert!(set.ok, "{}", set.value);
+    let shown = page(&o, &o.bea_session, "").await;
+    holds(
+        &shown,
+        &[
+            "Keep this one",
+            "do not carry <code>list-save-points</code>",
+        ],
+    );
+    lacks(&shown, &["Ask the agent for its save points</button>"]);
+}
+
 /// **The server marks for a pack, and lifts that mark alone** (Spec 7.13).
 /// Only the state after the ask says that the mark stands. A save point that is
 /// gone, and an agent with no room, end the try. Whatever leaves it unknown is

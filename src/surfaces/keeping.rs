@@ -21,7 +21,7 @@ use crate::link::prompt_box::SavePointsBack;
 use crate::link::register::Agent;
 use crate::store::keeping::{KeptRow, Point};
 use crate::store::{AgentId, Store};
-use crate::surfaces::reading::{Seams, not_found, readable, when};
+use crate::surfaces::reading::{Seams, fault, not_found, readable, when};
 
 /// How many save points the page names, beside those that are marked.
 const SHOWN: usize = 50;
@@ -36,7 +36,7 @@ const WRONG: &str = "Write a whole number, 1 to 1000.";
 
 /// **What a press came to**, a word of the page's own address: each has one
 /// sentence, and any other word none.
-const SAID: [(&str, &str); 8] = [
+const SAID: [(&str, &str); 9] = [
     (
         "gone",
         "The agent no longer has that save point, so nothing was marked.",
@@ -50,6 +50,10 @@ const SAID: [(&str, &str); 8] = [
     (
         "late",
         "The agent has not answered yet. Ask it again for its save points to see what stands.",
+    ),
+    (
+        "unwritten",
+        "It is done at the agent, and Weaver Web could not write its answer down, so what stands here is from before. Ask the agent again for its save points.",
     ),
     ("busy", "The agent is at something else now. Ask it again."),
     (
@@ -88,6 +92,8 @@ pub(super) struct Pane {
     agent_id: String,
     /// Whether the reader's roles carry the ask.
     may: bool,
+    /// Whether they carry the ask for the list.
+    lists: bool,
     /// Why nothing can be asked now; empty where it can.
     never: &'static str,
     /// What a press before this page came to.
@@ -172,10 +178,8 @@ impl Pane {
         said: Option<&str>,
     ) -> anyhow::Result<Pane> {
         let id = &row.agent_id;
-        let may = store
-            .verbs_on(person, id)
-            .await?
-            .contains("keep-save-points");
+        let verbs = store.verbs_on(person, id).await?;
+        let may = verbs.contains("keep-save-points");
         let kept = store.kept_points(id).await?;
         let packs = store.packs(id).await?;
         let packs = packs.into_iter().map(|p| (p.pack_id, p.count)).collect();
@@ -208,14 +212,15 @@ impl Pane {
             })
             .collect();
         let every = lines.len();
-        let mut at = 0;
+        let mut unmarked = 0;
         lines.retain(|line| {
-            at += 1;
-            at <= SHOWN || !line.marked.is_empty()
+            unmarked += usize::from(line.marked.is_empty());
+            unmarked <= SHOWN || !line.marked.is_empty()
         });
         Ok(Pane {
             agent_id: id.as_str().to_owned(),
             may,
+            lists: verbs.contains("list-save-points"),
             never: match takes(&seams.asker, id) {
                 Some(true) => "",
                 Some(false) => NEEDS_NEWER,
@@ -303,7 +308,9 @@ fn refused(outcome: &VerbOutcome) -> &'static str {
 /// **A person's press** (Spec 7.13): the form parsed (400), the reader as every
 /// page's, and then one ask with its own checks and records. Its answer is the
 /// page again, with a sentence where it was not done. An ask that is not
-/// answered in time goes on, and the row holds its answer.
+/// answered in time goes on, and the row holds its answer. **Where the row could
+/// not take an answer the page says so**, and shows no older one as the state
+/// after the press.
 pub(super) async fn press(
     store: Store,
     seams: &Seams,
@@ -321,6 +328,11 @@ pub(super) async fn press(
     let (session, id, _) = match readable(&store, &seams.policy, &headers, &agent).await {
         Ok(read) => read,
         Err(answer) => return answer,
+    };
+    let said_at = async || anyhow::Ok(store.kept_points(&id).await?.map(|row| row.said_at));
+    let before = match said_at().await {
+        Ok(before) => before,
+        Err(e) => return fault(e),
     };
     let by = Asker::session(session.session_id, session.person_id.clone());
     let (asker, of) = (seams.asker.clone(), id.clone());
@@ -347,6 +359,11 @@ pub(super) async fn press(
     let word = match tokio::time::timeout(WAITS, asked).await {
         Err(_) => "late",
         Ok(Err(_)) => "late",
+        // The door writes the row before it hands the answer over.
+        Ok(Ok(Ok(""))) => match said_at().await {
+            Ok(now) if now != before => "",
+            _ => "unwritten",
+        },
         Ok(Ok(Ok(word))) => word,
         Ok(Ok(Err(e))) => match e {
             VerbError::NoGrant => return not_found(),

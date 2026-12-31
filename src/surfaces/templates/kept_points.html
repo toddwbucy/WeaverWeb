@@ -24,7 +24,11 @@
   <p>{{ goes }}</p>
   <form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="keep"><input type="hidden" name="value" value="{{ keep }}"><button type="submit"{% if !never.is_empty() %} disabled{% endif %}>Keep the last {% if *keep == 1 %}state{% else %}{{ keep }} states{% endif %}</button></form>
   {%- endif %}
+  {%- if lists %}
   <form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="list"><button type="submit" class="verb">Ask the agent for its save points</button></form>
+  {%- else %}
+  <p class="note">Your roles on this agent do not carry <code>list-save-points</code>, so you cannot ask the agent for its save points here.</p>
+  {%- endif %}
   {%- else %}
   <p class="note">Your roles on this agent do not carry <code>keep-save-points</code>, so you can neither set the number nor mark a save point here.</p>
   {%- endif %}

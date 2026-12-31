@@ -5113,17 +5113,13 @@ impl Listener {
     }
 
     /// **The server's mark for a pack, or its lifting** (Spec 7.13), its first
-    /// record the server's, whose answer is waited for `within`. An agent that
-    /// takes no such ask is not connected for it.
+    /// record the server's, whose answer is waited for `within`.
     pub(super) async fn keep_as_server(
         &self,
         agent: &AgentId,
         asked: KeepAsk,
         within: Duration,
     ) -> Result<VerbOutcome, VerbError> {
-        if self.takes_keeps(agent) != Some(true) {
-            return Err(VerbError::NotConnected);
-        }
         let expects = Expect::Keeps(asked.clone());
         let frame = |id| keep_frame(id, Principal::Server, asked);
         let answer = self.ask_own(agent, keeping::LINE, frame, expects);
@@ -5375,10 +5371,11 @@ impl Inner {
         expects: Expect,
     ) -> Result<FromClient, AskError> {
         // **The ceiling is the live connection's own**, checked under the
-        // same lock that found the connection (Spec 8).
+        // same lock that found the connection (Spec 8), and so is the
+        // capability of an ask that needs one.
         let admits = |conn: &LiveConnection| {
             let ceiling = conn.ceiling.as_deref().cloned().unwrap_or_default();
-            if ceiling.contains(verb) {
+            if ceiling.contains(verb) && (verb != keeping::LINE || conn.keeps_points) {
                 Ok(())
             } else {
                 Err(AskError::OutsideCeiling(ceiling.into_iter().collect()))

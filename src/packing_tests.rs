@@ -24,7 +24,8 @@ const FEED: &str = "tf-00000000000000a1";
 /// What no reason of a pack may hold.
 const SECRET: &str = "SECRET-TEXT";
 
-/// An agent's admin that answers `kept`, and what it was asked.
+/// An agent's admin that answers `kept`, and what it was asked: the digest,
+/// with "off" before it where the mark goes, and the pack.
 pub(crate) struct Agent {
     pub(crate) kept: Kept,
     pub(crate) asked: Mutex<Vec<(String, String)>>,
@@ -44,8 +45,8 @@ impl Keeper for Agent {
         Box::pin(async { self.kept.clone() })
     }
 
-    fn let_go<'a>(&'a self, _: &'a AgentId, _: &'a str, pack: &'a str) -> BoxFuture<'a, bool> {
-        let asked = ("off".to_owned(), pack.to_owned());
+    fn let_go<'a>(&'a self, _: &'a AgentId, digest: &'a str, pack: &'a str) -> BoxFuture<'a, bool> {
+        let asked = (format!("off {digest}"), pack.to_owned());
         self.asked.lock().unwrap().push(asked);
         Box::pin(async { self.kept == Kept::Stands })
     }

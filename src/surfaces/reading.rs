@@ -163,6 +163,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let grants_seams = seams.clone();
     let (on_full_seams, buffer_seams, store_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (drop_seams, days_seams) = (seams.clone(), seams.clone());
+    let points_seams = seams.clone();
     let (pack_seams, pack_analysis) = (seams.clone(), analysis.clone());
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let (cycle_seams, talk_seams) = (seams.clone(), seams.clone());
@@ -396,6 +397,20 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
                     let seams = days_seams.clone();
                     async move {
                         super::retention::change(store, &seams, headers, agent, form).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/trace/save-points",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Form(form): Form<super::keeping::KeepForm>| {
+                    let seams = points_seams.clone();
+                    async move {
+                        super::keeping::press(store, &seams, headers, agent, form).await
                     }
                 },
             ),
@@ -1557,7 +1572,9 @@ pub(super) struct Placed {
 /// page alone asks (Spec 7.9), without a held turn's two answers,
 /// which go by the `held_turn` frame alone (the operator contract's
 /// section 8.17), without the faces' three lines, each asked by a
-/// frame of its own (Spec 7.12), and without a replay (Spec 7.16); never by the page's plain forms.
+/// frame of its own (Spec 7.12), without a replay (Spec 7.16), and without
+/// what the agent keeps, which the trace store's page asks (Spec 7.13);
+/// never by the page's plain forms.
 fn lifecycle(verb: &str) -> bool {
     verb != "turn"
         && !crate::store::identity::LOOP_LINES.contains(&verb)
@@ -1567,6 +1584,7 @@ fn lifecycle(verb: &str) -> bool {
         && !crate::store::identity::HOLD_LINES.contains(&verb)
         && !crate::store::identity::FACE_LINES.contains(&verb)
         && !crate::store::identity::REPLAY_LINES.contains(&verb)
+        && !crate::store::identity::KEEP_LINES.contains(&verb)
         && VOCABULARY.contains(&verb)
 }
 

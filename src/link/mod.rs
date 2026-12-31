@@ -40,6 +40,7 @@ pub mod feed_parts;
 pub mod gate_enrollment;
 pub mod held_turn;
 pub mod hold;
+pub mod keeping;
 pub mod listener;
 pub mod pairing;
 pub mod prompt_box;

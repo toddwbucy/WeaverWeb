@@ -72,7 +72,12 @@ pub trait Keeper: Send + Sync {
 
     /// **The mark of a pack that was deleted is taken off** (step 4 of a
     /// deletion). Answers whether it is off, as it is where none stood.
-    fn let_go<'a>(&'a self, agent: &'a AgentId, pack_id: &'a str) -> BoxFuture<'a, bool>;
+    fn let_go<'a>(
+        &'a self,
+        agent: &'a AgentId,
+        digest: &'a str,
+        pack_id: &'a str,
+    ) -> BoxFuture<'a, bool>;
 }
 
 /// What became of a pack.
@@ -921,7 +926,8 @@ pub async fn unmark(store: &Store, keeper: &dyn Keeper, row: &PackRow) -> anyhow
         .agent_id
         .parse()
         .map_err(|_| anyhow::anyhow!("pack {} names no agent", row.pack_id))?;
-    Ok(keeper.let_go(&agent, &row.pack_id).await && store.pack_mark_off(&row.pack_id).await?)
+    Ok(keeper.let_go(&agent, &row.seal, &row.pack_id).await
+        && store.pack_mark_off(&row.pack_id).await?)
 }
 
 /// **The start's check of every pack** (Spec 7.13): a deletion that a stop cut

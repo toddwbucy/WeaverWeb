@@ -9,8 +9,9 @@
 //! held ask (`Listener::install_prompt_for_person` and its three siblings),
 //! and checks every answer at the door against these shapes.
 
-use crate::link::admin_service::{self, PromptUnfit};
+use crate::link::admin_service::{self, KeepAsk, PromptUnfit, SavePointMark};
 use crate::link::frames::VerbOutcome;
+use crate::link::listener::VerbError;
 use chrono::{DateTime, NaiveDateTime, Utc};
 
 /// **A prompt to install** (Spec 7.5): the bytes of its text, as the
@@ -145,6 +146,10 @@ pub struct SavePoint {
     pub how: SaveHow,
     pub prompt: Option<String>,
     pub loadable: Result<(), String>,
+    /// **Who marked it** (the contract's section 8.22): `person`, or a pack's
+    /// serial number. None where the agent's root program is from before the
+    /// marks.
+    pub marks: Option<Vec<String>>,
 }
 
 /// **The save points a load can restore** (Spec 7.5): the manifest's lines
@@ -154,6 +159,8 @@ pub struct SavePoint {
 pub struct SavePoints {
     pub lines: Vec<SavePoint>,
     pub cut: bool,
+    /// How many of the newest the agent keeps, none as [`SavePoint::marks`].
+    pub keep: Option<u64>,
 }
 
 impl SavePoints {
@@ -162,7 +169,8 @@ impl SavePoints {
     /// a digest, an ordinal, `taken` as UTC to the second, `how` one of
     /// `published` and `named`, `prompt` a digest or null, and `loadable`
     /// true or a reason; the ordinals rising; `cut` a boolean where it
-    /// stands. Members beyond these are left unread.
+    /// stands; `keep` and each line's `marks`, where they stand, a number and
+    /// owners of the contract's. Members beyond these are left unread.
     pub fn of(answer: &serde_json::Value) -> Result<Self, &'static str> {
         if answer.get("kind").and_then(|k| k.as_str()) != Some("save_points") {
             return Err("its answer is not save_points");
@@ -214,6 +222,10 @@ impl SavePoints {
                 Some(serde_json::Value::String(why)) if !why.is_empty() => Err(why.clone()),
                 _ => return Err("a line's loadable is neither true nor a reason"),
             };
+            let marks = match line.get("marks") {
+                None => None,
+                Some(marks) => Some(owners(marks).ok_or("a line's marks are not owners")?),
+            };
             read.push(SavePoint {
                 name: name.to_owned(),
                 sha256: sha256.to_owned(),
@@ -222,9 +234,22 @@ impl SavePoints {
                 how,
                 prompt,
                 loadable,
+                marks,
             });
         }
-        Ok(Self { lines: read, cut })
+        let keep = match answer.get("keep") {
+            None => None,
+            Some(keep) => Some(
+                keep.as_u64()
+                    .filter(|&keep| KeepAsk::Keep(keep).admitted())
+                    .ok_or("its keep is not a number of save points")?,
+            ),
+        };
+        Ok(Self {
+            lines: read,
+            cut,
+            keep,
+        })
     }
 }
 
@@ -234,4 +259,32 @@ impl SavePoints {
 pub enum SavePointsBack {
     Listed(SavePoints),
     Refused(VerbOutcome),
+}
+
+impl SavePointsBack {
+    pub(super) fn of(outcome: VerbOutcome) -> Result<Self, VerbError> {
+        if outcome.exit_code != Some(0) {
+            return Ok(SavePointsBack::Refused(outcome));
+        }
+        match outcome.answer.as_ref().map(SavePoints::of) {
+            Some(Ok(listed)) => Ok(SavePointsBack::Listed(listed)),
+            Some(Err(why)) => Err(VerbError::Server(why.to_owned())),
+            None => Err(VerbError::Server(
+                "the listing carries no answer object".into(),
+            )),
+        }
+    }
+}
+
+/// The owners of a save point's marks.
+fn owners(marks: &serde_json::Value) -> Option<Vec<String>> {
+    let owner = |mark: &serde_json::Value| {
+        let mark = SavePointMark {
+            save_point: "0".repeat(64),
+            owner: mark.as_str()?.to_owned(),
+        };
+        let admitted = KeepAsk::Mark(mark.clone()).admitted();
+        admitted.then_some(mark.owner)
+    };
+    marks.as_array()?.iter().map(owner).collect()
 }

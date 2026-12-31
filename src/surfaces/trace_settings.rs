@@ -728,6 +728,8 @@ struct StorePage {
     label: String,
     /// "Data retention" ([`super::retention`]), empty on a page of older feeds.
     retention: String,
+    /// "Save points on the agent" ([`super::keeping`]), empty as that is.
+    points: String,
     /// "Packs" ([`super::packs`]), empty where the agent has none, and on a page
     /// of older feeds.
     packs: String,
@@ -761,6 +763,10 @@ pub(super) struct StoreQuery {
     before: Option<String>,
     /// The days that "Data retention" is asked about, not set by it.
     days: Option<String>,
+    /// The number of states that "Save points on the agent" is asked about.
+    keep: Option<String>,
+    /// What a press on that part came to, one of its own words.
+    said: Option<String>,
 }
 
 /// **The trace store's page** (Spec 7.11): the agent's latest
@@ -842,17 +848,25 @@ pub(super) async fn store_page(
             .await
             .and_then(|pane| Ok(pane.render()?)),
     };
+    let asked = (query.keep.as_deref(), query.said.as_deref());
+    let points = match before {
+        Some(_) => Ok(String::new()),
+        None => super::keeping::Pane::of(&store, seams, &row, &session.person_id, asked.0, asked.1)
+            .await
+            .and_then(|pane| Ok(pane.render()?)),
+    };
     let packs = match before {
         Some(_) => Ok(None),
         None => super::packs::Pane::of(&store, &id, operator).await,
     };
     let packs = packs.and_then(|pane| Ok(pane.map(|pane| pane.render()).transpose()?));
-    let (retention, packs) = match (retention, packs) {
-        (Ok(retention), Ok(packs)) => (retention, packs.unwrap_or_default()),
-        (Err(e), _) | (_, Err(e)) => return fault(e),
+    let (retention, points, packs) = match (retention, points, packs) {
+        (Ok(retention), Ok(points), Ok(packs)) => (retention, points, packs.unwrap_or_default()),
+        (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => return fault(e),
     };
     match (StorePage {
         retention,
+        points,
         packs,
         here: "agents",
         who: session.name,

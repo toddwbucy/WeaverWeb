@@ -52,6 +52,7 @@ pub mod grants;
 pub mod grants_again;
 pub mod held;
 pub mod hugging_face;
+pub mod keeping;
 #[cfg(feature = "passkeys")]
 pub mod keys;
 pub mod loop_assemble;

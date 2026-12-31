@@ -112,6 +112,8 @@ mod programs_tests;
 /// Each log line's journal priority (#477).
 pub use weaver_link::journal;
 #[cfg(all(test, feature = "passkeys"))]
+mod keeping_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod keys_tests;
 pub mod last_words;
 pub mod link;

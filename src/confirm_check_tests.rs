@@ -674,7 +674,11 @@ async fn tuple_agent(s: &Store, setup: &str) -> String {
 /// **The check is not asked where the agent's admin link is down or its
 /// service takes no check** (Spec 6.2, 7.6): a press of Build then stops
 /// before the check, saying which, and asks nothing; neither offers "Read
-/// the grants again".
+/// the grants again". While it waits for a link that is down, the step says
+/// so.
+///
+/// Perturbation: say while it waits only that the console shows each part,
+/// and the step never names the link.
 #[tokio::test]
 async fn the_check_is_not_asked_where_admin_con_is_down_or_takes_none() {
     let reported = Arc::new(Reported::default());
@@ -698,28 +702,35 @@ async fn the_check_is_not_asked_where_admin_con_is_down_or_takes_none() {
     )
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    // A connection that takes no check carries none in its ceiling.
+    rig.checks.carries_as(false);
+    let stopped = |page: &str| {
+        assert_eq!(parts(page), ["done", "done", "stopped", "waits"], "{page}");
+        assert!(!page.contains("Read the grants again"), "{page}");
+        assert_eq!(rig.checks.asked.load(Ordering::SeqCst), 0);
+    };
+    // While the build waits for an appliance that is not connected, the
+    // step says so, before the wait's end.
+    rig.checks.takes_as(None);
+    let (status, body) = press_build(&rig, &ada, &setup, "1").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let now = "The appliance is not connected to Weaver Web now.";
+    let page = until(&rig.app, &setup, &ada, now).await;
+    assert_eq!(parts(&page), ["done", "done", "now", "waits"], "{page}");
+    // It connects, and its service takes no check: the wait ends at once.
+    rig.checks.takes_as(Some(false));
+    let older = "The appliance does not say that it can check a model";
+    let page = until(&rig.app, &setup, &ada, older).await;
+    assert!(!page.contains(now), "{page}");
+    stopped(&page);
+    // Not connected to the wait's end.
     rig.builds.wait_for_the_agent(Duration::from_millis(200));
-    for (takes, words) in [
-        (None, "The appliance is not connected to Weaver Web"),
-        (
-            Some(false),
-            "The appliance does not say that it can check a model",
-        ),
-    ] {
-        rig.checks.takes_as(takes);
-        // A connection that takes no check carries none in its ceiling.
-        rig.checks.carries_as(false);
-        let (status, body) = press_build(&rig, &ada, &setup, "1").await;
-        assert_eq!(status, StatusCode::SEE_OTHER, "{takes:?}: {body}");
-        let page = until(&rig.app, &setup, &ada, words).await;
-        assert_eq!(
-            parts(&page),
-            ["done", "done", "stopped", "waits"],
-            "{takes:?}: {page}"
-        );
-        assert!(!page.contains("Read the grants again"), "{takes:?}: {page}");
-        assert_eq!(rig.checks.asked.load(Ordering::SeqCst), 0, "{takes:?}");
-    }
+    rig.checks.takes_as(None);
+    let (status, body) = press_build(&rig, &ada, &setup, "1").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let ended = "is not connected to Weaver Web. Look at its console, then press";
+    let page = until(&rig.app, &setup, &ada, ended).await;
+    stopped(&page);
 }
 
 /// **Where the connection's ceiling lacks the check, Build offers "Read the

@@ -1561,6 +1561,13 @@ async fn building(
         made,
         "Its console shows each part of it. This takes some minutes.",
     );
+    if agent_made.state == PartState::Now
+        && agent
+            .as_ref()
+            .is_some_and(|a| seams.checks.takes(a).is_none())
+    {
+        agent_made.said = "The appliance is not connected to Weaver Web now. This goes on once it is. Look at its console if it stays so.".to_owned();
+    }
     if !open
         && !made
         && let Some(agent) = &agent

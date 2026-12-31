@@ -87,8 +87,8 @@ pub use pair::Enrollment;
 /// server's config, for the console's link address and `model_cache`; and,
 /// for the Model step, the Hugging Face client (whose base is the test
 /// seam), the puller a pick asks, the directory the seal key stands in, and
-/// the headers kept in memory. For the placement and confirm pages, it
-/// takes what the box reports, and for Confirm the transfer.
+/// the headers kept in memory. For the Place and Build steps, it takes what
+/// the box reports, and for Confirm the transfer.
 #[derive(Clone)]
 pub struct Seams {
     pub policy: Policy,
@@ -141,11 +141,10 @@ pub(crate) const STARTING_USER: &str = "the appliance's starting user";
 /// good"), so the directories as mounted are the Pair page's, read only,
 /// and no tab of the setup's. **The adapter's step comes right after the model's** (the operator's
 /// words of 2026-11-27, the Planner's brief of 2026-11-28, part 4): the
-/// decoder is picked on Models, and its pick lands on Adapter, which picks
-/// an adapter from a repository or goes on with none. **Agent is the last
-/// tab** (Spec 6.2, 6.3; the operator's design of 2026-12-15): the one agent
-/// page, its loop around its database, in the place of Prepare state and
-/// the Loop.
+/// decoder is picked on the Workbench's Model step, which links Adapter,
+/// where an adapter is picked or none. **Agent is the last tab** (Spec 6.2,
+/// 6.3; the operator's design of 2026-12-15): the agent's own page where
+/// the person may open it, and else the Workbench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Models,

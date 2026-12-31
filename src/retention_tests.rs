@@ -9,7 +9,7 @@ use crate::admin_tests::{form, send_as, signed_in};
 use crate::host;
 use crate::link::catch::run_file;
 use crate::passkeys_tests::authenticator;
-use crate::retention::{Choice, Run, Why, choose};
+use crate::retention::{Choice, Run, Why, choose, on_its_line};
 use crate::store::AgentId;
 use crate::store::audit::{Principal, Target};
 use crate::store::catch::{Packed, RunDrop, RunRow};
@@ -305,6 +305,24 @@ fn a_run_without_a_save_point_goes_with_the_runs_around_it() {
     ];
     let own = choose(&both, 30, now());
     assert_eq!(next(&own), Some((vec![1, 3, 4, 5], "s5", None)));
+}
+
+/// **An agent that began anew has left the save point behind**, also while the
+/// run that it began has made none. One that went on from it has not.
+///
+/// Perturbation: in `on_its_line` leave out a run that was loaded with no save
+/// point: the page then says nothing of the line that was left.
+///
+/// conforms: web-the-seal-of-the-next-pack-is-marked-ahead
+#[test]
+fn an_agent_that_began_anew_has_left_its_line() {
+    let after = |next: Run| on_its_line(&[run(1, None, Some("s1"), 60), next], "s1");
+    assert!(!after(run(2, None, None, 50)));
+    assert!(after(run(2, Some("s1"), None, 50)));
+    // What it began from is not read yet, so nothing is said.
+    let mut unread = run(2, None, None, 50);
+    unread.row.facts.load_line = None;
+    assert!(after(unread));
 }
 
 /// **A run that a rule refuses stops its branch there, and says why** (Spec
@@ -729,6 +747,10 @@ async fn the_page_says_which_save_point_is_marked_ahead() {
     assert!(whole.contains(due), "{whole}");
     let left = "The agent did not go on from that save point";
     assert!(!stands.contains(left), "{stands}");
+    // It began anew, and that run has made no save point.
+    sql("UPDATE trace.run SET from_save_point = NULL WHERE run_n = 22").await;
+    let anew = page(&o, &o.bea_session, "").await;
+    assert!(anew.contains(left), "{anew}");
     sql("UPDATE trace.run SET from_save_point = repeat('a1', 32) WHERE run_n = 22").await;
     let back = page(&o, &o.bea_session, "").await;
     assert!(back.contains(left), "{back}");
@@ -805,6 +827,18 @@ async fn the_page_says_which_save_point_is_marked_ahead() {
         apart.contains(said) && !apart.contains("was not made"),
         "{apart}"
     );
+    // Of runs of no bytes no file is asked for, and the drive's room still is.
+    sql("UPDATE trace.run SET file_bytes = 0").await;
+    let (store_at, gone) = (
+        o.rig.trace_store(),
+        o.rig.trace_store().with_extension("gone"),
+    );
+    std::fs::rename(&store_at, &gone).unwrap();
+    let roomless = page(&o, &o.bea_session, "?days=30").await;
+    std::fs::rename(&gone, &store_at).unwrap();
+    assert!(roomless.contains("cannot be read now"), "{roomless}");
+    assert!(!roomless.contains("the next pack holds"), "{roomless}");
+    sql("UPDATE trace.run SET file_bytes = 1048576").await;
     let folder = o.rig.trace_store().join(agent.as_str());
     let away = o.rig.trace_store().join("away");
     std::fs::rename(&folder, &away).unwrap();

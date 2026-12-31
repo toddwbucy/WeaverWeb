@@ -180,13 +180,14 @@ impl Pane {
         };
         let chosen = |by| choose_to(&runs, by, chrono::Utc::now(), &stands_there);
         // A drive that is away says nothing of a run or its mark.
-        let by = by.filter(|_| read.is_ok());
+        let free = read.and_then(|()| room(dir));
+        let by = by.filter(|_| free.is_ok());
         let choice = by.map_or_else(Choice::default, chosen);
         let packs = store.packs(id).await?;
         let never = never(seams, row);
         let days_by = days.map(|days| by.unwrap_or(days));
-        let mut ahead = match read {
-            Ok(()) => ahead_said(&marks, &runs, &packs, days_by, choice.next.as_ref(), never),
+        let mut ahead = match free {
+            Ok(_) => ahead_said(&marks, &runs, &packs, days_by, choice.next.as_ref(), never),
             Err(_) => vec![UNREAD.to_owned()],
         };
         if let (None, Some(by), true, true) = (&choice.next, by, ahead.is_empty(), never.is_empty())
@@ -214,8 +215,8 @@ impl Pane {
                 ),
             });
         }
-        if let Some(next) = &choice.next {
-            let (free, need) = (room(dir)?, needs(next));
+        if let (Some(next), Ok(free)) = (&choice.next, free) {
+            let need = needs(next);
             if free < need {
                 ahead.push(format!(
                     "There is too little room for it: {} are free where the traces stand, and {} have to be before a pack begins.",

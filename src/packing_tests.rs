@@ -1066,8 +1066,9 @@ fn change(rig: &Rig, pack: &PackRow) -> Vec<u8> {
 /// off left behind is not ended at once.
 ///
 /// Perturbations: end it at the first silence, or never; count the day from the
-/// pack's first record; or ask for the mark of a deleted pack alone, and that of
-/// one not made stays for ever.
+/// pack's first record; begin it anew where another hand was at the packs when it
+/// was over; or ask for the mark of a deleted pack alone, and that of one not made
+/// stays for ever.
 ///
 /// conforms: web-the-packs-are-looked-after-behind-the-catch
 #[tokio::test]
@@ -1082,6 +1083,15 @@ async fn a_pack_waits_a_day_for_the_agent_and_no_longer() {
         away.turn(now + hours(later), FULL).await;
         assert_eq!(row().await.state, PackState::Making, "{later}");
     }
+    // The day is over while another hand is at this agent's packs, and it stays
+    // over until the pack could end.
+    let place = rig.pack(&pack_id);
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let lock = std::fs::File::open(place.parent().unwrap()).unwrap();
+    lock.lock().unwrap();
+    away.turn(now + hours(55), FULL).await;
+    assert_eq!(row().await.state, PackState::Making);
+    lock.unlock().unwrap();
     away.turn(now + hours(55), FULL).await;
     let ended = row().await;
     assert_eq!(ended.state, PackState::NotMade);
@@ -1177,8 +1187,8 @@ async fn the_loose_files_go_after_seven_days() {
 /// Perturbations: read by the length alone; read at every turn; read the first
 /// row each time; note a reading where another hand held the packs; let a fault
 /// of step 7 end the turn's work at that pack, or leave the look after it to
-/// the hour's; wait for a time that a clock set
-/// back left to come; or tell nobody.
+/// the hour's; wait for a time that a clock set back left to come, or let it hide
+/// a reading of this hour; or tell nobody.
 ///
 /// conforms: web-the-packs-are-looked-after-behind-the-catch
 #[tokio::test]
@@ -1216,6 +1226,14 @@ async fn one_whole_pack_is_read_each_hour() {
     checked(&rig, first, Some(at + day)).await;
     there.turn(at, FULL).await;
     assert!(read(second).await.is_some());
+
+    // That time hides no reading of this hour.
+    checked(&rig, first, Some(at + day)).await;
+    let just = at - TimeDelta::minutes(5);
+    checked(&rig, second, Some(just)).await;
+    there.turn(at, FULL).await;
+    let said = read(second).await.unwrap() - just;
+    assert!(said.abs() < TimeDelta::seconds(1), "{said}");
 
     // The hour holds for both, and then the other one has its turn.
     checked(&rig, first, Some(at)).await;

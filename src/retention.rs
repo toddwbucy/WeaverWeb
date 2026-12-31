@@ -288,7 +288,9 @@ pub fn made_since(runs: &[Run], seal: &str, at: DateTime<Utc>) -> bool {
 pub fn on_its_line(runs: &[Run], seal: &str) -> bool {
     let tree = Tree::of(runs, 0, DateTime::<Utc>::MAX_UTC);
     let own = |&i: &usize| {
-        runs[i].row.facts.replay.is_none() && (tree.parent[i].is_some() || runs[i].seals())
+        let facts = &runs[i].row.facts;
+        let anew = facts.load_line.is_some() && facts.from_save_point.is_none();
+        facts.replay.is_none() && (tree.parent[i].is_some() || runs[i].seals() || anew)
     };
     let Some(latest) = (0..runs.len()).rev().find(own) else {
         return true;

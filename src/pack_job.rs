@@ -75,7 +75,8 @@ impl Keeper for WaitedFor<'_> {
             if self.now - since < AWAY_FOR {
                 return said;
             }
-            silent.remove(pack_id);
+            // The day stays over until the pack has ended, since another hand at
+            // the agent's packs may keep this answer from being written.
             Kept::Refused(AWAY.to_owned())
         })
     }
@@ -117,7 +118,9 @@ impl Job {
             Err(e) => return tracing::error!("the packs could not be read: {e:#}"),
         };
         let read = |row: &PackRow| row.checked_at.max(row.sealed_at);
-        let last_read = rows.iter().filter_map(|row| row.checked_at).max();
+        // A time that is still to come hides no reading that was.
+        let reads = rows.iter().filter_map(|row| row.checked_at);
+        let last_read = reads.filter(|at| *at <= now).max();
         let due = !last_read.is_some_and(|at| within_the_hour(at, now));
         let next = rows
             .iter()
@@ -215,6 +218,9 @@ impl Job {
                 };
                 let made =
                     packing::go_on(store, dir, &row.pack_id, &waited, pace, stopping).await?;
+                if !matches!(made, Some(Made::Waits | Made::Stopped)) {
+                    self.silent.lock().unwrap().remove(&row.pack_id);
+                }
                 let (agent, count) = (&row.agent_id, row.count);
                 match made {
                     Some(Made::Sealed) => tracing::info!("{agent}: pack {count} is sealed"),

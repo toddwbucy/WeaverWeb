@@ -28,9 +28,9 @@
 //! election, a table, the entries or an event, and, edited in place (act
 //! c), the loop's text (`cycle_loop`) and the schema (`open=schema` and its
 //! parts, `cycle_schema`). The caught mark, the
-//! State lane's counts from the trace and the Filter lane's rules arrive
-//! with WeaverAgent's filter (act f), and the page says so in its "Not in
-//! this version" note.
+//! State lane's counts from the trace and the Filter lane's rules are not
+//! drawn yet (act f), and the page says so in its "Not in this version"
+//! note.
 
 use std::collections::BTreeMap;
 
@@ -91,9 +91,9 @@ pub const BAND_UNLIT: &str = "The band from State back to the loop lights when t
 
 /// **What this version does not offer** (Spec 6.5).
 pub const NOT_IN_THIS_VERSION: [&str; 3] = [
-    "No event is marked caught yet: the caught mark, the State lane's counts from the trace and the Filter lane's rules arrive with WeaverAgent's filter.",
+    "The agent's own filter may copy rows to its tables. This page leaves that out so far: it marks no event as caught, counts no copied row, and lists none of the filter's rules.",
     "The loop's text and the schema are edited here: a table's rows, the prompt and the declared entries are edited on the Prepare state page until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
-    "After Confirm, the appliance's setup makes the agent from the laying; until WeaverAgent's setup does it, that step is done on the appliance by hand.",
+    "After Confirm, the appliance makes the agent by itself, and the Workbench waits for it.",
 ];
 
 /// What the chat says of itself: what it holds and where a turn goes.

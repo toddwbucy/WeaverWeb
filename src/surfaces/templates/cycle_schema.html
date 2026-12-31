@@ -147,7 +147,7 @@
   <p class="note read" id="schema-lay-detail">{{ detail }}</p>
   {%- endif %}
   {%- if let Some(why) = o.lay.why %}
-  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/lay" id="schema-lay-form"><button type="submit" class="verb" disabled aria-describedby="schema-lay-why">Lay the schema</button><span class="why" id="schema-lay-why">{{ why }}</span></form>
+  <form method="post" action="/agents/{{ agent_id }}/cycle/schema/lay" id="schema-lay-form"><button type="submit" class="verb" disabled aria-describedby="schema-lay-why">Lay the schema</button><span class="why" id="schema-lay-why">{{ why }}</span>{% if let Some(there) = o.lay.unload_there %} <a href="/agents/{{ agent_id }}">{{ there }}</a>{% endif %}</form>
   {%- else %}
   <form method="post" action="/agents/{{ agent_id }}/cycle/schema/lay" id="schema-lay-form">
     <input type="hidden" name="staged" value="{{ o.lay.staged }}">

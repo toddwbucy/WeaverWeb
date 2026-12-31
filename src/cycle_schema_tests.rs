@@ -27,11 +27,12 @@ use crate::store::schema::{
 };
 use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_schema::{
-    FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID,
+    FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, LOADED, NEW_AGENT_SAID,
     NEW_PATH, NO_SUCH_PART, NONE_LAID, NONE_STAGED, NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE,
     REFUSED_NOW, RULES_IN_THE_FILE, SAVE_ACT, STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH,
     TRANSLATES, UNREADABLE,
 };
+use crate::surfaces::cycle_tables::UNLOAD_THERE;
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::{Fixed, NOT_GRANTED};
 use crate::surfaces::tables_refused::QUERY_FORMS;
@@ -1749,6 +1750,8 @@ async fn an_answer_outlives_the_page_it_could_not_be_drawn_on() {
 /// only where a form is unsaved, and the refused lay's page names none. A
 /// refused lay's page and a lay's answer each name the column's own
 /// address (`data-page`).
+/// Measured 2026-12-31: in `cycle_schema::column`, leave the link out, and
+/// "unload it first" leads nowhere; draw it for every reason or none.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[cfg(feature = "schema")]
@@ -1795,6 +1798,17 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
         page.contains("<button type=\"submit\" class=\"verb\">Lay the schema</button>"),
         "{page}"
     );
+
+    // A loaded agent's reason leads to the page that can unload it.
+    let stands = "UPDATE agent SET load_state = $2 WHERE agent_id = $1";
+    let there = format!(r#"</span> <a href="/agents/{karl}">{UNLOAD_THERE}</a></form>"#);
+    for (state, leads) in [("idle", true), ("unloaded", false)] {
+        let set = sqlx::query(stands).bind(karl.as_str()).bind(state);
+        set.execute(&s.pool).await.unwrap();
+        let (_, _, page) = plain(&r, "GET", &overview, None, &bea).await;
+        assert_eq!(page.contains(LOADED), leads, "{state}: {page}");
+        assert_eq!(page.contains(&there), leads, "{state}: {page}");
+    }
 
     // Not the page's read: 409, said under Refused here, nothing asked.
     let (status, _, page) = plain(
@@ -1886,6 +1900,7 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
         page.contains(&disabled("Lay the schema", "schema-lay-why", LAID)),
         "{page}"
     );
+    assert!(!page.contains(UNLOAD_THERE), "no other reason leads there");
     let (status, headers, body) = plain(
         &r,
         "POST",

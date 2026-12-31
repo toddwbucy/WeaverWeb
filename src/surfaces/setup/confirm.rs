@@ -496,7 +496,7 @@ pub(super) async fn check(
     if setup.state != "confirmed" {
         return (
             StatusCode::CONFLICT,
-            "the model is checked once the setup is confirmed: Confirm first",
+            "the model is checked once the setup is confirmed: press Build it first",
         )
             .into_response();
     }

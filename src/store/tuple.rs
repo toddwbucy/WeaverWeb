@@ -288,14 +288,14 @@ async fn model_of(
         "verified" => {}
         "queued" if row.pull_checked => {
             return Ok(Err(format!(
-                "the {role}'s download {pull} waits in the queue, and Confirm waits for it"
+                "the {role}'s download {pull} waits in the queue, and the build waits for it"
             )));
         }
         // A queued pull still in its check stage, which takes no download
         // slot (Spec 2.15), is named as the running one is.
         "queued" | "running" => {
             return Ok(Err(format!(
-                "the {role}'s files are still being downloaded or checked ({pull}), and Confirm waits until every check has passed"
+                "the {role}'s files are still being downloaded or checked ({pull}), and the build waits until every check has passed"
             )));
         }
         "failed" => {

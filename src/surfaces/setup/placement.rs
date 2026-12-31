@@ -101,7 +101,6 @@ pub(super) struct ContextView {
     pub(super) above: bool,
     /// What the held field waits on.
     pub(super) waits: &'static str,
-    pub(super) status: &'static str,
 }
 
 impl ContextView {
@@ -115,7 +114,6 @@ impl ContextView {
                 kept: None,
                 above: false,
                 waits: "a model picked on the Model step",
-                status: "blocked",
             },
             Some(None) => ContextView {
                 min: MAX_TOKENS_PER_TURN,
@@ -124,7 +122,6 @@ impl ContextView {
                 kept: None,
                 above: false,
                 waits: "the decoder's maximum context, which its header does not carry",
-                status: "blocked",
             },
             Some(Some(max)) if none_fits(max).is_some() => ContextView {
                 min: MAX_TOKENS_PER_TURN,
@@ -133,7 +130,6 @@ impl ContextView {
                 kept: None,
                 above: false,
                 waits: "",
-                status: "fail",
             },
             Some(Some(max)) => {
                 let above = setup
@@ -146,7 +142,6 @@ impl ContextView {
                     kept: setup.context_length,
                     above,
                     waits: "",
-                    status: if above { "fail" } else { "ok" },
                 }
             }
         }
@@ -160,63 +155,47 @@ pub(super) struct CardView {
     pub(super) checked: bool,
 }
 
-/// **The devices pane's status** (Spec 6.2): read from the report, which
-/// brings the cards, else refused or waiting, named where it does not read;
-/// and each kept device the cards lack.
+/// **What is said of the devices** (Spec 6.2): why no card is offered,
+/// where the report brings none, and each kept device the cards lack.
 pub(super) struct DevicesView {
-    pub(super) class: &'static str,
-    pub(super) word: &'static str,
-    pub(super) source: &'static str,
     pub(super) notes: Vec<String>,
     pub(super) lacking: Vec<i32>,
 }
 
 impl DevicesView {
-    /// The devices pane's status from `reports`, the cards' ordinals where
-    /// the report reads, and the devices `kept`. The cards are the report's,
-    /// as the box's members are, so where it does not read no card is
-    /// offered and the pane names why.
+    /// From `reports`, the cards' ordinals where the report reads, and the
+    /// devices `kept`. The cards are the report's, as the box's members
+    /// are, so where it does not read no card is offered and the step names
+    /// why.
     fn of(reports: &Reports, ordinals: Option<&[i32]>, kept: &[i32]) -> DevicesView {
-        match ordinals {
-            Some(ordinals) => DevicesView {
-                class: "ok",
-                word: "read",
-                source: "the report",
+        if let Some(ordinals) = ordinals {
+            return DevicesView {
                 notes: Vec::new(),
                 lacking: kept
                     .iter()
                     .copied()
                     .filter(|n| !ordinals.contains(n))
                     .collect(),
-            },
-            None => {
-                let (class, word, unread) = match &reports.report {
-                    Report::Refused { refused, .. } => (
-                        "fail",
-                        "refused",
-                        Some(format!(
-                            "The report is refused for cause {}: {}, so no card is offered.",
-                            refused.cause.number(),
-                            refused.cause.words()
-                        )),
-                    ),
-                    Report::Waiting | Report::Read { .. } => ("blocked", "Blocked", None),
-                };
-                let kept_stand = (!kept.is_empty()).then(|| {
-                    format!(
-                        "The kept devices, card{} {}, stand as stored, and a save here leaves them; Confirm checks them once a report reads.",
-                        if kept.len() == 1 { "" } else { "s" },
-                        kept.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")
-                    )
-                });
-                DevicesView {
-                    class,
-                    word,
-                    source: "the box's report",
-                    notes: unread.into_iter().chain(kept_stand).collect(),
-                    lacking: Vec::new(),
-                }
-            }
+            };
+        }
+        let unread = match &reports.report {
+            Report::Refused { refused, .. } => Some(format!(
+                "The report is refused for cause {}: {}, so no card is offered.",
+                refused.cause.number(),
+                refused.cause.words()
+            )),
+            Report::Waiting | Report::Read { .. } => None,
+        };
+        let kept_stand = (!kept.is_empty()).then(|| {
+            format!(
+                "The kept devices, card{} {}, stand as stored, and a save here leaves them; the build checks them once a report reads.",
+                if kept.len() == 1 { "" } else { "s" },
+                kept.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")
+            )
+        });
+        DevicesView {
+            notes: unread.into_iter().chain(kept_stand).collect(),
+            lacking: Vec::new(),
         }
     }
 }

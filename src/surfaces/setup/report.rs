@@ -261,7 +261,7 @@ impl DrivesBody {
                         vec![Judgment::of(
                             "fail",
                             "not mounted",
-                            "Confirm holds until the box mounts it.",
+                            "The build holds until the box mounts it.",
                         )],
                     ),
                     Mount::Mounted {

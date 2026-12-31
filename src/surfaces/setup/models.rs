@@ -50,8 +50,7 @@ use serde::Deserialize;
 use super::refusal::{Here, on_the_page};
 use super::workbench::Step;
 use super::{
-    Frame, MALFORMED_SETUP, Page, Seams, admin_read, declaration_state, frame, landed, step_moved,
-    when,
+    Frame, MALFORMED_SETUP, Seams, admin_read, declaration_state, frame, landed, step_moved, when,
 };
 use crate::gguf::{self, Header, KvHeads};
 use crate::hugging_face::cache::Cache;
@@ -1192,7 +1191,7 @@ async fn pulls_view(
         let waiting_for = pull.as_ref().and_then(|p| p.waiting_for.clone());
         let note = match row.pull_state.as_str() {
             _ if checking => Some(
-                "found on this server, nothing to download: its SHA-256 is being checked, and Confirm waits for the check".to_owned(),
+                "found on this server, nothing to download: its SHA-256 is being checked, and the build waits for the check".to_owned(),
             ),
             // **What a queued pull waits for** (the fix round of
             // 2026-11-29): space or another's file, as the dispatcher wrote
@@ -1298,7 +1297,7 @@ async fn pulls_view(
                         crate::gguf::precision(n)
                     ),
                     None => format!(
-                        "{} (file type {n}), read from the verified download's own header. The serving decode binding admits {} alone, so Confirm refuses this base: pick another",
+                        "{} (file type {n}), read from the verified download's own header. The serving decode binding admits {} alone, so the build refuses this base: pick another",
                         crate::gguf::precision(n),
                         FileType::list()
                     ),

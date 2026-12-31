@@ -293,10 +293,9 @@ impl std::fmt::Display for Refusal {
                 "the setup is confirmed, and a confirmed setup never changes"
             ),
             Refusal::Unplaceable(why) => write!(f, "the placement is not kept: {why}"),
-            Refusal::Unconfirmable(why) => write!(
-                f,
-                "Confirm stands only where every member is read, and it waits on these: {why}. Nothing was written"
-            ),
+            Refusal::Unconfirmable(why) => {
+                write!(f, "the build waits on these: {why}. Nothing was written")
+            }
             Refusal::SetupUnpaired => write!(
                 f,
                 "the setup's box is not paired, and its declaration opens once it is: pair it on its own Pair page, which the Workbench's Pair step lists"
@@ -307,11 +306,11 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::AdminLinkDown => write!(
                 f,
-                "the agent's admin link is down, so the model cannot be copied onto its models disk: Confirm again once admin-con is connected. Nothing was written"
+                "the agent's admin link is down, so the model cannot be copied onto its models disk: press Build it again once admin-con is connected. Nothing was written"
             ),
             Refusal::TransferNotOffered(word) => write!(
                 f,
-                "the agent's admin-con takes no transfer: {}. Set its models directory and restart it, then Confirm again: Confirm writes the tuple only through the transfer, which finds a file already copied there by hand with `admin-con setup pull` at the appliance's console and moves no byte of it. Nothing was written",
+                "the agent's admin-con takes no transfer: {}. Set its models directory and restart it, then press Build it again: the build copies the model only through that transfer, which finds a file already copied there by hand with `admin-con setup pull` at the appliance's console and moves no byte of it. Nothing was written",
                 no_transfer_words(word.as_deref())
             ),
             Refusal::TransferRunning => write!(
@@ -324,7 +323,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::TransferFailed(why) => write!(
                 f,
-                "the model's copy onto the agent's models disk did not finish: {why}. The setup stays open; Confirm again resumes the copy and skips every file already right"
+                "the model's copy onto the agent's models disk did not finish: {why}. The setup stays open: Build it again resumes the copy and skips every file already right"
             ),
         }
     }

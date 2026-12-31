@@ -1687,6 +1687,7 @@ async fn loading(
             said,
             progress: None,
             unload: unload.clone().filter(|_| state == PartState::Failed),
+            grants: None,
         }
     };
     let mut line = Part {

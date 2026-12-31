@@ -92,7 +92,7 @@ pub const BAND_UNLIT: &str = "The band from State back to the loop lights when t
 pub const NOT_IN_THIS_VERSION: [&str; 3] = [
     "The agent's own filter may copy rows to its tables. This page leaves that out so far: it marks no event as caught, counts no copied row, and lists none of the filter's rules.",
     "The loop's text and the schema are edited here: a table's rows, the prompt and the declared entries are edited on the database pages until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
-    "After Confirm, the appliance makes the agent by itself, and the Workbench waits for it.",
+    "Once Build it is pressed, the appliance makes the agent by itself, and the Workbench waits for it.",
 ];
 
 /// What the chat says of itself: what it holds and where a turn goes.

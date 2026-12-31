@@ -620,9 +620,13 @@ async fn the_model_pages_address_leads_to_the_workbench_and_writes_nothing() {
     }
 
     let decoder = || pick("1", "decoder", "org/lone", "lone.gguf", None);
-    let (status, headers, body) = send_as(&rig.app, "POST", &old, Some(decoder()), &ada).await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(headers[header::LOCATION], step.as_str());
+    // The role is read as the pick reads it, the spaces around it dropped.
+    let spaced = pick("1", " decoder ", "org/lone", "lone.gguf", None);
+    for form in [decoder(), spaced] {
+        let (status, headers, body) = send_as(&rig.app, "POST", &old, Some(form), &ada).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        assert_eq!(headers[header::LOCATION], step.as_str());
+    }
     let (status, headers, body) =
         crate::setup_refusal_tests::send_htmx(&rig.app, &old, decoder(), &ada).await;
     assert_eq!(status, StatusCode::OK, "{body}");

@@ -641,7 +641,9 @@ pub(super) async fn drawn(
 
 /// Whether a pick's form is the old model page's, a decoder's.
 fn of_a_decoder(fields: &[(String, String)]) -> bool {
-    fields.iter().any(|(k, v)| k == "role" && v == "decoder")
+    fields
+        .iter()
+        .any(|(k, v)| k == "role" && v.trim() == "decoder")
 }
 
 async fn page(

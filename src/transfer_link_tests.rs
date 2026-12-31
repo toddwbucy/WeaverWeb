@@ -569,16 +569,14 @@ async fn no_transfer_is_asked_of_a_connection_whose_teardown_began() {
 #[tokio::test]
 async fn a_transfers_ticker_ends_with_it() {
     use crate::link::admin_con::AdminConConfig;
+    use crate::link::client::{Connect, Incoming, Link};
     use crate::link::transfer_box::TransferSlot;
     let (_fake, base) = crate::setup_models_tests::fake().await;
     let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
         return;
     };
     let s = rig.store();
-    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
-    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
-    let (transfer, _end) = asked(&rig, &agent, &fingerprint, &setup).await;
-    let (_, ticket, described) = next_transfer(&mut con).await;
+    let (agent, fingerprint, _) = the_box(s, on_box.path()).await;
     let models = crate::test_dir::tempdir().unwrap();
     let slot = TransferSlot::paced(
         Some(models.path().to_path_buf()),
@@ -591,9 +589,34 @@ async fn a_transfers_ticker_ends_with_it() {
     .unwrap()
     .link;
     slot.at_hello(&link).unwrap();
+    // The connectors' own connection, whose write path the transfer is given.
+    let hello = FromClient::Hello {
+        agent: link.agent.clone(),
+        plane: Plane::Admin,
+        tail: None,
+        ceiling: Some(vec!["load".to_owned()]),
+        door: Some(false),
+        capabilities: Some(vec![capability::TRANSFER.to_owned()]),
+        no_transfer: None,
+        uid: None,
+    };
+    let dialed = Link::new(link).unwrap().connect(hello).await;
+    let Connect::Admitted(mut con) = dialed else {
+        panic!("the hello was not taken");
+    };
+    let (transfer, _end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (ticket, described) = loop {
+        match con.recv().await {
+            Incoming::Frame(ToClient::Transfer {
+                ticket, described, ..
+            }) => break (ticket, described),
+            Incoming::Frame(_) => {}
+            _ => panic!("no transfer frame came"),
+        }
+    };
     let hold = rig.listener().read_hold();
     hold.keep_all();
-    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let tx = con.sender().unwrap();
     slot.start(tx, transfer, ticket, *described).await;
     let until = tokio::time::Instant::now() + Duration::from_secs(10);
     while hold.arrived() == 0 {
@@ -604,16 +627,15 @@ async fn a_transfers_ticker_ends_with_it() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     slot.end();
-    let closed = tokio::time::timeout(Duration::from_secs(5), async {
-        while rx.recv().await.is_some() {}
-    })
-    .await;
+    // The writer ends once its last sender is gone, or at the bound.
+    let began = tokio::time::Instant::now();
+    con.close_within(Duration::from_secs(5)).await;
+    let closed = began.elapsed() < Duration::from_secs(5);
     hold.open();
     assert!(
-        closed.is_ok(),
+        closed,
         "a sender of the connection's write path outlived its transfer"
     );
-    drop(con);
 }
 
 /// **admin-con's end is landed before Confirm hears it, and `done` only

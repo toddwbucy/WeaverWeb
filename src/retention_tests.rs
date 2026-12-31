@@ -16,9 +16,9 @@ use crate::store::catch::{Packed, RunDrop, RunRow};
 use crate::store::pack::{NewPack, draw_pack_id};
 use crate::store::retention::change;
 use crate::store::trace_setting::Changed;
-use crate::surfaces::retention::{KEEPS_FOR_TEST, named};
+use crate::surfaces::retention::named;
 use crate::trace_facts::{Replay, ReplayKind, Reset, RunFacts};
-use crate::verbs_tests::{Operated, operated};
+use crate::verbs_tests::{Operated, operated, operated_saying, readmitted_admin};
 
 const FEED: &str = "tf-00000000000000c1";
 
@@ -517,7 +517,7 @@ async fn the_page_says_what_a_time_would_pack() {
     for said in [
         "With 30 days, the next pack holds 2 runs, 2.00 MiB before they are compressed.",
         "<td class=\"mono\">run-22</td><td>No later run of its line",
-        "This needs a newer agent.",
+        "This needs a newer agent, or its admin does not grant it.",
         "<button type=\"submit\" disabled>Pack traces older than 30 days</button>",
     ] {
         assert!(asked.contains(said), "{said}: {asked}");
@@ -528,7 +528,6 @@ async fn the_page_says_what_a_time_would_pack() {
         "{some}"
     );
     assert!(some.contains("2 runs are not old enough."), "{some}");
-    KEEPS_FOR_TEST.with(|keeps| keeps.set(true));
     sqlx::query(
         "UPDATE agent SET gate_state = 'revoked', admin_state = 'revoked' WHERE agent_id = $1",
     )
@@ -544,7 +543,6 @@ async fn the_page_says_what_a_time_would_pack() {
         .execute(&o.rig.store().pool)
         .await
         .unwrap();
-    KEEPS_FOR_TEST.with(|keeps| keeps.set(false));
     for wrong in ["0", "x", "1.5", "36501", ""] {
         let page = page(&o, &o.bea_session, &format!("?days={wrong}")).await;
         assert!(page.contains("Write a number of whole days"), "{wrong}");
@@ -625,11 +623,11 @@ async fn the_page_says_what_a_time_would_pack() {
 /// conforms: web-the-days-before-a-pack-are-an-operators
 #[tokio::test]
 async fn the_days_are_an_operators() {
-    let Some(o) = operated(&["show"]).await else {
+    let states = [crate::link::frames::capability::KEEP];
+    let Some(mut o) = operated_saying(&["show", "keep-save-points"], &states).await else {
         return;
     };
     let agent = three_runs(&o).await;
-    KEEPS_FOR_TEST.with(|keeps| keeps.set(true));
     let s = o.rig.store();
     for fields in [
         &[("version", "x"), ("days", "30")][..],
@@ -693,7 +691,8 @@ async fn the_days_are_an_operators() {
     assert!(matches!(gone, Changed::AuthorityGone));
 
     // A time that is set and cannot act says so.
-    KEEPS_FOR_TEST.with(|keeps| keeps.set(false));
+    o.admin_con.shut().await;
+    o.admin_con = readmitted_admin(&o.admin_config, &["show"]).await;
     let idle = page(&o, &o.bea_session, "").await;
     assert!(idle.contains("Set to 30 days by bea at "), "{idle}");
     assert!(!idle.contains("are packed. Set by"), "{idle}");

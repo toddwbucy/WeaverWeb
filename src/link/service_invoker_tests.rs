@@ -318,13 +318,16 @@ async fn an_install_leaves_out_a_rules_table_and_an_entry_of_it_refuses() {
     file.tables
         .push(crate::schema_file::fixed::shape("routes").unwrap().table());
     let schema = crate::schema_file::write::write(&file).into_bytes();
-    let done = tokio::time::timeout(
-        SOON,
-        invoker.lay_schema(AGENT, &sha(&schema), 1, "file", &schema, &person()),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let lay = weaver_connectors::link::schema_lay::SchemaLay::judged(
+        sha(&schema),
+        1,
+        "file".to_owned(),
+        schema,
+    );
+    let done = tokio::time::timeout(SOON, invoker.lay_schema(AGENT, &lay.unwrap(), &person()))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(done.exit_code, Some(0), "{done:?}");
     let install = |bytes: Vec<u8>| {
         let invoker = invoker.clone();

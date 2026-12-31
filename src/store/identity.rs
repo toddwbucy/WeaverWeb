@@ -35,8 +35,9 @@ pub const IDENTITY_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverid");
 /// held turn's two answers at its version 9 (the contract's section 8.17;
 /// migration `0076`), and the faces' three lines at its versions 9 and 10
 /// (its sections 8.18, 8.19 and 8.9; migration `0079`), and a replay at its
-/// version 13 (its section 8.21; migration `0093`).
-pub const VOCABULARY: [&str; 23] = [
+/// version 13 (its section 8.21; migration `0093`), and what the agent keeps
+/// at its version 14 (its section 8.22; migration `0098`).
+pub const VOCABULARY: [&str; 24] = [
     "show",
     "validate",
     "load",
@@ -60,6 +61,7 @@ pub const VOCABULARY: [&str; 23] = [
     "set-conversation",
     "remove-loop",
     "replay",
+    "keep-save-points",
 ];
 
 /// **A held turn's two answers** (the operator contract's section 8.17):
@@ -84,6 +86,13 @@ pub const FACE_LINES: [&str; 3] = ["install-tables", "set-conversation", "remove
 /// the agent is down; asked only by its own frame, of a connection that stated
 /// `replay`, never among the agent page's plain lifecycle forms.
 pub const REPLAY_LINES: [&str; 1] = ["replay"];
+
+/// **What the agent keeps of its save points** (Spec 7.13; migration `0098`):
+/// in the vocabulary and the `operator` role, never `observer`'s, since a
+/// smaller number lets the agent remove save points; asked only by its own
+/// frame, of a connection that stated `keep`, never among the agent page's
+/// plain lifecycle forms.
+pub const KEEP_LINES: [&str; 1] = ["keep-save-points"];
 
 /// **The model's check** (Spec 7.6, 6.2): in the vocabulary and the
 /// `operator` role, and asked only from Confirm's pane once the setup is

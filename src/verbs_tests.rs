@@ -2603,6 +2603,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         .chain(crate::store::identity::HOLD_LINES)
         .chain(crate::store::identity::FACE_LINES)
         .chain(crate::store::identity::REPLAY_LINES)
+        .chain(crate::store::identity::KEEP_LINES)
         .collect();
     for &line in &posted {
         assert!(

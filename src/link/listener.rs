@@ -51,7 +51,7 @@ use crate::alerting::{Alerts, Failure};
 #[cfg(test)]
 use crate::deadline::hold::{self, Point};
 use crate::deadline::{self, Passed};
-use crate::link::admin_service::{self, OnFull};
+use crate::link::admin_service::{self, KeepAsk, OnFull};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
     FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal,
@@ -59,6 +59,7 @@ use crate::link::frames::{
     VerbFault, VerbOutcome, WireBytes, capability, no_transfer,
 };
 use crate::link::held_turn::HeldTurnAnswer;
+use crate::link::keeping::{self, PersonKeeps};
 use crate::link::prompt_box::{PromptBack, PromptInstall, SaveName, SavePoints, SavePointsBack};
 use crate::link::register::{
     ConstituentsWrite, CredentialState, Observation, REVOCATION_CHANNEL, TransitionWrite,
@@ -620,6 +621,10 @@ struct LiveConnection {
     /// **Whether it takes one that plays on** (Spec 7.16): its hello stated
     /// [`capability::PLAY_ON`], which admin-con states beside `replay`.
     plays_on: bool,
+    /// **Whether this connection takes what the agent keeps** (Spec 7.13): its
+    /// hello stated [`capability::KEEP`], which admin-con states only where
+    /// its service opened at the operator contract's version 14.
+    keeps_points: bool,
     /// **The replays' streams on their way over this connection** (Spec
     /// 7.16), gone with it.
     crossings: Crossings,
@@ -674,7 +679,7 @@ impl LiveConnection {
         use crate::link::admin_service as service;
         // Version 0 names the eight alone.
         let mut lines = service::lines(0);
-        let groups: [(bool, &[&str]); 9] = [
+        let groups: [(bool, &[&str]); 10] = [
             (self.loops, &service::LOOP_LINES),
             (self.gates, &service::GATE_LINES),
             (self.prompts, &service::PROMPT_LINES),
@@ -684,6 +689,7 @@ impl LiveConnection {
             (self.moves, &service::MOVE_LINES),
             (self.named, &service::NAMED_LINES),
             (self.replays, &service::REPLAY_LINES),
+            (self.keeps_points, &service::KEEP_LINES),
             (
                 self.holds,
                 &["release-turn", "refuse-turn", "install-tables"],
@@ -750,6 +756,8 @@ enum Expect {
     SavePoints,
     /// `restore_named`, whose `name` or `save_point` is the value asked.
     RestoredNamed(String),
+    /// `save_points_kept`, the state after the ask, or `save_point_not_here`.
+    Keeps(KeepAsk),
     /// `state_seeded`, naming the prompt's digest and length sent, a save
     /// point, and each entry's key, digest and length, in the order sent.
     StateSeeded {
@@ -1164,6 +1172,9 @@ pub enum Act {
     /// **A recorded run fed to the agent again** (Spec 7.16; section 8.21,
     /// version 13), by `replay`: the ask alone, its stream after it in parts.
     Replay(ReplayAsk),
+    /// **What the agent keeps** (Spec 7.13; section 8.22, version 14), by
+    /// `keep-save-points`: the number of save points, or a person's mark.
+    KeepSavePoints(PersonKeeps),
 }
 
 /// **A channel's conversation to set** (Spec 7.12; the contract's section
@@ -1271,6 +1282,8 @@ enum Needs {
     /// A replay (Spec 7.16), and one that plays on.
     Replay,
     PlayOn,
+    /// What the agent keeps (Spec 7.13).
+    Keep,
 }
 
 /// **The console's answer to gate-con's request** (Spec 7.4, 8.2): the
@@ -1516,7 +1529,8 @@ impl Act {
             | Act::RemoveLoop(..)
             | Act::SetConversation(_)
             | Act::InstallTables(_)
-            | Act::Replay(_) => Plane::Admin,
+            | Act::Replay(_)
+            | Act::KeepSavePoints(_) => Plane::Admin,
             Act::Turn(_) => Plane::Gate,
         }
     }
@@ -1560,6 +1574,7 @@ impl Act {
                 session: ask.stream().stands_under().to_owned(),
                 plays_on: ask.plays_on(),
             },
+            Act::KeepSavePoints(keeps) => Expect::Keeps(keeps.ask().clone()),
             Act::GateRequest => Expect::GateRequest,
             Act::GateAdopt(_) => Expect::GateAdopted,
             Act::InstallPrompt(install) => {
@@ -1616,7 +1631,7 @@ impl Act {
     /// `install-state` do (Spec 7.9), and version 9's three lines (the
     /// contract's sections 8.17 and 8.18). A plain `restore` stays a verb.
     fn is_typed_line_as_verb(&self) -> bool {
-        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables" | "set-conversation" | "remove-loop" | "replay"))
+        matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables" | "set-conversation" | "remove-loop" | "replay" | "keep-save-points"))
     }
 
     /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
@@ -1637,6 +1652,7 @@ impl Act {
             Act::SetConversation(_) => Some(Needs::Conversation),
             Act::Replay(ask) if ask.plays_on() => Some(Needs::PlayOn),
             Act::Replay(_) => Some(Needs::Replay),
+            Act::KeepSavePoints(_) => Some(Needs::Keep),
             _ => None,
         }
     }
@@ -1694,6 +1710,7 @@ impl Act {
             }
             Act::HeldTurn(held, _) => Some(Beside::Held(held.clone())),
             Act::Replay(ask) => Some(Beside::Replay(ask.clone())),
+            Act::KeepSavePoints(keeps) => Some(Beside::Keep(keeps.ask().clone())),
             _ => None,
         }
     }
@@ -1722,6 +1739,7 @@ impl Act {
             Act::SetConversation(_) => "set-conversation",
             Act::InstallTables(_) => "install-tables",
             Act::Replay(_) => "replay",
+            Act::KeepSavePoints(_) => keeping::LINE,
         }
     }
 
@@ -1824,6 +1842,13 @@ impl Act {
                 Principal::Person {
                     person_id: person_id.to_owned(),
                 },
+            ),
+            Act::KeepSavePoints(keeps) => keep_frame(
+                id,
+                Principal::Person {
+                    person_id: person_id.to_owned(),
+                },
+                keeps.ask().clone(),
             ),
             Act::GateRequest => ToClient::GateRequest {
                 id,
@@ -1965,6 +1990,25 @@ enum Beside {
     /// A replay: the run and the turn, the second trace's name, and the
     /// stream's size and digest, never its text.
     Replay(ReplayAsk),
+    /// What the agent is to keep: the number, or the mark.
+    Keep(KeepAsk),
+}
+
+/// The one frame of a [`KeepAsk`].
+fn keep_frame(id: u64, principal: Principal, asked: KeepAsk) -> ToClient {
+    let (mut keep, mut mark, mut unmark) = (None, None, None);
+    match asked {
+        KeepAsk::Keep(number) => keep = Some(number),
+        KeepAsk::Mark(put) => mark = Some(put),
+        KeepAsk::Unmark(off) => unmark = Some(off),
+    }
+    ToClient::KeepSavePoints {
+        id,
+        principal,
+        keep,
+        mark,
+        unmark,
+    }
 }
 
 /// **What a person's answer to a held turn came to** within the page's
@@ -2207,17 +2251,7 @@ impl Enqueued {
     /// (Spec 7.5): at exit 0 the lines, judged at the door and read again
     /// here; admin's refusal at exit 1.
     pub async fn save_points(self) -> Result<SavePointsBack, VerbError> {
-        let outcome = self.answer().await?;
-        if outcome.exit_code != Some(0) {
-            return Ok(SavePointsBack::Refused(outcome));
-        }
-        match outcome.answer.as_ref().map(SavePoints::of) {
-            Some(Ok(listed)) => Ok(SavePointsBack::Listed(listed)),
-            Some(Err(why)) => Err(VerbError::Server(why.to_owned())),
-            None => Err(VerbError::Server(
-                "the listing carries no answer object".into(),
-            )),
-        }
+        SavePointsBack::of(self.answer().await?)
     }
 
     /// The gate's close of a turn, or why there is none.
@@ -2433,13 +2467,13 @@ impl Drop for FirstWaits {
 type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 /// The most verbs a ceiling may name, and the longest name: the hello is
-/// bounded like every frame's content (Spec 8). Twenty-four, every line a
-/// grants answer may name at the operator contract's version 13 (its
-/// section 8.21), which admin-con speaks; a test pins the two
+/// bounded like every frame's content (Spec 8). Twenty-five, every line a
+/// grants answer may name at the operator contract's version 14 (its
+/// section 8.22), which admin-con speaks; a test pins the two
 /// together, so a later version's lines move it in the same act. A bound
 /// that loosens refuses no hello it admitted before, and no stored row
 /// holds it.
-pub(crate) const CEILING_BOUND: usize = 24;
+pub(crate) const CEILING_BOUND: usize = 25;
 const VERB_NAME_BOUND: usize = 32;
 
 /// What landing a verb's answer did: wrote an observation on the row,
@@ -3722,6 +3756,19 @@ impl Listener {
             .map(|c| c.replays && c.plays_on)
     }
 
+    /// **Whether the agent keeps save points by an ask of ours** (Spec 7.13):
+    /// its hello stated [`capability::KEEP`] and its ceiling carries the line.
+    /// `None` where no admitted admin connection stands.
+    pub fn takes_keeps(&self, agent: &AgentId) -> Option<bool> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Admin))
+            .filter(|c| c.ready)
+            .map(|c| {
+                let ceiling = c.ceiling.as_deref();
+                c.keeps_points && ceiling.is_some_and(|set| set.contains(keeping::LINE))
+            })
+    }
+
     /// **The first message of a talk that plays on has not gone yet**, for as
     /// long as what is given here is kept.
     pub(crate) fn first_waits(&self, agent: &AgentId) -> FirstWaits {
@@ -4571,8 +4618,12 @@ impl Listener {
         // no grant on an agent raises nothing on it. Not an authorization
         // refusal either, which is the audit's, and not a shed request,
         // which by design leaves no trace. NotConnected, Busy,
-        // OutsideCeiling and Lost are reached only past the check.
+        // OutsideCeiling and Lost are reached only past the check. An agent
+        // that takes no ask of what it keeps is no fault (Spec 7.13).
+        let takes_none =
+            subject == keeping::LINE && matches!(&asked, Err(VerbError::OutsideCeiling { .. }));
         let raises = authorized
+            && !takes_none
             && matches!(
                 &asked,
                 Err(VerbError::NotConnected
@@ -5029,15 +5080,24 @@ impl Listener {
     /// first record's the server.
     async fn ask_verb(&self, agent: &AgentId, verb: &str) -> Result<VerbOutcome, VerbError> {
         let v = verb.to_owned();
-        match self
-            .inner
-            .ask(agent, verb, audit::Principal::Server, |id| ToClient::Verb {
-                id,
-                verb: v,
-                principal: Principal::Server,
-            })
-            .await
-        {
+        let frame = |id| ToClient::Verb {
+            id,
+            verb: v,
+            principal: Principal::Server,
+        };
+        self.ask_own(agent, verb, frame, Expect::Nothing).await
+    }
+
+    /// An ask of the server's own, answered by a `verb` frame.
+    async fn ask_own(
+        &self,
+        agent: &AgentId,
+        verb: &str,
+        frame: impl FnOnce(u64) -> ToClient,
+        expects: Expect,
+    ) -> Result<VerbOutcome, VerbError> {
+        let principal = audit::Principal::Server;
+        match self.inner.ask(agent, verb, principal, frame, expects).await {
             Ok(FromClient::Verb {
                 outcome: Some(o), ..
             }) => Ok(o),
@@ -5050,6 +5110,43 @@ impl Listener {
             Err(AskError::Audit) => Err(VerbError::Audit),
             _ => Err(VerbError::NotConnected),
         }
+    }
+
+    /// **The server's mark for a pack, or its lifting** (Spec 7.13), its first
+    /// record the server's, whose answer is waited for `within`. An agent that
+    /// takes no such ask is not connected for it.
+    pub(super) async fn keep_as_server(
+        &self,
+        agent: &AgentId,
+        asked: KeepAsk,
+        within: Duration,
+    ) -> Result<VerbOutcome, VerbError> {
+        if self.takes_keeps(agent) != Some(true) {
+            return Err(VerbError::NotConnected);
+        }
+        let expects = Expect::Keeps(asked.clone());
+        let frame = |id| keep_frame(id, Principal::Server, asked);
+        let answer = self.ask_own(agent, keeping::LINE, frame, expects);
+        let answer = tokio::time::timeout(within, answer).await;
+        answer.unwrap_or(Err(VerbError::Unanswered))
+    }
+
+    /// **The server's listing of the save points** (Spec 7.13), on the same
+    /// terms with `list-save-points`.
+    pub(super) async fn save_points_as_server(
+        &self,
+        agent: &AgentId,
+        within: Duration,
+    ) -> Result<SavePointsBack, VerbError> {
+        const LIST: &str = "list-save-points";
+        let frame = |id| ToClient::Verb {
+            id,
+            verb: LIST.to_owned(),
+            principal: Principal::Server,
+        };
+        let answer = self.ask_own(agent, LIST, frame, Expect::SavePoints);
+        let answer = tokio::time::timeout(within, answer).await;
+        SavePointsBack::of(answer.unwrap_or(Err(VerbError::Unanswered))?)
     }
 }
 
@@ -5275,6 +5372,7 @@ impl Inner {
         verb: &str,
         principal: audit::Principal<'_>,
         make: impl FnOnce(u64) -> ToClient,
+        expects: Expect,
     ) -> Result<FromClient, AskError> {
         // **The ceiling is the live connection's own**, checked under the
         // same lock that found the connection (Spec 8).
@@ -5287,7 +5385,7 @@ impl Inner {
             }
         };
         let enqueued = self
-            .enqueue(agent, verb, principal, admits, make, false)
+            .enqueue(agent, verb, principal, admits, make, expects)
             .await?;
         // Enqueued: from here an ended connection leaves the ask's outcome
         // unknown rather than never sent.
@@ -5306,8 +5404,9 @@ impl Inner {
         principal: audit::Principal<'_>,
         admits: impl FnOnce(&LiveConnection) -> Result<(), AskError>,
         make: impl FnOnce(u64) -> ToClient,
-        trace_asked: bool,
+        expects: Expect,
     ) -> Result<AskEnqueued, AskError> {
+        let trace_asked = verb == TRACE_FULL;
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
         let plane = Plane::Admin;
         // **Checked before any record**: no ready connection, or a verb
@@ -5336,6 +5435,23 @@ impl Inner {
             }
         };
         let first = unsent.first.clone();
+        // **What is asked to be kept stands beside its first record** (Spec
+        // 7.13), before its frame.
+        if let (Expect::Keeps(asked), Some(first)) = (&expects, &first) {
+            let until = tokio::time::Instant::now() + self.silence;
+            let recorded = self.store.record_keep(first, agent, None, asked);
+            let why = match deadline::before(recorded, until).await {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(format!("{e:#}")),
+                Err(Passed) => Some("not within the bound".to_owned()),
+            };
+            if let Some(why) = why {
+                tracing::error!(
+                    "{agent}: the record beside {verb} {first} could not be written, nothing asked: {why}"
+                );
+                return Err(AskError::Audit);
+            }
+        }
         // **A `trace_full` is written on the agent's row before its frame**
         // (Spec 7.11), so no landing of it, a fault at once among them,
         // meets a row that does not name it. A row that cannot be written
@@ -5372,7 +5488,7 @@ impl Inner {
                             first: first.clone(),
                             principal: "server".to_owned(),
                             at: Utc::now(),
-                            expects: Expect::Nothing,
+                            expects: expects.clone(),
                             keeps: None,
                         },
                     );
@@ -5506,7 +5622,7 @@ impl Inner {
                         on_full,
                         buffer,
                     },
-                    true,
+                    Expect::Nothing,
                 )
                 .await
             }
@@ -6032,6 +6148,13 @@ impl Inner {
                     )
                     .await
                 }
+                Beside::Keep(asked) => {
+                    deadline::before(
+                        self.store.record_keep(first, agent, Some(person), asked),
+                        deadline,
+                    )
+                    .await
+                }
                 Beside::Replay(ask) => {
                     deadline::before(
                         self.store
@@ -6425,6 +6548,17 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the capability of playing on".into(),
+            ));
+        }
+        // **What the agent keeps only of a connection that stated `keep`**
+        // (Spec 7.13): a service below version 14 has no such line.
+        if needs == Some(Needs::Keep) && !conn.keeps_points {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con did not state the keep capability".into(),
             ));
         }
         let Claimant { ask, person, at } = claimant;
@@ -7488,6 +7622,17 @@ impl PromptAnswer {
     }
 }
 
+/// **A fault that says its verb was not run**: any other leaves it unknown.
+pub(crate) fn never_ran(fault: &VerbFault) -> bool {
+    [
+        VerbFault::BUSY,
+        VerbFault::NOT_STARTED,
+        VerbFault::OUTSIDE_CEILING,
+        VerbFault::NOT_GRANTED,
+    ]
+    .contains(&fault.kind.as_str())
+}
+
 impl Answer {
     /// **The door**: a verb frame checked against the contract and the ask
     /// it answers, the verb asked and the connection's agent, or why it is
@@ -7661,6 +7806,10 @@ impl Answer {
                     Err("its answer does not name the held turn asked by the answer asked")
                 }
             }
+            Expect::Keeps(asked) => match answer {
+                Some(answer) => keeping::answers(asked, answer),
+                None => Err("its outcome carries no answer object"),
+            },
             Expect::SavePoints => match answer {
                 Some(answer) => SavePoints::of(answer).map(|_| ()),
                 None => Err("its outcome carries no answer object"),
@@ -7804,19 +7953,13 @@ impl Answer {
     /// alone, which is the audit's "unknown", as where the connection ends
     /// with the frame in flight.
     fn audited(&self) -> Option<bool> {
-        const NEVER_RAN: [&str; 4] = [
-            VerbFault::BUSY,
-            VerbFault::NOT_STARTED,
-            VerbFault::OUTSIDE_CEILING,
-            VerbFault::NOT_GRANTED,
-        ];
         match self {
             Answer::Outcome(outcome) => match outcome.exit_code {
                 Some(0) => Some(true),
                 Some(1) => Some(false),
                 _ => None,
             },
-            Answer::Fault(fault) if NEVER_RAN.contains(&fault.kind.as_str()) => Some(false),
+            Answer::Fault(fault) if never_ran(fault) => Some(false),
             Answer::Fault(_) => None,
         }
     }
@@ -8104,7 +8247,7 @@ const GATE_ENTRY_SOURCES: [&str; 1] = ["gate-con"];
 /// floor's own rule, and `replaying` of the operator contract's section
 /// 8.21: a box line whose outcome is one of these is a success
 /// and the log's alone, and any other is a refusal.
-const ANSWER_KINDS: [&str; 15] = [
+const ANSWER_KINDS: [&str; 17] = [
     "ready",
     "left",
     "save_point_taken",
@@ -8120,6 +8263,8 @@ const ANSWER_KINDS: [&str; 15] = [
     "in_transition",
     "state",
     "replaying",
+    "save_points_kept",
+    "save_point_not_here",
 ];
 
 /// What an entry is, as the door checked it.
@@ -9881,6 +10026,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::PLAY_ON));
+    let keeps_points = plane == Plane::Admin
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::KEEP));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -9957,6 +10106,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         named,
                         replays,
                         plays_on,
+                        keeps_points,
                         crossings: crossings.clone(),
                         feeds,
                         takes_transfer,
@@ -11173,7 +11323,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // **A failed or unknown outcome is an alert**, and a
                     // refusal that could lose data a prompt or an
                     // explaining alert, raised without waiting (Spec 2.14).
-                    if let Some(raised) = answer.raised(&verb) {
+                    let said = match &answer {
+                        Answer::Outcome(outcome) => outcome.answer.as_ref(),
+                        Answer::Fault(_) => None,
+                    };
+                    let quiet =
+                        verb == keeping::LINE && keeping::quiet(principal == "server", said);
+                    if let Some(raised) = answer.raised(&verb).filter(|_| !quiet) {
                         inner.alerts.raise(failure_of(
                             &agent.agent_id,
                             plane,
@@ -11182,6 +11338,26 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             principal,
                             raised,
                         ));
+                    }
+                    // **What the agent says it keeps** (Spec 7.13), whoever
+                    // asked. One that is not written leaves the last word
+                    // standing, with its time.
+                    if let Answer::Outcome(outcome) = &answer
+                        && let Some(said) = keeping::Said::of(outcome)
+                    {
+                        let written = inner.store.points_said(&agent.agent_id, &said);
+                        let until = tokio::time::Instant::now() + inner.silence;
+                        let why = match deadline::before(written, until).await {
+                            Ok(Ok(())) => None,
+                            Ok(Err(e)) => Some(format!("{e:#}")),
+                            Err(Passed) => Some("not within the bound".to_owned()),
+                        };
+                        if let Some(why) = why {
+                            tracing::error!(
+                                "{}: what it keeps of its save points was not written: {why}",
+                                agent.agent_id
+                            );
+                        }
                     }
                     // The admission's show is bounded by what remains of
                     // its deadline, not by a fresh bound: a show answered

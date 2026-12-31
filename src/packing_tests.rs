@@ -44,7 +44,7 @@ impl Keeper for Agent {
         Box::pin(async { self.kept.clone() })
     }
 
-    fn let_go<'a>(&'a self, _: &'a AgentId, pack: &'a str) -> BoxFuture<'a, bool> {
+    fn let_go<'a>(&'a self, _: &'a AgentId, _: &'a str, pack: &'a str) -> BoxFuture<'a, bool> {
         let asked = ("off".to_owned(), pack.to_owned());
         self.asked.lock().unwrap().push(asked);
         Box::pin(async { self.kept == Kept::Stands })
@@ -808,7 +808,7 @@ async fn a_second_try_leaves_a_sealed_pack_alone() {
             })
         }
 
-        fn let_go<'a>(&'a self, _: &'a AgentId, _: &'a str) -> BoxFuture<'a, bool> {
+        fn let_go<'a>(&'a self, _: &'a AgentId, _: &'a str, _: &'a str) -> BoxFuture<'a, bool> {
             Box::pin(async { false })
         }
     }

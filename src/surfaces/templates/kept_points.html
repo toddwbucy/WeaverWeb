@@ -1,0 +1,53 @@
+{#- **The save points on the agent** (Spec 7.13): how many of its last states it
+    keeps, set in two steps, so the page says what goes before it is asked;
+    and each save point with who marked it. Plain forms alone. -#}
+<section class="pane" id="save-points">
+  <header><h2>Save points on the agent</h2><span class="backing built">built</span><span class="source">the agent's last answer</span></header>
+  <div class="body">
+  {%- if !said.is_empty() %}
+  <p class="status fail" role="alert">{{ said }}</p>
+  {%- endif %}
+  <p>{{ stands }}</p>
+  {%- if !never.is_empty() %}
+  <p class="note">{{ never }}</p>
+  {%- endif %}
+  <p class="note">A conversation can be played on while the save point that it began on stands. A marked save point stays until its last mark is taken off. A pack of old traces marks the one that it ends at.</p>
+  {%- if may %}
+  <form method="get" action="/agents/{{ agent_id }}/trace/store#save-points">
+    <label>Keep the last <input type="text" name="keep" value="{{ field }}" inputmode="numeric" size="5"> states</label>
+    <button type="submit">Show what would go</button>
+  </form>
+  {%- if !wrong.is_empty() %}
+  <p class="status fail" role="alert">{{ wrong }}</p>
+  {%- endif %}
+  {%- if let Some(keep) = asked %}
+  <p>{{ goes }}</p>
+  <form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="keep"><input type="hidden" name="value" value="{{ keep }}"><button type="submit"{% if !never.is_empty() %} disabled{% endif %}>Keep the last {% if *keep == 1 %}state{% else %}{{ keep }} states{% endif %}</button></form>
+  {%- endif %}
+  <form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="list"><button type="submit" class="verb">Ask the agent for its save points</button></form>
+  {%- endif %}
+  {%- if unlisted %}
+  <p>The agent has not listed its save points here yet.</p>
+  {%- else if lines.is_empty() %}
+  <p>The agent has no save point.</p>
+  {%- endif %}
+  {%- if more > 0 %}
+  <p class="note">{{ more }} earlier ones that nobody marked are not shown.</p>
+  {%- endif %}
+  </div>
+  {%- if !lines.is_empty() %}
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Taken</th><th>Save point</th><th>Marked by</th>{% if may %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {%- for point in lines %}
+    <tr><td>{{ point.taken }}</td><td class="mono">{{ point.short }}{% if !point.loadable %} <span class="note">cannot be loaded</span>{% endif %}</td><td>{{ point.marked }}</td>
+      {%- if may %}<td>{% if point.own %}<form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="unmark"><input type="hidden" name="value" value="{{ point.sha256 }}"><button type="submit" class="verb"{% if !never.is_empty() %} disabled{% endif %}>Take the mark off</button></form>{% else if point.loadable %}<form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="mark"><input type="hidden" name="value" value="{{ point.sha256 }}"><button type="submit" class="verb"{% if !never.is_empty() %} disabled{% endif %}>Keep this one</button></form>{% endif %}</td>{% endif -%}
+    </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+  <footer>A person takes off a person's mark alone. The mark of a pack goes when the pack is deleted.</footer>
+</section>

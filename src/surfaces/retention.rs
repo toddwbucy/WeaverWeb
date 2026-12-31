@@ -32,32 +32,25 @@ const MOST: u32 = 36500;
 /// How many of the runs that stay loose the page names.
 const LEFT_SHOWN: usize = 100;
 const RETIRED: &str = "This agent is retired: nothing more is packed.";
-const NEEDS_NEWER: &str = "This needs a newer agent. The agent must be able to keep the save point that a pack ends at, and no agent can do that yet.";
+const NEEDS_NEWER: &str = "This needs a newer agent, or its admin does not grant it. The agent must be able to keep the save point that a pack ends at.";
+const AWAY: &str = "The agent is not connected, so it is not known whether it can keep the save point that a pack ends at.";
 
 /// **Whether the agent can keep a pack's save point** (Spec 7.13), without
-/// which no pack is made and no time is set. The ask is not in WeaverAgent's
-/// contract yet, so none can.
-fn keeps_save_points(_: &Listener, _: &Agent) -> bool {
-    #[cfg(test)]
-    return KEEPS_FOR_TEST.with(|keeps| keeps.get());
-    #[cfg(not(test))]
-    false
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static KEEPS_FOR_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// which no pack is made and no time is set; none where it is not connected.
+pub(crate) fn keeps_save_points(asker: &Listener, id: &AgentId) -> Option<bool> {
+    asker.takes_keeps(id)
 }
 
 /// Why no pack is made of the agent's runs, whatever its time; empty where
 /// one can be.
 fn never(seams: &Seams, row: &Agent) -> &'static str {
     if row.gate.state != CredentialState::Live && row.admin.state != CredentialState::Live {
-        RETIRED
-    } else if keeps_save_points(&seams.asker, row) {
-        ""
-    } else {
-        NEEDS_NEWER
+        return RETIRED;
+    }
+    match keeps_save_points(&seams.asker, &row.agent_id) {
+        Some(true) => "",
+        Some(false) => NEEDS_NEWER,
+        None => AWAY,
     }
 }
 

@@ -2401,7 +2401,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   narrowed or widened left as it stands, an observer's rule granting none;
   and at its version 13 (section 7.16) migration `0093` adds `replay` to
   `operator` alone where it holds exactly `0079`'s twenty-two, on the same
-  rule, an observer's rule granting none; each
+  rule, an observer's rule granting none; and at its version 14 (section
+  7.13) migration `0098` adds `keep-save-points` to `operator` alone where it
+  holds exactly `0093`'s twenty-three, on the same rule; each
   an authored row whose
   verbs the admin may change within the vocabulary above; server-wide,
   `admin`, which governs the connections (the register verbs), the who and
@@ -11556,7 +11558,8 @@ process parsing arguments which arrived over a network is where a CVE comes
 from: the server sends admin-con an abstract verb and a principal, and
 admin-con sends the service the verb among the lines of the version its
 connection opened at, eight at version 1, twenty-three at version 10
-(section 7.12) and twenty-four at version 13 (section 7.16), and the principal for its record, which
+(section 7.12), twenty-four at version 13 (section 7.16) and twenty-five at version 14
+(section 7.13), and the principal for its record, which
 the service runs as fixed lines alone. The invoker is one
 module, `crates/weaver-connectors/src/link/service_invoker.rs`, over the socket's client of the
 paragraph below, and `tests/no_privilege.rs` pins that nothing in the
@@ -12417,17 +12420,18 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 13, and falls back below it.** Each control connection opens naming
-version 13 (a replay, section 7.16). A service that
+**admin-con opens at version 14, and falls back below it.** Each control connection opens naming
+version 14 (what the agent keeps of its save points, section 7.13). A service that
 speaks an earlier version alone refuses `version_unknown`, naming the versions it speaks.
-admin-con then opens at the highest of them below 13 that it speaks, which 12 is not, for the
+admin-con then opens at the highest of them below 14 that it speaks, which 12 is not, for the
 life of that service's start, which
 is the `instance` that connection opened under: a later connection that meets another `instance`
-asks 13 again, since the restarted service may speak it. A service that refuses the kept version
+asks 14 again, since the restarted service may speak it. A service that refuses the kept version
 `version_unknown` has restarted speaking less: the kept version is dropped, and the opening goes
-again from 13 and steps down as a first opening does. A refusal naming no version below 13 stands
-as the refusal. At 11 (the trace's feed, section 7.11, which changes no control exchange) it
-leaves the `replay` and `play_on` capabilities out of its hello. At 10 every control ask stands
+again from 14 and steps down as a first opening does. A refusal naming no version below 14 stands
+as the refusal. At 13 it leaves the `keep` capability out of its hello (section 7.13). At 11 (the
+trace's feed, section 7.11, which changes no control exchange) it leaves the `replay` and `play_on`
+capabilities out of its hello. At 10 every control ask stands
 as at 11. At 9 admin-con names no loop: an install
 and a read are the loop `default`'s, the list and a removal are not asked, and it leaves the
 `named` capability out of its hello (section 7.12). At 8 it sends no channel's conversation
@@ -12450,11 +12454,11 @@ version 7 the same sixteen again, its final lines carrying the run's time; at ve
 the sixteen and then `lay-schema` and `install-state`; at version 9 twenty-two, the eighteen and
 then `release-turn`, `refuse-turn`, `install-tables` and `set-conversation`; at version 10
 twenty-three, the twenty-two and then `remove-loop`; at version 13 twenty-four, the twenty-three
-and then `replay`; and the hello's ceiling carries every one the
-answer names. A ceiling of twenty-four is the listener's bound exactly (`CEILING_BOUND`), and a
-test pins the bound to the lines admin-con's version can name, so a later version's lines move it in
-the same act. The bound only loosens here, so no hello it admitted before is refused, and no stored
-row holds it.
+and then `replay`; at version 14 twenty-five, the twenty-four and then `keep-save-points`; and the
+hello's ceiling carries every one the answer names. A ceiling of twenty-five is the listener's bound
+exactly (`CEILING_BOUND`), and a test pins the bound to the lines admin-con's version can name, so a
+later version's lines move it in the same act. The bound only loosens here, so no hello it admitted
+before is refused, and no stored row holds it.
 
 **The bytes are carried, and checked at each end.**
 - **On the link, the bytes are base64 in a frame.** The server sends admin-con an
@@ -12734,10 +12738,10 @@ section is checked again then.
 - **No log line carries the prompt's text.** The install's line names its digest.
 
 **The service's transcript is carried and pinned.** `crates/weaver-connectors/tests/fixtures/service-transcript.ndjson`
-is WeaverAgent's kept transcript of its service, versions 1 to 11 (contract section 8.10),
-byte for byte at WeaverAgent's main `3d54fb6d`: 228 lines, SHA-256
-`e151b42a35c953644eef317b651c1a1859feca8f518f3b5e3e1d952264f8da3b`. Its pin is a test.
-admin-con speaks version 13 (section 7.16), as the transcript's service does, whose one
+is WeaverAgent's kept transcript of its service, versions 1 to 11, 13 and 14 (contract section
+8.10), byte for byte at WeaverAgent's `f79b1f26`: 296 lines, SHA-256
+`0fb82aab8597832dbf51362e357d3d443cec6621ff33eacef36b2dfae087fb0c`. Its pin is a test.
+admin-con speaks version 14 (section 7.13), as the transcript's service does, whose one
 opening refused `version_unknown` asks 12. Every connector line this
 repository's types can say is said byte for byte, the contract's deliberate refusals alone
 excepted; every service line parses to this
@@ -14705,34 +14709,72 @@ removes a person's mark.**
   in two steps**: a person writes the days, and the page says what the next pack would hold, how
   many runs, how large and the save point it ends at, with each run that stays and why. Then one
   button sets those days. **Where the agent cannot keep a save point the button is disabled**, a
-  time posted all the same is refused, and the page says "needs a newer agent", so no setting
-  stands that does nothing. Off is taken for every agent. It stops new packs and unpacks nothing.
-- **"Save points to keep on the agent"** lives with the agent. Weaver Web shows the number
-  admin answers, with its time, and asks for a change. Where the agent is away, the page shows
-  the last answer as old, and a change is refused with "the agent is not connected". Nothing is
-  queued. The page says: "A smaller number removes nothing now. Save points go at the next
-  clean unload."
+  time posted all the same is refused, and the page says that this needs a newer agent, or that the
+  agent is not connected, so no setting stands that does nothing. Off is taken for every agent. It
+  stops new packs and unpacks nothing.
+- **"Save points on the agent"** lives with the agent, below.
 
 At an agent's creation the two are kept with the plan (section 2.9) and applied after the first
 load: the time is Weaver Web's own row, and the number is then asked of admin.
 
-**The ask of admin waits for WeaverAgent's contract.** The exact words are that contract's. What
-Weaver Web asks of it:
+**What the agent keeps is asked of its admin** (`weaver-admin-operator-contract` section 8.22, at
+its version 14; `src/link/keeping.rs`). Two asks and one line of their own to grant:
 
-- `list-save-points` answers `keep` too, and for each save point its `marks`.
-- One new ask, `keep-save-points`, which does one of three things: sets the number, puts a mark,
-  or takes one off. A mark names the save point's digest and its owner, `person` or a pack's
-  serial number, so a person's mark and a pack's mark are two, and taking one off leaves the
-  other. A marked save point is kept.
-- Its answers: done, with the state after it; "this save point is not here"; or refused with a
-  word. Asking the same twice is no fault.
-- It goes through admin, writes one line in its log, changes admin's small file of these and
-  nothing else, and is a verb of its own to grant.
+- `list-save-points` answers the number too, `keep`, and for each save point its `marks`.
+- `keep-save-points` does one of three things: sets the number, 1 to 1000, puts a mark, or takes one
+  off. A mark names the save point's digest and its owner, `person` or a number of the form of a
+  pack's, so a person's mark and a pack's are two, and taking one off leaves the other. Asking
+  the same twice is no fault, and the ask is answered whether the agent runs or not.
+
+**It is offered by the `keep` capability and the ceiling's line alone.** An agent whose admin-con
+states no `keep`, since its service speaks a version below 14, and one whose admin does not grant
+the line, are asked nothing. The page says that this needs a newer agent, or its admin does not
+grant it. That is no fault and raises no alert.
+
+**Each answer has its own outcome here:**
+
+| admin's answer | A person's press | A pack's mark |
+|---|---|---|
+| `save_points_kept`, the state after the ask | Done, and the page shows that state | It stands |
+| `save_point_not_here` | "The agent no longer has that save point" | The pack is not made |
+| `keep_refused` with `count`: 100 marks stand | The page says so, and that each pack holds one | The pack is not made |
+| `invocation_in_flight` | "The agent is at something else now" | Asked again later |
+| Another refusal | "The agent refused it", and an alert | The pack is not made, with an alert |
+| A fault that says that nothing was run | The same | Asked again later |
+| No answer: any other fault, a lost connection, none within a minute | "The agent has not answered yet" | Asked again later. **No pack is sealed before its mark is known to stand** |
+
+An answer at exit 0 that is not the state after the ask, or that names another save point, closes
+the connection as any answer to another ask does. The first four raise no alert, since the page or
+the pack's row says them.
+
+**What the agent said last stands in one row** (`trace.kept_points`, migration `0098`): the number,
+the marks and the list, each with its time. Every answer writes it at the door, whoever asked and
+also where nobody waits for it any more. A list that was cut says nothing of the marks on what it
+leaves out, so those stay as they were said before. Beside the first record of each ask stands what
+was asked (`keep_ask`): a person marks as `person` alone, and the server as a pack alone.
+
+**The page draws that row and asks nothing of the agent** (`src/surfaces/keeping.rs`), so an agent
+that is away shows its last answer with its time, and what is asked of it then is refused with "the
+agent is not connected". Nothing is queued. It holds:
+
+- **The number**, as "the last ten states", since the agent counts save points of the same state as
+  one, and a list may show more. **Another number is set in two steps**: a person writes it, and the
+  page says that nothing is removed now, and how many save points at most go at the end of the next
+  clean unload. That unload's own is counted among the kept. Where the agent's list leaves older
+  ones out, the page says that the number is not known here. Then one button sets it.
+- **Each save point** with who marked it: a person, a pack by its count, or Weaver Web. "Keep this
+  one" puts the person's mark, and "Take the mark off" stands beside a person's mark alone. A pack's
+  mark goes with the pack.
+- A button that asks the agent for its list again.
+
+**The agent takes 100 marks, and every pack holds one**, so an agent whose packs nobody deletes
+comes to that bound. A pack that gets no mark is not made, its runs stay loose, and the page says
+why.
 
 **No pack is made for an agent whose admin lacks the ask**, since no seal would be kept. Its traces
-stay loose, and the page says "needs a newer agent". Nor is one begun for a retired agent: the page
-says "retired: nothing more is packed". Its runs are dropped one by one as today, and the packs it
-has stay until a person deletes them.
+stay loose, and the page says that this needs a newer agent. Nor is one begun for a retired agent:
+the page says "retired: nothing more is packed". Its runs are dropped one by one as today, and the
+packs it has stay until a person deletes them.
 
 **Not in this section:** a copy of the save point on Weaver Web. The manifest's format version
 leaves a place for it.
@@ -14880,6 +14922,22 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-days-before-a-pack-are-an-operators
+
+node: web-what-goes-of-the-save-points-is-said-before-it-is-asked
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-what-goes-of-the-save-points-is-said-before-it-is-asked
+
+node: web-a-pack-is-sealed-only-where-its-mark-stands
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-pack-is-sealed-only-where-its-mark-stands
 
 node: web-a-pack-is-deleted-whole-by-a-person
 kind: assertion
@@ -15385,8 +15443,9 @@ service opened at version 6. The eighth is `move`: the connector takes the
 its service opened at version 8 or later. The ninth is `hold`: the connector takes the `held_turn`
 and `install_tables` frames of section 7.10, and states it only where its service opened
 at version 9. `replay` says that it takes the `replay` and `replay_part` frames of section 7.16, and
-it states it only where its service opened at version 13. The server holds
-the answers with the live connection, fixed for its life, as it holds the
+it states it only where its service opened at version 13. `keep` says that it takes the
+`keep_save_points` frame of section 7.13, and it states it only where its service opened at version
+14. The server holds the answers with the live connection, fixed for its life, as it holds the
 ceiling.
 
 **On the gate plane the hello states `uid`**, optional: the effective uid gate-con runs as,
@@ -18785,6 +18844,8 @@ ran.
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, one that was not kept is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file, or forget the place where the cutting failed; `a_line_that_was_not_kept_is_not_read_though_its_cutting_failed`, read a file whose last line is whole as it stands, or write the newline with the line; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
 | the next pack of an agent goes from seal to seal on one branch, the one with the oldest run first: a crashed run goes with the run whose `load` said so and with no other, a run without a save point with the next seal of its branch, and a run that is broken, unread, with a hole that no break names, of another length or not old enough stops its branch there, each one that is old enough named with its reason (section 7.13) | `src/retention_tests.rs`: `a_pack_goes_from_seal_to_seal`, `each_branch_is_packed_to_its_own_seal`, `a_crashed_run_goes_with_the_run_that_said_so`, `a_run_without_a_save_point_goes_with_the_runs_around_it`, `a_run_that_cannot_be_packed_stops_its_branch` and `the_runs_that_others_wait_for_are_named_first`; `src/packing_tests.rs`: `a_run_whose_breaks_were_counted_is_read_before_it_is_packed`, each naming its perturbations |
 | the days before a pack are an `operator` holder's, set in the admin writes' order and only for an agent that can keep a save point; the page says what the next pack would hold before they are set (section 7.13) | `src/retention_tests.rs`: `the_page_says_what_a_time_would_pack` and `the_days_are_an_operators`, each naming its perturbations |
+| what an agent keeps of its save points is said before it is asked: how many go at most with a smaller number, and who marked each one; a person sets the number and a person's mark alone, the page draws the agent's last answer with its time, and an agent that takes no such ask, or is away, is asked nothing (section 7.13) | perturbations: in `src/keeping_tests.rs` `a_person_sets_what_the_agent_keeps` and `an_agent_without_the_ask_is_asked_nothing`, each naming its perturbations |
+| a pack's mark stands only where the agent's answer is the state with it: a save point that is gone and an agent with no room end the try, whatever leaves it unknown is asked again, and the server's ask is its own in the audit and no person's (section 7.13) | perturbations: in `src/keeping_tests.rs` `the_server_marks_for_a_pack`, and in `src/link/keeping.rs` `an_answer_is_the_state_after_the_ask`, each naming its perturbations |
 | a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
 | a pack is deleted whole by an `operator` holder, in the admin writes' order and only once they were told what goes with it: from its first step no reader opens it and its runs are dropped ones, a stop after any step is gone on with at the next start, which reports no loss and sets no feed back below what was deleted, and a pack whose file is missing is said, raises `pack_missing` and can be deleted too (section 7.13) | perturbations in `src/packs_tests.rs`: `a_pack_is_deleted_once_its_person_was_told`, `a_stop_in_a_deletion_is_gone_on_with`, `a_grant_that_ended_deletes_no_pack`, `a_missing_pack_is_said_and_can_be_deleted`, `a_pack_goes_only_as_its_person_was_told` and `a_deleted_packs_last_line_is_held_at_the_start`; and in `src/analysis_plan_tests.rs` `what_a_later_conversation_needs_is_said_before_it_goes` and `a_conversation_that_begins_after_the_question_stops_the_drop`, each naming its own |

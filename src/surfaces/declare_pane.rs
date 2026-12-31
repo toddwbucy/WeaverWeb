@@ -11,8 +11,12 @@
 //! console writes no loadable file and records no digest, so the pane never
 //! says which version an agent was loaded from; that waits on Provision.
 //!
-//! **The truth line, state by state**: no lineage of the name; a lineage
-//! and no load on the row; a lineage and a load the agent reports, each
+//! **No pane stands where no declaration is saved under the name** (the
+//! operator's word of 2026-12-31 on the agent page's older parts), as under
+//! every agent made since the screen that saved them retired.
+//!
+//! **The truth line, state by state**: a lineage and no load on the row; a
+//! lineage and a load the agent reports, each
 //! reported member set beside the head (`declaration::reported`), with the
 //! sentence that a difference may only mean an older version was the
 //! source. A part the agent never reports is shown as declared and marked
@@ -51,21 +55,21 @@ use crate::store::declarations::Saved;
 use crate::store::identity::hex;
 
 /// **What the head lookup read** (Spec 2.13): the head of the lineage saved
-/// under the agent's name, no lineage of the name, or a read that failed.
+/// under the agent's name, or a read that failed.
 #[derive(Clone, Copy)]
 pub enum Head<'a> {
     Saved(&'a Saved),
-    NoneSaved,
     Unread,
 }
 
 impl<'a> Head<'a> {
-    /// The lookup's result as the pane and the way back read it.
-    pub fn of(read: &'a anyhow::Result<Option<Saved>>) -> Head<'a> {
+    /// The lookup's result as the pane reads it, none where no declaration is
+    /// saved under the name: the page then has no pane.
+    pub fn of(read: &'a anyhow::Result<Option<Saved>>) -> Option<Head<'a>> {
         match read {
-            Ok(Some(saved)) => Head::Saved(saved),
-            Ok(None) => Head::NoneSaved,
-            Err(_) => Head::Unread,
+            Ok(Some(saved)) => Some(Head::Saved(saved)),
+            Ok(None) => None,
+            Err(_) => Some(Head::Unread),
         }
     }
 }
@@ -74,14 +78,14 @@ impl<'a> Head<'a> {
 pub struct DeclarePane {
     /// The agent's name, which the lineage holds.
     pub name: String,
-    /// The head of the lineage saved under the name, none where none is.
+    /// The head of the lineage saved under the name, none where it could not
+    /// be read.
     pub saved: Option<SavedView>,
     /// The other live register rows of the name the reader may see.
     pub others: Vec<String>,
     /// **What the other rows' sentence claims**, only what was read of the
-    /// head: the same declaration behind them where one is saved, nothing
-    /// saved under the name where none is, and no claim where the head
-    /// could not be read.
+    /// head: the same declaration behind them where one is saved, and no claim
+    /// where the head could not be read.
     pub others_lead: &'static str,
     /// Whether the read of the other rows failed, which the pane says.
     pub others_unread: bool,
@@ -93,12 +97,6 @@ pub struct DeclarePane {
     /// parts stand and the declaration names none.
     pub election: Option<(String, &'static str)>,
 }
-
-/// **No screen writes a declaration now** (the Planner's brief of
-/// 2026-11-28, part 5): the pane reads the rows saved before the screen
-/// retired, read only, and says so where it finds none.
-const NO_SCREEN: &str = "The declaration screen that saved declarations is retired, so none \
-     is saved now: an agent's declaration is its setup, which the Agents list opens.";
 
 /// An authored row's author as the pane names it.
 fn author_words(author: crate::store::identity::Author) -> String {
@@ -113,9 +111,6 @@ fn author_words(author: crate::store::identity::Author) -> String {
 /// The other rows' sentence where a declaration is saved under the name.
 const OTHERS_SAME: &str =
     "The same declaration stands behind the other live register rows of this name";
-/// The other rows' sentence where none is.
-const OTHERS_NONE_SAVED: &str =
-    "The other live register rows of this name share it, and no declaration is saved under it";
 /// The other rows' sentence where whether one is could not be read.
 const OTHERS_HEAD_UNREAD: &str = "The other live register rows of this name";
 
@@ -185,7 +180,7 @@ impl DeclarePane {
                     None
                 }
             },
-            Head::NoneSaved | Head::Unread => None,
+            Head::Unread => None,
         };
         DeclarePane::compose(row, head, others, author, admin)
     }
@@ -206,21 +201,6 @@ impl DeclarePane {
         let others = others.unwrap_or_default();
         let saved = match head {
             Head::Saved(saved) => saved,
-            Head::NoneSaved => {
-                return DeclarePane {
-                    name: row.name.clone(),
-                    saved: None,
-                    others,
-                    others_unread,
-                    others_lead: OTHERS_NONE_SAVED,
-                    truth: format!(
-                        "No declaration is saved under the name {}. {NO_SCREEN}",
-                        row.name
-                    ),
-                    parts: Vec::new(),
-                    election: None,
-                };
-            }
             Head::Unread => {
                 return DeclarePane {
                     name: row.name.clone(),

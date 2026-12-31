@@ -70,8 +70,19 @@
     <div class="answer" id="decision-answer" aria-live="polite"></div>
   </div>
   {%- endif %}
+  <section class="pane" id="change-agent">
+    <header><h2>Change this agent</h2><span class="backing built">built</span></header>
+    <div class="body">
+    <p><a href="/agents/{{ agent_id }}/cycle">Its loop, tables and queries</a></p>
+    <p><a href="/agents/{{ agent_id }}/loop?database=open">Its rows, prompt and memory</a></p>
+    {%- if !admin && crate::surfaces::claude_code::shown(here) %}
+    <p><a href="/admin/claude-code/agents/{{ agent_id }}">Its talk with Claude Code</a></p>
+    {%- endif %}
+    </div>
+  </section>
+  {%- if let Some(declaration) = declaration %}
   {%- include "declare_pane.html" %}
-  <p class="note loop" id="loop-link">Its data cycle is drawn on <a href="/agents/{{ agent_id }}/cycle">a page of its own</a>, and the saved versions of its loop are on <a href="/agents/{{ agent_id }}/loop/panes">the loop's page</a>.{% if crate::surfaces::claude_code::shown(here) %} <a href="/admin/claude-code/agents/{{ agent_id }}">Talk with Claude Code</a>.{% endif %}</p>
+  {%- endif %}
   <div class="stack" id="run" hx-get="/agents/{{ agent_id }}/run" hx-trigger="every 15s" hx-swap="innerHTML settle:0ms" hx-sync="this:abort">{% include "agent_run.html" %}</div>
   {%- for v in run.verbs %}
   <div class="asked" id="asked-{{ v.verb }}">
@@ -79,29 +90,6 @@
     <div class="answer" id="answer-{{ v.verb }}" aria-live="polite"></div>
   </div>
   {%- endfor %}
-  <section class="pane">
-    <header><h2>Turn</h2><span class="backing built">built</span><span class="source">gate-con</span></header>
-    <div class="body">
-    {% if turn_form %}
-    <form method="post" action="/agents/{{ agent_id }}/turn" class="field" hx-post="/agents/{{ agent_id }}/turn" hx-target="#turn-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#turn-asked">
-      <label for="turn-text">Your turn{% if shared %}. More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.{% endif %}</label>
-      <textarea id="turn-text" name="text" rows="4" required></textarea>
-      <div class="row"><button type="submit" class="verb primary">Place the turn</button></div>
-    </form>
-    {% else %}
-    {% if admin_alone %}
-    <p>No turn: gate-con is created at the loop's install.</p>
-    {% else %}
-    <p>No turn: your roles do not carry turn on this agent, or gate-con is not connected.</p>
-    {% endif %}
-    {% endif %}
-    </div>
-    <footer>A turn goes to gate-con as your held ask and its answer is drawn below; its text is carried in the frame and kept in no record or log line.</footer>
-  </section>
-  <div class="asked" id="turn-asked">
-    <p class="asking note read" role="status">Placing the turn through gate-con: its answer is drawn here within the page's wait of {{ wait }} s.</p>
-    <div class="answer" id="turn-answer" aria-live="polite"></div>
-  </div>
   {#- The way on (Spec 2.13): The Record, the whole record. -#}
   <p class="next">Onward: <a href="/record">The Record</a>, the record of the whole lifecycle and no stage's own. It is the whole record, not filtered by this agent: a landed run names no register row yet.</p>
 </div>

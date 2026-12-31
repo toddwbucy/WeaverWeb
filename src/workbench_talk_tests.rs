@@ -60,6 +60,46 @@ fn posted(o: &Operated, to: &str, fields: String) -> tokio::task::JoinHandle<Ans
     tokio::spawn(async move { send_hx(&app, "POST", &uri, Some(fields), &session).await })
 }
 
+/// **Where a turn is placed, the page says the conversation is shared**: where
+/// more than one enabled person holds `turn` on the agent, not with one, and
+/// not once the second is disabled. A second press while one is on its way is
+/// dropped.
+///
+/// Perturbation: say it whoever holds `turn`, or never, and it fails; drop the
+/// form's `hx-sync` or its disabled button, and it fails.
+#[tokio::test]
+async fn talk_says_when_the_conversation_is_shared() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let _gate = dial_gate(&o).await;
+    state_is(&o, "loaded").await;
+    let page = async || {
+        let page = talk(&o, &o.bea_session).await;
+        let form = page.find("id=\"bench-form\"").expect("the composer");
+        let form = &page[form..form + page[form..].find("</form>").unwrap()];
+        for part in [
+            "hx-sync=\"this:drop\"",
+            "hx-disabled-elt=\"#bench-go button\"",
+        ] {
+            assert!(form.contains(part), "{part}: {form}");
+        }
+        form.contains("Others talk with this agent too, in the same conversation.")
+    };
+    assert!(!page().await, "one holder: no note");
+    let s = o.rig.store();
+    let (cara, _) = signed_in(&o.rig.app, s, &mut authenticator(), "cara").await;
+    let granted = crate::host::grant_add(s, &cara, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    assert!(page().await, "two holders: the note");
+    sqlx::query("UPDATE person SET enabled = false, version = version + 1 WHERE person_id = $1")
+        .bind(&cara)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    assert!(!page().await, "the second disabled: no note");
+}
+
 /// An ask's answer past the page's wait, `cons` kept alive meanwhile: a
 /// connector as quiet as the wait is long is dropped as a silent peer.
 async fn outlasts(

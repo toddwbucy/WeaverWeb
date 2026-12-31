@@ -1083,11 +1083,13 @@ async fn under_the_hooks_the_talk_page_holds_no_composer() {
 }
 
 /// **The admin's page lists the agents the person holds a grant on**, each
-/// by its talk page, and the agent's page links it where the Claude Code
-/// pages are mounted.
+/// by its talk page, and the agent's page links it, where the Claude Code
+/// pages are mounted, for a reader whom the admin's page does not admit.
 ///
 /// Perturbation: list every registered agent on the admin's page, and jane,
-/// on whom ada holds no grant, is linked.
+/// on whom ada holds no grant, is linked. Draw the agent's page's link for
+/// nobody, and bea has no way to the talk; draw it for an admin too, and ada
+/// has it twice.
 #[tokio::test]
 async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
     let turns = Turns::new();
@@ -1128,7 +1130,7 @@ async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
     }
     let agent_page = format!("/agents/{}", o.karl);
     let words = format!(
-        "<a href=\"{}\">Talk with Claude Code</a>",
+        "<a href=\"{}\">Its talk with Claude Code</a>",
         talk_href(&o.karl)
     );
     let (status, page) = read(&app, &agent_page, &o.bea_session).await;
@@ -1136,6 +1138,9 @@ async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
     assert!(!page.contains(&words), "not mounted: {page}");
     crate::surfaces::claude_code::MOUNTED_HERE.set(true);
     let (_, page) = read(&app, &agent_page, &o.bea_session).await;
+    let (_, admins) = read(&app, &agent_page, &o.ada_session).await;
     crate::surfaces::claude_code::MOUNTED_HERE.set(false);
     assert!(page.contains(&words), "{page}");
+    assert!(admins.contains("id=\"change-agent\""), "{admins}");
+    assert!(!admins.contains(&words), "{admins}");
 }

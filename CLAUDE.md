@@ -405,7 +405,8 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
   place to the commit (a stall answers 503); 202 past the silence bound. `POST
   /agents/{ag}/turn` (PR 6c) places a turn through the same held ask on the gate plane (the
   grant must carry `turn`, no ceiling), its text in the frame and in no record, log line or
-  error; the page's turn form says when more than one enabled person holds `turn`.
+  error; its forms stand on Talk and the data cycle, which say when more than one enabled
+  person holds `turn`.
 
 - **Alerts and the operator's decisions** (`src/alerting.rs`, `src/store/alerts.rs`,
   `src/surfaces/alerts.rs`, migration `0019`; act 12, PR 1; Spec 2.14): the listener raises

@@ -457,10 +457,12 @@ struct ListRow {
     href: String,
     state: String,
     /// **Its status** (Spec 2.14): where its planes stand, from the
-    /// register row, so an agent switched off reads offline here and is
+    /// register row, so an agent switched off reads as not connected here and is
     /// no banner on another agent's page. None for an open setup with no
     /// row, or a retired agent.
     presence: Option<super::Presence>,
+    /// When it was last heard, on a row that is not connected.
+    heard: Option<String>,
     /// Its open alerts, on an agent the person holds a grant on.
     alerts: i64,
     /// **The open requests a session staged that the person may carry
@@ -484,40 +486,63 @@ pub const STRANDED: &str = "a staged request no one here can carry out";
 /// under a grant** (Spec 2.13): without one the word comes from the
 /// register and the setup alone, as the register page shows no agent's
 /// state. In order: retired; in transition; the load state where it is
-/// not `unloaded`; the setup's step (waiting for its appliance, paired,
-/// declaring, confirmed); `unloaded`; registered.
+/// not `unloaded`, as `loaded`; the setup's step while it is open (waiting
+/// for its appliance, paired, declaring); `ready`; confirmed; registered.
+/// **While admin-con is not connected a state is the last word and says
+/// so**, "loaded when last heard", and none reads as `ready` (the operator's
+/// approval of 2026-12-30).
 pub(crate) fn state_word(
     agent: Option<&Agent>,
     setup: Option<(&crate::store::setup::Setup, bool)>,
     granted: bool,
 ) -> String {
-    let load = agent
-        .filter(|_| granted)
-        .and_then(|a| a.load_state.as_deref());
+    // A machine paired in another's place has not been heard of: the row's
+    // state is of the one before it.
+    let granted = granted && !agent.is_some_and(|a| a.setup_running);
+    let loaded = agent.filter(|_| granted).and_then(super::loaded);
+    let up = agent.is_some_and(super::admin_up);
     if let Some(a) = agent {
         if a.gate.state != CredentialState::Live && a.admin.state != CredentialState::Live {
             return "retired".to_owned();
         }
         if granted && a.in_transition_at.is_some() {
-            return "in transition".to_owned();
+            return if up {
+                "in transition"
+            } else {
+                "in transition when last heard"
+            }
+            .to_owned();
         }
     }
-    if let Some(state) = load.filter(|s| *s != "unloaded") {
-        return state.replace('_', " ");
-    }
-    if let Some((setup, declared)) = setup {
-        return if setup.in_pairing_step() {
-            "waiting for its appliance"
-        } else if setup.state == "confirmed" {
-            "confirmed"
-        } else if declared {
-            "declaring"
+    if loaded == Some(true) {
+        return if up {
+            "loaded"
         } else {
-            "paired"
+            "loaded when last heard"
         }
         .to_owned();
     }
-    load.map_or_else(|| "registered".to_owned(), |s| s.replace('_', " "))
+    if let Some((setup, declared)) = setup {
+        let step = if setup.in_pairing_step() {
+            Some("waiting for its appliance")
+        } else if setup.state == "confirmed" {
+            None
+        } else if declared {
+            Some("declaring")
+        } else {
+            Some("paired")
+        };
+        if let Some(step) = step {
+            return step.to_owned();
+        }
+    }
+    match (loaded, up) {
+        (Some(_), true) => "ready",
+        (Some(_), false) => "not loaded when last heard",
+        (None, _) if setup.is_some() => "confirmed",
+        (None, _) => "registered",
+    }
+    .to_owned()
 }
 
 /// **A transition standing, as the pages say it** (Spec 2.12): with no
@@ -553,6 +578,8 @@ struct ListPage {
     admin: bool,
     chrome: super::Chrome,
     rows: Vec<ListRow>,
+    /// The person's programs on agents they may not talk to now.
+    programs: Vec<crate::store::programs::Program>,
 }
 
 /// **The Agents list** (Spec 2.8; the operator's words of 2026-11-27), the
@@ -591,12 +618,14 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
             } else {
                 Vec::new()
             },
+            store.programs_without_a_right(&session.person_id).await?,
         ))
     };
-    let (readable, admin, agents, setups, open, chrome, staged, stranded) = match read.await {
-        Ok(read) => read,
-        Err(e) => return fault(e),
-    };
+    let (readable, admin, agents, setups, open, chrome, staged, stranded, programs) =
+        match read.await {
+            Ok(read) => read,
+            Err(e) => return fault(e),
+        };
     let staged_on = |agent: &str| {
         staged
             .iter()
@@ -635,6 +664,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     href,
                     state: state_word(Some(a), setup, granted),
                     presence: super::presence(a),
+                    heard: super::last_heard(a).map(when),
                     alerts: if granted { open_on(id) } else { 0 },
                     staged: if granted { staged_on(id) } else { 0 },
                     staged_href: format!("/agents/{id}/cycle?open=staged"),
@@ -659,6 +689,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
                     href: super::setup::declaration_href(setup),
                     state: state_word(None, Some((setup, *declared)), false),
                     presence: None,
+                    heard: None,
                     alerts: 0,
                     staged: 0,
                     staged_href: String::new(),
@@ -674,6 +705,7 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
         admin,
         chrome,
         rows: rows.into_iter().map(|(_, row)| row).collect(),
+        programs,
     })
     .render()
     {
@@ -712,6 +744,8 @@ struct AgentPage {
     /// 15 s.
     run: RunView,
     turn_form: bool,
+    /// The person's roles carry `turn` here, whatever is connected.
+    may_talk: bool,
     shared: bool,
     chrome: super::Chrome,
     /// The two connectors, re-fetched every 15 s.
@@ -739,6 +773,8 @@ struct AgentPage {
 /// warning never outlives the reading it was drawn from.
 struct RunView {
     agent_id: String,
+    /// Where the agent stands, and what of it is not known (Spec 2.14).
+    now: super::Standing,
     load_state: String,
     tuple: String,
     constituents: String,
@@ -867,6 +903,7 @@ impl RunView {
         RunView {
             grants_again,
             agent_id: row.agent_id.as_str().to_owned(),
+            now: super::standing(row),
             load_state: row
                 .load_state
                 .as_ref()
@@ -1308,7 +1345,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     // is connected, and **the shared-conversation note** where more than
     // one enabled person holds `turn` on the agent, by the grants page's
     // own query, one definition (Spec 2.13).
-    let turn_form = granted.contains("turn") && row.gate.connected;
+    let may_talk = granted.contains("turn");
+    let turn_form = may_talk && row.gate.connected;
     let shared = match store.shared_turn().await {
         Ok(shared) => shared.iter().any(|agent| agent == id.as_str()),
         Err(e) => return fault(e),
@@ -1444,6 +1482,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         run,
         trace,
         turn_form,
+        may_talk,
         shared,
         chrome,
         planes: planes_of(&seams.asker, &row),
@@ -1643,7 +1682,9 @@ pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
         | VerbError::Lost
         | VerbError::Stalled
         | VerbError::PastAskersDeadline => StatusCode::SERVICE_UNAVAILABLE,
-        VerbError::Overtaken | VerbError::FirstWaits => StatusCode::CONFLICT,
+        VerbError::Overtaken | VerbError::FirstWaits | VerbError::NotTaken(_) => {
+            StatusCode::CONFLICT
+        }
         VerbError::Unanswered
         | VerbError::Fault(_)
         | VerbError::ServerAsksShowOnly { .. }
@@ -1909,11 +1950,7 @@ pub(super) async fn asked(
             Err(e) => return Err(fault(e)),
         }
     }
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id.clone());
     let act = match asking {
         Asking::Verb(verb) => Act::Verb(verb),
         Asking::Turn(text) => Act::Turn(TurnText::new(text)),
@@ -2103,11 +2140,7 @@ async fn held_answer(
         Ok(None) => return refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT.to_owned()),
         Err(e) => return fault(e),
     };
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id.clone());
     let wait = seams.asker.silence();
     let at = chrono::Utc::now();
     let shown = match seams.asker.answer_hold(&asker, &id, held, wait).await {

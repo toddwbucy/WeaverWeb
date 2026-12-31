@@ -30,7 +30,7 @@
   <p role="status"><b>{{ ended }}</b></p>
   {%- endif %}
   {%- if let Some(words) = now.view.words %}
-  <label>Your message, as it was sent then. Change it as you like.<textarea name="words" rows="5" required autocomplete="off">
+  <label>The message, as it was sent then. Change it as you like.<textarea name="words" rows="5" required autocomplete="off">
 {{ words }}</textarea></label>
   {%- endif %}
   {%- if let Some(words) = now.view.unsent %}

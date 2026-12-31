@@ -1060,7 +1060,7 @@ async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
 }
 
 /// **The Agent tab opens the agent page in its grid** (Spec 6.3; the
-/// operator's walk notes 7 and 8, his design of 2026-12-15): once Confirm
+/// operator's walk notes 7 and 8, the design of 2026-12-15): once Confirm
 /// stands and the box is paired, the setup's last step is named Agent and
 /// opens the agent page, the data cycle since 2026-12-24 (Spec 6.5, act
 /// (e), R0), whose rail marks the Agent tab; the database carries the same

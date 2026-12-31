@@ -85,11 +85,7 @@ pub(super) async fn press(
     let Some(place) = builds.start(setup_id, Part::Validate) else {
         return Some((StatusCode::CONFLICT, RUNS).into_response());
     };
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id,
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id);
     let (store, listener, agent) = (store.clone(), seams.asker.clone(), agent.clone());
     tokio::spawn(async move {
         match validate_then_load(&store, listener, admission, asker, &agent, &place).await {

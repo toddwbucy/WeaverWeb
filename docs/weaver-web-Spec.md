@@ -1076,7 +1076,9 @@ five minutes is that with margin.
 **Every request that changes state carries an `Origin` equal to the
 configured origin**, exactly one such header, or is refused before its
 handler: every method but `GET` and `HEAD`, over the whole app, the
-fallback included, beside `SameSite=Strict`. **With no origin configured,
+fallback included, beside `SameSite=Strict`. **The programs' door alone
+stands outside it** (section 2.18): no browser asks there, and it reads no
+cookie. **With no origin configured,
 nothing that changes state is served**, since nothing can sign in without
 one. **The refusal has a way back** (the Planner's brief of 2026-11-28, on
 the operator's walk of 2026-11-27, where Weaver Web opened at another
@@ -1097,12 +1099,15 @@ without a session names Agent Operations and sign-in, and has no second
 row, since The Record answers a reader without a session with the way to
 sign in. **The bar stands in two rows** (the operator's words of
 2026-11-13; `docs/design/system/components/Masthead`). The top row holds
-three tabs, in this order:
+four tabs, in this order:
 
 - **Agents**, the agents' work, and two sub-tabs: **Agents**, the Agents
   list below, which every page the list opens marks, New agent and its Pair
   pages, the declaration's pages and the agent's page; and **Workbench**
   (section 6.6), for an admin.
+- **Analysis** (the operator's approval of 2026-12-30), what was said and how it
+  was judged, for every agent the person may read: **Conversations** and
+  **Benchmarks** (section 6.9).
 - **Agent Operations**, holding The Record, the record of the whole
   lifecycle and no stage's own. The operator's word of 2026-11-13 places
   experiments, the conversation with an agent, multi-agent workflow
@@ -1123,8 +1128,8 @@ sub-tabs of the tab the page belongs to, the current one marked and the
 row named by its tab. **Every page declares its sub-tab** by the one field
 it already carried, `here`, and one table (`surfaces::tab_of`) names each
 sub-tab's tab, so no page names both and none can name a pair that does
-not stand. A person who is not an admin sees Agents, The Record and
-Passkeys, the sub-tabs they may open.
+not stand. A person who is not an admin sees Agents, Conversations,
+Benchmarks, The Record and Passkeys, the sub-tabs they may open.
 
 **The theme selector stands last at the top row's right**, on every page,
 with a session or without (the operator's words of 2026-11-27, "can you add
@@ -1193,10 +1198,15 @@ them apart (the review of the stack on 2026-11-28). An admin's row opens the age
 and once paired its Models page, confirmed or not; an agent no setup
 names opens its own page where the admin holds a grant on it, and its row
 on the register where not. **The state word**, in this order: `retired`,
-no plane's credential live; `in transition`; the load state where it is not
-`unloaded`; the setup's step, `waiting for its appliance`, `paired`,
-`declaring` once a model is picked or the placement kept, `confirmed`;
-`unloaded`; `registered`. **A load state or a transition is said only
+no plane's credential live; `in transition`; `loaded`, any load state but
+`unloaded`; the step of a setup that is open, `waiting for its appliance`,
+`paired`, `declaring` once a model is picked or the placement kept;
+`ready`, where the load state is `unloaded`; `confirmed`, a confirmed setup
+whose agent named no state yet; `registered`. **While admin-con
+is not connected a state is only the last word**, and is said so: `loaded
+when last heard`, `not loaded when last heard`, `in transition when last
+heard` (the operator's approval of 2026-12-30). A row that is "not connected"
+says when it was last heard, the end of the later of its connections. **A load state or a transition is said only
 under a grant**, as the register page shows no agent's state (section
 2.13): without one, the word comes from the register and the setup alone.
 An agent's open alerts stand beside its word as a fail status under a grant,
@@ -2175,11 +2185,11 @@ it decides are stated here and in section 2.8, and the reasons are there.
   none and signs in as it did.
 - **The sign-in token, a second method, taken for the pre-release stage by the
   operator's ruling of 2026-11-10 and kept as the way back in by that of
-  2026-12-29.** In his words: "the passkey should be
+  2026-12-29.** In the operator's words: "the passkey should be
   optional not manditory at this stage. we can always tighten this stuff up
   before release". Earlier the same evening: "I already have way too many
   ways to log into way to many ... services ai WILL NOT STAND TO ADD
-  ANOTHER." **The reasons.** The ruling reads with his standing statement
+  ANOTHER." **The reasons.** The ruling reads with the operator's standing statement
   that WeaverWeb is "the operator's console at the same abstraction level as
   a Proxmox console, and never faces the public". A console of that kind is
   reached by the people who run the machines it manages, from the network
@@ -2275,7 +2285,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   more into it: nobody proves who they are, and anyone who reaches the
   browser's listener is that person, so the listener's exposure is the box's
   to hold.
-- **The server, one of the two principals that are not a person**, for the
+- **The server, one of the three principals that are not a person**, for the
   asks the server makes itself, of which the admission's `show` of section 7.2 is the
   one today. It may ask `show` only, the one observation verb, and never a
   lifecycle verb or a turn. It holds no grant and needs none, and it is
@@ -2312,7 +2322,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   as one refusal record. **It needs no person behind it because it acts on nothing**:
   it re-confirms state the row already holds, so its asks change no agent,
   and every lifecycle verb, which does change one, has a person behind it.
-- **The host, the other principal that is not a person**, for the writes an
+- **The host, the second principal that is not a person**, for the writes an
   operator makes by command on the server's host: the bootstrap's three
   writes, the bootstrap person row, its admin grant below and its enrollment
   token; the host reset above; the sign-in token below, where the config
@@ -2337,9 +2347,11 @@ it decides are stated here and in section 2.8, and the reasons are there.
   frame's principal is one, per section 8. **It is the one path that writes a grant
   without holding the admin grant, which is why no surface can reach it**: a
   surface writing as the host would land a grant with no admin behind it.
-  **These two are the only principals that are not a person**, and each is
+  **These two act for no person**, and each is
   bounded by its reach: the server to observation, the host to the server's
   own host.
+- **A program, the third principal that is not a person** (section 2.18): it acts for its owner,
+  whose grants are asked at each act, and it may place a turn on its one agent and nothing else.
 - **The role and the grant**: a role is a named set of actions, the verbs of
   section 7.2 and `turn`; a grant binds a
   person to a role on one agent of section 2.12, or server-wide for
@@ -2466,7 +2478,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   observation surfaces read and never the authorization input. **A turn frame leaves the server only if the person's
   grants on that agent permit `turn`**; no ceiling applies to a turn, the
   data plane's box gate being the gate's own admission per section 8, and
-  neither principal that is not a person ever places one. Otherwise either
+  neither the server nor the host ever places one. Otherwise either
   is refused on the server before any frame leaves it, and the refusal is
   audited. **Every act a principal is authorized for holds the
   identity-and-access exclusion shared, from its check to its commit point**,
@@ -2885,14 +2897,14 @@ it decides are stated here and in section 2.8, and the reasons are there.
   setup's Check the model pane, which says "The connection's ceiling
   lacks check-model." where the live ceiling lacks it.
 - **The audit record, append-only**: every record names its principal, the
-  person, the server or the host, how that principal was authenticated (a
+  person, the program with its owner, the server or the host, how that principal was authenticated (a
   session, an enrollment token or a passkey assertion for a person, the last
   marking any assertion whose signature verified, whatever ceremony asked
   for it, the session's opening and a counter's refusal among them, an
   assertion whose signature failed proving no principal and being audited
   never; `server` for the server
   acting on its own behalf, access to the host for the host, each method
-  belonging to one principal alone), its target and its action, and when.
+  belonging to one principal alone, a program's its key, section 2.18), its target and its action, and when.
   **The records are rows of a table of their own that store triggers keep
   append-only against this crate's code paths**: no statement this crate
   issues, the server's or a host command's, can update, delete or truncate a
@@ -3193,13 +3205,38 @@ written or at the teardown:
   reason, "closed by revocation, rotation or halt") and a row naming another
   connection raise nothing; a duplicate's refusal is never admitted and has
   no teardown. The connector dropping, a silent peer, a malformed frame, the
-  store unavailable and an admission left incomplete each raise it. An
-  admission of the plane notes the restoration on the open alert, which
-  stays until acknowledged. **The loss is raised where the connection's
-  entry comes out, under the row's lock**, and a new admission of the plane
-  is decided under that lock too, so a restoration is queued after the loss
-  it restores and the one worker applies them in that order; a note dropped
-  on a full queue drops alone and reorders nothing;
+  store unavailable and an admission left incomplete each raise it. **An
+  agent known to be at rest raises none** (the Planner's answer of
+  2026-12-30, on the operator's approval of that day): nothing is lost with
+  its machine, which a person may shut down by hand, and its row says "not
+  connected" with the last word's time. It is known to be at rest where the
+  load state is `unloaded`, no transition stands, and that reading is the
+  present one (`link::rest`, in memory alone): this server landed a `show`'s
+  state on admin-con's last connection, and since then no `load` was sent
+  but one that admin refused, the trace's door did not open, and no write of
+  its state to the row failed. A `show` sent after a `load` ends its doubt, by the order
+  of the two on the connection and not by when they were asked. A `replay`
+  loads the agent and is a `load` here, but its refusal ends no doubt, since
+  the agent may have been loaded before it. Under a feed
+  no door opens at a load, so a run's end asks a `show` while that doubt
+  stands (section 7.11). A refusal
+  that says the agent runs or that another invocation holds it ends the
+  reading. So does the admission of another connection of admin-con, and
+  nothing that the old one still had under way brings it back.
+  With admin-con gone, the reading counts for gate-con's loss
+  during two silence bounds more, since a machine shut down takes both
+  connections, each found silent in its own time. Everywhere else the state
+  is not known and the loss is raised, so nothing goes away in silence, a
+  ceiling without `show` raising each one. **What this cannot see**: a
+  `load` run from the agent's machine while the trace's door stays closed,
+  or while admin-con is down, within those two bounds. An alert that stands
+  from before is left as it is. An admission of the plane notes the
+  restoration on the open alert, which stays until acknowledged. **The loss
+  is raised where the connection's entry comes out, under the row's lock**,
+  and a new admission of the plane is decided under that lock too, so a
+  restoration is queued after the loss it restores and the one worker
+  applies them in that order; a note dropped on a full queue drops alone and
+  reorders nothing;
 - `save_point_missed`: the prompt of ruling 2, read from admin's object by
   allow-list: an `unload` refused `save_point_not_taken` whose `missed` is
   `answer`, `finished` or `member_dead`;
@@ -3479,11 +3516,29 @@ other plane, the banner stands there as elsewhere.
 of a different agent): **an agent's status stands on its own rows**
 instead, the Agents list, the register and a setup's pairing rows, one
 word in its status hue from the register row: "connected" (`ok`);
-"offline" where no live plane is connected, "admin-con down" or "gate-con
+"not connected" where no live plane is, "admin-con down" or "gate-con
 down" where one is not (each `hold`); "admin alone", or "admin alone,
 admin-con down" as a fault (section 8); "paired, setup running" (`ok`,
 section 2.12) until either connector's service is first admitted; nothing
 for a retired row.
+**An agent is ready, loaded or not connected, and its page says which of it is
+known** (the operator's approval of 2026-12-30): the first row of the page's
+Load state pane, "Now", one word and one sentence, read again with the pane.
+A connector stands on the agent's machine, so a connected one shows that the
+machine runs. Under a connected admin-con the word is "ready" where the
+agent is not loaded, "loaded" where it is, each with the time it was last
+read at, "in transition", or "connected" where no state was read yet. A
+state read before admin-con connected again stands until the next reading,
+which the `show` of the admission brings where the ceiling grants it. With
+gate-con alone the word is "admin-con down": the machine runs, and nothing
+reads the agent's state. With neither it is "not connected", and the page
+says: "Its machine is off, or cannot be reached, or its connectors do not
+run. Weaver Web cannot tell which." Nothing that this server reads tells
+them apart (section 10). A plane with no live credential is said, since its
+connector could not call in; an agent paired and never heard of says that,
+and nothing of its machine. Where admin-con is not connected the last word
+stands beside, a state or a transition, with its
+time. Contact lost with an agent that was not loaded raises no alert (above).
 A retired agent's planes hold no live credential and show none, and
 nothing shows of an agent the person holds no grant on. The banner is
 derived from the register at the read and clears by itself once the plane
@@ -5092,6 +5147,150 @@ section 9 row by the code act that builds it. The door's act enforces six;
 eighth**, `web-a-staged-request-is-carried-out-by-a-persons-click-alone`, and narrowed
 `web-a-hooks-session-asks-only-the-listed-asks` to the asks it left on the door.
 
+### 2.18 The programs that talk to an agent
+
+**A person's program may send messages to one agent and read the replies, and does nothing else**
+(the operator's approval of 2026-12-30). What a program's author reads is
+`docs/project/contract-programs-v1.md`, version 1: the three asks, the words of each answer and
+the words of each refusal. This section says what stands behind that page.
+
+**The entry** (`store::programs`, migration `0094`). A program has an identity (`pg-`), a name, an
+owner, one agent, the most messages it may send in a day, and a key.
+
+- **Whether it may talk is its owner's right, read and never copied.** The entry says whose it is,
+  and the owner's grants are asked each time, so a grant that ends, or a disabled owner, takes the
+  program's right at once and no row has to follow.
+- **The key is `wwp_` and 64 hex digits from the operating system's random source.** The store
+  holds its digest alone. It is shown once, in the answer to the write that made it, under
+  `no-store`, and stands in no address, log line or record. A new key takes the old one's place in
+  the same commit, so one key at most is known.
+- **Two programs that stand on one agent never share a name**, compared as persons' names are, since
+  a talk's page names a program by it. A name has at most 64 characters, and none that breaks a
+  line, turns its direction or is not seen, which is what Unicode has a page draw as nothing. It
+  is judged when the program is made, and a name that stands is never judged again.
+  At most 32 stand on one agent.
+- **An ended program stays as a row, with its numbers, and never works again.** Its name is free.
+
+**The page** (`GET /agents/{ag}/programs`, `surfaces::programs`) is for who may talk to the agent:
+the programs that stand there, whose each is, what each sent today, and whether its owner may still
+talk to the agent. It offers four writes, each in the admin writes' order (section 2.13) and in one
+identity transaction that asks for the right again: **make** one, whose maker is its owner; a **new
+key**; the **day's count**; and its **end**. The owner alone changes a program. The owner may end it
+with or without a right on the agent, and **an admin may end any** from the roles page, holding no
+grant on its agent. An end carries no version, since it is never too late. An owner whose right
+ended cannot open the agent's programs, so the Agents list shows them those programs, each with its
+end. The agent's page links to its programs for whoever holds `turn`, whatever is connected.
+
+**The record.** `program` is a target of the audit, for those four writes, each a person's by
+session. It is the audit's fourth principal too, for a message: the method is `program key`, the
+record's person is the owner, and the program's identity stands beside, so what a program did is
+never read as what its owner typed. An outcome names its first, which holds the program.
+
+**A message** (`program_message`) is known by the number that the program gave it, and a number is
+kept as long as the entry: the run it was meant for, its text's digest and length, its turn, its
+state and its times. **Neither its text nor the reply is kept there**: both are read from the
+agent's trace. One at most is under way for each program, which the schema holds. A day is a day in
+UTC, counted from the rows.
+
+**The door** (`surfaces::program_door`) stands at `/programs/v1/`, **outside the `Origin` check and
+reading no cookie**: no browser asks there, so nothing of a person's session can be spent by
+another site. **Its own routes alone stand so**: every other path is the app's, one that nothing
+serves and one beneath `/programs/v1/` among them, so a request there that would change state is
+refused for its `Origin`. Who asks is known by the key in one `Authorization` header alone. A
+program has two places, so a third ask at once is `busy`. The sixth wrong key of a minute from one
+address, and each after it, is answered two seconds late, and at most 32 answers are held back so
+at once. Past those the answer is `busy`, at once, so the slowing never fills the memory. A good
+key is never slowed.
+
+**A message takes the ask that a person's turn takes** (`Listener::ask_as_person`), with the same
+places, the same first record and the same bounds. What is its own:
+
+- **Who asks is checked under the ask's hold**: the entry stands, on that agent, with the key it
+  asked by, its owner is enabled, and the owner's grants there carry `turn`. The door judged the
+  same before, so that a refused ask leaves no record. The check under the hold decides, and its
+  refusal is one record of the program's.
+- **Its row is written after the first record and before the frame**, behind a lock on the entry's
+  own row, where its number, the message under way and the day's count are judged for the last
+  time. So two asks of one number send one message, and a frame that left always has its row.
+- **One whose frame never left gives its number back**, before its program hears that nothing was
+  sent. Where the row could not be taken back the number stays used, and the message ends as
+  `refused` at once, since it is known that it never left. Where the store takes that neither, the
+  program is told that the records cannot be written, and the very same ask is safe again.
+- **A program asks a message and nothing else.** The one place that places an ask refuses any other
+  act of a program, and a program's message by anybody else.
+- **Its run is judged once more at the frame**, after every wait: the run that the program named is
+  the one that is loaded, by the agent's last word, and it takes messages. So one that was let in
+  goes to no run that was loaded since. What the agent did and Weaver Web had not heard of by then
+  is told by the gate's answer, which names the run of the turn: another run's turn is never the
+  message's, and the message is `not_known`.
+- **It waits for the first message of a talk that plays on**, as every other turn does (section
+  6.8).
+
+**What the agent refuses is read from its row and its last word.** `loaded` is said only while both
+connectors stand, since one alone either cannot say how the agent stands or cannot take a message.
+The run that is loaded has the name that the agent's last `show` gave it, or that its own `load`
+gave since. A `load` that landed late, by the time in its run's name, changes nothing: it counts only
+for a run newer than every one that was heard of. The name is not known from the time admin-con is
+gone, or the agent says that it is on its way up or down, until the agent names it again, and no
+message goes then.
+
+**What came of a message** is written from the gate's answer: its close, or a fault that proves that
+the message never reached the agent. Any other end of the wait leaves it `not_known`, which can
+still change.
+
+**A program asks for it by the number**, and may have the ask held open for up to 30 seconds. It is
+answered as soon as the message has its end. A held ask looks every two seconds whether its key
+still stands, its program has not ended and its owner may still talk to the agent, and closes with
+that refusal.
+
+**A reply is read from the agent's trace**, and no row holds it. The gate's answer comes before the
+trace does, so the latest reply of each program is held in memory too, until its next message goes,
+and a program that asks for it at once has it. It is given to no one once a person dropped the
+run's trace. Where neither holds a reply, the message is `waiting` for ten minutes after its end
+while its run is open, since the trace may only be late, and `gone` after that, once the run is
+over, or once a person dropped the run's trace. **A reply that the trace does not hold is `gone`
+too**: an answer in the loop's own words that is longer than the close carries stands there as its
+digest alone. A trace that comes later still gives an answer that was `gone` for its lateness.
+The read by the turn's name goes back as far as a day before the message was sent, however large the
+run's file is. **A record that cannot be read at that moment makes no reply `gone`**: the ask is
+refused as `unavailable`. It keeps no message under way either, which is `not_known` then and still
+looked for.
+
+**A message that no task of this server follows is looked for in the trace**, at its program's next
+ask: after a restart, or where the line to the agent broke. The turn that its row names is read by
+its name. Where it names none, its turn is the one turn of its run that has its text and started no
+more than five minutes before it was sent, by the two clocks, where all that the trace holds since
+then fits in its last 8 MiB. **It is taken only where nobody else can have sent it**: no other turn
+like it, none that another message has, none that was recorded before and is played again, nor the
+changed message to play on from, and no other ask of a turn on that agent, by the audit, that was
+still open within five minutes of that turn's start. An agent takes one turn after another, so an
+ask that never had an answer is over once a later one had its own, or once a run began after it.
+Its close gives the message its end. A turn with no close is under way, or stopped where its run is
+over. With no such turn the message waits for a minute from the server's start, since a trace comes
+some time after its line stands again, and is `not_known` then, though its program never asks: the
+server looks in the same way every minute for one that nobody follows. It is looked for again at
+each ask. **Nothing is ever sent again for it.**
+
+**The last turn of the run**, as far as the trace has come, says who opened it: this program with
+its number, another one by its name, the person's changed message where the run plays on from an
+earlier turn, the agent itself, or a person, who is not named. A recorded turn that is played again
+is `not_known`, and so is one that a message with no turn yet may have opened.
+
+**A page that says who spoke names the program and its owner** (`Store::spoke_in`): Talk and the
+Analysis tab say "example, a program of Ann's" beside a turn that a program's message has. They
+read it from Weaver Web's record, since the trace holds no program. In a talk that plays on, a turn
+that was fed again is whose it was the first time. A turn with the text of a message whose own turn
+is not known yet is called "a person or a program", where the two stand within a day of each other,
+in whatever run: the agent may have loaded one that Weaver Web had not heard of.
+
+**The assertions** are named here, and each is enforced with its `conforms:` header and its section
+9 row by the pull request that builds it. The door's enforces
+`web-a-programs-message-goes-once-or-not-at-all` and `web-a-refusal-of-a-program-has-one-word`. The
+pages' enforces `web-a-programs-turn-names-the-program-and-its-owner`. The record's enforces
+`web-a-lost-message-gets-the-one-turn-that-can-be-its-own` and
+`web-a-reply-is-read-from-the-trace-and-kept-in-no-row`. The entry's enforces
+`web-a-program-is-its-owners-and-no-more` and `web-a-programs-key-is-shown-once`.
+
 ## 3. The write path
 
 **Seven writers, and each owns its tables, one table being owned at the member by two
@@ -6504,7 +6703,7 @@ Models**, on the operator's rulings of 2026-11-23, in their words: "Pairing is i
 is named at pairing. The agent must be identified at every level where it interacts.";
 and "The operator lays the disks
 before pairing, with our help: a models disk at least 10 GB larger than the model, and a
-state disk, mounted at our default paths unless they choose others." And on his ruling
+state disk, mounted at our default paths unless they choose others." And on the ruling
 of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1." New agent
 opens from the Agents list's one button, Create new agent (section 2.8; the operator's
 words of 2026-11-27), its one stage mark above its title and none on a pane (the
@@ -6539,7 +6738,7 @@ directories page keeping the directories as mounted; the second walk of 2026-12-
 them back on the Pair page, after the report.
 
 **The operator's rulings of 2026-11-25** move the requirements and the name onto New
-agent: "New agent is the first page of stage 1"; his yes to "The first tab holds the
+agent: "New agent is the first page of stage 1"; the yes to "The first tab holds the
 requirements, then the name and Begin, with no click before them"; the setup script,
 "One script, run by command over SSH. No auto-run at first login.", whose last steps
 are "Ask for Weaver Web's address on the management plane.", "Dial Weaver Web. Weaver
@@ -6694,9 +6893,10 @@ Their names never change. The script does not make them." **With the account the
 script lays the agent's folder of per-agent files**, laid once the name is known, on
 the operator's words of the same day. It holds the loop's directory and gatecon's
 destinations file; root owns both, and the agent's group reads them. The file is the
-operator's, by his words of 2026-11-26: "Each install puts the digest of gatecon's
+operator's, by the words of 2026-11-26: "Each install puts the digest of gatecon's
 destinations file in the trace." That it sits in this folder is the Planner's reading of
-his words of 2026-11-25, and his to change. gate-con's config and its key file are not in that
+the words of 2026-11-25, and the operator's to change. gate-con's config and its key file are
+not in that
 folder's sentence: they are laid by section 8's trust rule, root's and gate-con's group's. The
 folder's location is the appliance's, and no document here names it. What the box lays from the tuple once
 Confirm stands is the rest of the agent (below). On the state drive each agent has a directory of its own under the state mount,
@@ -7407,7 +7607,8 @@ loop." A loop is one wire file, the grammar of `weaver-coordinator-loop-contract
 one UTF-8 Python file of at most 256 KiB defining `on_turn(board, text)`. Weaver Web
 keeps its text, versioned per agent; the agent's side runs it. The loop is a component
 of the harness, not a second party beside it. **Test**, whether the loop is functional,
-and **evaluate**, the agent's behaviour in context, are his two later words: create and
+and **evaluate**, the agent's behaviour in context, are two later words of the
+operator's: create and
 test are on the January path, and evaluate follows.
 
 **The Board went** (the operator's word of 2026-12-30). The Board,
@@ -10484,7 +10685,8 @@ turns its page placed.
 - **Its check** is the live view's (section 2.13): the session and a live grant, at each
   read. A read is not audited.
 - **It names no person**, since the trace holds none for a turn: a past message is "a person", and
-  "you" is only what this page sent. **The turn an unload asks for is "the system"**, with its
+  "you" is only what this page sent. A program's message is "example, a program of Ann's", by Weaver
+  Web's own record (section 2.18). **The turn an unload asks for is "the system"**, with its
   summary: the harness runs it with no loop to have the agent sum up. No member of the trace names
   it, so it is known by what it lacks: the last turn before its run's `unload`, closed clean with
   no reply, holding no `loop.ask` and no fault of the loop's. One that its bound cut, and one read
@@ -10747,10 +10949,10 @@ could not be, or none is open, that none is. Where the file itself could not be 
 says so, since the list then shows no conversation's marks, or the open one's alone.
 
 **In the middle is the open turn as a talk**: what it ran on, what was asked and by whom, with the
-name that came with the message, each thing the turn did, the answer, how it ended, and how long it
-took. What the turn did after its answer stands after it, where the record names the answer. The
-address names the conversation and the turn (`run`, `turn`). Without them the page opens
-on the newest conversation's first turn.
+name that came with the message, or the program that sent it and whose it is (section 2.18), each
+thing the turn did, the answer, how it ended, and how long it took. What the turn did after its
+answer stands after it, where the record names the answer. The address names the conversation and
+the turn (`run`, `turn`). Without them the page opens on the newest conversation's first turn.
 
 **Everything said of a turn is the program's** (section 7.14), read from one `exchange` of `chat
 --run --turn --unsure`:
@@ -10939,10 +11141,11 @@ most for it, so a replay that was begun on the appliance itself is found too.
   before. The agent is asked by a `show` once the load has ended. A load that failed says so until
   the agent is heard to run, and one that went through says so on the page that asked for it until
   the agent is heard to be unloaded.
-- **No message is offered while a replay stands**, which has no gate to take one, unless it plays on
-  and is `certified`. Talk draws no
-  composer and says so with a link here, and draws one again once the replay is gone. The data
-  cycle's chat says why it is held.
+- **No message is offered while a replay stands**, which has no gate to take one, unless it plays
+  on and is `certified`. Talk draws no composer and says so with a link here, and draws one again
+  once the replay is gone. A page of Talk that was open before keeps its box and what is written in
+  it, and a line at the box says why nothing can be sent. Where the replay becomes a talk that
+  plays on, that line says so. The data cycle's chat says why it is held.
 
 The steps are kept in memory. After a restart of this server the page shows what the agent's `show`
 says: the turns, their count and the outcome.
@@ -10953,7 +11156,9 @@ words that the person left in a box. The same page asks it, follows it and ends 
 things of its own (`src/surfaces/analysis_play_on.rs`):
 
 - **It is offered at a turn whose message a person typed**, but not at a conversation's first, and
-  only where admin-con states `play_on` beside `replay`. It needs no mark.
+  only where admin-con states `play_on` beside `replay`. It needs no mark. The answer to a mark
+  offers it as before where the analysis program could not read the turn just then, and not where
+  it says that there is none: the mark is kept, and is answered so.
 - **The box holds the message as it was typed.** Words that were not changed are sent as they stand
   in the trace, however a browser ends their lines. An empty message, and one that the gate cannot
   take, are refused before anything is unloaded, and a refused press leaves what was typed in the
@@ -10963,12 +11168,15 @@ things of its own (`src/surfaces/analysis_play_on.rs`):
   files and the world are as they are now; and the agent remembers nothing of it once it is loaded
   again. The word about tools stands in one place of the code beside the ask's, since the operator
   expects that to change.
-- **Nothing is unloaded for a talk that cannot go on.** Both streams of section 7.15 are made before
-  the unload as well as after it. A conversation in progress has no end in its trace yet, so its
-  streams are made only after the unload that ends it, and the page says so before the press. A
+- **Nothing is unloaded for a talk that cannot go on.** Both streams of section 7.15 are made
+  before the unload as well as after it. A conversation in progress has no end in its trace yet, so
+  its streams are made only after the unload that ends it, and the page says so before the press. A
   conversation that began on no save point, as an agent's first does, and an agent with no data
-  plane are told by their rows, so that no unload is needed to learn it. The program's reasons have
-  sentences of their own, and one that this page does not know is shown in the program's words.
+  plane are told by their rows, so that no unload is needed to learn it. A row may not hold how a
+  conversation began, as of one that was caught by an older version and has not ended. The page
+  then says that this is known once the conversation has ended, and offers nothing. The program's
+  reasons have sentences of their own, and one that this page does not know is shown in the
+  program's words.
 - **The press takes the grants `replay` and `turn`**, and `unload` where the agent runs.
 - **The message goes only once the agent's `show` says `certified`.** The server asks for it after 3
   seconds, then less often, down to every 30 seconds. The message is then the person's own turn over
@@ -10987,14 +11195,16 @@ things of its own (`src/surfaces/analysis_play_on.rs`):
   else: where the start or the feed failed, where the talk was ended before it went, and where the
   gate or the agent refused it, which the page reads on for until the turn is closed. **Only a
   fault that proves the agent never had it is said so** (`busy`, `not_started`, `unloaded` and
-  `line_too_long`): after any other it may have been answered, and nobody is told to send it again.
-  Where a press is not taken, the reason and the message stand beside what the page reads again, so
-  that they stay while another replay runs. Until it is
-  sent it stands in memory alone and enters no address, record or log line. A server that was started
-  again holds none, and the page says so.
+  `line_too_long`): after any other it may have been answered, so the step says that this is not
+  known, points to Talk, and tells nobody to send it again. Where a press is not taken, also
+  because the server takes no more asks, the reason and the message stand beside what the page
+  reads again, so that they stay while another replay runs. Until it is sent it stands in memory
+  alone and enters no address, record or log line. A server that was started again holds none, and
+  the page says so.
 - **Then Talk takes the next message.** It says that the talk goes on from an earlier turn, and
-  shows the new run's turns under the agent's conversations. The new run is no conversation of the
-  list. The load that ends it is the same second button as a replay's.
+  shows the new run's turns under the agent's conversations, and says there where it has more than
+  are drawn. The new run is no conversation of the list. The load that ends it is the same second
+  button as a replay's.
 
 ```graph
 node: web-a-person-asks-for-a-replay-and-reads-how-it-ended
@@ -11012,6 +11222,97 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-talk-plays-on-only-once-it-is-fed-whole
+```
+
+### 6.9 Analysis, by the menu at the top
+
+**Analysis is a tab of the bar** (section 2.8; the operator's approval of 2026-12-30), so a person
+looks at what was said without going through one agent's pages first. It has two pages.
+
+**Conversations** (`GET /analysis`) lists the agents that the person holds a grant on, by box and
+name, each with the time its latest conversation began, and opens that agent's Analysis tab
+(section 6.7), which stays as it is. It names no other agent, and a person with no grant is told
+that they hold none.
+
+**Benchmarks** (`GET /analysis/benchmarks`) lists the games of HeroBench that programs (section
+2.18) played with those agents, the newest first: when it began, the agent, the task, the messages
+sent, how it stands, and which program played it, and whose. A run is one row, whoever wrote in it.
+Each opens on a page of its own. Weaver Web knows that a program wrote the messages, by their
+sender. **What they say it reads nowhere itself**: the analysis program's ask `herobench`
+(`weaver-analysis-web-contract` section 2.9) says if a run holds a game, its task and whether it
+was reached. A program's talk that holds none, one whose trace a person removed or Weaver Web never
+had, and one that could not be read are counted under the list and not drawn. A game with no
+closing message in a run that is over is broken off. A program may play another game in the same
+run: the last one is what the row tells of.
+
+The latest 30 talks are looked at, for 8 seconds at most, and a read that is not done by then is
+dropped. What was read is kept in memory by the agent, the run and the bytes of its trace, so a
+page that did not come to the end goes on from there when it is opened again. One that failed is
+read after the others the next time, so that it holds none of them back.
+
+**A game is started by hand, where it stands.** The page shows the command, with Weaver Web's own
+address in it, and the words to put in. Weaver Web cannot start or stop one: a program asks it, and
+it asks no program.
+
+**One game** (`GET /analysis/benchmarks/{agent}/{run}`) stands in three columns. The first lists
+its messages, each by what the game told in it of the action before. An action may be told twice
+(`weaver-analysis-web-contract` section 2.9), so the page numbers messages and counts no actions.
+It also says where the agent's working memory was emptied, and where a part of the trace is
+missing. The second is the board, and the third the open message: what the game told, where the
+agent stood and what it held, what a person put into the message, and what the agent thought and
+answered. A link leads to the whole turn on the Analysis tab, where it is marked.
+
+**The board is what the agent was told** up to the open message, by the messages whose turn has an
+answer. The switch beside it draws the whole map for the person who looks, with each tile that the
+agent was not told of pale and named so. Where a part of the trace is missing before the open
+message, the page says that the agent may have been told of more. A tile is never drawn under its
+own size, so that its letters can be read: a large map scrolls in its box, and stands where the
+agent does. The places on the board stand in words beneath it, and the kinds of things differ by
+their frame and not by colour alone. The map is the game's own file of tiles, which the operator
+names in the server's config as `herobench_map`; none of it stands in this repository. It is read
+once, and a file that is no map refuses the start. Where no map is given, or where one tile that a
+message told of differs from it, so that the game has another, the switch is not there, only what
+was told is drawn, and the page says why. The way that the agent went begins anew with a second
+game, and what it was told in the first stays told.
+
+**The page follows a game that goes on**: without a message in its address it asks for itself anew
+every 3 seconds and stands on the newest. With one it stays on that message, draws only its list
+anew, and offers the way back. Such an ask is no use of the session (section 2.8), checks the grant
+each time, and is answered 204 with nothing read while the trace has not grown. It ends once the
+agent's answer to the game's closing message is whole, or with the run, and a page that is held is
+then drawn whole once. An answer shows when its turn is whole and not as it is written. An ask that
+fails is said on the page, which asks again, and ends its asking where the person is signed out or
+the game is gone.
+
+**A game that is over can be looked into.** Each message of the list says which marks its turn has,
+by the marks file alone (section 6.7), and marks are made on the Analysis tab, one link away. Once
+the run is over too, the open message offers a replay up to it, and to take it anew and talk on
+from there, both on the pages of section 6.8 and only where the agent's appliance takes them. **The
+game does not go back with the talk**, and the page says so beside the offer: the game stands where
+it ended. The page of playing on says it too for every conversation in which a program sent a
+message. While the game goes on neither is offered, since both unload the agent. A talk that was
+itself played on stands in no list of conversations (section 6.8), so its page has no link to the
+Analysis tab, offers neither, and says why.
+
+**Who wrote the messages** is said at the head: the program, and whose it is. Where no program sent
+a message in the run, the page says that the words may be a person's.
+
+```graph
+node: web-a-game-is-listed-as-the-analysis-program-reads-it
+kind: assertion
+tag: test
+
+edge: asserts
+from: weaver-web
+to: web-a-game-is-listed-as-the-analysis-program-reads-it
+
+node: web-a-game-is-drawn-as-the-agent-was-told-it
+kind: assertion
+tag: test
+
+edge: asserts
+from: weaver-web
+to: web-a-game-is-drawn-as-the-agent-was-told-it
 ```
 
 ## 7. The seams
@@ -13062,7 +13363,9 @@ is held here at the feed's `end` line: where the row does not read `unloaded` on
 taken, no `unload` having landed before it, the server asks `show`, under the conditions of a
 door's close and with its re-asks. A run whose worker died, or that the harness ended, writes
 no `unload`, and without this the row would read as loaded until the next connection (measured
-on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`).
+on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`). It asks too where the
+row reads `unloaded` and a `load` was sent that no `show` has answered for: the row may read so of
+the run before, and only the answer ends that doubt (section 2.14).
 
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored
@@ -15692,7 +15995,7 @@ script that applies the staged directory
 (the operator's rulings, section 10); the restart policy (the same);
 squashing the migrations into one schema file, which epic #18's install
 item carried under the operator's ruling of 2026-10-08 that no deployment
-held data before it, and which waits on his ruling now that one does; and
+held data before it, and which waits on the operator's ruling now that one does; and
 section 8's sentence on a service user per agent and plane, which
 WeaverAgent's layout of two connector accounts per box would change, waiting
 on `toddwbucy/WeaverAgent#533`'s merge, since no repository builds against
@@ -15897,9 +16200,9 @@ New agent's always is, the page warns and never refuses.
 
 **The pairing.** The operator signs in at the appliance's console as its starting user,
 since the appliance ships with SSH off (the Planner's brief of 2026-11-28, on the
-operator's walk of 2026-11-27, revising the SSH session of his rulings of 2026-11-25),
+operator's walk of 2026-11-27, revising the SSH session of the rulings of 2026-11-25),
 and runs the setup script by one command, with no auto-run at the first login (the
-operator's rulings of 2026-11-25, superseding the console prompt of his ruling of
+operator's rulings of 2026-11-25, superseding the console prompt of the ruling of
 2026-11-23). The script walks the operator through finishing setup, the cards and the
 disks included, and ends in pairing with Weaver Web. It asks for the console's address
 on the management plane, and for the appliance's name. The box dials the console over TLS and shows a short one-time code and the
@@ -15913,7 +16216,7 @@ starting user, run the command, the script's work, Weaver Web's management addre
 port at step 4, and the script's dial, which lists the appliance below. The command is
 the WeaverAgent seat's script's name as it stands, written once (`SETUP_COMMAND` in
 `surfaces::setup`), and the starting user and the first password are named nowhere until
-the operator rules, each written once beside it, so his answer changes one line. The
+the operator rules, each written once beside it, so the answer changes one line. The
 Pair page of a setup begun the old way says what it said as built. The pairing belongs
 with the connectors and serves a host too. The members are ruled: the console's address and port, the code,
 and the console's certificate fingerprint, which the operator compares. **As built, the
@@ -17008,7 +17311,7 @@ disk. On the addendum to the operator's rulings of 2026-11-16 (setup pages) the 
 a real account on the box, its home on the state drive. **The agent's own account takes
 its name**, on the operator's word of 2026-11-16, named from `weaver-<name>`, and the
 appliance's setup script lays it right after the pairing, once the name returns, with
-the agent's folder of per-agent files, on the operator's words of 2026-11-25 and his
+the agent's folder of per-agent files, on the operator's words of 2026-11-25 and the
 ruling of 2026-11-26; the connectors' two accounts are the image's (section 6.2). On the state drive each agent has a directory of its own under the state
 mount, named for it, which holds the agent's folder and its home side by side, and a
 host lays the same under its state directory. **The trace is never written to the
@@ -17540,6 +17843,7 @@ ran.
 | an uncertified diagnostic record is not drawn | perturbation: drop the outcome check, an unknown run renders |
 | the served stylesheet is the design system's and every served page wears the frame | the byte-for-byte pin `the_stylesheet_is_the_design_systems` in `src/surfaces/mod.rs`, perturbation: append a rule to `bundle.css` without regenerating `instrument.css`, and the pin fails "has drifted"; and `assert_framed` (`src/surfaces/mod.rs`) in each page's test, perturbation: drop `workspace` from the base template's `main`, and 94 tests fail, every page's among them, each on the frame's assertion |
 | the served stylesheet holds the unified design's rules: nothing set under 14px and no letter spacing, the dark block and both light blocks define the same properties and every property used is defined, each theme's colors are `tokens.json`'s value for value, and every `url(` is a font this server serves, which answers its file's bytes (PRD section 3.0, section 2.8) | tests in `src/surfaces/mod.rs`, each measured 2026-12-04: set a pane footer's type at 13px, or give a label letter spacing, and `nothing_is_set_under_14px_and_nothing_carries_letter_spacing` fails; drop `--ok-word` from the light block `data-theme` names, and `the_themes_define_the_same_properties_and_every_one_used` fails; change one digit of the dark `--bg`, and `each_themes_colors_are_the_unified_designs` fails; name a font on another host, and `every_url_is_a_font_this_server_serves` fails |
+| a rule of the stylesheet for a window's width stands after the rule that it changes, and one for a wider window after the narrower (section 2.8) | `a_breakpoint_stands_after_what_it_changes` in `src/surfaces/mod.rs`, perturbations, each measured 2026-12-31: a selector's plain rule after its breakpoints, and its rule for 2000 pixels after the one for 2200 |
 | text and every status word stand at 4.5:1 or above in both themes, a status word drawn in its word role, computed from `tokens.json` (PRD section 3.0) | `text_and_every_status_word_stand_at_4_5_to_1_in_both_themes` in `src/surfaces/mod.rs`: give light's `ok-text` the value of `ok`, and it fails (measured 2026-12-04) |
 | every template, and every page a test renders, draws in the grammar alone: no `style` attribute or element, and only classes the stylesheet draws or a named hook (section 2.8) | `every_template_draws_in_the_grammar_alone` in `src/surfaces/mod.rs`, and the census in `assert_framed` on each rendered page: give a template a class the stylesheet does not draw, and it fails (measured 2026-12-04) |
 | a setup pane that waits on another step is marked Blocked, in its own color, never hold (PRD section 3.0) | the setup walk in `src/setup_tests.rs`, `the_walk_names_a_pane_without_a_status_or_with_a_filled_input`: let a waiting pane marked hold pass the walk, and it fails (measured 2026-12-04) |
@@ -17694,7 +17998,9 @@ ran.
 | an authorization refusal raises no alert, and no alert is raised on behalf of a person holding no grant on the agent | perturbation in `src/alerts_tests.rs`: raise a `refused` alert for no grant or a grant without the verb, past the authorization's gate as well (either guard alone holds), and a refused person's ask raises one; raise a system refusal whether or not the authorization stood, and a person holding no grant whose ask stalls before the check raises a `refused` alert and an operations-log line on the agent |
 | the server's own `show` in flight at a teardown raises no `unknown` | perturbation in `src/alerts_tests.rs`: keep it among the in-flight unknowns, and a cut with the server's `show` in flight raises an `unknown` beside the lost contact |
 | choosing a prompt's option without a grant answers as an unknown agent | perturbation in `src/alerts_tests.rs`: resolve the alert before the grant check, and a person holding no grant tells a real prompt from an unknown one |
-| a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, offline, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "offline" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time; on the Workbench's pages of the agent being made: draw the never-connected gate-con's banner, and `/availability` with `making` carries it; draw no banner there at all, and jane's admin-con is not said; leave the Load step's page out, and `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come` in `src/workbench_load_tests.rs` finds the banner (each measured 2026-12-28) |
+| an agent is said as ready, loaded or not connected, on the list and on its page; its state is the present one only under a connected admin-con and the last word else; with no connector the page says that a machine that is off, one that cannot be reached and one whose connectors stopped are not told apart | perturbation in `src/surfaces/mod.rs`, `an_agent_is_ready_loaded_or_not_connected`: take admin-con as connected always, on the page or on the list, and an agent that is off reads ready or loaded; leave gate-con out, and a machine that runs reads as one that may be off; say that the machine is off, and the page claims what nobody knows; drop the list's grant, and a state is said to a person holding none; leave a running setup, a revoked admin-con, the last word's transition or the present one's time out, and that case fails; and in `src/navigation_tests.rs`: keep a confirmed setup's step as the list's word, and an unloaded agent never reads ready (each measured 2026-12-30) |
+| contact lost with an agent known to be at rest raises no alert, and one that is loaded, in transition, never read or not known to be at rest does (section 2.14) | perturbations, each measured 2026-12-30: in `src/alerts_tests.rs` `contact_lost_with_an_agent_at_rest_raises_nothing`, raise each loss, or pass over a refused `load`; `contact_lost_where_the_agent_may_be_up_is_raised`, take the row alone for the present reading, count no `load` or no `replay`, let the door's opening or a failed write leave the reading, or read a transition or a state never read as at rest; and in `src/link/rest.rs` `a_reading_stands_until_something_overtakes_it`, leave the reading over an admission, forget that a `load` stood before another, take a refusal by a run that stands as no doubt, keep a refused `load`'s doubt, let a `show` sent before the `load` end it, or read past the bound after admin-con left; also in `src/alerts_tests.rs`, order a `show` and a `load` by when they were asked, or forget that admin-con left where its teardown was not written; and in `src/link/catch_tests.rs` `a_run_that_ends_with_no_unload_is_read_by_show`, ask nothing at a clean `end` under an open `load`; since 2026-12-31, in the same tests, let the door's opening end the reading only once its write landed, and `contact_lost_where_the_agent_may_be_up_is_raised` fails; give a reading back whatever overtook it meanwhile, or take the `show` of a connection whose place another took, and `a_reading_stands_until_something_overtakes_it` in `src/link/rest.rs` fails |
+| a plane the server cannot reach is a banner on its agent's own pages alone, for the agent's grant holders alone, re-read by the page, and the agent's status (connected, not connected, admin-con down, gate-con down) stands on its rows | perturbation in `src/alerts_tests.rs`, `an_unreachable_plane_is_a_banner_on_its_agents_page_and_a_status_on_its_rows`: drop the grant scoping of the unavailable planes, and a person holding no grant sees another agent's banners; draw every granted agent's banners on an agent's page, and jane's page carries karl's; read "not connected" as "connected", and the row with neither plane connected reads connected (each measured 2026-12-10); drop the grant check from the connectors' fragment, and such a person reads its connectors and their last-heard time; on the Workbench's pages of the agent being made: draw the never-connected gate-con's banner, and `/availability` with `making` carries it; draw no banner there at all, and jane's admin-con is not said; leave the Load step's page out, and `load_asks_only_what_validated_and_draws_an_answer_once_it_has_come` in `src/workbench_load_tests.rs` finds the banner (each measured 2026-12-28) |
 | a fragment's re-fetch leaves the session's last use as it was | perturbation in `src/alerts_tests.rs`, `a_poll_leaves_the_sessions_last_use_as_it_was`, over the banners, the connectors and Run's panes: refresh the last use at a background read, or read Run's panes through the page's session read, and a poll moves it, so an open tab holds an idle session open |
 | the agent page's load state and verbs are one fragment, re-fetched every 15 s through the grant scoping | perturbation, in `src/transition_tests.rs`, `the_run_panes_re_read_by_themselves`, against the real listener and a fake admin-con: the page wraps both panes in the fragment's trigger; the fragment is the page's own panes, kept from every cache; a state written between two fetches shows at the second, its warnings with it; a person holding no grant reads 404, a malformed identity 400, an ended session 401; drop the trigger from the page, drop the grant check, or render the fragment from another view, and the case fails |
 | an answer refused at the door leaves its act's outcome unknown, and raises its alert | perturbation in `src/alerts_tests.rs`: leave the refused answer's ask out of the teardown's drain, on the admin plane or on the gate plane, and a `load` answered naming another verb, or a turn answered with both a close and a fault, raises only the lost contact |
@@ -17728,7 +18034,7 @@ ran.
 | the capability table is the vendor's page as read, and every row cites its source | perturbation in `src/declarations_tests.rs`, `the_capability_table_is_the_page_as_read_and_every_row_cites_its_source`: the table against the vendor's page as read, row for row, every capability and family citing its source, a family by statement citing a guide's passage and one by name holding the name |
 | a row saved with the withdrawn placement reads without it, and a document or a form carrying it is refused naming it | perturbation in `src/declarations_tests.rs`: `a_document_or_a_form_carrying_placement_is_refused_as_an_unknown_member`, admit the member on the parse, or on the form, and a document or a post carrying it is judged a declaration; `a_saved_body_carrying_placement_reads_without_it`, read a saved body with the parse alone, and a row saved before 2026-11-14 does not read, or discard every unknown member on read, and a body carrying a member no grammar held reads |
 | a declaration row's authored half never changes | perturbation in `src/declarations_tests.rs`, `a_declaration_rows_authored_half_never_changes`: an update of each authored member, a delete and a truncate are refused by the trigger, and the last `validate` reading moves; drop the trigger, and the update lands. The key is an identity column no update may set |
-| the bar stands in two rows: Agents, Agent Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Agent Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_three_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Agent Operations or put IAM before Agent Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Agent Operations, and it fails on its place; drop Agent Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Agent Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
+| the bar stands in two rows: Agents, Analysis, Agent Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Agent Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_four_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Agent Operations or put IAM before Agent Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Agent Operations, and it fails on its place; drop Agent Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Agent Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
 | the theme is chosen in the masthead, Auto, Dark or Light, and drawn by the server, an older theme read as the theme of its kind | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto; and `an_older_theme_falls_back_by_its_kind`: a stored `slate`, `graphite` or `umber` is drawn as Dark and a `chalk`, `mist` or `paper` as Light, and reading every older theme as auto fails it (measured 2026-12-04) |
 | build status stands behind the masthead's switch, off by default: a page without the cookie leaves with no attribute on its root and the box unchecked, the stylesheet hiding every backing mark under such a root; `show=on` keeps the cookie and its absence clears it, any other value refused keeping nothing; a page with the cookie leaves marked shown and the box checked | perturbation in `src/setup_grammar_tests.rs`, `build_status_stands_behind_a_switch_off_by_default`: draw every page shown, or drop the stylesheet's rule, and it fails (both measured 2026-11-29); the cookie's reading and the page's marking in `surfaces::build_status`'s own tests |
 | a page names its stage once: the agent page's step bar each of the eight once and no pane, the register and the hand-over one `2 Provision` above the title | perturbations in `src/reading_tests.rs`, `the_agent_page_carries_the_eight_stages_with_run_current`, and `src/agents_tests.rs`, `the_register_names_provision_once_above_its_title`: put a mark back on a pane's header, and each fails (measured 2026-11-29) |
@@ -17921,6 +18227,13 @@ ran.
 | a token's check is "Check by one turn", saying it spends one turn of the subscription, a key's says "accepted" and not "works", and the value enters no page | perturbation in `src/claude_code_tests.rs`, `the_credential_page_offers_a_tokens_check_by_one_turn_and_never_shows_the_value`: a token eleven months old drawn with its warning and "Check by one turn"; a key set and drawn with "Check" and the "accepted, not works" note; the value in the fake's line alone, in no answer, row or audit record; label the token's button "Check", and it fails (measured 2026-11-30) |
 | each of Claude Code's two units carries every directive of section 8.4 with the value it names, and the other unit's alone not at all | perturbation in `src/claude_units_tests.rs`: `weaver_claudes_unit_carries_every_directive_spec_8_4_names` and `weaver_wire_tests_unit_carries_every_directive_spec_8_4_names` read each template; drop `PrivateNetwork=yes` from the wire test's unit, loosen its `RestrictAddressFamilies` to the claude unit's, give the claude unit `PrivateNetwork=yes`, or turn `MemoryDenyWriteExecute` on, and it fails; put the claude unit back at `UMask=0077`, or drop `SupplementaryGroups=` from the wire test's unit, and it fails (measured 2026-12-01). `each_unit_renders_from_its_parameters_and_refuses_one_unfilled`: every parameter filled leaves none, and one left out is refused naming it (each measured 2026-11-30) |
 | each unit template carries every directive section 8.4 requires | owed to child 5 |
+| a program is its owner's: who may not talk to the agent neither sees nor makes one, its owner alone changes it, its owner or an admin ends it, and each write asks for the right again in its own transaction (section 2.18, `web-a-program-is-its-owners-and-no-more`) | tests in `src/programs_tests.rs`, each fault planted and measured 2026-12-30: let a role that carries no `turn` see the page, and `only_who_may_talk_to_the_agent_sees_and_makes_its_programs` fails; make a program without asking the right in the transaction, change another's, or let anyone end one, and `the_store_checks_the_right_and_the_bound_by_itself` fails; leave out the record of a refusal to another person, ask the owner's end for a right on the agent, send an owner without a right back to a page that is not theirs, or leave out that an agent is retired, and `its_owner_changes_a_program_and_its_owner_or_an_admin_ends_it` fails; let an owner without a right change their program, or say that a disabled owner's may talk, and `the_store_checks_the_right_and_the_bound_by_itself` fails; hide the agent's link while its gate is away, or a program from the Agents list of an owner without a right, or show there one whose owner has it, and `an_owner_finds_their_programs_with_the_agent_away_and_with_no_right` fails; take a line separator in a name, and `a_name_and_a_days_count_are_judged_before_any_record` fails; since 2026-12-31, judge a name by its line breaks and its direction alone, and a name of nothing visible is taken and the same test fails |
+| a program's key is shown once under `no-store` and kept as its digest, a new one ends the old, and no record holds either (section 2.18, `web-a-programs-key-is-shown-once`) | `a_key_is_shown_once_and_a_new_one_ends_the_old` in `src/programs_tests.rs`, measured 2026-12-30: serve the key's page without `no-store`, or renew it at a version the page did not read, and it fails |
+| a program's message goes to its agent once or not at all: its row is written after the ask's first record and before its frame, one number sends one message, one whose frame never left gives its number back, and who may ask is checked again under the ask's hold (section 2.18, `web-a-programs-message-goes-once-or-not-at-all`) | tests in `src/program_door_tests.rs`, each fault planted and measured 2026-12-30: leave a message's row where its frame never left, or let the same ask pass while the first is on its way, and `a_message_that_never_left_gives_its_number_back` fails; take a number, a second message or one past the day's count without judging it in the write, and `the_store_judges_a_message_as_it_writes_it` fails; judge neither the message under way nor the day's count, and `one_is_under_way_and_the_day_is_counted` fails; leave out the check of the key and the entry under the hold, and `the_right_is_asked_again_at_the_ask` fails; judge the run at the door alone, and `a_message_never_goes_to_another_run` fails; keep the run's name when admin-con is gone, and `an_agent_out_of_reach_takes_nothing` fails; take a turn of another run for the message's, and `a_line_that_broke_is_no_end` fails; let a program ask a verb, a bare turn or another's message, and `a_program_asks_its_own_message_and_nothing_else` fails; take a run's name from a `load` that landed late, or from none, and `a_loads_own_line_names_the_run` fails; answer a refusal without reading whether its row could be taken back (2026-12-31), and `a_number_that_could_not_be_given_back_ends_its_message` in `src/program_reply_tests.rs` fails |
+| a message whose answer was lost gets the one turn of its run that nobody else can have sent, or is not known, and nothing is sent again for it (section 2.18, `web-a-lost-message-gets-the-one-turn-that-can-be-its-own`) | tests in `src/program_reply_tests.rs`, each fault planted and measured 2026-12-30: take one of two turns with its text, one that another message has, or one that a person may have asked for, and `a_message_that_cannot_be_told_apart_is_not_known` fails; call it not known before its trace can have come, or say that a full context ended nothing, and `a_lost_message_is_found_in_the_record` fails; leave a turn with no close under way though its run is over, and `a_line_that_broke_is_mended_by_the_record` fails; send the next message without looking for the last one, and `a_lost_message_is_found_in_the_record` fails; count an ask that never had its answer though its run is over, or though a later one had its own, and `an_old_ask_with_no_answer_stands_in_no_messages_way` fails; take a turn that is played again, and `a_turn_that_is_played_again_is_no_messages` fails; look for other asks by the message's time and not by the turn's, and `a_fast_clock_gives_no_persons_turn_away` fails; call a message not known without a look in the trace, and `a_lost_message_is_looked_for_before_it_is_not_known` fails |
+| a program's reply is read from the agent's trace, held in memory until the program's next message alone, and gone once a person dropped the trace; a held ask ends with the right to ask (section 2.18, `web-a-reply-is-read-from-the-trace-and-kept-in-no-row`) | tests in `src/program_reply_tests.rs` and `src/past_talk_tests.rs`, each fault planted and measured 2026-12-30: give a reply whose trace a person dropped, or leave one waiting whose run is over, and `a_held_ask_gets_the_reply_and_the_record_keeps_it` fails; hold an ask without asking for the right again, and `a_held_ask_ends_with_the_right` fails; name another program's number, or a turn that was played again as a person's, and `the_last_turn_says_who_opened_it` fails; read the end of an earlier generation as the turn's, and `one_turn_is_read_by_its_name` fails; take any turn of a run that was unloaded for its last one, or read what landed before the time asked for, and `a_turn_before_the_last_is_no_summary` fails; leave out what cut an answer that was too long to send, or keep the reply in memory once its trace was dropped, and `a_long_answer_says_that_it_was_cut_and_a_removed_one_is_forgotten` fails; read back 256 MiB for a turn that is asked by its name or take a file that cannot be opened for one that is not there (2026-12-31), and `a_turn_far_back_is_found_by_its_name` fails; let a record that cannot be read stop the look for a message under way, or call its reply gone (2026-12-31), and `a_lost_message_is_found_in_the_record` fails |
+| a page that says who spoke names the program and its owner beside that program's turns, and calls no turn a person's that may be a program's (section 2.18, `web-a-programs-turn-names-the-program-and-its-owner`) | `a_programs_turn_names_the_program_and_its_owner` in `src/program_shown_tests.rs`, `a_fed_turn_is_whose_it_was` in `src/store/program_messages.rs` and `a_message_is_taken_anew_and_the_talk_goes_on` in `src/play_on_tests.rs`, each fault planted and measured 2026-12-31: a turn's name taken without its run; a turn that may be a program's said to be a person's; the program left out of Talk, or of the Analysis tab; a turn that was fed again judged as a new one; the first turn after those judged as fed; or a message looked for at any time |
+| each refusal of a program's ask is one word of its contract's table, judged in the table's order, with nothing sent (section 2.18, `web-a-refusal-of-a-program-has-one-word`) | tests in `src/surfaces/program_door.rs` and `src/program_door_tests.rs`, each fault planted and measured 2026-12-30: `each_refusal_has_a_word_of_its_own` holds the words, the statuses and the order to the contract's table; let a program ask whose owner may not, and `the_key_and_the_owners_right_come_first` fails; send to another run than the one named, or to one that never takes a message, and `the_agent_refuses_by_how_it_stands` fails; take a list for an object, and `a_body_is_exactly_the_contracts` fails; let a third ask in, and `a_third_ask_at_once_is_busy` fails; answer every wrong key at once, and `wrong_keys_from_one_address_are_slowed` fails; merge the door into the app, whose path that nothing serves is then outside the `Origin` check, and `only_the_doors_own_routes_stand_outside_the_origin_check` fails |
 
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `crates/weaver-connectors/src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |
@@ -18197,6 +18510,8 @@ ran.
 | a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; `a_marks_answer_offers_no_message_that_nobody_wrote`, offer it by the turn's place alone; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
 | a replay stands under the conversation that it was made from and under no other, with what the analysis program says that it came to and no word that it wrote; one that has not ended is not judged, and past three the page says where the older ones are (section 6.7) | perturbations: in `src/replay_under_tests.rs` `a_replay_stands_under_its_conversation`, list the replays under every conversation, judge one that has not ended, keep a dropped one, take one that played on, say nothing of the older ones, or hand the program the conversation first; and in `src/surfaces/analysis_replayed.rs` `every_state_has_its_sentence`, read one that could not be judged as a difference, or say nothing of one that nothing ties |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
+| a program's game is listed as the analysis program reads it, to who may read its agent alone, and a talk that is none, was removed or could not be read is counted and not drawn (section 6.9, `web-a-game-is-listed-as-the-analysis-program-reads-it`) | `a_game_is_listed_as_the_program_reads_it` and `a_second_game_and_a_played_on_one_are_read` in `src/benchmarks_tests.rs`, each fault planted and measured 2026-12-31: a talk whose trace was removed not counted as such; a talk that is no game not counted; a game broken off said to be done; one that missed its task said to be done; a refused message that makes a talk; the games of any agent listed; or a second game in a talk read into the first |
+| a game's page draws the tiles that the agent was told of up to the open message, the rest on the whole map alone and pale, no whole map where one tile differs from it, and follows the game or stays on the open message (section 6.9, `web-a-game-is-drawn-as-the-agent-was-told-it`) | `the_fog_lies_on_what_was_not_told` in `src/surfaces/benchmark_board.rs`, `a_game_is_drawn_as_the_agent_was_told_it`, `a_page_follows_its_game_or_stays`, `a_game_that_is_over_is_looked_into` and `a_second_game_and_a_played_on_one_are_read` in `src/benchmarks_tests.rs`, and `a_programs_world_does_not_go_back` in `src/play_on_tests.rs`, each fault planted and measured 2026-12-31: a tile of a turn without an answer drawn; the whole map drawn unasked; a tile that was not told of not named so; a missing part of the trace not said; another game's map drawn; a later message's tiles drawn; the page read again though the trace has not grown; its asking gone on after the end, or ended before the last answer; a held page moved on, or never drawn whole at the end; a replay offered before the run is over, or where it cannot be; a mark left out of the list; playing on from a played-on run offered; or playing on without the word that the game does not go back |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_yes_is_to_the_words_that_were_shown`, take a mark back without the words that its boxes did not show, or take any yes as one to all words; `a_list_without_the_others_marks_says_so`, say nothing of an ask that failed; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
 | a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; `no_mark_is_made_while_a_drop_is_on_its_way`, let the run be marked once the drop is asked, or refuse for any run that goes; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
 | a replay's trace is stored as every run's is and shown as no conversation: a run's row says that it is one, by its name on any line, by its own `replay.opened` or `replay.identity` or by the `built_from` of its `load`, with the run and the turn it was made from; the Analysis tab's list, a conversation's address, the past talk and the word that a state stopped pass it over, the live window takes no line of a run that is fed again but its `load` and its `unload`, no alert says that its load lost anything, and the trace store page lists it and says what it replays (sections 6.7 and 7.13) | perturbations: in `src/trace_facts_tests.rs` `a_replay_is_told_from_a_conversation`, look at no name, or take no `replay.opened` or no `built_from`; in `src/link/catch_tests.rs` `a_replay_is_stored_and_is_no_conversation`, leave a replay in the newest runs, in the run called by a name or in the state that stopped, or give the live window every event, or none that is played on; `at_start_a_replays_lines_are_taken_again_and_not_shown_live`, give the window every event; in `src/workbench_talk_tests.rs` `a_lost_memory_is_said_until_the_next_load`, let a replay end the loss for good, or not while it stands; in `src/entries_tests.rs` `a_reset_load_raises_data_lost_once`, raise it for a replay's load; in `src/analysis_tab_tests.rs` `a_replay_is_not_listed`, leave it in the newest runs; and in `src/trace_settings_tests.rs` `the_store_page_says_that_a_run_is_a_replay`, say nothing of it |
@@ -18467,7 +18782,7 @@ a `web-` assertion beside `weaver-admin`'s.
   library and the threat model. **Relaxed for the pre-release stage on 2026-11-10** by
   the operator: a sign-in token the host issues is a second method where the
   server's config admits it, the passkey staying the default; section 2.13's
-  item on the sign-in token states the ruling in his words, its reasons and
+  item on the sign-in token states the ruling in the operator's words, its reasons and
   what release decides.
 - **The role vocabulary, closed 2026-10-07** by the operator: per agent,
   `observer` (seeded with `show`) and `operator` (seeded with `show`,
@@ -18504,7 +18819,7 @@ a `web-` assertion beside `weaver-admin`'s.
   does change is that this crate's charter now records none of the three.
 - **The install's locations and its applier, opened 2026-11-11** by the act
   of that date (section 8.1). Two questions are the operator's, each
-  changing a hard boundary he wrote: whether this repository's own
+  changing a hard boundary that the operator wrote: whether this repository's own
   locations (the binaries, the units, its config root, the operations log)
   may be written as overridable defaults, the box facts that are
   WeaverAgent's staying out either way; **the data's locations are ruled**,
@@ -18520,7 +18835,7 @@ a `web-` assertion beside `weaver-admin`'s.
   applies the manifest the tool already writes.
 - **The connectors' restart policy, opened 2026-11-11.** Section 8.1 writes
   `Restart=on-failure` for each unit as a new behaviour for the operator's
-  ruling. The interaction he rules on is admin-con's: at admin-con's fault,
+  ruling. The interaction to rule on is admin-con's: at admin-con's fault,
   a `load`'s admin runs on in the agent's scope, any other verb's admin
   sits in admin-con's unit and ends with it as the service manager ends
   what the unit holds (the moment measured nowhere yet), and the restarted
@@ -18546,7 +18861,7 @@ a `web-` assertion beside `weaver-admin`'s.
 - **The gate's field, opened 2026-11-11** (section 6.1). The screen
   declares the gate's tool election alone, its admission being its
   gate-con's, filled at Provision. The operator's words for the first step
-  were "which gate", and he has spoken of an agent with several callers
+  were "which gate", and the operator has spoken of an agent with several callers
   through one gate, so the field may grow.
 - **A card's identity, opened 2026-11-11** (section 6.1). A specific card is
   held as the text the operator typed, and nothing the console reads
@@ -18757,7 +19072,7 @@ a `web-` assertion beside `weaver-admin`'s.
 - **The setup pages, opened 2026-11-16** (section 6.1). The operator's rulings of
   2026-11-16 (setup pages) and their addendum rule the start page, the setup pages in
   their order and the build page, the operator's rulings of 2026-11-23 move the pairing
-  to a page of its own and start the declaration at directories, his ruling of
+  to a page of its own and start the declaration at directories, the ruling of
   2026-11-25 makes that page New agent, the first page of stage 1, and section 6.2
   builds them to the confirm page, the
   placement page taking the turn context and the box's max-tokens-per-turn bounding the
@@ -18863,7 +19178,7 @@ a `web-` assertion beside `weaver-admin`'s.
   that a refusal name a word from a closed list with the line the grammar names. **The
   file reaching a line with root's authority on its standard input**, from this
   server's page with nobody at the appliance's screen, is ruled, the one exception to
-  his rulings of 2026-10-03 and 2026-11-16, on the operator's ruling of 2026-11-26:
+  the rulings of 2026-10-03 and 2026-11-16, on the operator's ruling of 2026-11-26:
   "Yes. Ruled again when sign-in returns. Each install puts the digest of gatecon's
   destinations file in the trace." Two riders stay open: it is ruled again when sign-in
   returns; and each install writes the digest of gatecon's destinations file to the

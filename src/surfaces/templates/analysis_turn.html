@@ -7,6 +7,7 @@
   <p class="did">{{ ran }}</p>
   {%- endif %}
   <p class="chat-turn"><b>{{ t.asked_by }}</b>{% if let Some(asked) = t.asked %} <span>{{ asked }}</span>{% endif %}</p>
+  {%- let unfolded = false %}
   {%- let acts = &t.did %}
   {% include "analysis_acts.html" %}
   <div>

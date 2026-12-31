@@ -96,7 +96,7 @@
     {% endif %}
     {% endif %}
     </div>
-    <footer>A turn goes to gate-con as your held ask and its answer is drawn below; its text is carried in the frame and kept in no record or log line.</footer>
+    <footer>{% if may_talk %}<a href="/agents/{{ agent_id }}/programs">Programs of yours</a> can talk to it too. {% endif %}A turn goes to gate-con as your held ask and its answer is drawn below; its text is carried in the frame and kept in no record or log line.</footer>
   </section>
   <div class="asked" id="turn-asked">
     <p class="asking note read" role="status">Placing the turn through gate-con: its answer is drawn here within the page's wait of {{ wait }} s.</p>

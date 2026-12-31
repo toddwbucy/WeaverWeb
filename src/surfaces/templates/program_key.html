@@ -1,0 +1,16 @@
+{% extends "instrument.html" %}
+{% block title %}a program's key - weaver-web{% endblock %}
+{% block body %}
+{#- The key, shown this once: this answer is kept from every cache, and the
+    server holds only its digest. -#}
+<h1>The key of {{ name }}</h1>
+<p class="lede">Shown this once. Copy it into a file that only the program reads.{% if renewed %} The key it had before works no more.{% endif %}</p>
+<section class="pane">
+  <header><h2>Key</h2><span class="backing built">built</span><span class="source">made now; the store keeps its digest</span></header>
+  <div class="body">
+  <p><code>{{ key }}</code></p>
+  <p><a href="/agents/{{ agent_id }}/programs">Back to the programs of {{ label }}</a></p>
+  </div>
+  <footer>The program sends it in a header with each ask, and never in an address. A lost key cannot be shown again: make a new one.</footer>
+</section>
+{% endblock %}

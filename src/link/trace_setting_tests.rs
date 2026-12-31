@@ -651,7 +651,7 @@ async fn each_opening_is_asked_trace_full_with_the_stores_values() {
         .unwrap();
     let changed = trace_setting::change(
         &lab.store,
-        bea.session_id,
+        bea.session_id().unwrap(),
         &bea.person_id,
         &karl.id,
         Some(OnFull::MarkGap),
@@ -734,7 +734,7 @@ async fn a_size_refused_against_the_ceiling_is_asked_again_with_its_setting_alon
         .unwrap();
     let changed = trace_setting::change(
         &lab.store,
-        bea.session_id,
+        bea.session_id().unwrap(),
         &bea.person_id,
         &karl.id,
         Some(OnFull::MarkGap),
@@ -998,7 +998,7 @@ async fn a_change_is_an_operators_at_the_version_read() {
                 .unwrap();
             trace_setting::change(
                 &store,
-                person.session_id,
+                person.session_id().unwrap(),
                 &person.person_id,
                 &agent,
                 Some(OnFull::MarkGap),
@@ -1013,11 +1013,7 @@ async fn a_change_is_an_operators_at_the_version_read() {
     let cara = super::tests::person_as(&lab.store, &karl.id, Some("observer")).await;
     assert_eq!(change(cara, 0).await, Changed::AuthorityGone);
     let bea = super::tests::operator(&lab.store, &karl.id).await;
-    let again = super::listener::Asker {
-        session_id: bea.session_id,
-        person_id: bea.person_id.clone(),
-        hooks: None,
-    };
+    let again = super::listener::Asker::session(bea.session_id().unwrap(), bea.person_id.clone());
     assert_eq!(change(bea, 0).await, Changed::Done);
     let row = lab.store.trace_setting(&karl.id).await.unwrap().unwrap();
     assert_eq!(
@@ -1275,7 +1271,7 @@ async fn a_cleared_size_refused_against_a_lower_ceiling_is_read_again() {
         .unwrap();
     let changed = trace_setting::change(
         &lab.store,
-        bea.session_id,
+        bea.session_id().unwrap(),
         &bea.person_id,
         &karl.id,
         None,
@@ -1472,7 +1468,7 @@ async fn an_ask_reads_the_setting_under_the_order_its_send_takes() {
         .unwrap();
     let changed = trace_setting::change(
         &lab.store,
-        bea.session_id,
+        bea.session_id().unwrap(),
         &bea.person_id,
         &karl.id,
         Some(OnFull::MarkGap),

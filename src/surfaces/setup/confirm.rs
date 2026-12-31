@@ -1419,11 +1419,8 @@ pub(super) async fn check(
         )
             .into_response();
     };
-    let asker = crate::link::listener::Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker =
+        crate::link::listener::Asker::session(session.session_id, session.person_id.clone());
     // **The ask and its answer's keeping are one task a dropped request
     // cannot cut** (Spec 2.13; CodeRabbit on #400): the request waits for
     // the ask's enqueue alone, and a client gone before it is answered

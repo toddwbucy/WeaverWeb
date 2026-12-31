@@ -17,6 +17,7 @@
 //! URL Standard, already in the tree through sqlx.
 
 use crate::config::ServerConfig;
+use crate::surfaces::program_door::Peer;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use std::sync::Arc;
 use std::time::Duration;
@@ -554,6 +555,16 @@ impl<L: axum::serve::Listener> axum::serve::Listener for Counted<L> {
     }
 }
 
+impl<L> axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Counted<L>>> for Peer
+where
+    L: axum::serve::Listener,
+    L::Addr: Clone + Into<Peer>,
+{
+    fn connect_info(stream: axum::serve::IncomingStream<'_, Counted<L>>) -> Self {
+        stream.remote_addr().clone().into()
+    }
+}
+
 impl<T: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for CountedIo<T> {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
@@ -619,7 +630,7 @@ pub async fn serve_until_stopped<L>(
 ) -> std::io::Result<usize>
 where
     L: axum::serve::Listener,
-    L::Addr: std::fmt::Debug,
+    L::Addr: std::fmt::Debug + Clone + Into<Peer>,
 {
     use std::future::IntoFuture;
     let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -628,6 +639,9 @@ where
         open: open.clone(),
     };
     let (signalled, mut heard) = tokio::sync::watch::channel(false);
+    // Each request knows where it came from, which the programs' door slows
+    // wrong keys by (Spec 2.18).
+    let app = app.into_make_service_with_connect_info::<Peer>();
     let graceful = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             signal.await;

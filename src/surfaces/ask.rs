@@ -84,11 +84,7 @@ pub(super) async fn admitted(
     }
     Ok(Admitted {
         id,
-        asker: Asker {
-            session_id: session.session_id,
-            person_id: session.person_id,
-            hooks: None,
-        },
+        asker: Asker::session(session.session_id, session.person_id),
         name: session.name,
         admission,
     })

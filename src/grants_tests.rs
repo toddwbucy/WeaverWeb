@@ -20,7 +20,7 @@ use crate::store::read::tests::fresh_store;
 use crate::surfaces::admin::READ_HOLD;
 
 /// An agent in the register, its fingerprints derived from its name.
-async fn agent(s: &Store, name: &str) -> String {
+pub(crate) async fn agent(s: &Store, name: &str) -> String {
     let fp =
         |plane: &str| crate::link::authority::fingerprint(format!("{plane}-{name}").as_bytes());
     let (id, _) = s
@@ -38,7 +38,7 @@ async fn agent(s: &Store, name: &str) -> String {
 }
 
 /// The host's grant, its identity.
-async fn host_grant(s: &Store, person: &str, role: &str, agent: Option<&str>) -> String {
+pub(crate) async fn host_grant(s: &Store, person: &str, role: &str, agent: Option<&str>) -> String {
     let granted = host::grant_add(s, person, role, agent, None).await;
     assert!(granted.ok, "{}", granted.value);
     granted.value["grant"].as_str().unwrap().to_owned()
@@ -84,7 +84,7 @@ async fn live(s: &Store, grant: &str) -> bool {
 
 /// The admin's audit records of `action` on `target`: the first records,
 /// the `ok` outcomes and the `failed` ones, each by `session`.
-async fn audited(
+pub(crate) async fn audited(
     s: &Store,
     admin: &str,
     kind: &str,

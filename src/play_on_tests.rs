@@ -21,6 +21,7 @@ use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, ToClient, TurnFault, capability};
 use crate::link::listener::AskPoint;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask_tests::{next, says};
 use crate::replay_page_tests::get;
@@ -208,7 +209,8 @@ async fn talk(o: &Operated) -> String {
 /// bytes. The message goes only once the agent says that every word came out
 /// again, as the person's own turn, and then Talk takes the next one.
 ///
-/// Perturbations: send the message at the `replaying`; name the whole stream
+/// Perturbations: say nothing of the talk on a page that was open before; send
+/// the message at the `replaying`; name the whole stream
 /// as the state's; take any outcome as certified; or leave Talk without its
 /// composer.
 #[tokio::test]
@@ -292,6 +294,29 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
         &talks,
         &["This talk goes on from turn 1 of an earlier conversation. Tools are off"],
     );
+    // A page of Talk that was open all the while is told so too.
+    let foot = format!("/workbench/talk/{}/now?go=held", o.karl);
+    let (_, foot) = get(&o, &foot, &o.bea_session).await;
+    let said = r#"<div id="talk-held" hx-swap-oob="innerHTML"><p class="note">This talk goes on"#;
+    assert!(foot.contains(said), "{foot}");
+
+    // A turn that was fed again is whose it was the first time.
+    let run = format!("{THIRD}-play-on");
+    let trace = over_a_save_point().replace(THIRD, &run);
+    laid(&o, 9, &run, &trace, "").await;
+    let facts = "UPDATE trace.run SET replay = 'play_on', replayed_run = $1, \
+                 replayed_through = 1 WHERE run_id = $2";
+    let facts = sqlx::query(facts).bind(THIRD).bind(&run);
+    facts.execute(&o.rig.store().pool).await.unwrap();
+    let (program, _) = crate::program_door_tests::made(&o, 5).await;
+    assert!(!talk(&o).await.contains("a program of"));
+    crate::program_shown_tests::sent(&o, &program, 1, THIRD, "Good morning.", Some("t-1")).await;
+    let talks = decoded(&talk(&o).await);
+    let named = talks.matches("example, a program of bea's").count();
+    assert_eq!(
+        named, 2,
+        "beside the turn and beside the one fed again: {talks}"
+    );
 
     let of = records(&o).await;
     let mut turns = of.iter().filter(|r| r.action == "turn");
@@ -300,6 +325,43 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
     for words in [NEW, was.as_str()] {
         assert!(!format!("{of:?}").contains(words));
     }
+}
+
+/// **A talk that is longer than Talk draws says so at its own turns**: the
+/// agent's conversations stand between them and the page's first line.
+///
+/// Perturbation: leave the word out of the page.
+#[tokio::test]
+async fn a_long_talk_that_plays_on_says_what_it_left_out() {
+    let Some(mut o) = talked("a_long_talk_that_plays_on", &over_a_save_point(), &BOTH).await else {
+        return;
+    };
+    let mut gate = dial_gate(&o).await;
+    taken(&mut o).await;
+    for _ in 0..2 {
+        shows(&mut o, stands(1, json!({"kind": "certified"}))).await;
+    }
+    take_turn(&mut gate).await;
+    until(&o, "Your message is sent done").await;
+    let run = format!("{THIRD}-play-on");
+    let trace = over_a_save_point().replace(THIRD, &run);
+    let opens = |line: &&str| !(line.contains("\"turn.started\"") && line.contains("\"t-1\""));
+    let trace: String = trace
+        .lines()
+        .filter(opens)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    laid(&o, 9, &run, &trace, "").await;
+    let facts = "UPDATE trace.run SET replay = 'play_on', replayed_run = $1, \
+                 replayed_through = 1 WHERE run_id = $2";
+    let facts = sqlx::query(facts).bind(THIRD).bind(&run);
+    facts.execute(&o.rig.store().pool).await.unwrap();
+    let talks = words(&talk(&o).await);
+    let (before, own) = talks
+        .split_once("Earlier turns of this conversation are kept in the trace.")
+        .unwrap_or_else(|| panic!("{talks}"));
+    assert!(before.contains("Is it warm enough outside"), "{talks}");
+    assert!(own.contains("Every Tuesday and Friday"), "{talks}");
 }
 
 /// **Where the earlier turns do not come out again there is no talk**: the
@@ -450,6 +512,20 @@ async fn a_message_that_the_agent_refused_is_given_back() {
     );
 }
 
+/// **A program's world does not go back with the talk**, and a person is told
+/// so where a program wrote in the conversation, and nowhere else.
+#[tokio::test]
+async fn a_programs_world_does_not_go_back() {
+    let Some(o) = talked("a_programs_world", &over_a_save_point(), &BOTH).await else {
+        return;
+    };
+    let (program, _) = crate::program_door_tests::made(&o, 5).await;
+    let not_back = "such as a game, does not go back with the talk.";
+    lacks(&shown(&o, &o.bea_session).await, &[not_back]);
+    crate::program_shown_tests::sent(&o, &program, 1, THIRD, "Good morning.", Some("t-1")).await;
+    holds(&shown(&o, &o.bea_session).await, &[not_back]);
+}
+
 /// **A lost answer is found by the source and by a run that was not known**
 /// when it was asked, since the session is the source's own: a talk that played
 /// on from the same turn before is not taken for this one.
@@ -513,7 +589,8 @@ async fn a_lost_answer_is_not_the_talk_before_it() {
 /// was typed stays in the box.
 ///
 /// Perturbations: offer it with no word of the appliance's; read no row before
-/// the program is asked; ask no grant of a message; or send an empty one.
+/// the program is asked; offer it where the row does not hold how the
+/// conversation began; ask no grant of a message; or send an empty one.
 #[tokio::test]
 async fn a_talk_goes_on_only_where_it_can() {
     let trace = over_a_save_point();
@@ -568,6 +645,16 @@ async fn a_talk_goes_on_only_where_it_can() {
         .unwrap();
     holds(&shown(&o, &o.bea_session).await, &[why]);
 
+    // A row that does not hold how the conversation began knows neither.
+    let unread = "UPDATE trace.run SET load_line = NULL, facts_read = false WHERE run_id = $1";
+    let unread = sqlx::query(unread).bind(THIRD);
+    unread.execute(&o.rig.store().pool).await.unwrap();
+    let not_read = "Weaver Web does not know how this conversation began";
+    holds(&shown(&o, &o.bea_session).await, &[not_read]);
+    let (status, said) = press(&o, &o.bea_session, NEW, true).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    holds(&said, &[not_read]);
+
     let s = o.rig.store().clone();
     let set = host::role_set(
         &s,
@@ -601,7 +688,8 @@ async fn asks_nothing(o: &mut Operated) {
 /// unsent.** After any other fault it may have been answered, so nobody is told
 /// to send it again.
 ///
-/// Perturbation: take every fault of the gate for one that proves it.
+/// Perturbations: take every fault of the gate for one that proves it; or for
+/// a message that was sent.
 #[tokio::test]
 async fn a_message_that_may_have_arrived_is_not_called_unsent() {
     for (kind, given_back) in [("busy", true), ("delivery_lost", false)] {
@@ -636,7 +724,8 @@ async fn a_message_that_may_have_arrived_is_not_called_unsent() {
                 tokio::time::sleep(Duration::from_millis(30)).await;
             };
             lacks(&said, &["did not reach", "This is what you wrote:"]);
-            holds(&said, &["Your message is sent done", "Go to Talk"]);
+            let why = "The answer of the agent's gate was lost, so it is not known";
+            holds(&said, &["Your message is sent stopped", why, "Go to Talk"]);
         }
     }
 }
@@ -700,6 +789,53 @@ async fn a_refused_press_keeps_its_message_while_another_replay_runs() {
         ],
     );
     lacks(moves, &["This is what you wrote:"]);
+
+    // A browser ends a line in its own way, and a page has one form of it.
+    let (_, said) = press(&o, &o.bea_session, "One.\r\nTwo.", true).await;
+    assert!(
+        said.contains("One.\nTwo.") && !said.contains('\r'),
+        "{said}"
+    );
+}
+
+/// **A press that the server is too full to take keeps its message too**, as
+/// one that is refused does.
+///
+/// Perturbation: answer the shed with its sentence alone.
+#[tokio::test]
+async fn a_press_that_is_shed_keeps_its_message() {
+    let trace = over_a_save_point();
+    let Some(o) = talked("a_press_that_is_shed", &trace, &BOTH).await else {
+        return;
+    };
+    let listener = &o.rig.listener;
+    let places: Vec<_> = std::iter::from_fn(|| listener.admit_ask(&o.bea)).collect();
+    assert!(!places.is_empty());
+    let (status, said) = press(&o, &o.bea_session, NEW, false).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let why = crate::link::listener::VerbError::Shed.to_string();
+    holds(&said, &[&why, "Unload the agent and play on"]);
+    assert_eq!(boxed(&said).as_deref(), Some(NEW));
+}
+
+/// **A mark that is kept is answered as kept**, though the turn cannot be read
+/// after it: playing on is then offered as before the press.
+///
+/// Perturbation: take a turn that was not read for one that nobody wrote.
+#[tokio::test]
+async fn a_kept_mark_is_answered_though_its_turn_is_not_read() {
+    let trace = over_a_save_point();
+    let Some(mut o) = talked("a_kept_mark_is_answered", &trace, &BOTH).await else {
+        return;
+    };
+    let dir = crate::test_dir::tempdir().unwrap();
+    let body = r#"case " $* " in *" --unsure "*) exit 9;; esac"#;
+    crate::analysis_press_tests::stood_in(&mut o, &dir.path().join("program"), body);
+    let marked = form_of(THIRD, "t-2", &[("press", "correct")]);
+    let (status, _, column) = answered(&o, &o.bea_session, marked).await;
+    assert_eq!(status, StatusCode::OK, "{column}");
+    assert!(column.contains(">Play on from here</a>"), "{column}");
+    assert_eq!(crate::analysis_press_tests::kept(&o).len(), 1);
 }
 
 /// **A mark's answer offers to play on where the whole page does**: only from a

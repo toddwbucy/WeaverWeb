@@ -126,6 +126,12 @@ pub struct ServerConfig {
     /// absolute path.
     #[serde(default = "default_marks_dir")]
     pub marks_dir: PathBuf,
+    /// **The map of HeroBench** (Spec 6.9): the game's own file of its
+    /// tiles, `maps.json` in its data folder. With it a game's page can draw
+    /// the whole map; unset, it draws what the agent was told alone. `serve`
+    /// refuses to start where it is no such file.
+    #[serde(default)]
+    pub herobench_map: Option<PathBuf>,
     /// **The catch's bound on an agent's lines not yet acknowledged**
     /// (Spec 7.11), 64 MiB where unset; at least 1 MiB and at most the
     /// total's.

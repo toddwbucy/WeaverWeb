@@ -266,7 +266,8 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
                       Path(agent): Path<String>,
                       Form(placed): Form<TurnAsk>| {
                     let seams = turn_seams.clone();
-                    async move { act(store, &seams, headers, agent, Asking::Turn(placed.text)).await }
+                    let asking = Asking::turn(placed.text, placed.run);
+                    async move { act(store, &seams, headers, agent, asking).await }
                 },
             ),
         )
@@ -1545,12 +1546,33 @@ struct VerbAsk {
 #[derive(serde::Deserialize)]
 struct TurnAsk {
     text: String,
+    /// The run of the talk that the page showed, empty where it knew none.
+    #[serde(default)]
+    run: String,
 }
 
-/// What the page asks: a verb, or a turn's text.
+/// **What a page's form carries of the talk that it shows** (Spec 6.6): the run
+/// that is loaded as the page is drawn. An answer that names another puts that
+/// one in its place, so that the same words can be sent again on purpose.
+#[derive(Template)]
+#[template(path = "talk_run.html")]
+struct RunNow {
+    said: String,
+    run: Option<String>,
+}
+
+/// What the page asks: a verb, or a turn's text and the run of the talk that
+/// the page showed, where it named one.
 pub(super) enum Asking {
     Verb(String),
-    Turn(String),
+    Turn(String, Option<String>),
+}
+
+impl Asking {
+    /// A turn as a page's form holds it.
+    pub(super) fn turn(text: String, run: String) -> Asking {
+        Asking::Turn(text, Some(run).filter(|run| !run.is_empty()))
+    }
 }
 
 /// **An ask answered, before any page draws it** ([`asked`]).
@@ -1715,9 +1737,10 @@ pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
         | VerbError::Lost
         | VerbError::Stalled
         | VerbError::PastAskersDeadline => StatusCode::SERVICE_UNAVAILABLE,
-        VerbError::Overtaken | VerbError::FirstWaits | VerbError::NotTaken(_) => {
-            StatusCode::CONFLICT
-        }
+        VerbError::Overtaken
+        | VerbError::FirstWaits
+        | VerbError::OtherTalk(_)
+        | VerbError::NotTaken(_) => StatusCode::CONFLICT,
         VerbError::Unanswered
         | VerbError::Fault(_)
         | VerbError::ServerAsksShowOnly { .. }
@@ -1841,7 +1864,7 @@ async fn act(
     let htmx = in_place(&headers);
     let verb = match &asking {
         Asking::Verb(verb) => verb.clone(),
-        Asking::Turn(_) => "turn".to_owned(),
+        Asking::Turn(..) => "turn".to_owned(),
     };
     let Placed {
         row,
@@ -1909,7 +1932,7 @@ pub(super) async fn asked(
     let htmx = in_place(headers);
     let (asked, turn) = match &asking {
         Asking::Verb(verb) => (verb.clone(), false),
-        Asking::Turn(_) => ("turn".to_owned(), true),
+        Asking::Turn(..) => ("turn".to_owned(), true),
     };
     let refusal_of = |status: StatusCode, words: String| refuse(htmx, status, &asked, words);
     if !is_agent_id(agent) {
@@ -1928,13 +1951,13 @@ pub(super) async fn asked(
                 "not a lifecycle verb".to_owned(),
             ));
         }
-        Asking::Turn(text) if text.trim().is_empty() => {
+        Asking::Turn(text, _) if text.trim().is_empty() => {
             return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "a turn needs its text".to_owned(),
             ));
         }
-        Asking::Turn(text) if request_line(text).is_err() => {
+        Asking::Turn(text, _) if request_line(text).is_err() => {
             return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "the turn is longer than the gate's line bound".to_owned(),
@@ -1986,10 +2009,18 @@ pub(super) async fn asked(
     let asker = Asker::session(session.session_id, session.person_id.clone());
     let act = match asking {
         Asking::Verb(verb) => Act::Verb(verb),
-        Asking::Turn(text) => Act::Turn(TurnText::new(text)),
+        Asking::Turn(text, run) => Act::Turn(TurnText::of_page(text, run)),
     };
     let enqueued = match seams.asker.ask_as_person(admission, &asker, &id, act).await {
         Ok(enqueued) => enqueued,
+        // The page is told which talk stands now, and keeps the words.
+        Err(VerbError::OtherTalk(other)) if htmx => {
+            let now = RunNow {
+                run: other.run().map(str::to_owned),
+                said: VerbError::OtherTalk(other).to_string(),
+            };
+            return Err(super::talk::drawn_html(StatusCode::CONFLICT, now.render()));
+        }
         Err(refusal) => {
             return match refusal_status(&refusal) {
                 // **No grant answers as an unknown agent**, so the page is

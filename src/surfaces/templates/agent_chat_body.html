@@ -14,6 +14,7 @@
   <div class="chat-log" id="chat-log" aria-live="polite"></div>
   <div class="asked" id="chat-asked"><p class="asking note read" role="status">Placing the turn through gate-con: its answer is drawn here within the page's wait of {{ chat.wait }} s.</p></div>
   <form method="post" action="/agents/{{ agent_id }}/turn" class="chat-compose" hx-post="/agents/{{ agent_id }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#chat-asked">
+    <input type="hidden" id="talk-run" name="run" value="{{ chat.run }}">
     <textarea name="text" rows="3" required autocomplete="off" aria-label="Your turn to the agent"></textarea>
     <button type="submit" class="verb primary">Place the turn</button>
   </form>

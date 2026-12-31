@@ -1,5 +1,6 @@
 //! conforms: web-talk-stops-the-turn-in-flight-and-keeps-what-arrived
 //! conforms: web-talk-opens-on-the-past-for-every-grant-holder
+//! conforms: web-a-message-goes-into-the-talk-that-its-page-showed
 //!
 //! The Workbench's Talk (Spec 6.6), against the real listener, a fake
 //! gate-con and a fake admin-con. No test reaches an agent.
@@ -11,13 +12,15 @@ use serde_json::{Value, json};
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::agents_tests::Connector;
-use crate::link::frames::FromClient;
+use crate::link::frames::{FromClient, ToClient};
+use crate::link::listener::AskPoint;
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
+use crate::play_on_tests::shows_as;
 use crate::traceview::parse_line;
 use crate::verbs_tests::{
     Operated, SAID, answer, assert_fragment, close, dial_gate, no_frame, operated, operated_with,
-    send_hx, take_turn, take_verb,
+    records, send_hx, take_turn, take_verb,
 };
 use crate::workbench_tests::drawn;
 
@@ -1359,4 +1362,141 @@ async fn an_answer_too_long_to_send_is_said_to_be_whole_where_it_is() {
     let drawn = decoded(&placed.await.unwrap().2);
     assert!(drawn.contains("the first part"), "{drawn}");
     assert!(drawn.contains(STOPPED) && !drawn.contains(WHOLE), "{drawn}");
+}
+
+/// The run that a page's form sends along.
+fn run_of(page: &str) -> &str {
+    let of = page.split_once(r#"id="talk-run" name="run" value=""#);
+    let of = of.unwrap_or_else(|| panic!("no run: {page}")).1;
+    of.split('"').next().unwrap()
+}
+
+/// The agent says which run is loaded, asked by the server.
+async fn loaded(o: &mut Operated, run: &str, replay: Value) {
+    let (listener, agent) = (o.rig.listener.clone(), o.karl.parse().unwrap());
+    let heard = tokio::spawn(async move { listener.verb(&agent, "show").await });
+    shows_as(o, run, replay).await;
+    assert!(heard.await.unwrap().is_ok());
+}
+
+/// No turn left the server so far.
+async fn no_turn_left(gate: &mut Connector) {
+    let (frames, _) = gate.frames_within(Duration::from_millis(200)).await;
+    let turn = |frame: &ToClient| matches!(frame, ToClient::Turn { .. });
+    assert!(!frames.iter().any(turn));
+}
+
+/// **A message goes into the talk that its page showed and into no other.**
+/// Where the agent was loaded again, a fork stands, or nobody knows the run that
+/// is loaded, it is not sent, and the page is told so. Sent again, it goes into
+/// the talk that the answer named.
+///
+/// Perturbations: send it whatever the page showed; judge it before its record
+/// alone; say a load of a fork; send it where the run is not known; or leave
+/// the page the run that it had.
+#[tokio::test]
+async fn a_message_goes_into_the_talk_that_its_page_showed() {
+    let Some(mut o) = operated(&["show"]).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let mut gate = dial_gate(&o).await;
+    let page = talk(&o, &o.bea_session).await;
+    assert_eq!(run_of(&page), "", "it is not known yet");
+    loaded(&mut o, "run-1", Value::Null).await;
+    let page = talk(&o, &o.bea_session).await;
+    assert_eq!(run_of(&page), "run-1");
+    let cycle = format!("/agents/{}/cycle", o.karl);
+    let cycle = decoded(&drawn(&o.rig.app, &cycle, &o.bea_session).await);
+    assert_eq!(run_of(&cycle), "run-1");
+    let of = |run: &str| form(&[("text", SAID), ("run", run)]);
+
+    let mut placed = posted(&o, "turn", of("run-1"));
+    take_turn(&mut gate).await;
+
+    // One that is under way as the agent is loaded again does not go either.
+    let (reached, release) = o.rig.listener.pause_ask_at(AskPoint::UnderHold);
+    let late = posted(&o, "turn", of("run-1"));
+    reached.notified().await;
+    loaded(&mut o, "run-1-again", Value::Null).await;
+    release.notify_one();
+    let (status, _, body) = late.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    no_turn_left(&mut gate).await;
+
+    let source = json!({"session": "s", "run": "run-1", "through": 1});
+    let certified = json!({"session": "s", "source": source, "turns": 1, "done": 1,
+        "outcome": {"kind": "certified"}});
+    for (run, replay, said) in [
+        (
+            "run-2",
+            Value::Null,
+            "The agent was loaded again since you opened this page",
+        ),
+        (
+            "run-2-play-on",
+            certified.clone(),
+            "A fork stands on this agent now",
+        ),
+    ] {
+        loaded(&mut o, run, replay).await;
+        let (status, _, body) = posted(&o, "turn", of("run-1")).await.unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_fragment(&body);
+        assert!(
+            body.contains(said) && body.contains("Send it again"),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"hx-swap-oob="true""#) && !body.contains(SAID),
+            "{body}"
+        );
+        no_turn_left(&mut gate).await;
+        // The agent's own route judges it too, and says so in words.
+        let to = format!("/agents/{}/turn", o.karl);
+        let bare = send_as(&o.rig.app, "POST", &to, Some(of("run-1")), &o.bea_session);
+        let (status, _, bare) = bare.await;
+        assert_eq!(status, StatusCode::CONFLICT, "{bare}");
+        assert!(bare.contains(said) && !bare.contains('<'), "{bare}");
+        no_turn_left(&mut gate).await;
+        assert_eq!(run_of(&body), run);
+        placed.abort();
+        placed = posted(&o, "turn", of(run_of(&body)));
+        take_turn(&mut gate).await;
+    }
+    placed.abort();
+    // One that is only fed again takes no message, and leads to none.
+    let source = json!({"session": "s", "run": "run-1", "through": 1});
+    let fed = json!({"session": "s", "source": source, "turns": 1, "done": 0});
+    loaded(&mut o, "run-1-replay", fed).await;
+    let (status, _, body) = posted(&o, "turn", of("run-1")).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("so it takes no message."), "{body}");
+    assert!(!body.contains("talk-run"), "{body}");
+    no_turn_left(&mut gate).await;
+    loaded(&mut o, "run-2-play-on", certified).await;
+    let failed = records(&o).await;
+    let failed = failed
+        .iter()
+        .filter(|r| r.outcome.as_deref() == Some("failed"));
+    assert_eq!(failed.count(), 6, "each has its record");
+
+    // The appliance's line goes, and with it the name of what is loaded.
+    o.admin_con.shut().await;
+    let agent = o.karl.parse().unwrap();
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    while o.rig.listener.run_loaded(&agent).is_some() {
+        assert!(tokio::time::Instant::now() < until);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (status, _, body) = posted(&o, "turn", of("run-2-play-on")).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("is not known at this moment"), "{body}");
+    assert!(!body.contains("talk-run"), "the form keeps its own: {body}");
+    no_turn_left(&mut gate).await;
+    // A page that knows none either sends as before.
+    assert_eq!(run_of(&talk(&o, &o.bea_session).await), "");
+    let last = posted(&o, "turn", of(""));
+    take_turn(&mut gate).await;
+    last.abort();
 }

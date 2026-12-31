@@ -1194,6 +1194,36 @@ pub(crate) async fn dial_gate(o: &Operated) -> Connector {
     gate
 }
 
+/// The same, by a gate-con whose agent takes the names of a line.
+pub(crate) async fn dial_gate_naming(o: &Operated) -> Connector {
+    let names = vec![crate::link::frames::capability::LINE_NAMES.to_owned()];
+    let by = tokio::time::Instant::now() + Duration::from_secs(5);
+    // The one before it may still be on its way out.
+    loop {
+        let names = Some(names.clone());
+        let mut gate = Connector::dial_saying(&o.gate_config, &[], names, None).await;
+        match gate.recv().await {
+            Some(ToClient::HelloAnswer { .. }) => return gate,
+            other => assert!(tokio::time::Instant::now() < by, "{other:?}"),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The next turn frame, its id and its names: who, which talk, which run.
+pub(crate) async fn take_names(gate: &mut Connector) -> (u64, [Option<String>; 3]) {
+    match gate.recv().await {
+        Some(ToClient::Turn {
+            id,
+            conversation,
+            person,
+            run,
+            ..
+        }) => (id, [person, conversation, run]),
+        other => panic!("expected a turn frame, got {other:?}"),
+    }
+}
+
 /// A turn placed from the page, its request running as its own task.
 pub(crate) fn place(
     rig: &Rig,
@@ -1222,7 +1252,7 @@ async fn turn_refused(rig: &Rig, session: &str, agent: &str, text: &str) -> (Sta
 /// The next turn frame gate-con receives: its id and text.
 pub(crate) async fn take_turn(gate: &mut Connector) -> (u64, String) {
     match gate.recv().await {
-        Some(ToClient::Turn { id, text }) => (id, text),
+        Some(ToClient::Turn { id, text, .. }) => (id, text),
         other => panic!("expected a turn frame, got {other:?}"),
     }
 }
@@ -1535,10 +1565,13 @@ async fn a_malformed_or_unconnected_turn_is_refused() {
     };
     let (status, _) = turn_refused(&o.rig, &o.bea_session, &o.karl, "   ").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let long = "x".repeat(crate::adapters::gate::LINE_BOUND);
-    let (status, body) = turn_refused(&o.rig, &o.bea_session, &o.karl, &long).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(!body.contains("xxx"), "the text is not answered back");
+    // One that fits the line alone and not beside the names is too long too.
+    for less in [0, 100] {
+        let long = "x".repeat(crate::adapters::gate::LINE_BOUND - less);
+        let (status, body) = turn_refused(&o.rig, &o.bea_session, &o.karl, &long).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!body.contains("xxx"), "the text is not answered back");
+    }
     assert!(records(&o).await.is_empty());
     let (status, body) = turn_refused(&o.rig, &o.bea_session, &o.karl, SAID).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");

@@ -50,9 +50,11 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use tokio_stream::StreamExt;
 
-use crate::adapters::gate::request_line;
 use crate::fault::Fault;
-use crate::link::listener::{Act, Asker, Enqueued, Listener, TurnError, TurnText, VerbError};
+use crate::link::listener::{
+    Act, Asker, Enqueued, Listener, OtherTalk, TurnError, TurnText, VerbError, fits_the_line,
+    for_another_run,
+};
 use crate::link::register::{Agent, CredentialState};
 use crate::store::alerts::{STDERR_BOUND, bounded};
 use crate::store::identity::{VOCABULARY, is_agent_id};
@@ -1957,7 +1959,7 @@ pub(super) async fn asked(
                 "a turn needs its text".to_owned(),
             ));
         }
-        Asking::Turn(text, _) if request_line(text).is_err() => {
+        Asking::Turn(text, _) if !fits_the_line(text) => {
             return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "the turn is longer than the gate's line bound".to_owned(),
@@ -2007,20 +2009,26 @@ pub(super) async fn asked(
         }
     }
     let asker = Asker::session(session.session_id, session.person_id.clone());
+    let mut meant = None;
     let act = match asking {
         Asking::Verb(verb) => Act::Verb(verb),
-        Asking::Turn(text, run) => Act::Turn(TurnText::of_page(text, run)),
+        Asking::Turn(text, run) => {
+            meant = run.clone();
+            Act::Turn(TurnText::of_page(text, run))
+        }
+    };
+    // The page is told which talk stands now, and keeps the words.
+    let elsewhere = |other: OtherTalk| {
+        let run = other.run().map(str::to_owned);
+        let said = VerbError::OtherTalk(other).to_string();
+        match htmx {
+            true => super::talk::drawn_html(StatusCode::CONFLICT, RunNow { run, said }.render()),
+            false => refusal_of(StatusCode::CONFLICT, said),
+        }
     };
     let enqueued = match seams.asker.ask_as_person(admission, &asker, &id, act).await {
         Ok(enqueued) => enqueued,
-        // The page is told which talk stands now, and keeps the words.
-        Err(VerbError::OtherTalk(other)) if htmx => {
-            let now = RunNow {
-                run: other.run().map(str::to_owned),
-                said: VerbError::OtherTalk(other).to_string(),
-            };
-            return Err(super::talk::drawn_html(StatusCode::CONFLICT, now.render()));
-        }
+        Err(VerbError::OtherTalk(other)) => return Err(elsewhere(other)),
         Err(refusal) => {
             return match refusal_status(&refusal) {
                 // **No grant answers as an unknown agent**, so the page is
@@ -2042,6 +2050,11 @@ pub(super) async fn asked(
     } else {
         verb_shown(bound, &asked, enqueued).await
     };
+    // **The agent's own gate gave it back** (Spec 6.6): it was loaded again
+    // before the message's turn opened, and no turn did.
+    if shown.close.as_ref().is_some_and(for_another_run) {
+        return Err(elsewhere(seams.asker.other_talk(&id, meant.as_deref())));
+    }
     Ok(Placed {
         row,
         person_id: session.person_id,

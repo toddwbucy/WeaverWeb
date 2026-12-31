@@ -5247,8 +5247,9 @@ places, the same first record and the same bounds. What is its own:
 - **Its run is judged once more at the frame**, after every wait: the run that the program named is
   the one that is loaded, by the agent's last word, and it takes messages. So one that was let in
   goes to no run that was loaded since. What the agent did and Weaver Web had not heard of by then
-  is told by the gate's answer, which names the run of the turn: another run's turn is never the
-  message's, and the message is `not_known`.
+  is judged by the agent's own gate, where it takes the name of a run (section 8), and the message
+  is then `refused`. Where it does not, it is told by the gate's answer, which names the run of the
+  turn: another run's turn is never the message's, and the message is `not_known`.
 - **It waits for the first message of a talk that plays on**, as every other turn does (section
   6.8).
 
@@ -10680,6 +10681,12 @@ which takes no message, or the name of what is loaded is not known, as while adm
 then the page asks to be loaded again. A page drawn then carries no name, and its message is not
 judged. The data cycle's chat does the same.
 
+**The agent's own gate judges it once more**, where gate-con takes the name of a run (section 8),
+since the agent may be loaded again before the turn opens. A message that it gives back opened no
+turn. Where the page still waits for the answer it is told as above: which talk stands now, or that
+nobody here knows yet. No alert is raised for it. Where the page no longer waits, since the message
+stood behind a long turn, only the record says that it was given back.
+
 ```graph
 node: web-a-message-goes-into-the-talk-that-its-page-showed
 kind: assertion
@@ -13834,16 +13841,16 @@ catalog's 64-bit integers is not recorded, a line, `gone` or `idle` naming a num
 them is dropped with a log line, and so is an `idle` naming 0, a defect since lines are
 numbered from 1:
 
-- **a number skipped** on one connection, that the server did not itself drop while its
-  catch was full: the server asks again, once, with `feed_from` at the first number
-  missing, and admin-con sends `from` on its word alone, never of its own; where the
-  service still holds it, the lines arrive and no break stands. The lines past the first
-  number missing are not kept until it comes, since none was acknowledged and the service
-  holds them. **Where the line missing does not come** and an `idle` read at least 6
-  seconds after the ask (past the service's 5 seconds of quiet) names a number past it, the
-  skip stands, admin-con relaying no `idle` the service wrote before it read the `from`: "line {n} was skipped: the agent's service did not send it when asked
-  again", or "lines {first} to {last} were skipped: ...", up to the first line seen past
-  it, and the server asks again from that line. **The server alone decides every ask
+- **a number skipped** on one connection, that the server did not itself drop while its catch was
+  full: the server asks again, once, with `feed_from` at the first number missing, and admin-con
+  sends `from` on its word alone, never of its own; where the service still holds it, the lines
+  arrive and no break stands. The lines past the first number missing are not kept until it comes,
+  since none was acknowledged and the service holds them. **Where the line missing does not come**
+  and an `idle` read at least 6 seconds after the ask (the service sends one after 250 milliseconds
+  of quiet, then one every 5 seconds) names a number past it, the skip stands, admin-con relaying no
+  `idle` the service wrote before it read the `from`: "line {n} was skipped: the agent's service did
+  not send it when asked again", or "lines {first} to {last} were skipped: ...", up to the first
+  line seen past it, and the server asks again from that line. **The server alone decides every ask
   again**, after a skip and when a full catch has room again;
 - **`gone`**: the lines below `oldest` were taken already; where the catch does not hold
   them, "lines {first} to {last} were reported taken and are not held"; a line below
@@ -15655,7 +15662,7 @@ the service's read of the grant at the verb: a ceiling that over-declares is
 still refused at the third gate, `not_granted`.
 
 **A connector states its capabilities in its hello**, as `capabilities`,
-a list of names, on the admin plane alone so far. **A capability name says
+a list of names, on either plane. **A capability name says
 that the connector can take something from the server that a connector
 built before the name existed cannot, and the server offers that thing only
 to a connector that states the name.** An absent list is read as none, and
@@ -15688,6 +15695,37 @@ it states it only where its service opened at version 13. `keep` says that it ta
 `keep_save_points` frame of section 7.13, and it states it only where its service opened at version
 14. The server holds the answers with the live connection, fixed for its life, as it holds the
 ceiling.
+
+**On the gate plane there is one name, `line_names`** (`weaver-link-Spec` section 7): the agent's
+gate takes a person, a conversation and a run beside a message's text
+(`weaver-gate-world-contract` section 2). To a gate-con that states it, a `turn` frame carries
+them, and to no other:
+
+- **`person`**, the key of who typed, `pe-` and never a name. A program's message carries its
+  owner's (section 2.18).
+- **`run`**, the run that the message is meant for: the one that the person's page showed (section
+  6.6), the one that a program named, or the talk that plays on for its first message (section
+  6.8). Where another run serves as the turn would open, the agent's gate opens none and gives the
+  message back.
+- **`conversation`**, the name under which the agent's memory keeps the talk. **A talk is one run**,
+  from a load to an unload, so the name is made of the run's: each character that the gate does not
+  take is a full stop, and a run's name of more than 64 bytes gives its SHA-256 in hex. A loop that
+  looks up by this name finds nothing from before the last load. A name that stays over a load is
+  not built.
+
+Where no run is known, as on a page drawn while admin-con was away, `person` goes alone and the
+channel's own conversation holds. A text is refused as too long where it would not fit the gate's
+line with the longest names beside it, for every agent alike.
+
+```graph
+node: web-a-message-names-its-person-its-talk-and-its-run
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-message-names-its-person-its-talk-and-its-run
+```
 
 **On the gate plane the hello states `uid`**, optional: the effective uid gate-con runs as,
 which is what the agent's gate reads of its caller. The server holds it with the live
@@ -19103,6 +19141,7 @@ ran.
 | one replay is made at a time in the whole server (section 7.16): a second is told so whichever agent it is for, and the place is free after the answer | perturbations: in `src/replay_ask.rs` `one_replay_has_the_place`, give a place for each agent, or give none back; and in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, keep the place |
 | a person asks for a replay on a page, is told first that the agent is unloaded, reads each step once it happened and how the replay ended, and loads the agent again on a press of its own; nothing is unloaded for a turn that cannot be replayed, the conversation in progress is replayed once its trace has its end, no press stops a replay that its page did not show, and no message is offered while a replay stands (sections 6.8 and 7.16) | perturbations: in `src/replay_page_tests.rs` `a_replay_is_asked_followed_and_the_agent_loaded_again`, count any session's turn, take no outcome from the trace, send the page again where nothing changed, leave Talk its composer, load without the unload, forget the outcome at the unload, or leave the page of Talk without its composer once the replay is gone; `nothing_is_replayed_where_the_agent_stays_up`, go on after an unload that stopped, offer the button without the grant of the replay or of the unload, or take the press without the unload's; `the_conversation_in_progress_can_be_replayed`, refuse every trace with no end, wait for none after the unload, or let any open trace through; `an_old_page_stops_no_replay`, unload whatever stands for a new replay, or for a load whose page showed another, answer a double press with a refusal, load without the grant, or ask no `show` when the page is opened; `what_the_last_acts_came_to_is_told_as_it_was`, keep a failed load on the page once the agent runs or tell it again after the next unload, tell a load that went through after a later one, begin a replay while the agent is being loaded, tell the outcome before as the last one's, take no line after the unload, or count each closed turn as one more; `a_page_of_an_agent_that_was_down_unloads_nothing`, unload whatever the press says, or leave out that the appliance is away; and in `src/surfaces/analysis_replaying.rs` `every_outcome_has_its_sentence`, read one that could not be judged as a difference |
 | a person's message goes into the talk that its page showed and into no other: it is judged at its frame by the run that is loaded then, one for another run or for none whose name is known is not sent and its words stay in the box, and sent again it goes where the answer said (section 6.6, `web-a-message-goes-into-the-talk-that-its-page-showed`) | perturbations, against the real listener with connectors whose frames the test writes (`src/workbench_talk_tests.rs`, `a_message_goes_into_the_talk_that_its_page_showed`): send it whatever the page showed, judge it at the press alone, tell a fork as a load, or a replay as a new talk, send it where the name is not known, take the name off the page then, or leave the page the run that it had where another stands |
+| a message carries who typed it, its talk and its run to a gate-con that says it takes them, and to no other; one that the agent's gate gives back since another run serves is told where it was written, and nowhere as a fault (sections 6.6, 6.8 and 8, `web-a-message-names-its-person-its-talk-and-its-run`) | perturbations in `src/workbench_talk_tests.rs`, `a_message_names_its_person_its_talk_and_its_run`: send the names to every gate-con, leave the talk out, show what the gate gave back as any refusal, say of a run that is known that nobody knows it, or raise an alert; in `src/link/listener.rs`, `a_conversation_has_a_name_that_the_gate_takes`: leave a character as it stands, or cut a long name; in `src/program_door_tests.rs`, `a_programs_message_names_its_owner_and_its_run`: leave the program's run out; in `src/play_on_tests.rs`: send a talk's first message without its run, or say of one that was given back that the agent refused it; and in `src/verbs_tests.rs`, `a_malformed_or_unconnected_turn_is_refused`: judge a text without the names beside it (measured 2026-12-31) |
 | the unload before a replay writes no closing summary where that cuts nothing: `force-unload` is asked only by a person whose roles carry it and `save-point`, over an agent whose `show` says `idle`, with no message of this server's on its way and none leaving until it is answered, and only once a save point is confirmed taken by its digest, nothing being unloaded without one; else it is `unload` (section 6.8) | perturbation, against the real listener with connectors whose frames the test writes (`src/replay_page_tests.rs`): force it whatever the agent says, over a turn that is with the agent, without the person's right, let a message go meanwhile or until the agent has said that it is at rest, ask no save point first, force it whatever became of that, or take an answer with no digest for one |
 | a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_whose_save_point_is_gone_is_not_offered`, ask for no listing, or none at a press, take a cut one for whole, take a file that cannot be loaded for one that can, ask though the role does not carry it, or offer the talk again after the agent refused it; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
 | a replay stands under the conversation that it was made from and under no other, with what the analysis program says that it came to and no word that it wrote; one that has not ended is not judged, and past three the page says where the older ones are (section 6.7) | perturbations: in `src/replay_under_tests.rs` `a_replay_stands_under_its_conversation`, list the replays under every conversation, judge one that has not ended, keep a dropped one, take one that played on, say nothing of the older ones, or hand the program the conversation first; and in `src/surfaces/analysis_replayed.rs` `every_state_has_its_sentence`, read one that could not be judged as a difference, or say nothing of one that nothing ties |

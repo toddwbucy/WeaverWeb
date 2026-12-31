@@ -666,7 +666,10 @@ impl Connector {
                         capability::FEED.to_owned(),
                     ])
                 } else {
-                    capabilities.filter(|_| plane == Plane::Admin)
+                    capabilities.filter(|of| {
+                        let names = |c: &String| c == capability::LINE_NAMES;
+                        plane == Plane::Admin || of.iter().any(names)
+                    })
                 },
             })
             .await;

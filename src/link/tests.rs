@@ -1434,7 +1434,7 @@ async fn asks_are_routed_to_the_plane_that_holds_them() {
             .await
     });
     match gate.recv().await {
-        Some(ToClient::Turn { id, text }) => {
+        Some(ToClient::Turn { id, text, .. }) => {
             assert_eq!(text, "what is the time");
             gate.send(FromClient::Turn {
                 id,

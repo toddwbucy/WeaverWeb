@@ -75,6 +75,9 @@ CREATE UNIQUE INDEX program_message_one_under_way ON program_message (program_id
 -- The day's count, and a turn's program for the pages that say who typed.
 CREATE INDEX program_message_by_day ON program_message (program_id, sent_at);
 CREATE INDEX program_message_by_turn ON program_message (run, turn) WHERE turn IS NOT NULL;
+-- The few whose turn is not known, which each of those pages asks for too.
+CREATE INDEX program_message_open ON program_message (program_id)
+  WHERE turn IS NULL AND state IN ('waiting', 'not_known');
 
 -- **The audit's fourth principal, `program`**: a message through its key. Its
 -- owner is the record's person, and the program stands beside. An outcome

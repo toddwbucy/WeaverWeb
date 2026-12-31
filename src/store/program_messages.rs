@@ -12,6 +12,7 @@
 //! **Neither the text nor the reply is here**: a digest and a length of the
 //! first, and the second is read from the agent's trace.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
@@ -315,6 +316,68 @@ pub struct AsProgram {
     pub key_digest: String,
 }
 
+/// Who sent a turn that may be a message's whose own turn is not known.
+pub const EITHER: &str = "a person or a program";
+
+/// How far the clock of a turn may stand from this server's.
+const NEAR: chrono::TimeDelta = chrono::TimeDelta::days(1);
+
+/// **What programs said in some runs**, as Weaver Web's record has it.
+#[derive(Debug, Default)]
+pub struct Spoke {
+    turns: HashMap<(String, String), String>,
+    /// The run, the text's digest and the time of each message whose turn is
+    /// not known yet.
+    open: Vec<(String, String, DateTime<Utc>)>,
+    /// The run that a talk plays on from, and its last turn that was fed.
+    played: Option<(String, String, u64)>,
+}
+
+impl Spoke {
+    /// **`run` plays on from `source`**: its turns through `through` are that
+    /// run's, played to the agent again under the same names, so whoever sent
+    /// them there sent them here.
+    pub fn played_on(&mut self, run: &str, source: &str, through: u64) {
+        self.played = Some((run.to_owned(), source.to_owned(), through));
+    }
+
+    /// **Who sent the turn, where it was no person, or may have been none**:
+    /// the program and whose it is; or, for a turn with the text of a message
+    /// whose own turn is not known yet, that it was one of the two. Such a
+    /// message may have gone into a run that Weaver Web had not heard of, so
+    /// it is held by the time of both, or by its run where the turn has none.
+    pub fn who(
+        &self,
+        run: &str,
+        turn: &str,
+        asked: Option<&str>,
+        at: Option<DateTime<Utc>>,
+    ) -> Option<String> {
+        let nth = turn.strip_prefix("t-").and_then(|n| n.parse::<u64>().ok());
+        let fed = self
+            .played
+            .as_ref()
+            .filter(|(of, _, through)| of == run && nth.is_some_and(|nth| nth <= *through));
+        // It was fed later than it was asked.
+        let (run, at) = match fed {
+            Some((_, source, _)) => (source.as_str(), None),
+            None => (run, at),
+        };
+        if let Some(said) = self.turns.get(&(run.to_owned(), turn.to_owned())) {
+            return Some(said.clone());
+        }
+        let text = digest(asked?);
+        let may = self.open.iter().any(|(of, sent, when)| {
+            *sent == text
+                && match at {
+                    Some(at) => (at - *when).abs() <= NEAR,
+                    None => of == run,
+                }
+        });
+        may.then(|| EITHER.to_owned())
+    }
+}
+
 impl Store {
     /// **The program a key is of**, ended or not. A key that was renewed is
     /// of none.
@@ -578,6 +641,36 @@ impl Store {
         .await?)
     }
 
+    /// **Which of the turns of those runs programs sent**, for the pages that
+    /// say who spoke (Spec 2.18).
+    pub async fn spoke_in(&self, agent: &AgentId, runs: &[String]) -> anyhow::Result<Spoke> {
+        let turns: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT m.run, m.turn, g.name, p.name FROM program_message m \
+             JOIN program g USING (program_id) JOIN person p ON p.person_id = g.owner \
+             WHERE g.agent_id = $1 AND m.run = ANY($2) AND m.turn IS NOT NULL",
+        )
+        .bind(agent.as_str())
+        .bind(runs)
+        .fetch_all(&self.pool)
+        .await?;
+        let open = sqlx::query_as(
+            "SELECT m.run, m.text_sha256, m.sent_at FROM program_message m \
+             JOIN program g USING (program_id) \
+             WHERE g.agent_id = $1 AND m.turn IS NULL AND m.state IN ('waiting', 'not_known')",
+        )
+        .bind(agent.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        let said = turns.into_iter().map(|(run, turn, program, owner)| {
+            ((run, turn), format!("{program}, a program of {owner}'s"))
+        });
+        Ok(Spoke {
+            turns: said.collect(),
+            open,
+            played: None,
+        })
+    }
+
     /// Whether a program's message of that run and text has no turn yet, so
     /// a turn with that text may be its.
     pub async fn a_program_may_have_sent(
@@ -596,5 +689,43 @@ impl Store {
         .bind(text_sha256)
         .fetch_one(&self.pool)
         .await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A turn that was fed again is whose it was the first time**, and the
+    /// first one after it is not, though it has the same name there. A message
+    /// whose turn is not known is looked for near its own time.
+    #[test]
+    fn a_fed_turn_is_whose_it_was() {
+        let now = Utc::now();
+        let key = |run: &str, turn: &str| (run.to_owned(), turn.to_owned());
+        let mut spoke = Spoke {
+            turns: [(key("a", "t-2"), "one"), (key("a", "t-3"), "two")]
+                .map(|(key, said)| (key, said.to_owned()))
+                .into(),
+            open: vec![("a".to_owned(), digest("Go on."), now)],
+            played: None,
+        };
+        let who = |spoke: &Spoke, run, turn, asked, at| spoke.who(run, turn, Some(asked), at);
+        assert_eq!(who(&spoke, "b", "t-2", "x", Some(now)), None);
+        spoke.played_on("b", "a", 2);
+        assert_eq!(
+            who(&spoke, "b", "t-2", "x", Some(now)).as_deref(),
+            Some("one")
+        );
+        assert_eq!(who(&spoke, "b", "t-3", "x", Some(now)), None);
+        assert_eq!(who(&spoke, "c", "t-2", "x", Some(now)), None);
+
+        let either = Some(EITHER.to_owned());
+        assert_eq!(who(&spoke, "c", "t-9", "Go on.", Some(now)), either);
+        let before = now - NEAR - chrono::TimeDelta::minutes(1);
+        assert_eq!(who(&spoke, "a", "t-9", "Go on.", Some(before)), None);
+        assert_eq!(who(&spoke, "a", "t-9", "Go on.", None), either);
+        assert_eq!(who(&spoke, "c", "t-9", "Go on.", None), None);
+        assert_eq!(who(&spoke, "b", "t-1", "Go on.", Some(before)), either);
     }
 }

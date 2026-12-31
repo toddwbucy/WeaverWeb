@@ -5264,10 +5264,18 @@ its number, another one by its name, the person's changed message where the run 
 earlier turn, the agent itself, or a person, who is not named. A recorded turn that is played again
 is `not_known`, and so is one that a message with no turn yet may have opened.
 
+**A page that says who spoke names the program and its owner** (`Store::spoke_in`): Talk and the
+Analysis tab say "example, a program of Ann's" beside a turn that a program's message has. They
+read it from Weaver Web's record, since the trace holds no program. In a talk that plays on, a turn
+that was fed again is whose it was the first time. A turn with the text of a message whose own turn
+is not known yet is called "a person or a program", where the two stand within a day of each other,
+in whatever run: the agent may have loaded one that Weaver Web had not heard of.
+
 **The assertions** are named here, and each is enforced with its `conforms:` header and its section
 9 row by the pull request that builds it. The door's enforces
 `web-a-programs-message-goes-once-or-not-at-all` and `web-a-refusal-of-a-program-has-one-word`. The
-record's enforces `web-a-lost-message-gets-the-one-turn-that-can-be-its-own` and
+pages' enforces `web-a-programs-turn-names-the-program-and-its-owner`. The record's enforces
+`web-a-lost-message-gets-the-one-turn-that-can-be-its-own` and
 `web-a-reply-is-read-from-the-trace-and-kept-in-no-row`. The entry's enforces
 `web-a-program-is-its-owners-and-no-more` and `web-a-programs-key-is-shown-once`.
 
@@ -10663,7 +10671,8 @@ turns its page placed.
 - **Its check** is the live view's (section 2.13): the session and a live grant, at each
   read. A read is not audited.
 - **It names no person**, since the trace holds none for a turn: a past message is "a person", and
-  "you" is only what this page sent. **The turn an unload asks for is "the system"**, with its
+  "you" is only what this page sent. A program's message is "example, a program of Ann's", by Weaver
+  Web's own record (section 2.18). **The turn an unload asks for is "the system"**, with its
   summary: the harness runs it with no loop to have the agent sum up. No member of the trace names
   it, so it is known by what it lacks: the last turn before its run's `unload`, closed clean with
   no reply, holding no `loop.ask` and no fault of the loop's. One that its bound cut, and one read
@@ -10926,10 +10935,10 @@ could not be, or none is open, that none is. Where the file itself could not be 
 says so, since the list then shows no conversation's marks, or the open one's alone.
 
 **In the middle is the open turn as a talk**: what it ran on, what was asked and by whom, with the
-name that came with the message, each thing the turn did, the answer, how it ended, and how long it
-took. What the turn did after its answer stands after it, where the record names the answer. The
-address names the conversation and the turn (`run`, `turn`). Without them the page opens
-on the newest conversation's first turn.
+name that came with the message, or the program that sent it and whose it is (section 2.18), each
+thing the turn did, the answer, how it ended, and how long it took. What the turn did after its
+answer stands after it, where the record names the answer. The address names the conversation and
+the turn (`run`, `turn`). Without them the page opens on the newest conversation's first turn.
 
 **Everything said of a turn is the program's** (section 7.14), read from one `exchange` of `chat
 --run --turn --unsure`:
@@ -18109,6 +18118,7 @@ ran.
 | a program's message goes to its agent once or not at all: its row is written after the ask's first record and before its frame, one number sends one message, one whose frame never left gives its number back, and who may ask is checked again under the ask's hold (section 2.18, `web-a-programs-message-goes-once-or-not-at-all`) | tests in `src/program_door_tests.rs`, each fault planted and measured 2026-12-30: leave a message's row where its frame never left, or let the same ask pass while the first is on its way, and `a_message_that_never_left_gives_its_number_back` fails; take a number, a second message or one past the day's count without judging it in the write, and `the_store_judges_a_message_as_it_writes_it` fails; judge neither the message under way nor the day's count, and `one_is_under_way_and_the_day_is_counted` fails; leave out the check of the key and the entry under the hold, and `the_right_is_asked_again_at_the_ask` fails; judge the run at the door alone, and `a_message_never_goes_to_another_run` fails; keep the run's name when admin-con is gone, and `an_agent_out_of_reach_takes_nothing` fails; take a turn of another run for the message's, and `a_line_that_broke_is_no_end` fails; let a program ask a verb, a bare turn or another's message, and `a_program_asks_its_own_message_and_nothing_else` fails; take a run's name from a `load` that landed late, or from none, and `a_loads_own_line_names_the_run` fails |
 | a message whose answer was lost gets the one turn of its run that nobody else can have sent, or is not known, and nothing is sent again for it (section 2.18, `web-a-lost-message-gets-the-one-turn-that-can-be-its-own`) | tests in `src/program_reply_tests.rs`, each fault planted and measured 2026-12-30: take one of two turns with its text, one that another message has, or one that a person may have asked for, and `a_message_that_cannot_be_told_apart_is_not_known` fails; call it not known before its trace can have come, or say that a full context ended nothing, and `a_lost_message_is_found_in_the_record` fails; leave a turn with no close under way though its run is over, and `a_line_that_broke_is_mended_by_the_record` fails; send the next message without looking for the last one, and `a_number_that_could_not_be_given_back_is_not_known` fails; count an ask that never had its answer though its run is over, or though a later one had its own, and `an_old_ask_with_no_answer_stands_in_no_messages_way` fails; take a turn that is played again, and `a_turn_that_is_played_again_is_no_messages` fails; look for other asks by the message's time and not by the turn's, and `a_fast_clock_gives_no_persons_turn_away` fails; call a message not known without a look in the trace, and `a_lost_message_is_looked_for_before_it_is_not_known` fails |
 | a program's reply is read from the agent's trace, held in memory until the program's next message alone, and gone once a person dropped the trace; a held ask ends with the right to ask (section 2.18, `web-a-reply-is-read-from-the-trace-and-kept-in-no-row`) | tests in `src/program_reply_tests.rs` and `src/past_talk_tests.rs`, each fault planted and measured 2026-12-30: give a reply whose trace a person dropped, or leave one waiting whose run is over, and `a_held_ask_gets_the_reply_and_the_record_keeps_it` fails; hold an ask without asking for the right again, and `a_held_ask_ends_with_the_right` fails; name another program's number, or a turn that was played again as a person's, and `the_last_turn_says_who_opened_it` fails; read the end of an earlier generation as the turn's, and `one_turn_is_read_by_its_name` fails; take any turn of a run that was unloaded for its last one, or read what landed before the time asked for, and `a_turn_before_the_last_is_no_summary` fails; leave out what cut an answer that was too long to send, or keep the reply in memory once its trace was dropped, and `a_long_answer_says_that_it_was_cut_and_a_removed_one_is_forgotten` fails |
+| a page that says who spoke names the program and its owner beside that program's turns, and calls no turn a person's that may be a program's (section 2.18, `web-a-programs-turn-names-the-program-and-its-owner`) | `a_programs_turn_names_the_program_and_its_owner` in `src/program_shown_tests.rs`, `a_fed_turn_is_whose_it_was` in `src/store/program_messages.rs` and `a_message_is_taken_anew_and_the_talk_goes_on` in `src/play_on_tests.rs`, each fault planted and measured 2026-12-31: a turn's name taken without its run; a turn that may be a program's said to be a person's; the program left out of Talk, or of the Analysis tab; a turn that was fed again judged as a new one; the first turn after those judged as fed; or a message looked for at any time |
 | each refusal of a program's ask is one word of its contract's table, judged in the table's order, with nothing sent (section 2.18, `web-a-refusal-of-a-program-has-one-word`) | tests in `src/surfaces/program_door.rs` and `src/program_door_tests.rs`, each fault planted and measured 2026-12-30: `each_refusal_has_a_word_of_its_own` holds the words, the statuses and the order to the contract's table; let a program ask whose owner may not, and `the_key_and_the_owners_right_come_first` fails; send to another run than the one named, or to one that never takes a message, and `the_agent_refuses_by_how_it_stands` fails; take a list for an object, and `a_body_is_exactly_the_contracts` fails; let a third ask in, and `a_third_ask_at_once_is_busy` fails; answer every wrong key at once, and `wrong_keys_from_one_address_are_slowed` fails; merge the door into the app, whose path that nothing serves is then outside the `Origin` check, and `only_the_doors_own_routes_stand_outside_the_origin_check` fails |
 
 | admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |

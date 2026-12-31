@@ -1,0 +1,93 @@
+{#- What a re-fetch of a page that follows its game draws anew. `g` is a
+    GameView. -#}
+<div id="game" class="game"{% if g.follows %} data-follows{% endif %}>
+<div class="bench-head">
+  <h1>{{ g.goal }}</h1>
+  <span class="mono">{{ g.agent }}</span>
+  <span>{{ g.stands }}</span>
+  <span>{{ g.played }}</span>
+  <a id="game-all" href="/analysis/benchmarks">All games</a>
+</div>
+<div class="look">
+{% include "benchmark_game_list.html" %}
+<section aria-labelledby="game-board-title">
+  <div class="game-over"><h2 id="game-board-title">{{ g.board_title }}</h2>
+  {%- if g.map_known %}
+  <nav class="look-tabs" aria-label="What the board shows">
+    <a id="game-told" href="{{ g.told }}"{% if !g.whole %} class="here" aria-current="true"{% endif %}>What it was told</a>
+    <a id="game-map" href="{{ g.all }}"{% if g.whole %} class="here" aria-current="true"{% endif %}>The whole map</a>
+  </nav>
+  {%- endif %}
+  </div>
+  <div class="bench-box board-box" id="game-board" tabindex="0" role="region" aria-labelledby="game-board-title">
+    {%- let b = &g.board %}
+    <svg class="board" width="{{ b.wide }}" height="{{ b.high }}" viewBox="{{ b.left }} {{ b.top }} {{ b.wide }} {{ b.high }}" role="img" aria-label="{{ g.board_words }}">
+      {%- for t in b.tiles %}
+      <g class="tile {{ t.land }}{% if t.fogged %} fogged{% endif %}" transform="translate({{ t.x }} {{ t.y }})"><title>{{ t.said }}</title><rect width="32" height="32"/>{% if !t.kind.is_empty() %}<rect class="held {{ t.kind }}" x="4" y="4" width="24" height="24" rx="4"/><text x="16" y="22">{{ t.sign }}</text>{% endif %}</g>
+      {%- endfor %}
+      <polyline class="way" points="{{ b.way }}"/>
+      {%- if let Some((x, y)) = b.here %}
+      <circle class="stands" transform="translate({{ x }} {{ y }})" cx="16" cy="16" r="14"><title>The agent stands here</title></circle>
+      {%- endif %}
+    </svg>
+    <p class="did">{{ g.board_words }} A dashed frame is a monster, a thick one a workshop or the exchange. The two letters begin a name.</p>
+    {%- if !b.places.is_empty() %}
+    <details class="did"><summary id="game-places">The places on the board, in words</summary><p>{% for place in b.places %}{{ place }}{% if !loop.last %}, {% endif %}{% endfor %}</p></details>
+    {%- endif %}
+  </div>
+</section>
+<section class="game-side" aria-labelledby="game-open-title">
+  <h2 id="game-open-title">{{ g.open_title }}</h2>
+  <div class="bench-box the-turn" id="game-open" tabindex="0" role="region" aria-labelledby="game-open-title">
+    {%- for line in g.said %}
+    <p class="did">{{ line }}</p>
+    {%- endfor %}
+    <p><b>The game told it</b><br>{{ g.last }}</p>
+    {%- if !g.facts.is_empty() %}
+    <dl class="bench-facts">
+      {%- for (name, fact) in g.facts %}
+      <dt>{{ name }}</dt><dd>{{ fact }}</dd>
+      {%- endfor %}
+    </dl>
+    {%- endif %}
+    {%- for line in g.beside %}
+    <p><b>A person added</b><br>{{ line }}</p>
+    {%- endfor %}
+    {%- if let Some(t) = g.turn %}
+    <h3>What the agent did with it</h3>
+    {%- let acts = &t.did %}
+    {%- let unfolded = true %}
+    {% include "analysis_acts.html" %}
+    {%- if let Some(answer) = t.answer %}
+    <p class="talk-said{% if t.own %} own{% endif %}">{% for part in answer %}{{ part.text }}{% endfor %}</p>
+    {%- endif %}
+    {%- for note in t.notes %}
+    <p class="did took">{{ note }}</p>
+    {%- endfor %}
+    {%- if let Some(took) = t.took %}
+    <p class="did took">{{ took }}</p>
+    {%- endif %}
+    {%- endif %}
+    {%- if let Some(turn) = g.turn_at %}
+    <p><a id="game-turn" href="{{ turn }}">The whole turn, and your marks</a></p>
+    {%- endif %}
+    {%- if let Some(replay) = g.replay %}
+    <h3>This talk once more</h3>
+    <p>A replay has the model take every message up to this one again, and holds each word against the first time's. It touches no game. <a href="{{ replay }}">Replay to here</a></p>
+    {%- if let Some(play_on) = g.play_on %}
+    <p>Or the agent takes this message anew, in other words if you like, and the talk goes on from there. <b>The game does not go back.</b> It stands where it ended, and the agent knows only what it was told up to here. <a href="{{ play_on }}">Play on from here</a></p>
+    {%- endif %}
+    {%- endif %}
+  </div>
+</section>
+</div>
+<div class="bench-foot" id="bench-foot">
+  <span>{{ g.follow_words }}</span>
+  {%- if let Some(newest) = g.newest %}
+  <a class="btn" id="game-newest" href="{{ newest }}">{% if g.live %}Follow the game{% else %}To the end{% endif %}</a>
+  {%- endif %}
+  {%- let go = &g.go %}
+  {%- let swapped = false %}
+  {% include "workbench_go.html" %}
+</div>
+</div>

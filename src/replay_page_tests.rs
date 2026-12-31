@@ -244,6 +244,14 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
         &talks,
         &["A replay stands on this agent, so it takes no message."],
     );
+    // One that was open before keeps its box and what is written in it.
+    let (_, foot) = get(&o, &format!("{talk}/now?go=Send"), &o.bea_session).await;
+    let held = r#"<div id="talk-held" hx-swap-oob="innerHTML"><p"#;
+    assert!(foot.contains(held), "{foot}");
+    assert!(
+        foot.contains("What you wrote stays here until you can send it."),
+        "{foot}"
+    );
 
     // A read again answers nothing where nothing changed.
     let again = runs.split_once("hx-get=\"/workbench/analysis");
@@ -285,6 +293,10 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
     .await;
     let (_, talks) = get(&o, &talk, &o.bea_session).await;
     assert!(talks.contains("<textarea"), "{talks}");
+    assert!(talks.contains(r#"<div id="talk-held""#), "{talks}");
+    let (_, foot) = get(&o, &format!("{talk}/now?go=held"), &o.bea_session).await;
+    let clears = r#"<div id="talk-held" hx-swap-oob="innerHTML"></div>"#;
+    assert!(foot.contains(clears), "{foot}");
     // The page of Talk that held no composer is opened again.
     let foot = format!("{talk}/now?replays=true");
     let (status, headers, _) = send_as(&o.rig.app, "GET", &foot, None, &o.bea_session).await;

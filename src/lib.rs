@@ -24,6 +24,9 @@ mod analysis_press_tests;
 mod analysis_tab_tests;
 #[cfg(test)]
 mod analysis_tests;
+pub mod benchmarks;
+#[cfg(all(test, feature = "passkeys"))]
+mod benchmarks_tests;
 pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;
@@ -94,6 +97,14 @@ mod host_tests;
 pub mod hugging_face;
 #[cfg(all(test, feature = "passkeys"))]
 mod hugging_face_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod program_door_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod program_reply_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod program_shown_tests;
+#[cfg(all(test, feature = "passkeys"))]
+mod programs_tests;
 /// Each log line's journal priority (#477).
 pub use weaver_link::journal;
 #[cfg(all(test, feature = "passkeys"))]

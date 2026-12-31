@@ -148,11 +148,7 @@ pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>
             .await
             .unwrap();
     }
-    Asker {
-        session_id,
-        person_id,
-        hooks: None,
-    }
+    Asker::session(session_id, person_id)
 }
 
 pub(super) fn position(offset: u64) -> Position {
@@ -664,7 +660,7 @@ async fn one_live_connection_per_credential() {
     let uninstalled = std::cell::Cell::new(false);
     let landed = lab
         .store
-        .teardown(&karl.id, Plane::Admin, live - 1, || uninstalled.set(true))
+        .teardown(&karl.id, Plane::Admin, live - 1, |_| uninstalled.set(true))
         .await
         .unwrap();
     assert!(!landed, "a stale teardown writes nothing");
@@ -2250,6 +2246,7 @@ pub(super) fn lab_config(lab: &Lab) -> crate::config::ServerConfig {
         // What a config naming neither reads: absolute, and never opened here.
         model_cache: crate::config::DEFAULT_MODEL_CACHE.into(),
         marks_dir: crate::config::DEFAULT_MARKS_DIR.into(),
+        herobench_map: None,
         trace_store: crate::config::DEFAULT_TRACE_STORE.into(),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,
@@ -3356,6 +3353,7 @@ fn a_staging_entry_swapped_before_the_publish_is_refused() {
         // What a config naming neither reads: absolute, and never opened here.
         model_cache: crate::config::DEFAULT_MODEL_CACHE.into(),
         marks_dir: crate::config::DEFAULT_MARKS_DIR.into(),
+        herobench_map: None,
         trace_store: crate::config::DEFAULT_TRACE_STORE.into(),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,

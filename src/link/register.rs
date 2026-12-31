@@ -1353,26 +1353,31 @@ impl Store {
     /// **Teardown under the row's lock, bound to the incarnation** (Spec
     /// 8): the disconnected write lands only while this incarnation is
     /// still the credential's live connection, and the listener's
-    /// uninstall runs under the same lock. Answers whether the write
-    /// landed; a stale teardown answers false and changes nothing.
+    /// uninstall runs under the same lock, told whether the agent is **at
+    /// rest** by the row: its load state read last is `unloaded`, and no
+    /// transition stands. A state never read is not at rest (Spec 2.14).
+    /// Answers whether the write landed; a stale teardown answers false and
+    /// changes nothing.
     pub async fn teardown(
         &self,
         agent_id: &AgentId,
         plane: Plane,
         incarnation: i64,
-        uninstall: impl FnOnce(),
+        uninstall: impl FnOnce(bool),
     ) -> anyhow::Result<bool> {
         let p = plane_columns(plane);
         let mut tx = self.pool.begin().await?;
-        let live: Option<i64> = sqlx::query_scalar(audited(format!(
-            "SELECT {p}_incarnation FROM agent WHERE agent_id = $1 FOR UPDATE"
+        let (live, at_rest): (Option<i64>, bool) = sqlx::query_as(audited(format!(
+            "SELECT {p}_incarnation, \
+             coalesce(load_state = 'unloaded' AND in_transition_at IS NULL, false) \
+             FROM agent WHERE agent_id = $1 FOR UPDATE"
         )))
         .bind(agent_id.as_str())
         .fetch_one(&mut *tx)
         .await?;
         // The uninstall runs under the lock whatever the row says, so the
         // live map never holds an entry the row no longer names.
-        uninstall();
+        uninstall(at_rest);
         if live != Some(incarnation) {
             tx.rollback().await?;
             return Ok(false);

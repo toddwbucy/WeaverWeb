@@ -73,6 +73,7 @@ use crate::store::alerts::{
 };
 use crate::store::audit::{self, PersonMethod, Target};
 use crate::store::identity::session_stands;
+use crate::store::program_messages::{AsProgram, Message, NotTaken, program_stands_in};
 use crate::store::{AgentId, Store};
 use crate::trace_facts::ReplayKind;
 use crate::traceview::{TraceEvent, TraceViews};
@@ -960,6 +961,10 @@ pub enum VerbError {
     /// **The first message of a talk that plays on waits still** (Spec 6.8):
     /// this turn was not sent before it, and its first is answered `failed`.
     FirstWaits,
+    /// **A program's message was not taken** (Spec 2.18), by its number, the
+    /// one under way or the day's count: nothing was sent, and the ask's
+    /// first is answered `failed`.
+    NotTaken(NotTaken),
     /// The server is taking no more asks now, or none more of this
     /// person's: nothing was asked and nothing recorded.
     Shed,
@@ -1031,6 +1036,7 @@ impl std::fmt::Display for VerbError {
                 "a refusal pressed since was sent first, so the release was not sent"
             ),
             VerbError::FirstWaits => f.write_str(FIRST_WAITS),
+            VerbError::NotTaken(refused) => refused.fmt(f),
             VerbError::Shed => write!(
                 f,
                 "the server is taking no more asks now; nothing was asked, ask again"
@@ -1407,6 +1413,8 @@ pub struct TurnText {
     text: String,
     /// It is the message that every other one waits for ([`FirstWaits`]).
     first: bool,
+    /// The program's message it is, where a program sends it.
+    message: Option<Message>,
 }
 
 impl TurnText {
@@ -1414,6 +1422,15 @@ impl TurnText {
         Self {
             text: text.into(),
             first: false,
+            message: None,
+        }
+    }
+
+    /// **A program's message** (Spec 2.18), which gets a row of its own.
+    pub(crate) fn of_program(text: impl Into<String>, message: Message) -> Self {
+        Self {
+            message: Some(message),
+            ..Self::new(text)
         }
     }
 
@@ -1421,8 +1438,8 @@ impl TurnText {
     /// others waiting for it.
     pub(crate) fn first(text: impl Into<String>, _waits: &FirstWaits) -> Self {
         Self {
-            text: text.into(),
             first: true,
+            ..Self::new(text)
         }
     }
 }
@@ -1434,6 +1451,14 @@ impl std::fmt::Debug for TurnText {
 }
 
 impl Act {
+    /// The program's message it is, where it is one.
+    fn message(&self) -> Option<&Message> {
+        match self {
+            Act::Turn(turn) => turn.message.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The plane the act goes on.
     fn plane(&self) -> Plane {
         match self {
@@ -1948,37 +1973,74 @@ fn hold_said(asked: &Result<VerbOutcome, VerbError>) -> String {
 /// asks and its person, checked again under the ask's hold.
 #[derive(Debug, Clone)]
 pub struct Asker {
-    pub session_id: i64,
+    /// Whose grants the ask stands on: the person who asks, or the owner of
+    /// the program that does.
     pub person_id: String,
-    /// **A hooks session's ask** (Spec 2.17): its claimed session, where
-    /// the person asks through the hooks' door and holds no browser
-    /// session. Its principal is the hooks', and the person's enabled flag
-    /// stands in for the session's check under the ask's hold; every other
-    /// step is the person's own. `session_id` is not read where it is set.
-    pub hooks: Option<String>,
+    pub through: Through,
+}
+
+/// **What the ask came through**, which says what is checked again under its
+/// hold and whose record it is.
+#[derive(Debug, Clone)]
+pub enum Through {
+    /// A browser's session, by its row.
+    Session(i64),
+    /// **A hooks session's ask** (Spec 2.17), by its claimed session: the
+    /// person asks through the hooks' door and holds no browser session.
+    /// Their enabled flag stands in for the session's check.
+    Hooks(String),
+    /// **A program's ask, by its key** (Spec 2.18). It asks a turn and
+    /// nothing else.
+    Program(AsProgram),
 }
 
 impl Asker {
+    pub fn session(session_id: i64, person_id: String) -> Asker {
+        Asker {
+            person_id,
+            through: Through::Session(session_id),
+        }
+    }
+
+    /// The asker of a program's ask, its owner the person.
+    pub(crate) fn program(owner: &str, asks: AsProgram) -> Asker {
+        Asker {
+            person_id: owner.to_owned(),
+            through: Through::Program(asks),
+        }
+    }
+
+    /// The browser's session it came through, where it did.
+    pub fn session_id(&self) -> Option<i64> {
+        match self.through {
+            Through::Session(id) => Some(id),
+            Through::Hooks(_) | Through::Program(_) => None,
+        }
+    }
+
     /// The asker of a hooks session's ask, by its person and claimed
     /// session.
     pub fn hooks(person_id: &str, session: &str) -> Asker {
         Asker {
-            session_id: 0,
             person_id: person_id.to_owned(),
-            hooks: Some(session.to_owned()),
+            through: Through::Hooks(session.to_owned()),
         }
     }
 
     /// The ask's principal in the audit.
     pub fn principal(&self) -> audit::Principal<'_> {
-        match &self.hooks {
-            None => audit::Principal::Person {
+        match &self.through {
+            Through::Session(_) => audit::Principal::Person {
                 person_id: &self.person_id,
                 method: PersonMethod::Session,
             },
-            Some(session) => audit::Principal::Hooks {
+            Through::Hooks(session) => audit::Principal::Hooks {
                 person_id: &self.person_id,
                 session,
+            },
+            Through::Program(asks) => audit::Principal::Program {
+                owner: &self.person_id,
+                program: &asks.program,
             },
         }
     }
@@ -2298,6 +2360,23 @@ pub enum AskPoint {
 /// plays on.
 pub(crate) const FIRST_WAITS: &str = "this agent goes on with a talk from an earlier turn, and the first message of it is still on its way. Send yours once that one has gone";
 
+/// **What is known of an agent's loaded run** (Spec 2.18).
+#[derive(Debug, Clone, Default)]
+struct RunWord {
+    /// Its name, none where none is loaded or its name is not known.
+    named: Option<String>,
+    /// The newest run ever heard of, by the names' own times.
+    newest: Option<String>,
+}
+
+/// Whether a run that is loaded takes messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Takes {
+    Messages,
+    Later,
+    None,
+}
+
 /// Kept while the first message of a talk that plays on waits.
 pub(crate) struct FirstWaits(Listener, AgentId);
 
@@ -2568,6 +2647,9 @@ struct Inner {
     /// again** (Spec 2.14), until the redial takes it. In memory alone: a
     /// server that ended since was down, and that is an outage.
     own_closes: Mutex<HashMap<(AgentId, Plane), tokio::time::Instant>>,
+    /// **Whether each agent's state read last is the present one** (Spec
+    /// 2.14), so contact lost with one at rest raises nothing.
+    rest: super::rest::Rest,
     /// **The agents a build waits on** (Spec 6.6): their empty ceiling is
     /// read again at the first step, whatever step the retry stands at.
     soon: super::checks::Soon,
@@ -2624,6 +2706,8 @@ struct Inner {
     /// **What each agent last said of a replay** (Spec 7.16), in memory
     /// alone: the admission's `show` says it anew after a restart.
     replays_seen: watch::Sender<HashMap<AgentId, crate::replay_ask::Seen>>,
+    /// The run that each agent has loaded, by its last word, in memory alone.
+    runs: Mutex<HashMap<AgentId, RunWord>>,
     /// The agents whose talk plays on and whose first message has not gone.
     first_waits: Mutex<HashMap<AgentId, usize>>,
     /// When each agent was last heard to run, and to be unloaded.
@@ -3050,6 +3134,7 @@ impl Listener {
                 asked_transfers: crate::link::transfers::Transfers::default(),
                 regrants: Mutex::new(HashMap::new()),
                 own_closes: Mutex::new(HashMap::new()),
+                rest: Default::default(),
                 soon: super::checks::Soon::default(),
                 #[cfg(test)]
                 confirm_bound_ms: AtomicU64::new(0),
@@ -3078,6 +3163,7 @@ impl Listener {
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
                 holds: crate::link::hold::Holds::default(),
                 replays_seen: watch::Sender::new(HashMap::new()),
+                runs: Mutex::new(HashMap::new()),
                 first_waits: Mutex::new(HashMap::new()),
                 stood: Mutex::new(HashMap::new()),
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
@@ -3618,6 +3704,17 @@ impl Listener {
     /// an agent that said nothing since this server started is not in it.
     pub fn replays_seen(&self) -> watch::Receiver<HashMap<AgentId, crate::replay_ask::Seen>> {
         self.inner.replays_seen.subscribe()
+    }
+
+    /// **The name of the run that is loaded**, as the agent's last `show` or
+    /// that run's own `load` said it, none where none is known.
+    pub(crate) fn run_loaded(&self, agent: &AgentId) -> Option<String> {
+        self.inner.run_loaded(agent)
+    }
+
+    /// Whether that run takes messages now.
+    pub(crate) fn takes(&self, agent: &AgentId) -> Takes {
+        self.inner.takes(agent, self.waits_first(agent))
     }
 
     /// **When the agent was last heard to run, and to be unloaded**, since this
@@ -4195,6 +4292,19 @@ impl Listener {
         self.inner.fault_next_entry.store(true, Ordering::Relaxed);
     }
 
+    /// Whether the agent is known to be at rest (`link::rest`).
+    #[cfg(test)]
+    pub(crate) fn at_rest(&self, agent: &AgentId, within: Duration) -> bool {
+        self.inner.rest.known(agent, within)
+    }
+
+    /// An ask of `verb` as gone to the agent, with no frame of it.
+    #[cfg(test)]
+    pub(crate) fn went(&self, agent: &AgentId, verb: &str) {
+        let id = self.inner.next_ask.fetch_add(1, Ordering::Relaxed);
+        self.inner.sends(agent, verb, id, || ());
+    }
+
     /// Make the next teardown's store write fail, once.
     #[cfg(test)]
     pub fn fail_next_teardown(&self) {
@@ -4383,9 +4493,20 @@ impl Listener {
         let (plane, subject) = (act.plane(), act.line().to_owned());
         let task = async move {
             let mut authorized = false;
+            let message = act.message().cloned();
             let asked = inner
                 .ask_held(&asker_, &agent_, act, by, &mut authorized)
                 .await;
+            // **A message that never left gives its number back** (Spec
+            // 2.18), before its program hears that nothing was sent.
+            if asked.is_err()
+                && let Some(message) = message
+                && let Some(first) = message.written()
+            {
+                inner
+                    .forget_message(&agent_, &message.program, &first)
+                    .await;
+            }
             (asked, authorized, admission)
         };
         let (asked, authorized, admission) = match tokio::spawn(task).await {
@@ -4426,9 +4547,9 @@ impl Listener {
             let detail = match refused {
                 VerbError::PastAskersDeadline => format!(
                     "the bound that passed was the deadline the ask's asker gave, {}, and not the server's own silence bound of {:?}",
-                    match asker.hooks {
-                        Some(_) => "the hooks' door's for an act through admin-con",
-                        None => "its caller's",
+                    match asker.through {
+                        Through::Hooks(_) => "the hooks' door's for an act through admin-con",
+                        Through::Session(_) | Through::Program(_) => "its caller's",
                     },
                     self.inner.silence
                 ),
@@ -4971,6 +5092,24 @@ impl Inner {
         }
     }
 
+    /// **A program's message whose frame never left**, its row taken back
+    /// within the silence bound (Spec 2.18). One that could not be stays as
+    /// sent, so it is never sent again under its number.
+    async fn forget_message(&self, agent: &AgentId, program: &str, first: &str) {
+        let until = tokio::time::Instant::now() + self.silence;
+        let forgotten = self.store.forget_program_message(program, first);
+        match deadline::before(forgotten, until).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::error!(
+                "{agent}: a program's message that never left could not give its number back: {e:#}"
+            ),
+            Err(Passed) => tracing::error!(
+                "{agent}: a program's message that never left did not give its number back within {:?}",
+                self.silence
+            ),
+        }
+    }
+
     /// **A verb's outcome, naming its first** (Spec 2.13), bounded. One that
     /// cannot be written is logged at error and changes nothing else: the
     /// act already happened, or never left.
@@ -5229,8 +5368,11 @@ impl Inner {
                 stall.notified().await;
             }
         }
-        match tokio::time::timeout(self.silence, tx.send(make(id))).await {
-            Ok(Ok(())) => unsent.disarm(),
+        match tokio::time::timeout(self.silence, tx.reserve()).await {
+            Ok(Ok(permit)) => {
+                self.sends(agent, verb, id, || permit.send(make(id)));
+                unsent.disarm();
+            }
             Ok(Err(_)) => return Err(AskError::NotConnected),
             Err(_) => {
                 tracing::warn!(
@@ -5465,6 +5607,18 @@ impl Inner {
                 act.line()
             )));
         }
+        // **A program asks a message of its own and nothing else** (Spec
+        // 2.18), and nobody else asks one.
+        let message = act.message().cloned();
+        let of_program = match &asker.through {
+            Through::Program(asks) => Some(&asks.program),
+            Through::Session(_) | Through::Hooks(_) => None,
+        };
+        if of_program != message.as_ref().map(|m| &m.program) {
+            return Err(VerbError::Server(
+                "a program asks its own message and nothing else".to_owned(),
+            ));
+        }
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
         // **When the server took the ask**, which a held second ask and the
         // page past its wait name.
@@ -5553,9 +5707,14 @@ impl Inner {
         };
         let principal = asker.principal();
         let stands = match tokio::time::timeout_at(deadline, async {
-            match &asker.hooks {
-                None => session_stands(&mut hold, asker.session_id, &asker.person_id).await,
-                Some(_) => crate::store::hooks::enabled_in(&mut hold, &asker.person_id).await,
+            match &asker.through {
+                Through::Session(id) => session_stands(&mut hold, *id, &asker.person_id).await,
+                Through::Hooks(_) => {
+                    crate::store::hooks::enabled_in(&mut hold, &asker.person_id).await
+                }
+                Through::Program(asks) => {
+                    program_stands_in(&mut hold, asks, &asker.person_id, agent).await
+                }
             }
         })
         .await
@@ -5849,6 +6008,22 @@ impl Inner {
                 Err(Passed) => return Err(stalled("the record beside the first")),
             }
         }
+        // **A program's message has its row before its frame** (Spec 2.18),
+        // where its number is judged for the last time.
+        if let (Some(message), Some(first)) = (&message, &unsent.first) {
+            let written = self.store.write_program_message(message, first);
+            match deadline::before(written, deadline).await {
+                Ok(Ok(Ok(()))) => {}
+                Ok(Ok(Err(refused))) => return Err(VerbError::NotTaken(refused)),
+                Ok(Err(e)) => {
+                    tracing::error!(
+                        "{agent}: a program's message could not be written, nothing asked: {e:#}"
+                    );
+                    return Err(VerbError::Audit);
+                }
+                Err(Passed) => return Err(stalled("the message's row")),
+            }
+        }
         #[cfg(test)]
         self.pause_at(AskPoint::UnderHold).await;
         let Slot::Reserved(Reserved {
@@ -5922,7 +6097,14 @@ impl Inner {
             // turn asked before the talk stood, and still here when it does,
             // would else go before its first message.
             let waits = self.first_waits.lock().unwrap();
-            if waits.contains_key(agent) && !first {
+            let waiting = waits.contains_key(agent);
+            // **A program's message names its run**, and another may be loaded
+            // since its program was let in.
+            if let Some(message) = &message {
+                let taken = self.takes_message(agent, message, waiting);
+                taken.map_err(VerbError::NotTaken)?;
+            }
+            if waiting && !first {
                 return Err(VerbError::FirstWaits);
             }
             permit.send(act.frame(id, &asker.person_id));
@@ -5933,7 +6115,9 @@ impl Inner {
             if let Act::Replay(ask) = &act {
                 crossings.begin(id, ask);
             }
-            permit.send(act.frame(id, &asker.person_id));
+            self.sends(agent, verb, id, || {
+                drop(permit.send(act.frame(id, &asker.person_id)));
+            });
         }
         unsent.disarm();
         // **The commit is bounded too**: past the deadline the transaction
@@ -6345,7 +6529,11 @@ impl Inner {
     async fn reconcile_teardowns(&self) {
         let pending: Vec<(AgentId, Plane, i64)> = self.failed_teardowns.lock().unwrap().clone();
         for (agent, plane, incarnation) in pending {
-            match self.store.teardown(&agent, plane, incarnation, || {}).await {
+            match self
+                .store
+                .teardown(&agent, plane, incarnation, |_| {})
+                .await
+            {
                 Ok(landed) => {
                     tracing::info!(
                         "{agent} ({plane}) incarnation {incarnation}: the deferred teardown {}",
@@ -6789,6 +6977,20 @@ impl Inner {
         }
     }
 
+    /// **An ask's frame put into its connection's channel by `send`**, a
+    /// `load`'s with the number that every ask drawn from then on is past,
+    /// so a `show` is known to be read after it (`link::rest`). A `replay`
+    /// loads the agent too. A refused one may have loaded it first, so its
+    /// refusal ends no doubt, as a refused `load`'s does.
+    fn sends(&self, agent: &AgentId, verb: &str, id: u64, send: impl FnOnce()) {
+        if matches!(verb, LOAD | REPLAY) {
+            let drawn = || self.next_ask.fetch_add(1, Ordering::Relaxed);
+            self.rest.load_sent(agent, id, send, drawn);
+        } else {
+            send();
+        }
+    }
+
     fn next_arrival(&self) -> i64 {
         self.arrival.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -6812,6 +7014,10 @@ impl Inner {
         let mut live = self.live.lock().unwrap();
         if live.get(key).map(|c| c.incarnation) == Some(incarnation) {
             live.remove(key);
+            // What is loaded is not known until the agent says it again.
+            if key.1 == Plane::Admin {
+                self.run_is(&key.0, None);
+            }
             true
         } else {
             false
@@ -6862,6 +7068,10 @@ impl Inner {
 async fn send(tx: &mpsc::Sender<ToClient>, frame: ToClient) {
     let _ = tokio::time::timeout(Duration::from_secs(5), tx.send(frame)).await;
 }
+
+/// The verb that takes an agent from rest.
+const LOAD: &str = "load";
+const REPLAY: &str = "replay";
 
 /// Why a connection closes when its `show`'s first record could not be
 /// written: the audit's, named so.
@@ -9845,6 +10055,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // closed with a typed refusal so the reconnect asks again.
         let mut admission_show: Option<(u64, tokio::time::Instant)> = None;
         if plane == Plane::Admin {
+            inner.rest.admitted(&agent.agent_id, incarnation);
             inner.windows.ensure(agent.agent_id.as_str());
             if inner.windows.has_events(agent.agent_id.as_str()) {
                 inner
@@ -10116,7 +10327,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                         )
                                         .await
                                         {
-                                            Bounded::Done(unloaded) => !unloaded,
+                                            // The row reads so of the run
+                                            // that ended, and a `load` no
+                                            // `show` has answered for may
+                                            // have begun another.
+                                            Bounded::Done(unloaded) => {
+                                                !unloaded || inner.rest.load_open(&agent.agent_id)
+                                            }
                                             Bounded::TimedOut => true,
                                             // The bound took the close's one
                                             // signal, so it ends the
@@ -10807,6 +11024,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         && let Some(said) = outcome.answer.as_ref()
                     {
                         let kind = said.get("kind").and_then(|k| k.as_str());
+                        if verb == LOAD && outcome.exit_code == Some(1) {
+                            inner
+                                .rest
+                                .load_refused(&agent.agent_id, id, kind.unwrap_or_default());
+                        }
                         if verb == "show"
                             && kind == Some("state")
                             && said.get("state").and_then(|s| s.as_str()) == Some("unloaded")
@@ -10970,6 +11192,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         reason = "the store was unavailable";
                         break;
                     }
+                    if landing == Landing::Observation && !answer.in_transition() {
+                        inner.rest.shown(&agent.agent_id, incarnation, id);
+                    }
                     if is_admission {
                         if landing == Landing::Observation {
                             admission_show = None;
@@ -11067,6 +11292,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         .ok()
                         .and_then(DateTime::<Utc>::from_timestamp_millis)
                         .unwrap_or_else(Utc::now);
+                    // **An opened door overtakes the reading before its write**
+                    // (Spec 2.14), so a write that fails leaves none.
+                    if open {
+                        inner.rest.overtaken(&agent.agent_id);
+                    }
                     // **Bound to the connection like a link-state write**
                     // (Spec 2.12): it lands only while this incarnation is
                     // the row's live admin connection.
@@ -11466,10 +11696,16 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     // lock** (Spec 2.14): a new admission of this plane is decided under
     // that lock too, so its restoration is queued after this loss and the
     // one worker applies them in that order. Not for the server's own
-    // closes.
+    // closes, and **not for an agent at rest** (the Planner's answer of
+    // 2026-12-30): one that is not loaded loses nothing with its machine,
+    // which a person shuts down by hand. The row's word counts only where it
+    // is known to be the present one (`link::rest`).
     let removed = std::sync::atomic::AtomicBool::new(false);
-    let lose = || {
+    let lose = |at_rest: bool| {
         if SERVERS_OWN_CLOSES.contains(&reason) {
+            return;
+        }
+        if at_rest && inner.rest.known(&agent.agent_id, inner.silence * 2) {
             return;
         }
         let connector = match plane {
@@ -11494,11 +11730,14 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             },
         ));
     };
-    let uninstall = || {
+    let uninstall = |at_rest: bool| {
         let mine = inner.remove_if_mine(&key, incarnation);
         removed.store(mine, Ordering::Relaxed);
         if mine {
-            lose();
+            lose(at_rest);
+            if plane == Plane::Admin {
+                inner.rest.left(&agent.agent_id);
+            }
         }
     };
     // **Teardown bound to the incarnation, under the row's lock** (Spec 8):
@@ -11533,6 +11772,13 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             tracing::error!(
                 "link from {peer}: teardown could not be written, deferred until the store answers: {e:#}"
             );
+            // The row was not read, so the agent is not known to be at rest.
+            let lose = || {
+                lose(false);
+                if plane == Plane::Admin {
+                    inner.rest.left(&agent.agent_id);
+                }
+            };
             if inner.remove_after_error(&key, incarnation, &lose).await {
                 removed.store(true, Ordering::Relaxed);
             }
@@ -11679,6 +11925,7 @@ impl Inner {
         // state, its source and its tuple, and records the transition beside
         // them, with the constituents the answer names, read as a state's.
         if outcome.verb == "show" && kind == Some("in_transition") {
+            self.run_is(agent, None);
             let observation = Observation {
                 load_state: None,
                 tuple: TupleWrite::Keep,
@@ -11725,6 +11972,7 @@ impl Inner {
 
     /// What the agent says of a replay, kept as the last word.
     fn saw_replay(&self, agent: &AgentId, replay: crate::replay_ask::Named, run: Option<String>) {
+        self.run_is(agent, run.as_deref());
         self.replays_seen.send_modify(|all| {
             let seen = crate::replay_ask::Seen::after(all.get(agent), replay, run);
             all.insert(agent.clone(), seen);
@@ -11744,6 +11992,87 @@ impl Inner {
             *seen = told;
             true
         });
+    }
+
+    /// **The run that is loaded, by the agent's own word**, or that its name is
+    /// not known (Spec 2.18).
+    fn run_is(&self, agent: &AgentId, named: Option<&str>) {
+        let mut runs = self.runs.lock().unwrap();
+        let of = runs.entry(agent.clone()).or_default();
+        of.named = named.map(str::to_owned);
+        if let Some(named) = named
+            && of.newest.as_deref().is_none_or(|newest| newest < named)
+        {
+            of.newest = Some(named.to_owned());
+        }
+    }
+
+    /// **What the live `load` and `unload` of an agent's own run say of it.** A
+    /// line that landed late says nothing: a `load` counts only for a run newer
+    /// than every one heard of, by the names' own times, and an `unload` only
+    /// of the run that is named.
+    fn told_of_run(&self, agent: &AgentId, event: &TraceEvent) {
+        let Some(run) = event.run.as_deref() else {
+            return;
+        };
+        let (newest, named) = {
+            let runs = self.runs.lock().unwrap();
+            let of = runs.get(agent).cloned().unwrap_or_default();
+            (of.newest, of.named)
+        };
+        match event.kind.as_deref() {
+            Some("load") if newest.is_none_or(|newest| newest.as_str() < run) => {
+                self.run_is(agent, Some(run));
+            }
+            Some("unload") if named.as_deref() == Some(run) => self.run_is(agent, None),
+            _ => {}
+        }
+    }
+
+    fn run_loaded(&self, agent: &AgentId) -> Option<String> {
+        self.runs.lock().unwrap().get(agent)?.named.clone()
+    }
+
+    /// **Whether the run that is loaded takes messages** (Spec 2.18), `waits`
+    /// where the first message of a talk that plays on has not gone. A run that
+    /// plays on takes them once every recorded turn came out again. One that is
+    /// fed again alone, or that did not come out right, never takes any.
+    fn takes(&self, agent: &AgentId, waits: bool) -> Takes {
+        use crate::replay_ask::Named;
+        let seen = self.replays_seen.borrow();
+        let talks = match seen.get(agent).map(|seen| &seen.replay) {
+            None | Some(Named::None) => Takes::Messages,
+            // What stands is not known, so nothing goes to it yet.
+            Some(Named::Unread) => Takes::Later,
+            Some(Named::Stands(stands)) if !stands.plays_on() => Takes::None,
+            Some(Named::Stands(stands)) if stands.talks() => Takes::Messages,
+            Some(Named::Stands(stands)) if stands.outcome.is_none() => Takes::Later,
+            Some(Named::Stands(_)) => Takes::None,
+        };
+        match talks {
+            Takes::Messages if waits => Takes::Later,
+            talks => talks,
+        }
+    }
+
+    /// **A program's message judged at its frame** (Spec 2.18): the run it was
+    /// written for is the one that is loaded, by the last word, and takes it.
+    fn takes_message(
+        &self,
+        agent: &AgentId,
+        message: &Message,
+        waits: bool,
+    ) -> Result<(), NotTaken> {
+        match self.run_loaded(agent) {
+            None => return Err(NotTaken::NotLoaded),
+            Some(run) if run != message.run => return Err(NotTaken::AnotherRun { run }),
+            Some(_) => {}
+        }
+        match self.takes(agent, waits) {
+            Takes::Messages => Ok(()),
+            Takes::Later => Err(NotTaken::Later),
+            Takes::None => Err(NotTaken::TakesNone),
+        }
     }
 
     /// The constituents a `show` answer names, `None` where it names none or
@@ -11853,11 +12182,17 @@ impl Inner {
                 let none = crate::replay_ask::Named::None;
                 let seen = crate::replay_ask::Seen::after(before, none, None);
                 all.insert(agent.clone(), seen);
+                self.run_is(agent, None);
                 true
             });
         }
         if !own && !behind {
             self.told_of_replay(agent, &event);
+        }
+        // **A run of the agent's own is known by its `load`** until the next
+        // `show` says the same.
+        if own && !behind {
+            self.told_of_run(agent, &event);
         }
         if kind.as_deref() == Some("load")
             && own
@@ -12098,6 +12433,9 @@ impl Inner {
     /// Whether the store took the observation or ordered it below the one
     /// it holds; false only where the write failed.
     async fn land(&self, agent: &AgentId, observation: Observation) -> bool {
+        // **A write that does not land leaves the row behind the agent**
+        // (Spec 2.14), so what was read before it stands only once it has.
+        let read = self.rest.overtaken(agent);
         #[cfg(test)]
         if self.fault_next_land.swap(false, Ordering::Relaxed) {
             tracing::error!("{agent}: a test fault made this store write fail");
@@ -12114,8 +12452,10 @@ impl Inner {
             .land_observation(agent, &observation, self.epoch, arrival)
             .await
         {
-            Ok(true) => {
-                if let Some(state) = &observation.load_state {
+            Ok(landed) => {
+                if !landed {
+                    tracing::debug!("{agent}: an observation ordered below the stored one");
+                } else if let Some(state) = &observation.load_state {
                     let mut all = self.stood.lock().unwrap();
                     let stood = all.entry(agent.clone()).or_default();
                     let now = Some(tokio::time::Instant::now());
@@ -12124,10 +12464,7 @@ impl Inner {
                         false => stood.ran = now,
                     }
                 }
-                true
-            }
-            Ok(false) => {
-                tracing::debug!("{agent}: an observation ordered below the stored one");
+                self.rest.stands(agent, read);
                 true
             }
             Err(e) => {

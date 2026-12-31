@@ -38,6 +38,11 @@ trace store is the folder `trace_store` names, and the authority the folder `aut
 names. Each agent's trace store page names the three folders as the server reads them. The
 dumps always stand in `/var/lib/weaver/state/database/`.
 
+**The map of HeroBench is optional.** To see the whole map on a game's page, name the game's own
+file in the server's config, `herobench_map = ".../Virtual_Environment/Data/maps.json"`, from a copy
+that the server may read. Without it the page draws what the agent was told of. A file that is no
+such map refuses the start.
+
 Not under `/var/lib/weaver`:
 
 - **Postgres's data directory** stays where the distribution puts it. The daily dump is the

@@ -19,8 +19,8 @@
 </head>
 <body>
   {#- **The bar in two rows** (Spec 2.8; the operator's words of
-      2026-11-13). The top row holds three tabs, Agents, Agent Operations
-      and IAM, each opening the first sub-tab the person may open; then, at
+      2026-11-13). The top row holds four tabs, Agents, Analysis,
+      Agent Operations and IAM, each opening the first sub-tab the person may open; then, at
       the right, who is signed in, the open-alert count as a status, and
       sign out. The second row holds the sub-tabs of the tab the page
       belongs to (`tab_of` its `here`): under Agents the Workbench, for an
@@ -44,6 +44,7 @@
     {% include "theme_select.html" %}
     {%- else %}
     <a href="/agents"{% if tab == "agents" %} class="here"{% endif %}>Agents</a>
+    <a href="/analysis"{% if tab == "analysis" %} class="here"{% endif %}>Analysis</a>
     <a href="/record"{% if tab == "operations" %} class="here"{% endif %}>Agent Operations</a>
     <a href="{% if admin %}/admin/persons{% else %}/passkeys{% endif %}"{% if tab == "iam" %} class="here"{% endif %}>IAM</a>
     {#- The highest role the bar names is the server-wide one, admin; a
@@ -64,6 +65,11 @@
     {%- if admin %}
     <a href="/workbench"{% if here == "workbench" %} class="here"{% endif %}>Workbench</a>
     {%- endif %}
+  </nav>
+  {%- else if tab == "analysis" %}
+  <nav class="masthead tabs" aria-label="Analysis">
+    <a href="/analysis"{% if here == "conversations" %} class="here"{% endif %}>Conversations</a>
+    <a href="/analysis/benchmarks"{% if here == "benchmarks" %} class="here"{% endif %}>Benchmarks</a>
   </nav>
   {%- else if tab == "operations" %}
   <nav class="masthead tabs" aria-label="Agent Operations">

@@ -743,11 +743,7 @@ async fn reload(store: Store, seams: &Seams, headers: HeaderMap, agent: String) 
             Err(e) => fault(e.context("the refusal could not be recorded")),
         };
     }
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id.clone());
     let (listener, task_agent) = (seams.asker.clone(), id.clone());
     let sequence =
         tokio::spawn(async move { unload_then_load(listener, admission, asker, task_agent).await });

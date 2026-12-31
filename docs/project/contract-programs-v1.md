@@ -64,7 +64,8 @@ HTTPS, on Weaver Web's own address, with JSON both ways. Three asks:
 it is your own; `played_on`, for the message that a person changed when they played a recorded talk
 on from one of its turns; `agent`, for a turn that the agent opened itself; or `not_known`. It never
 names a person. `state`, `text` and `cut` are those of section 5, and `waiting` where the turn is
-not over.
+not over. **The agent's record reaches Weaver Web a moment after the reply does**, so right after an
+end the last turn may still be the one before.
 
 **So this ask is how a program finds its place again:** after its own restart, after a talk was
 played on from an earlier turn, or whenever it did not see the last reply itself.
@@ -117,13 +118,14 @@ line breaks.
 | `stopped` | the turn ended without its reply: a person stopped it, the agent was unloaded, or its loop failed. `why` says which | look at the talk, then your rule |
 | `refused` | the agent did not take the message, and no turn ran. `why` says it | a new number, if you still want it sent |
 | `not_known` | it was sent, and Weaver Web could not learn what became of it | section 6 |
-| `gone` | it had its end, and the record that held the reply was removed since | nothing brings it back |
+| `gone` | it had its end, and its reply is not here to read: a person removed the record, or the record does not hold it | nothing brings back what was removed |
 
 - `turn` is the turn's name, `null` until it is known.
 - **`cut`** is `null` for a whole reply, `length` where the reply reached its longest length, and
   `capacity` where the agent's context is full. After `capacity` the talk cannot go on for long.
 - `why` is a sentence for a person. **Do not read it by program.**
 - `answered`, `no_reply`, `stopped`, `refused` and `gone` are ends. Only an end can become `gone`.
+  Where the record is more than ten minutes late the state is `gone` until it comes.
 
 ## 6. When it is not known
 

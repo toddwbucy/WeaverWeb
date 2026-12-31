@@ -4,6 +4,8 @@
 //!
 //! conforms: web-a-programs-message-goes-once-or-not-at-all
 //! conforms: web-a-refusal-of-a-program-has-one-word
+//! conforms: web-a-lost-message-gets-the-one-turn-that-can-be-its-own
+//! conforms: web-a-reply-is-read-from-the-trace-and-kept-in-no-row
 //!
 //! **No browser asks here.** The routes stand outside the `Origin` check and
 //! read no cookie: who asks is known by the key in the header
@@ -14,13 +16,14 @@
 //! refuse is judged here first, so that a refused ask leaves no record, and
 //! once more under the ask's own hold, which decides.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -28,7 +31,7 @@ use axum::routing::{get, post};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use crate::adapters::gate::GateClose;
@@ -36,11 +39,15 @@ use crate::link::listener::{
     Act, Asker, Enqueued, Listener, Takes, TurnError, TurnText, VerbError, fault_never_reached,
 };
 use crate::link::register::Agent;
+use crate::past_talk::{self, End, PastTurn};
+use crate::store::catch::RunRow;
+use crate::store::identity::digest;
 use crate::store::program_messages::{
     AsProgram, Came, Message, NUMBER_MOST, NotTaken, Numbers, Sent, State as Stage,
 };
 use crate::store::programs::Program;
 use crate::store::{AgentId, Store};
+use crate::trace_facts::ReplayKind;
 
 use super::talk::{TOO_LONG, close_said};
 
@@ -65,6 +72,23 @@ const WRONG_WAITS: Duration = Duration::from_secs(2);
 const WRONG_HELD: usize = 32;
 const ADDRESSES: usize = 4096;
 
+/// The longest an ask for a message is held open, in seconds, and how often
+/// a held one looks again by itself: at its message, and at whether its
+/// program may still ask.
+const WAIT_MOST: u64 = 30;
+const LOOKS: Duration = Duration::from_secs(2);
+
+/// **How long a message that nobody follows is looked for** from the server's
+/// start before it is said not to be known: an agent's record comes some
+/// time after its line stands again.
+const COMES_BACK: Duration = Duration::from_secs(60);
+/// How long a reply may take from its message's end into the record.
+const REPLY_COMES: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+/// How far the agent's clock may stand from this server's.
+const CLOCKS: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+/// The latest turns that a lost message is looked for among.
+const TURN_BACK: chrono::TimeDelta = chrono::TimeDelta::days(1);
+
 /// **Where a connection comes from**, as its listener took it.
 #[derive(Debug, Clone, Copy)]
 pub struct Peer(pub Option<IpAddr>);
@@ -80,7 +104,13 @@ impl From<std::net::SocketAddr> for Peer {
 #[derive(Clone)]
 pub struct Door {
     asker: Listener,
+    /// The trace store, where the replies are read.
+    traces: PathBuf,
+    since: Instant,
     programs: Arc<Mutex<HashMap<String, Places>>>,
+    /// The messages, by program and number, that a task of this server
+    /// follows to their end.
+    followed: Arc<Mutex<HashSet<(String, i64)>>>,
     wrong: Arc<Mutex<HashMap<Option<IpAddr>, Wrong>>>,
     held: Arc<Semaphore>,
 }
@@ -92,6 +122,26 @@ struct Places {
     /// ask sent again waits here for what became of the first, so it is
     /// never told of a message that then does not leave.
     sends: Arc<tokio::sync::Mutex<()>>,
+    /// The latest reply as the gate gave it, for the short time until the
+    /// record holds it: the number and the text.
+    reply: Arc<Mutex<Option<(i64, String)>>>,
+    /// Rung when a message has its end.
+    news: Arc<Notify>,
+}
+
+/// **A message that is followed**, for as long as this is held.
+struct Followed {
+    door: Door,
+    message: (String, i64),
+    /// The run it was sent to.
+    run: String,
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        self.door.followed.lock().unwrap().remove(&self.message);
+        self.door.places(&self.message.0).news.notify_waiters();
+    }
 }
 
 struct Wrong {
@@ -100,13 +150,23 @@ struct Wrong {
 }
 
 impl Door {
-    pub fn new(asker: Listener) -> Door {
+    pub fn new(asker: Listener, traces: PathBuf) -> Door {
         Door {
             asker,
+            traces,
+            since: Instant::now(),
+            followed: Arc::default(),
             programs: Arc::default(),
             wrong: Arc::default(),
             held: Arc::new(Semaphore::new(WRONG_HELD)),
         }
+    }
+
+    /// A server that started so long ago.
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn started_ago(mut self, ago: Duration) -> Door {
+        self.since -= ago;
+        self
     }
 
     fn places(&self, program: &str) -> Places {
@@ -115,8 +175,25 @@ impl Door {
         let places = places.or_insert_with(|| Places {
             asks: Arc::new(Semaphore::new(ASKS_AT_ONCE)),
             sends: Arc::default(),
+            reply: Arc::default(),
+            news: Arc::default(),
         });
         places.clone()
+    }
+
+    fn follow(&self, program: &str, number: i64, run: &str) -> Followed {
+        let message = (program.to_owned(), number);
+        self.followed.lock().unwrap().insert(message.clone());
+        Followed {
+            door: self.clone(),
+            message,
+            run: run.to_owned(),
+        }
+    }
+
+    fn follows(&self, program: &str, number: i64) -> bool {
+        let followed = self.followed.lock().unwrap();
+        followed.contains(&(program.to_owned(), number))
     }
 
     /// Whether this wrong key's answer waits: one past the few of its
@@ -162,7 +239,16 @@ impl Door {
 pub fn routes(door: Door) -> Router<Store> {
     let talks = door.clone();
     let sends = door.clone();
+    let reads = door.clone();
     Router::new()
+        .route(
+            "/programs/v1/messages/{number}",
+            get(
+                move |State(store): State<Store>, Path(number): Path<String>, request: Request| async move {
+                    answer(read(store, reads, number, request).await)
+                },
+            ),
+        )
         .route(
             "/programs/v1/talk",
             get(
@@ -200,6 +286,7 @@ enum No {
     OwnerMayNot,
     Malformed(String),
     TextTooLong { bytes: usize },
+    NumberUnknown,
     NumberUsed,
     NumberPassed { last: i64 },
     NotConnected,
@@ -246,6 +333,11 @@ impl No {
                     format!("The text has {bytes} bytes, and at most {TEXT_MOST} may go."),
                 );
             }
+            No::NumberUnknown => (
+                "number_unknown",
+                StatusCode::NOT_FOUND,
+                "This program never sent a message of that number.",
+            ),
             No::NumberUsed => (
                 "number_used",
                 StatusCode::CONFLICT,
@@ -473,7 +565,13 @@ async fn talk(store: Store, door: Door, request: Request) -> Result<(StatusCode,
     no_query(&request)?;
     let row = row_of(&store, &asks.agent).await?;
     let talk = talk_of(&door, &row);
-    let numbers = store.program_numbers(&asks.program.program_id).await?;
+    let program = asks.program.program_id.as_str();
+    settled(&store, &door, &asks).await?;
+    let numbers = store.program_numbers(program).await?;
+    let last_turn = match &talk.run {
+        Some(run) => last_turn(&store, &door, &asks, run).await?,
+        None => Value::Null,
+    };
     Ok((
         StatusCode::OK,
         json!({
@@ -487,6 +585,7 @@ async fn talk(store: Store, door: Door, request: Request) -> Result<(StatusCode,
                 "most": numbers.most,
                 "again_at": time(numbers.again_at),
             },
+            "last_turn": last_turn,
         }),
     ))
 }
@@ -561,18 +660,372 @@ async fn body_of(request: Parts, body: axum::body::Body) -> Result<Body, No> {
     Ok(body)
 }
 
-/// **A message as the contract's section 5 draws it**, its reply beside it
-/// where it has one.
-fn drawn(sent: &Sent) -> Value {
+/// **A message as the contract's section 5 draws it.**
+fn drawn(stands: &Stands) -> Value {
+    let Stands { sent, state, text } = stands;
     json!({
         "number": sent.number,
         "run": sent.run,
         "turn": sent.turn,
-        "state": sent.state.word(),
-        "text": null,
-        "cut": sent.cut,
+        "state": state,
+        "text": text,
+        "cut": sent.cut.as_ref().filter(|_| text.is_some()),
         "why": sent.why,
     })
+}
+
+/// A message as it stands now: its row, its state's word and its reply.
+struct Stands {
+    sent: Sent,
+    state: &'static str,
+    text: Option<String>,
+}
+
+impl Stands {
+    fn bare(sent: Sent, state: &'static str) -> Stands {
+        Stands {
+            sent,
+            state,
+            text: None,
+        }
+    }
+
+    /// Whether nothing can come after it.
+    fn is_end(&self) -> bool {
+        !matches!(self.state, "waiting" | "not_known")
+    }
+}
+
+const WAITING: &str = "waiting";
+const GONE: &str = "gone";
+
+/// **How a message stands, its end looked for in the agent's record** where
+/// no task of this server follows it: after a restart, or where the line to
+/// the agent broke.
+async fn how_stands(store: &Store, door: &Door, asks: &Asks, sent: Sent) -> Result<Stands, No> {
+    let program = asks.program.program_id.as_str();
+    let sent = match sent.state {
+        Stage::Waiting | Stage::NotKnown => {
+            // Judged after the row was read: a follower writes the end first
+            // and goes then, so its row is read once more.
+            if door.follows(program, sent.number) {
+                return Ok(Stands::bare(sent, WAITING));
+            }
+            looked_for(store, door, &asks.agent, program, sent.number).await?
+        }
+        _ => sent,
+    };
+    match sent.state {
+        Stage::Answered => with_reply(store, door, asks, sent).await,
+        state => Ok(Stands::bare(sent, state.word())),
+    }
+}
+
+/// **A message that nobody follows, looked for in the agent's record**, and
+/// its row written as it was found.
+async fn looked_for(
+    store: &Store,
+    door: &Door,
+    agent: &AgentId,
+    program: &str,
+    number: i64,
+) -> Result<Sent, No> {
+    let again = async || match store.program_message(program, number).await? {
+        Some(sent) => Ok::<Sent, No>(sent),
+        None => Err(No::NumberUnknown),
+    };
+    let sent = again().await?;
+    if sent.state.is_end() {
+        return Ok(sent);
+    }
+    let run = store.run_named(agent, &sent.run).await?;
+    let run = run.filter(|run| run.dropped.is_none());
+    let turn = match &run {
+        Some(run) => turn_of(store, door, agent, run, &sent).await?,
+        None => None,
+    };
+    let first = sent.first_record.as_str();
+    let over = run.is_some_and(|run| run.is_closed());
+    match turn {
+        Some(turn) if turn.end == End::Open && !over => {
+            let turn = turn.key.turn.as_str();
+            store.program_message_runs(program, first, turn).await?;
+        }
+        Some(turn) => {
+            store.end_program_message(first, &came_of(&turn)).await?;
+        }
+        None if sent.state == Stage::Waiting => {
+            // Its turn may only not be in the record yet.
+            if !over && door.since.elapsed() < COMES_BACK {
+                return Ok(sent);
+            }
+            store.end_program_message(first, &unheard()).await?;
+        }
+        None => return Ok(sent),
+    }
+    again().await
+}
+
+/// **The turn of a message whose answer was lost**: the one its row names, or
+/// the only one of its run with its text that nobody else can have sent.
+async fn turn_of(
+    store: &Store,
+    door: &Door,
+    agent: &AgentId,
+    run: &RunRow,
+    sent: &Sent,
+) -> anyhow::Result<Option<PastTurn>> {
+    if let Some(turn) = &sent.turn {
+        return its_turn(door, agent, run, sent, turn).await;
+    }
+    let since = sent.sent_at - CLOCKS;
+    let turns = past_talk::all_since(&door.traces, agent, run, since).await?;
+    let Some(mut turns) = turns else {
+        return Ok(None);
+    };
+    turns.retain(|turn| {
+        let text = turn.asked.as_deref().map(digest);
+        text.as_deref() == Some(sent.text_sha256.as_str())
+            && turn.at.is_some_and(|at| at >= since)
+            && was_asked(run, &turn.key.turn) == Asked::Now
+    });
+    let first = sent.first_record.as_str();
+    let taken = store.turns_of_programs(agent, &sent.run, first).await?;
+    turns.retain(|turn| !taken.contains(&turn.key.turn));
+    let (Some(only), true) = (turns.pop(), turns.is_empty()) else {
+        return Ok(None);
+    };
+    // The turn's own time is the agent's, and the record's are this server's.
+    let at = only.at.unwrap_or(sent.sent_at);
+    let began = past_talk::began(run).map(|at| at - CLOCKS);
+    let other = store
+        .another_asked_a_turn(agent, first, began, at - CLOCKS, at + CLOCKS)
+        .await?;
+    Ok((!other).then_some(only))
+}
+
+/// The turn of a message by the name that its row has.
+async fn its_turn(
+    door: &Door,
+    agent: &AgentId,
+    run: &RunRow,
+    sent: &Sent,
+    turn: &str,
+) -> anyhow::Result<Option<PastTurn>> {
+    past_talk::named(&door.traces, agent, run, turn, sent.sent_at - TURN_BACK).await
+}
+
+/// Whether a turn was asked in its own run.
+#[derive(PartialEq, Eq)]
+enum Asked {
+    Now,
+    /// The changed message with which a person played on.
+    ToPlayOn,
+    /// A recorded turn, played to the agent again.
+    Before,
+}
+
+fn was_asked(run: &RunRow, turn: &str) -> Asked {
+    let Some(replay) = &run.facts.replay else {
+        return Asked::Now;
+    };
+    let nth: Option<u64> = turn.strip_prefix("t-").and_then(|n| n.parse().ok());
+    let through = replay.source.as_ref().map(|(_, through)| *through);
+    match nth.zip(through) {
+        Some((nth, through)) if nth > through + 1 => Asked::Now,
+        Some((nth, through)) if nth == through + 1 && replay.kind == ReplayKind::PlayOn => {
+            Asked::ToPlayOn
+        }
+        _ => Asked::Before,
+    }
+}
+
+/// **What a turn of the record says of its message.** One with no close in a
+/// run that is over ended with it.
+fn came_of(turn: &PastTurn) -> Came {
+    let mut came = match &turn.end {
+        End::Replied => Came::new(Stage::Answered),
+        End::Nothing => Came::new(Stage::NoReply),
+        End::Broke(why) => Came {
+            why: Some(past_talk::sentence(why)),
+            ..Came::new(Stage::Stopped)
+        },
+        End::Open => Came {
+            why: Some("The agent's run ended before the turn did.".to_owned()),
+            ..Came::new(Stage::Stopped)
+        },
+    };
+    came.turn = Some(turn.key.turn.clone());
+    came.cut = turn.cut().map(str::to_owned);
+    came
+}
+
+/// **An answered message with its reply**: from the gate's own answer while
+/// the record does not hold it yet, else from the record. A person may have
+/// removed that since.
+async fn with_reply(store: &Store, door: &Door, asks: &Asks, sent: Sent) -> Result<Stands, No> {
+    let run = store.run_named(&asks.agent, &sent.run).await?;
+    if run.as_ref().is_some_and(|run| run.dropped.is_some()) {
+        asks.places.reply.lock().unwrap().take();
+        return Ok(Stands::bare(sent, GONE));
+    }
+    let held = asks.places.reply.lock().unwrap().clone();
+    let held = held.filter(|(number, _)| *number == sent.number);
+    let text = match (held, &run, &sent.turn) {
+        (Some((_, text)), ..) => Some(text),
+        (None, Some(run), Some(turn)) => {
+            let turn = its_turn(door, &asks.agent, run, &sent, turn).await?;
+            turn.and_then(|turn| turn.reply().map(str::to_owned))
+        }
+        _ => None,
+    };
+    if text.is_some() {
+        let state = sent.state.word();
+        return Ok(Stands { sent, state, text });
+    }
+    let over = run.is_some_and(|run| run.is_closed());
+    let late = sent.ended_at.is_none_or(|at| Utc::now() - at > REPLY_COMES);
+    let state = if over || late { GONE } else { WAITING };
+    Ok(Stands::bare(sent, state))
+}
+
+/// **The message that a program has under way, looked for where nobody
+/// follows it**, so that it does not stand in the way of the next for ever.
+async fn settled(store: &Store, door: &Door, asks: &Asks) -> Result<(), No> {
+    let program = asks.program.program_id.as_str();
+    if let Some(number) = store.program_numbers(program).await?.under_way
+        && !door.follows(program, number)
+    {
+        match looked_for(store, door, &asks.agent, program, number).await {
+            // Its frame never left meanwhile, and its number was given back.
+            Ok(_) | Err(No::NumberUnknown) => {}
+            Err(no) => return Err(no),
+        }
+    }
+    Ok(())
+}
+
+/// **The last turn of the run**, whoever sent it, as far as the agent's
+/// record has come, or null.
+async fn last_turn(store: &Store, door: &Door, asks: &Asks, run: &str) -> Result<Value, No> {
+    let row = store.run_named(&asks.agent, run).await?;
+    let Some(row) = row.filter(|row| row.dropped.is_none()) else {
+        return Ok(Value::Null);
+    };
+    let turns = past_talk::latest(&door.traces, &asks.agent, &row, 1).await?;
+    let Some(turn) = turns.into_iter().next_back() else {
+        return Ok(Value::Null);
+    };
+    let text = turn.reply();
+    let state = match &turn.end {
+        End::Open if row.is_closed() => Stage::Stopped.word(),
+        End::Open => WAITING,
+        End::Replied if text.is_none() => GONE,
+        End::Replied => Stage::Answered.word(),
+        End::Nothing => Stage::NoReply.word(),
+        End::Broke(_) => Stage::Stopped.word(),
+    };
+    Ok(json!({
+        "turn": turn.key.turn,
+        "by": by_whom(store, asks, &row, run, &turn).await?,
+        "state": state,
+        "text": text,
+        "cut": turn.cut().filter(|_| text.is_some()),
+    }))
+}
+
+/// **Who opened a turn, naming no person.**
+async fn by_whom(
+    store: &Store,
+    asks: &Asks,
+    row: &RunRow,
+    run: &str,
+    turn: &PastTurn,
+) -> anyhow::Result<Value> {
+    let kind = |kind: &str| json!({"kind": kind});
+    let name = turn.key.turn.as_str();
+    if let Some((program, called, number)) = store.program_of_turn(&asks.agent, run, name).await? {
+        let mut by = json!({"kind": "program", "name": called});
+        if program == asks.program.program_id {
+            by["number"] = json!(number);
+        }
+        return Ok(by);
+    }
+    let Some(asked) = turn.asked.as_deref().filter(|_| !turn.system) else {
+        return Ok(kind("agent"));
+    };
+    match was_asked(row, name) {
+        Asked::Now => {}
+        Asked::ToPlayOn => return Ok(kind("played_on")),
+        Asked::Before => return Ok(kind("not_known")),
+    }
+    let text = digest(asked);
+    let may = store.a_program_may_have_sent(&asks.agent, run, &text);
+    Ok(kind(if may.await? { "not_known" } else { "person" }))
+}
+
+/// `GET /programs/v1/messages/<number>?wait=<seconds>`: what came of a
+/// message, held open until it has its end or the time is over. **It is held
+/// for who may ask alone**: a key that was renewed, a program that ended or an
+/// owner who lost their right closes it at the next look.
+async fn read(
+    store: Store,
+    door: Door,
+    number: String,
+    request: Request,
+) -> Result<(StatusCode, Value), No> {
+    let (request, _) = request.into_parts();
+    let mut asks = asks(&store, &door, &request).await?;
+    let number = number
+        .parse()
+        .ok()
+        .filter(|n| (1..=NUMBER_MOST).contains(n) && n.to_string() == number)
+        .ok_or_else(|| {
+            No::Malformed(format!(
+                "A number is a whole number from 1 to {NUMBER_MOST}."
+            ))
+        })?;
+    let until = Instant::now() + wait_of(request.uri.query())?;
+    loop {
+        let news = asks.places.news.clone();
+        let news = news.notified();
+        tokio::pin!(news);
+        // From here a message's end is heard, before its row is read.
+        news.as_mut().enable();
+        let sent = store
+            .program_message(&asks.program.program_id, number)
+            .await?;
+        let sent = sent.ok_or(No::NumberUnknown)?;
+        let stood = how_stands(&store, &door, &asks, sent).await?;
+        let now = Instant::now();
+        if stood.is_end() || now >= until {
+            return Ok((StatusCode::OK, drawn(&stood)));
+        }
+        tokio::select! {
+            () = news => {}
+            () = tokio::time::sleep_until(until.min(now + LOOKS)) => {}
+        }
+        let entry = store.program_with_key(&asks.as_program).await?;
+        asks.program = entry.ok_or(No::KeyUnknown)?;
+        stands(&asks.program)?;
+    }
+}
+
+/// The seconds that an ask may be held open, none where it names none.
+fn wait_of(query: Option<&str>) -> Result<Duration, No> {
+    let Some(query) = query else {
+        return Ok(Duration::ZERO);
+    };
+    let wait = query.strip_prefix("wait=");
+    wait.filter(|w| w.len() <= 2 && w.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|w| w.parse().ok())
+        .filter(|w| *w <= WAIT_MOST)
+        .map(Duration::from_secs)
+        .ok_or_else(|| {
+            No::Malformed(format!(
+                "This ask takes wait alone, a whole number of seconds from 0 to {WAIT_MOST}."
+            ))
+        })
 }
 
 /// `POST /programs/v1/messages`: one message sent, or how the very same one
@@ -603,11 +1056,15 @@ async fn sending(
     let _sends = asks.places.sends.clone().lock_owned().await;
     let program = asks.program.program_id.as_str();
     let message = Message::new(program, body.number, &body.run, &body.text);
+    settled(&store, &door, &asks).await?;
     let stands = store.program_message(program, body.number).await?;
     let numbers = store.program_numbers(program).await?;
     match numbers.of_number(&message, stands.as_ref()) {
         Ok(()) => {}
-        Err(NotTaken::Stands(sent)) => return Ok((StatusCode::OK, drawn(&sent))),
+        Err(NotTaken::Stands(sent)) => {
+            let stood = how_stands(&store, &door, &asks, *sent).await?;
+            return Ok((StatusCode::OK, drawn(&stood)));
+        }
         Err(refused) => return Err(refused.into()),
     }
     let row = row_of(&store, &asks.agent).await?;
@@ -615,6 +1072,8 @@ async fn sending(
     let Some(admission) = door.asker.admit_ask(&asks.program.owner) else {
         return Err(No::Busy);
     };
+    // Followed from before its row stands, so nobody looks for it meanwhile.
+    let following = door.follow(program, body.number, &body.run);
     let asker = Asker::program(&asks.program.owner, asks.as_program.clone());
     let act = Act::Turn(TurnText::of_program(body.text, message));
     let asked = door
@@ -624,7 +1083,9 @@ async fn sending(
     let enqueued = match asked {
         Ok(enqueued) => enqueued,
         Err(VerbError::NotTaken(NotTaken::Stands(sent))) => {
-            return Ok((StatusCode::OK, drawn(&sent)));
+            drop(following);
+            let stood = how_stands(&store, &door, &asks, *sent).await?;
+            return Ok((StatusCode::OK, drawn(&stood)));
         }
         Err(refused) => return Err(why_not(&store, &asks, refused).await),
     };
@@ -637,7 +1098,8 @@ async fn sending(
         "cut": null,
         "why": null,
     });
-    tokio::spawn(followed(store.clone(), enqueued, body.run));
+    *asks.places.reply.lock().unwrap() = None;
+    tokio::spawn(followed(store.clone(), enqueued, following));
     Ok((StatusCode::ACCEPTED, sent))
 }
 
@@ -698,11 +1160,62 @@ async fn why_not(store: &Store, asks: &Asks, refused: VerbError) -> No {
     }
 }
 
+/// What is said of a message that nobody heard of again.
+fn unheard() -> Came {
+    let why = "Weaver Web did not hear what became of the message.";
+    Came {
+        why: Some(why.to_owned()),
+        ..Came::new(Stage::NotKnown)
+    }
+}
+
+/// **A message that nobody follows is not left waiting**, though its program
+/// never asks again: looked for every minute, the first time a minute after the
+/// server's start.
+pub async fn tell_lost(store: Store, door: Door) {
+    loop {
+        tokio::time::sleep(COMES_BACK).await;
+        if let Err(e) = lost_told(&store, &door).await {
+            tracing::error!("the programs' messages under way could not be looked at: {e:#}");
+        }
+    }
+}
+
+pub(crate) async fn lost_told(store: &Store, door: &Door) -> anyhow::Result<()> {
+    if door.since.elapsed() < COMES_BACK {
+        return Ok(());
+    }
+    for (agent, program, number) in store.waiting_messages().await? {
+        // Followed from before its row stands until its end is written.
+        if door.follows(&program, number) {
+            continue;
+        }
+        let agent = agent.parse().map_err(anyhow::Error::msg)?;
+        let looked = looked_for(store, door, &agent, &program, number).await;
+        // One that cannot be looked for keeps no other from it.
+        if let Err(no) = looked
+            && no != No::NumberUnknown
+        {
+            tracing::error!("message {number} of {program} could not be looked for");
+        }
+    }
+    Ok(())
+}
+
 /// **A message followed to its answer**, however long the agent takes, and
 /// its end written.
-async fn followed(store: Store, enqueued: Enqueued, run: String) {
+async fn followed(store: Store, enqueued: Enqueued, following: Followed) {
     let first = enqueued.first.clone();
-    let came = came(enqueued.close().await, &run);
+    let mut close = enqueued.close().await;
+    if let Ok(close) = &mut close
+        && let Some(text) = close.text.take()
+        && close.run.as_ref().is_none_or(|run| *run == following.run)
+    {
+        let (program, number) = &following.message;
+        let places = following.door.places(program);
+        *places.reply.lock().unwrap() = Some((*number, text));
+    }
+    let came = came(close, &following.run);
     if let Err(e) = store.end_program_message(&first, &came).await {
         tracing::error!("{first}: what came of a program's message could not be written: {e:#}");
     }
@@ -729,16 +1242,16 @@ fn came(close: Result<GateClose, TurnError>, run: &str) -> Came {
         Ok(close) => {
             let reason = close.reason.as_deref();
             let said = || close_said(&close.kind, reason);
+            let finish = close.finish.clone();
+            let answered = || Came {
+                cut: finish.filter(|f| matches!(f.as_str(), "length" | "capacity")),
+                ..Came::new(Stage::Answered)
+            };
             let came = match close.kind.as_str() {
-                "answered" => Came {
-                    cut: close
-                        .finish
-                        .filter(|f| matches!(f.as_str(), "length" | "capacity")),
-                    ..Came::new(Stage::Answered)
-                },
+                "answered" => answered(),
                 "ended" => Came::new(Stage::NoReply),
                 // The turn closed clean, and its trace holds the whole reply.
-                "stopped" if reason == Some(TOO_LONG) => Came::new(Stage::Answered),
+                "stopped" if reason == Some(TOO_LONG) => answered(),
                 "stopped" => why(Stage::Stopped, said()),
                 "refused" => why(Stage::Refused, said()),
                 _ => why(
@@ -777,6 +1290,7 @@ mod tests {
             No::OwnerMayNot,
             No::Malformed("so".to_owned()),
             No::TextTooLong { bytes: 1 },
+            No::NumberUnknown,
             No::NumberUsed,
             No::NumberPassed { last: 1 },
             No::NotConnected,
@@ -792,8 +1306,7 @@ mod tests {
             },
             No::Unavailable,
         ];
-        // The rows of the contract's section 7, in its order. `number_unknown`
-        // is of the ask that reads a message.
+        // The rows of the contract's section 7, in its order.
         let page = include_str!("../../docs/project/contract-programs-v1.md");
         let table = page.split("## 7.").nth(1).unwrap();
         let table = table.split("## 8.").next().unwrap();
@@ -807,7 +1320,7 @@ mod tests {
                     cells.next().unwrap(),
                 )
             })
-            .filter(|(word, _)| !["refused", "number_unknown"].contains(word))
+            .filter(|(word, _)| *word != "refused")
             .collect();
         let said: Vec<(&str, String)> = all
             .iter()

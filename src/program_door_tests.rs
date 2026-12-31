@@ -21,24 +21,28 @@ use crate::verbs_tests::{
     Operated, SAID, answer, ask, bea_asker, close, dial_gate, operated, take_turn, take_verb,
 };
 
-const RUN: &str = "2026-12-30T04:19:02.113Z-karl-0123456789abcdef";
-const EARLIER: &str = "2026-12-29T04:19:02.113Z-karl-0123456789abcdef";
+pub(crate) const RUN: &str = "2026-12-30T04:19:02.113Z-karl-0123456789abcdef";
+pub(crate) const EARLIER: &str = "2026-12-29T04:19:02.113Z-karl-0123456789abcdef";
 
-struct Rig {
-    o: Operated,
-    gate: Connector,
-    door: axum::Router,
-    program: String,
-    key: String,
+pub(crate) struct Rig {
+    pub(crate) o: Operated,
+    pub(crate) gate: Connector,
+    pub(crate) door: axum::Router,
+    pub(crate) program: String,
+    pub(crate) key: String,
+    /// The trace store that the door reads.
+    pub(crate) traces: tempfile::TempDir,
 }
 
 /// An operated agent whose run [`RUN`] is loaded, and bea's program `example`
 /// on it, with `most` messages in a day.
-async fn rig(most: i32) -> Option<Rig> {
+pub(crate) async fn rig(most: i32) -> Option<Rig> {
     let o = operated(&["show", "load", "unload"]).await?;
     let gate = dial_gate(&o).await;
     let s = o.rig.store().clone();
-    let door = routes(Door::new(o.rig.listener.clone())).with_state(s.clone());
+    let traces = crate::test_dir::tempdir().unwrap();
+    let at = traces.path().to_owned();
+    let door = routes(Door::new(o.rig.listener.clone(), at)).with_state(s.clone());
     let program = "pg-0123456789abcdef".to_owned();
     let asker = bea_asker(&o).await;
     let by = By {
@@ -62,6 +66,7 @@ async fn rig(most: i32) -> Option<Rig> {
         door,
         program,
         key,
+        traces,
     };
     rig.shows(json!({"state": "idle", "load": {"run": RUN}}))
         .await;
@@ -70,7 +75,7 @@ async fn rig(most: i32) -> Option<Rig> {
 
 impl Rig {
     /// The agent's answer to a `show` that bea asks.
-    async fn shows(&mut self, of: Value) {
+    pub(crate) async fn shows(&mut self, of: Value) {
         let mut state = json!({"kind": "state"});
         state
             .as_object_mut()
@@ -90,7 +95,7 @@ impl Rig {
         assert_eq!(asked.await.unwrap().0, StatusCode::OK);
     }
 
-    async fn asks(&self, request: Request<Body>) -> (StatusCode, Value) {
+    pub(crate) async fn asks(&self, request: Request<Body>) -> (StatusCode, Value) {
         let answered = self.door.clone().oneshot(request).await.unwrap();
         let status = answered.status();
         assert_eq!(answered.headers()[header::CACHE_CONTROL], "no-store");
@@ -102,11 +107,11 @@ impl Rig {
         )
     }
 
-    async fn talk(&self) -> (StatusCode, Value) {
+    pub(crate) async fn talk(&self) -> (StatusCode, Value) {
         self.asks(get(&self.key, "/programs/v1/talk")).await
     }
 
-    async fn sends(&self, number: i64, run: &str, text: &str) -> (StatusCode, Value) {
+    pub(crate) async fn sends(&self, number: i64, run: &str, text: &str) -> (StatusCode, Value) {
         self.asks(message(
             &self.key,
             json!({"number": number, "run": run, "text": text}),
@@ -116,7 +121,7 @@ impl Rig {
 
     /// The word of a refusal of that message, nothing of it sent and its
     /// number not used up.
-    async fn refused(&mut self, number: i64, run: &str) -> (u16, Value) {
+    pub(crate) async fn refused(&mut self, number: i64, run: &str) -> (u16, Value) {
         let before = self.rows().await;
         let (status, said) = self.sends(number, run, SAID).await;
         assert!(said["say"].is_string(), "{said}");
@@ -125,7 +130,7 @@ impl Rig {
         (status.as_u16(), said)
     }
 
-    async fn no_turn(&mut self) {
+    pub(crate) async fn no_turn(&mut self) {
         let (frames, _) = self.gate.frames_within(Duration::from_millis(100)).await;
         let turn = frames
             .iter()
@@ -134,7 +139,7 @@ impl Rig {
     }
 
     /// Its messages: number, state, turn.
-    async fn rows(&self) -> Vec<(i64, String, Option<String>)> {
+    pub(crate) async fn rows(&self) -> Vec<(i64, String, Option<String>)> {
         sqlx::query_as(
             "SELECT number, state, turn FROM program_message WHERE program_id = $1 ORDER BY number",
         )
@@ -145,7 +150,7 @@ impl Rig {
     }
 
     /// The gate's close of the turn under `id`, and the message's end.
-    async fn closes(&mut self, id: u64, number: i64, kind: &str, state: &str) {
+    pub(crate) async fn closes(&mut self, id: u64, number: i64, kind: &str, state: &str) {
         let mut close = close(kind, Some("yes"), Some("so"), None);
         close.run = Some(RUN.to_owned());
         let (close, error) = (Some(close), None);
@@ -153,7 +158,7 @@ impl Rig {
         self.comes_to(number, state).await;
     }
 
-    async fn comes_to(&self, number: i64, state: &str) {
+    pub(crate) async fn comes_to(&self, number: i64, state: &str) {
         let until = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let rows = self.rows().await;
@@ -167,7 +172,7 @@ impl Rig {
 
     /// Every record of the program's: person, method, action, outcome, refusal
     /// and whether it names the program.
-    async fn records(&self) -> Vec<Record> {
+    pub(crate) async fn records(&self) -> Vec<Record> {
         sqlx::query_as(
             "SELECT person_id, method, action, outcome, refusal, program_id FROM audit \
              WHERE principal = 'program' ORDER BY at, audit_id",
@@ -178,7 +183,7 @@ impl Rig {
     }
 }
 
-type Record = (
+pub(crate) type Record = (
     Option<String>,
     String,
     String,
@@ -187,14 +192,14 @@ type Record = (
     Option<String>,
 );
 
-fn get(key: &str, uri: &str) -> Request<Body> {
+pub(crate) fn get(key: &str, uri: &str) -> Request<Body> {
     Request::get(uri)
         .header(header::AUTHORIZATION, format!("Bearer {key}"))
         .body(Body::empty())
         .unwrap()
 }
 
-fn message(key: &str, body: Value) -> Request<Body> {
+pub(crate) fn message(key: &str, body: Value) -> Request<Body> {
     Request::post("/programs/v1/messages")
         .header(header::AUTHORIZATION, format!("Bearer {key}"))
         .header(header::CONTENT_TYPE, "application/json")

@@ -89,6 +89,45 @@ pub struct PastTurn {
     pub own: bool,
     /// The rows its loop added, changed or removed, in their order.
     pub rows: Vec<RowChange>,
+    /// How it ended, by its `turn.closed` alone.
+    pub end: End,
+    /// How its last generation finished, by the trace's word.
+    pub finish: Option<String>,
+}
+
+/// **How a turn ended**, apart from the words that were read of it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum End {
+    /// No `turn.closed` was read.
+    Open,
+    /// Clean, with a reply.
+    Replied,
+    /// Clean, and its loop chose to say nothing.
+    Nothing,
+    /// Not clean: how, in words.
+    Broke(String),
+}
+
+impl PastTurn {
+    /// **What cut its reply short**, in the gate's words
+    /// (`weaver-gate-world-contract` section 3): the turn's token limit, or
+    /// the context that filled, which stops the last generation of a turn
+    /// that closes clean.
+    pub fn cut(&self) -> Option<&'static str> {
+        match (&self.end, self.finish.as_deref()) {
+            (End::Replied, Some("length")) => Some("length"),
+            (End::Replied, Some("stopped")) => Some("capacity"),
+            _ => None,
+        }
+    }
+
+    /// Its whole reply, where it closed clean and the record holds it.
+    pub fn reply(&self) -> Option<&str> {
+        match (&self.end, &self.answer) {
+            (End::Replied, Answer::Said(said)) => Some(said),
+            _ => None,
+        }
+    }
 }
 
 /// One run's turns, oldest first.
@@ -146,6 +185,83 @@ pub async fn of_run(
     Ok(())
 }
 
+/// The most bytes read back for one turn that is asked by its name.
+const NAMED_MOST: u64 = 256 * 1024 * 1024;
+
+/// **One turn of a run by its name**, wherever it stands in the last
+/// [`NAMED_MOST`] bytes of the run's file, none where it is not there or its
+/// start is not. No other turn's text is held, and nothing is read that landed
+/// before `since`, by the agent's clock.
+pub async fn named(
+    dir: &Path,
+    agent: &AgentId,
+    run: &RunRow,
+    turn: &str,
+    since: DateTime<Utc>,
+) -> anyhow::Result<Option<PastTurn>> {
+    let since = Some(since.timestamp_millis());
+    let bytes = RunBytes::of(dir, agent.as_str(), run);
+    let (committed, run_n, turn) = (run.file_bytes, run.run_n, turn.to_owned());
+    let read = move || {
+        let mut backwards = Backwards {
+            wanted: 1,
+            only: Some(turn),
+            since,
+            ..Backwards::default()
+        };
+        backwards.read(&bytes, run_n, committed, NAMED_MOST, CHUNK);
+        backwards.out.turns.pop()
+    };
+    let found = tokio::task::spawn_blocking(read).await;
+    found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))
+}
+
+/// **Every turn of a run since `since`**, by the agent's clock, oldest first.
+/// None where they do not all stand in the last [`MOST`] bytes of its file, or
+/// it could not be read.
+pub async fn all_since(
+    dir: &Path,
+    agent: &AgentId,
+    run: &RunRow,
+    since: DateTime<Utc>,
+) -> anyhow::Result<Option<Vec<PastTurn>>> {
+    let bytes = RunBytes::of(dir, agent.as_str(), run);
+    let (committed, run_n) = (run.file_bytes, run.run_n);
+    let read = move || {
+        let mut backwards = Backwards {
+            wanted: usize::MAX,
+            since: Some(since.timestamp_millis()),
+            ..Backwards::default()
+        };
+        backwards.read(&bytes, run_n, committed, MOST, CHUNK);
+        let OfRun {
+            mut turns,
+            cut,
+            unread,
+            ..
+        } = backwards.out;
+        turns.reverse();
+        (!cut && !unread).then_some(turns)
+    };
+    let found = tokio::task::spawn_blocking(read).await;
+    found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))
+}
+
+/// **A run's latest turns**, at most `wanted`, oldest first.
+pub async fn latest(
+    dir: &Path,
+    agent: &AgentId,
+    run: &RunRow,
+    wanted: usize,
+) -> anyhow::Result<Vec<PastTurn>> {
+    let bytes = RunBytes::of(dir, agent.as_str(), run);
+    let (committed, run_n) = (run.file_bytes, run.run_n);
+    let read = move || read_run(bytes, run_n, committed, wanted, MOST, CHUNK);
+    let found = tokio::task::spawn_blocking(read).await;
+    let found = found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))?;
+    Ok(found.turns)
+}
+
 impl Past {
     fn take(&mut self, run: &RunRow, found: OfRun) {
         self.earlier |= found.cut;
@@ -159,7 +275,8 @@ impl Past {
     }
 }
 
-fn began(run: &RunRow) -> Option<DateTime<Utc>> {
+/// When the run began, by the agent's clock.
+pub(crate) fn began(run: &RunRow) -> Option<DateTime<Utc>> {
     let started = DateTime::parse_from_rfc3339(run.started.as_deref()?);
     started.ok().map(|t| t.with_timezone(&Utc))
 }
@@ -236,15 +353,9 @@ pub(crate) fn read_run(
 ) -> OfRun {
     let mut backwards = Backwards {
         wanted,
-        open: HashMap::new(),
-        out: OfRun::default(),
-        unloaded: false,
+        ..Backwards::default()
     };
-    if let Err(e) = backwards.file(&of_run.into(), committed, left, chunk) {
-        // The kind alone: a number and a word, never a path or a line.
-        tracing::warn!(run = run_n, kind = ?e.kind(), "a run's file could not be read");
-        backwards.out.unread = true;
-    }
+    backwards.read(&of_run.into(), run_n, committed, left, chunk);
     // A turn met whose start was not.
     backwards.out.cut |= !backwards.open.is_empty();
     backwards.out.turns.reverse();
@@ -266,6 +377,8 @@ struct Open {
     closed: Option<String>,
     /// Whether it closed clean.
     clean: bool,
+    /// How its last generation finished.
+    finish: Option<String>,
     reply: Reply,
     /// The loop asked something in it.
     asks: bool,
@@ -439,6 +552,12 @@ impl Open {
             _ => None,
         };
         let own = words.is_some() && !decoded;
+        let end = match &self.closed {
+            None => End::Open,
+            Some(_) if self.clean && nothing => End::Nothing,
+            Some(_) if self.clean => End::Replied,
+            Some(why) => End::Broke(why.clone()),
+        };
         self.rows.reverse();
         PastTurn {
             key,
@@ -457,6 +576,8 @@ impl Open {
             system,
             own,
             rows: self.rows,
+            end,
+            finish: self.finish,
         }
     }
 }
@@ -471,9 +592,7 @@ pub fn turn_of<'a>(
 ) -> Option<PastTurn> {
     let mut backwards = Backwards {
         wanted: 1,
-        open: HashMap::new(),
-        out: OfRun::default(),
-        unloaded: false,
+        ..Backwards::default()
     };
     for event in events.rev() {
         match event {
@@ -493,15 +612,33 @@ pub fn turn_of<'a>(
 
 /// **A run's lines, met last first.** A turn gathers what it holds until
 /// its `turn.started` is met, which makes it one of the past talk's.
+#[derive(Default)]
 struct Backwards {
     wanted: usize,
     open: HashMap<String, Open>,
     out: OfRun,
     /// The run's `unload` was met, so the run is over.
     unloaded: bool,
+    /// The one turn that is gathered, where one is asked by its name.
+    only: Option<String>,
+    /// Another turn than that one was met, which stands after it.
+    others: bool,
+    /// The time before which nothing is asked for, in milliseconds.
+    since: Option<i64>,
+    /// An event from before that was met, so nothing before it is read.
+    over: bool,
 }
 
 impl Backwards {
+    /// [`Backwards::file`], a failure told by the run's number and a word,
+    /// never by a path or a line.
+    fn read(&mut self, of_run: &RunBytes, run_n: u64, committed: u64, left: u64, chunk: u64) {
+        if let Err(e) = self.file(of_run, committed, left, chunk) {
+            tracing::warn!(run = run_n, kind = ?e.kind(), "a run's file could not be read");
+            self.out.unread = true;
+        }
+    }
+
     /// Step back through the file a chunk at a time. The pieces of a line
     /// that crosses chunks are held until its start is met, so a line is
     /// parsed whole, and what is held never passes `left` and one chunk.
@@ -536,6 +673,9 @@ impl Backwards {
                 self.line(&joined(&mut pending));
                 pending.push(part.to_vec());
             }
+            if self.over {
+                return Ok(());
+            }
             // The turns wanted are in hand and one more stands before them.
             // Until one is met the file may hold only a run's first lines.
             if self.out.cut && self.out.turns.len() >= self.wanted {
@@ -549,7 +689,7 @@ impl Backwards {
     /// One line, the next one back. A line that is not an event of a turn
     /// says nothing, and no line, however odd, is an error.
     fn line(&mut self, line: &[u8]) {
-        if self.out.turns.len() >= self.wanted && self.out.cut {
+        if self.over || (self.out.turns.len() >= self.wanted && self.out.cut) {
             return;
         }
         let Ok(line) = serde_json::from_slice::<Value>(line) else {
@@ -576,6 +716,11 @@ impl Backwards {
 
     /// One event, the next one back.
     fn event(&mut self, event: &Value) {
+        let landed = event.get("wall_ms").and_then(Value::as_i64);
+        if landed.zip(self.since).is_some_and(|(at, since)| at < since) {
+            self.over = true;
+            return;
+        }
         self.unloaded |= event.get("kind").and_then(Value::as_str) == Some("unload");
         let (Some(turn), Some(kind)) = (
             event.get("turn").and_then(Value::as_str),
@@ -583,6 +728,10 @@ impl Backwards {
         ) else {
             return;
         };
+        if self.only.as_ref().is_some_and(|only| only != turn) {
+            self.others = true;
+            return;
+        }
         // Past the turns wanted, the lines in hand are only asked whether
         // one more turn stands among them.
         if self.out.turns.len() >= self.wanted {
@@ -612,11 +761,22 @@ impl Backwards {
                     run: run.to_owned(),
                     turn: turn.to_owned(),
                 };
-                let last = self.unloaded && self.out.turns.is_empty();
+                let last = self.unloaded && self.out.turns.is_empty() && !self.others;
                 self.out.turns.push(held.turn(key, at, true, last));
+                // The one that was asked for is whole.
+                self.out.cut |= self.only.is_some();
             }
             // Met last first, so the one that stays is the first in the file.
             "message.user" => self.held(turn).asked = text_of(payload),
+            "model.output" => {
+                let finish = payload
+                    .and_then(|p| p.get("finish"))
+                    .and_then(Value::as_str);
+                let held = self.held(turn);
+                if held.finish.is_none() {
+                    held.finish = finish.map(str::to_owned);
+                }
+            }
             "message.assistant" => {
                 let said = text_of(payload).unwrap_or_default();
                 let held = self.held(turn);

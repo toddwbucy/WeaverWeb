@@ -1146,3 +1146,104 @@ fn the_rows_a_turn_changed_are_read_in_order_with_what_came_of_each() {
     let none = turn_of(events[..1].iter().map(Some), &key("t")).unwrap();
     assert!(none.rows.is_empty());
 }
+
+/// **One turn by its name, wherever it stands**, across the chunks of the
+/// read, with how it ended and what cut it; none for a name that is not there
+/// and for one whose start is not.
+#[tokio::test]
+async fn one_turn_is_read_by_its_name() {
+    use crate::past_talk::{End, named};
+    let Some(rig) = rig().await else { return };
+    let feed = rig.feed("1", 1).await;
+    let output =
+        |turn: &str, finish: &str| event(turn, "model.output", 0, json!({"finish": finish}));
+    let long = "a".repeat(200 * 1024);
+    let lines = [
+        turns(1, 2),
+        started("t-3", 1_000),
+        user("t-3", "q3"),
+        output("t-3", "completed"),
+        output("t-3", "length"),
+        assistant("t-3", &long),
+        closed("t-3", "clean", None),
+        started("t-4", 1_000),
+        output("t-4", "stopped"),
+        assistant("t-4", "a4"),
+        closed("t-4", "stopped", Some("stopped")),
+        turns(5, 60),
+        // A turn whose start the record lost.
+        closed("t-61", "clean", None),
+        started("t-62", 1_000),
+    ]
+    .concat();
+    rig.run(&feed, 1, "2026-12-20T00:00:00Z", lines.as_bytes())
+        .await;
+    let runs = rig
+        .fresh
+        .store
+        .runs_newest(&rig.agent, None, 1)
+        .await
+        .unwrap();
+    let read = async |turn: &str| {
+        let since = chrono::DateTime::UNIX_EPOCH;
+        named(rig.dir.path(), &rig.agent, &runs[0].1, turn, since)
+            .await
+            .unwrap()
+    };
+    let third = read("t-3").await.expect("it is there");
+    assert_eq!(third.key.turn, "t-3");
+    assert_eq!(
+        (third.asked.as_deref(), third.cut()),
+        (Some("q3"), Some("length"))
+    );
+    assert!(third.reply() == Some(long.as_str()), "its reply, whole");
+    let fourth = read("t-4").await.expect("it is there");
+    assert!(matches!(fourth.end, End::Broke(_)));
+    assert_eq!(
+        (fourth.reply(), fourth.cut()),
+        (None, None),
+        "no whole reply"
+    );
+    assert!(read("t-62").await.is_some_and(|turn| turn.end == End::Open));
+    for none in ["t-61", "t-63", "t-6"] {
+        let found = read(none).await.map(|turn| turn.key.turn);
+        assert_eq!(found.as_deref(), Some("t-6").filter(|six| *six == none));
+    }
+}
+
+/// **Only the last turn of a run that was unloaded is the agent's own**, and
+/// one that is asked by its name says the same of itself as in the talk.
+#[tokio::test]
+async fn a_turn_before_the_last_is_no_summary() {
+    use crate::past_talk::{End, named};
+    let Some(rig) = rig().await else { return };
+    let feed = rig.feed("1", 1).await;
+    let silent = |turn: &str| {
+        let close = json!({"close": "clean", "reason": null, "reply": null});
+        [
+            started(turn, 2_000),
+            event(turn, "message.assistant", 2_000, parts("kept back")),
+            event(turn, "turn.closed", 2_000, close),
+        ]
+        .concat()
+    };
+    let unload = event("t-4", "unload", 2_000, json!({}));
+    let lines = [turns(1, 2), silent("t-3"), silent("t-4"), unload].concat();
+    rig.run(&feed, 1, "2026-12-20T00:00:00Z", lines.as_bytes())
+        .await;
+    let store = &rig.fresh.store;
+    let runs = store.runs_newest(&rig.agent, None, 1).await.unwrap();
+    let read = async |turn: &str, since: i64| {
+        let since = chrono::DateTime::from_timestamp_millis(since).unwrap();
+        named(rig.dir.path(), &rig.agent, &runs[0].1, turn, since)
+            .await
+            .unwrap()
+    };
+    let third = read("t-3", 0).await.expect("it is there");
+    assert!(third.end == End::Nothing && !third.system);
+    assert_eq!(third.reply(), None, "what was kept back is not given");
+    assert!(read("t-4", 0).await.expect("it is there").system);
+    // Nothing is read that landed before the time asked for.
+    assert!(read("t-3", 1_500).await.is_some());
+    assert!(read("t-2", 1_500).await.is_none());
+}

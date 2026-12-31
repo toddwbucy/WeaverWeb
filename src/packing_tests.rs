@@ -2,16 +2,19 @@
 //! store of the test's own and run files in a temporary trace store. No test
 //! reaches an agent: [`Agent`] answers for its admin.
 
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chrono::{DateTime, TimeDelta, Utc};
 use futures::future::BoxFuture;
 use tokio::sync::watch;
 
+use crate::alerting::Alerts;
 use crate::link::admin_service::sha256_hex;
 use crate::link::catch::{pack_file, run_file};
+use crate::pack_job::Job;
 use crate::packing::*;
 use crate::run_bytes::RunBytes;
 use crate::store::AgentId;
@@ -28,12 +31,12 @@ const SECRET: &str = "SECRET-TEXT";
 /// with "off" before it where the mark goes, and the pack.
 pub(crate) struct Agent {
     pub(crate) kept: Kept,
-    pub(crate) asked: Mutex<Vec<(String, String)>>,
+    pub(crate) asked: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Agent {
     pub(crate) fn that(kept: Kept) -> Agent {
-        let asked = Mutex::new(Vec::new());
+        let asked = Arc::default();
         Agent { kept, asked }
     }
 }
@@ -102,6 +105,7 @@ pub(crate) async fn pack_runs(
         before: None,
         runs,
         record: &record,
+        set_record: None,
     };
     assert!(store.begin_pack(&new).await.unwrap().is_ok());
     let (keeper, going) = (Agent::that(Kept::Stands), watch::channel(false).0);
@@ -197,6 +201,7 @@ impl Rig {
             before: None,
             runs,
             record: &record,
+            set_record: None,
         };
         let begun = store.begin_pack(&new).await.unwrap();
         (pack_id, begun)
@@ -275,7 +280,7 @@ impl Rig {
 
     async fn look(&self, row: &PackRow) -> Found {
         let (store, dir) = (&self.fresh.store, self.dir.path());
-        look(store, dir, row, FULL, &self.going.subscribe())
+        look(store, dir, row, false, FULL, &self.going.subscribe())
             .await
             .unwrap()
     }
@@ -1017,4 +1022,295 @@ async fn a_stop_is_heard_in_the_first_run() {
     let made = rig.go_on(&pack_id, &stands(), FULL).await;
     assert_eq!(made, Some(Made::Stopped));
     assert_eq!(rig.row(&pack_id).await.why, None);
+}
+
+/// The server's work behind the packs, its agent's admin answering `kept`.
+fn job(rig: &Rig, kept: Kept, alerts: &Alerts) -> Job {
+    job_of(rig, Agent::that(kept), alerts)
+}
+
+fn job_of(rig: &Rig, agent: Agent, alerts: &Alerts) -> Job {
+    Job {
+        store: rig.fresh.store.clone(),
+        dir: rig.dir.path().to_owned(),
+        keeper: Box::new(agent),
+        alerts: alerts.clone(),
+        stopping: rig.going.subscribe(),
+        silent: Default::default(),
+        vain: Default::default(),
+    }
+}
+
+/// The pack was read whole at `at`, or never.
+async fn checked(rig: &Rig, pack: &PackRow, at: Option<DateTime<Utc>>) {
+    let set = "UPDATE trace.pack SET checked_at = $2 WHERE pack_id = $1";
+    let set = sqlx::query(set).bind(&pack.pack_id).bind(at);
+    set.execute(&rig.fresh.store.pool).await.unwrap();
+}
+
+/// The pack's file with one byte of it another, its length the same. Answers
+/// the file as it was.
+fn change(rig: &Rig, pack: &PackRow) -> Vec<u8> {
+    let place = rig.pack(&pack.pack_id);
+    let whole = std::fs::read(&place).unwrap();
+    let mut changed = whole.clone();
+    changed[600] ^= 1;
+    std::fs::write(&place, changed).unwrap();
+    whole
+}
+
+/// **A pack in the making is gone on with, and waits a day for its agent's
+/// admin**, no longer: it ends as not made then, its runs are free again, and
+/// a mark that a lost answer may have left is taken off once admin answers.
+/// The day begins with the first ask in vain, so a pack that a server which was
+/// off left behind is not ended at once.
+///
+/// Perturbations: end it at the first silence, or never; count the day from the
+/// pack's first record; begin it anew where another hand was at the packs when it
+/// was over; or ask for the mark of a deleted pack alone, and that of one not made
+/// stays for ever.
+///
+/// conforms: web-the-packs-are-looked-after-behind-the-catch
+#[tokio::test]
+async fn a_pack_waits_a_day_for_the_agent_and_no_longer() {
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let pack_id = rig.both().await;
+    let row = async || rig.row(&pack_id).await;
+    let (now, hours) = (Utc::now(), TimeDelta::hours);
+    let away = job(&rig, Kept::Away, &alerts);
+    for later in [30, 53] {
+        away.turn(now + hours(later), FULL).await;
+        assert_eq!(row().await.state, PackState::Making, "{later}");
+    }
+    // The day is over while another hand is at this agent's packs, and it stays
+    // over until the pack could end.
+    let place = rig.pack(&pack_id);
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let lock = std::fs::File::open(place.parent().unwrap()).unwrap();
+    lock.lock().unwrap();
+    away.turn(now + hours(55), FULL).await;
+    assert_eq!(row().await.state, PackState::Making);
+    lock.unlock().unwrap();
+    away.turn(now + hours(55), FULL).await;
+    let ended = row().await;
+    assert_eq!(ended.state, PackState::NotMade);
+    let why = ended.why.unwrap();
+    assert!(why.contains("did not say for a day"), "{why}");
+    assert_eq!(rig.outcome(&pack_id).await.as_deref(), Some("failed"));
+
+    away.turn(now + hours(56), FULL).await;
+    assert_eq!(row().await.mark_off, None);
+    let there = job(&rig, Kept::Stands, &alerts);
+    there.turn(now + hours(57), FULL).await;
+    let off = row().await.mark_off;
+    assert!(off.is_some());
+    there.turn(now + hours(58), FULL).await;
+    assert_eq!(row().await.mark_off, off);
+    let again = "UPDATE trace.pack SET why = 'another' WHERE pack_id = $1";
+    let again = sqlx::query(again).bind(&pack_id);
+    assert!(again.execute(&rig.fresh.store.pool).await.is_err());
+
+    let next = rig.both().await;
+    there.turn(now, FULL).await;
+    assert_eq!(rig.row(&next).await.state, PackState::Sealed);
+    assert_eq!(rig.read().await, rig.files);
+}
+
+/// **An agent that lets go of nothing is asked once a turn**, however many of
+/// its packs are gone, so its silence holds up no other work.
+///
+/// Perturbation: ask it for each.
+///
+/// conforms: web-the-packs-are-looked-after-behind-the-catch
+#[tokio::test]
+async fn an_agent_that_does_not_answer_is_asked_once_a_turn() {
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let mut gone = Vec::new();
+    for _ in 0..2 {
+        let pack_id = rig.both().await;
+        let full = Agent::that(Kept::Refused("no place".to_owned()));
+        let made = rig.go_on(&pack_id, &full, FULL).await;
+        assert!(matches!(made, Some(Made::NotMade(_))), "{made:?}");
+        gone.push((format!("off {}", rig.seal), pack_id));
+    }
+    for (kept, asks) in [(Kept::Away, &gone[..1]), (Kept::Stands, &gone[..])] {
+        let agent = Agent::that(kept);
+        let asked = agent.asked.clone();
+        job_of(&rig, agent, &alerts).turn(Utc::now(), FULL).await;
+        assert_eq!(*asked.lock().unwrap(), asks);
+    }
+}
+
+/// **The loose files go seven days after the seal, of a sealed pack that is
+/// whole.**
+///
+/// Perturbations: take no account of the seven days; or remove by a `missing`
+/// row too.
+///
+/// conforms: web-the-packs-are-looked-after-behind-the-catch
+#[tokio::test]
+async fn the_loose_files_go_after_seven_days() {
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let there = job(&rig, Kept::Stands, &alerts);
+    let sealed = rig.sealed().await;
+    let row = async || rig.row(&sealed.pack_id).await;
+    let at = sealed.sealed_at.unwrap();
+    let (hours, week) = (TimeDelta::hours, TimeDelta::days(7));
+    let loose = || [2, 7].map(|n| rig.loose(n).exists());
+
+    there.turn(at + week - hours(1), FULL).await;
+    assert_eq!((loose(), row().await.loose_gone_at), ([true; 2], None));
+
+    // A row that says missing removes nothing, whatever its file is. That turn
+    // finds the file whole, and an hour later step 7 is done.
+    let store = &rig.fresh.store;
+    store.pack_is_there(&sealed.pack_id, false).await.unwrap();
+    there.turn(at + week, FULL).await;
+    let back = row().await;
+    assert_eq!((loose(), back.loose_gone_at), ([true; 2], None));
+    assert_eq!(back.state, PackState::Sealed);
+    checked(&rig, &sealed, Some(at + week)).await;
+    there.turn(at + week + hours(1), FULL).await;
+    assert_eq!(loose(), [false; 2]);
+    assert!(row().await.loose_gone_at.is_some());
+    assert_eq!(rig.read().await, rig.files);
+}
+
+/// **One whole pack is read each hour, the one that was read longest ago**, and
+/// one that cannot be read, or whose step 7 cannot be done, holds up no other.
+/// A pack that was changed at its length is found, said once, and taken back
+/// when its file is right again.
+///
+/// Perturbations: read by the length alone; read at every turn; read the first
+/// row each time; note a reading where another hand held the packs; let a fault
+/// of step 7 end the turn's work at that pack, or leave the look after it to
+/// the hour's; wait for a time that a clock set back left to come, or let it hide
+/// a reading of this hour; or tell nobody.
+///
+/// conforms: web-the-packs-are-looked-after-behind-the-catch
+#[tokio::test]
+async fn one_whole_pack_is_read_each_hour() {
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let there = job(&rig, Kept::Stands, &alerts);
+    let mut packs = Vec::new();
+    for n in [2, 7] {
+        let (pack_id, begun) = rig.begin(&[key(n)]).await;
+        assert!(begun.is_ok(), "{begun:?}");
+        let made = rig.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+        assert_eq!(made, Some(Made::Sealed));
+        packs.push(rig.row(&pack_id).await);
+    }
+    let [first, second] = &packs[..] else {
+        panic!("{packs:?}")
+    };
+    let (day, hours) = (TimeDelta::days(1), TimeDelta::hours);
+    let at = second.sealed_at.unwrap() + day;
+    let read = async |pack: &PackRow| rig.row(&pack.pack_id).await.checked_at;
+
+    // Another hand is at this agent's packs, so nothing was read.
+    let place = rig.pack(&first.pack_id);
+    let lock = std::fs::File::open(place.parent().unwrap()).unwrap();
+    lock.lock().unwrap();
+    there.turn(at, FULL).await;
+    assert_eq!((read(first).await, read(second).await), (None, None));
+    lock.unlock().unwrap();
+    there.turn(at, FULL).await;
+    assert!(read(first).await.is_some());
+    assert_eq!(read(second).await, None);
+
+    // The clock was set back after that reading, and the work goes on.
+    checked(&rig, first, Some(at + day)).await;
+    there.turn(at, FULL).await;
+    assert!(read(second).await.is_some());
+
+    // That time hides no reading of this hour.
+    checked(&rig, first, Some(at + day)).await;
+    let just = at - TimeDelta::minutes(5);
+    checked(&rig, second, Some(just)).await;
+    there.turn(at, FULL).await;
+    let said = read(second).await.unwrap() - just;
+    assert!(said.abs() < TimeDelta::seconds(1), "{said}");
+
+    // The hour holds for both, and then the other one has its turn.
+    checked(&rig, first, Some(at)).await;
+    checked(&rig, second, None).await;
+    let whole = change(&rig, second);
+    there
+        .turn(at + hours(1) - TimeDelta::minutes(1), FULL)
+        .await;
+    assert_eq!(rig.row(&second.pack_id).await.state, PackState::Sealed);
+    let gone = [2, 7].map(|n| std::fs::rename(rig.loose(n), rig.loose(n).with_extension("away")));
+    assert!(gone.iter().all(Result::is_ok));
+    there.turn(at + hours(1), FULL).await;
+    assert_eq!(rig.row(&second.pack_id).await.state, PackState::Missing);
+    assert_eq!(rig.row(&first.pack_id).await.state, PackState::Sealed);
+    let until = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let raised = "SELECT kind, subject FROM alert";
+        let raised: Vec<(String, String)> = sqlx::query_as(raised)
+            .fetch_all(&rig.fresh.store.pool)
+            .await
+            .unwrap();
+        if raised == [("pack_missing".to_owned(), second.pack_id.clone())] {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < until, "{raised:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    std::fs::write(rig.pack(&second.pack_id), whole).unwrap();
+    checked(&rig, second, Some(at - hours(1))).await;
+    there.turn(at + hours(1), FULL).await;
+    assert_eq!(rig.row(&second.pack_id).await.state, PackState::Sealed);
+
+    // A step 7 that cannot be done takes its turn, so it holds up no other.
+    for n in [2, 7] {
+        std::fs::rename(rig.loose(n).with_extension("away"), rig.loose(n)).unwrap();
+    }
+    let runs = rig.loose(2).parent().unwrap().to_owned();
+    let mode = |mode| std::fs::set_permissions(&runs, PermissionsExt::from_mode(mode)).unwrap();
+    let late = at + TimeDelta::days(8);
+    let moment = late - hours(2);
+    checked(&rig, first, Some(moment)).await;
+    checked(&rig, second, Some(late)).await;
+    mode(0o500);
+    there.turn(late, FULL).await;
+    mode(0o700);
+    assert!(rig.loose(2).exists());
+    let after = read(first).await;
+    assert!(after.is_some_and(|after| after != moment), "{after:?}");
+    assert_eq!(rig.read().await, rig.files);
+}
+
+/// **A pack that was changed or cannot be read before its loose files went**
+/// gives its runs back to them, in the turn that finds it, and none is removed.
+///
+/// Perturbations: remove them by the seal's age alone; or take a file that
+/// cannot be read for a fault of the look, and nothing is given back.
+///
+/// conforms: web-the-packs-are-looked-after-behind-the-catch
+#[tokio::test]
+async fn no_loose_file_goes_for_a_pack_that_was_changed() {
+    for unread in [false, true] {
+        let Some(rig) = rig().await else { return };
+        let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+        let sealed = rig.sealed().await;
+        let late = sealed.sealed_at.unwrap() + TimeDelta::days(8);
+        if unread {
+            let shut = PermissionsExt::from_mode(0o000);
+            std::fs::set_permissions(rig.pack(&sealed.pack_id), shut).unwrap();
+        } else {
+            change(&rig, &sealed);
+        }
+        let there = job(&rig, Kept::Stands, &alerts);
+        there.turn(late, FULL).await;
+        let row = rig.row(&sealed.pack_id).await;
+        assert_eq!(row.state, PackState::NotMade, "{unread}");
+        assert!(rig.loose(2).exists() && rig.loose(7).exists());
+        assert_eq!(rig.run(2).await.packed, None);
+        assert_eq!(rig.read().await, rig.files);
+    }
 }

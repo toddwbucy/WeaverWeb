@@ -493,6 +493,18 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     )
     .await?;
     tracing::info!("the trace's catch opened over its store, before the link's doors accepted");
+    // **The work behind the packs of old traces** (Spec 7.13), which neither
+    // the start nor the stop waits for.
+    let packs = weaver_web::pack_job::Job {
+        store: store.clone(),
+        dir: cfg.trace_store.clone(),
+        keeper: Box::new(link.clone()),
+        alerts: link.alerts().clone(),
+        stopping: link.windows().stopping(),
+        silent: Default::default(),
+        vain: Default::default(),
+    };
+    tokio::spawn(packs.run());
 
     // **The instrument's surfaces are mounted on the store alone**, per
     // Spec section 6: a surface that renders what is kept reads the store

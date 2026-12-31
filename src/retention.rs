@@ -90,6 +90,8 @@ pub enum Why {
     NoSeal,
     /// It goes with this run, which is not old enough yet.
     Young(String),
+    /// The save point that it would go with stands on the agent no more.
+    NotHeld,
     /// It waits for this run, which cannot be packed now.
     Waits(String),
     /// It can be packed, in a later pack.
@@ -119,6 +121,9 @@ impl Why {
                 "No later run of its line has ended with a save point yet, and a pack ends at one.".into()
             }
             Why::Young(name) => format!("It is packed together with {name}, which is not old enough yet."),
+            Why::NotHeld => {
+                "The agent no longer has the save point that its pack would end at. It goes into the pack of a later one on its line.".into()
+            }
             Why::Waits(name) => format!("It waits for {name}, which cannot be packed now."),
             Why::Later => "It goes into a later pack. One pack is made in a day.".into(),
         }
@@ -173,9 +178,24 @@ enum Bar {
 /// Of more than one branch the one with the oldest run comes first, so none
 /// waits for ever, and it goes to its newest save point that the rules reach.
 pub fn choose(runs: &[Run], days: u32, now: DateTime<Utc>) -> Choice {
+    choose_to(runs, days, now, &|_| true)
+}
+
+/// **The same, where a pack may end at the save points that `held` names
+/// alone**: those that still stand on the agent.
+pub fn choose_to(
+    runs: &[Run],
+    days: u32,
+    now: DateTime<Utc>,
+    held: &dyn Fn(&str) -> bool,
+) -> Choice {
     let tree = Tree::of(runs, days, now);
+    let ends = |i: usize| {
+        let last = runs[i].row.facts.last_save_point.as_ref();
+        tree.sealer(i) && last.is_some_and(|(last, _)| held(last))
+    };
     let mut best: Option<(usize, usize, Vec<usize>, Option<String>)> = None;
-    for tip in (0..runs.len()).filter(|&i| tree.sealer(i) && tree.blocked[i].is_none()) {
+    for tip in (0..runs.len()).filter(|&i| ends(i) && tree.blocked[i].is_none()) {
         let (held, before) = tree.pack(tip);
         let first = held[0];
         // The oldest first run, and then the newest seal.
@@ -208,13 +228,14 @@ pub fn choose(runs: &[Run], days: u32, now: DateTime<Utc>) -> Choice {
             Some(Bar::Unsure) => Why::Unsure,
             Some(Bar::Unnamed) => Why::Unnamed,
             Some(Bar::Behind(by)) => Why::Waits(runs[by].name()),
-            None => match tree.home[i].map(|home| tree.blocked[home]) {
+            None => match tree.home[i].map(|home| tree.kept_by(home, &ends)) {
                 None => Why::NoSeal,
-                Some(None) => Why::Later,
-                Some(Some(by)) if matches!(tree.bars[by], Some(Bar::Young | Bar::Open)) => {
+                Some(None) => Why::NotHeld,
+                Some(Some(None)) => Why::Later,
+                Some(Some(Some(by))) if matches!(tree.bars[by], Some(Bar::Young | Bar::Open)) => {
                     Why::Young(runs[by].name())
                 }
-                Some(Some(by)) => Why::Waits(runs[by].name()),
+                Some(Some(Some(by))) => Why::Waits(runs[by].name()),
             },
         };
         choice.left.push((run.name(), why));
@@ -230,6 +251,55 @@ pub fn choose(runs: &[Run], days: u32, now: DateTime<Utc>) -> Choice {
         })
     });
     choice
+}
+
+/// **The first run that ended with this save point** and can still seal a pack,
+/// and when it ended. A later one that changed nothing ends with the same.
+pub fn sealed_by<'a>(runs: &'a [Run], seal: &str) -> Option<(&'a Run, DateTime<Utc>)> {
+    let made = |run: &&Run| {
+        let last = run.row.facts.last_save_point.as_ref();
+        run.loose() && run.seals() && last.is_some_and(|(last, _)| last == seal)
+    };
+    let run = runs.iter().find(made)?;
+    Some((run, run.row.facts.unload?.1))
+}
+
+/// **Whether a pack can end at this save point** once it is old enough.
+pub fn can_end(runs: &[Run], seal: &str) -> bool {
+    let ever = DateTime::<Utc>::MAX_UTC;
+    choose_to(runs, 0, ever, &|held| held == seal)
+        .next
+        .is_some()
+}
+
+/// Whether a run ended with this save point after `at`.
+pub fn made_since(runs: &[Run], seal: &str, at: DateTime<Utc>) -> bool {
+    runs.iter().any(|run| {
+        let facts = &run.row.facts;
+        let last = facts.last_save_point.as_ref();
+        last.is_some_and(|(last, _)| last == seal) && facts.unload.is_some_and(|(_, u)| u > at)
+    })
+}
+
+/// **Whether the agent went on from this save point**: whether the run that
+/// ended with it led to the agent's own latest one whose start is known. False
+/// where a person took the agent back to an older save point since, or where it
+/// began anew.
+pub fn on_its_line(runs: &[Run], seal: &str) -> bool {
+    let tree = Tree::of(runs, 0, DateTime::<Utc>::MAX_UTC);
+    let own = |&i: &usize| {
+        let facts = &runs[i].row.facts;
+        let anew = facts.load_line.is_some() && facts.from_save_point.is_none();
+        facts.replay.is_none() && (tree.parent[i].is_some() || runs[i].seals() || anew)
+    };
+    let Some(latest) = (0..runs.len()).rev().find(own) else {
+        return true;
+    };
+    let ended = |i: usize| {
+        let last = runs[i].row.facts.last_save_point.as_ref();
+        last.is_some_and(|(last, _)| last == seal)
+    };
+    tree.line(latest).any(ended)
 }
 
 struct Tree<'a> {
@@ -290,6 +360,21 @@ impl<'a> Tree<'a> {
     /// The runs that led to `i`, itself first.
     fn line(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(i), |&i| self.parent[i])
+    }
+
+    /// **What keeps the pack that the run of `home` would go into**: none where
+    /// no save point that a pack may end at is reached from it, else the run
+    /// that is in the way, if any is.
+    fn kept_by(&self, home: usize, ends: &dyn Fn(usize) -> bool) -> Option<Option<usize>> {
+        let goes = |&t: &usize| ends(t) && self.line(t).any(|x| x == home);
+        let goes: Vec<usize> = (home..self.runs.len()).filter(goes).collect();
+        let free = goes.iter().any(|&t| self.blocked[t].is_none());
+        match (goes.first(), self.blocked[home]) {
+            _ if free => Some(None),
+            (None, None) => None,
+            (None, by) => Some(by),
+            (Some(&t), _) => Some(self.blocked[t]),
+        }
     }
 
     /// The seal before `i` on its branch, loose or packed. A dropped run's is
@@ -396,7 +481,7 @@ fn bars(runs: &[Run], days: u32, now: DateTime<Utc>) -> Vec<Option<Bar>> {
             Some(Bar::NoEnd)
         } else if run.broken {
             Some(Bar::Broken)
-        } else if run.held != Some(run.row.file_bytes) {
+        } else if run.held.unwrap_or(0) != run.row.file_bytes {
             Some(Bar::Length)
         } else if run.follows != Some(true) {
             Some(run.follows.map_or(Bar::Unsure, |_| Bar::Unnamed))

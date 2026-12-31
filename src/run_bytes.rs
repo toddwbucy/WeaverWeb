@@ -154,15 +154,22 @@ pub(crate) fn loose_digest(
     }
 }
 
-/// **The length of a run's own file as it stands**, none where that cannot be
-/// told.
+/// **The length of a run's own file as it stands**, none where it is gone. A
+/// drive that is away takes the agent's whole folder too, and that is a fault
+/// and no answer.
 pub(crate) fn loose_length(
     dir: &Path,
     agent_id: &str,
     (feed_id, run_n): (&str, u64),
-) -> Option<u64> {
-    let file = std::fs::metadata(run_file(dir, agent_id, feed_id, run_n));
-    file.ok().map(|file| file.len())
+) -> io::Result<Option<u64>> {
+    let file = run_file(dir, agent_id, feed_id, run_n);
+    match std::fs::metadata(&file) {
+        Ok(file) => Ok(Some(file.len())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            std::fs::metadata(dir.join(agent_id)).map(|_| None)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// **The own file of a run that a pack holds is removed** and its folder

@@ -848,11 +848,20 @@ pub(crate) fn not_a_base(shown: &SchemaVersion) -> Option<String> {
 }
 
 /// **Why no row is written under a staged version that does not read** (Spec
-/// 6.4), with the reader's reason: the answer to a row's form or an import
-/// from a page drawn before the rule that refuses it.
+/// 6.4), with the reader's reason: the answer to an import from a page drawn
+/// before the rule that refuses it.
 pub(crate) fn staged_unread(why: &schema_file::Refused) -> Response {
     let said = format!(
         "The schema staged for this agent was saved under an older rule and does not read under today's: {why}. Stage a version that reads, then load the page of rows again."
+    );
+    (StatusCode::CONFLICT, said).into_response()
+}
+
+/// [`staged_unread`] for a row's form, which names the version its page was
+/// drawn from. That one may not be staged any more.
+pub(crate) fn posted_unread(why: &schema_file::Refused) -> Response {
+    let said = format!(
+        "The schema version that this page was drawn from was saved under an older rule and does not read under today's: {why}. Load the page of rows again. Where it still shows that version, stage one that reads."
     );
     (StatusCode::CONFLICT, said).into_response()
 }

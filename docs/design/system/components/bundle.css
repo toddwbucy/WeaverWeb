@@ -702,8 +702,9 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 #game-said:empty { display: none; }
 .board-box { display: flex; flex-direction: column; gap: var(--space-2); }
 .board-box > p { margin: 0; }
-/* It grows to its box and never shrinks below a tile's own size, so that its letters stay read. */
-.board { flex: 1 0 auto; width: 100%; }
+/* It grows to its box and never shrinks below its own size, either way, so that its letters stay
+   read: the box scrolls. Its width and height are the drawing's, by its attributes. */
+.board { flex: 1 0 auto; min-width: 100%; }
 .board .tile rect { fill: var(--raise); stroke: var(--line); stroke-width: 1; }
 .board .tile.city rect { fill: var(--raise-2); }
 .board .tile.lake rect { fill: var(--surface-hover); }

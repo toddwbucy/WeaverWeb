@@ -44,6 +44,7 @@ use crate::replay_ask::Replays;
 use crate::store::catch::RunRow;
 use crate::store::program_messages::EITHER;
 use crate::store::{AgentId, Store};
+use crate::trace_facts::ReplayKind;
 
 /// **The pages drawn at once.** A page holds its answers while it reads them,
 /// each as large as the program may give, so this bounds the memory they take.
@@ -402,10 +403,11 @@ fn answered(status: StatusCode, html: askama::Result<String>) -> Response {
 }
 
 /// The page on which the talk goes on from the turn, where the agent's
-/// appliance takes that and the turn is not the conversation's first.
+/// appliance takes that and the turn is not the conversation's first. A run
+/// that was itself played on is told by its name, before its start is read.
 pub(super) fn play_on(seams: &Seams, id: &AgentId, run: &str, turn: &str) -> Option<String> {
     let takes = seams.asker.as_ref()?.takes_play_on(id) == Some(true);
-    takes
+    (takes && ReplayKind::named(run).is_none())
         .then(|| super::analysis_replaying::to_play_on(id, run, turn))
         .flatten()
 }

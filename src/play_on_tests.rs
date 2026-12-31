@@ -209,7 +209,9 @@ async fn talk(o: &Operated) -> String {
 /// bytes. The message goes only once the agent says that every word came out
 /// again, as the person's own turn, and then Talk takes the next one.
 ///
-/// Perturbations: say nothing of the talk on a page that was open before; send
+/// Perturbations: say nothing of the talk on a page that was open before, or
+/// only where its button changed; offer to play on from a run that played on,
+/// where only its name says so; send
 /// the message at the `replaying`; name the whole stream
 /// as the state's; take any outcome as certified; or leave Talk without its
 /// composer.
@@ -299,11 +301,24 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
     let (_, foot) = get(&o, &foot, &o.bea_session).await;
     let said = r#"<div id="talk-held" hx-swap-oob="innerHTML"><p class="note">This talk goes on"#;
     assert!(foot.contains(said), "{foot}");
+    // And where the button is as it was: the replay began and became a talk
+    // between two of its reads.
+    let reads = talks.split_once("hx-get=\"/workbench/talk/").unwrap().1;
+    let reads = decoded(reads.split_once('"').unwrap().0);
+    let reads = format!("/workbench/talk/{reads}");
+    let (status, _) = get(&o, &reads, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{reads}");
+    let (before, _) = reads.split_once("&on=1").expect("what the page says");
+    let (_, foot) = get(&o, before, &o.bea_session).await;
+    assert!(foot.contains(said) && !foot.contains("bench-go"), "{foot}");
 
     // A turn that was fed again is whose it was the first time.
     let run = format!("{THIRD}-play-on");
     let trace = over_a_save_point().replace(THIRD, &run);
     laid(&o, 9, &run, &trace, "").await;
+    // Its name says what it is before its start is read.
+    let named = crate::analysis_tab_tests::turn(&run, "t-2");
+    lacks(&page(&o, &named).await, &["Play on from here"]);
     let facts = "UPDATE trace.run SET replay = 'play_on', replayed_run = $1, \
                  replayed_through = 1 WHERE run_id = $2";
     let facts = sqlx::query(facts).bind(THIRD).bind(&run);

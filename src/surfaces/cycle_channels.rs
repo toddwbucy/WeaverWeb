@@ -108,7 +108,10 @@ pub const LOCK_HELD: &str =
 pub const SET_NOT_KNOWN: &str = "not known whether it was kept";
 /// A set asked and not answered within the silence bound.
 pub const ASKED_PENDING: &str = "asked; admin had not answered when this page was drawn";
-/// A channel whose set the server had not enqueued at the silence bound.
+/// A set taken to the listener whose ask had not come back at the silence
+/// bound: it may stand before its enqueue or just past it.
+pub const ON_ITS_WAY: &str = "being asked: it was not known yet if it was sent when this page was drawn. This page does not show what comes of it";
+/// A channel whose set the server had not come to at the silence bound.
 pub const NOT_ASKED_YET: &str = "not asked yet: nothing was sent for it when this page was drawn. The channels are asked one after another, and this page does not show what comes of it";
 /// **The heading past the silence bound** where the sets do not all stand
 /// asked with no answer: each channel's own line says how it stands.
@@ -511,8 +514,10 @@ async fn set_again(
 /// **What is known of one channel's set**, written by the task that asks
 /// and read by the finished page and by the page past the wait.
 enum Progress {
-    /// Not enqueued: nothing was sent for this channel.
+    /// Not come to: nothing was sent for this channel.
     NotAsked,
+    /// Taken to the listener, which has not said yet if it was enqueued.
+    OnItsWay,
     /// Enqueued, with no answer yet.
     Asked,
     /// Its line, and what came of it.
@@ -565,6 +570,7 @@ async fn asked(
                     continue;
                 }
             };
+            learned(Progress::OnItsWay);
             let (back, enqueued) = listener
                 .ask_under(held, &asker, &task_agent, Act::SetConversation(set))
                 .await;
@@ -627,7 +633,7 @@ async fn asked(
                 .iter()
                 .filter_map(|(channel, now)| match now {
                     Progress::Said(line, came) => Some((*channel, line.clone(), *came)),
-                    Progress::NotAsked | Progress::Asked => None,
+                    Progress::NotAsked | Progress::OnItsWay | Progress::Asked => None,
                 })
                 .collect();
             let what = if !said.is_empty() && said.iter().all(|(_, _, c)| *c == Came::Kept) {
@@ -691,6 +697,7 @@ async fn asked(
                 .map(|(channel, now)| {
                     let line = match now {
                         Progress::NotAsked => NOT_ASKED_YET,
+                        Progress::OnItsWay => ON_ITS_WAY,
                         Progress::Asked => ASKED_PENDING,
                         Progress::Said(line, _) => line,
                     };

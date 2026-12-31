@@ -342,6 +342,10 @@ struct Unkept {
     first: u64,
     kind: &'static str,
     last: u64,
+    /// The trace store refused the batch that held it. Its row may stand all
+    /// the same, where the commit's answer was lost, so it is written again
+    /// word for word and takes nothing more in.
+    tried: bool,
 }
 
 impl Unkept {
@@ -370,18 +374,49 @@ impl Unkept {
     }
 }
 
-/// The count of a feed's breaks past the bound, where the queue holds one.
+/// The count of a feed's breaks past the bound, where the queue holds one that
+/// was in no batch yet.
 fn unkept_of<'a>(queue: &'a mut VecDeque<Item>, feed_id: &str) -> Option<&'a mut Unkept> {
     queue.iter_mut().rev().find_map(|item| match item {
-        Item::Unkept(feed, unkept) if feed == feed_id => Some(unkept),
+        Item::Unkept(feed, unkept) if feed == feed_id && !unkept.tried => Some(unkept),
         _ => None,
     })
 }
 
+/// **What the writer takes at once from the queue's front.**
+fn batch_of(queue: &mut VecDeque<Item>) -> Vec<Item> {
+    // One feed's items at a time: a new feed ends the batch, and a
+    // drop is a batch of its own.
+    let mut batch = Vec::new();
+    while let Some(item) = queue.front() {
+        if let Item::Feed { .. } | Item::Drop(_) = item {
+            if batch.is_empty() {
+                batch.push(queue.pop_front().expect("front"));
+            }
+            break;
+        }
+        if batch
+            .first()
+            .is_some_and(|b: &Item| b.feed_id() != item.feed_id())
+        {
+            break;
+        }
+        // **A count that was tried ends its batch**, so the newer one
+        // waits until it landed, and no feed has more than the two.
+        let tried = matches!(item, Item::Unkept(_, unkept) if unkept.tried);
+        batch.push(queue.pop_front().expect("front"));
+        if tried {
+            break;
+        }
+    }
+    batch
+}
+
 /// **A batch the trace store refused, put back at the queue's front**, in its
 /// order. What came while it was written stands behind it: a newer `idle` of
-/// its feed takes its `idle`'s place, and its count of breaks takes in the
-/// newer one.
+/// its feed takes its `idle`'s place. Its count of breaks stays as it was, so
+/// that a row which landed is not counted once more under other words, and the
+/// newer one stands behind it by itself.
 fn put_back(queue: &mut VecDeque<Item>, batch: Vec<Item>) {
     for mut item in batch.into_iter().rev() {
         match &mut item {
@@ -392,12 +427,7 @@ fn put_back(queue: &mut VecDeque<Item>, batch: Vec<Item>) {
             {
                 continue;
             }
-            Item::Unkept(feed, unkept) => {
-                if let Some(newer) = unkept_of(queue, feed) {
-                    unkept.add(*newer);
-                    queue.retain(|q| !matches!(q, Item::Unkept(f, _) if f == feed));
-                }
-            }
+            Item::Unkept(_, unkept) => unkept.tried = true,
             _ => {}
         }
         queue.push_front(item);
@@ -1034,6 +1064,7 @@ impl Catch {
             first: b.n,
             kind: b.kind,
             last: b.n,
+            tried: false,
         };
         match unkept_of(&mut state.queue, feed_id) {
             Some(unkept) => unkept.add(one),
@@ -2789,25 +2820,7 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
         }
         let batch: Vec<Item> = {
             let mut state = agent.state.lock().expect("state");
-            // One feed's items at a time: a new feed ends the batch, and a
-            // drop is a batch of its own.
-            let mut batch = Vec::new();
-            while let Some(item) = state.queue.front() {
-                if let Item::Feed { .. } | Item::Drop(_) = item {
-                    if batch.is_empty() {
-                        batch.push(state.queue.pop_front().expect("front"));
-                    }
-                    break;
-                }
-                if batch
-                    .first()
-                    .is_some_and(|b: &Item| b.feed_id() != item.feed_id())
-                {
-                    break;
-                }
-                batch.push(state.queue.pop_front().expect("front"));
-            }
-            batch
+            batch_of(&mut state.queue)
         };
         if batch.is_empty() {
             // **What a failed send left owed** goes again: a `feed_stored`,
@@ -3330,15 +3343,18 @@ async fn write(
 mod put_back_tests {
     use super::*;
 
-    /// **A batch put back keeps one `idle` of a feed and one count of its
-    /// breaks**, the newer `idle` standing where it stood.
+    /// **A batch put back keeps one `idle` of a feed, and its count of breaks
+    /// word for word**, since its row may stand already: the newer count stays
+    /// by itself, and takes in what comes.
     ///
-    /// Perturbation: in `put_back`, push every item of the batch to the front.
-    /// The queue then holds two `idle`s and two counts.
+    /// Perturbations: in `put_back`, push every item of the batch to the front,
+    /// and the queue holds two `idle`s; do not mark the count tried, and the
+    /// next break changes the words of a row that may stand; go on past it in
+    /// `batch_of`, and a third count can come behind the two.
     ///
     /// conforms: web-the-catch-is-bounded-and-asks-again-alone
     #[test]
-    fn a_batch_put_back_takes_in_what_came_while_it_was_written() {
+    fn a_batch_put_back_keeps_one_idle_and_its_count_word_for_word() {
         let idle = |next| Item::Idle("tf-a".to_owned(), next, Utc::now());
         let unkept = |count, first, kind, last| {
             let of = Unkept {
@@ -3346,18 +3362,34 @@ mod put_back_tests {
                 first,
                 kind,
                 last,
+                tried: false,
             };
             Item::Unkept("tf-a".to_owned(), of)
         };
         let mut queue = VecDeque::from([idle(9), unkept(2, 7, "twice", 8)]);
         put_back(&mut queue, vec![idle(5), unkept(3, 4, "gone", 6)]);
-        let [Item::Unkept(_, all), Item::Idle(_, next, _)] = queue.make_contiguous() else {
-            panic!("one count and one idle, in that order");
+        let of = |unkept: &Unkept| (unkept.count, unkept.first, unkept.kind, unkept.last);
+        let [
+            Item::Unkept(_, before),
+            Item::Idle(_, next, _),
+            Item::Unkept(_, newer),
+        ] = queue.make_contiguous()
+        else {
+            panic!("the count that was tried, one idle and the newer count, in that order");
         };
         assert_eq!(*next, 9);
-        assert_eq!(
-            (all.count, all.first, all.kind, all.last),
-            (5, 4, "gone", 8)
-        );
+        assert_eq!(of(before), (3, 4, "gone", 6));
+        assert_eq!(of(newer), (2, 7, "twice", 8));
+        let last = unkept_of(&mut queue, "tf-a").expect("the newer one takes the next");
+        assert_eq!(last.first, 7);
+
+        // The newer one is in no batch before the tried one landed.
+        let sizes = [batch_of(&mut queue).len(), batch_of(&mut queue).len()];
+        assert_eq!((sizes, queue.len()), ([1, 2], 0));
+
+        // With the tried one alone the next begins one of its own.
+        let mut queue = VecDeque::new();
+        put_back(&mut queue, vec![unkept(3, 4, "gone", 6)]);
+        assert!(unkept_of(&mut queue, "tf-a").is_none());
     }
 }

@@ -1007,7 +1007,7 @@ async fn resolved(
     };
     let file = match schema_file::parse_saved(version.text.as_bytes()) {
         Ok(file) => file,
-        Err(why) => return Err(super::schema_edit::staged_unread(&why)),
+        Err(why) => return Err(super::schema_edit::posted_unread(&why)),
     };
     let Some(place) = file.tables.iter().position(|t| t.name == table) else {
         return Err((StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response());

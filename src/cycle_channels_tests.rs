@@ -25,8 +25,8 @@ use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::surfaces::cycle_channels::{
     AGAIN_NOT_THE_FORM, ASKED_PENDING, CANNOT_TELL, CHANNELS_NOTE, FORM_REFUSED, LOCK_HELD,
     NO_CONVERSATION, NO_ROUTES, NO_RUN, NOT_A_CHANNEL, NOT_ASKED_YET, NOT_THE_FORM,
-    NOTHING_TO_SET_AGAIN, ONE_NOT_ASKED, ONE_UNANSWERED, SET_AGAIN, SET_NOT_KNOWN, SET_ONE,
-    SETS_ANSWERED, SETS_NOT_ASKED, STILL_ASKED, rows, set_said,
+    NOTHING_TO_SET_AGAIN, ON_ITS_WAY, ONE_NOT_ASKED, ONE_UNANSWERED, SET_AGAIN, SET_NOT_KNOWN,
+    SET_ONE, SETS_ANSWERED, SETS_NOT_ASKED, STILL_ASKED, rows, set_said,
 };
 
 /// The heading as the page draws it.
@@ -1037,10 +1037,12 @@ async fn past_the_wait_each_channel_is_said_as_it_stands() {
 
 /// **A channel is asked from its set's enqueue, not from the task's coming
 /// to it** (Spec 6.5, act d; issue #485): the second channel's ask held
-/// before its enqueue past the wait, the page says it is not asked yet.
+/// before its enqueue past the wait, the page says that it was not known if it
+/// was sent, and the third, not come to, is not asked yet.
 ///
-/// Perturbation: mark a channel asked before its ask is taken to the
-/// listener, and channel 4 is said asked with nothing sent for it.
+/// Perturbations: mark a channel asked before its ask is taken to the
+/// listener, and channel 4 is said asked with nothing sent for it; do not mark
+/// it on its way, and it is said that nothing was sent, which nobody knows.
 #[tokio::test]
 async fn a_set_not_yet_enqueued_is_not_said_asked() {
     let Some(mut o) = three_emptied().await else {
@@ -1073,9 +1075,9 @@ async fn a_set_not_yet_enqueued_is_not_said_asked() {
     let (status, _, page) = past_the_wait(&mut o, &mut asked).await;
     let page = decoded(&page);
     assert_eq!(status, StatusCode::ACCEPTED, "{page}");
-    for channel in [4, 5] {
+    for (channel, said) in [(4, ON_ITS_WAY), (5, NOT_ASKED_YET)] {
         assert!(
-            page.contains(&format!("Channel {channel}: {NOT_ASKED_YET}")),
+            page.contains(&format!("Channel {channel}: {said}")),
             "{page}"
         );
     }

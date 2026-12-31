@@ -723,7 +723,7 @@ async fn a_turn_is_known_by_its_run_and_its_name() {
     let page = talk(&o, &o.bea_session).await;
     assert!(!has_stop(&page), "{page}");
     let load = format!(
-        r#"<a class="btn primary" href="/agents/{}">Load it again</a>"#,
+        r#"<a class="btn primary" id="bench-go-to" href="/agents/{}">Load it again</a>"#,
         o.karl
     );
     let (_, foot) = again(&o, &before, &o.bea_session).await;

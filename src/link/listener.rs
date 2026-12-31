@@ -6143,16 +6143,19 @@ impl Inner {
             let waits = self.first_waits.lock().unwrap();
             let waiting = waits.contains_key(agent);
             // **A program's message names its run**, and another may be loaded
-            // since its program was let in.
-            if let Some(message) = &message {
-                let taken = self.takes_message(agent, message, waiting);
+            // since its program was let in. The name is held until the frame
+            // is placed, so no word of another run comes between the two.
+            let runs = message.as_ref().map(|_| self.runs.lock().unwrap());
+            if let Some((message, runs)) = message.as_ref().zip(runs.as_ref()) {
+                let named = runs.get(agent).and_then(|of| of.named.as_deref());
+                let taken = self.takes_message(agent, message, named, waiting);
                 taken.map_err(VerbError::NotTaken)?;
             }
             if waiting && !first {
                 return Err(VerbError::FirstWaits);
             }
             permit.send(act.frame(id, &asker.person_id));
-            drop(waits);
+            drop((runs, waits));
         } else {
             // **Nothing is owed under a replay's ask before it goes**, so one
             // that never leaves keeps no stream.
@@ -12133,16 +12136,21 @@ impl Inner {
     }
 
     /// **A program's message judged at its frame** (Spec 2.18): the run it was
-    /// written for is the one that is loaded, by the last word, and takes it.
+    /// written for is the one that is loaded, `named` by the last word, and
+    /// takes it.
     fn takes_message(
         &self,
         agent: &AgentId,
         message: &Message,
+        named: Option<&str>,
         waits: bool,
     ) -> Result<(), NotTaken> {
-        match self.run_loaded(agent) {
+        match named {
             None => return Err(NotTaken::NotLoaded),
-            Some(run) if run != message.run => return Err(NotTaken::AnotherRun { run }),
+            Some(run) if run != message.run => {
+                let run = run.to_owned();
+                return Err(NotTaken::AnotherRun { run });
+            }
             Some(_) => {}
         }
         match self.takes(agent, waits) {

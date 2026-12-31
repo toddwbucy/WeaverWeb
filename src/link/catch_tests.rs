@@ -5359,7 +5359,9 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
     loop {
         let (_, breaks, counts) = catch.queued(&rig.karl.id);
         assert!(breaks <= BREAKS_QUEUED, "{breaks} breaks wait");
-        if (breaks, counts) == (BREAKS_QUEUED, 1) {
+        // One that a refused write held, and one for what came since.
+        assert!(counts <= 2, "{counts} counts wait");
+        if breaks == BREAKS_QUEUED && counts > 0 {
             break;
         }
         assert!(tokio::time::Instant::now() < until, "{breaks} {counts}");
@@ -5368,20 +5370,30 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
     take_commits(&rig, &refused).await;
     rig.wait_feed("line 6 stored", |r| r.last_n == 6).await;
     let kept = rig.breaks(&row.feed_id).await;
-    assert_eq!(kept.len(), BREAKS_QUEUED + 1);
     let said: Vec<_> = kept
         .iter()
         .filter(|b| b.said.starts_with("breaks not kept"))
-        .map(|b| (b.n, b.kind, b.said.as_str()))
         .collect();
-    assert_eq!(
-        said,
-        [(
-            5,
-            "twice",
-            "breaks not kept each by itself: 6, from line 5 to line 6: 1024 breaks of this agent already waited for the trace store"
-        )]
-    );
+    assert_eq!(kept.len(), BREAKS_QUEUED + said.len());
+    assert!((1..=2).contains(&said.len()), "{said:?}");
+    let mut counted = 0;
+    let mut lines = Vec::new();
+    for b in &said {
+        let words = b.said.strip_prefix("breaks not kept each by itself: ");
+        let (count, rest) = words.unwrap().split_once(", from line ").unwrap();
+        let (lowest, rest) = rest.split_once(" to line ").unwrap();
+        let (highest, why) = rest.split_once(": ").unwrap();
+        assert_eq!(
+            why,
+            "1024 breaks of this agent already waited for the trace store"
+        );
+        assert_eq!((b.n.to_string().as_str(), b.kind), (lowest, "twice"));
+        counted += count.parse::<u64>().unwrap();
+        lines.extend([lowest, highest]);
+    }
+    assert_eq!(counted, 6, "each is counted once: {said:?}");
+    let (lowest, highest) = (lines.iter().min(), lines.iter().max());
+    assert_eq!((lowest, highest), (Some(&"5"), Some(&"6")));
     // The choice of the next pack reads that row's words.
     let runs = rig.lab.store.runs_to_pack(&rig.karl.id).await.unwrap();
     assert_eq!(runs.iter().map(|r| r.follows).collect::<Vec<_>>(), [None]);
@@ -5390,7 +5402,7 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
         .await
         .unwrap();
     let until = tokio::time::Instant::now() + SOON;
-    while rig.breaks(&row.feed_id).await.len() < BREAKS_QUEUED + 2 {
+    while rig.breaks(&row.feed_id).await.len() < kept.len() + 1 {
         assert!(tokio::time::Instant::now() < until, "the break never kept");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

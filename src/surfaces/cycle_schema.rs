@@ -428,6 +428,9 @@ pub(crate) struct LayForm {
     /// What the lay sends, said.
     pub(crate) total: Option<String>,
     pub(crate) why: Option<&'static str>,
+    /// Beside [`LOADED`], the words of the link to the page that can unload
+    /// the agent, as the tables' install has them.
+    pub(crate) unload_there: Option<&'static str>,
     /// Where nothing can be made, the sentence naming what fails.
     pub(crate) detail: Option<String>,
 }
@@ -847,6 +850,7 @@ pub(crate) async fn column(
                     digest: String::new(),
                     total: None,
                     why: Some(why),
+                    unload_there: (why == LOADED).then_some(super::cycle_tables::UNLOAD_THERE),
                     detail: None,
                 },
                 None => match lay_prepared(store, id).await? {
@@ -859,6 +863,7 @@ pub(crate) async fn column(
                             thousands(lay.size())
                         )),
                         why: None,
+                        unload_there: None,
                         detail: None,
                     },
                     Err((why, detail)) => LayForm {
@@ -866,6 +871,7 @@ pub(crate) async fn column(
                         digest: String::new(),
                         total: None,
                         why: Some(why),
+                        unload_there: None,
                         detail,
                     },
                 },

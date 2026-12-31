@@ -17,8 +17,8 @@
 //! written by the loop, from a `state.write`, its entry drawn in the State
 //! lane's entries card ([`entries`]); a row the loop asked to add, change or
 //! remove; and every other event, which says what the state keeps of it by
-//! the election its run was loaded with ([`Kept`]). The caught mark arrives
-//! with WeaverAgent's filter (act f).
+//! the election its run was loaded with ([`Kept`]). The caught mark is not
+//! built yet (act f).
 //!
 //! What each kind is read for is Spec 6.5's table, from WeaverAgent's
 //! `weaver-trace-Spec` section 3. A member the record lacks is `None`, which

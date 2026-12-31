@@ -27,11 +27,12 @@ use crate::store::schema::{
 };
 use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_schema::{
-    FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID,
+    FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, LOADED, NEW_AGENT_SAID,
     NEW_PATH, NO_SUCH_PART, NONE_LAID, NONE_STAGED, NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE,
     REFUSED_NOW, RULES_IN_THE_FILE, SAVE_ACT, STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH,
     TRANSLATES, UNREADABLE,
 };
+use crate::surfaces::cycle_tables::UNLOAD_THERE;
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::{Fixed, NOT_GRANTED};
 use crate::surfaces::tables_refused::QUERY_FORMS;
@@ -1858,6 +1859,8 @@ async fn an_answer_outlives_the_page_it_could_not_be_drawn_on() {
 /// only where a form is unsaved, and the refused lay's page names none. A
 /// refused lay's page and a lay's answer each name the column's own
 /// address (`data-page`).
+/// Measured 2026-12-31: in `cycle_schema::column`, leave the link out, and
+/// "unload it first" leads nowhere; draw it for every reason or none.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[cfg(feature = "schema")]
@@ -1904,6 +1907,17 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
         page.contains("<button type=\"submit\" class=\"verb\">Lay the schema</button>"),
         "{page}"
     );
+
+    // A loaded agent's reason leads to the page that can unload it.
+    let stands = "UPDATE agent SET load_state = $2 WHERE agent_id = $1";
+    let there = format!(r#"</span> <a href="/agents/{karl}">{UNLOAD_THERE}</a></form>"#);
+    for (state, leads) in [("idle", true), ("unloaded", false)] {
+        let set = sqlx::query(stands).bind(karl.as_str()).bind(state);
+        set.execute(&s.pool).await.unwrap();
+        let (_, _, page) = plain(&r, "GET", &overview, None, &bea).await;
+        assert_eq!(page.contains(LOADED), leads, "{state}: {page}");
+        assert_eq!(page.contains(&there), leads, "{state}: {page}");
+    }
 
     // Not the page's read: 409, said under Refused here, nothing asked.
     let (status, _, page) = plain(
@@ -1995,6 +2009,7 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
         page.contains(&disabled("Lay the schema", "schema-lay-why", LAID)),
         "{page}"
     );
+    assert!(!page.contains(UNLOAD_THERE), "no other reason leads there");
     let (status, headers, body) = plain(
         &r,
         "POST",
@@ -2117,7 +2132,8 @@ async fn the_page_of_rows_reads_what_the_column_saves_and_stages() {
 /// words, the form kept.
 ///
 /// Perturbation (measured 2026-12-30): in `schema_edit::table_of`, read the
-/// form's key alone, and the saved table is keyed by one column.
+/// form's key alone, and the saved table is keyed by one column. In the form's
+/// template, leave a cell without its name.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -2157,6 +2173,17 @@ async fn a_table_save_of_a_two_column_key_lands() {
             && !page.contains("name=\"key2\" value=\"\" checked"),
         "{page}"
     );
+    // Beside its control each cell says its own name where the headings are
+    // not drawn: the saved columns' and the one to add.
+    let columns = page
+        .split("<table class=\"schema-columns\">")
+        .nth(1)
+        .unwrap();
+    let columns = columns.split("</table>").next().unwrap();
+    for said in ["Name", "Type", "Required", "Key", "Second key", "About"] {
+        let cells = columns.matches(&format!("data-said=\"{said}\"")).count();
+        assert_eq!(cells, 4, "{said}: {columns}");
+    }
 
     let posted = Some(form(3, "1"));
     let (status, _, page) = plain(&r, "POST", &at(&r, TABLE_PATH), posted, &bea).await;

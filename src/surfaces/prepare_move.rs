@@ -92,6 +92,8 @@ pub mod why {
     pub const UNPROVED: &str = "A named query does not prove.";
     /// The file is refused by the frame's rule.
     pub const LAY_REFUSED: &str = "The schema's frame is refused.";
+    /// The version staged is the one laid.
+    pub const LAID: &str = "This agent's schema is laid.";
     /// Another version is laid already.
     pub const LAID_OTHER: &str = "Another version is laid: a changed schema is a new agent.";
     // What an install's gathering and its misfit say, the tables' install's
@@ -341,6 +343,16 @@ pub(crate) async fn move_view(
         None => Some(why::NOT_READ),
     };
     let lay = match lay_prepared(store, id).await? {
+        // A form that was drawn before may still ask it again, and the agent
+        // then answers that it stands.
+        Ok(_) if laid.is_some() => MoveButton {
+            offered: false,
+            why: why::LAID,
+            total: None,
+            detail: None,
+            read: String::new(),
+            digest: String::new(),
+        },
         Ok((lay, named)) => MoveButton {
             offered: false,
             why: "",

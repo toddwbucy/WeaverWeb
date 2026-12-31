@@ -14113,7 +14113,8 @@ the agent, audited as the other operator writes are:
   and asks too. The marks themselves stay. **A run whose words a later conversation needs is asked
   about in the same way**, and the page names those that do (section 7.13). **The drop's own
   transaction looks again**, as a pack's deletion does: where a conversation began since, or one
-  went on that had not said yet what it stands under, nothing is dropped, 409.
+  went on that had not said yet what it stands under, nothing is dropped, 409. It looks also where
+  no program is beside Weaver Web and the person was asked nothing.
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -14613,10 +14614,12 @@ agent still keeps its save point, and that letting go of it needs a newer agent.
 holds and which is the first and the last, how many of their turns are marked, whether its file is
 missing, and which later conversations need it. The answer carries a word for just that, and where
 it is no longer so the person is asked anew. From before the counting until the deletion is done its
-runs take no mark. **Step 1 looks again, inside its transaction**: where the file turned missing or
-came back since, where a conversation began, or where one went on that had neither opened its
-instructions nor begun a turn, nothing is deleted, 409, and the page says so with the outcome
-`failed`. What begins after step 1 began after the deletion.
+runs take no mark. **Step 1 looks again, inside its transaction**: where the pack's row was told
+since that its file is missing or there again, where a conversation began, or where one went on that
+had neither opened its instructions nor begun a turn, nothing is deleted, 409, and the page says so
+with the outcome `failed`. **It reads the row and not the file**, as the question did, so a file
+that went and that no check has seen yet stops no deletion: its person asked for it to go. What
+begins after step 1 began after the deletion.
 
 **A pack may hold the run whose `load` carries a prompt that later runs stand under.** Without it no
 turn of those runs can be replayed. So the page that deletes a pack, or drops such a run, says so

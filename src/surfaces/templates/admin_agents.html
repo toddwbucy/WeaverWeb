@@ -21,6 +21,7 @@
     </tbody>
   </table>
   </div>
+  {%- if rows.is_empty() %}<footer>No agent is in use.</footer>{% endif %}
 </section>
 {%- if !retired.is_empty() %}
 <details class="loop-box" id="retired"><summary>{{ retired.len() }} retired</summary>

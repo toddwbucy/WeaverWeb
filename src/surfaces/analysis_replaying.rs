@@ -579,7 +579,7 @@ impl Page {
                 _ if ended.talks() => "The last talk that was played on from here has ended. The agent remembers nothing of it.".to_owned(),
                 Some(outcome) if ended.plays_on() => format!("The last talk from here was not opened. {}", said_of(outcome).1),
                 Some(outcome) => format!("The last replay: {}", said_of(outcome).1),
-                None => "The last replay was unloaded before this server heard how it came out. Its conversation on the Analysis tab says what its trace holds.".to_owned(),
+                None => "The last replay was unloaded before this server heard how it came out. Open it among the agent's conversations to read what its trace holds.".to_owned(),
             });
         }
         Ok((row, view))

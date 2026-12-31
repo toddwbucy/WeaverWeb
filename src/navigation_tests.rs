@@ -326,6 +326,11 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
 /// count at the top. One line under the Agents list opens it, with its
 /// alerts on its own row and its page behind it, for an admin and for one
 /// who holds a grant alone; the register folds its rows the same way.
+///
+/// Perturbations (each measured 2026-12-31): count a retired agent's
+/// alerts; leave it in the Agents list; leave it in `standing_agents`,
+/// which Analysis reads; leave it in the grants page's pick; leave it in
+/// the register's first table.
 #[tokio::test]
 async fn a_retired_agent_is_in_no_working_list_and_one_line_opens_it() {
     let Some(rig) = rig().await else {

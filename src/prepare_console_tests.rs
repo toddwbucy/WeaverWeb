@@ -128,10 +128,7 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         answer.contains(&format!("/claude/turns/{turn}?page=prepare\"")),
         "{answer}"
     );
-    assert!(
-        answer.contains("asked from the database page"),
-        "{answer}"
-    );
+    assert!(answer.contains("asked from the database page"), "{answer}");
     let facts = facts_of(&claude.seen());
     assert!(
         facts.contains("Asked from: the Prepare state page."),

@@ -179,6 +179,16 @@ async fn a_game_is_listed_as_the_program_reads_it() {
     let hers = listed(&o, &eve).await;
     lacks(&hers, &["plum_spoon", "karl", "example, of"]);
     holds(&hers, &["No game is here yet."]);
+
+    // A retired agent's games leave the list, and the address of each still
+    // answers (Spec 2.8; the operator's word of 2026-12-31).
+    sqlx::query("UPDATE agent SET gate_state = 'revoked', admin_state = 'revoked'")
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+    lacks(&listed(&o, &o.bea_session).await, &["plum_spoon"]);
+    let (status, page) = opened(&o, RUNS[0], "", false).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
 }
 
 async fn opened(o: &Operated, run: &str, query: &str, polled: bool) -> (StatusCode, String) {

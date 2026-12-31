@@ -1326,6 +1326,9 @@ fn a_key_names_a_table_or_a_part_of_one() {
 /// disabled with their reason, and a post of either is refused with no
 /// record and nothing sent: 409, and Seed 403 while Install state is
 /// switched off, which its reason says.
+///
+/// Perturbations (each measured 2026-12-31): offer Install prompt over a
+/// laid schema; take its post there; drop the check in Seed's `prepared`.
 #[tokio::test]
 async fn once_laid_neither_seed_nor_the_prompt_alone_is_sent() {
     let Some(mut o) = rigged().await else {
@@ -1349,8 +1352,8 @@ async fn once_laid_neither_seed_nor_the_prompt_alone_is_sent() {
     let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
 
-    // **Before the lay both stand**, staged or not: nothing is replaced
-    // but a prompt and entries.
+    // **Before the lay both stand**, the switch on or off: nothing is
+    // replaced but a prompt and entries.
     for app in [&off, &on] {
         let said = read_as(&o, app, &prepare).await;
         assert!(said.contains(&button("Seed")), "{said}");

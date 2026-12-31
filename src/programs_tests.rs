@@ -551,3 +551,31 @@ async fn an_owner_finds_their_programs_with_the_agent_away_and_with_no_right() {
     let page = read("/agents", &o.ada_session).await;
     assert!(!page.contains(&program), "no program of theirs: {page}");
 }
+
+/// **A retired agent's program is in no list a person works from** (Spec
+/// 2.8; the operator's word of 2026-12-31): its owner's list of programs
+/// that cannot talk now names it while the agent stands, and leaves it out
+/// once the agent is retired, since no right brings one back.
+#[tokio::test]
+async fn a_retired_agents_program_leaves_its_owners_list() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let ag = agent(s, "one").await;
+    let (bea, session) = signed_in(&app, s, &mut authenticator(), "bea").await;
+    host_grant(s, &bea, "operator", Some(&ag)).await;
+    let made = [("name", "example"), ("day_most", "5")];
+    let (status, _, shown) = post(&app, &format!("/agents/{ag}/programs"), &made, &session).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    let removed = crate::host::grant_remove(s, &bea, "operator", Some(&ag), None).await;
+    assert!(removed.ok, "{}", removed.value);
+    let without = async || s.programs_without_a_right(&bea).await.unwrap().len();
+    assert_eq!(without().await, 1);
+    sqlx::query("UPDATE agent SET gate_state = 'revoked', admin_state = 'revoked'")
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(without().await, 0);
+}

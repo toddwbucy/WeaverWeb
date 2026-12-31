@@ -23,7 +23,7 @@
     </tbody>
   </table>
   </div>
-  {% if rows.is_empty() %}<footer>{% if admin %}No agent yet.{% else %}You hold no grant on an agent that is in use.{% endif %}</footer>{% endif %}
+  {% if rows.is_empty() %}<footer>{% if admin && retired.is_empty() %}No agent yet.{% else if admin %}No agent is in use.{% else %}You hold no grant on an agent that is in use.{% endif %}</footer>{% endif %}
 </section>
 {%- if !retired.is_empty() %}
 <details class="loop-box" id="retired"><summary>{{ retired.len() }} retired</summary>

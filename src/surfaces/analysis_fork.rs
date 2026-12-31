@@ -99,6 +99,7 @@ impl Forked {
             marks: String::new(),
             here: open,
             fork: true,
+            stands: false,
         };
         let shown = if open { turns.len() } else { 1 };
         let rows = turns.iter().take(shown).enumerate().map(|(n, t)| {
@@ -115,6 +116,7 @@ impl Forked {
                 marks: list.on(run, &t.turn).unwrap_or_default(),
                 here: here == Some(n),
                 fork: true,
+                stands: false,
             }
         });
         let rows: Vec<TurnRow> = rows.collect();
@@ -138,7 +140,7 @@ fn day(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
 }
 
 /// "Fork, 31 December".
-fn fork_of(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
+pub(super) fn fork_of(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
     at.map_or("Fork".to_owned(), |at| format!("Fork, {}", day(at, now)))
 }
 

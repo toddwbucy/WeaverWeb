@@ -14,6 +14,7 @@ use tokio::time::Instant;
 
 use super::analysis::{Seams, WAITS};
 use super::analysis_marks::{Asks, Judged, Mine, Pressed, Words, called, were_shown};
+use super::analysis_plan::REPLAY;
 use super::gate::Session;
 use crate::analysis::{Failed, MarkKind};
 use crate::conversations::Conversation;
@@ -29,6 +30,9 @@ const GONE: &str = "This mark was taken back or replaced in another window, so t
 /// Said of a conversation whose trace is on its way out.
 const GOING: &str =
     "The trace of this conversation is being dropped, so it takes no more marks. Nothing is saved.";
+
+/// Said to a page drawn before the box below the marks came.
+const NOT_BY_A_MARK: &str = "A turn is replayed by the button under the marks, which makes this mark itself. Load this page again to see it.";
 
 /// Said where a box was written in another window since its page was drawn.
 fn written_meanwhile(unseen: &[(String, String)]) -> String {
@@ -75,6 +79,8 @@ struct Desk<'a> {
     person: &'a Session,
     /// What the form carries of the words that its question showed.
     shown: Option<&'a str>,
+    /// The press begins a replay, and no other makes the mark for one.
+    replays: bool,
 }
 
 /// **What a form asks for, done**, or none where it names no act or no mark
@@ -102,7 +108,6 @@ pub(super) async fn press(
         .iter()
         .find_map(|(name, act)| Some((*act, form.get(*name)?)))?;
     let asked = kind(asked)?;
-    let open = form.get("open").and_then(kind);
     let desk = Desk {
         seams,
         id,
@@ -110,40 +115,87 @@ pub(super) async fn press(
         turn,
         person,
         shown: form.get("shown").map(String::as_str),
+        replays: false,
     };
-    let sent = open.map_or_else(Default::default, |open| Words::sent(open, form));
-    let changed = sent.1.clone();
-    let mut pressed = Pressed::default();
-    let done = desk.done(act, asked, open, kinds, sent, &mut pressed).await;
-    let status = match done {
-        Ok(()) if pressed.failed.is_some() => StatusCode::CONFLICT,
-        Ok(()) => StatusCode::OK,
-        Err(lost) => {
-            let (status, said) = match lost {
-                Lost::Program(failed @ Failed::Refused { .. }) => {
-                    (StatusCode::CONFLICT, failed.said())
+    Some(desk.press(act, asked, kinds, form).await)
+}
+
+/// **The mark that a replay needs, made or taken back** by the press that
+/// begins one and by no other: whether a line was written for it. One that the
+/// person made before stands already, and one that has words by now stays.
+pub(super) async fn replay_mark(
+    seams: &Seams,
+    id: &AgentId,
+    conversation: &Conversation,
+    turn: &str,
+    person: &Session,
+    stands: bool,
+) -> Result<bool, String> {
+    let kinds = seams.program.mark_kinds().await.map_err(|e| e.said())?;
+    let kind = kinds.iter().find(|kind| kind.mark == REPLAY);
+    let kind = kind.ok_or("The analysis program knows no mark for a replay.")?;
+    let desk = Desk {
+        seams,
+        id,
+        conversation,
+        turn,
+        person,
+        shown: None,
+        replays: true,
+    };
+    let act = if stands { Act::Press } else { Act::Gone };
+    let (status, pressed) = desk.press(act, kind, &kinds, &HashMap::new()).await;
+    match pressed.failed {
+        None if status == StatusCode::OK => Ok(pressed.asks.is_none() && pressed.done.is_some()),
+        failed => Err(failed.unwrap_or_else(|| "The mark for a replay was not made.".to_owned())),
+    }
+}
+
+impl Desk<'_> {
+    /// The act done, or why not, with the words that came with it.
+    async fn press(
+        &self,
+        act: Act,
+        asked: &MarkKind,
+        kinds: &[MarkKind],
+        form: &HashMap<String, String>,
+    ) -> (StatusCode, Pressed) {
+        let kind = |mark: &String| kinds.iter().find(|kind| kind.mark == *mark);
+        let open = form.get("open").and_then(kind);
+        let sent = open.map_or_else(Default::default, |open| Words::sent(open, form));
+        let changed = sent.1.clone();
+        let mut pressed = Pressed::default();
+        let done = self.done(act, asked, open, kinds, sent, &mut pressed).await;
+        let status = match done {
+            Ok(()) if pressed.failed.is_some() => StatusCode::CONFLICT,
+            Ok(()) => StatusCode::OK,
+            Err(lost) => {
+                let (status, said) = match lost {
+                    Lost::Program(failed @ Failed::Refused { .. }) => {
+                        (StatusCode::CONFLICT, failed.said())
+                    }
+                    Lost::Program(failed) => (StatusCode::SERVICE_UNAVAILABLE, failed.said()),
+                    Lost::Going => (StatusCode::CONFLICT, GOING.to_owned()),
+                    Lost::Disk(e) => {
+                        tracing::error!("a mark was not written: {}", e.kind());
+                        (StatusCode::SERVICE_UNAVAILABLE, NOT_WRITTEN.to_owned())
+                    }
+                };
+                // What was typed and is not kept stays where it was typed.
+                if let Some(open) = open {
+                    let lost = pressed.done.is_none() && !changed.is_empty();
+                    pressed.unsaved = Some(changed).filter(|_| lost);
+                    pressed.open = Some(open.mark.clone());
                 }
-                Lost::Program(failed) => (StatusCode::SERVICE_UNAVAILABLE, failed.said()),
-                Lost::Going => (StatusCode::CONFLICT, GOING.to_owned()),
-                Lost::Disk(e) => {
-                    tracing::error!("a mark was not written: {}", e.kind());
-                    (StatusCode::SERVICE_UNAVAILABLE, NOT_WRITTEN.to_owned())
-                }
-            };
-            // What was typed and is not kept stays where it was typed.
-            if let Some(open) = open {
-                let lost = pressed.done.is_none() && !changed.is_empty();
-                pressed.unsaved = Some(changed).filter(|_| lost);
-                pressed.open = Some(open.mark.clone());
+                pressed.failed = Some(match pressed.done.take() {
+                    Some(kept) => format!("{kept} What you pressed was not done. {said}"),
+                    None => said,
+                });
+                status
             }
-            pressed.failed = Some(match pressed.done.take() {
-                Some(kept) => format!("{kept} What you pressed was not done. {said}"),
-                None => said,
-            });
-            status
-        }
-    };
-    Some((status, pressed))
+        };
+        (status, pressed)
+    }
 }
 
 /// The marks of one run, held to its record.
@@ -266,6 +318,10 @@ impl Desk<'_> {
             }
             // It stands already: its words are opened, and nothing is written.
             Act::Press | Act::Sure if stands => {}
+            Act::Press | Act::Sure if asked.mark == REPLAY && !self.replays => {
+                pressed.open = open.map(|open| open.mark.clone());
+                pressed.failed = Some(NOT_BY_A_MARK.to_owned());
+            }
             Act::Press | Act::Sure => {
                 let (mut taken, mut drops) = mine.moved_to(asked, kinds);
                 if own {

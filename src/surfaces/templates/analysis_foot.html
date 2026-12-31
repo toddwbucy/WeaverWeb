@@ -1,0 +1,22 @@
+{#- The foot of the Analysis tab (Spec 6.7): what stands on the agent and the way
+    back from it, or the keys where nothing does. -#}
+<div id="look-foot" class="look-foot"{% if swapped %} hx-swap-oob="true"{% endif %}>
+{%- if let Some(moves) = moves %}
+  <span>{{ moves.foot }}</span>
+  {%- if let Some(words) = moves.back %}
+  <form method="post" action="{{ to }}">
+    <input type="hidden" name="run" value="{{ of.run }}">
+    <input type="hidden" name="turn" value="{{ of.turn }}">
+    <input type="hidden" name="shown" value="{{ moves.shown }}">
+    {%- if let Some(why) = not %}
+    <span id="look-back-why">{{ why }}</span>
+    <button type="submit" name="act" value="again" disabled aria-describedby="look-back-why">{{ words }}</button>
+    {%- else %}
+    <button type="submit" name="act" value="again">{{ words }}</button>
+    {%- endif %}
+  </form>
+  {%- endif %}
+{%- else %}
+  <span>Keys: Up and Down go to another turn, N writes a note, Escape leaves a box.</span>
+{%- endif %}
+</div>

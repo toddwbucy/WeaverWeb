@@ -7,9 +7,10 @@
 //! list alone is the catalog's ([`crate::conversations`]).
 //!
 //! **On the right are the marks** ([`super::analysis_marks`]), which a press
-//! makes ([`super::analysis_press`]), and whether a turn marked Replay can be
-//! replayed ([`super::analysis_plan`]). The page starts no replay and asks the
-//! agent nothing, so it works for an agent that is unloaded, away or retired.
+//! makes ([`super::analysis_press`]), and below them the box that replays the
+//! turn or takes it anew ([`super::analysis_fork_box`]). The page asks the agent
+//! nothing before a press there, so it works for an agent that is unloaded,
+//! away or retired.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -29,8 +30,8 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use super::analysis_fork::{self, Forked};
+use super::analysis_fork_box::{self, Here, Of, Refused};
 use super::analysis_marks::{Judged, Listed as Marked, MarksView, Pressed};
-use super::analysis_plan::{Planned, planned};
 use super::analysis_press::{every, judged_of, press};
 use super::analysis_turn::{Act, Exchange, RunLine, Standing, TurnView};
 use super::gate::{Policy, Session};
@@ -45,7 +46,6 @@ use crate::replay_ask::Replays;
 use crate::store::catch::{Looked, RunRow};
 use crate::store::program_messages::EITHER;
 use crate::store::{AgentId, Store};
-use crate::trace_facts::ReplayKind;
 
 /// **The pages drawn at once.** A page holds its answers while it reads them,
 /// each as large as the program may give, so this bounds the memory they take.
@@ -69,7 +69,7 @@ const NONE_CHECKED: &str = "The marks in this list are not checked against their
 const NOT_ITS_TURN: &str = "This conversation holds no such turn.";
 
 /// The template's own filter: a text of the trace made plain.
-mod filters {
+pub(super) mod filters {
     pub fn plain(text: &str, _: &dyn askama::Values) -> askama::Result<String> {
         Ok(crate::surfaces::unshown::plain(text))
     }
@@ -94,6 +94,11 @@ pub struct Seams {
 }
 
 impl Seams {
+    /// The link's server half, where the page has one.
+    pub(super) fn asker(&self) -> Option<&Listener> {
+        self.asker.as_ref()
+    }
+
     pub fn new(policy: Policy, program: Program, trace_store: PathBuf, marks: Marks) -> Seams {
         Seams {
             policy,
@@ -127,7 +132,8 @@ pub fn routes(seams: Seams, asker: Listener) -> Router<Store> {
         ..seams
     };
     let marking = seams.clone();
-    super::analysis_replaying::routes(seams.clone(), asker)
+    super::analysis_replaying::routes(seams.clone(), asker.clone())
+        .merge(super::analysis_fork_box::routes(seams.clone(), asker))
         .merge(super::analysis_home::routes(seams.clone()))
         .route(
             "/workbench/analysis/{agent}",
@@ -165,9 +171,16 @@ pub fn routes(seams: Seams, asker: Listener) -> Router<Store> {
 
 /// The conversation and the turn that are asked for.
 #[derive(Deserialize)]
-struct Ask {
-    run: Option<String>,
-    turn: Option<String>,
+pub(super) struct Ask {
+    pub run: Option<String>,
+    pub turn: Option<String>,
+}
+
+/// **What a press left to say on the whole page**, with the page's status.
+pub(super) enum Left {
+    Nothing,
+    Mark(StatusCode, Pressed),
+    Fork(StatusCode, Refused),
 }
 
 /// One conversation of the list.
@@ -192,14 +205,34 @@ pub(super) struct TurnRow {
     pub here: bool,
     /// It is a turn of a fork, which stands under the turn that it left.
     pub fork: bool,
+    /// It is the first of the fork that stands on the agent, whose row is
+    /// drawn again while that moves.
+    pub stands: bool,
 }
 
 /// **A turn that is drawn**: the open one, or it and the fork that left it.
-struct Pane {
+pub(super) struct Pane {
     /// Which of the two it is.
-    side: Option<String>,
-    turn: TurnView,
-    standing: Standing,
+    pub side: Option<String>,
+    pub turn: TurnView,
+    pub standing: Standing,
+    /// It is the fork's, beside the turn that it left.
+    pub new: bool,
+    /// What stands here while there is no turn to draw.
+    pub waits: Option<&'static str>,
+}
+
+impl Pane {
+    /// The fork's side, with nothing in it yet.
+    pub fn new(side: String) -> Pane {
+        Pane {
+            side: Some(side),
+            turn: TurnView::default(),
+            standing: Standing::default(),
+            new: true,
+            waits: None,
+        }
+    }
 }
 
 #[derive(Template)]
@@ -220,8 +253,10 @@ struct AnalysisPage {
     said: Vec<String>,
     unchecked: Option<&'static str>,
     go: Go,
-    /// The right column, where a turn is open.
+    /// The marks, where a turn is open, and the box below them.
     side: Option<Side>,
+    fork: String,
+    foot: String,
     swapped: bool,
 }
 
@@ -230,11 +265,6 @@ struct AnalysisPage {
 #[template(path = "analysis_marks.html")]
 struct Side {
     to: String,
-    /// The page of a replay up to the open turn.
-    replay_to: String,
-    /// The page on which the talk goes on from the open turn, where the
-    /// agent's appliance takes that and a person's message stands there.
-    play_on: Option<String>,
     run: String,
     turn: String,
     marks: MarksView,
@@ -288,7 +318,7 @@ async fn page(
     let Ok(_place) = place else {
         return no_place();
     };
-    whole_page(store, seams, session, id, ask, None).await
+    whole_page(store, seams, session, id, ask, Left::Nothing).await
 }
 
 pub(super) fn no_place() -> Response {
@@ -385,31 +415,23 @@ async fn mark(
             run: Some(run.clone()),
             turn: Some(turn.clone()),
         };
-        return Ok(whole_page(store, seams, session, id, ask, Some((status, pressed))).await);
+        let left = Left::Mark(status, pressed);
+        return Ok(whole_page(store, seams, session, id, ask, left).await);
     }
-    let open = [&conversation];
-    let beside = marks_of(&store, seams, &id, &kinds, &open, Some(turn)).await;
-    let Beside {
-        judged, list, plan, ..
-    } = beside;
-    let mut side = Side::of(seams, &id, run, turn, &list);
+    // The marks of the conversation that a fork left are held to its trace too,
+    // as the whole page holds them.
+    let left = match of.as_ref().map(std::slice::from_ref) {
+        Some(of) => conversations::called(&store, &id, of).await,
+        None => Ok(Vec::new()),
+    };
+    let left = left.map_err(fault)?;
+    let open: Vec<&Conversation> = std::iter::once(&conversation).chain(&left).collect();
+    let Beside { judged, list, .. } = marks_of(seams, &id, &kinds, &open).await;
+    let mut side = Side::of(&id, run, turn, &list);
     if let Some(of) = &of {
         side.marked = marked_words(list.marked(of));
     }
     side.marks = drawn(&kinds, judged, turn, &session, None, pressed);
-    side.marks.plan = plan;
-    if side.play_on.is_some() {
-        // The mark is kept already, so a read that fails takes nothing back.
-        // The page of playing on judges the turn itself.
-        match read_turn(&store, seams, &id, &conversation, turn).await {
-            Ok(Ok((_, exchange))) => side.taken_anew(Some(&exchange)),
-            Ok(Err(Failed::Refused { .. })) => side.taken_anew(None),
-            Ok(Err(failed)) => {
-                tracing::warn!("{id}: a marked turn was not read: {}", failed.said())
-            }
-            Err(e) => tracing::error!("{id}: a marked turn was not read: {e:#}"),
-        }
-    }
     side.swapped = true;
     Ok(answered(status, side.render()))
 }
@@ -421,45 +443,25 @@ fn answered(status: StatusCode, html: askama::Result<String>) -> Response {
     }
 }
 
-/// The page on which the talk goes on from the turn, where the agent's
-/// appliance takes that and the turn is not the conversation's first. A run
-/// that was itself played on is told by its name, before its start is read.
-pub(super) fn play_on(seams: &Seams, id: &AgentId, run: &str, turn: &str) -> Option<String> {
-    let takes = seams.asker.as_ref()?.takes_play_on(id) == Some(true);
-    (takes && ReplayKind::named(run).is_none())
-        .then(|| super::analysis_replaying::to_play_on(id, run, turn))
-        .flatten()
-}
-
-/// The page of a replay up to the turn, where the agent's appliance takes one.
+/// The tab at the turn, where the agent's appliance takes a replay and the box
+/// below the marks can so be used.
 pub(super) fn replay(seams: &Seams, id: &AgentId, run: &str, turn: &str) -> Option<String> {
-    let asker = seams.asker.as_ref()?;
-    super::analysis_replay::not_offered(asker, id)
-        .is_none()
-        .then(|| super::analysis_replaying::to(id, run, turn))
+    let none = super::analysis_replay::not_offered(seams.asker()?, id);
+    none.is_none()
+        .then(|| address(id.as_str(), run, Some(turn)))
 }
 
 impl Side {
     /// The column with nothing in it yet.
-    fn of(seams: &Seams, id: &AgentId, run: &str, turn: &str, list: &Marked) -> Side {
+    fn of(id: &AgentId, run: &str, turn: &str, list: &Marked) -> Side {
         Side {
-            play_on: play_on(seams, id, run, turn),
             to: format!("/workbench/analysis/{}/mark", id.as_str()),
-            replay_to: super::analysis_replaying::to(id, run, turn),
             run: run.to_owned(),
             turn: turn.to_owned(),
             marks: MarksView::default(),
             here: list.on(run, turn).unwrap_or_default(),
             marked: marked_words(list.marked(run)),
             swapped: false,
-        }
-    }
-
-    /// **Playing on is offered where a person wrote the turn's message**: where
-    /// nobody did, or the turn cannot be read, there is none to take anew.
-    fn taken_anew(&mut self, turn: Option<&Exchange>) {
-        if turn.and_then(Exchange::typed).is_none() {
-            self.play_on = None;
         }
     }
 }
@@ -480,9 +482,8 @@ fn drawn(
 }
 
 /// **What the marks file says beside the open turn**: the marks of its
-/// conversation, held to the trace; what the list says of every one, by the
-/// file alone but for those that are open; and the plan of a replay, where the
-/// turn is marked so.
+/// conversation, held to the trace, and what the list says of every one, by
+/// the file alone but for those that are open.
 struct Beside {
     judged: Result<Vec<Judged>, Failed>,
     list: Marked,
@@ -491,7 +492,6 @@ struct Beside {
     unread: bool,
     /// Whether `list` holds the marks of what is open to its trace.
     held: bool,
-    plan: Option<Planned>,
 }
 
 impl Beside {
@@ -501,7 +501,6 @@ impl Beside {
             list: Marked::default(),
             unread: true,
             held: false,
-            plan: None,
         }
     }
 }
@@ -509,12 +508,10 @@ impl Beside {
 /// `open` begins with the one whose turn is open, and holds the conversation
 /// that it left where that is a fork.
 async fn marks_of(
-    store: &Store,
     seams: &Seams,
     id: &AgentId,
     kinds: &[MarkKind],
     open: &[&Conversation],
-    turn: Option<&str>,
 ) -> Beside {
     let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
     let file = match file {
@@ -534,7 +531,6 @@ async fn marks_of(
             list: Marked::of(kinds, all.iter()),
             unread,
             held: false,
-            plan: None,
         };
     };
     let judged = judged_of(seams, id, conversation, file.path()).await;
@@ -552,18 +548,11 @@ async fn marks_of(
     let whole = |run: &str| told.contains_key(run) || judged.is_ok() && conversation.run == run;
     let rest = all.iter().filter(|j| !whole(&j.mark.run));
     let list = Marked::of(kinds, rest.chain(of_open));
-    let plan = match (&judged, turn) {
-        (Ok(judged), Some(turn)) => {
-            planned(store, seams, id, conversation, turn, file.path(), judged).await
-        }
-        _ => None,
-    };
     Beside {
         held,
         judged,
         list,
         unread,
-        plan,
     }
 }
 
@@ -763,13 +752,13 @@ pub(super) async fn marks_listed(seams: &Seams, id: &AgentId) -> Result<Marked, 
 }
 
 /// The page, with what a press left to say.
-async fn whole_page(
+pub(super) async fn whole_page(
     store: Store,
     seams: &Seams,
     session: Session,
     id: AgentId,
     ask: Ask,
-    pressed: Option<(StatusCode, Pressed)>,
+    left: Left,
 ) -> Response {
     let agent = id.as_str().to_owned();
     let read = async {
@@ -779,7 +768,7 @@ async fn whole_page(
             .ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
         let admin = store.is_admin(&session.person_id).await?;
         let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
-        let drawn = draw(&store, seams, &id, &ask, &session, pressed).await?;
+        let drawn = draw(&store, seams, &id, &ask, &session, left).await?;
         Ok::<_, anyhow::Error>((row, admin, chrome, drawn))
     };
     let (row, admin, chrome, drawn) = match read.await {
@@ -802,6 +791,8 @@ async fn whole_page(
         unchecked: drawn.unchecked,
         go: drawn.go,
         side: drawn.side,
+        fork: drawn.fork,
+        foot: drawn.foot,
         swapped: false,
     };
     answered(drawn.status, page.render())
@@ -819,9 +810,11 @@ struct Drawn {
     unchecked: Option<&'static str>,
     go: Go,
     side: Option<Side>,
+    fork: String,
+    foot: String,
 }
 
-/// **The main button where there is no turn to go to**, with its reason.
+/// **The way on where there is no turn to go to**, with its reason.
 fn no_next(why: &str) -> Go {
     Go::Held {
         words: NEXT,
@@ -836,7 +829,7 @@ async fn draw(
     id: &AgentId,
     ask: &Ask,
     person: &Session,
-    pressed: Option<(StatusCode, Pressed)>,
+    left: Left,
 ) -> anyhow::Result<Drawn> {
     let agent = id.as_str();
     // **A fork stands under the conversation that it left**, so that is what
@@ -948,7 +941,6 @@ async fn draw(
             list: Marked::default(),
             unread: false,
             held: false,
-            plan: None,
         },
         // A trace that could not be read holds no mark to it either.
         false => {
@@ -956,8 +948,7 @@ async fn draw(
             let of_open = fork.map(|fork| &fork.fork.trace).into_iter();
             let of_open: Vec<&Conversation> =
                 of_open.chain(open.filter(|_| turns.is_some())).collect();
-            let turn = picked.map(|turn| turn.turn.as_str());
-            marks_of(store, seams, id, &kinds, &of_open, turn).await
+            marks_of(seams, id, &kinds, &of_open).await
         }
     };
     let Beside {
@@ -965,19 +956,49 @@ async fn draw(
         list,
         unread,
         held,
-        plan,
     } = beside;
     let (mut side, mut heading, mut panes) = (None, None, Vec::new());
+    let (mut pressed, mut refused) = (Pressed::default(), None);
+    match left {
+        Left::Nothing => {}
+        // One that is of no turn here has its own status and sentence.
+        Left::Mark(of_press, of) if picked.is_some() => (status, pressed) = (of_press, of),
+        Left::Mark(..) => {}
+        Left::Fork(of_press, of) => {
+            status = of_press;
+            match picked {
+                Some(_) => refused = Some(of),
+                None => {
+                    said.push(of.why);
+                    said.extend(of.words.map(|words| analysis_fork_box::you_typed(&words)));
+                }
+            }
+        }
+    }
+    let here = open.zip(among).zip(place);
+    let here = here.map(|((conversation, turns), place)| {
+        let own = in_fork.map_or(conversation, |fork| &fork.fork.trace);
+        Here {
+            of: Of::new(&own.run, turns, place),
+            conversation: own,
+            exchange: &turns[place],
+        }
+    });
+    let person_id = &person.person_id;
+    let beside =
+        analysis_fork_box::drawn(store, seams, id, person_id, here.as_ref(), refused, false);
+    let analysis_fork_box::Drawn {
+        side: fork_box,
+        foot,
+        new,
+        row: being_made,
+        run: standing_run,
+    } = beside.await?;
     if let (Some(conversation), Some(turn)) = (open, picked) {
         let own = in_fork.map_or(conversation, |fork| &fork.fork.trace);
-        let mut beside = Side::of(seams, id, &own.run, &turn.turn, &list);
+        let mut beside = Side::of(id, &own.run, &turn.turn, &list);
         beside.marked = marked_words(list.marked(&conversation.run));
-        let pressed = pressed.map_or(Pressed::default(), |(of_press, pressed)| {
-            status = of_press;
-            pressed
-        });
         beside.marks = drawn(&kinds, judged, &turn.turn, person, turn.no_mark(), pressed);
-        beside.marks.plan = plan;
         // **The first turn of a fork stands beside the one that it took anew**,
         // and those after it alone.
         let left = in_fork.filter(|_| place == Some(0));
@@ -999,6 +1020,8 @@ async fn draw(
                         side: Some(analysis_fork::as_it_was(began)),
                         turn: exchange.view(ran),
                         standing,
+                        new: false,
+                        waits: None,
                     });
                 }
                 Err(failed) => said.push(failed.said()),
@@ -1007,14 +1030,18 @@ async fn draw(
         let fork = in_fork.map(|fork| &fork.fork);
         match whole_turn(store, seams, id, own, fork, &turn.turn).await? {
             Ok((exchange, standing, ran)) => {
-                beside.taken_anew(Some(&exchange));
                 let mut view = exchange.view(ran);
                 if let (Some(was), Some(asked)) = (&typed, &view.asked) {
                     view.changed = super::changed_words::changed(was, asked);
                 }
                 let at = wall(turn.started_wall_ms);
+                let as_it_was = || new.as_ref().map(|_| analysis_fork::as_it_was(at));
                 panes.push(Pane {
-                    side: left.map(|_| analysis_fork::the_fork(at, now)),
+                    side: left
+                        .map(|_| analysis_fork::the_fork(at, now))
+                        .or_else(as_it_was),
+                    new: left.is_some(),
+                    waits: None,
                     turn: view,
                     // They are the conversation's, which stands beside it.
                     standing: match panes.is_empty() {
@@ -1023,13 +1050,13 @@ async fn draw(
                     },
                 });
             }
-            Err(failed) => {
-                beside.taken_anew(None);
-                said.push(failed.said());
-            }
+            Err(failed) => said.push(failed.said()),
         }
+        // The fork that stands, or is being made, beside the open turn.
+        panes.extend(new);
         side = Some(beside);
     }
+    let mut being_made = being_made;
     // **The turns of the open conversation as the list draws them**, each fork
     // under the turn that it left.
     let mut picks: Vec<TurnRow> = Vec::new();
@@ -1043,11 +1070,24 @@ async fn draw(
             marks: list.on(run, &t.turn).unwrap_or_default(),
             here: in_fork.is_none() && place == Some(n),
             fork: false,
+            stands: false,
         });
         for fork in forks.iter().filter(|fork| fork.under == n) {
             let is_open = in_fork.is_some_and(|f| f.fork.trace.run == fork.fork.trace.run);
             let here = place.filter(|_| is_open);
-            picks.extend(fork.rows(agent, &list, is_open, here, now));
+            let stands = Some(&fork.fork.trace.run) == standing_run.as_ref();
+            // One with no turn of its own yet has the row of what is being made.
+            if stands && fork.turns.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let mut rows = fork.rows(agent, &list, is_open, here, now);
+            if let Some(first) = rows.first_mut() {
+                first.stands = stands;
+            }
+            picks.extend(rows);
+        }
+        if in_fork.is_none() && place == Some(n) && !picks.iter().any(|row| row.stands) {
+            picks.extend(being_made.take());
         }
     }
     let at = open.and_then(|o| conversations.iter().position(|c| c.run == o.run));
@@ -1118,12 +1158,14 @@ async fn draw(
         },
         go,
         side,
+        fork: fork_box,
+        foot,
     })
 }
 
 /// **One turn read whole, with who sent it and what it ran on.** `fork` is the
 /// fork whose turn it is, where it is one's.
-async fn whole_turn(
+pub(super) async fn whole_turn(
     store: &Store,
     seams: &Seams,
     id: &AgentId,
@@ -1208,6 +1250,31 @@ async fn read_turns(
         }
     }
     Ok((turns, answer.of("between")?))
+}
+
+/// The turns of one conversation, in brief.
+pub(super) async fn turns_of(
+    seams: &Seams,
+    id: &AgentId,
+    conversation: &Conversation,
+) -> Result<Vec<Exchange>, Failed> {
+    let one = std::slice::from_ref(conversation);
+    let (mut turns, _) = read_turns(seams, id, one, &[], &[]).await?;
+    Ok(turns.remove(&conversation.run).unwrap_or_default())
+}
+
+/// A Replay mark by the person of `session`, as the press that begins a replay
+/// makes it.
+#[cfg(all(test, feature = "passkeys"))]
+pub(crate) async fn replay_mark_for_tests(
+    seams: &Seams,
+    id: &AgentId,
+    conversation: &Conversation,
+    turn: &str,
+    session: &Session,
+    stands: bool,
+) -> Result<bool, String> {
+    super::analysis_press::replay_mark(seams, id, conversation, turn, session, stands).await
 }
 
 /// What happened between two turns of a run.

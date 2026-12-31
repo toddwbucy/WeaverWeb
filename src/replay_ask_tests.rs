@@ -13,7 +13,6 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use crate::analysis_plan_tests::{THIRD, replayable};
-use crate::analysis_press_tests::{answered, form_of};
 use crate::analysis_tab_tests::{laid, talk_laid};
 use crate::conversations;
 use crate::grants_again_tests::lay_over;
@@ -27,7 +26,9 @@ use crate::link::replay_crossing::ReplayAsk;
 use crate::replay_ask::{Came, Named, Report, Seen, Step};
 use crate::replay_stream::{PART, Stream};
 use crate::store::AgentId;
+use crate::surfaces::analysis::replay_mark_for_tests;
 use crate::surfaces::analysis_replay::{Begin, begin, not_offered};
+use crate::surfaces::gate::Session;
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, bea_asker, operated_saying, records};
 use crate::{analysis_tests::installed, host};
@@ -50,10 +51,24 @@ pub(crate) async fn marked_over(test: &str, lines: &[&str]) -> Option<Operated> 
     let o = operated_saying(lines, &[capability::REPLAY]).await?;
     talk_laid(&o).await;
     laid(&o, 3, THIRD, &replayable(THIRD), "").await;
-    let press = form_of(THIRD, "t-2", &[("press", "replay")]);
-    let (status, _, page) = answered(&o, &o.bea_session, press).await;
-    assert!(status.is_success(), "{page}");
+    assert!(mark_replay(&o, THIRD, "t-2", true).await);
     Some(o)
+}
+
+/// bea's Replay mark on `turn`, made or taken back as the press that begins a
+/// replay does it: whether a line was written.
+pub(crate) async fn mark_replay(o: &Operated, run: &str, turn: &str, stands: bool) -> bool {
+    let agent = id(o);
+    let found = conversations::called(o.rig.store(), &agent, &[run.to_owned()]).await;
+    let session = Session {
+        session_id: 0,
+        person_id: o.bea.clone(),
+        name: "bea".to_owned(),
+        passkey_id: None,
+    };
+    let of = found.unwrap().remove(0);
+    let made = replay_mark_for_tests(&o.rig.analysis, &agent, &of, turn, &session, stands);
+    made.await.unwrap()
 }
 
 /// bea begins the replay of the marked turn.

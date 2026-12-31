@@ -1,0 +1,18 @@
+{#- What moves on the Analysis tab, read again (Spec 6.7): each part takes the
+    place of the one that stands, and one that is over goes. -#}
+{{ side|safe }}
+{{ foot|safe }}
+{%- match pane %}
+{%- when Some with (pane) %}
+{% include "analysis_pane.html" %}
+{%- when None %}
+{%- if !own %}
+<div id="look-new" hx-swap-oob="delete"></div>
+{%- endif %}
+{%- endmatch %}
+{%- match t %}
+{%- when Some with (t) %}
+{% include "analysis_row.html" %}
+{%- when None %}
+<a id="look-fork" hx-swap-oob="delete"></a>
+{%- endmatch %}

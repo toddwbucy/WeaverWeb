@@ -1,4 +1,4 @@
-// The Analysis tab's keys (Spec 6.7): Up and Down go to the turn before and after the open one, by
+// The Analysis tab's keys and its box of the fork (Spec 6.7): Up and Down go to the turn before and after the open one, by
 // the links the page itself draws; a number presses the mark that shows it, U takes the open mark
 // back and N goes to its note. In a field a key is the field's own, and Escape leaves it. A box that
 // is itself the focused thing and has more to show is scrolled by Up and Down.
@@ -6,16 +6,39 @@
 // While a press is on its way the boxes take no letter, since the answer draws them anew, and a
 // further press or link waits for that answer. Where the answer asks or refuses, or draws another mark
 // in the pressed button's place, it is let go. A
-// page that holds words which are not saved asks before it is left. This module sends nothing
-// itself, reads no text of a turn and keeps nothing.
+// page that holds words which are not saved asks before it is left.
+//
+// The button of the fork's box says what it does by the words that stand there, and the reason
+// beside it is the one for that. What the server takes the press for, it reads from the words
+// itself. This module sends nothing itself and keeps nothing.
 "use strict";
 (() => {
   const open = document.querySelector(".turn-pick.here");
   open?.scrollIntoView({ block: "nearest" });
   // The fork stands under the turn that it left where the page has no room beside it.
   document.querySelector(".pair > :last-child")?.scrollIntoView({ block: "nearest" });
+
+  const plain = (text) => text.replaceAll("\r\n", "\n");
+  const says = () => {
+    const box = document.querySelector("#look-fork-box textarea[data-was]");
+    const button = document.querySelector("#look-fork-box .try");
+    if (!box || !button) return;
+    const now = plain(box.value) === plain(box.dataset.was) ? "same" : "other";
+    button.textContent = button.dataset[now];
+    let can = true;
+    for (const why of document.querySelectorAll("#look-fork-box [data-why]")) {
+      why.hidden = why.dataset.why !== now;
+      can = can && why.hidden;
+    }
+    button.disabled = !can;
+  };
+  says();
+  document.addEventListener("input", (event) => {
+    if (event.target.closest("#look-fork-box")) says();
+  });
   const column = () => document.getElementById("look-marks");
   const boxes = () => [...(column()?.querySelectorAll("textarea") ?? [])];
+  const all = () => [...document.querySelectorAll(".look-side textarea:not([readonly])")];
 
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
@@ -48,7 +71,8 @@
   let asking = null;
   let next = null;
   let within = false;
-  let leaving = false;
+  // The form that is sent as a page of its own, whose words go with it.
+  let leaving = null;
   const ours = (event) => event.detail?.elt?.matches?.("#look-marks form");
   const answered = () => {
     asking = null;
@@ -80,22 +104,25 @@
     answered();
   });
   document.addEventListener("htmx:afterSettle", () => {
+    says();
     if (asking && !asking.isConnected) answered();
   });
   document.addEventListener("click", (event) => {
     if (!asking || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const to = event.target.closest?.("a[href], #look-marks button");
+    const to = event.target.closest?.("a[href], .look-side button, #look-foot button");
     if (!to) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     next = to;
   }, true);
   document.addEventListener("submit", (event) => {
-    if (event.target.closest("#look-marks") && !event.defaultPrevented) leaving = true;
+    if (!event.defaultPrevented) leaving = event.target;
   });
   window.addEventListener("beforeunload", (event) => {
-    if (leaving) return;
-    const typed = boxes().some((box) => box.value !== box.defaultValue);
-    if (typed || column()?.querySelector("form[data-unsaved]")) event.preventDefault();
+    const goes = leaving;
+    leaving = null;
+    const typed = all().some((box) => box.form !== goes && box.value !== box.defaultValue);
+    const unsaved = column()?.querySelector("form[data-unsaved]");
+    if (typed || (unsaved && unsaved !== goes)) event.preventDefault();
   });
 })();

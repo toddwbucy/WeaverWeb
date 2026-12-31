@@ -140,18 +140,18 @@ pub(crate) fn lacks(page: &str, none: &[&str]) {
     }
 }
 
-/// Where the main button leads.
+/// Where the foot's way on leads.
 fn next(page: &str) -> Option<String> {
-    let foot = &page[page.find(r#"id="bench-go""#).unwrap()..];
+    let foot = &page[page.find(r#"id="look-next""#).unwrap()..];
     let link = foot.split("href=\"").nth(1)?;
     Some(decoded(link.split('"').next()?))
 }
 
-/// **The tab opens on the newest conversation's first turn, and the main
-/// button goes through the turns** to the end of the list. Each conversation
+/// **The tab opens on the newest conversation's first turn, and the
+/// foot's button goes through the turns** to the end of the list. Each conversation
 /// says how many turns it holds, the newest first.
 ///
-/// Perturbations (measured 2026-12-30): list the oldest first; leave the main button on the open
+/// Perturbations (measured 2026-12-30): list the oldest first; leave the foot's button on the open
 /// turn; ask the open run alone, and the other says no count.
 #[tokio::test]
 async fn the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn() {

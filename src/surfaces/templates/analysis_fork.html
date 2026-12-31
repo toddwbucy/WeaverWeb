@@ -1,0 +1,39 @@
+{#- The box of the fork beside the open turn (Spec 6.7): the turn's own message,
+    one button, and one line on what goes on. The module of the page puts the
+    word on the button that fits the words, and shows the reason that fits them.
+    The words of a box stand after a newline, which a browser drops there. -#}
+<section class="fork" id="look-fork-box" aria-labelledby="look-fork-title"{% if let Some(again) = again %} hx-get="{{ again }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <h2 id="look-fork-title">{{ heading }}</h2>
+  <form method="post" action="{{ to }}">
+    <input type="hidden" name="run" value="{{ of.run }}">
+    <input type="hidden" name="turn" value="{{ of.turn }}">
+    {%- if unloads %}
+    <input type="hidden" name="unloads" value="yes">
+    {%- endif %}
+    {%- for line in said %}
+    <p class="goes">{{ line }}</p>
+    {%- endfor %}
+    {%- if let Some((words, was)) = words %}
+    <textarea aria-label="The message" autocomplete="off"{% if open %} name="words" data-was="{{ was }}"{% else %} readonly{% endif %}>
+{{ words }}</textarea>
+    {%- endif %}
+    {%- if let Some((button, can)) = button %}
+    <button type="submit" class="primary try" name="act" value="try"{% if open %} data-same="{{ REPLAY }}" data-other="{{ TRY }}"{% endif %}{% if !can %} disabled{% endif %}>{{ button }}</button>
+    {%- endif %}
+    {%- if let Some(why) = not.0 %}
+    <p class="goes" data-why="same">{{ why }}</p>
+    {%- endif %}
+    {%- if let Some(why) = not.1 %}
+    <p class="goes" data-why="other">{% if not.0.is_none() %}It can only be replayed as it was. {% endif %}{{ why }}</p>
+    {%- endif %}
+    {%- if let Some((line, failed)) = line %}
+    <p class="goes{% if *failed %} not-kept{% endif %}" role="status">{{ line }}</p>
+    {%- endif %}
+    {%- if let Some((words, href)) = link %}
+    <a class="btn" href="{{ href }}">{{ words }}</a>
+    {%- endif %}
+    {%- if let Some(small) = small %}
+    <small>{{ small }}</small>
+    {%- endif %}
+  </form>
+</section>

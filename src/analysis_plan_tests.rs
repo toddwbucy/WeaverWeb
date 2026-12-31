@@ -1,6 +1,6 @@
 //! conforms: web-a-replay-is-planned-and-not-started
 //!
-//! **The plan of a replay beside a marked turn** (Spec 6.7), and what a drop
+//! **The plan of a replay** (Spec 6.8), and what a drop
 //! says of a run's marks (Spec 7.11), against the analysis program itself
 //! and the made-up talk of `analysis_tab_tests`.
 
@@ -11,11 +11,13 @@ use crate::analysis_press_tests::{answered, form_of, kept, pressed, seams_of, st
 use crate::analysis_tab_tests::{FIRST, SECOND, chained, events, holds, lacks, laid, page};
 use crate::analysis_tab_tests::{talked, turn};
 use crate::passkeys_tests::authenticator;
+use crate::replay_ask_tests::{mark_replay, marked_over};
 use crate::trace_settings_tests::{catch_on, drop_records};
 use crate::verbs_tests::Operated;
 use crate::{host, test_dir};
 
-const READY: &str = "This turn can be replayed. Replay to here";
+const NOT: &str = "cannot be replayed";
+const LINES: [&str; 2] = ["show", "replay"];
 pub(crate) const THIRD: &str = "2026-12-29T08:00:00.000Z-a1-0000000000000003";
 
 /// The first run of the talk under another name, with the members that a
@@ -43,28 +45,48 @@ pub(crate) fn replayable(run: &str) -> String {
     chained(run, &of_run, true)
 }
 
-/// **A turn marked Replay says whether it can be**, beside the press and
-/// when the page is opened again, for as long as the mark stands. The
+/// The page of a replay of `turn`, which asks for its plan.
+async fn planned(o: &Operated, run: &str, turn_of: &str) -> String {
+    let to = format!(
+        "/workbench/analysis/{}/replay{}",
+        o.karl,
+        turn(run, turn_of)
+    );
+    let (status, _, page) = send_as(&o.rig.app, "GET", &to, None, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    page
+}
+
+/// **A turn marked Replay says whether it can be**, for as long as the mark
+/// stands. The
 /// conversation that holds the standing instructions is handed over too, and
 /// where it is not kept any more, that is why.
 #[tokio::test]
 async fn a_turn_marked_replay_says_whether_it_can_be() {
-    let Some(o) = talked("a_turn_marked_replay").await else {
+    let Some(o) = marked_over("a_turn_marked_replay", &LINES).await else {
         return;
     };
-    laid(&o, 3, THIRD, &replayable(THIRD), "").await;
-    let replay = |run, turn| form_of(run, turn, &[("press", "replay")]);
-    let (status, _, ready) = answered(&o, &o.bea_session, replay(THIRD, "t-2")).await;
-    assert_eq!(status, StatusCode::OK, "{ready}");
-    holds(&ready, &["Replay is saved.", READY]);
-    holds(&page(&o, &turn(THIRD, "t-2")).await, &[READY]);
-    // The other turn holds no such mark, and another mark asks for no plan.
-    lacks(&page(&o, &turn(THIRD, "t-1")).await, &["replayed"]);
-    lacks(&pressed(&o, &[("press", "correct")]).await, &["replayed"]);
+    let ready = planned(&o, THIRD, "t-2").await;
+    lacks(&ready, &[NOT, "not marked"]);
+    assert!(
+        ready.contains(r#"class="primary">Unload the agent and replay</button>"#),
+        "{ready}"
+    );
+    // The other turn holds no such mark, and another mark is none.
+    holds(
+        &planned(&o, THIRD, "t-1").await,
+        &["not marked for a replay"],
+    );
+    pressed(&o, &[("press", "correct")]).await;
+    holds(
+        &planned(&o, SECOND, "t-1").await,
+        &["not marked for a replay"],
+    );
 
     // Asked with the first conversation beside it, the program goes on to
     // what this talk lacks.
-    let refused = pressed(&o, &[("press", "replay")]).await;
+    assert!(mark_replay(&o, SECOND, "t-1", true).await);
+    let refused = planned(&o, SECOND, "t-1").await;
     holds(
         &refused,
         &[
@@ -81,13 +103,17 @@ async fn a_turn_marked_replay_says_whether_it_can_be() {
     let (status, done) = drop_of(&o, "1", Some(told)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
     holds(
-        &page(&o, &turn(SECOND, "t-1")).await,
+        &planned(&o, SECOND, "t-1").await,
         &[
             "This turn cannot be replayed: its standing instructions were given in an earlier conversation, and the trace of that one is not kept.",
         ],
     );
     let back = pressed(&o, &[("back", "replay"), ("open", "replay")]).await;
-    lacks(&back, &["replayed"]);
+    holds(&back, &["Replay is taken back."]);
+    holds(
+        &planned(&o, SECOND, "t-1").await,
+        &["not marked for a replay"],
+    );
 }
 
 /// **A plan passes over the line of a mark that no longer counts**, and a
@@ -95,11 +121,11 @@ async fn a_turn_marked_replay_says_whether_it_can_be() {
 /// A stand-in gives the plan, and hands every other ask to the program.
 #[tokio::test]
 async fn a_plan_is_found_among_its_lines_and_names_its_last_turn() {
-    let Some(mut o) = talked("a_plan_is_found_among_its_lines").await else {
+    let Some(mut o) = marked_over("a_plan_is_found_among_its_lines", &LINES).await else {
         return;
     };
-    pressed(&o, &[("press", "replay")]).await;
-    let mut old = kept(&o).remove(0);
+    assert!(mark_replay(&o, SECOND, "t-1", true).await);
+    let mut old = kept(&o).remove(1);
     old["mark"] = "correct".into();
     old["by"] = "cal".into();
     let digest = old["turn_sha256"].as_str().expect("the turn's digest");
@@ -119,7 +145,7 @@ exit 1
 fi"#;
     stood_in(&mut o, &program, body);
     holds(
-        &page(&o, &turn(SECOND, "t-1")).await,
+        &planned(&o, SECOND, "t-1").await,
         &[
             "This turn cannot be replayed: the conversation up to here is too long. The last turn that can be began on 28 December, 16:41 UTC.",
         ],
@@ -170,7 +196,7 @@ async fn a_drop_says_first_how_many_turns_are_marked() {
     laid(&o, 3, THIRD, &replayable(THIRD), "").await;
     catching(&o).await;
     pressed(&o, &[("press", "correct")]).await;
-    pressed(&o, &[("press", "replay")]).await;
+    assert!(mark_replay(&o, SECOND, "t-1", true).await);
     let (status, one) = drop_of(&o, "2", None).await;
     assert_eq!(status, StatusCode::OK, "{one}");
     holds(

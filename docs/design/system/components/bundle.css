@@ -626,7 +626,7 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 /* Analysis (Spec 6.7): the conversations with the open one's turns, and the open turn as a talk.
    Each box scrolls on its own. */
 .look { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px minmax(0, 1fr) 350px; gap: var(--space-4); padding: var(--space-3) var(--gutter); }
-.look > section { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.look > section, .look-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .look h2 { margin: 0; font: var(--type-title); font-size: 22px; line-height: 30px; }
 .look .bench-box { flex: 1; padding: var(--space-3) var(--space-4); }
 .look .turns { padding: var(--space-2); }
@@ -672,7 +672,22 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 .folds { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); font: var(--type-cell); color: var(--dim); }
 .folds details[open] { flex-basis: 100%; }
 /* The marks beside the open turn. A pressed one is filled, and its words stand open below. */
+.look-side > section { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
+.look-side > :only-child { flex: 1; }
+.look-marks:not(:only-child) { flex: none; max-height: 45%; }
 .look-marks .bench-box { display: flex; flex-direction: column; gap: var(--space-2); }
+/* The box of the fork: the turn's own message, one button, and one line on what goes on. */
+.fork { flex: 1; }
+.fork form { flex: 1; display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; margin: -4px; padding: 4px; overflow: auto; }
+.fork textarea { flex: 1; min-height: 3lh; box-sizing: border-box; font: var(--type-prose); font-size: 18px; line-height: 26px; resize: none; }
+.fork textarea[readonly] { background: var(--raise); }
+.fork .try { flex: none; height: 48px; font-size: 19px; font-weight: 600; }
+.fork .goes { margin: 0; font: var(--type-prose); }
+.fork .not-kept { color: var(--fail-word); }
+.fork small { color: var(--dim); font: var(--type-cell); }
+.look-foot { flex: 1; display: flex; align-items: center; gap: var(--space-4); }
+.look-foot form { display: flex; align-items: center; gap: var(--space-4); margin-left: auto; }
+.look-foot button { height: 48px; padding: 0 var(--space-5); font-size: 17px; }
 .look-marks p { margin: 0; }
 .look-marks p:empty, .look small:empty { display: none; }
 .mark-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
@@ -681,7 +696,6 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 .look-marks kbd { flex: none; min-width: 24px; padding: 1px 5px; border: 1px solid currentColor; border-radius: var(--r-ctl); font: var(--type-id); font-size: 14px; text-align: center; }
 .look-marks .not-kept { color: var(--fail-word); }
 .look-marks .now-kept { color: var(--ok-text); font: var(--type-cell); }
-.look-marks .plan { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-ctl); font: var(--type-cell); }
 .look-marks label { font: var(--type-label); color: var(--fg); }
 .look-marks textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: var(--type-prose); resize: vertical; }
 .look-marks .row { gap: var(--space-2); }
@@ -693,8 +707,11 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 @media (min-width: 2200px) {
   .look { grid-template-columns: 680px minmax(0, 1fr) 760px; gap: var(--space-6); }
   .mark-row button { min-height: 76px; font-size: 24px; }
-  .look-marks label, .look-marks .now-kept, .look-marks .plan, .look-marks .other small { font-size: 21px; line-height: 32px; }
+  .look-marks label, .look-marks .now-kept, .look-marks .other small { font-size: 21px; line-height: 32px; }
   .look-marks textarea { font-size: 23px; }
+  .fork textarea, .fork .goes { font-size: 24px; line-height: 36px; }
+  .fork .try, .fork .btn, .look-foot button { height: 60px; font-size: 24px; }
+  .fork small { font-size: 21px; line-height: 32px; }
   .look-marks .row button { min-height: 52px; font-size: 21px; }
   .look-marks h3 { font-size: 26px; line-height: 34px; }
   .look-marks kbd { min-width: 32px; font-size: 19px; }

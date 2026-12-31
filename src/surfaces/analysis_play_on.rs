@@ -38,10 +38,10 @@ const NO_MESSAGE: &str =
     "The trace does not hold a message of a person's after this turn, so there is none to change.";
 
 /// A play-on ends in a talk, so an agent that nobody can talk to has none.
-const NO_GATE: &str =
+pub(super) const NO_GATE: &str =
     "This agent has no data plane, so nobody can talk to it, and no talk can go on.";
 
-const NO_SAVE_POINT: &str = "The agent had no save point when this conversation began, as at its first load, so its memory of then cannot be put back. Unload the agent and load it again: a conversation that begins then can be played on.";
+pub(super) const NO_SAVE_POINT: &str = "The agent had no save point when this conversation began, as at its first load, so its memory of then cannot be put back. Unload the agent and load it again: a conversation that begins then can be played on.";
 
 /// A run whose row does not hold how it began, and which has not ended. Once it
 /// has, the program tells it from the trace.
@@ -160,21 +160,23 @@ pub(super) fn after(cut: &str) -> Option<String> {
     Some(format!("t-{}", cut.checked_add(1)?))
 }
 
-/// **The turn that is fed last for a talk to go on at `turn`**, or none where
-/// it is the first.
-pub(super) fn before(turn: &str) -> Option<String> {
-    let turn: u64 = turn.strip_prefix("t-")?.parse().ok()?;
-    (turn > 1).then(|| format!("t-{}", turn - 1))
+/// **The turn that is fed last for the message of `turns[at]` to be taken
+/// anew**: the last before it that asked the model, since the agent refuses a
+/// cut at one that did not (`replay_refused`, `stream`). What lies between the
+/// two is not fed. None where no turn before it asked the model.
+pub(super) fn cut(turns: &[Exchange], at: usize) -> Option<&Exchange> {
+    turns[..at].iter().rfind(|turn| turn.asked_the_model())
 }
 
-/// **The message after the turn `cut`, as it was typed**, where the talk can go
-/// on from there by all that is known before the agent is unloaded.
+/// **The message of the turn `anew`, as it was typed**, where the talk can go
+/// on there once it is fed through `cut`, by all that is known before the
+/// agent is unloaded.
 pub(super) async fn ready(
     store: &Store,
     seams: &Seams,
     id: &AgentId,
     conversation: &Conversation,
-    cut: &str,
+    (cut, anew): (&str, &str),
 ) -> Result<Words, NotReady> {
     // By the rows alone, so that no agent is unloaded to learn it.
     let never = |why: &str| NotReady {
@@ -188,7 +190,7 @@ pub(super) async fn ready(
     if row.is_none_or(|row| row.gate.state != CredentialState::Live) {
         return Err(never(NO_GATE));
     }
-    let words = message(seams, id, conversation, cut).await?;
+    let words = message(seams, id, conversation, anew).await?;
     if !conversation.closed() {
         if conversation.beginning_not_read() {
             return Err(never(NOT_READ));
@@ -200,23 +202,22 @@ pub(super) async fn ready(
     }
     let (program, dir) = (&seams.program, &seams.trace_store);
     let on = replay_stream::plays_over(program, store, dir, id, conversation, cut).await;
-    is_the_one(&on.map_err(why_not)?, &words)?;
+    is_the_one(&on.map_err(why_not)?, &words, (cut, anew))?;
     Ok(words)
 }
 
-/// The message after the turn `cut`, by the trace.
+/// The message of the turn `turn`, by the trace.
 pub(super) async fn message(
     seams: &Seams,
     id: &AgentId,
     conversation: &Conversation,
-    cut: &str,
+    turn: &str,
 ) -> Result<Words, NotReady> {
     let none = || NotReady {
         why: NO_MESSAGE.to_owned(),
         open: false,
     };
-    let turn = after(cut).ok_or_else(none)?;
-    let options = ["--run", &conversation.run, "--turn", &turn];
+    let options = ["--run", &conversation.run, "--turn", turn];
     let records = vec![conversation.record(&seams.trace_store, id)];
     let answer = seams.program.ask_of(&["chat"], records, &options, None);
     let told = match answer.await {
@@ -229,9 +230,16 @@ pub(super) async fn message(
 }
 
 /// **The message that the page showed is the one that the ask names**, by the
-/// program's own digest of it.
-pub(super) fn is_the_one(on: &replay_stream::On, words: &Words) -> Result<(), NotReady> {
-    if on.from_sha256() == Some(sha256_hex(words.0.as_bytes()).as_str()) {
+/// program's own digest of it. The program gives that of the turn right after
+/// the cut, so a message further on is held to nothing here.
+pub(super) fn is_the_one(
+    on: &replay_stream::On,
+    words: &Words,
+    (cut, anew): (&str, &str),
+) -> Result<(), NotReady> {
+    if after(cut).as_deref() != Some(anew)
+        || on.from_sha256() == Some(sha256_hex(words.0.as_bytes()).as_str())
+    {
         return Ok(());
     }
     Err(NotReady {
@@ -242,12 +250,12 @@ pub(super) fn is_the_one(on: &replay_stream::On, words: &Words) -> Result<(), No
 
 /// **What the person left in the box**, over what was recorded there: a
 /// browser writes a line's end in its own way, and words that were not changed
-/// are sent as they were.
+/// are sent as they were, the characters that the page left out among them.
 /// One that the gate cannot take is told here, before anything is unloaded.
 pub(super) fn typed(words: &str, was: &Words) -> Result<Words, String> {
-    let plain = |text: &str| text.replace("\r\n", "\n");
-    let words = plain(words);
-    if words == plain(&was.0) {
+    let ends = |text: &str| text.replace("\r\n", "\n");
+    let words = ends(words);
+    if words == ends(&was.0) || words == ends(&super::unshown::plain(&was.0)) {
         return Ok(was.clone());
     }
     match request_line(&words) {
@@ -323,7 +331,7 @@ impl Begin {
             return;
         }
         step.send_replace(Sent::Going);
-        let sent = self.sends(report, &on.words, step, waits).await;
+        let sent = self.sends(report, &on.anew.words, step, waits).await;
         step.send_replace(match sent {
             Ok(true) => Sent::Sent,
             Ok(false) => Sent::NotKnown,
@@ -463,7 +471,8 @@ mod tests {
     /// **Words that were not changed are sent as they were**, however a browser
     /// ends their lines.
     ///
-    /// Perturbation: send what the browser sent.
+    /// Perturbations: send what the browser sent; or take the words that the
+    /// page showed, without what turns a text's direction, for others.
     #[test]
     fn unchanged_words_are_the_recorded_ones() {
         for was in ["one\ntwo", "one\r\ntwo"] {
@@ -471,6 +480,8 @@ mod tests {
             for left in ["one\r\ntwo", "one\ntwo"] {
                 assert_eq!(typed(left, &was).unwrap().0, was.0);
             }
+            let turned = Words(format!("\u{202e}{}", was.0));
+            assert_eq!(typed("one\r\ntwo", &turned).unwrap().0, turned.0);
             assert_eq!(typed("one\r\nthree", &was).unwrap().0, "one\nthree");
             assert!(typed(&"x".repeat(60_000), &was).is_err());
         }
@@ -484,18 +495,37 @@ mod tests {
     fn a_message_is_the_one_that_the_page_showed() {
         let shown = Words("Water them.".to_owned());
         let of = |words: &str| replay_stream::On::of_message(Some(sha256_hex(words.as_bytes())));
-        assert!(is_the_one(&of("Water them."), &shown).is_ok());
-        assert!(is_the_one(&of("Leave them."), &shown).is_err());
-        assert!(is_the_one(&replay_stream::On::of_message(None), &shown).is_err());
+        let next = ("t-1", "t-2");
+        assert!(is_the_one(&of("Water them."), &shown, next).is_ok());
+        assert!(is_the_one(&of("Leave them."), &shown, next).is_err());
+        assert!(is_the_one(&replay_stream::On::of_message(None), &shown, next).is_err());
+        // The digest is of `t-2`'s message, and the talk goes on at `t-3`.
+        assert!(is_the_one(&of("Leave them."), &shown, ("t-1", "t-3")).is_ok());
     }
 
+    /// **The last turn that is fed is the last one that asked the model**, and
+    /// what lies between it and the changed message is left out.
+    ///
+    /// Perturbations: take the turn right before; or the first that asked.
     #[test]
-    fn a_talk_goes_on_from_its_second_turn_at_the_earliest() {
-        assert_eq!(before("t-2").as_deref(), Some("t-1"));
-        assert_eq!(after("t-1").as_deref(), Some("t-2"));
-        for none in ["t-1", "t-0", "2", "t-x"] {
-            assert_eq!(before(none), None, "{none}");
-        }
+    fn the_cut_lies_at_a_turn_that_asked_the_model() {
+        let turn = |n: u64, asked: bool| {
+            let no = (!asked).then(|| serde_json::json!({"reason": "not_asked", "words": "w"}));
+            let turn = serde_json::json!({"run": "r", "turn": format!("t-{n}"), "no_replay": no});
+            serde_json::from_value::<Exchange>(turn).unwrap()
+        };
+        let turns = [
+            turn(1, false),
+            turn(2, true),
+            turn(3, true),
+            turn(4, false),
+            turn(5, true),
+        ];
+        let of = |at: usize| cut(&turns, at).map(|turn| turn.turn.as_str());
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(of),
+            [None, None, Some("t-2"), Some("t-3"), Some("t-3")]
+        );
     }
 
     /// **Each word of the program's has its sentence**, and one that this page

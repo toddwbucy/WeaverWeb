@@ -14,8 +14,7 @@ use crate::adapters::gate::GateClose;
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::agents_tests::Connector;
 use crate::analysis_plan_tests::{THIRD, replayable};
-use crate::analysis_press_tests::{answered, form_of};
-use crate::analysis_tab_tests::{chained, holds, lacks, laid, page, talk_laid, turn, words};
+use crate::analysis_tab_tests::{chained, holds, lacks, laid, talk_laid, turn, words};
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
@@ -38,10 +37,10 @@ use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, dial_gate, operated_saying, records, take_turn};
 
 const LINES: [&str; 4] = ["show", "replay", "unload", "load"];
-const NEW: &str = "And the basil, please?";
+pub(crate) const NEW: &str = "And the basil, please?";
 
 /// The talk whose run opened on a save point and lost nothing.
-fn over_a_save_point() -> String {
+pub(crate) fn over_a_save_point() -> String {
     let point = "ab".repeat(32);
     let of = format!(
         r#""payload":{{"lineage":{{"save_point":"{point}","run":"r-before","sequence":9,"parent":"garden"}},"tee":{{"all_kinds":true,"keys":[]}},"#
@@ -60,7 +59,7 @@ fn over_a_save_point() -> String {
 }
 
 /// The rig with that talk, its admin-con stating `states`.
-async fn talked(test: &str, trace: &str, states: &[&str]) -> Option<Operated> {
+pub(crate) async fn talked(test: &str, trace: &str, states: &[&str]) -> Option<Operated> {
     installed(test)?;
     let o = operated_saying(&LINES, states).await?;
     talk_laid(&o).await;
@@ -68,7 +67,7 @@ async fn talked(test: &str, trace: &str, states: &[&str]) -> Option<Operated> {
     Some(o)
 }
 
-const BOTH: [&str; 2] = [capability::REPLAY, capability::PLAY_ON];
+pub(crate) const BOTH: [&str; 2] = [capability::REPLAY, capability::PLAY_ON];
 
 fn uri(o: &Operated) -> String {
     let of = turn(THIRD, "t-1");
@@ -122,7 +121,7 @@ async fn press(o: &Operated, session: &str, words: &str, unloads: bool) -> (Stat
 }
 
 /// What the agent says of the talk's feeding.
-fn stands(done: u64, outcome: Value) -> Value {
+pub(crate) fn stands(done: u64, outcome: Value) -> Value {
     let source = json!({"session": "garden", "run": THIRD, "through": 1});
     json!({"session": "garden", "source": source, "turns": 1, "done": done, "outcome": outcome})
 }
@@ -138,12 +137,12 @@ pub(crate) async fn shows_as(o: &mut Operated, run: &str, replay: Value) {
 }
 
 /// The same, under the run that the talk plays on in.
-async fn shows(o: &mut Operated, replay: Value) {
+pub(crate) async fn shows(o: &mut Operated, replay: Value) {
     shows_as(o, &format!("{THIRD}-play-on"), replay).await;
 }
 
 /// The turns that reached the gate within `ms`.
-async fn turns_within(gate: &mut Connector, ms: u64) -> Vec<String> {
+pub(crate) async fn turns_within(gate: &mut Connector, ms: u64) -> Vec<String> {
     let (frames, _) = gate.frames_within(Duration::from_millis(ms)).await;
     let texts = frames.into_iter().filter_map(|frame| match frame {
         ToClient::Turn { text, .. } => Some(text),
@@ -170,6 +169,12 @@ async fn pressed(o: &mut Operated) -> (u64, Value, Vec<u8>) {
     shows(o, Value::Null).await;
     let (status, _, said) = press.await.unwrap();
     assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    unloaded_and_asked(o).await
+}
+
+/// The agent is unloaded for a talk that was asked for, and asked with the
+/// whole of what it is fed.
+pub(crate) async fn unloaded_and_asked(o: &mut Operated) -> (u64, Value, Vec<u8>) {
     let mut first = next(o).await;
     // Where the agent keeps save points, this one is marked first.
     if let ToClient::KeepSavePoints { id, mark, .. } = &first {
@@ -241,10 +246,6 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
         return;
     };
     let mut gate = dial_gate(&o).await;
-    let tab = page(&o, &turn(THIRD, "t-2")).await;
-    assert!(tab.contains(">Play on from here</a>"), "{tab}");
-    lacks(&page(&o, &turn(THIRD, "t-1")).await, &["Play on from here"]);
-
     let asks = shown(&o, &o.bea_session).await;
     holds(
         &asks,
@@ -338,7 +339,9 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
     laid(&o, 9, &run, &trace, "").await;
     // Its name says what it is before its start is read.
     let named = crate::analysis_tab_tests::turn(&run, "t-2");
-    lacks(&page(&o, &named).await, &["Play on from here"]);
+    let read = crate::analysis_tab_tests::page(&o, &named).await;
+    holds(&read, &["Go on in the fork"]);
+    lacks(&read, &["Try it", "Replay it"]);
     let facts = "UPDATE trace.run SET replay = 'play_on', replayed_run = $1, \
                  replayed_through = 1 WHERE run_id = $2";
     let facts = sqlx::query(facts).bind(THIRD).bind(&run);
@@ -701,10 +704,6 @@ async fn a_talk_goes_on_only_where_it_can() {
     let Some(mut old) = talked("a_talk_goes_on_only", &trace, &[capability::REPLAY]).await else {
         return;
     };
-    lacks(
-        &page(&old, &turn(THIRD, "t-2")).await,
-        &["Play on from here"],
-    );
     let (status, said) = press(&old, &old.bea_session, NEW, false).await;
     assert_eq!(status, StatusCode::CONFLICT);
     holds(&said, &["does not play on yet. It needs a newer version"]);
@@ -963,7 +962,7 @@ async fn comes_late(o: &mut Operated, id: u64) {
     }
 }
 
-async fn asks_nothing(o: &mut Operated) {
+pub(crate) async fn asks_nothing(o: &mut Operated) {
     let (frames, _) = o.admin_con.frames_within(Duration::from_millis(100)).await;
     assert!(frames.is_empty(), "{frames:?}");
 }
@@ -1100,57 +1099,6 @@ async fn a_press_that_is_shed_keeps_its_message() {
     let why = crate::link::listener::VerbError::Shed.to_string();
     holds(&said, &[&why, "Unload the agent and play on"]);
     assert_eq!(boxed(&said).as_deref(), Some(NEW));
-}
-
-/// **A mark that is kept is answered as kept**, though the turn cannot be read
-/// after it: playing on is then offered as before the press.
-///
-/// Perturbation: take a turn that was not read for one that nobody wrote.
-#[tokio::test]
-async fn a_kept_mark_is_answered_though_its_turn_is_not_read() {
-    let trace = over_a_save_point();
-    let Some(mut o) = talked("a_kept_mark_is_answered", &trace, &BOTH).await else {
-        return;
-    };
-    let dir = crate::test_dir::tempdir().unwrap();
-    let body = r#"case " $* " in *" --unsure "*) exit 9;; esac"#;
-    crate::analysis_press_tests::stood_in(&mut o, &dir.path().join("program"), body);
-    let marked = form_of(THIRD, "t-2", &[("press", "correct")]);
-    let (status, _, column) = answered(&o, &o.bea_session, marked).await;
-    assert_eq!(status, StatusCode::OK, "{column}");
-    assert!(column.contains(">Play on from here</a>"), "{column}");
-    assert_eq!(crate::analysis_press_tests::kept(&o).len(), 1);
-}
-
-/// **A mark's answer offers to play on where the whole page does**: only from a
-/// turn whose message a person wrote.
-///
-/// Perturbation: offer it by the turn's place alone.
-#[tokio::test]
-async fn a_marks_answer_offers_no_message_that_nobody_wrote() {
-    let typed = over_a_save_point();
-    let asked = r#""request":"Every Tuesday and Friday, before breakfast.","#;
-    let untyped = typed.replacen(asked, "", 1);
-    assert_ne!(untyped, typed);
-    let events: Vec<&str> = untyped
-        .lines()
-        .filter_map(|line| line.split_once(r#""event":"#)?.1.strip_suffix('}'))
-        .filter(|e| !(e.contains(r#""turn":"t-2""#) && e.contains(r#""kind":"message.user""#)))
-        .collect();
-    let untyped = chained(THIRD, &events, true);
-    for (trace, offers) in [(typed.clone(), true), (untyped, false)] {
-        let Some(o) = talked("a_marks_answer_offers", &trace, &BOTH).await else {
-            return;
-        };
-        let has = |page: &str| page.contains(">Play on from here</a>");
-        assert_eq!(has(&page(&o, &turn(THIRD, "t-2")).await), offers);
-        let marked = form_of(THIRD, "t-2", &[("press", "correct")]);
-        let (status, _, column) = answered(&o, &o.bea_session, marked).await;
-        // The program ties no mark to a turn whose question the trace lacks, and
-        // the column comes back all the same.
-        assert_eq!(status == StatusCode::OK, offers, "{column}");
-        assert_eq!(has(&column), offers, "{column}");
-    }
 }
 
 /// **A talk that is played on holds the save point it began on** through the

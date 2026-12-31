@@ -35,7 +35,7 @@ use crate::conversations::{self, Conversation};
 use crate::link::listener::{Admission, Asker, Listener, VerbError};
 use crate::link::register::Agent;
 use crate::replay_ask::{
-    Again, Came, Named, Outcome, Reload, Report, Seen, Sent, Stage, Stands, Step, Words,
+    Again, Anew, Came, Named, Outcome, Reload, Report, Seen, Sent, Stage, Stands, Step, Words,
 };
 use crate::replay_stream::{NOBODYS, TOOLS_SAID};
 use crate::store::identity::Author;
@@ -49,8 +49,8 @@ const AGAIN: &str = "Load the agent again";
 const TALK: &str = "Go to Talk";
 
 #[derive(Clone)]
-struct Page {
-    seams: Seams,
+pub(super) struct Page {
+    pub seams: Seams,
     asker: Listener,
 }
 
@@ -202,6 +202,14 @@ struct Alone {
 }
 
 impl Page {
+    pub fn new(seams: Seams, asker: Listener) -> Page {
+        Page { seams, asker }
+    }
+
+    pub fn asker(&self) -> &Listener {
+        &self.asker
+    }
+
     async fn whole(&self, store: Store, headers: HeaderMap, agent: String, ask: Ask) -> Response {
         self.drawn(store, headers, agent, ask, None).await
     }
@@ -320,7 +328,8 @@ impl Page {
         let went = match (press.act.as_str(), &ask.run, &ask.turn) {
             ("again", ..) => {
                 let shown = press.shown.unwrap_or_default();
-                let again = self.again(&store, admission, by, &id, &ask, &shown);
+                let of = (ask.run.clone(), ask.turn.clone());
+                let again = self.again(&store, admission, by, &id, of, &shown);
                 again.await
             }
             ("replay", Some(run), Some(turn)) => {
@@ -335,6 +344,7 @@ impl Page {
                 match conversation {
                     None => Err(NOT_KEPT.to_owned()),
                     Some(conversation) => {
+                        let next = analysis_play_on::after(turn).unwrap_or_default();
                         let on = match (&ask.on, &ask.words) {
                             (None, _) => Ok(None),
                             (Some(_), Some(words)) if !words.0.trim().is_empty() => {
@@ -342,11 +352,12 @@ impl Page {
                                     &self.seams,
                                     &id,
                                     &conversation,
-                                    turn,
+                                    &next,
                                 );
                                 let was = was.await.map_err(|not| not.why);
-                                was.and_then(|was| analysis_play_on::typed(&words.0, &was))
-                                    .map(Some)
+                                let words =
+                                    was.and_then(|was| analysis_play_on::typed(&words.0, &was));
+                                words.map(|words| Some(Anew { turn: next, words }))
                             }
                             (Some(_), _) => {
                                 Err("The message is empty. Write one, and press again.".to_owned())
@@ -387,13 +398,13 @@ impl Page {
 
     /// **The agent's load on a press**: of the replay that the page showed and
     /// of no other, and only where the person's grants carry each act.
-    async fn again(
+    pub async fn again(
         &self,
         store: &Store,
         admission: Admission,
         by: Asker,
         id: &AgentId,
-        ask: &Ask,
+        of: (Option<String>, Option<String>),
         shown: &str,
     ) -> Result<(), String> {
         if self.seams.replays.loads(id) {
@@ -424,7 +435,6 @@ impl Page {
         if stands == Named::None && row.is_some_and(|row| runs(&row)) {
             return Err("The agent runs already.".to_owned());
         }
-        let of = (ask.run.clone(), ask.turn.clone());
         let (replays, asker) = (&self.seams.replays, &self.asker);
         let unloads = stands != Named::None;
         load_again(replays, asker, admission, by, id.clone(), unloads, of);
@@ -434,7 +444,7 @@ impl Page {
     /// **The agent is asked how it stands** where its last word is older than
     /// `than`: a replay may be begun on its appliance, and a line of a trace may
     /// be lost. The page waits for the answer a little, or not at all.
-    async fn hear(&self, id: &AgentId, than: Duration, waits: bool) {
+    pub async fn hear(&self, id: &AgentId, than: Duration, waits: bool) {
         let old = self.seen(id).is_none_or(|seen| seen.at.elapsed() >= than);
         let asks = self.asker.ceiling_carries(id, &["show"]) == Some(true);
         if !old || !asks || !self.seams.replays.asks_anew(id, than) {
@@ -719,9 +729,11 @@ impl Page {
         let ready = match ask.on {
             None => analysis_plan::ready(store, &self.seams, id, conversation, turn, NOBODYS).await,
             Some(_) => {
-                let was = analysis_play_on::message(&self.seams, id, conversation, turn).await;
-                view.words = was.ok().map(|was| was.0);
-                let ready = analysis_play_on::ready(store, &self.seams, id, conversation, turn);
+                let next = analysis_play_on::after(turn).unwrap_or_default();
+                let was = analysis_play_on::message(&self.seams, id, conversation, &next).await;
+                view.words = was.ok().map(|was| plain(&was.0));
+                let of = (turn, next.as_str());
+                let ready = analysis_play_on::ready(store, &self.seams, id, conversation, of);
                 ready.await.map(drop)
             }
         };
@@ -745,9 +757,9 @@ impl Page {
 }
 
 /// Where the gate's answer was lost: the message may have been read.
-const NOT_KNOWN: &str = "The answer of the agent's gate was lost, so it is not known whether the agent got your message. Talk shows its turn if it did.";
+pub(super) const NOT_KNOWN: &str = "The answer of the agent's gate was lost, so it is not known whether the agent got your message. Talk shows its turn if it did.";
 
-const NOT_KEPT: &str = "The trace of this conversation is not kept any more.";
+pub(super) const NOT_KEPT: &str = "The trace of this conversation is not kept any more.";
 
 const NO_LOAD: &str =
     "Your roles on this agent do not carry its load. A person whose roles do can load it here.";
@@ -755,16 +767,16 @@ const NO_LOAD: &str =
 /// How old the agent's last word may be when the page is opened, and while a
 /// page follows a replay.
 const HEARD: Duration = Duration::from_secs(10);
-const HEARD_AGAIN: Duration = Duration::from_secs(60);
+pub(super) const HEARD_AGAIN: Duration = Duration::from_secs(60);
 /// How long the page waits for that word.
 const HEARS: Duration = Duration::from_secs(2);
 
-fn runs(row: &Agent) -> bool {
+pub(super) fn runs(row: &Agent) -> bool {
     row.load_state.as_deref().is_some_and(|s| s != "unloaded")
 }
 
 /// What a page says that it showed: the session of the replay that stands.
-fn token(stands: &Named) -> String {
+pub(super) fn token(stands: &Named) -> String {
     match stands {
         Named::None => String::new(),
         Named::Stands(stands) => stands.session.clone(),
@@ -774,7 +786,11 @@ fn token(stands: &Named) -> String {
 
 /// Why the person cannot load the agent again, by their roles and by what the
 /// appliance takes. Each ask checks both again.
-fn may_load(granted: &BTreeSet<String>, row: &Agent, unloads: bool) -> Option<&'static str> {
+pub(super) fn may_load(
+    granted: &BTreeSet<String>,
+    row: &Agent,
+    unloads: bool,
+) -> Option<&'static str> {
     let ceiling = live_ceiling(row);
     let needs = [Some("load"), unloads.then_some("unload")];
     let has = |of: &dyn Fn(&str) -> bool| needs.into_iter().flatten().all(of);
@@ -808,28 +824,6 @@ async fn heading(store: &Store, id: &AgentId, run: &str, through: u64) -> anyhow
     })
 }
 
-/// The page of a replay of `run` up to `turn`.
-pub(super) fn to(id: &AgentId, run: &str, turn: &str) -> String {
-    let ask = Ask {
-        run: Some(run.to_owned()),
-        turn: Some(turn.to_owned()),
-        ..Ask::default()
-    };
-    address(id, "", &ask, None)
-}
-
-/// **The page on which the message of `turn` is taken anew**, or none for a
-/// conversation's first.
-pub(super) fn to_play_on(id: &AgentId, run: &str, turn: &str) -> Option<String> {
-    let ask = Ask {
-        run: Some(run.to_owned()),
-        turn: Some(analysis_play_on::before(turn)?),
-        on: Some("yes".to_owned()),
-        ..Ask::default()
-    };
-    Some(address(id, "", &ask, None))
-}
-
 /// **Whether a replay holds the agent from talk**, by the agent's own last word:
 /// any but one that plays on, was fed whole and has its first message.
 pub(crate) fn holds_talk(asker: &Listener, id: &AgentId) -> bool {
@@ -855,7 +849,7 @@ pub(super) fn talk_from(asker: &Listener, id: &AgentId) -> Option<(Stands, Optio
 }
 
 /// Where a program wrote in the conversation, which has a world of its own.
-const OF_A_PROGRAM: &str = "A program sent messages in this conversation. What it works on, such as a game, does not go back with the talk.";
+pub(super) const OF_A_PROGRAM: &str = "A program sent messages in this conversation. What it works on, such as a game, does not go back with the talk.";
 
 /// What a person is told before a talk plays on.
 fn of_play_on(runs: bool) -> Vec<String> {
@@ -1083,7 +1077,8 @@ impl View {
     }
 }
 
-const LOADS: &str = "The model moves into the graphics cards. This can take some minutes.";
+pub(super) const LOADS: &str =
+    "The model moves into the graphics cards. This can take some minutes.";
 
 /// **The replay's steps**: the start's as this server saw them, and the turns
 /// as the agent tells them. Without a report, as after this server's own
@@ -1154,7 +1149,7 @@ fn count(stands: &Stands) -> String {
 
 /// **How a replay ended, in a sentence** (the operator contract's section
 /// 8.21). One that could not be judged is never said to differ.
-fn said_of(outcome: &Outcome) -> (PartState, String) {
+pub(super) fn said_of(outcome: &Outcome) -> (PartState, String) {
     let member = |of: &Option<Value>, key: &str| of.as_ref().and_then(|v| v.get(key)).cloned();
     match outcome.kind.as_str() {
         "certified" => (PartState::Done, "Every word came out again.".to_owned()),
@@ -1255,7 +1250,10 @@ mod tests {
                 unloads: false,
                 step: tokio::sync::watch::channel(Step::Came(Stage::Load, came)).1,
                 on: Some(crate::replay_ask::PlaysOn {
-                    words: Words("w".to_owned()),
+                    anew: Anew {
+                        turn: "t-2".to_owned(),
+                        words: Words("w".to_owned()),
+                    },
                     sent: tokio::sync::watch::channel(sent).1,
                 }),
             };

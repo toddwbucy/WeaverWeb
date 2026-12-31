@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use super::analysis_plan::REPLAY;
 use super::unshown::plain;
 use crate::analysis::{Failed, MarkKind, MarkText};
 
@@ -238,8 +239,6 @@ pub(super) struct MarksView {
     pub done: Option<String>,
     pub failed: Option<String>,
     pub question: Option<Question>,
-    /// Whether the turn can be replayed, where it is marked so.
-    pub plan: Option<super::analysis_plan::Planned>,
     pub others: Vec<Other>,
 }
 
@@ -372,8 +371,10 @@ impl MarksView {
                 no: format!("Keep {stays}"),
             })
         });
-        // One that was given up keeps its place only where it stands.
-        let offered = kinds.iter().filter(|k| !k.retired || mine.has(&k.mark));
+        // One that was given up keeps its place only where it stands, and so
+        // does the one that a replay makes itself.
+        let offered = |k: &&MarkKind| !k.retired && k.mark != REPLAY || mine.has(&k.mark);
+        let offered = kinds.iter().filter(offered);
         let buttons = offered.enumerate().map(|(n, kind)| Button {
             mark: kind.mark.clone(),
             words: plain(&kind.words),
@@ -393,7 +394,6 @@ impl MarksView {
             done: pressed.done,
             failed: pressed.failed.as_deref().map(plain),
             question,
-            plan: None,
             others: judged
                 .iter()
                 .filter(|j| j.mark.turn == turn)

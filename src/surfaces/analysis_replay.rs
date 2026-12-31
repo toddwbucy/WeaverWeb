@@ -25,7 +25,7 @@ use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::link::replay_crossing::ReplayAsk;
 use crate::play_mark::{self, Held};
 use crate::replay_ask::{
-    Again, Came, Named, Place, PlaysOn, Replays, Report, Sent, Stage, Stands, Step, Taken, Words,
+    Again, Anew, Came, Named, Place, PlaysOn, Replays, Report, Sent, Stage, Stands, Step, Taken,
 };
 use crate::replay_stream::{self, Stream};
 use crate::store::audit::Target;
@@ -56,9 +56,9 @@ pub struct Begin {
     pub turn: String,
     /// The agent runs, and the person said yes to its unload.
     pub unloads: bool,
-    /// The talk goes on after the turn, with this message in place of the one
-    /// that followed it.
-    pub on: Option<Words>,
+    /// The talk goes on after the turn, and takes this message anew. It stood in
+    /// the next turn that asked the model.
+    pub on: Option<Anew>,
 }
 
 /// **Why no replay can be asked of the agent now**, or none where one can.
@@ -162,8 +162,8 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         session: session.clone(),
         unloads: begin.unloads,
         step: seen,
-        on: begin.on.clone().map(|words| PlaysOn {
-            words,
+        on: begin.on.clone().map(|anew| PlaysOn {
+            anew,
             sent: sent_seen,
         }),
     };
@@ -272,7 +272,7 @@ impl Begin {
         report.agent == self.agent
             && report.person_id == self.by.person_id
             && (&report.run, &report.turn) == (&self.conversation.run, &self.turn)
-            && report.on.as_ref().map(|on| &on.words) == self.on.as_ref()
+            && report.on.as_ref().map(|on| &on.anew) == self.on.as_ref()
     }
 
     async fn hear(&self) -> Result<(), String> {
@@ -433,9 +433,10 @@ impl Begin {
         let (store, turn, agent) = (&self.store, &self.turn, &self.agent);
         let program = &self.seams.program;
         let dir = &self.seams.trace_store;
-        let was = match self.on {
-            Some(_) => {
-                Some(analysis_play_on::ready(store, &self.seams, agent, conversation, turn).await?)
+        let was = match &self.on {
+            Some(anew) => {
+                let of = (turn.as_str(), anew.turn.as_str());
+                Some(analysis_play_on::ready(store, &self.seams, agent, conversation, of).await?)
             }
             None => None,
         };
@@ -457,8 +458,8 @@ impl Begin {
         }
         };
         let stream = stream.map_err(not)?;
-        if let (Some(on), Some(was)) = (&stream.on, &was) {
-            analysis_play_on::is_the_one(on, was)?;
+        if let (Some(on), Some(was), Some(anew)) = (&stream.on, &was, &self.on) {
+            analysis_play_on::is_the_one(on, was, (turn, &anew.turn))?;
         }
         Ok(stream)
     }

@@ -11010,8 +11010,9 @@ to: web-a-changed-row-is-said-with-its-old-and-its-new
 pictures, 2026-12-30). `GET /workbench/analysis/{agent}` is for whoever holds a live grant on the
 agent, and an agent without one answers as an unknown one. Talk's head and the agent's page lead
 to it. It has the Workbench's look (section 6.6): one screen that does not scroll, each box on it
-scrolling alone, and one main button in the foot's right corner. It asks the agent nothing, so it
-works for one that is unloaded, away or retired. It writes a person's marks and nothing else.
+scrolling alone. Opening it asks the agent nothing, so it works for one that is unloaded, away or
+retired. It writes a person's marks, and asks the agent for something only at a press in the box of
+the fork below.
 
 **On the left are the conversations**, the newest first, 20 to a page, and under the open one its
 turns. A conversation is one run today, from a load to its unload. One module alone knows that
@@ -11041,9 +11042,9 @@ conversation (section 6.8). It is no conversation of the list and is not counted
   drawn again: an address that names one is a turn that the fork does not hold.
 - **Its first own turn stands beside the turn that it took anew**, "As it was" and "The fork", side
   by side on a wide screen and one under the other on a small one. The words of its message that the
-  old one does not have are underlined. They are found by the words and their order alone
-  (`src/surfaces/changed_words.rs`), and the page does not say that they caused another answer. Its
-  later turns stand alone.
+  old one does not have are underlined. They are found by the words and their order alone, and past
+  about 2000 changed words by the words alone (`src/surfaces/changed_words.rs`), and the page does
+  not say that they caused another answer. Its later turns stand alone.
 - **Its turns take marks as any other's**, and the marks of both are held to their traces while it
   is open. A fork is not itself played on from, nor replayed.
 - It is read in the one ask that the counts are read in. Where that ask had to leave it out, its row
@@ -11107,7 +11108,7 @@ that the trace does not hold (404, beside the newest ones), a turn that it lacks
 cannot be read, a program that is not there. At most four pages are drawn at once, and the next
 one waits 10 seconds for its place before it is answered 503.
 
-**The main button is "Next turn"**, then "Next conversation" at a conversation's end, onto the
+**The foot leads on by "Next turn"**, then "Next conversation" at a conversation's end, onto the
 list's next page where this one ends. The keys Up and Down go to the turn before and after, but
 where a box itself has the focus and more to show, which they scroll. They press the page's own
 links, so all of it works without the browser's module (`assets/surfaces/analysis.js`).
@@ -11141,12 +11142,6 @@ words, what each takes the place of and what may be written with it are the prog
 - **A turn that takes no mark says why**, in the program's sentence, and has no button.
 - One person's presses are done one after the other, since the agent's file is held from the
   reading of what stands until the last line is on the disk.
-- **A turn that is marked Replay says whether it can be replayed**, by whomever it is marked, in
-  the plan that the program gives (`replay-plan`). Where it can, a link leads to the page of
-  section 6.8, "Replay to here", and nothing is started by it. Where the
-  program names earlier conversations that hold the standing instructions (`runs_not_held`), it is
-  asked once more with them, and where the trace of those is not kept, that is why. Each word of
-  the contract's list has a sentence here, and a later word shows the program's.
 - **Under the open conversation's turns stand its replays**, newest first and three at most
   (`src/surfaces/analysis_replayed.rs`): when each was made, up to which turn, and what the program
   says that it came to (`replay-result`). It is asked with the replay's trace first and the
@@ -11163,7 +11158,57 @@ take no letter, and a further press or a link waits for its answer: it goes on b
 where that answer asks or refuses, or where its button is another mark's by then. The browser asks
 before a page is left that holds words which are not saved.
 
+**Right under the marks stands the box of the fork** (the operator's words of 2026-12-31;
+`src/surfaces/analysis_fork_box.rs`): "From here, try this instead", with the open turn's own
+message in it and one button. Nobody leaves the page for it. What is asked of the agent, what may
+refuse it and what each step means is section 6.8's.
+
+- **One button does one of two things, by the words in the box.** Unchanged, it replays the turn,
+  and its word says so: "Replay it as it was". Changed, it reads "Try it", and the talk goes on from
+  there with those words. The server decides by the words that reach it and not by the button's.
+  Without the browser's module the button says both.
+- **Before a press the page asks nothing of the agent**, and nothing more of the program than the
+  turn. Why the turn cannot be replayed, or cannot be taken anew, stands in one line at the box, by
+  what is known without them: the person's roles, the appliance, how the conversation began, whether
+  a person wrote the message, and whether a turn before it asked the model. What only the program or
+  the agent knows is said after the press, and the words stay in the box then.
+- **The cut is the last turn before it that asked the model**, since the agent cannot be fed up to
+  one that did not. Where turns lie between the two, the box says that the fork leaves them out. A
+  turn that asked the model nothing is not taken anew.
+- **The press of an unchanged replay makes the Replay mark that a replay needs**, and takes it back
+  where nothing was begun. No other press makes one: the marks have no button for it. One that a
+  person made before stands there still, and can be taken back.
+- **A press that is not taken keeps its words in the box**, with the reason, also while a replay or
+  a fork of another turn stands. Such a page is not read again by itself, so that the words stay,
+  and where no box can be drawn they stand beside the reason. A box that takes no words any more has
+  no button beside changed ones, since the button would replay the old.
+- **While it runs, one line under the button says what goes on now**, and the box can be left. The
+  new answer comes in its place beside the old one, and the fork's row in the list, which says
+  "Being made", then "On the agent now", and the day once its own turn is on the trace. The words
+  are shown to the person who wrote them alone until the agent has them.
+- **At its end the line says whether every word came out again.** A replay makes no fork. Beside a
+  fork the line names the earlier turns, "The earlier turns came out word for word", since the new
+  answer stands next to it and is another.
+- **The way back stands in the foot** on every turn of the agent while a replay or a fork stands:
+  "Stop the replay and load the agent again" while it runs, "End this talk and load the agent again"
+  while a fork stands. The foot has no main button here, since the one at the box is it, and "Next
+  turn" is a small one. This departs from section 6.6 for this tab alone.
+- **One stands at a time on an agent.** Where one of another turn does, the box is closed and leads
+  to it. A fork's own turns have the box closed too: it leads to Talk while the fork stands on the
+  agent, and says otherwise that the fork is over and that a fork cannot be forked again yet.
+- **What moves is read again every two seconds**, and only while something does
+  (`GET /workbench/analysis/{agent}/fork/now`): the box, the foot, the new answer and the fork's
+  row. Nothing else on the page is drawn anew, so no word that was typed for a mark is lost.
+
 ```graph
+node: web-a-turn-is-taken-anew-where-it-is-read
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-turn-is-taken-anew-where-it-is-read
+
 node: web-the-analysis-tab-shows-what-the-program-says
 kind: assertion
 tag: perturbation
@@ -11219,6 +11264,11 @@ most for it, so a replay that was begun on the appliance itself is found too.
   acts. A page that was drawn while the agent was down unloads nothing: its press is refused where
   the agent runs by then. The page says how long it may take and that the agent remembers nothing of
   it.
+- **Whether a turn can be replayed is asked at the press**, in the plan that the program gives
+  (`replay-plan`), before anything is unloaded. Where the program names earlier conversations that
+  hold the standing instructions (`runs_not_held`), it is asked once more with them, and where the
+  trace of those is not kept, that is why. Each word of the contract's list has a sentence here, and
+  a later word shows the program's.
 - **No press stops a replay that its page did not show.** A replay is begun only where none stands,
   by the agent's own `show` just before the unload, and a load names the replay that its page
   showed, which the agent's `show` must name too. Any other press asks nothing more and the page is
@@ -11276,15 +11326,14 @@ most for it, so a replay that was begun on the appliance itself is found too.
 The steps are kept in memory. After a restart of this server the page shows what the agent's `show`
 says: the turns, their count and the outcome.
 
-**"Play on from here"** stands beside an open turn of the Analysis tab, on the operator's word of
-2026-12-30: the agent is taken back to just before that turn, and gets its message anew, in the
-words that the person left in a box. The same page asks it, follows it and ends it, with these
-things of its own (`src/surfaces/analysis_play_on.rs`):
+**A talk is played on from a turn**, on the operator's word of 2026-12-30: the
+agent is taken back to just before that turn, and gets its message anew, in the words that the
+person left in a box. The same page asks it, follows it and ends it, with these things of its own
+(`src/surfaces/analysis_play_on.rs`):
 
-- **It is offered at a turn whose message a person typed**, but not at a conversation's first, and
-  only where admin-con states `play_on` beside `replay`. It needs no mark. The answer to a mark
-  offers it as before where the analysis program could not read the turn just then, and not where
-  it says that there is none: the mark is kept, and is answered so.
+- **It is offered at a turn whose message a person typed**, where a turn before it asked the model,
+  and only where admin-con states `play_on` beside `replay`. It needs no mark. The box of section
+  6.7 is where it is asked.
 - **The box holds the message as it was typed.** Words that were not changed are sent as they stand
   in the trace, however a browser ends their lines. An empty message, and one that the gate cannot
   take, are refused before anything is unloaded, and a refused press leaves what was typed in the
@@ -11554,8 +11603,8 @@ the agent is not registered on that box, never that it is unloaded, per
 `stop`, and `save-point`, which takes a save point of the running agent and
 publishes it at once, `restore`, which names the save point the next load
 restores, the one the agent's declaration names and never one the caller
-chooses, and `force-unload`, the unload that completes without its leave
-save point and records the loss. **`unload` refuses `ActivityNotAtRest`**
+chooses, and `force-unload`, the unload that completes whether or not its leave
+save point can be taken and records the loss of one. **`unload` refuses `ActivityNotAtRest`**
 while a turn runs or gate traffic stands, touching nothing, and
 **`SavePointNotTaken` naming the leg its leave save point missed**, per the
 contract's section 5 since 2026-10-09: **only `published` ends the run**,
@@ -19055,14 +19104,15 @@ ran.
 | a person asks for a replay on a page, is told first that the agent is unloaded, reads each step once it happened and how the replay ended, and loads the agent again on a press of its own; nothing is unloaded for a turn that cannot be replayed, the conversation in progress is replayed once its trace has its end, no press stops a replay that its page did not show, and no message is offered while a replay stands (sections 6.8 and 7.16) | perturbations: in `src/replay_page_tests.rs` `a_replay_is_asked_followed_and_the_agent_loaded_again`, count any session's turn, take no outcome from the trace, send the page again where nothing changed, leave Talk its composer, load without the unload, forget the outcome at the unload, or leave the page of Talk without its composer once the replay is gone; `nothing_is_replayed_where_the_agent_stays_up`, go on after an unload that stopped, offer the button without the grant of the replay or of the unload, or take the press without the unload's; `the_conversation_in_progress_can_be_replayed`, refuse every trace with no end, wait for none after the unload, or let any open trace through; `an_old_page_stops_no_replay`, unload whatever stands for a new replay, or for a load whose page showed another, answer a double press with a refusal, load without the grant, or ask no `show` when the page is opened; `what_the_last_acts_came_to_is_told_as_it_was`, keep a failed load on the page once the agent runs or tell it again after the next unload, tell a load that went through after a later one, begin a replay while the agent is being loaded, tell the outcome before as the last one's, take no line after the unload, or count each closed turn as one more; `a_page_of_an_agent_that_was_down_unloads_nothing`, unload whatever the press says, or leave out that the appliance is away; and in `src/surfaces/analysis_replaying.rs` `every_outcome_has_its_sentence`, read one that could not be judged as a difference |
 | a person's message goes into the talk that its page showed and into no other: it is judged at its frame by the run that is loaded then, one for another run or for none whose name is known is not sent and its words stay in the box, and sent again it goes where the answer said (section 6.6, `web-a-message-goes-into-the-talk-that-its-page-showed`) | perturbations, against the real listener with connectors whose frames the test writes (`src/workbench_talk_tests.rs`, `a_message_goes_into_the_talk_that_its_page_showed`): send it whatever the page showed, judge it at the press alone, tell a fork as a load, or a replay as a new talk, send it where the name is not known, take the name off the page then, or leave the page the run that it had where another stands |
 | the unload before a replay writes no closing summary where that cuts nothing: `force-unload` is asked only by a person whose roles carry it and `save-point`, over an agent whose `show` says `idle`, with no message of this server's on its way and none leaving until it is answered, and only once a save point is confirmed taken by its digest, nothing being unloaded without one; else it is `unload` (section 6.8) | perturbation, against the real listener with connectors whose frames the test writes (`src/replay_page_tests.rs`): force it whatever the agent says, over a turn that is with the agent, without the person's right, let a message go meanwhile or until the agent has said that it is at rest, ask no save point first, force it whatever became of that, or take an answer with no digest for one |
-| a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_whose_save_point_is_gone_is_not_offered`, ask for no listing, or none at a press, take a cut one for whole, take a file that cannot be loaded for one that can, ask though the role does not carry it, or offer the talk again after the agent refused it; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; `a_marks_answer_offers_no_message_that_nobody_wrote`, offer it by the turn's place alone; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
+| a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_whose_save_point_is_gone_is_not_offered`, ask for no listing, or none at a press, take a cut one for whole, take a file that cannot be loaded for one that can, ask though the role does not carry it, or offer the talk again after the agent refused it; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
 | a replay stands under the conversation that it was made from and under no other, with what the analysis program says that it came to and no word that it wrote; one that has not ended is not judged, and past three the page says where the older ones are (section 6.7) | perturbations: in `src/replay_under_tests.rs` `a_replay_stands_under_its_conversation`, list the replays under every conversation, judge one that has not ended, keep a dropped one, take one that played on, say nothing of the older ones, or hand the program the conversation first; and in `src/surfaces/analysis_replayed.rs` `every_state_has_its_sentence`, read one that could not be judged as a difference, or say nothing of one that nothing ties |
 | a fork stands in the list under the turn whose message it took anew and is no conversation of its own; its first own turn is drawn beside that turn with the changed words told, the turns that it was fed are not drawn again, and its own take marks (section 6.7) | perturbations in `src/analysis_fork_tests.rs`: `a_fork_stands_beside_the_turn_that_it_left`, hang it under the last turn that it was fed, draw the turns that it was fed, leave the old turn out, or tell no word as changed; `a_fork_hangs_past_a_turn_that_asked_nothing`, take the next turn whatever it did; `a_forks_turns_take_marks`, find the conversations alone at a press, or take a mark on a turn that it was fed; `a_fork_that_is_not_there_is_not_opened`, open one whose trace was dropped; and `the_changed_words_are_told_and_no_others` in `src/surfaces/changed_words.rs`, tell a space between two changed words as unchanged, leave the common end out, or take the first word that fits |
+| a turn is replayed or taken anew where it is read: the words that arrive decide which, a press is judged again on the server and one that is not taken keeps its words, the mark for a replay is made by the press that begins one and by no other, the new answer comes beside the old one and nobody else reads the words before the agent has them (section 6.7, `web-a-turn-is-taken-anew-where-it-is-read`) | perturbations, against the real listener, a fake admin-con and the pinned analysis program: in `src/analysis_fork_box_tests.rs` `the_box_says_what_its_button_does`, ask the agent for a `show` at each read, offer other words where no turn before it asked the model, where the appliance does not play on or where nobody wrote a message, or leave out why nothing can be done; `unchanged_words_replay_the_turn`, make a fork of them, make no mark, leave the mark where nothing was begun, or offer the box while another turn is replayed; `changed_words_make_a_fork_beside_the_old_answer`, mark that turn for a replay, show the words to whoever reads the page, answer whole where nothing changed, miss what came on the fork's trace, draw no new answer, say nothing of a press that came too late or read its page again, or take the open turn off the fork's own page; `a_fork_leads_to_the_turn_that_it_took_anew` in `src/surfaces/analysis_fork_box.rs`, take the next after the cut; `a_press_that_is_not_taken_keeps_its_words`, let them go, take an empty message, take the first turn anew, fork a fork, leave the words out where no box is drawn, or leave the button beside words that it would not send; `a_replay_mark_is_made_by_no_press_beside_the_marks` in `src/analysis_press_tests.rs`, take one there; and `unchanged_words_are_the_recorded_ones` in `src/surfaces/analysis_play_on.rs`, take the words that the page showed without a mark of direction for others |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 | a program's game is listed as the analysis program reads it, to who may read its agent alone, and a talk that is none, was removed or could not be read is counted and not drawn (section 6.9, `web-a-game-is-listed-as-the-analysis-program-reads-it`) | `a_game_is_listed_as_the_program_reads_it` and `a_second_game_and_a_played_on_one_are_read` in `src/benchmarks_tests.rs`, each fault planted and measured 2026-12-31: a talk whose trace was removed not counted as such; a talk that is no game not counted; a game broken off said to be done; one that missed its task said to be done; a refused message that makes a talk; the games of any agent listed; or a second game in a talk read into the first |
 | a game's page draws the tiles that the agent was told of up to the open message, the rest on the whole map alone and pale, no whole map where one tile differs from it, and follows the game or stays on the open message (section 6.9, `web-a-game-is-drawn-as-the-agent-was-told-it`) | `the_fog_lies_on_what_was_not_told` in `src/surfaces/benchmark_board.rs`, `a_game_is_drawn_as_the_agent_was_told_it`, `a_page_follows_its_game_or_stays`, `a_game_that_is_over_is_looked_into` and `a_second_game_and_a_played_on_one_are_read` in `src/benchmarks_tests.rs`, and `a_programs_world_does_not_go_back` in `src/play_on_tests.rs`, each fault planted and measured 2026-12-31: a tile of a turn without an answer drawn; the whole map drawn unasked; a tile that was not told of not named so; a missing part of the trace not said; another game's map drawn; a later message's tiles drawn; the page read again though the trace has not grown; its asking gone on after the end, or ended before the last answer; a held page moved on, or never drawn whole at the end; a held page that shows the whole map left as it is where the map proves another game's, or asking for that map for ever; a replay offered before the run is over, or where it cannot be; a mark left out of the list; playing on from a played-on run offered; or playing on without the word that the game does not go back |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_yes_is_to_the_words_that_were_shown`, take a mark back without the words that its boxes did not show, or take any yes as one to all words; `a_list_without_the_others_marks_says_so`, say nothing of an ask that failed; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
-| a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; `no_mark_is_made_while_a_drop_is_on_its_way`, let the run be marked once the drop is asked, or refuse for any run that goes; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
+| the page of a replay says of a marked turn whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.8 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; `no_mark_is_made_while_a_drop_is_on_its_way`, let the run be marked once the drop is asked, or refuse for any run that goes; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
 | a replay's trace is stored as every run's is and shown as no conversation: a run's row says that it is one, by its name on any line, by its own `replay.opened` or `replay.identity` or by the `built_from` of its `load`, with the run and the turn it was made from; the Analysis tab's list, a conversation's address, the past talk and the word that a state stopped pass it over, the live window takes no line of a run that is fed again but its `load` and its `unload`, no alert says that its load lost anything, and the trace store page lists it and says what it replays (sections 6.7 and 7.13) | perturbations: in `src/trace_facts_tests.rs` `a_replay_is_told_from_a_conversation`, look at no name, or take no `replay.opened` or no `built_from`; in `src/link/catch_tests.rs` `a_replay_is_stored_and_is_no_conversation`, leave a replay in the newest runs, in the run called by a name or in the state that stopped, or give the live window every event, or none that is played on; `at_start_a_replays_lines_are_taken_again_and_not_shown_live`, give the window every event; in `src/workbench_talk_tests.rs` `a_lost_memory_is_said_until_the_next_load`, let a replay end the loss for good, or not while it stands; in `src/entries_tests.rs` `a_reset_load_raises_data_lost_once`, raise it for a replay's load; in `src/analysis_tab_tests.rs` `a_replay_is_not_listed`, leave it in the newest runs; and in `src/trace_settings_tests.rs` `the_store_page_says_that_a_run_is_a_replay`, say nothing of it |
 
 **A watch that cannot fail is not a test.** For each perturbation above, the

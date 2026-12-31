@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
-use super::catch::{FINISHED, run_of};
+use super::catch::{FINISHED, FOLLOWS, run_of};
 use super::trace_setting::Changed;
 use super::{AgentId, Store};
 use crate::retention::Run;
@@ -44,7 +44,8 @@ impl Store {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT r.*, f.place, {FINISHED} AS finished, coalesce(s.made, '{{}}') AS made, \
              EXISTS (SELECT 1 FROM trace.break b WHERE b.feed_id = r.feed_id \
-             AND b.n BETWEEN r.run_n AND r.last_n AND b.kind IN ('lost', 'chain', 'twice')) AS broken \
+             AND b.n BETWEEN r.run_n AND r.last_n AND b.kind IN ('lost', 'chain', 'twice')) AS broken, \
+             {FOLLOWS} AS each_follows \
              FROM trace.run r JOIN trace.feed f USING (feed_id) \
              LEFT JOIN (SELECT made_feed, made_run, array_agg(digest) AS made \
              FROM trace.save_point WHERE agent_id = $1 GROUP BY made_feed, made_run) s \
@@ -61,6 +62,7 @@ impl Store {
             read: row.get("facts_read"),
             made: row.get("made"),
             broken: row.get("broken"),
+            follows: row.get("each_follows"),
             held: None,
         };
         Ok(rows.iter().map(run).collect())

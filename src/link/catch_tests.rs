@@ -4110,7 +4110,7 @@ async fn an_older_making_read_later_takes_the_row() {
         assert!(
             rig.lab
                 .store
-                .keep_read(&run, &facts, &points)
+                .keep_read(&run, &facts, &points, true)
                 .await
                 .unwrap()
         );
@@ -4229,15 +4229,39 @@ async fn a_row_changed_under_the_reader_is_not_written() {
     let mut grown = run.clone();
     grown.file_bytes -= 1;
     for stale in [moved, grown] {
-        assert!(!rig.lab.store.keep_read(&stale, &facts, &[]).await.unwrap());
+        assert!(
+            !rig.lab
+                .store
+                .keep_read(&stale, &facts, &[], true)
+                .await
+                .unwrap()
+        );
         assert_eq!((said(&rig).await, listed(&rig).await), before);
     }
-    assert!(rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
-    assert!(!rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
+    assert!(
+        rig.lab
+            .store
+            .keep_read(&run, &facts, &[], true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !rig.lab
+            .store
+            .keep_read(&run, &facts, &[], true)
+            .await
+            .unwrap()
+    );
     // Dropped after it was listed.
     forget(&rig).await;
     mark_dropped(&rig, &run.feed_id, run.run_n).await;
-    assert!(!rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
+    assert!(
+        !rig.lab
+            .store
+            .keep_read(&run, &facts, &[], true)
+            .await
+            .unwrap()
+    );
 }
 
 /// **A stop in the middle of a run leaves it unread** (Spec 7.13), and does
@@ -5358,6 +5382,9 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
             "breaks not kept each by itself: 6, from line 5 to line 6: 1024 breaks of this agent already waited for the trace store"
         )]
     );
+    // The choice of the next pack reads that row's words.
+    let runs = rig.lab.store.runs_to_pack(&rig.karl.id).await.unwrap();
+    assert_eq!(runs.iter().map(|r| r.follows).collect::<Vec<_>>(), [None]);
     catch
         .line(&rig.karl.id, I01, 6, line(6, ZEROS, &event(7)))
         .await

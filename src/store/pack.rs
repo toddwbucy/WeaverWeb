@@ -11,7 +11,7 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
-use crate::store::catch::{BreakRow, FINISHED, RunRow};
+use crate::store::catch::{BreakRow, FINISHED, FOLLOWS, LAST_HASH, RunRow};
 use crate::store::{AgentId, Store};
 
 /// A new pack's serial number: `tp-` and 16 hex digits.
@@ -120,7 +120,8 @@ pub enum NotBegun {
     /// Another pack of this agent is being made.
     Another,
     /// The run is dropped, packed, not finished, not read yet, none of this
-    /// agent's, or a line of it is `lost`, breaks its chain or came `twice`.
+    /// agent's, or a line of it is `lost`, breaks its chain or came `twice`, or
+    /// nobody knows that its lines follow each other.
     Run(RunKey),
 }
 
@@ -267,7 +268,7 @@ impl Store {
         for run in new.runs {
             let fits: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT r.dropped_at IS NULL AND r.pack_id IS NULL AND r.facts_read \
-                 AND {FINISHED} AND NOT EXISTS (SELECT 1 FROM trace.break b \
+                 AND {FINISHED} AND {FOLLOWS} IS TRUE AND NOT EXISTS (SELECT 1 FROM trace.break b \
                  WHERE b.feed_id = r.feed_id AND b.n BETWEEN r.run_n AND r.last_n \
                  AND b.kind IN ('lost', 'chain', 'twice')) \
                  FROM trace.run r JOIN trace.feed f USING (feed_id) \
@@ -348,15 +349,12 @@ impl Store {
             .bind(run.last_n as i64)
             .fetch_all(&self.pool)
             .await?;
-            let after = sqlx::query_scalar(
-                "SELECT coalesce((SELECT r.first_prev FROM trace.run r WHERE r.feed_id = f.feed_id \
-                 AND r.run_n = $2 + 1 AND r.file_bytes > 0 AND NOT EXISTS (SELECT 1 FROM trace.break b \
-                 WHERE b.feed_id = f.feed_id AND b.n = r.run_n AND b.kind = 'chain')), \
-                 CASE WHEN f.last_n = $2 THEN f.last_hash END) \
-                 FROM trace.feed f WHERE f.feed_id = $1",
-            )
+            let after = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT {LAST_HASH} FROM trace.run r JOIN trace.feed f USING (feed_id) \
+                 WHERE r.feed_id = $1 AND r.run_n = $2"
+            )))
             .bind(&feed_id)
-            .bind(run.last_n as i64)
+            .bind(run_n as i64)
             .fetch_one(&self.pool)
             .await?;
             runs.push(PackRun {

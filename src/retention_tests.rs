@@ -64,6 +64,7 @@ fn run(n: u64, from: Option<&str>, makes: Option<&str>, ended: i64) -> Run {
         read: true,
         made: makes.map(str::to_owned).into_iter().collect(),
         broken: false,
+        follows: Some(true),
         held: Some(100),
     }
 }
@@ -307,7 +308,8 @@ fn a_run_without_a_save_point_goes_with_the_runs_around_it() {
 }
 
 /// **A run that a rule refuses stops its branch there, and says why** (Spec
-/// 7.13): a broken one, a file of another length, one whose end nothing says,
+/// 7.13): a broken one, a file of another length, one whose breaks were counted
+/// together and that has a hole or was not looked at, one whose end nothing says,
 /// and one that was not read yet, behind which nothing is known. A dropped
 /// run stops nothing and seals nothing.
 ///
@@ -339,6 +341,8 @@ fn a_run_that_cannot_be_packed_stops_its_branch() {
     stopped(|r| r.broken = true, Why::Broken, behind());
     stopped(|r| r.held = Some(99), Why::Length, behind());
     stopped(|r| r.held = None, Why::Length, behind());
+    stopped(|r| r.follows = None, Why::Unsure, behind());
+    stopped(|r| r.follows = Some(false), Why::Unnamed, behind());
     stopped(|r| r.read = false, Why::NotRead, behind());
 
     // A crashed run that is refused stops a run that came from it, though it
@@ -569,6 +573,34 @@ async fn the_page_says_what_a_time_would_pack() {
     };
     assert_eq!(next.seal, "b2".repeat(32));
     assert_eq!(store.begin_pack(&new).await.unwrap(), Ok(1));
+
+    // Breaks from line 5 to line 25, of which one alone was kept by itself.
+    sqlx::query(
+        "INSERT INTO trace.break (feed_id, n, kind, said) VALUES ($1, 5, 'skipped', \
+         'breaks not kept each by itself: 40, from line 5 to line 25: 1024 breaks of this agent \
+         already waited for the trace store')",
+    )
+    .bind(FEED)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let unsure = page(&o, &o.bea_session, "?days=30").await;
+    assert!(unsure.contains("With 30 days, nothing can be packed now."));
+    assert!(
+        unsure.contains("Some of its lines may be missing"),
+        "{unsure}"
+    );
+    sqlx::query("UPDATE trace.run SET follows = run_n <> 2")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let never = page(&o, &o.bea_session, "?days=30").await;
+    for said in [
+        "no note says where. That can be where there were too many gaps to note each one. It can never be packed. Drop the run, or leave it",
+        "It waits for run-2, which cannot be packed now.",
+    ] {
+        assert!(never.contains(said), "{said}: {never}");
+    }
 
     let short = run_file(&o.rig.trace_store(), &o.karl, FEED, 2);
     std::fs::write(short, b"x").unwrap();

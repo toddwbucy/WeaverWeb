@@ -11,6 +11,7 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
+use crate::packing::Asked;
 use crate::store::catch::{BreakRow, FINISHED, FOLLOWS, LAST_HASH, RunRow};
 use crate::store::{AgentId, Store};
 
@@ -55,6 +56,9 @@ pub enum Deleting {
     /// The agent has no such pack that stands: it is being made, or was not,
     /// or another deletion took it.
     NotStanding,
+    /// What goes with it is not what the person was told: its file is missing
+    /// since, or is there again, or a conversation began.
+    Changed,
 }
 
 /// What the files of a pack that is being deleted are.
@@ -600,34 +604,50 @@ impl Store {
     /// and when, and each of its runs is dropped with the same record, so no
     /// reader opens the pack from then on. A closed feed's own file goes with
     /// the last of its runs, by the drop's rule. A sealed pack is deleted, and
-    /// one whose file is missing.
-    pub async fn delete_pack(
-        &self,
-        session_id: i64,
-        person: &str,
-        agent: &AgentId,
-        pack_id: &str,
-        first: &str,
-    ) -> anyhow::Result<Deleting> {
+    /// one whose file is missing, **each only as the person was told it is**.
+    pub async fn delete_pack(&self, asked: &Asked) -> anyhow::Result<Deleting> {
+        let Asked {
+            session_id,
+            person,
+            agent,
+            pack_id,
+            missing,
+            told,
+            first,
+        } = asked;
         let mut tx = super::access::shared_hold(self).await?;
-        if !super::identity::operates(&mut tx, session_id, person, agent).await? {
+        if !super::identity::operates(&mut tx, *session_id, person, agent).await? {
             return Ok(Deleting::AuthorityGone);
         }
         let at: Option<DateTime<Utc>> = sqlx::query_scalar(
             "UPDATE trace.pack SET state = 'deleting', missing_since = NULL, deleted_by = $3, \
              deleting_at = clock_timestamp(), deleted_record = $4 \
-             WHERE pack_id = $1 AND agent_id = $2 AND state IN ('sealed', 'missing') \
-             RETURNING deleting_at",
+             WHERE pack_id = $1 AND agent_id = $2 AND state = $5 RETURNING deleting_at",
         )
         .bind(pack_id)
         .bind(agent.as_str())
         .bind(person)
         .bind(first)
+        .bind(if *missing { "missing" } else { "sealed" })
         .fetch_optional(&mut *tx)
         .await?;
         let Some(at) = at else {
-            return Ok(Deleting::NotStanding);
+            let stands: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM trace.pack WHERE pack_id = $1 AND agent_id = $2 \
+                 AND state IN ('sealed', 'missing'))",
+            )
+            .bind(pack_id)
+            .bind(agent.as_str())
+            .fetch_one(&mut *tx)
+            .await?;
+            return Ok(match stands {
+                true => Deleting::Changed,
+                false => Deleting::NotStanding,
+            });
         };
+        if !Self::still_as_told(&mut tx, agent, told.as_ref()).await? {
+            return Ok(Deleting::Changed);
+        }
         // A feed's row is locked before its runs', as a drop does, so that a
         // feed that closes now sees them dropped, or is seen closed here.
         let feeds: Vec<(String, bool)> = sqlx::query_as(

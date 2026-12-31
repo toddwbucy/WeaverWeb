@@ -704,8 +704,9 @@ async fn a_talk_goes_on_only_where_it_can() {
 ///
 /// Perturbations: ask for no listing; take a cut one for whole; take a file that
 /// does not load for one that does; ask after the unload; say nothing where it
-/// is not known; ask again after a press that was refused for it; or offer the
-/// talk again after the agent's own refusal.
+/// is not known; ask again after a press that was refused for it; let the ask
+/// wait on once the page went without it; or offer the talk again after the
+/// agent's own refusal.
 #[tokio::test]
 async fn a_talk_whose_save_point_is_gone_is_not_offered() {
     let lines = ["show", "replay", "unload", "load", "list-save-points"];
@@ -737,6 +738,10 @@ async fn a_talk_whose_save_point_is_gone_is_not_offered() {
 
     let page = opens(&mut o, &listed(&own, yes(), false)).await;
     lacks(&page, &["save point"]);
+    assert!(offers(&page), "{page}");
+    // One that says nothing within the page's time keeps no ask waiting.
+    let page = opens(&mut o, &Value::Null).await;
+    holds(&page, &[unknown]);
     assert!(offers(&page), "{page}");
     let page = opens(&mut o, &listed(&other, yes(), true)).await;
     holds(&page, &[unknown]);
@@ -810,8 +815,8 @@ async fn opens(o: &mut Operated, listed: &Value) -> String {
 }
 
 /// What bea's request came to while the agent answers each `show`, and each
-/// ask for its save points with `listed`, and how often it was asked for them.
-/// It is asked nothing else.
+/// ask for its save points with `listed`, or with nothing where that is null,
+/// and how often it was asked for them. It is asked nothing else.
 async fn listing(
     o: &mut Operated,
     listed: &Value,
@@ -821,14 +826,18 @@ async fn listing(
 ) -> (StatusCode, String, usize) {
     let (app, session, to) = (o.rig.app.clone(), o.bea_session.clone(), to.to_owned());
     let mut asks = tokio::spawn(async move { send_as(&app, method, &to, body, &session).await });
-    let mut lists = 0;
+    let (mut lists, mut quiet) = (0, None);
     loop {
         tokio::select! {
             done = &mut asks => {
                 let (status, _, page) = done.unwrap();
+                if let Some(id) = quiet.take() {
+                    comes_late(o, id).await;
+                }
                 return (status, page, lists);
             }
-            frame = next(o) => {
+            // Nothing more is asked of one that did not answer.
+            frame = next(o), if quiet.is_none() => {
                 let ToClient::Verb { id, verb, .. } = frame else {
                     panic!("{frame:?}");
                 };
@@ -836,6 +845,10 @@ async fn listing(
                     "show" => json!({"kind": "state", "state": "active", "replay": null}),
                     "list-save-points" => {
                         lists += 1;
+                        if listed.is_null() {
+                            quiet = Some(id);
+                            continue;
+                        }
                         listed.clone()
                     }
                     other => panic!("{other} is not asked"),
@@ -843,6 +856,21 @@ async fn listing(
                 says(o, id, Ok(answer(&verb, said, 0))).await;
             }
         }
+    }
+}
+
+/// The agent's answer to a listing whose page went without it: nothing waits for
+/// it here, and it is written as any other, so the next page may ask again.
+async fn comes_late(o: &mut Operated, id: u64) {
+    let (listener, agent) = (o.rig.listener.clone(), o.karl.parse().unwrap());
+    let held = || listener.held_asks(&agent).unwrap();
+    assert_eq!(held(), (0, 1));
+    let listed = json!({"kind": "save_points", "cut": false, "lines": []});
+    says(o, id, Ok(answer("list-save-points", listed, 0))).await;
+    let within = tokio::time::Instant::now() + Duration::from_secs(10);
+    while held().1 > 0 {
+        assert!(tokio::time::Instant::now() < within, "never written");
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 

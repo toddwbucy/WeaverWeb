@@ -123,6 +123,32 @@ pub enum Dropped {
     Already,
     /// The run is in a pack, or in one that is being made.
     InPack,
+    /// A conversation began since the person was told what goes with it.
+    Changed,
+}
+
+/// **A person's drop of a run's trace**, the audit's first record of it,
+/// `first`, written.
+#[derive(Debug, Clone)]
+pub struct Dropping {
+    pub feed_id: String,
+    pub run_n: u64,
+    pub session_id: i64,
+    pub person: String,
+    pub first: String,
+    /// The conversations that they were told of, where any was looked at.
+    pub told: Option<Looked>,
+}
+
+/// **The conversations that a person was told of** before they let a trace go
+/// (Spec 7.13), each by its feed's place and its `run` line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Looked {
+    /// Every one behind this was looked at.
+    pub after: (i32, u64),
+    /// With its last line where it may still say what it stands under: it had
+    /// neither recalled its standing instructions nor begun a turn.
+    pub runs: HashMap<(i32, u64), Option<u64>>,
 }
 
 /// One break, kept and said.
@@ -802,6 +828,33 @@ impl Store {
         Ok(row.map(|row| (row.get("place"), run_of(&row))))
     }
 
+    /// **Whether nothing began since a person was told** what goes with the
+    /// traces that they let go (Spec 7.13), read in the transaction that drops
+    /// them: what is recorded after that read came after the drop.
+    pub(super) async fn still_as_told(
+        tx: &mut sqlx::PgConnection,
+        agent: &AgentId,
+        told: Option<&Looked>,
+    ) -> anyhow::Result<bool> {
+        let Some(told) = told else {
+            return Ok(true);
+        };
+        let now: Vec<(i32, i64, i64)> = sqlx::query_as(
+            "SELECT f.place, r.run_n, r.last_n FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.dropped_at IS NULL AND r.replay IS NULL \
+             AND (f.place, r.run_n) > ($2::integer, $3::bigint)",
+        )
+        .bind(agent.as_str())
+        .bind(told.after.0)
+        .bind(i64::try_from(told.after.1)?)
+        .fetch_all(&mut *tx)
+        .await?;
+        Ok(now.iter().all(|(place, run_n, last_n)| {
+            let known = told.runs.get(&(*place, *run_n as u64));
+            known.is_some_and(|last| last.is_none_or(|last| last == *last_n as u64))
+        }))
+    }
+
     /// **A person's drop of a run's trace, in the catalog** (Spec 7.11),
     /// its first record `first` written already by the caller and run by
     /// the catch's writer for the agent, so no file being written is
@@ -816,15 +869,16 @@ impl Store {
     /// removed after the commit, the caller's: at the next start a run's
     /// file a drop left is named by no row and removed unread, and a closed
     /// feed's own file is named at length 0 and cut.
-    pub async fn drop_run(
-        &self,
-        session_id: i64,
-        person: &str,
-        agent: &AgentId,
-        feed_id: &str,
-        run_n: u64,
-        first: &str,
-    ) -> anyhow::Result<Dropped> {
+    pub async fn drop_run(&self, agent: &AgentId, asked: &Dropping) -> anyhow::Result<Dropped> {
+        let Dropping {
+            feed_id,
+            run_n,
+            session_id,
+            person,
+            first,
+            told,
+        } = asked;
+        let (session_id, run_n) = (*session_id, *run_n);
         let mut tx = super::access::shared_hold(self).await?;
         let operator: bool = if super::identity::session_stands(&mut tx, session_id, person).await?
         {
@@ -884,6 +938,10 @@ impl Store {
         if !run.droppable(feed.closed) {
             tx.rollback().await?;
             return Ok(Dropped::NotClosed);
+        }
+        if !Self::still_as_told(&mut tx, agent, told.as_ref()).await? {
+            tx.rollback().await?;
+            return Ok(Dropped::Changed);
         }
         sqlx::query(
             "UPDATE trace.run SET dropped_by = $3, dropped_at = clock_timestamp(), \

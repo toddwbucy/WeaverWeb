@@ -2,6 +2,8 @@
 //! is told first, the four steps with a stop after each, and a pack whose file
 //! is missing. No name is a real one.
 
+use std::collections::HashMap;
+
 use axum::http::StatusCode;
 use tokio::sync::watch;
 
@@ -9,11 +11,12 @@ use crate::admin_tests::{form, send_as, signed_in};
 use crate::alerting::Alerts;
 use crate::host;
 use crate::link::catch::{pack_file, run_file};
-use crate::packing::{Found, Kept, at_start, look, remove_files, unmark};
+use crate::packing::{Asked, Found, Kept, at_start, look, remove_files, unmark};
 use crate::packing_tests::{Agent, FULL, chain, pack_runs};
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::audit::{Principal, Target};
+use crate::store::catch::Looked;
 use crate::store::pack::{Deleting, PackRow, PackState};
 use crate::trace_settings_tests::catch_on;
 use crate::verbs_tests::{Operated, operated};
@@ -151,8 +154,13 @@ impl Packed {
         assert!(said.contains(why), "{set}: {said}");
     }
 
-    /// Step 1 alone, as bea's.
+    /// Step 1 alone, as bea's, who was told nothing of a missing file or of
+    /// another conversation.
     async fn first_step(&self) -> (Deleting, String) {
+        self.first_step_told(false, None).await
+    }
+
+    async fn first_step_told(&self, missing: bool, told: Option<Looked>) -> (Deleting, String) {
         let (o, store) = (&self.o, self.o.rig.store());
         let session: i64 =
             sqlx::query_scalar("SELECT max(session_id) FROM session WHERE person_id = $1")
@@ -163,8 +171,17 @@ impl Packed {
         let target = Target::Agent(&o.karl);
         let first = store.audit_first(Principal::Server, target, "trace_pack_delete");
         let first = first.await.unwrap();
-        let begun = store.delete_pack(session, &o.bea, &self.agent, &self.pack_id, &first);
-        (begun.await.unwrap(), first)
+        let asked = Asked {
+            session_id: session,
+            person: o.bea.clone(),
+            agent: self.agent.clone(),
+            pack_id: self.pack_id.clone(),
+            missing,
+            told,
+            first,
+        };
+        let begun = store.delete_pack(&asked).await.unwrap();
+        (begun, asked.first)
     }
 
     /// The start's check of the packs, and the alerts that stand after it.
@@ -448,6 +465,75 @@ async fn a_missing_pack_is_said_and_can_be_deleted() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
     assert_eq!(p.row().await.state, PackState::Deleted);
     assert_eq!(p.files(), [false; 4]);
+}
+
+/// **A pack goes only as its person was told of it** (Spec 7.13), which the
+/// deletion's own transaction looks at again: not where its file turned missing
+/// since, nor where a conversation began since, nor where one that had not yet
+/// said what it stands under went on. Nothing of it is then deleted. A page
+/// whose person was told answers 409 for it, with a `failed` outcome.
+///
+/// Perturbations: in `Store::delete_pack`, take a pack whichever of the two it
+/// is; or look at no later conversation. In `Store::still_as_told`, pass over a
+/// conversation that the person was not told of; or over one that grew.
+///
+/// conforms: web-a-pack-is-deleted-whole-by-a-person
+#[tokio::test]
+async fn a_pack_goes_only_as_its_person_was_told() {
+    let Some(p) = packed_on(false).await else {
+        return;
+    };
+    let (o, store) = (&p.o, p.o.rig.store());
+    catch_on(o, &o.rig.trace_store()).await;
+    // Its own two runs, and the one after them where it was seen, which the
+    // start set back to line 10.
+    let seen = |ten: Option<u64>| {
+        let mut runs = HashMap::from([((1, 2), None), ((1, 7), None)]);
+        runs.extend(ten.map(|last_n| ((1, 10), Some(last_n))));
+        Some(Looked {
+            after: (1, 2),
+            runs,
+        })
+    };
+    for (missing, told) in [(true, seen(Some(10))), (false, seen(None))] {
+        let begun = p.first_step_told(missing, told).await.0;
+        assert_eq!(begun, Deleting::Changed);
+    }
+    assert_eq!(
+        p.first_step_told(false, seen(Some(11))).await.0,
+        Deleting::Changed
+    );
+
+    // The page's own way: the file turns missing while the deletion waits.
+    let this = ("pack", p.pack_id.as_str());
+    let (_, asked) = p.delete(&o.bea_session, &[this]).await;
+    let told = ("told", field(&asked, "told"));
+    let mut busy = store.pool.begin().await.unwrap();
+    let missing = "UPDATE trace.pack SET state = 'missing', missing_since = now()";
+    let moved = sqlx::query(missing).execute(&mut *busy).await.unwrap();
+    assert_eq!(moved.rows_affected(), 1);
+    let before = p.records().await.len();
+    let fields = [this, told];
+    let (answer, ()) = tokio::join!(p.delete(&o.bea_session, &fields), async {
+        // Its first record is written before its transaction begins.
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        while p.records().await.len() == before {
+            assert!(tokio::time::Instant::now() < until, "no first record");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        busy.commit().await.unwrap();
+    });
+    assert_eq!(answer.0, StatusCode::CONFLICT, "{}", answer.1);
+    assert!(answer.1.contains("Nothing was deleted."), "{}", answer.1);
+    assert_eq!(
+        p.records().await[before..],
+        [(None, None), (None, Some("failed".to_owned()))]
+    );
+    assert_eq!(p.row().await.state, PackState::Missing);
+    assert_eq!(
+        p.first_step_told(true, seen(Some(10))).await.0,
+        Deleting::Begun
+    );
 }
 
 /// **The last line of a run that went with its pack stays held** (Spec 7.13,

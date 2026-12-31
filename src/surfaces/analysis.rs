@@ -41,7 +41,7 @@ use crate::deadline;
 use crate::link::listener::Listener;
 use crate::marks::Marks;
 use crate::replay_ask::Replays;
-use crate::store::catch::RunRow;
+use crate::store::catch::{Looked, RunRow};
 use crate::store::program_messages::EITHER;
 use crate::store::{AgentId, Store};
 use crate::trace_facts::ReplayKind;
@@ -589,12 +589,20 @@ pub(super) struct Later {
 /// another run handed over holds the same words. The newest are looked at first,
 /// up to [`COUNTED`] bytes. With no program here nothing can be replayed at all,
 /// so there is nothing to say.
+///
+/// `looked` takes all that this was read from, so that the drop sees what began
+/// since: also where the program gives no answer, which the person is told.
 pub(super) async fn stand_under(
     store: &Store,
     seams: &Seams,
     id: &AgentId,
     gone: &[(i32, RunRow)],
+    looked: &mut Option<Looked>,
 ) -> Result<Later, Failed> {
+    #[derive(Deserialize)]
+    struct OfRun {
+        run: String,
+    }
     #[derive(Deserialize)]
     struct Between {
         run: String,
@@ -631,6 +639,11 @@ pub(super) async fn stand_under(
         Failed::Unread
     })?;
     let whole = rows.len() < LOOKED as usize || rows.last().is_some_and(|row| of(row) <= oldest);
+    let after = rows.last().filter(|_| !whole).map_or(oldest, of);
+    let mut seen = Looked {
+        after,
+        runs: goes.iter().map(|run| (*run, None)).collect(),
+    };
     let (mut left, mut later) = (COUNTED, Later::default());
     later.unread = !whole;
     let mut stay = Vec::new();
@@ -638,27 +651,48 @@ pub(super) async fn stand_under(
         if goes.contains(&of(&row)) {
             continue;
         }
+        let (at, last_n) = (of(&row), row.1.last_n);
+        // One that the program is not asked of may say it yet.
+        seen.runs.insert(at, Some(last_n));
         match Conversation::of(row.1) {
             Some(c) if c.committed <= left => {
                 left -= c.committed;
-                stay.push(c);
+                stay.push((at, c));
             }
-            Some(_) => later.unread = true,
+            Some(_) => {
+                later.unread = true;
+                // The person is told that it was not looked at.
+                seen.runs.insert(at, None);
+            }
             None => {}
         }
     }
     if stay.is_empty() {
+        *looked = Some(seen);
         return Ok(later);
     }
+    let mut unanswered = seen.clone();
+    let of_stay = stay.iter().map(|(at, _)| (*at, None));
+    unanswered.runs.extend(of_stay);
+    *looked = Some(unanswered);
     // The program reads a run after the run that landed before it.
-    let records = stay.iter().rev().map(|c| c.record(&seams.trace_store, id));
+    let records = stay
+        .iter()
+        .rev()
+        .map(|(_, c)| c.record(&seams.trace_store, id));
     let asked = seams
         .program
         .ask_of(&["chat"], records.collect(), &["--brief"], None);
-    let between = match asked.await {
-        Err(Failed::NotHere) => return Ok(Later::default()),
-        answer => answer?.of::<Between>("between")?,
+    let answer = match asked.await {
+        Err(Failed::NotHere) => {
+            *looked = None;
+            return Ok(Later::default());
+        }
+        answer => answer?,
     };
+    let between = answer.of::<Between>("between")?;
+    let turns = answer.of::<OfRun>("exchange")?;
+    let mut settled: HashSet<String> = turns.into_iter().map(|turn| turn.run).collect();
     let names: HashSet<&str> = gone
         .iter()
         .filter_map(|(_, row)| row.run_id.as_deref())
@@ -676,6 +710,11 @@ pub(super) async fn stand_under(
             later.names.push(line.run);
         }
     }
+    settled.extend(opened);
+    for (at, _) in stay.iter().filter(|(_, c)| settled.contains(&c.run)) {
+        seen.runs.insert(*at, None);
+    }
+    *looked = Some(seen);
     Ok(later)
 }
 

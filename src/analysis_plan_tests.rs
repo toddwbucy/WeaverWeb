@@ -287,6 +287,75 @@ async fn what_a_later_conversation_needs_is_said_before_it_goes() {
     lacks(&alone, &["later conversation"]);
 }
 
+/// **A conversation that begins between the question and the drop stops it**
+/// (Spec 7.11, 7.13): the drop waits for the writer's transaction, which looks
+/// again, deletes nothing and says why. Asked once more, it goes. A later one
+/// whose turn was read stays as it was told, whatever it says after that.
+///
+/// Where the program could not read them the person is told that, and one that
+/// begins then stops it all the same.
+///
+/// Perturbations: in `Store::drop_run`, look at no later conversation. In
+/// `analysis::stand_under`, keep nothing where the program gives no answer; or hold every later one to the line that it was read
+/// to: the second drop is then refused too.
+///
+/// conforms: web-a-pack-is-deleted-whole-by-a-person
+#[tokio::test]
+async fn a_conversation_that_begins_after_the_question_stops_the_drop() {
+    let Some(o) = talked("a_conversation_that_begins_after").await else {
+        return;
+    };
+    // Laid as a replay, which is no conversation, until the drop waits.
+    laid(&o, 3, THIRD, &replayable(THIRD), "").await;
+    let pool = &o.rig.store().pool;
+    let replay = "UPDATE trace.run SET replay = 'replay' WHERE run_n = 3";
+    sqlx::query(replay).execute(pool).await.unwrap();
+    catching(&o).await;
+    let marked = |page: &str| {
+        let (_, rest) = page.split_once(r#"name="marked" value=""#).unwrap();
+        rest.split_once('"').unwrap().0.to_owned()
+    };
+    let folder = o.rig.trace_store().join(&o.karl);
+    let second = folder.join("tf-00000000000000f1/run-2.ndjson");
+    let whole = std::fs::read(&second).unwrap();
+    let begins = "UPDATE trace.run SET replay = NULL WHERE run_n = 3";
+    let grows = "UPDATE trace.run SET last_n = last_n + 1 WHERE run_n = 3";
+    for (reads, begins, answer) in [
+        (false, begins, StatusCode::CONFLICT),
+        (true, begins, StatusCode::CONFLICT),
+        (true, grows, StatusCode::SEE_OTHER),
+    ] {
+        let laid = if reads { &whole[..] } else { b"no trace\n" };
+        std::fs::write(&second, laid).unwrap();
+        if begins != grows {
+            sqlx::query(replay).execute(pool).await.unwrap();
+        }
+        let (status, asked) = drop_of(&o, "1", None).await;
+        assert_eq!(status, StatusCode::OK, "{asked}");
+        let unknown = "Whether a later conversation took its standing instructions";
+        assert_eq!(asked.contains(unknown), !reads, "{asked}");
+        let mut busy = pool.begin().await.unwrap();
+        sqlx::query("SELECT FROM trace.feed WHERE feed_id = 'tf-00000000000000f1' FOR UPDATE")
+            .execute(&mut *busy)
+            .await
+            .unwrap();
+        let before = drop_records(&o).await.len();
+        let told = marked(&asked);
+        let (dropped, ()) = tokio::join!(drop_of(&o, "1", Some(&told)), async {
+            let until = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+            while drop_records(&o).await.len() == before {
+                assert!(tokio::time::Instant::now() < until, "no first record");
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            sqlx::query(begins).execute(&mut *busy).await.unwrap();
+            busy.commit().await.unwrap();
+        });
+        assert_eq!(dropped.0, answer, "{}", dropped.1);
+        let says = dropped.1.contains("Nothing was deleted.");
+        assert_eq!(says, answer == StatusCode::CONFLICT, "{}", dropped.1);
+    }
+}
+
 /// **No mark is made between the number and the drop**: while the writer has
 /// the drop still to do, past the page's own wait too, a press on that
 /// conversation is refused and says why, so no turn is marked whose person was

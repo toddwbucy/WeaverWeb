@@ -20,7 +20,7 @@ use crate::link::admin_service::{BUFFER_FLOOR, OnFull, TraceFull};
 use crate::link::listener::{Listener, TraceFullLanded, VerbError};
 use crate::link::register::Agent;
 use crate::store::audit::{PersonMethod, Principal, Target};
-use crate::store::catch::{BreakRow, Dropped, FeedRow, RunRow};
+use crate::store::catch::{BreakRow, Dropped, Dropping, FeedRow, RunRow};
 use crate::store::identity::is_agent_id;
 use crate::store::pack::PackRow;
 use crate::store::trace_setting::{self, Changed, Outcome, TraceSetting};
@@ -1140,17 +1140,15 @@ pub(super) async fn drop_run(
         Ok(first) => first,
         Err(e) => return fault(e.context("the first record could not be written")),
     };
-    let taken = match catch
-        .drop_run(
-            &id,
-            &feed_id,
-            run_n,
-            session.session_id,
-            &session.person_id,
-            &first,
-        )
-        .await
-    {
+    let asked = Dropping {
+        feed_id,
+        run_n,
+        session_id: session.session_id,
+        person: session.person_id,
+        first: first.clone(),
+        told: told.looked,
+    };
+    let taken = match catch.drop_run(&id, asked).await {
         Ok(taken) => taken,
         Err(e) => {
             let _ = store.audit_outcome(&first, false).await;
@@ -1188,6 +1186,9 @@ pub(super) async fn drop_run(
                 (StatusCode::CONFLICT, "the run's trace is dropped already").into_response()
             }
             (Dropped::InPack, _) => (StatusCode::CONFLICT, IN_PACK).into_response(),
+            (Dropped::Changed, _) => {
+                (StatusCode::CONFLICT, super::packs::CHANGED).into_response()
+            }
         },
         Ok(Ok(Ok(Err(e)))) => fault(e),
         // The writer, stopping, closed the record and dropped the answer.

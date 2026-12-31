@@ -616,7 +616,8 @@ async fn the_page_says_what_a_time_would_pack() {
 /// row stays with who set it.
 ///
 /// Perturbations: in `store::retention::change`, write whatever the version
-/// is. The second change of version 0 then lands. In `retention::change`,
+/// is. The second change of version 0 then lands. Make a row for a version that
+/// is not 0: the first change of version 1 then lands. In `retention::change`,
 /// look at the agent for off too: a time that is set can then not be ended. In
 /// `store::retention::change`, do not ask again whether the person operates the
 /// agent: a grant that ended since the page's own check then still writes.
@@ -658,6 +659,10 @@ async fn the_days_are_an_operators() {
     let offered = page(&o, &o.bea_session, "?days=30").await;
     let button = "<button type=\"submit\">Pack traces older than 30 days</button>";
     assert!(offered.contains(button), "{offered}");
+    // A version that no row ever had was not read here.
+    let (status, body) = set(&o, &o.bea_session, &[("version", "1"), ("days", "30")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(s.retention(&agent).await.unwrap().is_none());
     let (status, body) = set(&o, &o.bea_session, &thirty).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let row = s.retention(&agent).await.unwrap().unwrap();
@@ -668,7 +673,9 @@ async fn the_days_are_an_operators() {
     let (status, body) = set(&o, &o.bea_session, &[("version", "0"), ("days", "1")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let ended = |how: &str| (None, Some(how.to_owned()));
-    kept.extend([(None, None), ended("ok"), (None, None), ended("failed")]);
+    for how in ["failed", "ok", "failed"] {
+        kept.extend([(None, None), ended(how)]);
+    }
     assert_eq!(records(&o).await, kept);
 
     // The grant is asked for again beside the write.

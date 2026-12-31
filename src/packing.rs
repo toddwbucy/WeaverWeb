@@ -29,7 +29,7 @@ use crate::pack::{self, About, Before, Break, Dropped, Feed, Head, Missing, Pack
 use crate::pack::{Manifest, Source};
 use crate::run_bytes::{RunBytes, loose_digest, remove_loose};
 use crate::store::alerts::{AlertKind, Raise};
-use crate::store::catch::{BreakRow, RunRow};
+use crate::store::catch::{BreakRow, Looked, RunRow};
 use crate::store::pack::{Deleting, PackRow, PackState, PackedAs, ToPack};
 use crate::store::{AgentId, Store};
 
@@ -847,6 +847,10 @@ pub struct Asked {
     pub person: String,
     pub agent: AgentId,
     pub pack_id: String,
+    /// Whether the person was told that its file is missing.
+    pub missing: bool,
+    /// The conversations that they were told of, where any was looked at.
+    pub told: Option<Looked>,
     pub first: String,
 }
 
@@ -859,16 +863,8 @@ pub async fn delete(
     dir: &Path,
     asked: &Asked,
 ) -> anyhow::Result<(Deleting, Option<String>)> {
-    let Asked {
-        session_id,
-        person,
-        agent,
-        pack_id,
-        first,
-    } = asked;
-    let mut begun = store
-        .delete_pack(*session_id, person, agent, pack_id, first)
-        .await;
+    let (pack_id, first) = (&asked.pack_id, &asked.first);
+    let mut begun = store.delete_pack(asked).await;
     let unknown = crate::store::commit::outcome_unknown(&begun);
     if unknown && let Ok(Some(row)) = store.pack(pack_id).await {
         let ours = |row: PackRow| row.deletion.is_some_and(|d| d.record == *first);

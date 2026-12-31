@@ -3153,11 +3153,19 @@ async fn the_writer_closes_a_drops_record_it_refuses_or_does_not_take() {
             .unwrap()
     };
 
+    let asked = |first: &str| crate::store::catch::Dropping {
+        feed_id: row.feed_id.clone(),
+        run_n: 2,
+        session_id: 0,
+        person: person.clone(),
+        first: first.to_owned(),
+        told: None,
+    };
     // No session stands under session 0: refused in the transaction.
     let catch = rig.lab.listener.catch().unwrap();
     let first = first_of().await;
     let answered = catch
-        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first)
+        .drop_run(&rig.karl.id, asked(&first))
         .await
         .unwrap()
         .await
@@ -3176,14 +3184,14 @@ async fn the_writer_closes_a_drops_record_it_refuses_or_does_not_take() {
     let (stopping, _tasks) = start_on(&rig, windows.clone()).await.unwrap();
     let first = first_of().await;
     let queued = stopping
-        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first)
+        .drop_run(&rig.karl.id, asked(&first))
         .await
         .unwrap();
     windows.stop();
     assert!(queued.await.is_err(), "the answer is dropped");
     assert_eq!(outcome(first).await.as_deref(), Some("failed"));
     let refused = stopping
-        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first_of().await)
+        .drop_run(&rig.karl.id, asked(&first_of().await))
         .await;
     assert!(
         refused
@@ -5156,15 +5164,62 @@ async fn where_the_copy_cannot_be_written_nothing_is_cut() {
     assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..5]));
 }
 
-/// **A copy that could not be removed is removed after a later commit** (Spec
-/// 7.11): the feed's folder takes no change while lines 4 and 5 are named.
+/// **A run's file that no row names stands until the copy of its lines does**
+/// (Spec 7.11): it holds lines 5 and 6, which continue the catalog, and line 8,
+/// which does not, so it is set aside too. The copy cannot be written at two
+/// starts, and the third names both lines. What stands aside is one file.
 ///
-/// Perturbation: in `again_named`, forget the copy whether or not it was
-/// removed. It then stands after line 6.
+/// Perturbation: in `recover_feed`, move such a file aside in place of a copy of
+/// it: lines 5 and 6 then stand where no later start reads them. Left where it
+/// is after the copy stands, it is seen by nothing here, since the writer's
+/// first write cuts what is past the catalog.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn a_file_set_aside_stands_until_its_lines_are_copied() {
+    let Some(mut rig) = rig().await else { return };
+    let mut bodies = vec![feed(I01), RUN.into(), event(1), END.into(), RUN.into()];
+    bodies.extend([event(2), event(3), event(4)]);
+    let lines = chain(1, ZEROS, &bodies);
+    let row = store_lines(&mut rig, &lines[..4]).await;
+    let five = rig.file(&row.feed_id, "run-5.ndjson");
+    let mut whole = with_newlines(&lines[4..6]);
+    whole.extend(with_newlines(&lines[7..8]));
+    append(&five, &whole);
+    let part = rig.file(&row.feed_id, "again.ndjson.part");
+    std::fs::create_dir(&part).unwrap();
+    let held = [("run-5.ndjson".to_owned(), whole.clone())];
+    for start in 1..=2 {
+        let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+        assert_eq!(std::fs::read(&five).unwrap(), whole, "start {start}");
+        assert_eq!(aside(&rig, &row.feed_id), held, "start {start}");
+        assert_eq!(rig.feed().await.last_n, 4);
+    }
+    std::fs::remove_dir(&part).unwrap();
+    let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    assert_eq!(std::fs::read(&five).unwrap(), with_newlines(&lines[4..6]));
+    assert_eq!(aside(&rig, &row.feed_id), held);
+    copy_gone(&rig, &row.feed_id).await;
+}
+
+/// **A copy that could not be removed is removed after a later commit** (Spec
+/// 7.11), and after one that holds no line too, as a quiet agent's: the feed's
+/// folder takes no change while lines 4 and 5 are named.
+///
+/// Perturbations: in `again_named`, forget the copy whether or not it was
+/// removed. It then stands after line 6. Look at a commit with a line alone:
+/// it then stands after the `idle`.
 ///
 /// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
 #[tokio::test]
 async fn a_copy_that_could_not_be_removed_goes_at_a_later_commit() {
+    for quiet in [false, true] {
+        goes_at_a_later_commit(quiet).await;
+    }
+}
+
+async fn goes_at_a_later_commit(quiet: bool) {
     let Some(mut rig) = rig().await else { return };
     let (lines, row, _) = two_past_the_catalog(&mut rig).await;
     let refused = refuse_commits(&rig, &row.feed_id, 0.0).await;
@@ -5182,10 +5237,14 @@ async fn a_copy_that_could_not_be_removed_goes_at_a_later_commit() {
     }
     assert!(folder.join("again.ndjson").exists());
     drop(held);
-    let six = line(6, &sha256_hex(&lines[4]), &event(4));
-    let out = catch.line(&rig.karl.id, I01, 6, six).await;
-    assert!(out.is_ok());
-    rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    if quiet {
+        catch.idle(&rig.karl.id, I01, 6).await.unwrap();
+    } else {
+        let six = line(6, &sha256_hex(&lines[4]), &event(4));
+        let out = catch.line(&rig.karl.id, I01, 6, six).await;
+        assert!(out.is_ok());
+        rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    }
     copy_gone(&rig, &row.feed_id).await;
 }
 

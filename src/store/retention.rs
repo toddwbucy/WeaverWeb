@@ -87,20 +87,23 @@ pub async fn change(
         tx.rollback().await?;
         return Ok(Changed::AuthorityGone);
     }
-    // A person who read no row makes it, where nobody else did since.
-    let moved = sqlx::query(
-        "INSERT INTO trace.retention AS t (agent_id, days, version, set_by, set_record) \
-         VALUES ($1, $2, 1, $3, $4) ON CONFLICT (agent_id) DO UPDATE \
-         SET days = EXCLUDED.days, version = t.version + 1, set_by = EXCLUDED.set_by, \
-         set_at = clock_timestamp(), set_record = EXCLUDED.set_record WHERE t.version = $5",
-    )
-    .bind(agent.as_str())
-    .bind(days.map(|days| days as i32))
-    .bind(person)
-    .bind(first)
-    .bind(version)
-    .execute(&mut *tx)
-    .await?;
+    // A person who read no row, version 0, makes it, where nobody else did
+    // since. Any other moves the row of the version that they read.
+    let sql = if version == 0 {
+        "INSERT INTO trace.retention (agent_id, days, version, set_by, set_record) \
+         VALUES ($1, $2, $5 + 1, $3, $4) ON CONFLICT (agent_id) DO NOTHING"
+    } else {
+        "UPDATE trace.retention SET days = $2, version = version + 1, set_by = $3, \
+         set_at = clock_timestamp(), set_record = $4 WHERE agent_id = $1 AND version = $5"
+    };
+    let moved = sqlx::query(sql)
+        .bind(agent.as_str())
+        .bind(days.map(|days| days as i32))
+        .bind(person)
+        .bind(first)
+        .bind(version)
+        .execute(&mut *tx)
+        .await?;
     if moved.rows_affected() != 1 {
         tx.rollback().await?;
         return Ok(Changed::Stale);

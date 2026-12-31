@@ -28,7 +28,7 @@ use crate::link::admin_service::sha256_hex;
 use crate::link::frames::ToClient;
 use crate::run_bytes::RunBytes;
 use crate::store::alerts::{AlertKind, Raise};
-use crate::store::catch::{BreakRow, Commit, Dropped, RunRow};
+use crate::store::catch::{BreakRow, Commit, Dropped, Dropping, RunRow};
 use crate::store::{AgentId, Store};
 use crate::trace_facts::{Point, ReplayKind, RunFacts, run_name};
 use crate::traceview::{TraceEvent, TraceViews, parse_line};
@@ -289,11 +289,7 @@ enum Item {
 
 /// A drop as the writer takes it, and where it answers.
 struct DropAsk {
-    feed_id: String,
-    run_n: u64,
-    session_id: i64,
-    person: String,
-    first: String,
+    asked: Dropping,
     answer: oneshot::Sender<anyhow::Result<DropDone>>,
 }
 
@@ -329,7 +325,7 @@ impl Item {
             | Item::Unkept(feed_id, _)
             | Item::Idle(feed_id, ..) => feed_id,
             Item::Feed { feed_id, .. } => feed_id,
-            Item::Drop(ask) => &ask.feed_id,
+            Item::Drop(ask) => &ask.asked.feed_id,
         }
     }
 }
@@ -1012,11 +1008,7 @@ impl Catch {
     pub async fn drop_run(
         &self,
         id: &AgentId,
-        feed_id: &str,
-        run_n: u64,
-        session_id: i64,
-        person: &str,
-        first: &str,
+        asked: Dropping,
     ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<DropDone>>> {
         let agent = self.loaded(id).await?;
         let (answer, answered) = oneshot::channel();
@@ -1024,14 +1016,8 @@ impl Catch {
         if state.stopped {
             return Err(Stopping.into());
         }
-        state.queue.push_back(Item::Drop(Box::new(DropAsk {
-            feed_id: feed_id.to_owned(),
-            run_n,
-            session_id,
-            person: person.to_owned(),
-            first: first.to_owned(),
-            answer,
-        })));
+        let ask = DropAsk { asked, answer };
+        state.queue.push_back(Item::Drop(Box::new(ask)));
         drop(state);
         agent.wake.notify_one();
         Ok(answered)
@@ -2042,6 +2028,7 @@ async fn recover_feed(
             held,
             tail,
             aside: false,
+            needed: false,
         });
     }
     // **The copy an earlier start left** (Spec 7.11): it holds the lines of
@@ -2083,10 +2070,20 @@ async fn recover_feed(
         .agent_id
         .parse()
         .map_err(|_| anyhow::anyhow!("a catalog row names agent {}", feed.agent_id))?;
+    // **A file whose lines only the new copy will hold is copied aside and
+    // stands until that copy does**, though no row names it: moved first, its
+    // lines would be read by no later start where the copy cannot be written.
+    let stands: HashSet<&[u8]> = copy_tail.split(|b| *b == b'\n').collect();
+    for file in &mut past {
+        file.needed = file
+            .tail
+            .split(|b| *b == b'\n')
+            .any(|l| taken.contains(l) && !stands.contains(l));
+    }
     let mut aside: Vec<(&Path, Option<u64>)> = past
         .iter()
         .filter(|f| f.aside)
-        .map(|f| (f.path.as_path(), f.len))
+        .map(|f| (f.path.as_path(), f.len.or(f.needed.then_some(0))))
         .collect();
     // **A copy that cannot be read is moved aside, and one that holds a line
     // held nowhere else and not taken again is copied there**, since it still
@@ -2116,7 +2113,6 @@ async fn recover_feed(
     // whole. Where it cannot be written, nothing is cut. **An earlier copy
     // that holds them all stays**, so a full drive stops no start that needs
     // no new one.
-    let stands: HashSet<&[u8]> = copy_tail.split(|b| *b == b'\n').collect();
     let stands = lines.iter().all(|(_, l)| stands.contains(l.as_slice()));
     if lines.is_empty() {
         for path in [copy, dir.join(AGAIN_PART)] {
@@ -2158,7 +2154,7 @@ async fn recover_feed(
                     .and_then(|f| f.set_len(len).and_then(|()| f.sync_all()))
             }
             // Moved aside already.
-            None if file.aside => Ok(()),
+            None if file.aside && !file.needed => Ok(()),
             None => {
                 tracing::warn!(
                     "{}: {} is named by no catalog row, removed",
@@ -2192,13 +2188,15 @@ async fn recover_feed(
 
 /// A file of a feed that holds bytes past what the catalog names: the length
 /// its row names, none where no row names it, its own length, those bytes for
-/// the latest feed, and whether they are set aside.
+/// the latest feed, whether they are set aside, and whether they hold a line
+/// taken again that no copy of an earlier start holds.
 struct Past {
     path: PathBuf,
     len: Option<u64>,
     held: u64,
     tail: Vec<u8>,
     aside: bool,
+    needed: bool,
 }
 
 /// **The lines of the latest feed's files that continue the catalog**, over
@@ -2356,7 +2354,8 @@ const ASIDE_NAMED: usize = 5;
 
 /// **The bytes of `files` past what the catalog names, set aside and said**
 /// (Spec 7.11): stored in the feed's folder `aside`, then said by one alert.
-/// Each file comes with the length its row names, none where no row names it.
+/// Each file comes with the length that it is copied from, none where it is
+/// moved whole.
 /// Where one fails the rest are left, and what stands aside is still said.
 /// `taken` where some of the lines may be taken again, as in the latest feed.
 fn keep_aside(
@@ -2413,8 +2412,9 @@ fn keep_aside(
 
 /// **Set aside** (Spec 7.11): into the folder `aside` of the feed's `folder`,
 /// as `<file's name>.<Unix seconds>`, over no file that stands. A file the
-/// catalog names is copied from `from` on and the copy synced, for the caller
-/// to cut; a file it does not name is synced and renamed whole. **A copy of the same
+/// catalog names, and one whose lines are still needed where they stand, is
+/// copied from `from` on and the copy synced, for the caller to cut or remove;
+/// another is synced and renamed whole. **A copy of the same
 /// bytes that stands already is synced and taken as the copy**, so a cut that fails at
 /// every start makes one copy and not one at each. The caller syncs the
 /// folders. The name it took is answered.
@@ -2915,10 +2915,15 @@ async fn close_queued_drops(catch: &Catch, agent: &Agent) {
         tracing::warn!(
             "{}: run {} of feed {} was not dropped: the server stopped before its writer took the drop",
             agent.id,
-            ask.run_n,
-            ask.feed_id
+            ask.asked.run_n,
+            ask.asked.feed_id
         );
-        if let Err(e) = catch.inner.store.audit_outcome(&ask.first, false).await {
+        if let Err(e) = catch
+            .inner
+            .store
+            .audit_outcome(&ask.asked.first, false)
+            .await
+        {
             tracing::error!(
                 "{}: the drop's outcome could not be written: {e:#}",
                 agent.id
@@ -2944,19 +2949,15 @@ async fn take_drop(
     durable: &mut HashMap<PathBuf, u64>,
     files: &mut HashMap<PathBuf, tokio::fs::File>,
 ) {
-    let DropAsk {
+    let DropAsk { asked, answer } = ask;
+    let dropped = catch.inner.store.drop_run(&agent.id, &asked).await;
+    let Dropping {
         feed_id,
         run_n,
-        session_id,
         person,
         first,
-        answer,
-    } = ask;
-    let dropped = catch
-        .inner
-        .store
-        .drop_run(session_id, &person, &agent.id, &feed_id, run_n, &first)
-        .await;
+        ..
+    } = asked;
     let failed = match &dropped {
         Ok(Dropped::Done { .. }) => false,
         Ok(_) => true,
@@ -3027,17 +3028,27 @@ async fn take_drop(
 }
 
 /// **The copy of the lines taken again goes once the catalog names the last
-/// of them** (Spec 7.11), here line `n` of the feed. One that cannot be
-/// removed is tried again at the next commit, and at the next start.
-async fn again_named(catch: &Catch, agent: &Agent, feed_id: &str, n: u64) {
-    let named = agent
-        .state
-        .lock()
-        .expect("state")
-        .again
-        .as_ref()
-        .is_some_and(|(feed, last)| feed == feed_id && *last <= n);
-    if !named {
+/// of them** (Spec 7.11), here line `n` of the feed, or none where the commit
+/// held no line: the catalog is asked then. One that cannot be removed is
+/// tried again at the next commit, and at the next start.
+async fn again_named(catch: &Catch, agent: &Agent, feed_id: &str, n: Option<u64>) {
+    let again = agent.state.lock().expect("state").again.clone();
+    let Some((_, last)) = again.filter(|(feed, _)| feed == feed_id) else {
+        return;
+    };
+    let named = match n {
+        Some(n) => n,
+        None => match catch.inner.store.latest_feed(&agent.id).await {
+            Ok(feed) => feed
+                .filter(|f| f.feed_id == feed_id)
+                .map_or(0, |f| f.last_n),
+            Err(e) => {
+                tracing::warn!("{}: the feed's row could not be read: {e:#}", agent.id);
+                0
+            }
+        },
+    };
+    if named < last {
         return;
     }
     let copy = folder(&catch.inner.cfg.dir, agent.id.as_str(), feed_id).join(AGAIN);
@@ -3296,9 +3307,7 @@ async fn write(
                     durable.insert(path.clone(), m.len());
                 }
             }
-            if let Some((n, _)) = &last_n {
-                again_named(catch, agent, &feed_id, *n).await;
-            }
+            again_named(catch, agent, &feed_id, last_n.as_ref().map(|(n, _)| *n)).await;
             // **A run's file is closed at its `end`.**
             for item in batch {
                 if let Item::Line {

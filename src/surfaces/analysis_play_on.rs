@@ -22,7 +22,7 @@ use crate::conversations::Conversation;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::Plane;
 use crate::link::listener::{
-    Act, Asker, FirstWaits, Listener, TurnError, TurnText, fault_never_reached,
+    Act, Asker, FirstWaits, Listener, TurnError, TurnText, VerbError, fault_never_reached,
 };
 use crate::link::prompt_box::{SavePoints, SavePointsBack};
 use crate::link::register::CredentialState;
@@ -110,10 +110,18 @@ pub(super) async fn kept(
     {
         return Kept::NotKnown;
     }
-    let (asker, by, id) = (asker.clone(), by.clone(), id.clone());
-    let listed = tokio::spawn(async move { asker.save_points_for_person(&by, &id).await });
+    // **Past the bound nothing waits for the answer any more.** The placing of
+    // the ask alone goes on, so a refusal of it still raises its alert.
+    let (placed, by, id) = (asker.clone(), by.clone(), id.clone());
+    let placed = tokio::spawn(async move {
+        let admission = placed.admit_ask(&by.person_id).ok_or(VerbError::Shed)?;
+        placed
+            .ask_as_person(admission, &by, &id, Act::SavePoints)
+            .await
+    });
+    let listed = async { placed.await.ok()?.ok()?.save_points().await.ok() };
     match tokio::time::timeout(within, listed).await {
-        Ok(Ok(Ok(SavePointsBack::Listed(listed)))) => Kept::of(&listed, digest),
+        Ok(Some(SavePointsBack::Listed(listed))) => Kept::of(&listed, digest),
         _ => Kept::NotKnown,
     }
 }

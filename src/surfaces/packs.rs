@@ -16,7 +16,7 @@ use super::reading::{Seams, fault, not_found, session_of, when};
 use crate::link::admin_service::sha256_hex;
 use crate::packing::{Asked, LOOSE_STAY, delete as delete_pack};
 use crate::store::audit::{PersonMethod, Principal, Target};
-use crate::store::catch::RunRow;
+use crate::store::catch::{Looked, RunRow};
 use crate::store::identity::is_agent_id;
 use crate::store::pack::{Deleting, PackRow, PackShown, PackState};
 use crate::store::{AgentId, Store};
@@ -138,7 +138,13 @@ pub(super) struct Told {
     /// The word for it that the person's answer carries, so that another state
     /// of things is asked about anew; empty where there is nothing to say.
     pub word: String,
+    /// The conversations that this was read from: the drop is made only while
+    /// none began since.
+    pub looked: Option<Looked>,
 }
+
+/// What a person reads whose drop was not made for that.
+pub(super) const CHANGED: &str = "What goes with it changed since you were asked: a conversation began, or a file is missing or there again. Nothing was deleted. Load the page again and ask once more.";
 
 /// In a word: the marks could not be read.
 const NOT_KNOWN: &str = "not-known";
@@ -183,7 +189,7 @@ impl Told {
             .filter(|(_, row)| row.facts.replay.is_none())
             .cloned()
             .collect();
-        let later = analysis::stand_under(store, analysis, id, &talks).await;
+        let later = analysis::stand_under(store, analysis, id, &talks, &mut told.looked).await;
         if let Some(says) = later_said(later) {
             let digest = sha256_hex(says.as_bytes());
             told.word = format!("{}+{}", told.word, &digest[..16]);
@@ -419,6 +425,8 @@ pub(super) async fn delete(
         person: session.person_id,
         agent: id,
         pack_id,
+        missing,
+        told: told.looked,
         first,
     };
     let dir = seams.cfg.trace_store.clone();
@@ -440,6 +448,7 @@ pub(super) async fn delete(
             "your session or your operator grant ended before the deletion",
         ),
         Ok(Ok(Ok((Deleting::NotStanding, _)))) => refused(StatusCode::CONFLICT, GONE),
+        Ok(Ok(Ok((Deleting::Changed, _)))) => refused(StatusCode::CONFLICT, CHANGED),
         Ok(Ok(Err(e))) => fault(e),
         Ok(Err(_)) => fault(anyhow::anyhow!("the deletion of a pack did not finish")),
         Err(_) => refused(

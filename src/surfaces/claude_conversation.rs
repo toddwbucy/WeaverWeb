@@ -1636,13 +1636,14 @@ async fn post_turn(
         return answer;
     }
     let status = answer.status();
+    let not_known = crate::fault::not_known(&answer);
     let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
         Ok(words) => String::from_utf8_lossy(&words).into_owned(),
         Err(_) => "the answer could not be read".to_owned(),
     };
     // **An answer of unknown outcome is never "not sent"**: past the ask,
     // the service may have acted.
-    if status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE {
+    if not_known || (status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE) {
         return drawn_as(
             "not confirmed",
             "warn",

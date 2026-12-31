@@ -1714,6 +1714,9 @@ required = false
 
     /// **The row form is read strictly**: each field once, no other, a new
     /// row read at 0 and a row named at 1 or more.
+    ///
+    /// Perturbation: keep a `%` not before two hex digits as it stands, in
+    /// `prompt_box::strict`, and the column's `a%QZb` is read.
     #[test]
     fn the_row_form_is_read_strictly() {
         let form = parse_row_form(
@@ -1743,6 +1746,7 @@ required = false
             b"staged=sv-0000000000000001&row=&read=0&other=1",
             b"staged=sv-0000000000000001&row=&read=0&c_Bad=1",
             b"staged=sv-0000000000000001&row=&read=0&c_id=%FF",
+            b"staged=sv-0000000000000001&row=&read=0&c_id=a%QZb",
             b"staged=sv-0000000000000001&row=&read=0&back=schema",
             // The ring's way back left with it (Spec 6.5, act (e), R1).
             b"staged=sv-0000000000000001&row=&read=0&c_id=7&back=loop",

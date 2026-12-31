@@ -708,7 +708,7 @@ async fn a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // Karl's lines: his first held while his own folder is shut, his second
+    // Karl's lines: its first held while its own folder is shut, its second
     // dropped.
     let lines = chain(1, ZEROS, &[feed(I01), RUN.into(), event(1)]);
     rig.instance(I01).await;

@@ -1065,6 +1065,10 @@ pub(crate) async fn stage_said(
 mod tests {
     use super::*;
 
+    /// **The schema column's forms are read strictly.**
+    ///
+    /// Perturbation: keep a `%` not before two hex digits as it stands, in
+    /// `prompt_box::strict`, and the about `a%QZb` is read.
     #[test]
     fn the_structure_form_is_read_strictly() {
         let body = b"version=sv-0000000000000001&read=1&table=0&name=entries&about=&key=0&c0_name=key&c0_type=text&c0_required=on&c0_about=&c1_name=value&c1_type=json&c1_required=on&c1_about=x&c2_name=&c2_type=text&c2_about=&add=2";
@@ -1093,6 +1097,25 @@ mod tests {
             .is_err()
         );
         assert!(parse_structure(b"version=sv-1&read=1&table=0&name=t").is_err());
+        let about =
+            |a: &str| format!("version=sv-0000000000000001&read=1&table=0&name=t&about={a}");
+        assert!(parse_structure(about("a%25QZ").as_bytes()).is_ok());
+        assert!(parse_structure(about("a%QZb").as_bytes()).is_err());
+    }
+
+    /// **The free text of the file form and of the New template form** is
+    /// refused with a `%` not before two hex digits.
+    ///
+    /// Perturbation: keep such a `%` as it stands, in `prompt_box::strict`,
+    /// and both forms are read.
+    #[test]
+    fn a_malformed_escape_refuses_the_file_and_the_new_template_forms() {
+        let file = |t: &str| format!("version=sv-0000000000000001&read=1&text={t}");
+        assert_eq!(parse_file(file("a%25QZ").as_bytes()).unwrap().text, "a%QZ");
+        assert!(parse_file(file("a%QZb").as_bytes()).is_err());
+        let new = |n: &str| format!("name={n}&from=sv-0000000000000001");
+        assert_eq!(parse_new(new("a%25QZ").as_bytes()).unwrap().0, "a%QZ");
+        assert!(parse_new(new("a%QZb").as_bytes()).is_err());
     }
 
     #[test]

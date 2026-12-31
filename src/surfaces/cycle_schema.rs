@@ -1558,6 +1558,19 @@ async fn lay(
 mod tests {
     use super::*;
 
+    /// **The query form is read strictly**: a `%` not before two hex digits
+    /// refuses it.
+    ///
+    /// Perturbation: keep such a `%` as it stands, in `prompt_box::strict`,
+    /// and the query holding `%QZ` is read.
+    #[test]
+    fn a_malformed_escape_refuses_the_query_form() {
+        let query =
+            |sql: &str| format!("version=sv-0000000000000001&read=1&query=recent&sql={sql}");
+        assert!(parse_query(query("a%25QZ").as_bytes()).is_ok());
+        assert!(parse_query(query("a%QZb").as_bytes()).is_err());
+    }
+
     /// **What the column opens on is read strictly**: each part by its
     /// word, a table by its number or `new`, a query by an identifier, and
     /// anything else no part of the column, a named append and the election

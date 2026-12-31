@@ -441,7 +441,10 @@ fn read_ask(id: &AgentId, which: Which, name: &str) -> ConsoleAsk {
     })
 }
 
-/// **Both files read, then the page**, with what `then` adds to it.
+/// **Both files read, then the page**, with what `then` adds to it. **The
+/// person is admitted again as the page is drawn**, by the rule that it is
+/// opened by, since a save or a test may have run meanwhile: one who may not
+/// open it any more gets that refusal and nothing of the page.
 async fn both_read(
     store: Store,
     seams: &Seams,
@@ -456,14 +459,20 @@ async fn both_read(
     asked_then(store, seams, headers, ask, move |_, _, wire| {
         Box::pin(async move {
             let ask = read_ask(&id, Which::Test, &name);
-            let last = next_store.clone();
+            let (last, seams, headers) =
+                (next_store.clone(), next_seams.clone(), next_headers.clone());
             asked_then(
                 next_store,
                 &next_seams,
                 &next_headers,
                 ask,
-                move |session, _, test| {
+                move |_, _, test| {
                     Box::pin(async move {
+                        let again = admitted(&last, &seams, &headers, id.as_str(), &name).await;
+                        let session = match again {
+                            Ok((session, _)) => session,
+                            Err(refused) => return refused,
+                        };
                         let mut page = blank(&id, &name);
                         for (which, answer) in [(Which::Wire, wire), (Which::Test, test)] {
                             match file_view(&last, &id, &name, which, answer).await {

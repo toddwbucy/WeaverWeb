@@ -148,7 +148,7 @@ const NOT_KEPT: &str = "Weaver Web keeps no such game of this agent.";
 const NO_GAME: &str = "This conversation holds no game of HeroBench.";
 const NO_PROGRAM: &str = "No program sent a message in this conversation, so these words may be a person's and not a game's.";
 
-const PLAYED_ON: &str = "This talk was played on from an earlier turn, so it stands in no list of conversations. It takes no marks, and it is not replayed from here.";
+const PLAYED_ON: &str = "This talk was played on from an earlier turn, so it stands in no list of conversations. It is not replayed from here.";
 
 /// A refusal of a page that asks again stands in the page's own line for it,
 /// and what is drawn stays.

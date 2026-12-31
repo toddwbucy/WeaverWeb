@@ -12,6 +12,8 @@
 (() => {
   const open = document.querySelector(".turn-pick.here");
   open?.scrollIntoView({ block: "nearest" });
+  // The fork stands under the turn that it left where the page has no room beside it.
+  document.querySelector(".pair > :last-child")?.scrollIntoView({ block: "nearest" });
   const column = () => document.getElementById("look-marks");
   const boxes = () => [...(column()?.querySelectorAll("textarea") ?? [])];
 

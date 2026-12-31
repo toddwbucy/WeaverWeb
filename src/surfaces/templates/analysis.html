@@ -21,7 +21,7 @@
     <a class="talk-head" href="{{ row.href }}"{% if row.open.is_some() %} aria-expanded="true"{% endif %}>{{ row.began }}{% if let Some(turns) = row.turns %} <small>{{ turns }}</small>{% endif %} <small{% if row.open.is_some() %} id="look-open-marked"{% endif %}>{{ row.marked }}</small></a>
     {%- if let Some((turns, replays)) = row.open %}
     {%- for t in turns %}
-    <a class="turn-pick{% if t.here %} here{% endif %}" href="{{ t.href }}"{% if t.here %} aria-current="true"{% endif %}><time>{{ t.at }}</time><span>{{ t.label }}</span>{% if let Some(note) = t.note %}<small>{{ note }}</small>{% endif %}<small{% if t.here %} id="look-here-marks"{% endif %}>{{ t.marks }}</small></a>
+    <a class="turn-pick{% if t.fork %} fork-pick{% endif %}{% if t.here %} here{% endif %}" href="{{ t.href }}"{% if t.here %} aria-current="true"{% endif %}><time>{{ t.at }}</time><span>{{ t.label }}</span>{% if let Some(note) = t.note %}<small>{{ note }}</small>{% endif %}<small{% if t.here %} id="look-here-marks"{% endif %}>{{ t.marks }}</small></a>
     {%- endfor %}
     {%- for replay in replays %}
     <p class="did">{{ replay }}</p>
@@ -37,16 +37,23 @@
   </div>
 </section>
 <section aria-labelledby="look-turn">
-  <h2 id="look-turn">{% if let Some(open) = open %}{{ open.heading }}{% else %}No turn is open{% endif %}</h2>
+  <h2 id="look-turn">{% if let Some(heading) = heading %}{{ heading }}{% else %}No turn is open{% endif %}</h2>
   <div class="bench-box" tabindex="0" role="region" aria-labelledby="look-turn">
     {%- for line in said %}
     <p>{{ line }}</p>
     {%- endfor %}
-    {%- if let Some(open) = open %}
-    {%- let t = &open.turn %}
-    {%- let standing = &open.standing %}
-    {% include "analysis_turn.html" %}
+    <div{% if panes.len() > 1 %} class="pair"{% endif %}>
+    {%- for pane in panes %}
+    <div>
+    {%- if let Some(side) = pane.side %}
+    <h3>{{ side }}</h3>
     {%- endif %}
+    {%- let t = &pane.turn %}
+    {%- let standing = &pane.standing %}
+    {% include "analysis_turn.html" %}
+    </div>
+    {%- endfor %}
+    </div>
   </div>
 </section>
 {%- if let Some(side) = side %}

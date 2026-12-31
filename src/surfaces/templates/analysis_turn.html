@@ -6,7 +6,7 @@
   {%- if let Some(ran) = t.ran %}
   <p class="did">{{ ran }}</p>
   {%- endif %}
-  <p class="chat-turn"><b>{{ t.asked_by }}</b>{% if let Some(asked) = t.asked %} <span>{{ asked }}</span>{% endif %}</p>
+  <p class="chat-turn"><b>{{ t.asked_by }}</b>{% if !t.changed.is_empty() %} <span>{% for (text, new) in t.changed %}{% if *new %}<ins>{{ text }}</ins>{% else %}{{ text }}{% endif %}{% endfor %}</span>{% else if let Some(asked) = t.asked %} <span>{{ asked }}</span>{% endif %}</p>
   {%- let unfolded = false %}
   {%- let acts = &t.did %}
   {% include "analysis_acts.html" %}

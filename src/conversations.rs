@@ -23,6 +23,7 @@ use crate::deadline;
 use crate::run_bytes::RunBytes;
 use crate::store::catch::RunRow;
 use crate::store::{AgentId, Store};
+use crate::trace_facts::ReplayKind;
 
 /// The conversations one page lists.
 pub const LISTED: usize = 20;
@@ -221,7 +222,8 @@ pub async fn played_again(
     run: &str,
     most: usize,
 ) -> anyhow::Result<Vec<PlayedAgain>> {
-    let found = store.replays_of(agent, run, most as i64).await?;
+    let kind = ReplayKind::Replay;
+    let found = store.replays_of(agent, run, kind, most as i64).await?;
     let of = |(through, row): (u64, RunRow)| {
         let closed = row.is_closed();
         Conversation::of(row).map(|trace| PlayedAgain {
@@ -231,6 +233,66 @@ pub async fn played_again(
         })
     };
     Ok(found.into_iter().filter_map(of).collect())
+}
+
+/// **A talk that was played on from a turn of a conversation** (Spec 6.7). Its
+/// trace holds the turns that it was fed too, under the names that they have
+/// there.
+pub struct Fork {
+    pub trace: Conversation,
+    /// The run of the conversation that it left.
+    pub of: String,
+    /// The last turn that it was fed.
+    pub through: u64,
+}
+
+impl Fork {
+    /// Whether `turn` came after those that it was fed.
+    pub fn owns(&self, turn: &str) -> bool {
+        let number = turn.strip_prefix("t-").and_then(|n| n.parse::<u64>().ok());
+        number.is_some_and(|number| number > self.through)
+    }
+}
+
+/// **The newest forks of `run`**, at most `most`, the oldest of them first.
+pub async fn forks(
+    store: &Store,
+    agent: &AgentId,
+    run: &str,
+    most: usize,
+) -> anyhow::Result<Vec<Fork>> {
+    let kind = ReplayKind::PlayOn;
+    let found = store.replays_of(agent, run, kind, most as i64).await?;
+    let of = |(through, row): (u64, RunRow)| {
+        Conversation::of(row).map(|trace| Fork {
+            trace,
+            of: run.to_owned(),
+            through,
+        })
+    };
+    Ok(found.into_iter().rev().filter_map(of).collect())
+}
+
+/// **The fork that calls itself `run`**, or none where that is no fork, where
+/// its trace does not say what it left, or where it was dropped.
+pub async fn fork_called(
+    store: &Store,
+    agent: &AgentId,
+    run: &str,
+) -> anyhow::Result<Option<Fork>> {
+    if ReplayKind::named(run) != Some(ReplayKind::PlayOn) {
+        return Ok(None);
+    }
+    let row = store.run_named(agent, run).await?;
+    let Some(row) = row.filter(|row| row.dropped.is_none()) else {
+        return Ok(None);
+    };
+    let source = row.facts.replay.as_ref();
+    let source = source.filter(|of| of.kind == ReplayKind::PlayOn);
+    let Some((of, through)) = source.and_then(|of| of.source.clone()) else {
+        return Ok(None);
+    };
+    Ok(Conversation::of(row).map(|trace| Fork { trace, of, through }))
 }
 
 /// **What a turn ran on**, by its own lines.

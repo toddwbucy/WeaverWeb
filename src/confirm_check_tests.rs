@@ -3,10 +3,11 @@
 //! conforms: web-an-agents-load-is-refused-while-its-tuple-has-no-model-checked
 //!
 //! **Check the model and the load it gates** (Spec 6.2 and 7.6; the
-//! operator's ruling of 2026-12-10, Q2; migration `0066`). The pane's tests
-//! stand [`CheckStand`] in for the listener, answering as a test sets it;
-//! the gate's test runs the real listener with an enrolled box's admin
-//! connection, the stand handing the page's check to it.
+//! operator's ruling of 2026-12-10, Q2; migration `0066`). The tests of the
+//! check and of the Workbench's Build step (Spec 6.6) stand [`CheckStand`] in
+//! for the listener, answering as a test sets it; the gate's test runs the
+//! real listener with an enrolled box's admin connection, the stand handing
+//! the check to it.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,10 +21,14 @@ use crate::agents_tests::Heartbeating;
 use crate::link::checks::{CheckAsk, CheckAsked};
 use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome};
 use crate::link::listener::{Asker, Listener, VerbError};
-use crate::setup_place_tests::{Reported, confirmed, laid_pairing_report, post, read};
+use crate::setup_place_tests::{
+    Reported, confirmed, laid_pairing_report, post, press_build, step_page,
+};
 use crate::store::Store;
 use crate::store::key::AgentId;
 use crate::store::model_check::CheckOutcome;
+use crate::workbench_build_tests::{parts, read_again, until};
+use crate::workbench_tests::open_step;
 
 /// **What the stand answers a check**: admin's outcome at its exit, or a
 /// refusal the listener would give, made fresh for each ask.
@@ -237,42 +242,20 @@ async fn tuple_of(s: &Store, setup: &str) -> String {
     s.deployment_tuple(setup).await.unwrap().unwrap().tuple_id
 }
 
-/// The check's fragment: its status, its `HX-Redirect` and its body.
-async fn fragment(
-    rig: &crate::setup_tests::Rig,
-    setup: &str,
-    session: &str,
-) -> (StatusCode, Option<String>, String) {
-    let (status, headers, body) = crate::admin_tests::send_as(
-        &rig.app,
-        "GET",
-        &format!("/setup/{setup}/confirm/check"),
-        None,
-        session,
-    )
-    .await;
-    let redirect = headers
-        .get("HX-Redirect")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (status, redirect, body)
-}
-
-/// **Check the model follows Confirm in Confirm's own pane, and once passed
-/// leads to the agent's database** (Spec 6.2, steps 1 to 4; the operator's
-/// ruling of 2026-12-10, Q2): once confirmed, the pane offers Check the
-/// model; its post answers at once, to the Confirm page; while the check
-/// runs the pane draws it running with no form and polls, its fragment
-/// answering 200, and a second post is refused 409 with nothing asked; the
-/// answer `model_checked` at exit 0 is kept against the tuple, by the
-/// person, and the fragment then leads to the agent page with its database
-/// open, the next on the path (Spec 6.3); the page draws the
-/// pass, the file type and the files read, and the way on, with no form.
+/// **Check the model follows Confirm on the Build step, and once passed
+/// leads to State** (Spec 6.2, steps 1 to 4, 6.6; the operator's ruling of
+/// 2026-12-10, Q2): once confirmed, Build offers Check the model; its press
+/// answers at once; while the check runs Build draws it running with its
+/// button held and reads itself again, a second press is refused 409 and so
+/// is a second ask of the check, with nothing asked; the answer
+/// `model_checked` at exit 0 is kept against the tuple, by the person, and
+/// the step's read then leads to the Workbench's next step, State; Build
+/// draws every part done with no press left.
 ///
 /// Perturbations (each measured 2026-12-10): take no place for the tuple,
-/// and the second post is asked; keep no row, and no check is kept.
+/// and the second ask is taken; keep no row, and no check is kept.
 #[tokio::test]
-async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_database() {
+async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_state_step() {
     let reported = Arc::new(Reported::default());
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     let Some((rig, _fake, _, _cache)) =
@@ -295,40 +278,36 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_database()
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
     let tuple = tuple_of(s, &setup).await;
-    let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"action="/setup/{setup}/confirm/check""#);
+    let button = r#"class="primary">Check the model</button>"#;
 
-    let page = read(&rig.app, &confirm, &ada).await;
-    assert!(page.contains("<h3>Check the model</h3>"), "{page}");
-    assert!(page.contains(&action), "{page}");
-    assert!(page.contains(">Check the model</button>"), "{page}");
-    // The pane says whom the check holds: a first load through this
-    // server, and not a load made at the box's console (CodeRabbit on #400).
-    assert!(
-        page.contains("before its first load through this server")
-            && page.contains("console after that records no first load"),
-        "{page}"
-    );
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(page.contains(button), "{page}");
+    assert_eq!(parts(&page), ["done", "done", "done", "waits"], "{page}");
 
     rig.checks.hold();
-    let (status, body, location) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    let (status, body) = press_build(&rig, &ada, &setup, "1").await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(location.as_deref(), Some(confirm.as_str()));
-    let running = read(&rig.app, &confirm, &ada).await;
-    assert!(running.contains(">running</span>"), "{running}");
+    let running = until(&rig.app, &setup, &ada, "The appliance reads the copy").await;
+    assert_eq!(
+        parts(&running),
+        ["done", "done", "done", "now"],
+        "{running}"
+    );
     assert!(
         running.contains(&format!(
-            r#"hx-get="/setup/{setup}/confirm/check" hx-trigger="every 3s""#
+            r#"hx-get="/workbench/make/{setup}/now?step=build" hx-trigger="every 3s""#
         )),
         "{running}"
     );
     assert!(
-        !running.contains(&action),
-        "no form while it runs: {running}"
+        !running.contains(button),
+        "no press while it runs: {running}"
     );
-    let (status, redirect, body) = fragment(&rig, &setup, &ada).await;
-    assert_eq!((status, redirect), (StatusCode::OK, None), "{body}");
-    assert!(body.contains(">running</span>"), "{body}");
+    let (status, to, body) = read_again(&rig.app, &setup, &ada, "build").await;
+    assert_eq!((status, to), (StatusCode::OK, None), "{body}");
+    assert_eq!(parts(&body), ["done", "done", "done", "now"], "{body}");
+    let (status, body) = press_build(&rig, &ada, &setup, "1").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("a check of this tuple runs"), "{body}");
@@ -343,10 +322,10 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_database()
         .await
         .unwrap();
     assert_eq!(kept.person_id, ada_id);
-    // The place is given up once the row is written.
+    // The build ends once the row is written.
     let mut redirect = None;
     for _ in 0..100 {
-        let (status, to, body) = fragment(&rig, &setup, &ada).await;
+        let (status, to, body) = read_again(&rig.app, &setup, &ada, "build").await;
         if let Some(to) = to {
             assert_eq!(status, StatusCode::OK, "{body}");
             redirect = Some(to);
@@ -354,39 +333,29 @@ async fn check_the_model_follows_confirm_and_once_passed_leads_to_the_database()
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let redirect = redirect.expect("the fragment leads on once the check passed");
-    assert!(
-        redirect.starts_with("/agents/ag-") && redirect.ends_with("/loop?database=open"),
-        "{redirect}"
-    );
-    let passed = read(&rig.app, &confirm, &ada).await;
-    assert!(passed.contains(">passed</span>"), "{passed}");
-    assert!(passed.contains("<td class=\"mono\">bf16</td>"), "{passed}");
-    assert!(
-        passed.contains(&format!(r#"<a href="{redirect}">"#)),
-        "{passed}"
-    );
-    assert!(!passed.contains(&action), "no form once passed: {passed}");
-    assert!(!passed.contains("hx-trigger=\"every 3s\""), "{passed}");
+    assert_eq!(redirect, Some(format!("/workbench/make/{setup}")));
+    let next = until(&rig.app, &setup, &ada, "Lay this schema").await;
+    assert_eq!(open_step(&next), "State", "{next}");
+    let passed = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(parts(&passed), ["done"; 4], "{passed}");
+    assert!(!passed.contains(button), "no press once passed: {passed}");
+    assert!(!passed.contains("/now?step="), "{passed}");
 }
 
 /// **Each check's outcome is kept against the tuple, the latest standing,
-/// and one that did not pass is named, with Check the model again** (Spec
-/// 6.2, steps 3 and 4): a mismatch of the base's SHA-256 shows the check,
-/// the declared and found values and the path; an unread base its path
-/// and reason, a NUL in it written `\u0000`; admin's other refusal and admin-con's `busy` are refused in
-/// words; admin-con's `fault` a fault; an answer that never came unknown.
-/// Each is one row of its kind, the latest standing, and the pane offers the
-/// check again. A refusal before the ask (the person's roles not carrying
-/// `check-model`) keeps no row and is drawn on the page.
+/// and one that did not pass is named, with Check the model offered again**
+/// (Spec 6.2, steps 3 and 4): a mismatch names what differs, the declared
+/// and found values and the path; an unread base its path and reason, a NUL
+/// in it written `\u0000`; admin's other refusal and admin-con's `busy` are
+/// refused in words; admin-con's `fault` a check broken off; an answer that
+/// never came unknown. Each is one row of its kind, the latest standing, and
+/// Build offers the check again. A refusal before the ask (the person's
+/// roles not carrying `check-model`) keeps no row. A superseded setup asks
+/// nothing and keeps no row.
 ///
 /// Perturbations (measured 2026-12-10): read admin-con's `busy` as a
 /// fault, and its row's kind is `fault`; keep a NUL as sent, and the row
-/// of the reason holding one is never kept; name no later setup, and a
-/// superseded setup's pane offers the check; redirect a passed check
-/// before its supersession is read, and the superseded setup's passed pane
-/// answers an `HX-Redirect`; draw the way on for a superseded pass, and the
-/// pane links to the Loop page.
+/// of the reason holding one is never kept.
 #[tokio::test]
 async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     let reported = Arc::new(Reported::default());
@@ -411,7 +380,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
     let tuple = tuple_of(s, &setup).await;
-    let confirm = format!("/setup/{setup}/confirm");
+    let button = r#"class="primary">Check the model</button>"#;
     let sha = "a".repeat(64);
     let cases: Vec<(Answering, &str, Vec<&str>)> = vec![
         (
@@ -422,8 +391,8 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
             ),
             "model_mismatch",
             vec![
-                "the base's SHA-256 on the box is not the declared one",
-                "base-sha256",
+                "its SHA-256 differs",
+                "model_mismatch (base-sha256)",
                 "m-00002-of-00002.gguf",
             ],
         ),
@@ -435,8 +404,8 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
             ),
             "model_unread",
             vec![
-                "the check could not read the base",
-                "the header runs past its bound: not a word of the contract's list, said as admin sent it",
+                "The appliance could not read the model's copy. ",
+                "model_unread (the header runs past its bound)",
             ],
         ),
         // **Each reason of the contract's list is said in plain words**
@@ -448,7 +417,10 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
                        "reason": "header-bound"}),
             ),
             "model_unread",
-            vec!["header-bound: a header runs past 100,000,000 bytes"],
+            vec![
+                "could not read the model's copy: a header runs past 100,000,000 bytes.",
+                "model_unread (header-bound)",
+            ],
         ),
         // **A mismatch's found value as the contract says it**: a GGUF's
         // file type in decimal, and at a digest of the wrong shape the two
@@ -488,28 +460,46 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
                 json!({"kind": "artifact_unresolvable", "message": "no such file"}),
             ),
             "refused",
-            vec!["refused: artifact_unresolvable: no such file"],
+            vec![
+                "The appliance refused the check.",
+                "artifact_unresolvable: no such file",
+            ],
         ),
         (
             Answering::Fault(VerbFault::BUSY),
             "refused",
-            vec!["refused: busy: the stand's fault"],
+            vec![
+                "The appliance refused the check.",
+                "busy: the stand's fault",
+            ],
         ),
         (
             Answering::Fault(VerbFault::FAULT),
             "fault",
-            vec!["a fault: fault: the stand's fault"],
+            vec![
+                "The check broke off before it ended.",
+                "fault: the stand's fault",
+            ],
         ),
         (
             Answering::Unanswered,
             "unknown",
-            vec!["its outcome is unknown"],
+            vec!["How the check ended is not known."],
         ),
     ];
     let mut seen = Vec::new();
     for (answering, kind, shown) in cases {
         rig.checks.answer(answering);
-        let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+        // The check before gives its place up once its row is written.
+        let mut asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+        for _ in 0..100 {
+            if asked.0 != StatusCode::CONFLICT {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+        }
+        let (status, body, _) = asked;
         assert_eq!(status, StatusCode::SEE_OTHER, "{kind}: {body}");
         let kept = kept_after(s, &tuple, &seen).await;
         seen.push(kept.first_record.clone());
@@ -521,20 +511,9 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
                 .unwrap();
         assert_eq!(stored, kind);
         assert!(!kept.passed());
-        // Wait for the place to go, so the page offers the check again.
-        let mut page = String::new();
-        for _ in 0..100 {
-            page = read(&rig.app, &confirm, &ada).await;
-            if page.contains(">Check the model again</button>") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        assert!(page.contains(">not passed</span>"), "{kind}: {page}");
-        assert!(
-            page.contains(">Check the model again</button>"),
-            "{kind}: {page}"
-        );
+        let page = step_page(&rig.app, &setup, "build", &ada).await;
+        assert_eq!(parts(&page)[3], "stopped", "{kind}: {page}");
+        assert!(page.contains(button), "{kind}: {page}");
         for words in shown {
             assert!(page.contains(words), "{kind}: {words}: {page}");
         }
@@ -547,7 +526,15 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     };
     assert_eq!(count(s.clone()).await, 10);
     rig.checks.answer(Answering::NotGranted);
-    let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    let mut asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    for _ in 0..100 {
+        if asked.0 != StatusCode::CONFLICT {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    }
+    let (status, body, _) = asked;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("do not carry check-model"), "{body}");
     assert_eq!(
@@ -562,7 +549,7 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(body.contains("ask it again shortly"), "{body}");
     assert_eq!(count(s.clone()).await, 10, "a shed ask keeps no row");
-    // **A superseded setup's page asks nothing** (CodeRabbit on #400): a
+    // **A superseded setup asks nothing** (CodeRabbit on #400): a
     // later setup of the agent, confirmed a second later, holds the tuple
     // the box lays, so the earlier setup's post is refused 409 before the
     // ask and keeps no row.
@@ -614,9 +601,19 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
         10,
         "a superseded setup's post keeps no row"
     );
-    // **A superseded setup's pane offers no check and warns of no hold**:
-    // it names the later setup's Confirm page, whose tuple the gate reads,
-    // with its kept rows or with none (CodeRabbit on #400). A setup
+    // A press of its Build step says why on the check, and asks nothing.
+    let (status, body) = press_build(&rig, &ada, &setup, "1").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    until(
+        &rig.app,
+        &setup,
+        &ada,
+        "a later setup of this agent is confirmed",
+    )
+    .await;
+    assert_eq!(rig.checks.asked.load(Ordering::SeqCst), asked);
+    assert_eq!(count(s.clone()).await, 10);
+    // **With its kept rows or with none** (CodeRabbit on #400): a setup
     // confirmed a second before the original stands for one with no row.
     let earlier = "st-00000000000000ab";
     for sql in [
@@ -636,26 +633,15 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
             .await
             .unwrap();
     }
-    let link = format!("<a href=\"/setup/{later}/confirm\">Go to its Confirm page</a>");
-    for superseded in [setup.as_str(), earlier] {
-        let (status, _, pane) = fragment(&rig, superseded, &ada).await;
-        assert_eq!(status.as_u16(), 286, "{superseded}: {pane}");
-        assert!(pane.contains(&link), "{superseded}: {pane}");
-        assert!(
-            !pane.contains("<form") && !pane.contains("that load is refused"),
-            "{superseded}: {pane}"
-        );
-    }
-    let (_, _, latest) = fragment(&rig, later, &ada).await;
+    let (status, body, _) = post(&rig, &ada, earlier, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        latest.contains("that load is refused") && latest.contains("<form"),
-        "the latest setup keeps its warning and its form: {latest}"
+        body.contains("a later setup of this agent is confirmed"),
+        "{body}"
     );
     // **Supersession wins over a pass** (CodeRabbit on #400): the original
-    // setup's own check passes while the later setup stands, as an answer
-    // kept after the later setup was confirmed. Its pane still names the
-    // later setup's Confirm page and stops polling, with no redirect and
-    // no way on to the Loop or build page.
+    // setup's own check passed while the later setup stands, and it still
+    // asks nothing.
     s.keep_model_check(
         "au-00000000000000b1",
         &tuple,
@@ -671,15 +657,9 @@ async fn each_check_is_kept_and_one_not_passed_is_named_and_offered_again() {
     )
     .await
     .unwrap();
-    let (status, redirect, pane) = fragment(&rig, &setup, &ada).await;
-    assert_eq!(redirect, None, "{pane}");
-    assert_eq!(status.as_u16(), 286, "{pane}");
-    assert!(pane.contains("passed") && pane.contains(&link), "{pane}");
-    assert!(
-        !pane.contains("Go to the agent's Prepare state page")
-            && !pane.contains("Go to the Prepare state step"),
-        "{pane}"
-    );
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(rig.checks.asked.load(Ordering::SeqCst), asked);
 }
 
 /// The agent a setup is paired with.
@@ -691,16 +671,12 @@ async fn tuple_agent(s: &Store, setup: &str) -> String {
         .unwrap()
 }
 
-/// **The form is held where the agent's admin link is down, its service
-/// takes no check, or its connection's ceiling lacks the check** (Spec 6.2,
-/// 7.6, 7.2): each says so in the pane, offering no check, and the page
-/// stands. Beside the ceiling's reason stands "Read the grants again", for
-/// the confirming admin, whose `operator` carries `check-model`.
-///
-/// Perturbation (measured 2026-12-11): read the ceiling's reason on no
-/// connection's ceiling, and the pane offers the check.
+/// **The check is not asked where the agent's admin link is down or its
+/// service takes no check** (Spec 6.2, 7.6): a press of Build then stops
+/// before the check, saying which, and asks nothing; neither offers "Read
+/// the grants again".
 #[tokio::test]
-async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
+async fn the_check_is_not_asked_where_admin_con_is_down_or_takes_none() {
     let reported = Arc::new(Reported::default());
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     let Some((rig, _fake, _, _cache)) =
@@ -722,38 +698,82 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
     )
     .await;
     let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
-    let confirm = format!("/setup/{setup}/confirm");
+    rig.builds.wait_for_the_agent(Duration::from_millis(200));
     for (takes, words) in [
-        (None, "The agent's admin link is down"),
+        (None, "The appliance is not connected to Weaver Web"),
         (
             Some(false),
-            "speaks an earlier version of the operator contract",
+            "The appliance does not say that it can check a model",
         ),
     ] {
         rig.checks.takes_as(takes);
-        let page = read(&rig.app, &confirm, &ada).await;
-        assert!(page.contains(words), "{takes:?}: {page}");
-        assert!(
-            !page.contains(">Check the model</button>"),
+        // A connection that takes no check carries none in its ceiling.
+        rig.checks.carries_as(false);
+        let (status, body) = press_build(&rig, &ada, &setup, "1").await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{takes:?}: {body}");
+        let page = until(&rig.app, &setup, &ada, words).await;
+        assert_eq!(
+            parts(&page),
+            ["done", "done", "stopped", "waits"],
             "{takes:?}: {page}"
         );
         assert!(!page.contains("Read the grants again"), "{takes:?}: {page}");
+        assert_eq!(rig.checks.asked.load(Ordering::SeqCst), 0, "{takes:?}");
     }
-    rig.checks.takes_as(Some(true));
-    rig.checks.carries_as(false);
+}
+
+/// **Where the connection's ceiling lacks the check, Build offers "Read the
+/// grants again"** (Spec 7.2): for the confirming admin, whose `operator`
+/// carries `check-model`, the form going back to Build; not where the
+/// ceiling carries it, nor to an admin who holds no grant on the agent.
+#[tokio::test]
+async fn the_build_step_offers_the_grants_read_again_where_the_ceiling_lacks_the_check() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) =
+        crate::setup_models_tests::rig_boxed(true, reported.clone()).await
+    else {
+        return;
+    };
+    let s = rig.store();
+    let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().clone(),
+        rig.puller.verified(),
+    );
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
+    let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
     let agent = tuple_agent(s, &setup).await;
-    let page = read(&rig.app, &confirm, &ada).await;
-    assert!(
-        page.contains(crate::surfaces::grants_again::CHECK_NOT_CEILING),
-        "{page}"
+    let form = format!(
+        "<form method=\"post\" action=\"/agents/{agent}/grants\"><input type=\"hidden\" name=\"back\" value=\"/workbench/make/{setup}?step=build\">"
     );
-    assert!(!page.contains(">Check the model</button>"), "{page}");
-    assert!(
-        page.contains(&format!(
-            "<form method=\"post\" action=\"/agents/{agent}/grants\"><input type=\"hidden\" name=\"back\" value=\"{confirm}\">"
-        )),
-        "{page}"
-    );
+
+    rig.checks.carries_as(false);
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(page.contains(&form), "{page}");
+    assert!(page.contains(">Read the grants again</button>"), "{page}");
+
+    let (_, bob) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "bob",
+    )
+    .await;
+    let page = step_page(&rig.app, &setup, "build", &bob).await;
+    assert_eq!(parts(&page), ["done", "done", "waits", "waits"], "{page}");
+    assert!(!page.contains("Read the grants again"), "{page}");
+
+    rig.checks.carries_as(true);
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(parts(&page), ["done", "done", "done", "waits"], "{page}");
+    assert!(!page.contains("Read the grants again"), "{page}");
 }
 
 /// **An agent's `load` is refused while its tuple has no `model_checked`,
@@ -764,8 +784,8 @@ async fn the_check_is_not_offered_where_admin_con_is_down_or_takes_none() {
 /// at the box's console stands at the reconnect, and is not stopped. The
 /// confirming admin holds `operator` from Confirm, which carries `load` and
 /// `check-model`. A `load` is refused `CheckOwed` with one refusal record and
-/// no frame; after a check kept `model_mismatch` it still is; the page's
-/// Check the model reaches the connection as a `check-model` verb, whose
+/// no frame; after a check kept `model_mismatch` it still is; the check's
+/// handler reaches the connection as a `check-model` verb, whose
 /// `model_checked` answer is kept, and the next `load` reaches the
 /// connection. That load, answered at exit 0, records the row's first load,
 /// through the listener, though the store refuses its outcome's first two
@@ -981,7 +1001,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     ));
     assert_eq!(refusals(s.clone()).await, 2);
 
-    // The page's check, through the listener to the connection.
+    // The check's handler, through the listener to the connection.
     rig.checks.through(listener.clone());
     let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
@@ -1314,7 +1334,7 @@ async fn the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled() {
 /// **A check whose row fails to write is kept on a later try** (Spec 6.2,
 /// step 3; CodeRabbit on #400): with the store refusing the first two
 /// writes of `model_check`, an answered check's row still lands, once, by
-/// its first record, and the pane draws it passed.
+/// its first record.
 ///
 /// Perturbation (measured 2026-12-10): write the row once, and no row is
 /// kept within the wait.

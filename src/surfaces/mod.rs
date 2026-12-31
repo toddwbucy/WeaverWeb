@@ -132,7 +132,7 @@ pub(crate) struct HeldBanner {
 /// **The tab a page belongs to** (Spec 2.8; the operator's words of
 /// 2026-11-13 and 2026-11-27, and their approval of 2026-12-30 for Analysis),
 /// by the `here` the page declares: `agents` for the Agents list and the pages
-/// it opens (New agent and its Pair pages, the declaration's pages, the
+/// it opens (the Pair step and its Pair pages, the declaration's pages, the
 /// agent's page), all under the sub-tab Agents, and for the Workbench (Spec
 /// 6.6), which has its own; `analysis` for Conversations; `operations` for The
 /// Record; `iam` for Persons, Grants, Register, Hugging Face and Passkeys. A

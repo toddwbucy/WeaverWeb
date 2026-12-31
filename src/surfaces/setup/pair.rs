@@ -29,7 +29,7 @@
 //! a match the first record of `pair` or `replace box`, whose target is the
 //! agent row, and the exchange in a task a dropped request cannot cut.
 //!
-//! **New agent's entry takes the same order** (Spec 8.2, 2.13; the brief of
+//! **The Pair step's entry takes the same order** (Spec 8.2, 2.13; the brief of
 //! 2026-11-25): the name to the start page's rule, the appliance's handle,
 //! the code and the confirmation read to their shapes, refused with no
 //! record; the admin gate with its one refusal record; the name free of an
@@ -241,7 +241,7 @@ pub(super) async fn pane(
 }
 
 #[cfg(feature = "enrollment")]
-pub(super) use entry::{FinalizeAsk, finalize, finalize_route, route};
+pub(super) use entry::{FinalizeAsk, finalize, route};
 
 #[cfg(feature = "enrollment")]
 mod entry {
@@ -272,9 +272,8 @@ mod entry {
     use crate::surfaces::gate::Session;
 
     use super::super::refusal::{Here, on_the_page};
-    use super::super::{
-        Face, Kept, MALFORMED_SETUP, Seams, first_answer, pair_href, pairing_page, pairing_report,
-    };
+    use super::super::workbench::pair_answer;
+    use super::super::{Kept, MALFORMED_SETUP, Seams, pair_href, pairing_page, pairing_report};
     use crate::link::pairing::{Chosen, Taken, is_handle};
     use crate::store::setup::agent_name;
 
@@ -512,7 +511,7 @@ mod entry {
 
     /// **What a matched entry carries on with**: the setup, the agent's
     /// name, the replaced row where one is, whether the exchange makes the
-    /// setup (New agent's), and the taken connection.
+    /// setup (the Pair step's), and the taken connection.
     struct Matched {
         store: Store,
         cfg: Arc<ServerConfig>,
@@ -787,7 +786,7 @@ mod entry {
         }
     }
 
-    /// What New agent's form posts: the agent's name, the appliance chosen
+    /// What the Pair step's form posts: the agent's name, the appliance chosen
     /// by its handle, the code as typed and the confirmation that the
     /// fingerprints were compared.
     #[derive(Deserialize)]
@@ -806,14 +805,14 @@ mod entry {
     const NO_APPLIANCE: &str =
         "choose the appliance from the appliances awaiting final initialization";
 
-    /// The answer to New agent's entry that is not a code.
+    /// The answer to the Pair step's entry that is not a code.
     const MALFORMED_APPLIANCE_CODE: &str = "the code is ten characters of 0-9 and A-Z without I, L, O and U, as the appliance's console shows it: check it and type it again";
 
     /// What a press comes to where the name is taken, which is said beside
     /// the name.
     const NAME_TAKEN: &str = "The name is taken, so nothing was sent to the appliance. The code on its console still counts.";
 
-    /// The answer to New agent's entry whose fingerprints were not compared.
+    /// The answer to the Pair step's entry whose fingerprints were not compared.
     const NOT_COMPARED: &str =
         "Compare Weaver Web's fingerprint with the one the appliance shows, and tick the box.";
 
@@ -832,32 +831,12 @@ mod entry {
     /// words the count, `pairing::TRIES`).
     const CLOSED: &str = "That code missed three times, so the appliance's connection is closed. Run the setup script again to dial anew.";
 
-    pub(in super::super) fn finalize_route(seams: Seams) -> axum::routing::MethodRouter<Store> {
-        axum::routing::post(
-            move |State(store): State<Store>,
-                  headers: HeaderMap,
-                  ask: Result<Form<FinalizeAsk>, FormRejection>| {
-                let seams = seams.clone();
-                async move {
-                    let answer = match ask {
-                        Ok(Form(ask)) => {
-                            finalize(store.clone(), &seams, headers.clone(), ask, Face::NewAgent)
-                                .await
-                        }
-                        Err(rejected) => rejected.into_response(),
-                    };
-                    on_the_page(store, &seams, headers, "", Here::NewAgent, answer).await
-                }
-            },
-        )
-    }
-
-    /// **What a post kept, drawn back into New agent beside what happened**,
+    /// **What a post kept, drawn back into the Pair step beside what happened**,
     /// and **every refused Finalize logged** (the Planner's brief of
     /// 2026-11-28, part 2): one line at warn naming the refusal, the admin
     /// who posted, the agent's name as typed and the words the page draws,
     /// the line's own time saying when, so a refusal can be read afterwards
-    /// whatever the page showed. Never the code. Every refusal New agent
+    /// whatever the page showed. Never the code. Every refusal the Pair step
     /// draws passes here, and nothing else does.
     fn kept(session: &Session, refusal: &str, name: &str, appliance: &str, words: String) -> Kept {
         tracing::warn!(
@@ -865,7 +844,7 @@ mod entry {
             by = %session.person_id,
             name = ?name,
             words = ?words,
-            "New agent's Finalize was refused"
+            "the Pair step's Finalize was refused"
         );
         Kept {
             name: name.to_owned(),
@@ -880,7 +859,7 @@ mod entry {
         }
     }
 
-    /// **New agent's entry** (Spec 8.2), in the admin writes' order: the
+    /// **The Pair step's entry** (Spec 8.2), in the admin writes' order: the
     /// agent named and the chosen appliance's code entered in one post,
     /// the setup made by the exchange's write once the code matches.
     pub(in super::super) async fn finalize(
@@ -888,28 +867,28 @@ mod entry {
         seams: &Seams,
         headers: HeaderMap,
         ask: FinalizeAsk,
-        face: Face,
+        htmx: bool,
     ) -> Response {
         let name = match agent_name(ask.name.trim()) {
             Ok(name) => name.to_owned(),
             Err(why) => {
                 let words = why.to_string();
-                return malformed(&store, seams, &headers, &ask, "malformed name", words, face)
+                return malformed(&store, seams, &headers, &ask, "malformed name", words, htmx)
                     .await;
             }
         };
         if !is_handle(&ask.appliance) {
             let words = NO_APPLIANCE.to_owned();
-            return malformed(&store, seams, &headers, &ask, "no appliance", words, face).await;
+            return malformed(&store, seams, &headers, &ask, "no appliance", words, htmx).await;
         }
         let Ok(code) = Code::read(&ask.code) else {
             let words = MALFORMED_APPLIANCE_CODE.to_owned();
-            return malformed(&store, seams, &headers, &ask, "malformed code", words, face).await;
+            return malformed(&store, seams, &headers, &ask, "malformed code", words, htmx).await;
         };
         // **The comparison is never skipped** (Spec 8.2).
         if ask.compared.as_deref() != Some("on") {
             let words = NOT_COMPARED.to_owned();
-            return malformed(&store, seams, &headers, &ask, "not compared", words, face).await;
+            return malformed(&store, seams, &headers, &ask, "not compared", words, htmx).await;
         }
         let setup_id = match store.mint_key("st").await {
             Ok(setup_id) => setup_id,
@@ -945,7 +924,7 @@ mod entry {
                     return answer;
                 }
                 // **A holder never paired is pointed to its own Pair page**,
-                // which New agent lists below the form.
+                // which the Pair step lists below the form.
                 let (refusal, words) = if paired {
                     ("name held", Refusal::SetupNameHeld(name.clone()))
                 } else {
@@ -955,7 +934,7 @@ mod entry {
                     )
                 };
                 let kept = kept(&session, refusal, &name, "", words.to_string());
-                return first_answer(&store, seams, &session, StatusCode::CONFLICT, kept, face)
+                return pair_answer(&store, seams, &session, StatusCode::CONFLICT, kept, htmx)
                     .await;
             }
             Err(e) => return fault(e),
@@ -966,7 +945,7 @@ mod entry {
         let Some(claim) = waiting.into_iter().find(|w| w.handle == ask.appliance) else {
             let (status, words) = unlisted(&enrollment.listener, &ask.appliance);
             let kept = kept(&session, gone(words), &name, "", words.to_owned());
-            return first_answer(&store, seams, &session, status, kept, face).await;
+            return pair_answer(&store, seams, &session, status, kept, htmx).await;
         };
         let claim = claim.r#box;
         // **No live agent of that name on that machine**, one refusal record
@@ -989,7 +968,7 @@ mod entry {
                 let words = NAME_TAKEN.to_owned();
                 let mut kept = kept(&session, "name taken", &name, &ask.appliance, words);
                 kept.beside = said;
-                return first_answer(&store, seams, &session, StatusCode::CONFLICT, kept, face)
+                return pair_answer(&store, seams, &session, StatusCode::CONFLICT, kept, htmx)
                     .await;
             }
             Err(e) => return fault(e),
@@ -1070,14 +1049,14 @@ mod entry {
                 Err(e) => return fault(e),
             };
         }
-        first_answer(&store, seams, &session, status, kept, face).await
+        pair_answer(&store, seams, &session, status, kept, htmx).await
     }
 
-    /// **A malformed entry is drawn back into New agent** (Spec 8.2; the
+    /// **A malformed entry is drawn back into the Pair step** (Spec 8.2; the
     /// review of pull request 214, finding 7): at 400, with its words, the
     /// name as typed and the appliance chosen kept and the code's field
     /// empty, as every later refusal is drawn. It stays no miss: the
-    /// admin's session is read as New agent's own page reads it, and no
+    /// admin's session is read as the Pair step's own page reads it, and no
     /// record is written, no setup key minted and no connection asked.
     /// Whoever is not an admin is answered as that page answers.
     async fn malformed(
@@ -1087,7 +1066,7 @@ mod entry {
         ask: &FinalizeAsk,
         refusal: &str,
         words: String,
-        face: Face,
+        htmx: bool,
     ) -> Response {
         let session = match admin_session(store, &seams.policy, headers).await {
             Ok(Ok(session)) => session,
@@ -1106,7 +1085,7 @@ mod entry {
             ""
         };
         let kept = kept(&session, refusal, &name, appliance, words);
-        first_answer(store, seams, &session, StatusCode::BAD_REQUEST, kept, face).await
+        pair_answer(store, seams, &session, StatusCode::BAD_REQUEST, kept, htmx).await
     }
 
     /// The refusal an appliance no longer listed is logged as, by what
@@ -1134,7 +1113,7 @@ mod entry {
         .to_owned()
     }
 
-    /// **What New agent says of an appliance no longer listed**: its wait
+    /// **What the Pair step says of an appliance no longer listed**: its wait
     /// ended, else gone.
     fn unlisted(
         listener: &crate::link::listener::Listener,
@@ -1147,7 +1126,7 @@ mod entry {
         }
     }
 
-    /// **What New agent's entry's task owns**, so it runs apart from the
+    /// **What the Pair step's entry's task owns**, so it runs apart from the
     /// request.
     struct Finalize {
         store: Store,
@@ -1160,7 +1139,7 @@ mod entry {
         code: Code,
     }
 
-    /// How New agent's entry ended.
+    /// How the Pair step's entry ended.
     enum Finalized {
         Ended(Ended),
         Missed { left: u8 },
@@ -1169,7 +1148,7 @@ mod entry {
         Gone,
     }
 
-    /// **New agent's entry from the comparison through the outcome's
+    /// **The Pair step's entry from the comparison through the outcome's
     /// record** (Spec 8.2), in a task a dropped request cannot cut: the
     /// chosen connection asked alone, a miss recorded, and a match carried
     /// on to the exchange, which makes the setup.
@@ -1224,7 +1203,7 @@ mod entry {
         .map(Finalized::Ended)
     }
 
-    /// **What New agent says of an exchange's end**, in the appliance's
+    /// **What the Pair step says of an exchange's end**, in the appliance's
     /// words: none where it paired, which leads to the agent's Pair page.
     fn first_words(outcome: &Outcome, name: &str) -> Option<(StatusCode, String)> {
         Some(match outcome {

@@ -1728,7 +1728,7 @@ pub enum PairingRefusal {
     /// Five misses closed the setup's code field since the match: the
     /// entry's lock is the guard, and this its second (Spec 8.2).
     FieldClosed,
-    /// New agent's pairing names an agent an open setup holds, so the
+    /// The Pair step's pairing names an agent an open setup holds, so the
     /// setup it would make cannot stand (Spec 8.2).
     NameHeld,
 }
@@ -1772,11 +1772,11 @@ pub struct Pairing<'a> {
     pub act: &'a PairingAct,
     pub r#box: &'a str,
     pub name: &'a str,
-    /// **New agent's pairing makes its setup** (Spec 8.2, the brief of
+    /// **The Pair step's pairing makes its setup** (Spec 8.2, the brief of
     /// 2026-11-25): the person who named the agent, the setup `setup_id`
     /// written with the row in step 6's transaction, a virtual machine, and
     /// nothing written before the code matched. None pairs a setup that
-    /// stands, begun before New agent named agents in one form.
+    /// stands, begun before the Pair step named agents in one form.
     pub begun_by: Option<&'a str>,
 }
 
@@ -1860,7 +1860,7 @@ async fn pairing_stands(
     Ok(Ok(replaced))
 }
 
-/// **New agent's pairing still stands** (Spec 8.2): no setup of its
+/// **The Pair step's pairing still stands** (Spec 8.2): no setup of its
 /// identity, no open setup holding the name, a new row's act, and no live
 /// row holding the claimed box and the name. The setup's own insert, under
 /// the one-open index, decides a race the read cannot lock.
@@ -1993,7 +1993,7 @@ impl Store {
             }
         }
         match pairing.begun_by {
-            // **New agent's setup is made here, paired**, with the row, a
+            // **The Pair step's setup is made here, paired**, with the row, a
             // virtual machine (the checkbox's ruled start and the
             // requirements' "This version covers VMs only"); an open setup
             // of the name that landed since the read refuses it, writing

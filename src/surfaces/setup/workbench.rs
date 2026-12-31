@@ -711,7 +711,6 @@ pub(super) async fn pair_answer(
 
 #[cfg(feature = "enrollment")]
 fn pair_route(seams: Seams) -> axum::routing::MethodRouter<Store> {
-    use super::Face;
     use super::pair::{FinalizeAsk, finalize};
     post(
         move |State(store): State<Store>,
@@ -719,12 +718,10 @@ fn pair_route(seams: Seams) -> axum::routing::MethodRouter<Store> {
               ask: Result<Form<FinalizeAsk>, FormRejection>| {
             let seams = seams.clone();
             async move {
-                let face = Face::Workbench {
-                    htmx: super::refusal::is_htmx(&headers),
-                };
+                let htmx = super::refusal::is_htmx(&headers);
                 let answer = match ask {
                     Ok(Form(ask)) => {
-                        finalize(store.clone(), &seams, headers.clone(), ask, face).await
+                        finalize(store.clone(), &seams, headers.clone(), ask, htmx).await
                     }
                     Err(rejected) => rejected.into_response(),
                 };

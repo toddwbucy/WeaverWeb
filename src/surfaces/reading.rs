@@ -625,7 +625,7 @@ struct ListPage {
 /// **The Agents list** (Spec 2.8; the operator's words of 2026-11-27), the
 /// Agents tab's one page: every agent and every open setup for an admin,
 /// each by name with one plain state word, and one button, Create new
-/// agent, which opens New agent. An admin's row opens the agent's
+/// agent, which opens the Pair step. An admin's row opens the agent's
 /// declaration: its Pair page while the setup waits for its appliance,
 /// its directories page once paired, and where no setup names the agent,
 /// its own page under a grant or else its row on the register. **A person

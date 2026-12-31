@@ -3589,7 +3589,7 @@ impl Listener {
     }
 
     /// **The waiting connection `handle` names, asked alone** (Spec 8.2):
-    /// New agent's entry, taken where `code` is its own, else a miss on it,
+    /// The Pair step's entry, taken where `code` is its own, else a miss on it,
     /// the last of `pairing::TRIES` closing it (`Waiting::take_chosen`).
     pub async fn take_chosen(
         &self,

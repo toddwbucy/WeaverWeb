@@ -19,8 +19,6 @@
   {%- if !agent.is_empty() %}
   <span class="mono">{{ agent }}</span>
   <a href="{{ crate::surfaces::setup::workbench_start() }}">Make an agent</a>
-  {%- else %}
-  <a href="/pair">The older New agent page</a>
   {%- endif %}
 </div>
 {% include "workbench_steps.html" %}

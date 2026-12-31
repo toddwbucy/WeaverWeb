@@ -1,10 +1,10 @@
 {% extends "instrument.html" %}
 {% block title %}Pair {{ name }} - weaver-web{% endblock %}
 {% block body %}
-{#- An agent's pairing, a page under New agent (Spec 8.2; the operator's rulings
+{#- An agent's pairing, the page of a setup (Spec 8.2; the operator's rulings
     of 2026-11-23): what to do at the appliance, Weaver Web's address, the
     checkbox and, where the enrollment is served, the waiting box. The
-    agent was named under New agent. Once the box is paired, the pairing
+    agent was named under the Pair step. Once the box is paired, the pairing
     stage's report, read only, and the way on, the declaration's first page
     (the operator's rulings of 2026-11-24); and at the page's end the
     directories as mounted, read only, nothing to set (the operator's second
@@ -283,10 +283,10 @@
   </ul>
 </aside>
 {%- endif %}
-{#- The page's foot: New agent on the left, and the declaration's first
+{#- The page's foot: the Pair step on the left, and the declaration's first
     page on the right once the box is paired. -#}
 <nav class="pager" aria-label="Previous and next">
-  <a href="/pair">Previous: New agent</a>
+  <a href="/workbench/make">Previous: Make an agent</a>
   {%- if let Some(next) = declare %}<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>{% endif %}
 </nav>
 {% endblock %}

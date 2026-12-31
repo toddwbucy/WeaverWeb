@@ -213,7 +213,7 @@ const SELECT: &str = "SELECT s.setup_id, s.name, s.virtual_machine, p.name AS be
 
 impl Store {
     /// **The setups left open**, the oldest first, for the start page and
-    /// New agent.
+    /// The Pair step.
     pub async fn open_setups(&self) -> anyhow::Result<Vec<Setup>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE s.state = 'open' ORDER BY s.begun_at, s.setup_id"
@@ -270,7 +270,7 @@ impl Store {
     }
 
     /// **Whether an open setup holds `name`, and if so whether its box is
-    /// paired**, for New agent's entry (Spec 8.2): one setup holds a name at
+    /// paired**, for the Pair step's entry (Spec 8.2): one setup holds a name at
     /// a time, and the exchange's insert decides a race past this read.
     /// `None` where no open setup holds it, else `Some(paired)`, a setup
     /// begun the old way and never paired answering `Some(false)`.

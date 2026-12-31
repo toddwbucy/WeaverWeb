@@ -3,7 +3,7 @@
 //! **A refusal on a setup page stays on the page** (Spec 6.2; the
 //! operator's words of 2026-11-29: a refused pick "sent me to a
 //! blackscreen", and Back was the way to the page). Every write posted from
-//! a setup page, New agent and the Pair page among them, passes its answer
+//! a setup page, the Pair step and the Pair page among them, passes its answer
 //! through [`on_the_page`]:
 //!
 //! - **a success**, a redirect, stands as it is, and to an htmx post it is
@@ -16,7 +16,7 @@
 //!   plain post the page the form was posted from is drawn again with the
 //!   notice in that region, at the refusal's own status;
 //! - **an answer that is already a page**, as the Pair page's exchange and
-//!   New agent's Finalize draw their own refusals, stands as it is.
+//!   the Pair step's Finalize draw their own refusals, stands as it is.
 //!
 //! Where the page cannot be drawn, the notice stands on a page of its own
 //! with the way back to it, so no refusal is ever a bare body.
@@ -34,9 +34,6 @@ pub(super) enum Here {
     Setup(Page),
     /// A setup's Pair page.
     Pair,
-    /// New agent, the first page, whose Finalize the enrollment serves.
-    #[cfg(feature = "enrollment")]
-    NewAgent,
     /// A step of the Workbench (Spec 6.6).
     Workbench(super::workbench::Step),
 }
@@ -46,8 +43,6 @@ impl Here {
         match self {
             Here::Setup(page) => format!("/setup/{setup_id}/{}", page.slug()),
             Here::Pair => format!("/pair/{setup_id}"),
-            #[cfg(feature = "enrollment")]
-            Here::NewAgent => "/pair".to_owned(),
             Here::Workbench(step) => step.href(setup_id),
         }
     }
@@ -165,8 +160,6 @@ pub(super) async fn on_the_page(
         Here::Setup(Page::Confirm) => super::confirm::page(store, seams, headers, setup_id).await,
         Here::Setup(page) => super::page(store, seams, headers, setup_id, page).await,
         Here::Pair => super::pair_box(store, seams, headers, setup_id).await,
-        #[cfg(feature = "enrollment")]
-        Here::NewAgent => super::first_page(store, seams, headers).await,
         Here::Workbench(step) => {
             super::workbench::drawn(store, seams, headers, setup_id, step).await
         }

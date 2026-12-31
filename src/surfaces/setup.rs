@@ -10,18 +10,18 @@
 //! conforms: web-new-agent-lists-each-open-setup-not-paired-with-a-link-to-its-own-pair-page
 //! conforms: web-the-retired-screens-answer-not-found
 //!
-//! **New agent, and Declare's path** (Spec 6.2, 8.2), an admin's, the
-//! server-wide admin grant. **New agent is the first page of stage 1**
+//! **The Pair step, and Declare's path** (Spec 6.2, 8.2), an admin's, the
+//! server-wide admin grant. **The Pair step is the first page of stage 1**
 //! (the operator's ruling of 2026-11-25; and of 2026-11-23: "Pairing is its
-//! own page", and "the agent is named at pairing"): `GET /pair` holds, with
-//! no click before them, what an agent needs, the steps at the appliance,
-//! Weaver Web's management address and fingerprint, and the appliances
-//! awaiting final initialization; `POST /pair` names the agent and enters
-//! the chosen appliance's code, and the exchange makes the setup with the
+//! own page", and "the agent is named at pairing"): `GET /workbench/make`
+//! (`setup/workbench.rs`, Spec 6.6) holds, with no click before them, the
+//! steps at the appliance, Weaver Web's management address and fingerprint,
+//! and the appliances waiting; its post names the agent and enters the
+//! chosen appliance's code, `GET /pair` leads to it, and the exchange makes the setup with the
 //! row, so nothing is written before the code matches. `GET /pair/{setup}`
 //! is that agent's Pair page, which shows the pairing stage's report and
 //! leads on to the declaration, and `POST /pair/{setup}` keeps its
-//! checkbox. A setup begun before New agent named agents in one form keeps
+//! checkbox. A setup begun before the Pair step named agents in one form keeps
 //! its Pair page as built, its code field among it. **The declaration is Declare's**: the Agents list
 //! (`GET /agents`) opens it, `GET /setup` leads there, and `GET /setup/{setup}/{page}`
 //! draws one page of the setup. The models page and its fragments are the child
@@ -127,7 +127,7 @@ pub(crate) const MALFORMED_SETUP: &str = "a setup's identity is st- and sixteen 
 /// admin-con's invoker alone (Spec 7.2).
 pub(crate) const SETUP_COMMAND: &str = "weaver-setup";
 
-/// **The appliance's starting user and its first password, as New agent
+/// **The appliance's starting user and its first password, as the Pair step
 /// names them**: neither is printed until the operator rules on 72 (v),
 /// since a password in a template enters a public repository (`CLAUDE.md`,
 /// hard boundaries). Written here alone, so the answer changes one line
@@ -136,7 +136,7 @@ pub(crate) const STARTING_USER: &str = "the appliance's starting user";
 pub(crate) const FIRST_PASSWORD: &str = "Its first password";
 
 /// **The setup's pages, in the path's order** (Spec 6.2). Pairing is no
-/// page of the setup: it is New agent's, before the declaration.
+/// page of the setup: it is the Pair step's, before the declaration.
 /// **The declaration starts at Models** (the operator's second walk of
 /// 2026-12-03: the directories are "just reporting back what should have
 /// been reported on the previous pairing page once it was confirmed
@@ -298,7 +298,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
             )
         }};
     }
-    let first_seams = seams.clone();
     let pair_seams = seams.clone();
     let pairing_seams = seams.clone();
     let mut router = Router::new()
@@ -306,12 +305,13 @@ pub fn routes(seams: Seams) -> Router<Store> {
         // (Spec 2.8; the operator's words of 2026-11-27), which names every
         // setup; its address leads there.
         .route("/setup", get(|| async { Redirect::to("/agents") }))
+        // **New agent is the Workbench's Pair step** (Spec 6.6; the
+        // operator's word of 2026-12-31): its address leads there, and an
+        // old page's post writes nothing and leads there too.
         .route(
             "/pair",
-            get(move |State(store): State<Store>, headers: HeaderMap| {
-                let seams = first_seams.clone();
-                async move { first_page(store, &seams, headers).await }
-            }),
+            get(|| async { Redirect::to(workbench::MAKE) })
+                .post(|| async { Redirect::to(workbench::MAKE) }),
         )
         .route(
             "/pair/{setup}",
@@ -339,13 +339,11 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 },
             ),
         );
-    // The code's entries, which the server's binary carries (Spec 8.2):
-    // New agent's, and a setup's begun before it.
+    // The code's entry of a setup begun the old way, which the server's
+    // binary carries (Spec 8.2).
     #[cfg(feature = "enrollment")]
     {
-        router = router
-            .route("/pair", pair::finalize_route(seams.clone()))
-            .route("/pair/{setup}/code", pair::route(seams.clone()));
+        router = router.route("/pair/{setup}/code", pair::route(seams.clone()));
     }
     // The pages drawn here alone. The rest are their child modules'.
     router = router
@@ -560,7 +558,7 @@ fn declaration_state(setup: &Setup) -> Result<(), Refusal> {
     }
 }
 
-/// The page of a pairing: New agent's page for `setup_id`.
+/// The page of a pairing, for `setup_id`.
 fn pair_href(setup_id: &str) -> String {
     format!("/pair/{setup_id}")
 }
@@ -584,7 +582,7 @@ pub(crate) fn declaration_href(setup: &Setup) -> String {
     }
 }
 
-/// An appliance awaiting final initialization as New agent lists it.
+/// An appliance awaiting final initialization as the Pair step lists it.
 struct FirstWaiting {
     /// The handle the form chooses it by, never its code.
     handle: String,
@@ -598,19 +596,7 @@ struct FirstWaiting {
     chosen: bool,
 }
 
-/// **Which page New agent's one entry answers on** (Spec 6.6, 8.2): New
-/// agent's own, or the Workbench's Pair, whose htmx post takes the refusal
-/// alone, so its fields stand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Face {
-    NewAgent,
-    #[cfg(feature = "enrollment")]
-    Workbench {
-        htmx: bool,
-    },
-}
-
-/// **An open setup whose box is not paired, as New agent lists it**: begun
+/// **An open setup whose box is not paired, as the Pair step lists it**: begun
 /// the old way, it holds its name, and its own Pair page is the one way to
 /// pair it (the review of pull request 214, findings 5 and 6).
 struct FirstUnpaired {
@@ -618,7 +604,7 @@ struct FirstUnpaired {
     href: String,
 }
 
-/// **What a post to New agent keeps**, drawn back into the form: the name
+/// **What a post to the Pair step keeps**, drawn back into the form: the name
 /// as typed, the appliance chosen, and what happened.
 #[derive(Default)]
 struct Kept {
@@ -633,13 +619,8 @@ struct Kept {
     beside: String,
 }
 
-#[derive(Template)]
-#[template(path = "pair_start.html")]
+/// **What the Workbench's Pair step draws** (Spec 6.6, 8.2).
 struct FirstPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: super::Chrome,
     command: &'static str,
     starting_user: &'static str,
     first_password: &'static str,
@@ -673,7 +654,7 @@ struct FirstPage {
     unpaired: Vec<FirstUnpaired>,
 }
 
-/// **New agent, as drawn** for `session`, with what a post kept.
+/// **The Pair step, as drawn** for `session`, with what a post kept.
 async fn first_view(
     store: &Store,
     seams: &Seams,
@@ -745,53 +726,6 @@ async fn first_view(
         beside,
         unpaired,
     })
-}
-
-/// **New agent** (Spec 8.2; the operator's rulings of 2026-11-25): what an
-/// agent needs, the steps at the appliance, Weaver Web's management address
-/// and fingerprint, the appliances awaiting final initialization, and the
-/// one form that names the agent and finalizes the pairing, with no click
-/// before them.
-async fn first_page(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
-    let session = match admin_session(&store, &seams.policy, &headers).await {
-        Ok(Ok(session)) => session,
-        Ok(Err(_)) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
-        Err(answer) => return answer,
-    };
-    first_answer(
-        &store,
-        seams,
-        &session,
-        StatusCode::OK,
-        Kept::default(),
-        Face::NewAgent,
-    )
-    .await
-}
-
-/// New agent drawn at `status`, with what a post kept: the answer to every
-/// post that passed the admin gate and did not pair.
-async fn first_answer(
-    store: &Store,
-    seams: &Seams,
-    session: &Session,
-    status: StatusCode,
-    kept: Kept,
-    face: Face,
-) -> Response {
-    #[cfg(feature = "enrollment")]
-    if let Face::Workbench { htmx } = face {
-        return workbench::pair_answer(store, seams, session, status, kept, htmx).await;
-    }
-    let _ = face;
-    match first_view(store, seams, session, kept)
-        .await
-        .map(|p| p.render())
-    {
-        Ok(Ok(html)) => (status, Html(html)).into_response(),
-        Ok(Err(e)) => fault(e),
-        Err(e) => fault(e),
-    }
 }
 
 /// Back to the setup's page, the write landed.
@@ -998,7 +932,7 @@ fn pairing_page(
     }
 }
 
-/// **An agent's pairing**, New agent's page for `setup_id`: what to do at
+/// **An agent's pairing**, the Pair page of `setup_id`: what to do at
 /// the appliance, Weaver Web's address, the checkbox and the waiting box.
 async fn pair_box(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) -> Response {
     let (session, setup) = match admin_read(&store, seams, &headers, setup_id).await {

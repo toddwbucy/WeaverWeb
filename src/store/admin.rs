@@ -100,7 +100,7 @@ pub enum Refusal {
     /// An open setup holds the name, and one holds a name at a time (Spec
     /// 6.2).
     SetupNameHeld(String),
-    /// An open setup whose box is not paired holds the name: New agent
+    /// An open setup whose box is not paired holds the name: the Pair step
     /// lists it with a link to its own Pair page.
     SetupNameHeldUnpaired(String),
     /// No such setup (Spec 6.2).
@@ -268,7 +268,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::SetupNameHeldUnpaired(name) => write!(
                 f,
-                "an open setup holds the name {name}, and one setup holds a name at a time; its appliance is not paired, so choose another name, or pair it on its own Pair page, listed below"
+                "an open setup holds the name {name}, and one setup holds a name at a time; its appliance is not paired, so choose another name, or pair it on its own Pair page, listed under Begun before and not paired"
             ),
             Refusal::NoSuchSetup => write!(f, "no such setup"),
             Refusal::NoSuchModel => write!(
@@ -299,7 +299,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::SetupUnpaired => write!(
                 f,
-                "the setup's box is not paired, and its declaration opens once it is: pair it on its own Pair page, which New agent lists"
+                "the setup's box is not paired, and its declaration opens once it is: pair it on its own Pair page, which the Workbench's Pair step lists"
             ),
             Refusal::NoAdapterPicked => write!(
                 f,

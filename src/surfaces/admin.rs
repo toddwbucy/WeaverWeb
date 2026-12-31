@@ -87,7 +87,8 @@ pub fn routes(policy: Policy, token_hours: u32) -> Router<Store> {
         .route("/admin/persons/disable", post(seamed!(disable, VersionAsk)))
         .route("/admin/persons/enable", post(seamed!(enable, VersionAsk)))
         .route("/admin/persons/rename", post(seamed!(rename, RenameAsk)))
-        .merge(crate::surfaces::grants::routes(seams.policy))
+        .merge(crate::surfaces::grants::routes(seams.policy.clone()))
+        .merge(crate::surfaces::programs::routes(seams.policy))
 }
 
 #[derive(Clone)]

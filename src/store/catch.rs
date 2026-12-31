@@ -607,6 +607,22 @@ impl Store {
         Ok(row.map(|row| (row.get::<i32, _>("place"), run_of(&row))))
     }
 
+    /// **The agent's run that calls itself `run`, whatever it is**: a replay
+    /// and a run whose trace was dropped too, one that stands before one that
+    /// does not.
+    pub async fn run_named(&self, agent: &AgentId, run: &str) -> anyhow::Result<Option<RunRow>> {
+        let row = sqlx::query(
+            "SELECT r.* FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.run_id = $2 \
+             ORDER BY r.dropped_at IS NOT NULL, f.place DESC, r.run_n DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(run_of))
+    }
+
     /// **The replays of the agent's run `run`**, newest first, at most
     /// `limit`: each run that was fed again from it, whose trace still stands,
     /// and the turn that it went to (Spec 6.7). One that played on is none.

@@ -1040,11 +1040,7 @@ async fn box_read(
         Ok(None) => return not_found(),
         Err(e) => return fault(e),
     };
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id.clone());
     let admission = if offers.read.is_none() || offers.list.is_none() {
         seams.asker.admit_ask(&session.person_id)
     } else {
@@ -1493,11 +1489,7 @@ async fn save_asked(
     // so a slow read never turns a refusal into a write not made.
     let writer = Writer {
         id: id.clone(),
-        asker: Asker {
-            session_id: session.session_id,
-            person_id: session.person_id.clone(),
-            hooks: None,
-        },
+        asker: Asker::session(session.session_id, session.person_id.clone()),
         name: session.name.clone(),
         agent,
     };

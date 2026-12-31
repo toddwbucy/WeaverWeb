@@ -463,11 +463,7 @@ pub(super) async fn choose(
         Ok(_) => return refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT),
         Err(e) => return fault(e),
     }
-    let asker = Asker {
-        session_id: session.session_id,
-        person_id: session.person_id.clone(),
-        hooks: None,
-    };
+    let asker = Asker::session(session.session_id, session.person_id.clone());
     let listener = seams.asker.clone();
     let sequence = if option == SAVE_POINT_THEN_UNLOAD {
         let (listener, asker, agent) = (listener.clone(), asker.clone(), id.clone());

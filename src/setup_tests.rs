@@ -1612,7 +1612,7 @@ async fn an_unknown_setup_is_not_found_and_a_malformed_one_refused() {
 
 /// **New agent holds what an agent needs, the steps at the appliance and
 /// one form, with no click before them** (Spec 8.2; the operator's rulings
-/// of 2026-11-25: "New agent is the first page of stage 1", and their yes to
+/// of 2026-11-25: "New agent is the first page of stage 1", and the yes to
 /// "the first page of Weaver Web lists the appliances waiting, and the
 /// operator clicks theirs, names the agent and enters the code"): its panes
 /// in order, What an agent needs, At the appliance, Weaver Web's
@@ -1969,7 +1969,7 @@ async fn a_pairing_write_dropped_at_its_first_record_still_lands() {
 }
 
 /// **Each step's confirming button and its Next link are the primary
-/// button** (the operator's walk of 2026-12-10 and their answer: "yes use the
+/// button** (the operator's walk of 2026-12-10 and the answer: "yes use the
 /// primary style"): the design system's solid ink, no new hue. A setting's
 /// Save, a removal, a listing and the adapter's alternative stay plain.
 ///

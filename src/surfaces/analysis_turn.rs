@@ -76,6 +76,9 @@ pub(super) struct Exchange {
     turn_kind: Option<String>,
     /// The name that came with the message, which the agent did not check.
     person: Option<String>,
+    /// The program that sent it and whose it is, by Weaver Web's record.
+    #[serde(skip)]
+    pub program: Option<String>,
     pub started_wall_ms: Option<i64>,
     closed_wall_ms: Option<i64>,
     #[serde(rename = "loop")]
@@ -163,6 +166,11 @@ impl Exchange {
         request.filter(|_| self.turn_kind.is_none())
     }
 
+    /// Whether its end is in the trace.
+    pub fn is_over(&self) -> bool {
+        self.close.is_some()
+    }
+
     /// How it ended, in a word or two, where that was not normal.
     pub fn ended_so(&self) -> Option<String> {
         match (self.close.as_deref(), &self.no_mark) {
@@ -183,6 +191,7 @@ impl Exchange {
         let asked = self.request.as_deref().map(plain);
         let made = || self.steps.iter().find_map(message);
         let (asked, typed, of_agent) = match asked {
+            Some(asked) if self.program.is_some() => (Some(asked), "sent this", ""),
             Some(asked) => (Some(asked), "typed", ""),
             None => match made() {
                 Some(made) => (
@@ -193,7 +202,8 @@ impl Exchange {
                 None => (None, "sent something that the trace does not hold", ""),
             },
         };
-        let asked_by = match (self.turn_kind.as_deref(), self.person.as_deref()) {
+        let by = self.program.as_deref().or(self.person.as_deref());
+        let asked_by = match (self.turn_kind.as_deref(), by) {
             (None, None) => format!("A person {typed}"),
             (None, Some(name)) => format!("{} {typed}", plain(name)),
             (Some("wind_down"), _) => "The system asked, as the agent was unloaded".to_owned(),

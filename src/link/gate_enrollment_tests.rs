@@ -776,7 +776,7 @@ async fn write_over(
     crate::store::Store::enroll_gate_on(
         lock.connection(),
         Enrolling {
-            session_id: person.session_id,
+            session_id: person.session_id().unwrap(),
             person: &person.person_id,
             first: &first,
             store,

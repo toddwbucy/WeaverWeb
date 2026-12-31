@@ -1,4 +1,5 @@
-{#- What a turn did, in its order: `acts` is a list of Act. -#}
+{#- What a turn did, in its order: `acts` is a list of Act, and
+    `unfolded` draws the texts open. -#}
 {%- for act in acts %}
   {%- match act %}
   {%- when Act::Line with (said) %}
@@ -7,7 +8,7 @@
   {%- if texts.is_empty() %}
   <p class="did">{{ said }}</p>
   {%- else %}
-  <details class="did"><summary>{{ said }}</summary>
+  <details class="did"{% if unfolded %} open{% endif %}><summary>{{ said }}</summary>
     {%- for (name, text) in texts %}
     <p><b>{{ name }}</b></p><p class="said">{{ text }}</p>
     {%- endfor %}

@@ -599,3 +599,31 @@ async fn the_tab_is_for_whoever_holds_a_grant_on_the_agent() {
         assert!(page.contains(&to), "{from}: {page}");
     }
 }
+
+/// **Analysis in the menu lists the agents that a person may read**, each
+/// with its latest conversation and the way to its tab, and tells nobody of
+/// an agent that they may not read.
+#[tokio::test]
+async fn analysis_in_the_menu_lists_the_agents_a_person_may_read() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store();
+    let asked = async |session: &str| {
+        let (status, _, page) = send_as(&o.rig.app, "GET", "/analysis", None, session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        page
+    };
+    let href = format!("/workbench/analysis/{}", o.karl);
+    let before = asked(&o.bea_session).await;
+    assert!(before.contains(&href), "{before}");
+    holds(&before, &["none yet"]);
+    talk_laid(&o).await;
+    holds(&asked(&o.bea_session).await, &["28 Dec, 16:40"]);
+    let (_, eve) = signed_in(&o.rig.app, s, &mut authenticator(), "eve").await;
+    let none = asked(&eve).await;
+    holds(&none, &["You hold no grant on any agent."]);
+    assert!(!none.contains(&o.karl) && !none.contains("karl"), "{none}");
+    let (status, ..) = send_as(&o.rig.app, "GET", "/analysis", None, "no-session").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

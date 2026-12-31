@@ -40,7 +40,7 @@
     2026-11-13). Every lifecycle verb has its slot, offered or not, so a
     verb the poll offers later has one. -#}
 <h1>{{ label }}</h1>
-<p class="lede"><span class="mono">{{ agent_id }}</span>; your roles: {{ roles }}. <a href="/workbench/talk/{{ agent_id }}">Talk to it on the Workbench</a>, or <a href="/workbench/analysis/{{ agent_id }}">read its past turns</a></p>
+<p class="lede"><span class="mono">{{ agent_id }}</span>; your roles: {{ roles }}. <a href="/workbench/talk/{{ agent_id }}">Talk to it on the Workbench</a>, or <a href="/workbench/analysis/{{ agent_id }}">read its past turns</a>.{% if may_talk %} <a href="/agents/{{ agent_id }}/programs">Programs of yours</a> can talk to it too.{% endif %}</p>
 {%- if let Some(closed) = closed %}
 <p class="note read" id="force-closed"><span class="status fail">needs the operator</span> {{ closed }}</p>
 {%- endif %}

@@ -130,7 +130,7 @@ pub(crate) const SETUP_COMMAND: &str = "weaver-setup";
 /// **The appliance's starting user and its first password, as New agent
 /// names them**: neither is printed until the operator rules on 72 (v),
 /// since a password in a template enters a public repository (`CLAUDE.md`,
-/// hard boundaries). Written here alone, so their answer changes one line
+/// hard boundaries). Written here alone, so the answer changes one line
 /// each.
 pub(crate) const STARTING_USER: &str = "the appliance's starting user";
 pub(crate) const FIRST_PASSWORD: &str = "Its first password";

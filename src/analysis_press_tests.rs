@@ -54,11 +54,11 @@ pub(crate) async fn answered(
     (status, headers, text)
 }
 
-/// The page over a program that does `body` first, and the real one's work
-/// where that ends in nothing.
-pub(crate) fn stood_in(o: &mut Operated, program: &std::path::Path, body: &str) {
-    let real = std::env::var("WEAVER_ANALYSIS").unwrap();
-    crate::test_dir::script(program, &format!("{body}\nexec '{real}' \"$@\"\n"));
+/// What the page is given, over `program` as the analysis program.
+pub(crate) fn seams_of(
+    o: &Operated,
+    program: &std::path::Path,
+) -> crate::surfaces::analysis::Seams {
     let policy = crate::surfaces::gate::Policy {
         origin: Some(ORIGIN.to_owned()),
         idle: std::time::Duration::from_secs(3600),
@@ -66,12 +66,20 @@ pub(crate) fn stood_in(o: &mut Operated, program: &std::path::Path, body: &str) 
         write_bound: std::time::Duration::from_secs(60),
         standing: None,
     };
-    let seams = crate::surfaces::analysis::Seams::new(
+    crate::surfaces::analysis::Seams::new(
         policy,
         crate::analysis::Program::at(program.to_owned()),
         o.rig.trace_store(),
         crate::marks::Marks::at(o.rig.marks_dir()),
-    );
+    )
+}
+
+/// The page over a program that does `body` first, and the real one's work
+/// where that ends in nothing.
+pub(crate) fn stood_in(o: &mut Operated, program: &std::path::Path, body: &str) {
+    let real = std::env::var("WEAVER_ANALYSIS").unwrap();
+    crate::test_dir::script(program, &format!("{body}\nexec '{real}' \"$@\"\n"));
+    let seams = seams_of(o, program);
     o.rig.app = crate::surfaces::analysis::routes(seams, o.rig.listener.clone())
         .with_state(o.rig.store().clone());
 }

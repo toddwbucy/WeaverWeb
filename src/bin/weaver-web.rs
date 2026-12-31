@@ -508,7 +508,8 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         weaver_web::analysis::Program::beside()?,
         cfg.trace_store.clone(),
         weaver_web::marks::Marks::at(cfg.marks_dir.clone()),
-    );
+    )
+    .with_map(cfg.herobench_map.as_deref())?;
     if let Some(standing) = &policy.standing {
         standing.ready(&store).await?;
         tracing::warn!(
@@ -712,7 +713,17 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     // **The `Origin` check over the whole app** (design section 6), so no
     // route that changes state stands outside it.
-    let app = weaver_web::surfaces::gate::guard(instrument, policy);
+    //
+    // **The programs' door stands outside it** (Spec 2.18): no browser asks
+    // there, and it reads no cookie, so nothing of a person's session can be
+    // spent by another site.
+    use weaver_web::surfaces::program_door;
+    let programs = program_door::Door::new(link.clone(), cfg.trace_store.clone());
+    tokio::spawn(program_door::tell_lost(store.clone(), programs.clone()));
+    let app = program_door::beside(
+        program_door::routes(programs).with_state(store.clone()),
+        weaver_web::surfaces::gate::guard(instrument, policy),
+    );
     // The listener halting itself (its lock session lost) ends the process,
     // so the operator's supervisor restarts it into a clean start.
     let halting = link.clone();

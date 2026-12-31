@@ -372,10 +372,11 @@ impl Console<'_> {
 
     /// **The enrollment after an install that answered `loop_installed`.**
     async fn enroll(&self, admission: Option<Admission>, asker: &Asker, agent: &AgentId) -> Gate {
-        // **Never from the hooks**, before the row is read or anything is
-        // asked: the enrollment signs a credential, which no session's ask
-        // does (Spec 2.17's never-list).
-        if asker.hooks.is_some() {
+        // **By a browser's session alone**, before the row is read or
+        // anything is asked: the enrollment signs a credential, which no ask
+        // of the hooks does (Spec 2.17's never-list), and a program asks
+        // for nothing but a turn (Spec 2.18).
+        if asker.session_id().is_none() {
             return Gate::NotFromHooks;
         }
         // **One enrollment of an agent at a time** (Spec 8.2), taken before
@@ -543,6 +544,9 @@ impl Console<'_> {
         key: &crate::link::request::Verified,
         asked_over: &str,
     ) -> Result<(String, String), (Step, String)> {
+        let Some(session_id) = asker.session_id() else {
+            return Err((Step::Grant, "no session asked for it".to_owned()));
+        };
         let end = tokio::time::Instant::now() + LOCK_WAIT;
         let mut lock = match self.store.authority_lock_by(end).await {
             Ok(Some(lock)) => lock,
@@ -584,7 +588,7 @@ impl Console<'_> {
                 )
             })?;
         let by = Enrolling {
-            session_id: asker.session_id,
+            session_id,
             person: &asker.person_id,
             first: &first,
             store: self.store,

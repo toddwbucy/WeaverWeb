@@ -815,11 +815,7 @@ pub(crate) async fn bea_asker(o: &Operated) -> Asker {
     .fetch_one(&o.rig.store().pool)
     .await
     .unwrap();
-    Asker {
-        session_id,
-        person_id: o.bea.clone(),
-        hooks: None,
-    }
+    Asker::session(session_id, o.bea.clone())
 }
 
 /// **Persons' asks never fill the connection's channel**: three asks stop

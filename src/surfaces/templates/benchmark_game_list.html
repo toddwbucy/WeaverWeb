@@ -1,0 +1,20 @@
+{#- The messages of a game, oldest first, and the re-fetch while it goes on.
+    `g` is a GameView. -#}
+<section id="game-list" aria-labelledby="game-list-title">
+  <h2 id="game-list-title">What the game told</h2>
+  <div class="bench-box turns" id="game-messages">
+    {%- for row in g.rows %}
+    {%- if let Some(href) = row.href %}
+    <a class="turn-pick{% if row.here %} here{% endif %}" id="message-{{ row.number }}" href="{{ href }}"{% if row.here %} aria-current="true"{% endif %}><time>{{ row.number }}</time><span>{{ row.words }}</span>{% if !row.note.is_empty() %}<small>{{ row.note }}</small>{% endif %}{% if !row.marks.is_empty() %}<small>Marked: {{ row.marks }}</small>{% endif %}</a>
+    {%- else %}
+    <p class="did">{{ row.words }}</p>
+    {%- endif %}
+    {%- endfor %}
+  </div>
+  {%- if let Some(why) = g.marks_said %}
+  <p class="did">The list does not say which messages are marked. {{ why }}</p>
+  {%- endif %}
+  {%- if let Some((at, target)) = g.again %}
+  <div id="game-again" hx-get="{{ at }}" hx-trigger="every 3s" hx-target="{{ target }}" hx-swap="outerHTML"></div>
+  {%- endif %}
+</section>

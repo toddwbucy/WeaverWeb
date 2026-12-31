@@ -10227,6 +10227,8 @@ as they stand: it answers 204 while the same appliances wait, and none is made w
 pairing is asked. One appliance alone is chosen already, its fingerprint and code still the
 person's to compare and type. **With two appliances waiting the fingerprint and its tick stand
 in view** at 1366 by 768, so the names the appliance keeps are said by the refusal alone.
+A name taken on the chosen appliance's machine is said beside the name (section 8.2), as it is
+typed, as the appliance arrives and at the press.
 **Where the appliance chosen waits no longer, none is chosen in its place**: the list says so,
 and the code and the comparison are cleared, since both were that one's. Setups paired and not
 yet built are listed beside it, each opening on its own step: an open one, and a confirmed one
@@ -15801,8 +15803,17 @@ page's rule, the handle, the code and the comparison's box read to their shapes,
 refused with no record; the admin gate with its one refusal record; the name checked
 free of an open setup, one refusal record where it is not, and the handle resolved to a
 listed connection, an unlisted one answered with no record, as gone or, where its ten
-minutes passed lately, as its wait ended; then the chosen connection's code compared
-alone, never another's. **A code that does not match the chosen connection is one
+minutes passed lately, as its wait ended; the name checked free of a live agent on the machine
+the chosen appliance claims to be, one refusal record where it is not; then the chosen
+connection's code compared alone, never another's. **A name taken on that machine is said
+beside the name**, that an agent of that name stands there and this one needs another, and
+no retire is offered: a new agent takes a new name. On the Workbench it is said while the
+name is typed, by a read of its own that writes nothing. On both pages it is said wherever
+the page is drawn with a name and an appliance chosen, and at the press, whose refusal at
+the form's top says that nothing was sent to the appliance and that its code still counts.
+It goes with the appliance it is about. Where the row is written between that check and the
+exchange's own, the refusal at the form's top says it whole, and that the code is spent.
+**A code that does not match the chosen connection is one
 refusal record**, naming the setup the post would have made and never the code, and a
 miss; `pairing::TRIES`, three, misses on one connection close it, the box told
 `code_missed`, and its setup script dials anew. The misses are counted in the server's
@@ -16017,8 +16028,9 @@ and entered the code on the Pair page, and the console has matched it to one wai
 connection, the console takes six steps under the authority lock:
 1. It refuses `setup_closed` where the setup has left its pairing step since the entry,
    or, for New agent's entry, where a setup of its identity stands or an open setup now
-   holds the name, and `box_and_name_live`, with the register's retire offered, where a live row holds
-   the box the connection claims and the setup's name. **The check is a register write
+   holds the name, and `box_and_name_live` where a live row holds the box the connection
+   claims and the setup's name, with the register's retire offered on the Pair page of a
+   setup begun the old way, whose name is set. **The check is a register write
    of the exchange's own**, sharing the register's insert and taken under the row's
    lock, so registration's re-registration, which retires a live row of the same box and
    name (section 2.12), stays registration's alone.
@@ -17814,6 +17826,7 @@ ran.
 | a name an open setup holds is refused on New agent before any code is compared | perturbation in `src/enrollment_tests.rs`, `a_name_an_open_setup_holds_is_refused_before_any_code_is_compared`: drop the name's check before the comparison, and the code is spent on an exchange the store's insert refuses, the appliance's connection closed (measured 2026-11-25); where the setup holding the name is not paired, the refusal points to its own Pair page, listed below the form (`SetupNameHeldUnpaired`), and a paired holder's keeps the way on under Declarations: answer an unpaired holder with the paired holder's words, and the test fails (measured 2026-11-26) |
 | New agent lists each open setup not paired with a link to its own Pair page | perturbation in `src/setup_tests.rs`, `new_agent_lists_each_unpaired_setup_with_a_link_to_its_pair_page`: list no setup, and the setup begun is never listed; list every open setup, paired or not, and the paired one is listed too (each measured 2026-11-26) |
 | New agent's entry runs from its comparison to its outcome in a task the request cannot cancel | perturbation in `src/enrollment_tests.rs`, `new_agents_entry_dropped_once_matched_still_pairs_and_makes_its_setup`: run `continue_finalize` in the request's own future, and the dropped request takes the box's connection with it (measured 2026-11-25) |
+| a name a live agent holds on the appliance's machine is said beside the name before its code is spent, with no retire offered | perturbations in `src/enrollment_tests.rs`, `a_name_a_live_agent_holds_on_that_machine_is_refused_before_its_code_is_spent`: drop the check before the comparison, and the code is spent on an exchange that refuses; `a_name_taken_as_the_pairing_ran_is_said_in_the_same_words`: draw the exchange's own words, and the page names a row, a box and a connection; `src/workbench_tests.rs`, `a_name_taken_is_said_beside_it_as_it_is_typed_and_at_the_press`: say nothing of a name as it is typed, or as the appliance arrives, and that read is empty; leave it out of the press's answer, and it is not beside the name; leave it standing where the appliance is gone, and the list takes nothing back |
 | a malformed entry on New agent is drawn back into the page, with no record; every refusal New agent draws stands at the top of its form in a fail status, and is logged with its refusal and the admin, never the code | perturbation in `src/enrollment_tests.rs`, `a_malformed_entry_on_new_agent_is_drawn_back_into_the_form`: answer the four early refusals with bare text, and the page is gone; draw the page for whoever is not an admin, and they are answered 400 and not as New agent's page answers them (each measured 2026-11-26); draw the refusal above the panes again, or post to `/pair` with no fragment, and the first fails at the form's top; drop the log line, and none of the four and the code's miss after them is logged (each measured 2026-11-28) |
 | on an unknown outcome New agent draws the register's live rows holding the name | perturbation in `src/enrollment_tests.rs`, `on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_name`: the pairing's COMMIT held past the read-back's bound, draw no rows on the unknown answer, and the live row holding the name and its admin fingerprint are absent; with no earlier row of the name, say the register holds no row, and the test fails (each measured 2026-11-26) |
 | a value a report chose is drawn through the templates' escaping | perturbation in `src/setup_panes_tests.rs`, `a_value_a_report_chose_is_drawn_escaped`, and end to end in `src/enrollment_tests.rs`, `the_panes_are_served_in_each_status_as_the_box_reports`: draw the machine's product through askama's `safe` filter, and a script element stands on the page (each measured) |
@@ -18654,7 +18667,7 @@ a `web-` assertion beside `weaver-admin`'s.
   machine. Open: whether an act gives it another path. Settled by the act of the
   authority's rotation with enrolled boxes, with the operator.
 - **An enrollment over a live row, closed 2026-11-17 by section 8.2**, opened 2026-11-15
-  (section 8.2). Refused `box_and_name_live`, with the register's retire offered, by a
+  (section 8.2). Refused `box_and_name_live`, on New agent with another name asked, by a
   register write of the exchange's own, so registration's re-registration stays
   registration's alone. A new image for an agent that stands takes the replace-box
   write, which keeps the row's identity and its box history (section 2.12).

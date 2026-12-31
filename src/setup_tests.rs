@@ -1718,7 +1718,7 @@ async fn new_agent_holds_what_an_agent_needs_the_steps_and_one_form() {
     let form = &new[form_at..new[form_at..].find("</form>").unwrap() + form_at];
     for holds in [
         r#"<input type="checkbox" name="compared" value="on" required>"#,
-        r#"<input type="text" name="name" value="" maxlength="16" autocomplete="off" spellcheck="false" required>"#,
+        r#"<input type="text" name="name" value="" maxlength="16" autocomplete="off" spellcheck="false" required aria-describedby="name-said">"#,
         r#"<input type="text" name="code" autocomplete="off" spellcheck="false" maxlength="16" required>"#,
         "Finalize the pairing is offered once an appliance is listed above.",
     ] {

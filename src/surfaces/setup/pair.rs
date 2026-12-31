@@ -3,6 +3,7 @@
 //! conforms: web-a-code-that-matches-another-waiting-appliance-and-not-the-chosen-one-is-a-miss-one-refusal-record-and-writes-no-setup
 //! conforms: web-a-name-an-open-setup-holds-is-refused-on-new-agent-before-any-code-is-compared
 //! conforms: web-new-agents-entry-runs-from-its-comparison-to-its-outcome-in-a-task-the-request-cannot-cancel
+//! conforms: web-a-name-a-live-agent-holds-on-the-appliances-machine-is-said-beside-the-name-before-its-code-is-spent
 //! conforms: web-a-malformed-entry-on-new-agent-is-drawn-back-into-the-page-with-no-record
 //! conforms: web-on-an-unknown-outcome-new-agent-draws-the-registers-live-rows-holding-the-name
 //!
@@ -32,8 +33,10 @@
 //! 2026-11-25): the name to the start page's rule, the appliance's handle,
 //! the code and the confirmation read to their shapes, refused with no
 //! record; the admin gate with its one refusal record; the name free of an
-//! open setup, one refusal record where it is not, and the appliance
-//! resolved among the waiting, gone answered with no record; then the
+//! open setup, one refusal record where it is not; the appliance
+//! resolved among the waiting, gone answered with no record; the name free
+//! of a live agent on the machine it claims to be, one refusal record where
+//! it is not, said beside the name; then the
 //! chosen connection's code compared alone, **a miss one refusal record
 //! naming the setup the post would make**, the last of `pairing::TRIES`
 //! closing that connection; and on a match the exchange, whose write makes
@@ -81,6 +84,36 @@ pub(super) struct RowView {
     pub admin: String,
     /// The row's status (Spec 2.14), none for a row with no live plane.
     pub presence: Option<crate::surfaces::Presence>,
+}
+
+/// **What is said beside the name** where an agent `name` stands on the
+/// machine the appliance `box` claims to be (Spec 8.2). The two together name
+/// a live row, so the pairing would be refused; a new agent takes a new name,
+/// and no retire of the one that stands is offered here.
+fn taken_said(name: &str, r#box: &str) -> String {
+    format!(
+        "An agent named {name} on the machine {box} exists already. Give this one another name."
+    )
+}
+
+/// Whether a live row holds `name` on `box`, with what is said of it.
+async fn taken(store: &Store, name: &str, r#box: &str) -> anyhow::Result<Option<String>> {
+    let rows = store.live_rows_named(name).await?;
+    Ok(rows
+        .iter()
+        .any(|row| row.r#box == r#box)
+        .then(|| taken_said(name, r#box)))
+}
+
+/// **What is said of a name as it is typed** for the appliance claiming
+/// `box`: what the entry would refuse it for, before any code is spent. A
+/// name not of the rule's shape says nothing, since it may not be typed to
+/// its end.
+pub(super) async fn said_of(store: &Store, name: &str, r#box: &str) -> anyhow::Result<String> {
+    let Ok(name) = crate::store::setup::agent_name(name.trim()) else {
+        return Ok(String::new());
+    };
+    Ok(taken(store, name, r#box).await?.unwrap_or_default())
 }
 
 /// The answer to a code's entry, drawn above the page.
@@ -220,7 +253,7 @@ mod entry {
     use axum::response::{Html, IntoResponse, Response};
     use serde::Deserialize;
 
-    use super::{Entered, pane};
+    use super::{Entered, pane, taken, taken_said};
     use crate::config::ServerConfig;
     use crate::link::exchange::{self, Ended, Exchange, Outcome};
     use crate::link::frames::{PairToBox, pair_reason};
@@ -776,6 +809,10 @@ mod entry {
     /// The answer to New agent's entry that is not a code.
     const MALFORMED_APPLIANCE_CODE: &str = "the code is ten characters of 0-9 and A-Z without I, L, O and U, as the appliance's console shows it: check it and type it again";
 
+    /// What a press comes to where the name is taken, which is said beside
+    /// the name.
+    const NAME_TAKEN: &str = "The name is taken, so nothing was sent to the appliance. The code on its console still counts.";
+
     /// The answer to New agent's entry whose fingerprints were not compared.
     const NOT_COMPARED: &str =
         "Compare Weaver Web's fingerprint with the one the appliance shows, and tick the box.";
@@ -822,14 +859,7 @@ mod entry {
     /// the line's own time saying when, so a refusal can be read afterwards
     /// whatever the page showed. Never the code. Every refusal New agent
     /// draws passes here, and nothing else does.
-    fn kept(
-        session: &Session,
-        refusal: &str,
-        name: &str,
-        appliance: &str,
-        words: String,
-        retire: bool,
-    ) -> Kept {
+    fn kept(session: &Session, refusal: &str, name: &str, appliance: &str, words: String) -> Kept {
         tracing::warn!(
             refusal,
             by = %session.person_id,
@@ -843,9 +873,10 @@ mod entry {
             entered: Some(Entered {
                 status: "fail",
                 words,
-                retire,
+                retire: false,
             }),
             rows: None,
+            beside: String::new(),
         }
     }
 
@@ -923,7 +954,7 @@ mod entry {
                         Refusal::SetupNameHeldUnpaired(name.clone()),
                     )
                 };
-                let kept = kept(&session, refusal, &name, "", words.to_string(), false);
+                let kept = kept(&session, refusal, &name, "", words.to_string());
                 return first_answer(&store, seams, &session, StatusCode::CONFLICT, kept, face)
                     .await;
             }
@@ -931,15 +962,37 @@ mod entry {
         }
         // **The appliance resolved among the waiting**: one gone is unknown,
         // answered with no record, and one whose wait ended is said so.
-        if !enrollment
-            .listener
-            .waiting()
-            .iter()
-            .any(|w| w.handle == ask.appliance)
-        {
+        let waiting = enrollment.listener.waiting();
+        let Some(claim) = waiting.into_iter().find(|w| w.handle == ask.appliance) else {
             let (status, words) = unlisted(&enrollment.listener, &ask.appliance);
-            let kept = kept(&session, gone(words), &name, "", words.to_owned(), false);
+            let kept = kept(&session, gone(words), &name, "", words.to_owned());
             return first_answer(&store, seams, &session, status, kept, face).await;
+        };
+        let claim = claim.r#box;
+        // **No live agent of that name on that machine**, one refusal record
+        // where one stands, before the code is compared: the appliance waits
+        // on and its code is not spent. The exchange's write decides a race
+        // past this read.
+        match taken(&store, &name, &claim).await {
+            Ok(None) => {}
+            Ok(Some(said)) => {
+                if let Err(answer) = record_refusal(
+                    &store,
+                    &session,
+                    &setup_id,
+                    "a live agent of that name stands on that machine",
+                )
+                .await
+                {
+                    return answer;
+                }
+                let words = NAME_TAKEN.to_owned();
+                let mut kept = kept(&session, "name taken", &name, &ask.appliance, words);
+                kept.beside = said;
+                return first_answer(&store, seams, &session, StatusCode::CONFLICT, kept, face)
+                    .await;
+            }
+            Err(e) => return fault(e),
         }
         let listener = enrollment.listener.clone();
         let continued = tokio::spawn(continue_finalize(Finalize {
@@ -957,7 +1010,7 @@ mod entry {
         // fingerprint, which the operator compares with the appliance's
         // unknown line.
         let mut unknown = false;
-        let (refusal, status, words, retire, appliance) = match continued.await {
+        let (refusal, status, words, appliance) = match continued.await {
             Ok(Ok(Finalized::Ended(ended))) => match first_words(&ended.outcome, &name) {
                 None => {
                     return (
@@ -968,16 +1021,18 @@ mod entry {
                 }
                 Some((status, words)) => {
                     unknown = matches!(ended.outcome, Outcome::Unknown(_));
-                    (
-                        outcome_refusal(&ended.outcome),
-                        status,
-                        words,
-                        matches!(
-                            ended.outcome,
-                            Outcome::Refused(PairingRefusal::BoxAndNameLive)
-                        ),
-                        "",
-                    )
+                    let words = if matches!(
+                        ended.outcome,
+                        Outcome::Refused(PairingRefusal::BoxAndNameLive)
+                    ) {
+                        format!(
+                            "{} The code is spent: run the setup script again to dial anew.",
+                            taken_said(&name, &claim)
+                        )
+                    } else {
+                        words
+                    };
+                    (outcome_refusal(&ended.outcome), status, words, "")
                 }
             },
             Ok(Ok(Finalized::Missed { left })) => (
@@ -987,31 +1042,28 @@ mod entry {
                     "That code does not match the appliance you chose. {left} {} left on it.",
                     if left == 1 { "try is" } else { "tries are" }
                 ),
-                false,
                 ask.appliance.as_str(),
             ),
             Ok(Ok(Finalized::Closed)) => (
                 "connection closed".to_owned(),
                 StatusCode::CONFLICT,
                 CLOSED.to_owned(),
-                false,
                 "",
             ),
             Ok(Ok(Finalized::Silent)) => (
                 "appliance silent".to_owned(),
                 StatusCode::SERVICE_UNAVAILABLE,
                 SILENT.to_owned(),
-                false,
                 ask.appliance.as_str(),
             ),
             Ok(Ok(Finalized::Gone)) => {
                 let (status, words) = unlisted(&listener, &ask.appliance);
-                (gone(words).to_owned(), status, words.to_owned(), false, "")
+                (gone(words).to_owned(), status, words.to_owned(), "")
             }
             Ok(Err(early)) => return early,
             Err(e) => return fault(anyhow::Error::new(e)),
         };
-        let mut kept = kept(&session, &refusal, &name, appliance, words, retire);
+        let mut kept = kept(&session, &refusal, &name, appliance, words);
         if unknown {
             kept.rows = match store.live_rows_named(&name).await {
                 Ok(rows) => Some(super::rows_of(&rows)),
@@ -1053,7 +1105,7 @@ mod entry {
         } else {
             ""
         };
-        let kept = kept(&session, refusal, &name, appliance, words, false);
+        let kept = kept(&session, refusal, &name, appliance, words);
         first_answer(store, seams, &session, StatusCode::BAD_REQUEST, kept, face).await
     }
 

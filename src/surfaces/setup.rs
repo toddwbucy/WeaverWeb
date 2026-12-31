@@ -628,6 +628,9 @@ struct Kept {
     /// On an unknown outcome, the register's live rows holding the name,
     /// drawn below the answer; `None` draws no table.
     rows: Option<Vec<pair::RowView>>,
+    /// What an htmx answer says beside the name; the page itself reads it.
+    #[cfg(feature = "enrollment")]
+    beside: String,
 }
 
 #[derive(Template)]
@@ -662,6 +665,9 @@ struct FirstPage {
     entered: Option<pair::Entered>,
     /// On an unknown outcome, the register's live rows holding the name.
     rows: Option<Vec<pair::RowView>>,
+    /// What is said beside the name for the appliance chosen, or the one
+    /// that waits alone; empty where nothing is.
+    beside: String,
     /// The open setups not paired, each with a link to its own Pair page;
     /// their pane is drawn only where one exists.
     unpaired: Vec<FirstUnpaired>,
@@ -698,6 +704,12 @@ async fn first_view(
         ),
         None => (false, Vec::new(), Vec::new()),
     };
+    let lost = !kept.appliance.is_empty() && !waiting.iter().any(|w| w.chosen);
+    let alone = waiting.len() == 1 && !lost;
+    let beside = match waiting.iter().find(|w| w.chosen || alone) {
+        Some(w) => pair::said_of(store, &kept.name, &w.claim).await?,
+        None => String::new(),
+    };
     let unpaired = store
         .open_setups()
         .await?
@@ -723,13 +735,14 @@ async fn first_view(
         live,
         fingerprint,
         any_loopback: waiting.iter().any(|w| w.loopback),
-        lost: !kept.appliance.is_empty() && !waiting.iter().any(|w| w.chosen),
+        lost,
         waiting,
         name_most: crate::store::setup::NAME_MOST,
         reserved: crate::store::setup::reserved_said(),
         name: kept.name,
         entered: kept.entered,
         rows: kept.rows,
+        beside,
         unpaired,
     })
 }

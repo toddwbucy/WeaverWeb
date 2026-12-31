@@ -127,7 +127,7 @@ struct Followed<R> {
     seen: Arc<Mutex<Seen>>,
 }
 
-struct Seen {
+pub(crate) struct Seen {
     /// The number and the hash of the last whole line.
     last: (u64, String),
     line: Sha256,
@@ -145,19 +145,19 @@ const HEAD: usize = 128;
 
 impl Seen {
     /// Before the run's first line: the line before it, by the run's row.
-    fn before(first: u64, prev: &str, breaks: &[BreakRow]) -> Seen {
-        let hole = |b: &&BreakRow| matches!(b.kind, "skipped" | "gone");
+    /// `holes` are the first lines of those that a break names.
+    pub(crate) fn before(first: u64, prev: &str, holes: Vec<u64>) -> Seen {
         Seen {
             last: (first.saturating_sub(1), prev.to_owned()),
             line: Sha256::new(),
             head: Vec::new(),
             begun: false,
-            holes: breaks.iter().filter(hole).map(|b| b.n).collect(),
+            holes,
             broken: None,
         }
     }
 
-    fn take(&mut self, bytes: &[u8]) {
+    pub(crate) fn take(&mut self, bytes: &[u8]) {
         for part in bytes.split_inclusive(|b| *b == b'\n') {
             let (text, whole) = match part.strip_suffix(b"\n") {
                 Some(text) => (text, true),
@@ -192,7 +192,7 @@ impl Seen {
 
     /// Whether the run ends as the catalog names it, `hash` its last line's
     /// where the catalog knows it, or why not.
-    fn end(&mut self, last_n: u64, hash: Option<&String>) -> Result<(), String> {
+    pub(crate) fn end(&mut self, last_n: u64, hash: Option<&String>) -> Result<(), String> {
         if self.begun {
             self.end_line();
         }
@@ -492,11 +492,10 @@ fn write(
         let mut sources = Vec::new();
         let mut seen = Vec::new();
         for r in &of.runs {
-            let follow = Arc::new(Mutex::new(Seen::before(
-                r.run.run_n,
-                &r.run.first_prev,
-                &r.breaks,
-            )));
+            let hole = |b: &&BreakRow| matches!(b.kind, "skipped" | "gone");
+            let holes = r.breaks.iter().filter(hole).map(|b| b.n).collect();
+            let follow = Seen::before(r.run.run_n, &r.run.first_prev, holes);
+            let follow = Arc::new(Mutex::new(follow));
             seen.push(follow.clone());
             let (dir, agent, run) = (dir.to_owned(), agent.to_owned(), r.run.clone());
             sources.push(Source {

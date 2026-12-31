@@ -16,7 +16,7 @@ use crate::packing::*;
 use crate::run_bytes::RunBytes;
 use crate::store::AgentId;
 use crate::store::audit::{Principal, Target};
-use crate::store::catch::RunRow;
+use crate::store::catch::{Commit, RunRow};
 use crate::store::pack::{NewPack, NotBegun, PackRow, PackState, RunKey, draw_pack_id};
 use crate::store::read::tests::{Fresh, fresh_store};
 
@@ -650,6 +650,140 @@ async fn an_open_run_and_a_broken_one_are_not_begun() {
     }
     breaks(&rig, 5, "gap").await;
     rig.both().await;
+}
+
+/// **A run whose breaks were counted together is read before it is packed**
+/// (rule 3 of Spec 7.13): only its file says whether a hole of it is named by no
+/// break. One that has such a hole is not begun, and one that has none is. A
+/// run that the count does not reach is not looked at, and a run that has
+/// changed since is looked at again.
+///
+/// Perturbations: in `FOLLOWS`, take every run for one that follows, or look at
+/// no last line of the count, and run 7 is read for a count that ends before it.
+/// In `Scan::step`, follow no line; in `unread_runs`, name no hole. In
+/// `LAST_HASH`, look at no count, and run 2 is blamed for the line after it. In
+/// `begin_pack`, ask nothing of it. In `commit_catch`, or where a feed is set
+/// back, keep what was found of another file.
+///
+/// conforms: web-the-next-pack-goes-from-seal-to-seal-on-one-branch
+#[tokio::test]
+async fn a_run_whose_breaks_were_counted_is_read_before_it_is_packed() {
+    let Some(rig) = rig().await else { return };
+    let store = &rig.fresh.store;
+    let counted = async |last: u64| {
+        let said = format!(
+            "breaks not kept each by itself: 9, from line 4 to line {last}: 1024 breaks of this agent already waited for the trace store"
+        );
+        sqlx::query("INSERT INTO trace.break (feed_id, n, kind, said) VALUES ($1, 4, 'gap', $2)")
+            .bind(FEED)
+            .bind(said)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    };
+    let to_read = async || {
+        let runs = store.unread_runs().await.unwrap();
+        runs.iter().map(|run| run.run_n).collect::<Vec<_>>()
+    };
+    let follows = async || {
+        let runs = store.runs_to_pack(&rig.agent).await.unwrap();
+        runs.iter().map(|run| run.follows).collect::<Vec<_>>()
+    };
+    let pass = async || {
+        let (_stop, mut stopping) = watch::channel(false);
+        let pace = crate::trace_reader::Pace {
+            step: 64,
+            pause: Duration::from_millis(1),
+            every: Duration::from_secs(3600),
+            paused: None,
+        };
+        crate::trace_reader::pass(store, rig.dir.path(), pace, &mut stopping).await;
+    };
+    // Line 8 of run 7 never came, and no break of its own says so.
+    let two = String::from_utf8(rig.files[1].clone()).unwrap();
+    let lines: Vec<&str> = two.split_inclusive('\n').collect();
+    let holed = [lines[0], lines[2]].concat();
+    std::fs::write(rig.loose(7), &holed).unwrap();
+    sqlx::query("UPDATE trace.run SET file_bytes = $1 WHERE run_n = 7")
+        .bind(holed.len() as i64)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let first = rig.run(7).await.first_prev;
+    assert_eq!(to_read().await, Vec::<u64>::new());
+
+    // A count that reaches run 7's first line may hide that it does not follow
+    // run 2, which is no fault of run 2's.
+    let set = async |of: &'static str| {
+        sqlx::query(of).execute(&store.pool).await.unwrap();
+    };
+    counted(7).await;
+    set("UPDATE trace.run SET end_hash = NULL, end_reason = NULL WHERE run_n = 2").await;
+    set("UPDATE trace.run SET first_prev = repeat('9', 64) WHERE run_n = 7").await;
+    pass().await;
+    assert_eq!(follows().await, [Some(true), Some(false)]);
+    set("ALTER TABLE trace.break DISABLE TRIGGER USER").await;
+    set("DELETE FROM trace.break").await;
+    set("ALTER TABLE trace.break ENABLE TRIGGER USER").await;
+    set("UPDATE trace.run SET follows = NULL").await;
+    sqlx::query("UPDATE trace.run SET first_prev = $1 WHERE run_n = 7")
+        .bind(&first)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+    counted(6).await;
+    assert_eq!(to_read().await, [2]);
+    assert_eq!(follows().await, [None, Some(true)]);
+    let (_, begun) = rig.begin(&[key(2)]).await;
+    assert_eq!(begun, Err(NotBegun::Run(key(2))));
+    pass().await;
+    assert_eq!(follows().await, [Some(true), Some(true)]);
+
+    counted(8).await;
+    assert_eq!(to_read().await, [7]);
+    pass().await;
+    assert_eq!(to_read().await, Vec::<u64>::new());
+    assert_eq!(follows().await, [Some(true), Some(false)]);
+    let (_, begun) = rig.begin(&[key(2), key(7)]).await;
+    assert_eq!(begun, Err(NotBegun::Run(key(7))));
+
+    // What was found was found of one file alone.
+    let grown = async |back: bool| {
+        let mut run = rig.run(7).await;
+        run.file_bytes += 1;
+        if back {
+            let runs = [run];
+            store.rewind_feed(FEED, None, 1, &runs).await.unwrap();
+        } else {
+            let commit = Commit {
+                runs: vec![run],
+                ..Commit::default()
+            };
+            store.commit_catch(FEED, &commit).await.unwrap();
+        }
+        let seen = follows().await;
+        sqlx::query("UPDATE trace.run SET file_bytes = $1, follows = NULL WHERE run_n = 7")
+            .bind(holed.len() as i64)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        pass().await;
+        assert_eq!(follows().await, [Some(true), Some(false)]);
+        seen
+    };
+    assert_eq!(grown(false).await, [Some(true), None]);
+    assert_eq!(grown(true).await, [Some(true), None]);
+
+    // The same hole, named by a break of its own.
+    breaks(&rig, 8, "skipped").await;
+    sqlx::query("UPDATE trace.run SET follows = NULL")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    pass().await;
+    assert_eq!(follows().await, [Some(true), Some(true)]);
+    assert_eq!(rig.sealed().await.state, PackState::Sealed);
 }
 
 /// **A second try at a pack takes nothing from the one that sealed it**: it

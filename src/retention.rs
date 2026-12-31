@@ -30,6 +30,9 @@ pub struct Run {
     pub made: Vec<String>,
     /// A line of it is lost, does not fit the line before it, or came twice.
     pub broken: bool,
+    /// Each line of it follows the one before it, or a break says why not;
+    /// none where that is not known yet.
+    pub follows: Option<bool>,
     /// Its loose file's length, none where that cannot be told.
     pub held: Option<u64>,
 }
@@ -77,6 +80,12 @@ pub enum Why {
     Broken,
     /// Its file is not the length its row says.
     Length,
+    /// Breaks were counted together that may be its own, and its file has not
+    /// been read for them yet.
+    Unsure,
+    /// Lines of it are missing or do not follow, and no break of its own says
+    /// so.
+    Unnamed,
     /// No run after it that it can go with ended with a save point.
     NoSeal,
     /// It goes with this run, which is not old enough yet.
@@ -99,6 +108,12 @@ impl Why {
             }
             Why::Length => {
                 "Its file does not have the length that was stored. Drop the run, or leave it: until then no later run of its line is packed.".into()
+            }
+            Why::Unsure => {
+                "Some of its lines may be missing, since the trace store refused writes for a time. The server reads such a file once an hour, and this page then says what it found.".into()
+            }
+            Why::Unnamed => {
+                "Some of its lines are missing or do not follow each other, and no note says where. That can be where there were too many gaps to note each one. It can never be packed. Drop the run, or leave it: until then no later run of its line is packed.".into()
             }
             Why::NoSeal => {
                 "No later run of its line has ended with a save point yet, and a pack ends at one.".into()
@@ -145,6 +160,8 @@ enum Bar {
     Young,
     Broken,
     Length,
+    Unsure,
+    Unnamed,
     /// Behind this run, whose lines may say more of it.
     Behind(usize),
 }
@@ -188,6 +205,8 @@ pub fn choose(runs: &[Run], days: u32, now: DateTime<Utc>) -> Choice {
             Some(Bar::NoEnd) => Why::NoEnd,
             Some(Bar::Broken) => Why::Broken,
             Some(Bar::Length) => Why::Length,
+            Some(Bar::Unsure) => Why::Unsure,
+            Some(Bar::Unnamed) => Why::Unnamed,
             Some(Bar::Behind(by)) => Why::Waits(runs[by].name()),
             None => match tree.home[i].map(|home| tree.blocked[home]) {
                 None => Why::NoSeal,
@@ -379,6 +398,8 @@ fn bars(runs: &[Run], days: u32, now: DateTime<Utc>) -> Vec<Option<Bar>> {
             Some(Bar::Broken)
         } else if run.held != Some(run.row.file_bytes) {
             Some(Bar::Length)
+        } else if run.follows != Some(true) {
+            Some(run.follows.map_or(Bar::Unsure, |_| Bar::Unnamed))
         } else {
             behind.map(Bar::Behind)
         };

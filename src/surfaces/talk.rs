@@ -26,7 +26,9 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
 
-use super::reading::{Asking, Seams, asked, fault, live_ceiling, readable, readable_in_background};
+use super::reading::{
+    Asking, Seams, Shown, asked, fault, live_ceiling, readable, readable_in_background, shown_run,
+};
 use super::setup::workbench::{Go, Tab, side_facts, talk_tabs};
 use super::unshown::plain;
 use crate::link::register::Agent;
@@ -140,9 +142,12 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         .route(
             "/workbench/talk/{agent}/force",
             post(
-                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      shown: Result<Form<Shown>, FormRejection>| {
                     let seams = force_seams.clone();
-                    async move { force(store, &seams, headers, agent).await }
+                    async move { force(store, &seams, headers, agent, shown_run(shown)).await }
                 },
             ),
         )
@@ -265,6 +270,9 @@ struct RunView {
 /// with its Stop, and the main button.
 struct Now {
     agent_id: String,
+    /// The run that is loaded, which a forced unload ends, empty where its
+    /// name is not known.
+    loaded: String,
     /// The turn in flight, which the Stop names.
     running: Option<TurnKey>,
     /// The agent does not run.
@@ -342,6 +350,8 @@ struct DidFragment {
 #[template(path = "workbench_talk_stop.html")]
 struct StopFragment {
     agent_id: String,
+    /// The run of the turn that was not stopped, which a forced unload ends.
+    run: String,
     /// Where the word that the turn was not stopped reads whether it still
     /// runs.
     again: Option<String>,
@@ -674,6 +684,7 @@ fn now_of(
         .or(down.then(|| "down".to_owned()));
     Now {
         agent_id: row.agent_id.as_str().to_owned(),
+        loaded: String::new(),
         running: turn.cloned(),
         down,
         stands: standing(row),
@@ -804,7 +815,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         shared: shared && matches!(go, Go::Submit(_)),
         wait: seams.asker.silence().as_secs(),
         held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
-        now: now_of(&row, running, &go, no_stop, lost, replays, from),
+        now: Now {
+            loaded: seams.asker.run_loaded(&row.agent_id).unwrap_or_default(),
+            ..now_of(&row, running, &go, no_stop, lost, replays, from)
+        },
         lost,
         go,
         swapped: false,
@@ -916,7 +930,8 @@ async fn now(
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row).filter(|_| !replays);
     let on = goes_on(&seams.asker, &id, replays);
-    let now = now_of(&row, running.as_ref(), &go, no_stop, lost, ask.replays, on);
+    let mut now = now_of(&row, running.as_ref(), &go, no_stop, lost, ask.replays, on);
+    now.loaded = seams.asker.run_loaded(&row.agent_id).unwrap_or_default();
     let lost = (lost.0 != ask.lost).then_some(lost);
     // A replay may begin and become a talk between two reads, which leaves the
     // button as it was.
@@ -1225,7 +1240,7 @@ async fn stop(
         seams,
         &headers,
         &agent,
-        Asking::Verb("stop".to_owned()),
+        Asking::Verb("stop".to_owned(), of.as_ref().map(|of| of.run.clone())),
     )
     .await
     {
@@ -1306,6 +1321,7 @@ async fn stop(
     drawn_html(
         shown.status,
         StopFragment {
+            run: of.as_ref().map(|of| of.run.clone()).unwrap_or_default(),
             again: of
                 .filter(|_| !ok)
                 .map(|turn| address(&agent, "stop", &turn, &[])),
@@ -1348,6 +1364,7 @@ async fn stop_again(
     }
     let gone = StopFragment {
         agent_id: agent,
+        run: String::new(),
         again: None,
         ok: true,
         said: String::new(),
@@ -1358,8 +1375,14 @@ async fn stop_again(
 
 /// **The forced unload a failed Stop offers**: the person's own
 /// `force-unload`, with its record, its answer in plain words.
-async fn force(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
-    let verb = Asking::Verb("force-unload".to_owned());
+async fn force(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    run: Option<String>,
+) -> Response {
+    let verb = Asking::Verb("force-unload".to_owned(), run);
     let shown = match asked(&store, seams, &headers, &agent, verb).await {
         Ok(placed) => placed.shown,
         Err(refused) => return refused,

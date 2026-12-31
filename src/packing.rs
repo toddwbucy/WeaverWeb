@@ -1034,6 +1034,7 @@ fn missing(alerts: &Alerts, row: &PackRow) {
             ),
             first: None,
             options: Vec::new(),
+            run: None,
             source: "server",
             once: false,
         },

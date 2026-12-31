@@ -1009,6 +1009,10 @@ pub enum VerbError {
     /// one under way or the day's count: nothing was sent, and the ask's
     /// first is answered `failed`.
     NotTaken(NotTaken),
+    /// **The run that is loaded is not the one the verb was pressed for**
+    /// (Spec 2.13), or its name is not known: nothing was sent, and the ask's
+    /// first is answered `failed`.
+    AnotherRun { verb: String },
     /// The server is taking no more asks now, or none more of this
     /// person's: nothing was asked and nothing recorded.
     Shed,
@@ -1081,6 +1085,10 @@ impl std::fmt::Display for VerbError {
             ),
             VerbError::FirstWaits => f.write_str(FIRST_WAITS),
             VerbError::NotTaken(refused) => refused.fmt(f),
+            VerbError::AnotherRun { verb } => write!(
+                f,
+                "the page showed another run of the agent than the one that this server knows to be loaded now, so the {verb} was not asked. Load the page again, read how the agent stands, and press again if you still want it"
+            ),
             VerbError::Shed => write!(
                 f,
                 "the server is taking no more asks now; nothing was asked, ask again"
@@ -1117,6 +1125,13 @@ const GATE_REQUEST_BOUND: usize = 16 * 1024;
 #[derive(Debug)]
 pub enum Act {
     Verb(String),
+    /// **A verb pressed for one run** (Spec 2.13): it goes only while that
+    /// run is the loaded one, judged at its frame. `run` is none where the
+    /// page that offered it knew of none.
+    VerbOfRun {
+        verb: String,
+        run: Option<String>,
+    },
     Turn(TurnText),
     /// **The agent's wire file, installed from a saved version** (Spec 7.4).
     InstallLoop(LoopInstall),
@@ -1499,7 +1514,39 @@ impl std::fmt::Debug for TurnText {
     }
 }
 
+/// **The verbs that act on a run that stands** (Spec 2.13). Each other verb
+/// begins a run or acts on none.
+const OF_A_RUN: [&str; 4] = ["unload", "force-unload", "save-point", STOP];
+const STOP: &str = "stop";
+
 impl Act {
+    /// **A verb that a page asked, for the run that it showed** (Spec 2.13),
+    /// none or empty where it showed none.
+    pub fn pressed(verb: impl Into<String>, run: Option<String>) -> Act {
+        let verb = verb.into();
+        match OF_A_RUN.contains(&verb.as_str()) {
+            true => Act::VerbOfRun {
+                verb,
+                run: run.filter(|run| !run.is_empty()),
+            },
+            false => Act::Verb(verb),
+        }
+    }
+
+    /// **Whether the act may go while the run `named` is the loaded one.** A
+    /// run that stands and whose name is not known is refused too, since it may
+    /// be another. **`stop` ends one answer and no run**, so it is refused only
+    /// where both names are known and differ.
+    fn goes_to(&self, named: Option<&str>) -> bool {
+        match self {
+            Act::VerbOfRun { verb, run } if verb == STOP => {
+                run.is_none() || named.is_none() || run.as_deref() == named
+            }
+            Act::VerbOfRun { run, .. } => run.as_deref() == named,
+            _ => true,
+        }
+    }
+
     /// The program's message it is, where it is one.
     fn message(&self) -> Option<&Message> {
         match self {
@@ -1512,6 +1559,7 @@ impl Act {
     fn plane(&self) -> Plane {
         match self {
             Act::Verb(_)
+            | Act::VerbOfRun { .. }
             | Act::InstallLoop(_)
             | Act::ReadLoop
             | Act::GateRequest
@@ -1720,7 +1768,7 @@ impl Act {
     /// line.
     fn line(&self) -> &str {
         match self {
-            Act::Verb(verb) => verb,
+            Act::Verb(verb) | Act::VerbOfRun { verb, .. } => verb,
             Act::Turn(_) => "turn",
             Act::InstallLoop(_) => "install-loop",
             Act::ReadLoop => "read-loop",
@@ -1767,7 +1815,7 @@ impl Act {
     /// the box never reads; a turn carries its text, which it alone does.
     fn frame(self, id: u64, person_id: &str) -> ToClient {
         match self {
-            Act::Verb(verb) => ToClient::Verb {
+            Act::Verb(verb) | Act::VerbOfRun { verb, .. } => ToClient::Verb {
                 id,
                 verb,
                 principal: Principal::Person {
@@ -2432,12 +2480,30 @@ pub(crate) const FIRST_WAITS: &str = "this agent goes on with a talk from an ear
 
 /// **What is known of an agent's loaded run** (Spec 2.18).
 #[derive(Debug, Clone, Default)]
-struct RunWord {
+pub(crate) struct RunWord {
     /// Its name, none where none is loaded or its name is not known.
     named: Option<String>,
     /// The newest run ever heard of, by the names' own times.
     newest: Option<String>,
 }
+
+/// What is known of every agent's loaded run. The alerts read it too, for the
+/// run that a prompt is about.
+pub(crate) type RunWords = Arc<Mutex<HashMap<AgentId, RunWord>>>;
+
+/// **The run that stood at `wall_ms`** (Spec 2.14), for a line that the box
+/// wrote then: the one that is loaded now, where its own name says that it
+/// began no later. None where a run has begun since, or where no name is known.
+pub(crate) fn stood_at(runs: &RunWords, agent: &AgentId, wall_ms: i64) -> Option<String> {
+    let named = runs.lock().unwrap().get(agent)?.named.clone()?;
+    let began = named.get(..RUN_INSTANT)?;
+    let began = DateTime::parse_from_rfc3339(began).ok()?;
+    (began.timestamp_millis() <= wall_ms).then_some(named)
+}
+
+/// The length of the instant that a run's name begins with, an RFC 3339 one in
+/// UTC to the millisecond.
+const RUN_INSTANT: usize = "2026-01-01T00:00:00.000Z".len();
 
 /// Whether a run that is loaded takes messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2781,7 +2847,7 @@ struct Inner {
     /// **Three locks have one order**: `first_waits`, then `runs`, then
     /// `replays_seen`. A turn's frame is judged under all three, so whoever
     /// holds a later one never waits for an earlier one.
-    runs: Mutex<HashMap<AgentId, RunWord>>,
+    runs: RunWords,
     /// The agents whose talk plays on and whose first message has not gone.
     first_waits: Mutex<HashMap<AgentId, usize>>,
     /// When each agent was last heard to run, and to be unloaded.
@@ -3237,7 +3303,7 @@ impl Listener {
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
                 holds: crate::link::hold::Holds::default(),
                 replays_seen: watch::Sender::new(HashMap::new()),
-                runs: Mutex::new(HashMap::new()),
+                runs: alerts.runs(),
                 first_waits: Mutex::new(HashMap::new()),
                 stood: Mutex::new(HashMap::new()),
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
@@ -6298,9 +6364,19 @@ impl Inner {
             if let Act::Replay(ask) = &act {
                 crossings.begin(id, ask);
             }
+            // **A verb pressed for a run goes to that run or not at all**
+            // (Spec 2.13). The names are held until the frame is placed, so no
+            // word of another run comes between the two.
+            let runs = self.runs.lock().unwrap();
+            if !act.goes_to(runs.get(agent).and_then(|of| of.named.as_deref())) {
+                return Err(VerbError::AnotherRun {
+                    verb: verb.to_owned(),
+                });
+            }
             self.sends(agent, verb, id, || {
                 drop(permit.send(act.frame(id, &asker.person_id)));
             });
+            drop(runs);
         }
         unsent.disarm();
         // **The commit is bounded too**: past the deadline the transaction
@@ -8238,6 +8314,7 @@ fn failure_of(
             detail: raised.detail,
             first,
             options: raised.options,
+            run: None,
             source: "server",
             once: false,
         },
@@ -8400,6 +8477,7 @@ impl CheckedEntry {
             detail,
             first: None,
             options,
+            run: None,
             source,
             once: false,
         };
@@ -11343,14 +11421,15 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     let quiet =
                         verb == keeping::LINE && keeping::quiet(principal == "server", said);
                     if let Some(raised) = answer.raised(&verb).filter(|_| !quiet) {
-                        inner.alerts.raise(failure_of(
-                            &agent.agent_id,
-                            plane,
-                            &verb,
-                            first,
-                            principal,
-                            raised,
-                        ));
+                        // **A prompt names its run** (Spec 2.14): the one that
+                        // stands at rest as this answer comes.
+                        let of = (raised.kind == AlertKind::SavePointMissed)
+                            .then(|| inner.run_loaded(&agent.agent_id))
+                            .flatten();
+                        let mut failure =
+                            failure_of(&agent.agent_id, plane, &verb, first, principal, raised);
+                        failure.raise.run = of;
+                        inner.alerts.raise(failure);
                     }
                     // **What the agent says it keeps** (Spec 7.13), whoever
                     // asked. One that is not written leaves the last word
@@ -12526,6 +12605,7 @@ impl Inner {
                     detail: detail.to_string(),
                     first: None,
                     options: Vec::new(),
+                    run: None,
                     source: "trace",
                     once: true,
                 },
@@ -12688,6 +12768,7 @@ impl Inner {
                     detail: summary,
                     first: None,
                     options: Vec::new(),
+                    run: None,
                     source: "server",
                     once: false,
                 },

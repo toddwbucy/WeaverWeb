@@ -15,7 +15,7 @@ use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
 use crate::store::schema::TEMPLATE_1_V2_VERSION;
-use crate::verbs_tests::{Operated, ask, dial_gate, operated_saying, take_verb};
+use crate::verbs_tests::{Operated, ask, dial_gate, operated_saying, says_loaded, take_verb};
 use crate::workbench_build_tests::{ASKED_ALREADY, built, lay_picked, parts, read_again, until};
 use crate::workbench_tests::{drawn, open_step};
 
@@ -649,6 +649,15 @@ async fn a_load_refused_since_the_agent_runs_offers_the_unload() {
             continue;
         }
 
+        // The button is for the run that the page shows as loaded, and a press
+        // of an older page asks nothing.
+        says_loaded(&mut o, Some("r-2")).await;
+        let shown = drawn(&app, &at, &ada).await;
+        let of = r#"<input type="hidden" name="run" value="r-2">"#;
+        assert_eq!(shown.matches(of).count(), 1, "{shown}");
+        let old = posted(&o, format!("{at}/unload"), "verb=unload&run=r-1".to_owned());
+        let (status, _, body) = old.await.unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
         for (kind, exit, words) in [
             ("out_of_order", 1, "words: out_of_order"),
             (
@@ -662,7 +671,7 @@ async fn a_load_refused_since_the_agent_runs_offers_the_unload() {
                 "The agent is unloaded. Press Validate and load now.",
             ),
         ] {
-            let pressed = posted(&o, format!("{at}/unload"), "verb=unload".to_owned());
+            let pressed = posted(&o, format!("{at}/unload"), "verb=unload&run=r-2".to_owned());
             let (id, verb, _) = take_verb(&mut o.admin_con).await;
             assert_eq!(verb, "unload");
             let answer = json!({"kind": kind, "missed": "answer"});
@@ -673,6 +682,8 @@ async fn a_load_refused_since_the_agent_runs_offers_the_unload() {
             let page = decoded(&drawn(&app, &at, &ada).await);
             assert_eq!(page.contains("Press Unload first"), exit != 0, "{page}");
         }
+
+        says_loaded(&mut o, None).await;
 
         // The same from the agent's page: its unload ends the words too.
         let (status, _, body) = send_as(

@@ -47,12 +47,14 @@
     <div class="body">
     <dialog open>
       <p>{{ prompt.summary }}</p>
-      {% if prompt.options.is_empty() %}
+      {% if let Some(past) = prompt.past %}
+      <p>{{ past }}</p>
+      {% else if prompt.options.is_empty() %}
       <p>Your roles and the connection's ceiling carry no option here; a person holding them chooses.</p>
       {% else %}
       <div class="row">
       {% for (option, label) in prompt.options %}
-      <form method="post" action="/agents/{{ agent_id }}/alerts/{{ prompt.alert_id }}/choose" hx-post="/agents/{{ agent_id }}/alerts/{{ prompt.alert_id }}/choose" hx-target="#decision-answer" hx-swap="innerHTML" hx-sync="closest .decision:drop" hx-disabled-elt=".decision form button" hx-indicator="#decision-asked"><input type="hidden" name="option" value="{{ option }}"><button type="submit" class="verb">{{ label }}</button></form>
+      <form method="post" action="/agents/{{ agent_id }}/alerts/{{ prompt.alert_id }}/choose" hx-post="/agents/{{ agent_id }}/alerts/{{ prompt.alert_id }}/choose" hx-target="#decision-answer" hx-swap="innerHTML" hx-sync="closest .decision:drop" hx-disabled-elt=".decision form button" hx-indicator="#decision-asked"><input type="hidden" name="option" value="{{ option }}"><input type="hidden" name="run" value="{{ prompt.run }}"><button type="submit" class="verb">{{ label }}</button></form>
       {% endfor %}
       </div>
       {% endif %}

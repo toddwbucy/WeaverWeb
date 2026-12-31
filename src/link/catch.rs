@@ -2537,6 +2537,7 @@ fn raise(alerts: &Alerts, id: &AgentId, subject: &str, summary: String, detail: 
             detail,
             first: None,
             options: Vec::new(),
+            run: None,
             source: "server",
             once: false,
         },

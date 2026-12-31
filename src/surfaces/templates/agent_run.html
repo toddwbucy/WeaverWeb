@@ -29,6 +29,10 @@
     {%- for v in run.verbs %}
     {%- match v.why %}
     {%- when None %}
+    {#- The run that the press is for (Spec 2.13). It stands beside its form,
+        which htmx keeps as it was over a re-fetch, so it is always the run
+        that this pane shows. -#}
+    <input type="hidden" name="run" form="verb-{{ v.verb }}" value="{{ run.loaded }}">
     {%- match v.warning %}
     {%- when None %}
     <form method="post" action="/agents/{{ run.agent_id }}/verb" id="verb-{{ v.verb }}" hx-preserve hx-post="/agents/{{ run.agent_id }}/verb" hx-target="#answer-{{ v.verb }}" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#asked-{{ v.verb }}"><input type="hidden" name="verb" value="{{ v.verb }}"><button type="submit" class="verb">{{ v.verb }}</button></form>

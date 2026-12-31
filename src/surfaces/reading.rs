@@ -226,7 +226,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
                       Path(agent): Path<String>,
                       Form(asked): Form<VerbAsk>| {
                     let seams = verb_seams.clone();
-                    async move { act(store, &seams, headers, agent, Asking::Verb(asked.verb)).await }
+                    async move { act(store, &seams, headers, agent, Asking::Verb(asked.verb, asked.run)).await }
                 },
             ),
         )
@@ -301,7 +301,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
                       Form(form): Form<super::alerts::ChoiceForm>| {
                     let seams = choose_seams.clone();
                     async move {
-                        super::alerts::choose(store, &seams, headers, agent, alert, form.option).await
+                        super::alerts::choose(store, &seams, headers, (agent, alert), form).await
                     }
                 },
             ),
@@ -817,6 +817,9 @@ struct AgentPage {
 /// warning never outlives the reading it was drawn from.
 struct RunView {
     agent_id: String,
+    /// **The run that is loaded, by the agent's last word** (Spec 2.13), empty
+    /// where none is or its name is not known: each verb carries it.
+    loaded: String,
     /// Where the agent stands, and what of it is not known (Spec 2.14).
     now: super::Standing,
     load_state: String,
@@ -947,6 +950,7 @@ impl RunView {
         RunView {
             grants_again,
             agent_id: row.agent_id.as_str().to_owned(),
+            loaded: String::new(),
             now: super::standing(row),
             load_state: row
                 .load_state
@@ -1302,6 +1306,7 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         Err(e) => return fault(e),
     };
     let mut run = RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id));
+    run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
     run.last_words = crate::last_words::standing(seams.asker.windows(), id.as_str());
     run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,
@@ -1331,6 +1336,11 @@ async fn unload_risk(
 struct PromptView {
     alert_id: String,
     summary: String,
+    /// The run that it is about, which each option carries.
+    run: String,
+    /// Why no option is offered whatever the person's roles say: the run is
+    /// not the loaded one, or the prompt names none.
+    past: Option<&'static str>,
     options: Vec<(&'static str, &'static str)>,
 }
 
@@ -1417,12 +1427,15 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     };
     let can_ack = roles.iter().any(|r| r == "operator");
     let carries = |verb: &str| granted.contains(verb) && ceiling.iter().any(|c| c == verb);
+    let loaded = seams.asker.run_loaded(&id);
     let prompt = stored
         .iter()
         .find(|a| a.acknowledged_at.is_none() && a.kind == "save_point_missed")
         .map(|a| PromptView {
             alert_id: a.alert_id.clone(),
             summary: a.summary.clone(),
+            run: a.run.clone().unwrap_or_default(),
+            past: super::alerts::past(a, loaded.as_deref()),
             options: [
                 (
                     crate::link::listener::SAVE_POINT_THEN_UNLOAD,
@@ -1477,6 +1490,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         &granted,
         seams.asker.asks_show_at_close(&row.agent_id),
     );
+    run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
     run.last_words = crate::last_words::standing(seams.asker.windows(), id.as_str());
     run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,
@@ -1530,6 +1544,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
 #[derive(serde::Deserialize)]
 struct VerbAsk {
     verb: String,
+    /// The run that the page showed as loaded, empty where it showed none.
+    run: Option<String>,
 }
 
 /// A turn placed on the agent, from Talk or the data cycle: its text, which goes into its
@@ -1539,9 +1555,23 @@ struct TurnAsk {
     text: String,
 }
 
+/// The run that a page showed as loaded, in a form whose verb its route names.
+#[derive(serde::Deserialize)]
+pub(super) struct Shown {
+    run: Option<String>,
+}
+
+/// The run of such a form, none where a page of an older server sent none.
+pub(super) fn shown_run(
+    form: Result<Form<Shown>, axum::extract::rejection::FormRejection>,
+) -> Option<String> {
+    form.ok().and_then(|Form(shown)| shown.run)
+}
+
 /// What the page asks: a verb, or a turn's text.
 pub(super) enum Asking {
-    Verb(String),
+    /// A verb, and the run that the page showed as loaded.
+    Verb(String, Option<String>),
     Turn(String),
 }
 
@@ -1707,9 +1737,10 @@ pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
         | VerbError::Lost
         | VerbError::Stalled
         | VerbError::PastAskersDeadline => StatusCode::SERVICE_UNAVAILABLE,
-        VerbError::Overtaken | VerbError::FirstWaits | VerbError::NotTaken(_) => {
-            StatusCode::CONFLICT
-        }
+        VerbError::Overtaken
+        | VerbError::FirstWaits
+        | VerbError::NotTaken(_)
+        | VerbError::AnotherRun { .. } => StatusCode::CONFLICT,
         VerbError::Unanswered
         | VerbError::Fault(_)
         | VerbError::ServerAsksShowOnly { .. }
@@ -1832,7 +1863,7 @@ async fn act(
 ) -> Response {
     let htmx = in_place(&headers);
     let verb = match &asking {
-        Asking::Verb(verb) => verb.clone(),
+        Asking::Verb(verb, _) => verb.clone(),
         Asking::Turn(_) => "turn".to_owned(),
     };
     let Placed {
@@ -1900,7 +1931,7 @@ pub(super) async fn asked(
 ) -> Result<Placed, Response> {
     let htmx = in_place(headers);
     let (asked, turn) = match &asking {
-        Asking::Verb(verb) => (verb.clone(), false),
+        Asking::Verb(verb, _) => (verb.clone(), false),
         Asking::Turn(_) => ("turn".to_owned(), true),
     };
     let refusal_of = |status: StatusCode, words: String| refuse(htmx, status, &asked, words);
@@ -1914,7 +1945,7 @@ pub(super) async fn asked(
     // gate's own line bound here, so a `line_too_long` is the ask's fault
     // and never reaches gate-con. Nothing of the text is answered back.
     match &asking {
-        Asking::Verb(verb) if !lifecycle(verb) => {
+        Asking::Verb(verb, _) if !lifecycle(verb) => {
             return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "not a lifecycle verb".to_owned(),
@@ -1977,7 +2008,7 @@ pub(super) async fn asked(
     }
     let asker = Asker::session(session.session_id, session.person_id.clone());
     let act = match asking {
-        Asking::Verb(verb) => Act::Verb(verb),
+        Asking::Verb(verb, run) => Act::pressed(verb, run),
         Asking::Turn(text) => Act::Turn(TurnText::new(text)),
     };
     let enqueued = match seams.asker.ask_as_person(admission, &asker, &id, act).await {

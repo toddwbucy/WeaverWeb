@@ -222,6 +222,25 @@ pub(crate) async fn take_verb(c: &mut Connector) -> (u64, String, Principal) {
     }
 }
 
+/// **The agent's word that `run` is loaded**, or that one is whose name it
+/// does not give, in its answer to a `show` that bea asks.
+pub(crate) async fn says_loaded(o: &mut Operated, run: Option<&str>) {
+    let state = match run {
+        Some(run) => json!({"kind": "state", "state": "idle", "load": {"run": run}}),
+        None => json!({"kind": "state", "state": "idle"}),
+    };
+    let asked = ask(&o.rig, &o.bea_session, &o.karl, "show");
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "show");
+    let frame = FromClient::Verb {
+        id,
+        outcome: Some(answer("show", state, 0)),
+        error: None,
+    };
+    o.admin_con.send(frame).await;
+    assert_eq!(asked.await.unwrap().0, StatusCode::OK);
+}
+
 /// No verb frame reaches admin-con within the receive bound.
 pub(crate) async fn no_frame(c: &mut Connector) {
     while let Some(frame) = c.recv().await {

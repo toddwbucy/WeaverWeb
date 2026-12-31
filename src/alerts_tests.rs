@@ -21,7 +21,7 @@ use crate::store::AgentId;
 use crate::store::alerts::{Alert, AlertKind, Raise};
 use crate::verbs_tests::{
     Operated, SAID, admitted_admin, answer, ask, assert_fragment, close, dial_gate, no_frame,
-    operated, operated_with, place, readmitted_admin, send_hx, take_turn, take_verb,
+    operated, operated_with, place, readmitted_admin, says_loaded, send_hx, take_turn, take_verb,
 };
 
 /// The agent's alerts, open first, newest first.
@@ -202,6 +202,7 @@ async fn raisers_at_once_leave_one_alert_counting_them_all() {
                         detail: String::new(),
                         first: None,
                         options: Vec::new(),
+                        run: None,
                         source: "server",
                         once: false,
                     })
@@ -352,6 +353,7 @@ async fn an_unload_stopped_at_its_save_point_raises_the_prompt() {
     let Some(mut o) = operated(&["show", "unload", "save-point", "force-unload"]).await else {
         return;
     };
+    says_loaded(&mut o, Some(STOOD)).await;
     let refusal = refused(
         "unload",
         json!({"kind": "save_point_not_taken", "missed": "finished"}),
@@ -372,6 +374,7 @@ async fn an_unload_stopped_at_its_save_point_raises_the_prompt() {
         .find(|a| a.kind == "save_point_missed")
         .unwrap();
     assert_eq!(prompt.options, ["save_point_then_unload", "force_unload"]);
+    assert_eq!(prompt.run.as_deref(), Some(STOOD));
     let (_, _, page) = send_as(
         &o.rig.app,
         "GET",
@@ -402,8 +405,13 @@ async fn an_unload_stopped_at_its_save_point_raises_the_prompt() {
     assert!(explaining.options.is_empty());
 }
 
-/// The open prompt's identity, raised by an unload stopped at `finished`.
-async fn a_prompt(o: &mut Operated) -> String {
+/// The run that a prompt of these tests is about.
+pub(crate) const STOOD: &str = "2026-12-31T20:00:00.000Z-karl-00000000000000a1";
+
+/// The open prompt's identity, raised by an unload stopped at `finished`
+/// while [`STOOD`] is loaded.
+pub(crate) async fn a_prompt(o: &mut Operated) -> String {
+    says_loaded(o, Some(STOOD)).await;
     let refusal = refused(
         "unload",
         json!({"kind": "save_point_not_taken", "missed": "finished"}),
@@ -432,7 +440,7 @@ fn choose(
         o.rig.app.clone(),
         o.bea_session.clone(),
         format!("/agents/{}/alerts/{alert}/choose", o.karl),
-        form(&[("option", option)]),
+        form(&[("option", option), ("run", STOOD)]),
     );
     tokio::spawn(async move { send_as(&app, "POST", &uri, Some(body), &session).await })
 }
@@ -566,7 +574,7 @@ async fn a_decision_chosen_through_htmx_is_drawn_in_its_pane() {
     let (app, session, body) = (
         o.rig.app.clone(),
         o.bea_session.clone(),
-        form(&[("option", "force_unload")]),
+        form(&[("option", "force_unload"), ("run", STOOD)]),
     );
     let chosen =
         tokio::spawn(async move { send_hx(&app, "POST", &choose_at, Some(body), &session).await });
@@ -627,7 +635,7 @@ async fn a_decision_refused_through_htmx_is_drawn_at_its_status() {
         &rig.app,
         "POST",
         &format!("/agents/{karl}/alerts/{prompt}/choose"),
-        Some(form(&[("option", "force_unload")])),
+        Some(form(&[("option", "force_unload"), ("run", STOOD)])),
         &bea_session,
     )
     .await;
@@ -661,7 +669,7 @@ async fn a_decision_refused_after_its_save_point_is_drawn_at_the_refusals_status
         o.rig.app.clone(),
         o.bea_session.clone(),
         format!("/agents/{}/alerts/{prompt}/choose", o.karl),
-        form(&[("option", "save_point_then_unload")]),
+        form(&[("option", "save_point_then_unload"), ("run", STOOD)]),
     );
     let chosen =
         tokio::spawn(async move { send_hx(&app, "POST", &uri, Some(body), &session).await });
@@ -788,7 +796,7 @@ async fn choosing_without_a_grant_answers_as_unknown() {
             &o.rig.app,
             "POST",
             &format!("/agents/{}/alerts/{alert}/choose", o.karl),
-            Some(form(&[("option", "force_unload")])),
+            Some(form(&[("option", "force_unload"), ("run", STOOD)])),
             &dan_session,
         )
         .await;
@@ -1021,6 +1029,7 @@ async fn a_full_queue_drops_and_counts_and_never_holds_the_door() {
                             detail: String::new(),
                             first: None,
                             options: Vec::new(),
+                            run: None,
                             source: "server",
                             once: false,
                         },

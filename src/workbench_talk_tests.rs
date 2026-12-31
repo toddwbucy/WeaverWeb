@@ -253,6 +253,9 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     assert!(body.contains("busy with another command"), "{body}");
     assert!(!body.contains("hx-swap-oob"), "{body}");
     assert!(body.contains(r#"value="force-unload""#), "{body}");
+    // The forced unload is for the run of the turn that was not stopped.
+    let of = r#"<input type="hidden" name="run" value="run-1">"#;
+    assert!(body.contains(of), "{body}");
     assert!(!body.contains("Stopped."), "{body}");
     let stands = asks(&body, "stop");
     assert_eq!(stands.len(), 1, "{body}");

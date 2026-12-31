@@ -29,7 +29,8 @@ use tokio::sync::mpsc;
 #[cfg(test)]
 use crate::deadline::hold::{self, Point};
 use crate::deadline::{self, Passed};
-use crate::store::alerts::{Claimed, Quiet, Raise};
+use crate::link::listener::{RunWords, stood_at};
+use crate::store::alerts::{AlertKind, Claimed, Quiet, Raise};
 use crate::store::{AgentId, Store};
 
 /// **How many failures wait for the worker** before a raise drops one.
@@ -130,6 +131,8 @@ pub struct Alerts {
     dropped: Arc<AtomicU64>,
     /// Wakes the inbox's drainer: an entry was taken.
     inbox: Arc<tokio::sync::Notify>,
+    /// The run that each agent has loaded, which the listener keeps.
+    runs: RunWords,
     #[cfg(test)]
     stall: Arc<tokio::sync::Mutex<()>>,
     /// A test's lever: the drainer's next line fails once.
@@ -154,6 +157,7 @@ impl Alerts {
             tx,
             dropped: Arc::new(AtomicU64::new(0)),
             inbox: Arc::new(tokio::sync::Notify::new()),
+            runs: RunWords::default(),
             #[cfg(test)]
             stall: Arc::new(tokio::sync::Mutex::new(())),
             #[cfg(test)]
@@ -177,6 +181,11 @@ impl Alerts {
             drainer: tokio::spawn(drain(store, log, alerts.clone())),
         };
         (alerts, tasks)
+    }
+
+    /// The run that each agent has loaded, for its listener to keep.
+    pub(crate) fn runs(&self) -> RunWords {
+        self.runs.clone()
     }
 
     /// **An entry was taken into the inbox**: the drainer is woken, never
@@ -485,13 +494,23 @@ async fn apply(mut claimed: Claimed, log: Option<&PathBuf>, alerts: &Alerts) -> 
             anyhow::bail!("a test fault failed the rows of run {}", claimed.row.run_id);
         }
     }
-    let Some(effect) = crate::link::listener::entry_effect(&claimed.row) else {
+    let Some(mut effect) = crate::link::listener::entry_effect(&claimed.row) else {
         anyhow::bail!(
             "the row ({} {}) no longer passes the door's check; kept and backed off",
             claimed.row.run_id,
             claimed.row.seq
         );
     };
+    // **A prompt of the box's own line names the run that stood then** (Spec
+    // 2.14), which the line itself does not.
+    if let Some(raise) = &mut effect.raise
+        && raise.kind == AlertKind::SavePointMissed
+    {
+        let at = effect.entry.pointer("/line/wall_ms");
+        raise.run = at
+            .and_then(|at| at.as_i64())
+            .and_then(|at| stood_at(&alerts.runs, &effect.agent, at));
+    }
     let mut alert = claimed.row.alert_id.clone();
     if alert.is_none()
         && claimed.row.quiet.is_none()

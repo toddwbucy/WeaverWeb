@@ -267,6 +267,8 @@ pub(crate) mod trace_reader;
 #[cfg(all(test, feature = "passkeys"))]
 mod trace_settings_tests;
 pub use weaver_link::traceview;
+#[cfg(all(test, feature = "passkeys"))]
+mod run_meant_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 mod transfer_box_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]

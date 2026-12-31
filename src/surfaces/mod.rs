@@ -62,6 +62,7 @@ pub mod loop_object;
 pub mod loop_page;
 pub mod loop_parts;
 pub mod markdown;
+pub mod packs;
 pub mod prepare;
 pub mod prepare_import;
 pub mod prepare_move;
@@ -72,6 +73,7 @@ pub mod programs;
 pub mod prompt_box;
 pub mod reading;
 pub mod record;
+pub mod retention;
 pub mod schema_edit;
 pub mod setup;
 #[cfg(feature = "passkeys")]

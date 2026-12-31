@@ -6,8 +6,9 @@
 //! after any step leaves what the next [`go_on`] finishes or takes back, and
 //! the loose files stand until seven days after the seal ([`free`]).
 //!
-//! Nothing calls this yet but its tests: the job that chooses the runs, and the
-//! ask of admin that [`Keeper`] stands for, are acts of their own.
+//! Nothing makes a pack yet but the tests: the job that chooses the runs, and the
+//! ask of admin that [`Keeper`] stands for, are acts of their own. The start's
+//! look ([`at_start`]) and a person's deletion ([`delete`]) are the server's.
 //!
 //! What is read here is a trace's text, which enters no log line, no error and
 //! no reason (Spec 6.6).
@@ -22,12 +23,14 @@ use futures::future::BoxFuture;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use crate::link::catch::pack_file;
+use crate::alerting::{Alerts, Failure};
+use crate::link::catch::{pack_file, remove_dropped};
 use crate::pack::{self, About, Before, Break, Dropped, Feed, Head, Missing, Pack, RunName, Seal};
 use crate::pack::{Manifest, Source};
 use crate::run_bytes::{RunBytes, loose_digest, remove_loose};
-use crate::store::catch::{BreakRow, RunRow};
-use crate::store::pack::{PackState, PackedAs, ToPack};
+use crate::store::alerts::{AlertKind, Raise};
+use crate::store::catch::{BreakRow, Looked, RunRow};
+use crate::store::pack::{Deleting, PackRow, PackState, PackedAs, ToPack};
 use crate::store::{AgentId, Store};
 
 /// How fast a pack is written and read back.
@@ -39,6 +42,13 @@ pub struct Pace {
     #[cfg(test)]
     pub stop_after: Option<u8>,
 }
+
+/// The server's own pace, that of the reading of old traces.
+pub(crate) const PACE: Pace = Pace {
+    pause: Duration::from_millis(100),
+    #[cfg(test)]
+    stop_after: None,
+};
 
 /// What the agent's admin answers to a pack's mark on its seal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +69,10 @@ pub trait Keeper: Send + Sync {
         digest: &'a str,
         pack_id: &'a str,
     ) -> BoxFuture<'a, Kept>;
+
+    /// **The mark of a pack that was deleted is taken off** (step 4 of a
+    /// deletion). Answers whether it is off, as it is where none stood.
+    fn let_go<'a>(&'a self, agent: &'a AgentId, pack_id: &'a str) -> BoxFuture<'a, bool>;
 }
 
 /// What became of a pack.
@@ -113,7 +127,7 @@ struct Followed<R> {
     seen: Arc<Mutex<Seen>>,
 }
 
-struct Seen {
+pub(crate) struct Seen {
     /// The number and the hash of the last whole line.
     last: (u64, String),
     line: Sha256,
@@ -131,19 +145,19 @@ const HEAD: usize = 128;
 
 impl Seen {
     /// Before the run's first line: the line before it, by the run's row.
-    fn before(first: u64, prev: &str, breaks: &[BreakRow]) -> Seen {
-        let hole = |b: &&BreakRow| matches!(b.kind, "skipped" | "gone");
+    /// `holes` are the first lines of those that a break names.
+    pub(crate) fn before(first: u64, prev: &str, holes: Vec<u64>) -> Seen {
         Seen {
             last: (first.saturating_sub(1), prev.to_owned()),
             line: Sha256::new(),
             head: Vec::new(),
             begun: false,
-            holes: breaks.iter().filter(hole).map(|b| b.n).collect(),
+            holes,
             broken: None,
         }
     }
 
-    fn take(&mut self, bytes: &[u8]) {
+    pub(crate) fn take(&mut self, bytes: &[u8]) {
         for part in bytes.split_inclusive(|b| *b == b'\n') {
             let (text, whole) = match part.strip_suffix(b"\n") {
                 Some(text) => (text, true),
@@ -178,7 +192,7 @@ impl Seen {
 
     /// Whether the run ends as the catalog names it, `hash` its last line's
     /// where the catalog knows it, or why not.
-    fn end(&mut self, last_n: u64, hash: Option<&String>) -> Result<(), String> {
+    pub(crate) fn end(&mut self, last_n: u64, hash: Option<&String>) -> Result<(), String> {
         if self.begun {
             self.end_line();
         }
@@ -478,11 +492,10 @@ fn write(
         let mut sources = Vec::new();
         let mut seen = Vec::new();
         for r in &of.runs {
-            let follow = Arc::new(Mutex::new(Seen::before(
-                r.run.run_n,
-                &r.run.first_prev,
-                &r.breaks,
-            )));
+            let hole = |b: &&BreakRow| matches!(b.kind, "skipped" | "gone");
+            let holes = r.breaks.iter().filter(hole).map(|b| b.n).collect();
+            let follow = Seen::before(r.run.run_n, &r.run.first_prev, holes);
+            let follow = Arc::new(Mutex::new(follow));
             seen.push(follow.clone());
             let (dir, agent, run) = (dir.to_owned(), agent.to_owned(), r.run.clone());
             sources.push(Source {
@@ -769,7 +782,13 @@ pub async fn look(
     if loose && store.unpack(&row.pack_id, why, remove).await? {
         return Ok(Found::LooseAgain);
     }
-    store.pack_is_there(&row.pack_id, false).await?;
+    // A person may have deleted it since `row` was read: it is not missing then.
+    if !store.pack_is_there(&row.pack_id, false).await? {
+        let now = store.pack(&row.pack_id).await?;
+        if now.is_none_or(|now| now.state != PackState::Missing) {
+            return Ok(Found::AsBefore);
+        }
+    }
     Ok(Found::Missing)
 }
 
@@ -820,6 +839,163 @@ pub async fn free(
             Ok(true)
         }
     }
+}
+
+/// A person's deletion of a pack, the audit's first record of it written.
+pub struct Asked {
+    pub session_id: i64,
+    pub person: String,
+    pub agent: AgentId,
+    pub pack_id: String,
+    /// Whether the person was told that its file is missing.
+    pub missing: bool,
+    /// The conversations that they were told of, where any was looked at.
+    pub told: Option<Looked>,
+    pub first: String,
+}
+
+/// **A person deletes a pack** (Spec 7.13, steps 1 to 3). Answers what became
+/// of step 1, and why its files could not go, where they could not: the next
+/// start goes on with that. A deletion that did not begin has a failed outcome,
+/// and one of which that is not known has none.
+pub async fn delete(
+    store: &Store,
+    dir: &Path,
+    asked: &Asked,
+) -> anyhow::Result<(Deleting, Option<String>)> {
+    let (pack_id, first) = (&asked.pack_id, &asked.first);
+    let mut begun = store.delete_pack(asked).await;
+    let unknown = crate::store::commit::outcome_unknown(&begun);
+    if unknown && let Ok(Some(row)) = store.pack(pack_id).await {
+        let ours = |row: PackRow| row.deletion.is_some_and(|d| d.record == *first);
+        if ours(row) {
+            begun = Ok(Deleting::Begun);
+        }
+    }
+    if !matches!(begun, Ok(Deleting::Begun)) {
+        if !unknown && let Err(e) = store.audit_outcome(first, false).await {
+            tracing::error!("the outcome of a pack's deletion could not be written: {e:#}");
+        }
+        return begun.map(|begun| (begun, None));
+    }
+    let left = finish_deleting(store, dir, pack_id).await.err();
+    if let Some(e) = &left {
+        tracing::error!("pack {pack_id} is deleted, and the next start goes on with it: {e:#}");
+    }
+    Ok((Deleting::Begun, left.map(|e| format!("{e:#}"))))
+}
+
+/// **Steps 2 and 3 of a deletion**, by the pack's row alone, so a start goes on
+/// where a stop left it: the files go, and then the row says "deleted". It
+/// holds no lock of the packs' folder, which a pack in the making may hold for
+/// long: whoever else writes or removes a file of this pack asks its row first,
+/// and that says "deleting".
+async fn finish_deleting(store: &Store, dir: &Path, pack_id: &str) -> anyhow::Result<bool> {
+    remove_files(store, dir, pack_id).await?;
+    store.pack_deleted(pack_id).await
+}
+
+/// Step 2: the pack's file, what stands loose of its runs, and a closed feed's
+/// own file where it went with them.
+pub(crate) async fn remove_files(store: &Store, dir: &Path, pack_id: &str) -> anyhow::Result<()> {
+    let Some(of) = store.to_remove(pack_id).await? else {
+        return Ok(());
+    };
+    let dir = dir.to_owned();
+    let gone = tokio::task::spawn_blocking(move || {
+        Files::of(&dir, &of.agent_id, &of.pack_id).remove_all(true)?;
+        remove_dropped(&dir, &of.agent_id, &of.runs, &of.feeds)
+    });
+    gone.await
+        .map_err(|_| anyhow::anyhow!("a removal did not finish"))??;
+    Ok(())
+}
+
+/// **Step 4 of a deletion**: the agent lets go of the save point that the pack
+/// ended at. Answers whether it did now.
+pub async fn unmark(store: &Store, keeper: &dyn Keeper, row: &PackRow) -> anyhow::Result<bool> {
+    if row.state != PackState::Deleted {
+        return Ok(false);
+    }
+    let agent: AgentId = row
+        .agent_id
+        .parse()
+        .map_err(|_| anyhow::anyhow!("pack {} names no agent", row.pack_id))?;
+    Ok(keeper.let_go(&agent, &row.pack_id).await && store.pack_mark_off(&row.pack_id).await?)
+}
+
+/// **The start's check of every pack** (Spec 7.13): a deletion that a stop cut
+/// off is gone on with, and each sealed pack's file is looked at. One that is
+/// not there, with its runs' own files gone too, raises `pack_missing`. A fault
+/// at one pack is a line of the log, and the others are looked at.
+pub(crate) async fn at_start(
+    store: &Store,
+    dir: &Path,
+    alerts: &Alerts,
+    pace: Pace,
+    stopping: &watch::Receiver<bool>,
+) {
+    let rows = match store.packs_standing().await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::error!("the packs could not be looked at: {e:#}");
+            return;
+        }
+    };
+    for row in rows {
+        if *stopping.borrow() {
+            return;
+        }
+        let name = format!("{}: pack {} ({})", row.agent_id, row.count, row.pack_id);
+        if row.state == PackState::Deleting {
+            match finish_deleting(store, dir, &row.pack_id).await {
+                Ok(_) => tracing::info!("{name}: the deletion that a stop cut off is done"),
+                Err(e) => tracing::error!("{name}: its deletion could not be gone on with: {e:#}"),
+            }
+            continue;
+        }
+        match look(store, dir, &row, pace, stopping).await {
+            Ok(Found::AsBefore) => {}
+            Ok(Found::Back) => tracing::info!("{name}: its file is there again"),
+            Ok(Found::LooseAgain) => tracing::warn!(
+                "{name}: its file was gone or was another, and its runs are read from their own files"
+            ),
+            Ok(Found::Missing) => {
+                tracing::error!("{name}: its file is not there, or is another");
+                missing(alerts, &row);
+            }
+            Err(e) => tracing::error!("{name}: it could not be looked at: {e:#}"),
+        }
+    }
+}
+
+/// **`pack_missing`** (Spec 2.14). It has no options: a person puts the file
+/// back.
+fn missing(alerts: &Alerts, row: &PackRow) {
+    let Ok(agent) = row.agent_id.parse() else {
+        return;
+    };
+    alerts.raise(Failure {
+        raise: Raise {
+            agent,
+            kind: AlertKind::PackMissing,
+            subject: row.pack_id.clone(),
+            summary: format!("Pack {} of old traces is missing", row.count),
+            detail: format!(
+                "The file of pack {} is not in the trace store, or it is another file. The conversations in it cannot be read. Put {}.tar back into this agent's folder of packs, and start Weaver Web again. Nothing was deleted.",
+                row.count, row.pack_id
+            ),
+            first: None,
+            options: Vec::new(),
+            source: "server",
+            once: false,
+        },
+        plane: "admin",
+        principal: "server".to_owned(),
+        outcome: "failed",
+        reason: serde_json::json!({ "pack": row.pack_id }),
+        once_granted: false,
+    });
 }
 
 #[cfg(test)]

@@ -3282,11 +3282,14 @@ written or at the teardown:
   hold, or holds otherwise, or that a pack is sealed to and the agent cannot load. Raised once
   ever for one agent and digest. It blocks nothing and has no options;
 - `pack_missing`: a sealed pack of section 7.13 is not at its place, or its bytes are not the
-  sealed ones, or a loose file beside it is not the one packed. No options: a person puts the file
-  back from a backup. A pack whose loose files still stand never raises it, since those runs are
-  loose again.
+  sealed ones. No options: a person puts the file back from a backup. A pack whose loose files still
+  stand never raises it, since those runs are loose again, and neither does one that a person
+  deletes. A loose file that is not the one packed is `data_at_risk`, as any odd file of the trace
+  store is;
 
-**The last two come with section 7.13's own acts**, whose migration adds them to the kinds.
+**The last two come with section 7.13's own acts**: `pack_missing` with migration `0096`, raised at
+each start that finds the pack missing (a start compares the length, and the job of section 7.13 the
+whole digest), and `save_point_unsure` with the act that compares a load.
 
 ```graph
 node: web-the-not-asked-alert-says-which-bound-passed
@@ -11231,6 +11234,23 @@ things of its own (`src/surfaces/analysis_play_on.rs`):
   then says that this is known once the conversation has ended, and offers nothing. The program's
   reasons have sentences of their own, and one that this page does not know is shown in the
   program's words.
+- **A talk whose save point the agent no longer has is not offered.** The trace names the digest of
+  the save point that the conversation began on, and the agent's state is built on that one again.
+  The page asks the agent for its save points as it is opened, and the press asks once more, before
+  anything is unloaded. Where the listing does not name the digest, or says that its file cannot be
+  loaded, the page says in the place of the offer that the conversation cannot be played on and
+  can still be replayed. The agent lists its save points whether it is loaded or not. An appliance
+  that is not connected lists none, and no replay is offered then either. **Where it is not known,
+  the offer stands and the page says so**, and that the agent refuses where it lacks it: a listing
+  that was cut and does not name the digest, one that was refused or failed, or did not come within
+  5 seconds, or 30 at a press, after which the ask waits no more, a row that does not hold how the
+  conversation began, and a person or an appliance that cannot ask for `list-save-points`. With the
+  last two nothing is asked, so no
+  refusal is recorded of a thing that nobody asked. The ask is the person's, recorded as every
+  listing is. **The agent's own refusal has its sentence too**, and the page does not offer the talk
+  again after it unless a listing names the save point. The unload that comes before a play-on
+  writes a save point of its own, and an agent that keeps only so many may remove the one that was
+  just listed for it. The agent's refusal tells that.
 - **The press takes the grants `replay` and `turn`**, and `unload` where the agent runs.
 - **The message goes only once the agent's `show` says `certified`.** The server asks for it after 3
   seconds, then less often, down to every 30 seconds. The message is then the person's own turn over
@@ -13551,7 +13571,8 @@ break at the lowest line counted. A count that was in a refused write is written
 word, since its row may stand where the commit's answer was lost, and the breaks after it are
 counted by a second one that waits until the first landed. So no break is counted twice. A
 `skipped` or a `gone` that is counted and is not that break is named by no row, so a run holding
-that hole does not pack (section 7.13).
+that hole does not pack. Which runs those are only their files say, and the reader of section 7.13
+reads each run that a count reaches.
 **A catalog that cannot be read ends the admin connection**: at the opening, at a `feed_ask`
 or at an instance, `idle` or `gone` that the catch could not take, the server answers
 `store_unavailable` and closes, and admin-con dials again under its waits. No line was
@@ -13570,8 +13591,10 @@ start: it is set aside, and an alert says so.** A whole line is one that ends in
 In the latest feed a file that holds a whole line that is not taken again, and in an earlier
 feed a file that holds any whole line past its row, has all its bytes past its row's length
 copied into the folder `aside` of the feed's folder before it is cut. A file no row names is
-moved there whole. The name there is `<file>.<Unix seconds>`, never that of a file that
-stands. The copy and the folders are synced, and all that is set aside stands there before
+moved there whole. **One that also holds a line to be taken again is copied there** and stays where
+it is until the copy of those lines stands, below, since no start reads `aside`. The name there is
+`<file>.<Unix seconds>`, never that of a file that stands. The copy and the folders are synced, and
+all that is set aside stands there before
 anything is cut or removed. One `data_at_risk` alert for each feed says what was set aside, "trace
 store set lines aside: {feed}": the byte count, the first five files' names and how many more,
 that nothing was deleted, that no page shows the lines not taken again, and a database restored
@@ -13590,12 +13613,25 @@ feed's fault, said as below. **A folder of a feed that the catalog does not name
 database restored from an older copy leaves, is neither read nor removed; an alert, "trace store
 folders not named", names the first five of a registered agent's, and of any other the log alone
 does. It is judged after the lines are taken again, and a register that does not answer is logged
-and ends no start. **The lines taken again stand in the server's memory alone from the cut to the
-writer's commit**: a server that ends in between loses those that the service no longer holds
-(issue #643). **The catch's first write to a file after a start that faulted keeps the same
+and ends no start. **The lines taken again stand on the drive until the catalog names them**
+(issue #643): before a start cuts or removes a file that holds one of them, it writes them all to
+one copy, `again.ndjson` in the feed's folder, under a second name that is synced and renamed over
+an earlier copy, so a whole copy stands at every moment. The writer removes it after the commit
+that names the last of them, and one that it cannot remove at a later commit, one with no line
+among them. **A start reads the
+copy that an earlier one left** as it reads the feed's files, so what continues the catalog is
+taken from it too, and a new copy holds it. An earlier copy that holds them all stays, and no new
+one is made. A line of the copy that stands among the bytes the catalog names of its file, or
+belongs to what a person dropped or to a packed run, is passed over. **A number that the catalog
+has passed is no proof**, since the service may have said the line gone. A copy that holds any
+other line, or that cannot be read, is set aside as a file is, with the same alert, and the start
+goes on for that feed and every other. Where nothing is taken again, a copy left behind is
+removed. Where the copy cannot be written, nothing is cut or removed, and it is that feed's fault,
+said as below. **The catch's first write to a file after a start that faulted keeps the same
 rule**: the whole lines past the length that the catalog names for the file, in the line's own
 feed, are set aside, with the same alert, before the file is cut back to its row, and where they
-cannot be, nothing is cut or written and the trace store refuses writes, as above. **A file
+cannot be, nothing is cut or written and the trace store refuses writes, as above.
+**A file
 shorter than its row in an agent's latest feed is set back, not lost, where only lines past the
 last line its files hold are missing**: no file holds the catalog's last line, a file whose row
 ends at or below that line is whole, and one whose row ends past it holds every line of its own
@@ -13648,6 +13684,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-start-sets-aside-what-the-catalog-does-not-name
+```
+
+```graph
+node: web-the-lines-taken-again-stand-on-the-drive-until-named
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-lines-taken-again-stand-on-the-drive-until-named
 ```
 
 **The chain is checked, and a break is shown.** The server hashes each line's bytes as
@@ -14066,7 +14112,11 @@ the agent, audited as the other operator writes are:
   answer carries the number that they were told, and another number is asked about anew. From
   before the counting until the drop is done that conversation takes no mark, and a press on it
   says so, 409, so the number still holds then. Where the marks cannot be read, the page says that
-  and asks too. The marks themselves stay.
+  and asks too. The marks themselves stay. **A run whose words a later conversation needs is asked
+  about in the same way**, and the page names those that do (section 7.13). **The drop's own
+  transaction looks again**, as a pack's deletion does: where a conversation began since, or one
+  went on that had not said yet what it stands under, nothing is dropped, 409. It looks also where
+  no program is beside Weaver Web and the person was asked nothing.
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -14355,8 +14405,12 @@ MiB and after each run, and the row says when a
 file is done. A run is read once no line can still come for it (rule 1 below), and what is read
 takes the place of what the row said. A stop begins that file again. **A run whose file cannot be
 read stays unread**, is logged by its number and the kind of the error, and is tried again at the
-next hour. A dropped run cannot be read: its row says that it was dropped and never read, and what
-is known of it comes from the load after it.
+next hour. **The same reading finds out whether each line follows the one before it**, or a
+`skipped` or `gone` break names the hole, as the making of a pack does, and the row keeps the
+answer (`follows`, migration `0097`). A run is read for this alone where breaks that were not kept
+each by itself (section 7.11) reach it and nobody has looked yet. A row whose last line or length
+changes forgets the answer. A dropped run cannot be read: its row says that it was dropped and
+never read, and what is known of it comes from the load after it.
 
 **When a pack may be made.** All of these hold for each run in it:
 
@@ -14367,7 +14421,10 @@ is known of it comes from the load after it.
    run after it. A day is 24 hours. With no `unload` line and no run after it, it waits.
 3. Its file has the length its row says, and no `lost`, `chain` or `twice` break stands on a line
    of it (section 7.11). A `skipped` or `gone` break, a gap and a malformed line do not stop a
-   pack: no later act brings those lines, and the manifest names them.
+   pack: no later act brings those lines, and the manifest names them. **A hole that no break
+   names stops it, and so does a line that does not follow**, found by the reading above. Where
+   breaks that were counted together reach a run, it waits for that reading. A line that came
+   twice and was only counted is not found so: the file holds the first of the two and is whole.
 4. It is not in a pack, and nobody dropped it.
 
 **And the last run in it is the seal's**: a `save_point` of its own stands before its `unload`. A
@@ -14380,6 +14437,29 @@ rules reach.** At most one pack is sealed for an agent in 24 hours. A run that r
 the packs of that branch there: the page says which and why, and a person drops the run, which the
 next pack then names as dropped, or leaves it. **The page names each run that is old enough and not
 packed, with its reason.** A pack never covers up a loss.
+
+**The choice of the next pack** (`src/retention.rs`) reads the catalog and the lengths of the run
+files, and writes nothing:
+
+- **Of more than one branch, the one with the oldest run comes first**, and that pack goes to the
+  newest seal the rules reach. So a branch that was left is packed too, though a newer one gives a
+  pack each day.
+- **A run that made no save point goes with the next seal that comes from it, or from the save point
+  it started from.** So a diagnostic load, a forced unload or a replay that nothing followed goes
+  along with the runs around it. One whose start no run here made goes with the next seal of any.
+- **A run that a rule refuses stops every pack whose runs it led to**, also where it goes into
+  another one itself, since that one's `load` said how it crashed.
+- **Of a replay and the agent's own next load that both say so, the crashed run goes with the
+  agent's own.**
+- **A run that started from a save point follows the last run that made it**, since a run that
+  changed nothing makes the same one again.
+- **Behind a run that was not read yet, or has not ended, nothing is packed**, of any branch: its
+  lines may say that an earlier crashed run goes with it.
+- A dropped run stops nothing and seals nothing.
+
+Each reason is a sentence of its own on the page. A run that goes together with one that is not old
+enough says so by that run's name. The page names a hundred runs at most, first those with a reason
+of their own, since the others wait for them, and says how many more there are.
 
 **One pack is one plain tar file.** It holds `manifest.json` first, then each run's file,
 compressed by itself, under a name that says its feed and its number, since each feed counts its
@@ -14506,7 +14586,7 @@ packed. A test fails where a second place builds the path of a run's file.
 | A line that comes a second time | Compared with the pack, the one piece that holds it |
 | The past talk | Reads the run's last pieces, newest first, within its bounds of 20 turns and 8 MiB unpacked |
 | A person's drop of one run | Refused: the page offers to delete the pack |
-| The trace store page | Shows the run "in pack 3", with the packed size, and a list of packs |
+| The trace store page | Shows the run "in pack 3", and a list of packs with their runs, their size before and after, and their state |
 | The hooks' read of one turn (section 2.17) | Reads through the one function |
 
 **WeaverAnalysis reads no pack.** Weaver Web gives it the plain bytes of each whole run through the
@@ -14524,9 +14604,36 @@ with it. It is written in this order:
 | 3 | **One transaction:** the row says "deleted", and that the mark at the agent is still to go, and the audit has its outcome | The mark | Goes on with step 4 |
 | 4 | The mark is taken off once the agent is connected, and the row says so | Nothing | Nothing |
 
+The act is `trace_pack_delete` in the audit, and the columns are migration `0096`'s
+(`src/surfaces/packs.rs`, `src/packing.rs`). It takes a sealed pack, or one that is missing, and
+no other. It needs no lock of the packs' folder, which the making of another pack may hold for long:
+whoever else writes or removes a file of a pack asks its row first. A file that cannot be removed
+leaves the row "being deleted", the page says so, and the next start goes on. **Step 4 waits for the
+agent's ask, as the making of packs does.** Until then the page says of a deleted pack that the
+agent still keeps its save point, and that letting go of it needs a newer agent.
+
+**Nothing is recorded or deleted before the person was told what goes**: how many runs the pack
+holds and which is the first and the last, how many of their turns are marked, whether its file is
+missing, and which later conversations need it. The answer carries a word for just that, and where
+it is no longer so the person is asked anew. From before the counting until the deletion is done its
+runs take no mark. **Step 1 looks again, inside its transaction**: where the pack's row was told
+since that its file is missing or there again, where a conversation began, or where one went on that
+had neither opened its instructions nor begun a turn, nothing is deleted, 409, and the page says so
+with the outcome `failed`. **It reads the row and not the file**, as the question did, so a file
+that went and that no check has seen yet stops no deletion: its person asked for it to go. What
+begins after step 1 began after the deletion.
+
 **A pack may hold the run whose `load` carries a prompt that later runs stand under.** Without it no
 turn of those runs can be replayed. So the page that deletes a pack, or drops such a run, says so
-first and names the later runs.
+first and names the later runs, twenty at most and how many more there are. **The analysis program
+says which they are** (section 7.14): it is asked once of the later conversations that are to stay,
+and it tells of each under which runs' words it opened. The newest are looked at first, up to 200
+of them and 64 MiB in all, and the page says where some were not looked at, or where the program
+gave no answer. With no program beside Weaver Web nothing can be replayed, so nothing is said.
+
+**The hash of the last line of a run that went with its pack stays on its row**
+(`dropped_last_hash`), since such a run may have no `end`. A start takes that line as held, so it
+never sets an open feed back below lines that a person deleted.
 
 From step 1 no reader opens the pack, and the page says "being deleted". **To every reader the runs
 of a deleted pack are dropped runs** (section 7.11): their rows stay, with who and when, no start
@@ -14593,14 +14700,18 @@ was dropped or whose pack was deleted, so neither brings a warning.
 
 A load from an older save point is no warning: the page shows the new branch.
 
-**The two settings** stand under "Data retention", on the agent's page and at an agent's creation.
+**The two settings** stand under "Data retention", on the agent's trace store page and at an
+agent's creation.
 **This document's election of 2026-12-29: an `operator` holder on the agent sets both, and sets and
 removes a person's mark.**
 
 - **"Pack traces older than"**, in days, off until set, one row for each agent with a version
-  and who set it. It never leaves Weaver Web. Before it is set on, the page says what will
-  happen: how many runs, how large, and what the first pack ends at. Off again stops new packs
-  and unpacks nothing.
+  and who set it (`trace.retention`, migration `0095`). It never leaves Weaver Web. **It is set on
+  in two steps**: a person writes the days, and the page says what the next pack would hold, how
+  many runs, how large and the save point it ends at, with each run that stays and why. Then one
+  button sets those days. **Where the agent cannot keep a save point the button is disabled**, a
+  time posted all the same is refused, and the page says "needs a newer agent", so no setting
+  stands that does nothing. Off is taken for every agent. It stops new packs and unpacks nothing.
 - **"Save points to keep on the agent"** lives with the agent. Weaver Web shows the number
   admin answers, with its time, and asks for a change. Where the agent is away, the page shows
   the last answer as old, and a change is refused with "the agent is not connected". Nothing is
@@ -14758,6 +14869,30 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-packed-run-is-read-from-its-pack
+
+node: web-the-next-pack-goes-from-seal-to-seal-on-one-branch
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-next-pack-goes-from-seal-to-seal-on-one-branch
+
+node: web-the-days-before-a-pack-are-an-operators
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-days-before-a-pack-are-an-operators
+
+node: web-a-pack-is-deleted-whole-by-a-person
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-pack-is-deleted-whole-by-a-person
 
 node: web-a-stop-while-a-pack-is-made-loses-no-line
 kind: assertion
@@ -18532,6 +18667,7 @@ ran.
 | a line is acknowledged only once it is written, synced and named by the feed's catalog row, as received with a newline, one file per run and one for the feed's own lines, the run's row keeping its `run` line's buffer and setting, its first `prev`, and its `end`'s reason and hash; an event enters the window live; a new connection is named the instance last caught and the highest line stored (section 7.11) | `a_line_is_acknowledged_only_once_written_synced_and_named` in `src/link/catch_tests.rs`: skip the catalog's commit in `link::catch::write`, and `feed_stored` comes with the row naming no line; leave the event out of what `Catch::line` answers, and the window holds none (each measured 2026-12-20); end to end in `admin_con_reports_taken_for_what_the_catch_stored`, admin-con against the fake service serving the I01 row, the service hearing `taken` 4 once the catalog names line 4 |
 | at the server's start the lines synced past the catalog are named where their numbers and chain continue it, a run's file no row names among them, and a file that also holds a line past a skip is set aside whole (section 7.11) | `at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut` in `src/link/catch_tests.rs`: skip taking the lines read again in `Catch::open_inner`, and the feed stays at line 3; take the partial last line as whole in `whole_lines`, and line 7, whole JSON with no newline, is named (each measured 2026-12-20) |
 | no whole line that the catalog does not name is destroyed at a start: in an earlier feed every one past its row, and in the latest feed every file holding one that does not continue, is set aside with one alert for the feed and no break, once; lines that continue are taken again past the catch's bounds; half a line, an empty file and what a drop left set nothing aside; a set-aside that fails cuts and removes nothing, a cut that fails keeps no line from being taken again and makes one copy, a folder that no row names is said and left, a register that does not answer ends no start, and the first write after a start that faulted keeps the same rule by the catalog's length for the line's own feed (section 7.11) | `src/link/catch_tests.rs`: `at_start_an_earlier_feeds_lines_past_its_catalog_are_set_aside_once`, `at_start_a_line_that_does_not_continue_is_set_aside`, `at_start_lines_that_continue_and_half_a_line_set_nothing_aside`, `at_start_a_set_aside_that_fails_cuts_nothing`, `at_start_the_lines_taken_again_are_not_held_to_the_bound`, `a_feed_that_faulted_at_start_is_cut_back_to_its_rows_before_a_write`, `a_line_that_waits_past_its_feed_is_written_after_the_lines_stored`, `at_start_a_file_that_cannot_be_cut_keeps_no_line_from_being_taken_again`, `at_start_a_cut_that_fails_again_makes_no_second_copy`, `at_start_a_feeds_folder_that_no_row_names_is_said_and_left`, `at_start_a_register_that_does_not_answer_loses_no_line_taken_again` and `a_feeds_close_takes_its_own_file_once_every_run_is_dropped`, each naming its perturbation |
+| the lines a start takes again stand on the drive, in the feed's files or in one whole copy, until the catalog names them: through a database that refuses and an orderly stop, and through starts killed between their writes; a line of the copy that its file holds as the catalog names it is passed over, a copy that cannot be read or holds another line, one said gone among them, is set aside with its alert and stops no feed, and where the copy cannot be written nothing is cut (section 7.11) | `src/link/catch_tests.rs`: `the_lines_taken_again_outlast_a_refusing_database_and_a_stop`, `a_file_set_aside_stands_until_its_lines_are_copied`, `starts_killed_between_their_writes_lose_no_line_taken_again`, `a_copy_left_behind_gives_only_what_the_catalog_lacks`, `a_copy_whose_lines_were_said_gone_is_set_aside`, `a_copy_that_cannot_be_read_is_set_aside_and_stops_no_feed`, `where_the_copy_cannot_be_written_nothing_is_cut` and `a_copy_that_could_not_be_removed_goes_at_a_later_commit`, each naming its perturbation |
 | a catalog that cannot be read ends the admin connection `store_unavailable`, and the next one carries the feed (section 7.11) | `a_catalog_that_cannot_be_read_ends_the_connection` in `src/link/catch_tests.rs`: keep the connection where `feed_next` fails, or where a report is refused, and no refusal comes |
 | one `idle` of a feed and at most 1024 breaks of an agent wait for the writer, the breaks past them counted and said in one break, a batch put back keeping the newer `idle` and its own count word for word, the newer count waiting behind it (section 7.11) | `one_idle_of_a_feed_waits_while_the_store_refuses` and `breaks_past_the_bound_are_counted_and_said_as_one` in `src/link/catch_tests.rs`, `a_batch_put_back_keeps_one_idle_and_its_count_word_for_word` in `src/link/catch.rs`, each naming its perturbation |
 | every break is kept as a catalog row and a window mark with its sentence: a `prev` that is not the last line's hash, a `gap` under each setting, a `malformed`, the same number with different bytes (its length and sha256 kept, the first held standing), and a `gone` past the lines held; the same bytes again are no break (section 7.11) | `every_break_is_kept_and_said` in `src/link/catch_tests.rs`: skip the chain's check in `Catch::line`, and the chain's break is missing; keep no break for a line that came twice with other bytes, and that break is missing (each measured 2026-12-20) |
@@ -18652,15 +18788,18 @@ ran.
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
 | the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit; `a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes`, hand over the whole file, leave the folder, take the answer of a record that was cut, or wait for a program that never opens the pipe |
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, one that was not kept is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file, or forget the place where the cutting failed; `a_line_that_was_not_kept_is_not_read_though_its_cutting_failed`, read a file whose last line is whole as it stands, or write the newline with the line; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
+| the next pack of an agent goes from seal to seal on one branch, the one with the oldest run first: a crashed run goes with the run whose `load` said so and with no other, a run without a save point with the next seal of its branch, and a run that is broken, unread, with a hole that no break names, of another length or not old enough stops its branch there, each one that is old enough named with its reason (section 7.13) | `src/retention_tests.rs`: `a_pack_goes_from_seal_to_seal`, `each_branch_is_packed_to_its_own_seal`, `a_crashed_run_goes_with_the_run_that_said_so`, `a_run_without_a_save_point_goes_with_the_runs_around_it`, `a_run_that_cannot_be_packed_stops_its_branch` and `the_runs_that_others_wait_for_are_named_first`; `src/packing_tests.rs`: `a_run_whose_breaks_were_counted_is_read_before_it_is_packed`, each naming its perturbations |
+| the days before a pack are an `operator` holder's, set in the admin writes' order and only for an agent that can keep a save point; the page says what the next pack would hold before they are set (section 7.13) | `src/retention_tests.rs`: `the_page_says_what_a_time_would_pack` and `the_days_are_an_operators`, each naming its perturbations |
 | a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
+| a pack is deleted whole by an `operator` holder, in the admin writes' order and only once they were told what goes with it: from its first step no reader opens it and its runs are dropped ones, a stop after any step is gone on with at the next start, which reports no loss and sets no feed back below what was deleted, and a pack whose file is missing is said, raises `pack_missing` and can be deleted too (section 7.13) | perturbations in `src/packs_tests.rs`: `a_pack_is_deleted_once_its_person_was_told`, `a_stop_in_a_deletion_is_gone_on_with`, `a_grant_that_ended_deletes_no_pack`, `a_missing_pack_is_said_and_can_be_deleted`, `a_pack_goes_only_as_its_person_was_told` and `a_deleted_packs_last_line_is_held_at_the_start`; and in `src/analysis_plan_tests.rs` `what_a_later_conversation_needs_is_said_before_it_goes` and `a_conversation_that_begins_after_the_question_stops_the_drop`, each naming its own |
 | a stop after any step of a pack's making loses no line and is gone on with, a pack that cannot be made leaves its runs loose, the reason without a word of a run, and no file but one that may hold the only whole copy of a run, a damaged run is not packed, one hand is at an agent's packs at a time, and the loose files go only for a pack that is whole, each at the length that was packed (section 7.13) | perturbations in `src/packing_tests.rs`: `a_stop_after_any_step_is_gone_on_with`, take no notice of a file that was renamed, or name no run's row; `a_pack_that_cannot_be_made_says_why_and_leaves_the_runs`, follow no line's hash, look at no line's number, or leave the files; `the_loose_files_go_for_a_whole_pack_alone`, read no SHA-256, or remove a file of another length; `a_second_try_leaves_a_sealed_pack_alone`, remove the files before the row is looked at; `a_run_of_no_lines_is_packed`, open the file of every run; `a_pack_that_is_not_there_gives_its_runs_back`, take a loose file by its length alone, leave a file that is another, or refuse a pack that step 7 was done for; `a_pack_that_is_not_made_costs_no_line`, take every file for one that is not needed, or for one that is; `one_hand_is_at_an_agents_packs_at_a_time`, take the folder without its lock; `a_runs_numbers_and_its_last_line_are_followed`, follow the next number alone, take one too low, look at no hole, or name no hash after the run; `a_stop_is_heard_in_the_first_run`, open every run's file before the first is read, or count a run's bytes with no look at the stop; and `an_open_run_and_a_broken_one_are_not_begun`, begin either; `a_lock_let_go_is_free_while_a_copy_of_its_file_is_open` in `src/packing.rs`: let the lock go by a close alone |
 | a replay's stream is the program's own, up to its turn and no further, under a name drawn for it alone, its size and digest are of the bytes that cross in parts of 1 MiB, and none of its words stand on a disk, in a log or in an error (section 7.15) | perturbations in `src/replay_stream_tests.rs`: `a_stream_is_made_up_to_its_turn`, hand the conversation over alone, draw no name, take one turn more, name the digest of other bytes, or write the text where the stream is logged; `a_stream_that_is_not_made_says_why`, read a turn's number where there is none; and `a_stream_is_cut_as_the_link_says`, cut parts of another size |
 | a replay crosses the link one part at a time (section 7.16): the ask names the stream's size and digest, a part goes only once the count before it is held, a `show` goes between two parts, a count that no part made closes the connection, and nothing is owed after the answer | perturbations: in `src/replay_ask_tests.rs` `the_parts_go_one_at_a_time`, take a count that no part made, send two parts at once, send the first part again, or name another digest, and `an_answer_that_is_none_is_followed`, keep the stream after its answer; and in `src/link/replay_crossing.rs` `a_part_held_too_late_gets_no_other`, leave the time unread |
 | a replay is asked as the link says (section 7.16): only of an admin-con that stated `replay` and whose ceiling and the person's grant hold the line, with the run, the turn, the bytes and the digest beside its first record and none of its words, `replaying` taken only where it names what was sent, the same stream once more after `not_started` and one made anew after a refusal of the stream, what the root program says beside its word in no alert, a lost answer settled by the agent's next `show`, and the word given to an unedited `operator` alone (section 2.13) | perturbations: in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, name another digest in the record; `a_replay_is_not_asked_where_none_can_be`, ask an admin-con that did not state the word; `a_replay_is_not_begun_without_its_grant`, leave the grant to the ask; `an_answer_that_names_another_replay_is_not_taken`, take any `replaying`; `an_answer_that_is_none_is_followed`, ask no second time, read a lost answer as a refusal, take any replay that stands for ours, take no unload or any run's for the replay's, or make a stream with no plan; and `a_stream_that_was_refused_is_made_anew`, send the same stream again, keep the refusal's `stderr`, or leave out the name of the replay that stands; in `src/surfaces/analysis_replay.rs` `every_answer_is_read_as_the_link_says`, read `unknown` as a refusal, or `not_started` as lost; in `src/replay_ask.rs` `an_answer_says_whether_a_replay_stands`, read a member that does not read as none; and in `src/verbs_tests.rs` `the_plain_forms_never_offer_or_take_the_loops_lines`, count the line among the plain verbs, and in `src/store/identity_tests.rs` `the_unedited_operator_gains_a_replays_line_and_an_edited_one_is_left`, give the word to a narrowed or a widened `operator` |
 | one replay is made at a time in the whole server (section 7.16): a second is told so whichever agent it is for, and the place is free after the answer | perturbations: in `src/replay_ask.rs` `one_replay_has_the_place`, give a place for each agent, or give none back; and in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, keep the place |
 | a person asks for a replay on a page, is told first that the agent is unloaded, reads each step once it happened and how the replay ended, and loads the agent again on a press of its own; nothing is unloaded for a turn that cannot be replayed, the conversation in progress is replayed once its trace has its end, no press stops a replay that its page did not show, and no message is offered while a replay stands (sections 6.8 and 7.16) | perturbations: in `src/replay_page_tests.rs` `a_replay_is_asked_followed_and_the_agent_loaded_again`, count any session's turn, take no outcome from the trace, send the page again where nothing changed, leave Talk its composer, load without the unload, forget the outcome at the unload, or leave the page of Talk without its composer once the replay is gone; `nothing_is_replayed_where_the_agent_stays_up`, go on after an unload that stopped, offer the button without the grant of the replay or of the unload, or take the press without the unload's; `the_conversation_in_progress_can_be_replayed`, refuse every trace with no end, wait for none after the unload, or let any open trace through; `an_old_page_stops_no_replay`, unload whatever stands for a new replay, or for a load whose page showed another, answer a double press with a refusal, load without the grant, or ask no `show` when the page is opened; `what_the_last_acts_came_to_is_told_as_it_was`, keep a failed load on the page once the agent runs or tell it again after the next unload, tell a load that went through after a later one, begin a replay while the agent is being loaded, tell the outcome before as the last one's, take no line after the unload, or count each closed turn as one more; `a_page_of_an_agent_that_was_down_unloads_nothing`, unload whatever the press says, or leave out that the appliance is away; and in `src/surfaces/analysis_replaying.rs` `every_outcome_has_its_sentence`, read one that could not be judged as a difference |
-| a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; `a_marks_answer_offers_no_message_that_nobody_wrote`, offer it by the turn's place alone; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
+| a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_whose_save_point_is_gone_is_not_offered`, ask for no listing, or none at a press, take a cut one for whole, take a file that cannot be loaded for one that can, ask though the role does not carry it, or offer the talk again after the agent refused it; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; `a_marks_answer_offers_no_message_that_nobody_wrote`, offer it by the turn's place alone; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
 | a replay stands under the conversation that it was made from and under no other, with what the analysis program says that it came to and no word that it wrote; one that has not ended is not judged, and past three the page says where the older ones are (section 6.7) | perturbations: in `src/replay_under_tests.rs` `a_replay_stands_under_its_conversation`, list the replays under every conversation, judge one that has not ended, keep a dropped one, take one that played on, say nothing of the older ones, or hand the program the conversation first; and in `src/surfaces/analysis_replayed.rs` `every_state_has_its_sentence`, read one that could not be judged as a difference, or say nothing of one that nothing ties |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
 | a program's game is listed as the analysis program reads it, to who may read its agent alone, and a talk that is none, was removed or could not be read is counted and not drawn (section 6.9, `web-a-game-is-listed-as-the-analysis-program-reads-it`) | `a_game_is_listed_as_the_program_reads_it` and `a_second_game_and_a_played_on_one_are_read` in `src/benchmarks_tests.rs`, each fault planted and measured 2026-12-31: a talk whose trace was removed not counted as such; a talk that is no game not counted; a game broken off said to be done; one that missed its task said to be done; a refused message that makes a talk; the games of any agent listed; or a second game in a talk read into the first |

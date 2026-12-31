@@ -1,6 +1,7 @@
 //! **The reader of old traces** (Spec 7.13: "Old traces are read once"). A
 //! finished run whose row is unread has its file read line by line, and what
-//! its lines say takes the place of what the row said.
+//! its lines say takes the place of what the row said. So has one of which
+//! nobody knows whether each line follows the one before it.
 //!
 //! One task for the server, at its start and once an hour, one file at a
 //! time, at low speed: a pause after each step of lines and after each run,
@@ -16,6 +17,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::sync::watch;
 
+use crate::packing::Seen;
 use crate::run_bytes::{RunBytes, RunReader};
 use crate::store::Store;
 use crate::store::catch::UnreadRun;
@@ -88,7 +90,7 @@ pub(crate) async fn pass(
             return;
         }
         let bytes = RunBytes::loose(dir, &run.agent_id, &run.feed_id, run.run_n);
-        let (facts, points) = match read(bytes, &run, pace, stopping).await {
+        let (facts, points, follows) = match read(bytes, &run, pace, stopping).await {
             Ok(Some(read)) => read,
             Ok(None) => return,
             Err(e) => {
@@ -101,7 +103,7 @@ pub(crate) async fn pass(
                 continue;
             }
         };
-        if let Err(e) = store.keep_read(&run, &facts, &points).await {
+        if let Err(e) = store.keep_read(&run, &facts, &points, follows).await {
             // The error's code alone: its text is not known to be free of
             // what was written.
             let code = e
@@ -131,6 +133,7 @@ struct Scan {
     last_n: u64,
     facts: RunFacts,
     points: Vec<Point>,
+    seen: Seen,
 }
 
 impl Scan {
@@ -143,6 +146,7 @@ impl Scan {
             last_n: run.last_n,
             facts: RunFacts::default(),
             points: Vec::new(),
+            seen: Seen::before(run.run_n, &run.first_prev, run.holes.clone()),
         })
     }
 
@@ -161,6 +165,7 @@ impl Scan {
             }
             passed += read;
             self.left = self.left.saturating_sub(read);
+            self.seen.take(&self.line);
             self.take();
         }
         Ok(true)
@@ -189,18 +194,19 @@ impl Scan {
     }
 }
 
-/// The run's whole file, a step at a time on a blocking thread; none where
-/// the server stops first.
+/// The run's whole file, a step at a time on a blocking thread, and whether its
+/// lines follow each other; none where the server stops first.
 async fn read(
     bytes: RunBytes,
     run: &UnreadRun,
     pace: Pace,
     stopping: &mut watch::Receiver<bool>,
-) -> io::Result<Option<(RunFacts, Vec<Point>)>> {
+) -> io::Result<Option<(RunFacts, Vec<Point>, bool)>> {
     // A run none of whose lines were kept has no file to open.
     if run.file_bytes == 0 {
-        return Ok(Some(Default::default()));
+        return Ok(Some((RunFacts::default(), Vec::new(), true)));
     }
+    let (last_n, last_hash) = (run.last_n, run.last_hash.clone());
     let run = run.clone();
     let mut scan = blocking(move || Scan::open(&bytes, &run)).await?;
     loop {
@@ -212,7 +218,8 @@ async fn read(
         .await?;
         scan = next;
         if done {
-            return Ok(Some((scan.facts, scan.points)));
+            let follows = scan.seen.end(last_n, last_hash.as_ref()).is_ok();
+            return Ok(Some((scan.facts, scan.points, follows)));
         }
         #[cfg(test)]
         if let Some(paused) = pace.paused {

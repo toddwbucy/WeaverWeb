@@ -154,6 +154,17 @@ pub(crate) fn loose_digest(
     }
 }
 
+/// **The length of a run's own file as it stands**, none where that cannot be
+/// told.
+pub(crate) fn loose_length(
+    dir: &Path,
+    agent_id: &str,
+    (feed_id, run_n): (&str, u64),
+) -> Option<u64> {
+    let file = std::fs::metadata(run_file(dir, agent_id, feed_id, run_n));
+    file.ok().map(|file| file.len())
+}
+
 /// **The own file of a run that a pack holds is removed** and its folder
 /// synced, only where it is `length` long as the packed copy is. One of
 /// another length is kept, and the catch's start says so.

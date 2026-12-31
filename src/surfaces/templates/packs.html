@@ -1,0 +1,21 @@
+{#- **The packs of old traces** (Spec 7.13), the latest first. A deletion is a
+    plain form, whose first answer says what goes with the pack. -#}
+<section class="pane" id="packs">
+  <header><h2>Packs</h2><span class="backing built">built</span><span class="source">the catch's catalog</span></header>
+  {%- if more > 0 %}
+  <div class="body"><p class="note">{{ more }} earlier packs are not shown.</p></div>
+  {%- endif %}
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Pack</th><th>Runs</th><th>Before</th><th>Packed</th><th>Sealed</th><th>State</th>{% if operator %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {%- for pack in packs %}
+    <tr><td>{{ pack.count }}</td><td>{{ pack.runs }}</td><td>{{ pack.plain }}</td><td>{{ pack.packed }}</td><td>{{ pack.sealed }}</td><td>{{ pack.says }}</td>
+      {%- if operator %}<td>{% if pack.stands %}<form method="post" action="/agents/{{ agent_id }}/trace/pack"><input type="hidden" name="pack" value="{{ pack.pack_id }}"><button type="submit" class="verb">Delete pack {{ pack.count }}</button></form>{% endif %}</td>{% endif -%}
+    </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  <footer>The file of a pack is named by its number in the trace store. A deletion removes the file and keeps the rows of its runs.</footer>
+</section>

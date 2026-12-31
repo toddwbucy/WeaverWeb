@@ -2964,7 +2964,8 @@ async fn eventually(what: &str, cond: impl Fn() -> bool) {
 /// `Store::take_own_file`, leave out the check that every run is dropped:
 /// feed 2's own file is then taken with its run kept. And in
 /// `recover_feed`, set aside a closed feed's own file a drop left: the folder
-/// `aside` then holds it.
+/// `aside` then holds it. And in `only_in_the_copy`, look for a dropped line
+/// as for any other: `aside` then holds the copy of the lines taken again.
 ///
 /// conforms: web-a-dropped-runs-file-is-gone-by-its-row
 #[tokio::test]
@@ -3025,13 +3026,17 @@ async fn a_feeds_close_takes_its_own_file_once_every_run_is_dropped() {
     assert_eq!(after.own_dropped, None);
     assert!(kept.exists());
 
-    // A closed feed's own file a removal left: cut at the next start.
+    // A closed feed's own file a removal left: cut at the next start. A copy
+    // of its lines and the dropped run's goes with it, unread by anyone.
     append(&own, &with_newlines(&one[..1]));
+    let copy = rig.file(&first.feed_id, "again.ndjson");
+    std::fs::write(&copy, with_newlines(&one)).unwrap();
     let _started = start_on(&rig, crate::traceview::TraceViews::new())
         .await
         .unwrap();
     assert_eq!(std::fs::metadata(&own).unwrap().len(), 0);
     assert!(aside(&rig, &first.feed_id).is_empty());
+    assert!(!copy.exists());
     assert!(rig.breaks(&first.feed_id).await.is_empty());
 }
 
@@ -3148,11 +3153,19 @@ async fn the_writer_closes_a_drops_record_it_refuses_or_does_not_take() {
             .unwrap()
     };
 
+    let asked = |first: &str| crate::store::catch::Dropping {
+        feed_id: row.feed_id.clone(),
+        run_n: 2,
+        session_id: 0,
+        person: person.clone(),
+        first: first.to_owned(),
+        told: None,
+    };
     // No session stands under session 0: refused in the transaction.
     let catch = rig.lab.listener.catch().unwrap();
     let first = first_of().await;
     let answered = catch
-        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first)
+        .drop_run(&rig.karl.id, asked(&first))
         .await
         .unwrap()
         .await
@@ -3171,14 +3184,14 @@ async fn the_writer_closes_a_drops_record_it_refuses_or_does_not_take() {
     let (stopping, _tasks) = start_on(&rig, windows.clone()).await.unwrap();
     let first = first_of().await;
     let queued = stopping
-        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first)
+        .drop_run(&rig.karl.id, asked(&first))
         .await
         .unwrap();
     windows.stop();
     assert!(queued.await.is_err(), "the answer is dropped");
     assert_eq!(outcome(first).await.as_deref(), Some("failed"));
     let refused = stopping
-        .drop_run(&rig.karl.id, &row.feed_id, 2, 0, &person, &first_of().await)
+        .drop_run(&rig.karl.id, asked(&first_of().await))
         .await;
     assert!(
         refused
@@ -4105,7 +4118,7 @@ async fn an_older_making_read_later_takes_the_row() {
         assert!(
             rig.lab
                 .store
-                .keep_read(&run, &facts, &points)
+                .keep_read(&run, &facts, &points, true)
                 .await
                 .unwrap()
         );
@@ -4224,15 +4237,39 @@ async fn a_row_changed_under_the_reader_is_not_written() {
     let mut grown = run.clone();
     grown.file_bytes -= 1;
     for stale in [moved, grown] {
-        assert!(!rig.lab.store.keep_read(&stale, &facts, &[]).await.unwrap());
+        assert!(
+            !rig.lab
+                .store
+                .keep_read(&stale, &facts, &[], true)
+                .await
+                .unwrap()
+        );
         assert_eq!((said(&rig).await, listed(&rig).await), before);
     }
-    assert!(rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
-    assert!(!rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
+    assert!(
+        rig.lab
+            .store
+            .keep_read(&run, &facts, &[], true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !rig.lab
+            .store
+            .keep_read(&run, &facts, &[], true)
+            .await
+            .unwrap()
+    );
     // Dropped after it was listed.
     forget(&rig).await;
     mark_dropped(&rig, &run.feed_id, run.run_n).await;
-    assert!(!rig.lab.store.keep_read(&run, &facts, &[]).await.unwrap());
+    assert!(
+        !rig.lab
+            .store
+            .keep_read(&run, &facts, &[], true)
+            .await
+            .unwrap()
+    );
 }
 
 /// **A stop in the middle of a run leaves it unread** (Spec 7.13), and does
@@ -4867,6 +4904,350 @@ async fn at_start_the_lines_taken_again_are_not_held_to_the_bound() {
     assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..5]));
 }
 
+/// The rig's agent with lines 1 to 3 of `lines` stored, and lines 4 and 5
+/// written to the run's file and named by no row, as a restored database
+/// leaves them: the feed's row and the run's file.
+async fn two_past_the_catalog(rig: &mut Rig) -> (Vec<Vec<u8>>, FeedRow, PathBuf) {
+    let bodies = [feed(I01), RUN.into(), event(1), event(2), event(3)];
+    let lines = chain(1, ZEROS, &bodies);
+    let row = store_lines(rig, &lines[..3]).await;
+    let two = rig.file(&row.feed_id, "run-2.ndjson");
+    append(&two, &with_newlines(&lines[3..5]));
+    (lines, row, two)
+}
+
+/// Poll until the copy of the lines taken again is gone.
+async fn copy_gone(rig: &Rig, feed_id: &str) {
+    let copy = rig.file(feed_id, "again.ndjson");
+    let until = tokio::time::Instant::now() + SOON;
+    while copy.exists() {
+        assert!(tokio::time::Instant::now() < until, "the copy stands");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// **The lines taken again stand on the drive until the catalog names them**
+/// (Spec 7.11; issue #643): the database refuses, so the writer cuts the
+/// run's file back at each try; the server stops in order; and the next start,
+/// the database back, names both lines, once, and removes the copy.
+///
+/// Perturbations: in `recover_feed`, keep no copy; in `write`, remove it
+/// before the commit. The two lines then stand nowhere after the stop.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn the_lines_taken_again_outlast_a_refusing_database_and_a_stop() {
+    let Some(mut rig) = rig().await else { return };
+    let (lines, row, two) = two_past_the_catalog(&mut rig).await;
+    let copy = rig.file(&row.feed_id, "again.ndjson");
+    let refused = refuse_commits(&rig, &row.feed_id, 0.0).await;
+    let windows = crate::traceview::TraceViews::new();
+    let (catch, tasks) = start_on(&rig, windows.clone()).await.unwrap();
+    assert!(
+        alert(&rig.lab, &rig.karl.id, "trace store refuses writes")
+            .await
+            .is_some(),
+        "the writer never tried"
+    );
+    windows.stop();
+    let until = tokio::time::Instant::now() + SOON;
+    while !catch.writer_ended(&rig.karl.id) {
+        assert!(tokio::time::Instant::now() < until, "the writer goes on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop((catch, tasks));
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..3]));
+    assert_eq!(std::fs::read(&copy).unwrap(), with_newlines(&lines[3..5]));
+    take_commits(&rig, &refused).await;
+    let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 5 named", |r| r.last_n == 5).await;
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..5]));
+    copy_gone(&rig, &row.feed_id).await;
+    assert!(aside_alerts(&rig).await.is_empty());
+    assert!(rig.breaks(&row.feed_id).await.is_empty());
+}
+
+/// One start for each of `points`, killed there.
+async fn killed_at(rig: &Rig, points: &[&'static str]) {
+    use super::catch::DIE_AT;
+    for point in points {
+        DIE_AT.with(|d| d.set(Some(point)));
+        let killed = async {
+            while DIE_AT.with(|d| d.get()).is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            _ = start_on(rig, crate::traceview::TraceViews::new()) => panic!("{point}: went on"),
+            killed = tokio::time::timeout(SOON, killed) => killed.unwrap(),
+        }
+    }
+}
+
+/// **A start that is killed between its writes, and the next one too, loses
+/// no line** (Spec 7.11; issue #643): the copy that a start writes over an
+/// older one holds every line of it that the catalog lacks, and a whole copy
+/// stands at every moment. Line 6 comes to the run's file once lines 4 and 5
+/// stand in the copy alone, so a new copy is made.
+///
+/// Perturbations: in `recover_feed`, take no line from the copy that stands;
+/// in `keep_again`, write over the copy that stands in place of a second
+/// name. The lines are then lost.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn starts_killed_between_their_writes_lose_no_line_taken_again() {
+    let Some(mut rig) = rig().await else { return };
+    let (mut lines, row, two) = two_past_the_catalog(&mut rig).await;
+    killed_at(&rig, &["part", "copy", "cut"]).await;
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..3]));
+    lines.push(line(6, &sha256_hex(&lines[4]), &event(4)));
+    append(&two, &with_newlines(&lines[5..6]));
+    killed_at(&rig, &["part", "part", "copy", "cut", "cut"]).await;
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..3]));
+    let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..6]));
+    copy_gone(&rig, &row.feed_id).await;
+    assert!(!rig.file(&row.feed_id, "again.ndjson.part").exists());
+    assert!(aside_alerts(&rig).await.is_empty());
+}
+
+/// **A number that the catalog has passed names no line** (Spec 7.11): lines 4
+/// and 5 stand in the copy alone, the start cannot make the feed's next copy,
+/// and the service, which holds neither, says them gone and brings line 6. The
+/// next start sets the copy aside with its alert.
+///
+/// Perturbation: in `only_in_the_copy`, pass over each line of a number below
+/// the run's last. The copy is then removed, and the lines stand nowhere.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn a_copy_whose_lines_were_said_gone_is_set_aside() {
+    let Some(mut rig) = rig().await else { return };
+    let (lines, row, _) = two_past_the_catalog(&mut rig).await;
+    killed_at(&rig, &["cut"]).await;
+    let catch = rig.lab.listener.catch().unwrap();
+    catch.gone(&rig.karl.id, I01, 6).await.unwrap();
+    let six = line(6, &sha256_hex(&lines[4]), &event(4));
+    catch.line(&rig.karl.id, I01, 6, six).await.unwrap();
+    rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+    let held = [("again.ndjson".to_owned(), with_newlines(&lines[3..5]))];
+    assert_eq!(aside(&rig, &row.feed_id), held);
+    assert_eq!(aside_alerts(&rig).await.len(), 1);
+    assert!(!rig.file(&row.feed_id, "again.ndjson").exists());
+}
+
+/// **A line of a copy that the catalog names by now is passed over** (Spec
+/// 7.11), as after a stop between the commit and the copy's removal: the
+/// line after it is taken again, and a copy with nothing else is removed, in
+/// an earlier feed too, with no alert. A copy that holds another line is set
+/// aside first, and the line that continues is taken from it all the same.
+///
+/// Perturbation: in `only_in_the_copy`, read no file. Both copies are then
+/// set aside with an alert. Answer false: the odd line is destroyed.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn a_copy_left_behind_gives_only_what_the_catalog_lacks() {
+    let Some(mut rig) = rig().await else { return };
+    let bodies = [feed(I01), RUN.into(), event(1), END.into()];
+    let old = store_lines(&mut rig, &chain(1, ZEROS, &bodies)).await;
+    let left = rig.file(&old.feed_id, "again.ndjson");
+    std::fs::write(&left, with_newlines(&chain(1, ZEROS, &bodies)[2..])).unwrap();
+    rig.instance(I02).await;
+    let bodies = [feed(I02), RUN.into(), event(1), event(2), event(3)];
+    let now = chain(1, ZEROS, &bodies);
+    for (i, bytes) in now.iter().take(3).enumerate() {
+        rig.send(I02, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I02, 3).await;
+    let latest = rig.feed().await.feed_id;
+    let copy = rig.file(&latest, "again.ndjson");
+    std::fs::write(&copy, with_newlines(&now[1..4])).unwrap();
+    let _first = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 4 named", |r| r.last_n == 4).await;
+    copy_gone(&rig, &latest).await;
+    assert!(!left.exists(), "the earlier feed's copy stands");
+    assert!(aside_alerts(&rig).await.is_empty());
+    let odd = with_newlines(&[now[4].clone(), line(9, ZEROS, &event(9))]);
+    std::fs::write(&copy, &odd).unwrap();
+    let _second = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 5 named", |r| r.last_n == 5).await;
+    copy_gone(&rig, &latest).await;
+    assert_eq!(aside(&rig, &latest), [("again.ndjson".to_owned(), odd)]);
+    assert_eq!(aside_alerts(&rig).await.len(), 1);
+    assert_eq!(
+        std::fs::read(rig.file(&latest, "run-2.ndjson")).unwrap(),
+        with_newlines(&now[1..5])
+    );
+}
+
+/// **A copy that cannot be read is set aside with its alert** (Spec 7.11),
+/// and stops neither its own feed nor another: here one with no right to
+/// read in the latest feed, whose file holds line 4, and one that is a folder
+/// in the earlier. What stands aside and cannot be read stops no later one.
+///
+/// Perturbation: in `recover_feed`, answer a copy that cannot be read as the
+/// feed's fault. It then stands, and no alert says it set aside.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn a_copy_that_cannot_be_read_is_set_aside_and_stops_no_feed() {
+    let Some(mut rig) = rig().await else { return };
+    let bodies = [feed(I01), RUN.into(), event(1), END.into()];
+    let old = store_lines(&mut rig, &chain(1, ZEROS, &bodies)).await;
+    rig.instance(I02).await;
+    let now = chain(1, ZEROS, &[feed(I02), RUN.into(), event(1), event(2)]);
+    for (i, bytes) in now.iter().take(3).enumerate() {
+        rig.send(I02, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I02, 3).await;
+    let latest = rig.feed().await.feed_id;
+    std::fs::create_dir(rig.file(&old.feed_id, "again.ndjson")).unwrap();
+    let copy = rig.file(&latest, "again.ndjson");
+    std::fs::write(&copy, b"no line at all\n").unwrap();
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o000)).unwrap();
+    append(
+        &rig.file(&latest, "run-2.ndjson"),
+        &with_newlines(&now[3..4]),
+    );
+    let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 4 named", |r| r.last_n == 4).await;
+    copy_gone(&rig, &latest).await;
+    let stands_aside = || {
+        let held = std::fs::read_dir(rig.file(&latest, "aside")).unwrap();
+        held.count()
+    };
+    assert_eq!(stands_aside(), 1);
+    assert!(!rig.file(&old.feed_id, "again.ndjson").exists());
+    let moved = std::fs::read_dir(rig.file(&old.feed_id, "aside")).unwrap();
+    assert_eq!(moved.count(), 1);
+    assert_eq!(aside_alerts(&rig).await.len(), 2);
+    std::fs::write(&copy, b"no line at all\n").unwrap();
+    let _second = started(&rig, super::catch::AGENT_BYTES).await;
+    assert_eq!(stands_aside(), 2);
+    assert!(!copy.exists());
+    assert!(rig.breaks(&old.feed_id).await.is_empty());
+    assert!(rig.breaks(&latest).await.is_empty());
+}
+
+/// **Where the copy cannot be written nothing is cut** (Spec 7.11), and that
+/// is the feed's fault: the copy's second name is taken by a folder. **Where
+/// the copy that stands holds the lines no new one is needed**, and they are
+/// taken again all the same.
+///
+/// Perturbations: in `recover_feed`, pass over a `keep_again` that fails. The
+/// run's file is then cut. Make a new copy each time: line 5 is never named.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn where_the_copy_cannot_be_written_nothing_is_cut() {
+    let Some(mut rig) = rig().await else { return };
+    let (lines, row, two) = two_past_the_catalog(&mut rig).await;
+    std::fs::create_dir(rig.file(&row.feed_id, "again.ndjson.part")).unwrap();
+    let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..5]));
+    let breaks = rig.breaks(&row.feed_id).await;
+    assert_eq!(breaks.len(), 1);
+    let said = &breaks[0].said;
+    assert!(
+        said.contains("(is a directory). Nothing of them was deleted"),
+        "{said}"
+    );
+    cut(&two, with_newlines(&lines[1..3]).len() as u64);
+    let copy = rig.file(&row.feed_id, "again.ndjson");
+    std::fs::write(&copy, with_newlines(&lines[3..5])).unwrap();
+    let _second = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 5 named", |r| r.last_n == 5).await;
+    assert_eq!(std::fs::read(&two).unwrap(), with_newlines(&lines[1..5]));
+}
+
+/// **A run's file that no row names stands until the copy of its lines does**
+/// (Spec 7.11): it holds lines 5 and 6, which continue the catalog, and line 8,
+/// which does not, so it is set aside too. The copy cannot be written at two
+/// starts, and the third names both lines. What stands aside is one file.
+///
+/// Perturbation: in `recover_feed`, move such a file aside in place of a copy of
+/// it: lines 5 and 6 then stand where no later start reads them. Left where it
+/// is after the copy stands, it is seen by nothing here, since the writer's
+/// first write cuts what is past the catalog.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn a_file_set_aside_stands_until_its_lines_are_copied() {
+    let Some(mut rig) = rig().await else { return };
+    let mut bodies = vec![feed(I01), RUN.into(), event(1), END.into(), RUN.into()];
+    bodies.extend([event(2), event(3), event(4)]);
+    let lines = chain(1, ZEROS, &bodies);
+    let row = store_lines(&mut rig, &lines[..4]).await;
+    let five = rig.file(&row.feed_id, "run-5.ndjson");
+    let mut whole = with_newlines(&lines[4..6]);
+    whole.extend(with_newlines(&lines[7..8]));
+    append(&five, &whole);
+    let part = rig.file(&row.feed_id, "again.ndjson.part");
+    std::fs::create_dir(&part).unwrap();
+    let held = [("run-5.ndjson".to_owned(), whole.clone())];
+    for start in 1..=2 {
+        let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+        assert_eq!(std::fs::read(&five).unwrap(), whole, "start {start}");
+        assert_eq!(aside(&rig, &row.feed_id), held, "start {start}");
+        assert_eq!(rig.feed().await.last_n, 4);
+    }
+    std::fs::remove_dir(&part).unwrap();
+    let _catch = started(&rig, super::catch::AGENT_BYTES).await;
+    rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    assert_eq!(std::fs::read(&five).unwrap(), with_newlines(&lines[4..6]));
+    assert_eq!(aside(&rig, &row.feed_id), held);
+    copy_gone(&rig, &row.feed_id).await;
+}
+
+/// **A copy that could not be removed is removed after a later commit** (Spec
+/// 7.11), and after one that holds no line too, as a quiet agent's: the feed's
+/// folder takes no change while lines 4 and 5 are named.
+///
+/// Perturbations: in `again_named`, forget the copy whether or not it was
+/// removed. It then stands after line 6. Look at a commit with a line alone:
+/// it then stands after the `idle`.
+///
+/// conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
+#[tokio::test]
+async fn a_copy_that_could_not_be_removed_goes_at_a_later_commit() {
+    for quiet in [false, true] {
+        goes_at_a_later_commit(quiet).await;
+    }
+}
+
+async fn goes_at_a_later_commit(quiet: bool) {
+    let Some(mut rig) = rig().await else { return };
+    let (lines, row, _) = two_past_the_catalog(&mut rig).await;
+    let refused = refuse_commits(&rig, &row.feed_id, 0.0).await;
+    let catch = started(&rig, super::catch::AGENT_BYTES).await;
+    let folder = rig.file(&row.feed_id, "again.ndjson");
+    let folder = folder.parent().unwrap().to_owned();
+    let held = ReadOnly::of(&folder);
+    take_commits(&rig, &refused).await;
+    rig.wait_feed("line 5 named", |r| r.last_n == 5).await;
+    // The removal comes after the commit that names line 5.
+    let until = tokio::time::Instant::now() + SOON;
+    while catch.total_held() != 0 {
+        assert!(tokio::time::Instant::now() < until, "lines still held");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(folder.join("again.ndjson").exists());
+    drop(held);
+    if quiet {
+        catch.idle(&rig.karl.id, I01, 6).await.unwrap();
+    } else {
+        let six = line(6, &sha256_hex(&lines[4]), &event(4));
+        let out = catch.line(&rig.karl.id, I01, 6, six).await;
+        assert!(out.is_ok());
+        rig.wait_feed("line 6 named", |r| r.last_n == 6).await;
+    }
+    copy_gone(&rig, &row.feed_id).await;
+}
+
 /// The refusal that ends a connection whose feed could not be read, and the
 /// close that follows it.
 async fn refused_and_closed(fake: &mut Fake) {
@@ -5072,6 +5453,9 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
     assert_eq!(counted, 6, "each is counted once: {said:?}");
     let (lowest, highest) = (lines.iter().min(), lines.iter().max());
     assert_eq!((lowest, highest), (Some(&"5"), Some(&"6")));
+    // The choice of the next pack reads that row's words.
+    let runs = rig.lab.store.runs_to_pack(&rig.karl.id).await.unwrap();
+    assert_eq!(runs.iter().map(|r| r.follows).collect::<Vec<_>>(), [None]);
     catch
         .line(&rig.karl.id, I01, 6, line(6, ZEROS, &event(7)))
         .await

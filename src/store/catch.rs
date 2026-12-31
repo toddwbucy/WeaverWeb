@@ -82,6 +82,9 @@ pub struct RunDrop {
     /// The dropper's current name, where the read joins it (the trace
     /// store's page).
     pub name: Option<String>,
+    /// The hash of its last line, where it went with its pack (Spec 7.13): it
+    /// may have no `end` whose hash would say it.
+    pub last_hash: Option<String>,
 }
 
 impl RunRow {
@@ -120,6 +123,32 @@ pub enum Dropped {
     Already,
     /// The run is in a pack, or in one that is being made.
     InPack,
+    /// A conversation began since the person was told what goes with it.
+    Changed,
+}
+
+/// **A person's drop of a run's trace**, the audit's first record of it,
+/// `first`, written.
+#[derive(Debug, Clone)]
+pub struct Dropping {
+    pub feed_id: String,
+    pub run_n: u64,
+    pub session_id: i64,
+    pub person: String,
+    pub first: String,
+    /// The conversations that they were told of, where any was looked at.
+    pub told: Option<Looked>,
+}
+
+/// **The conversations that a person was told of** before they let a trace go
+/// (Spec 7.13), each by its feed's place and its `run` line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Looked {
+    /// Every one behind this was looked at.
+    pub after: (i32, u64),
+    /// With its last line where it may still say what it stands under: it had
+    /// neither recalled its standing instructions nor begun a turn.
+    pub runs: HashMap<(i32, u64), Option<u64>>,
 }
 
 /// One break, kept and said.
@@ -153,6 +182,27 @@ pub struct Commit {
 pub(super) const FINISHED: &str = "(r.end_reason IS NOT NULL OR r.closed OR f.closed_at IS NOT NULL \
      OR EXISTS (SELECT 1 FROM trace.run l WHERE l.feed_id = r.feed_id \
      AND l.run_n > r.run_n AND l.run_n <= f.last_n))";
+
+/// **Whether each line of the run `r` follows the one before it**, by its file
+/// where that was read. None where breaks that were not kept each by itself
+/// may be this run's, by a row that counts them, whose last line stands in its
+/// sentence.
+pub(super) const FOLLOWS: &str = "coalesce(r.follows, CASE WHEN NOT EXISTS (SELECT 1 FROM trace.break c \
+     WHERE c.feed_id = r.feed_id AND c.n <= r.last_n \
+     AND c.said LIKE 'breaks not kept each by itself: %' \
+     AND coalesce(substring(c.said FROM ' to line ([0-9]+): ')::bigint, r.last_n) >= r.run_n) \
+     THEN true END)";
+
+/// The hash of the last line of the run `r` of the feed `f`, as the line after
+/// it names it, where that line is held and is no break of the chain itself. One
+/// that a count of breaks reaches may be.
+pub(super) const LAST_HASH: &str = "coalesce((SELECT l.first_prev FROM trace.run l \
+     WHERE l.feed_id = f.feed_id AND l.run_n = r.last_n + 1 AND l.file_bytes > 0 \
+     AND NOT EXISTS (SELECT 1 FROM trace.break b \
+     WHERE b.feed_id = f.feed_id AND (b.n = l.run_n AND b.kind = 'chain' \
+     OR b.n <= l.run_n AND b.said LIKE 'breaks not kept each by itself: %' \
+     AND coalesce(substring(b.said FROM ' to line ([0-9]+): ')::bigint, l.run_n) >= l.run_n))), \
+     CASE WHEN f.last_n = r.last_n THEN f.last_hash END)";
 
 const FEED_COLUMNS: &str = "feed_id, agent_id, instance, place, began_at, last_n, last_hash, \
      last_body, last_at, feed_bytes, last_idle_next, last_idle_at, joined, closed_at IS NOT NULL AS closed, \
@@ -240,6 +290,7 @@ pub(super) fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
                     .try_get::<Option<String>, _>("dropped_name")
                     .ok()
                     .flatten(),
+                last_hash: row.get("dropped_last_hash"),
             }),
             _ => None,
         },
@@ -402,8 +453,8 @@ async fn unsay_points(tx: &mut sqlx::PgConnection, feed_id: &str) -> anyhow::Res
     Ok(())
 }
 
-/// **A finished run whose file has not been read** (Spec 7.13), as it stood
-/// when it was chosen.
+/// **A finished run whose file is to be read** (Spec 7.13), as it stood when it
+/// was chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadRun {
     pub agent_id: String,
@@ -411,6 +462,12 @@ pub struct UnreadRun {
     pub run_n: u64,
     pub last_n: u64,
     pub file_bytes: u64,
+    /// The hash of the line before its first.
+    pub first_prev: String,
+    /// The hash of its last line, where the catalog knows it.
+    pub last_hash: Option<String>,
+    /// The first line of each hole that a break names.
+    pub holes: Vec<u64>,
 }
 
 /// **The join's sentence** (Spec 7.11): what Weaver Web saw of the lines
@@ -752,6 +809,52 @@ impl Store {
             .map(|row| (run_of(row), row.get::<bool, _>("feed_closed"))))
     }
 
+    /// The run on line `run_n` of the feed, with its feed's place.
+    pub async fn run_placed(
+        &self,
+        agent: &AgentId,
+        feed_id: &str,
+        run_n: u64,
+    ) -> anyhow::Result<Option<(i32, RunRow)>> {
+        let row = sqlx::query(
+            "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND f.feed_id = $2 AND r.run_n = $3",
+        )
+        .bind(agent.as_str())
+        .bind(feed_id)
+        .bind(i64::try_from(run_n)?)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| (row.get("place"), run_of(&row))))
+    }
+
+    /// **Whether nothing began since a person was told** what goes with the
+    /// traces that they let go (Spec 7.13), read in the transaction that drops
+    /// them: what is recorded after that read came after the drop.
+    pub(super) async fn still_as_told(
+        tx: &mut sqlx::PgConnection,
+        agent: &AgentId,
+        told: Option<&Looked>,
+    ) -> anyhow::Result<bool> {
+        let Some(told) = told else {
+            return Ok(true);
+        };
+        let now: Vec<(i32, i64, i64)> = sqlx::query_as(
+            "SELECT f.place, r.run_n, r.last_n FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND r.dropped_at IS NULL AND r.replay IS NULL \
+             AND (f.place, r.run_n) > ($2::integer, $3::bigint)",
+        )
+        .bind(agent.as_str())
+        .bind(told.after.0)
+        .bind(i64::try_from(told.after.1)?)
+        .fetch_all(&mut *tx)
+        .await?;
+        Ok(now.iter().all(|(place, run_n, last_n)| {
+            let known = told.runs.get(&(*place, *run_n as u64));
+            known.is_some_and(|last| last.is_none_or(|last| last == *last_n as u64))
+        }))
+    }
+
     /// **A person's drop of a run's trace, in the catalog** (Spec 7.11),
     /// its first record `first` written already by the caller and run by
     /// the catch's writer for the agent, so no file being written is
@@ -766,15 +869,16 @@ impl Store {
     /// removed after the commit, the caller's: at the next start a run's
     /// file a drop left is named by no row and removed unread, and a closed
     /// feed's own file is named at length 0 and cut.
-    pub async fn drop_run(
-        &self,
-        session_id: i64,
-        person: &str,
-        agent: &AgentId,
-        feed_id: &str,
-        run_n: u64,
-        first: &str,
-    ) -> anyhow::Result<Dropped> {
+    pub async fn drop_run(&self, agent: &AgentId, asked: &Dropping) -> anyhow::Result<Dropped> {
+        let Dropping {
+            feed_id,
+            run_n,
+            session_id,
+            person,
+            first,
+            told,
+        } = asked;
+        let (session_id, run_n) = (*session_id, *run_n);
         let mut tx = super::access::shared_hold(self).await?;
         let operator: bool = if super::identity::session_stands(&mut tx, session_id, person).await?
         {
@@ -835,6 +939,10 @@ impl Store {
             tx.rollback().await?;
             return Ok(Dropped::NotClosed);
         }
+        if !Self::still_as_told(&mut tx, agent, told.as_ref()).await? {
+            tx.rollback().await?;
+            return Ok(Dropped::Changed);
+        }
         sqlx::query(
             "UPDATE trace.run SET dropped_by = $3, dropped_at = clock_timestamp(), \
              dropped_record = $4 WHERE feed_id = $1 AND run_n = $2",
@@ -859,7 +967,7 @@ impl Store {
     /// where the feed holds a run and every run of it is dropped, the feed
     /// names its last line, that line's hash and its body's name, and its
     /// own file's length is 0. Answers that last line where it took it.
-    async fn take_own_file(
+    pub(super) async fn take_own_file(
         tx: &mut sqlx::PgConnection,
         feed_id: &str,
     ) -> anyhow::Result<Option<u64>> {
@@ -1094,6 +1202,7 @@ impl Store {
             sqlx::query(
                 "UPDATE trace.run SET last_n = $3, end_reason = $4, end_hash = $5, \
                  file_bytes = $6, closed = $7, \
+                 follows = CASE WHEN (last_n, file_bytes) = ($3, $6) THEN follows END, \
                  state_lost = CASE WHEN state_lost <= $3 THEN state_lost END, \
                  load_line = CASE WHEN load_line <= $3 THEN load_line END, \
                  from_save_point = CASE WHEN load_line <= $3 THEN from_save_point END, \
@@ -1125,13 +1234,18 @@ impl Store {
         Ok(())
     }
 
-    /// **The runs to read** (Spec 7.13), oldest first: unread, not dropped,
-    /// and [`FINISHED`].
+    /// **The runs to read** (Spec 7.13), oldest first: loose, not
+    /// dropped and [`FINISHED`], and unread, or of which nobody knows whether
+    /// their lines follow ([`FOLLOWS`]).
     pub async fn unread_runs(&self) -> anyhow::Result<Vec<UnreadRun>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT f.agent_id, r.feed_id, r.run_n, r.last_n, r.file_bytes FROM trace.run r \
-                 JOIN trace.feed f USING (feed_id) \
-                 WHERE NOT r.facts_read AND r.dropped_at IS NULL AND {FINISHED} \
+            "SELECT f.agent_id, r.feed_id, r.run_n, r.last_n, r.file_bytes, r.first_prev, \
+                 coalesce(r.end_hash, {LAST_HASH}) AS last_hash, \
+                 ARRAY(SELECT b.n FROM trace.break b WHERE b.feed_id = r.feed_id \
+                 AND b.n BETWEEN r.run_n AND r.last_n AND b.kind IN ('skipped', 'gone')) AS holes \
+                 FROM trace.run r JOIN trace.feed f USING (feed_id) \
+                 WHERE (NOT r.facts_read OR {FOLLOWS} IS NULL) \
+                 AND r.dropped_at IS NULL AND r.pack_id IS NULL AND {FINISHED} \
                  ORDER BY f.began_at, f.agent_id, f.place, r.run_n"
         )))
         .fetch_all(&self.pool)
@@ -1144,25 +1258,34 @@ impl Store {
                 run_n: r.get::<i64, _>("run_n") as u64,
                 last_n: r.get::<i64, _>("last_n") as u64,
                 file_bytes: r.get::<i64, _>("file_bytes") as u64,
+                first_prev: r.get("first_prev"),
+                last_hash: r.get("last_hash"),
+                holes: r
+                    .get::<Vec<i64>, _>("holes")
+                    .into_iter()
+                    .map(|n| n as u64)
+                    .collect(),
             })
             .collect())
     }
 
     /// **What a run's whole file says** (Spec 7.13), in place of what its
-    /// row said, with the list, in one transaction; nothing where the row
-    /// is no longer the one read. Answers whether it was written.
+    /// row said, with the list and whether its lines follow, in one
+    /// transaction; nothing where the row is no longer the one read. Answers
+    /// whether it was written.
     pub async fn keep_read(
         &self,
         run: &UnreadRun,
         facts: &RunFacts,
         points: &[Point],
+        follows: bool,
     ) -> anyhow::Result<bool> {
         let mut tx = self.pool.begin().await?;
         let update = format!(
-            "UPDATE trace.run SET ({FACT_COLUMNS}, facts_read) = \
-             ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, true) \
+            "UPDATE trace.run SET ({FACT_COLUMNS}, facts_read, follows) = \
+             ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, true, $19) \
              WHERE feed_id = $1 AND run_n = $2 AND last_n = $3 AND file_bytes = $4 \
-             AND dropped_at IS NULL AND NOT facts_read"
+             AND dropped_at IS NULL AND pack_id IS NULL AND (NOT facts_read OR follows IS NULL)"
         );
         let query = sqlx::query(sqlx::AssertSqlSafe(update))
             .bind(&run.feed_id)
@@ -1170,6 +1293,7 @@ impl Store {
             .bind(run.last_n as i64)
             .bind(run.file_bytes as i64);
         if bind_facts(query, facts)
+            .bind(follows)
             .execute(&mut *tx)
             .await?
             .rows_affected()
@@ -1242,6 +1366,8 @@ impl Store {
                  EXCLUDED.changes_count, EXCLUDED.changes_sequence, EXCLUDED.last_save_point, \
                  EXCLUDED.last_save_point_line, EXCLUDED.unload_line, EXCLUDED.unload_at, \
                  EXCLUDED.replay, EXCLUDED.replayed_run, EXCLUDED.replayed_through), \
+                 follows = CASE WHEN (r.last_n, r.file_bytes) \
+                 = (EXCLUDED.last_n, EXCLUDED.file_bytes) THEN r.follows END, \
                  facts_read = r.facts_read \
                  AND (r.load_line IS NULL OR EXCLUDED.load_line IS NOT NULL) \
                  AND (r.last_save_point_line IS NULL \

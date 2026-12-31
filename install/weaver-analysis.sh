@@ -13,7 +13,7 @@
 set -euo pipefail
 
 REPOSITORY=https://github.com/toddwbucy/WeaverAnalysis.git
-COMMIT=0bd6ef94be1535dccecbb2ed671fdcbccd545287
+COMMIT=d4f65c8ab97e65e0ae2d0191312dc3898d9b4499
 
 [ $# -eq 1 ] || { echo "usage: $0 <folder>" >&2; exit 2; }
 folder=$(cd "$1" && pwd)

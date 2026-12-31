@@ -285,6 +285,12 @@ pub(super) fn why_not(failed: Failed) -> NotReady {
         Some("run_plays_on") => {
             "This conversation was itself played on from another, or went on from one that was, and it is not yet possible to go back in it."
         }
+        Some("runs_overlap") => {
+            "A conversation that the agent's memory goes back to began while another was still open, and the trace does not say whether it was cut from that one."
+        }
+        Some("context_not_known") => {
+            "Before this turn the agent's context was emptied, and the trace does not say what the model was given after that."
+        }
         Some("run_not_held") => {
             "The trace of an earlier conversation that the agent's memory goes back to is not kept."
         }
@@ -544,6 +550,8 @@ mod tests {
             ("state_lost", "had lost a part"),
             ("tables_carried", "copy rows"),
             ("run_plays_on", "itself played on"),
+            ("runs_overlap", "while another was still open"),
+            ("context_not_known", "after that"),
             ("run_not_held", "earlier conversation"),
             ("not_asked", "not asked anything"),
             ("turn_not_held", "does not hold the turn"),

@@ -2,7 +2,7 @@
     is in flight. A read that changed nothing is 204, so a press is never
     swapped away. Without script the forms ask the agent page's own routes,
     which answer with a whole page. -#}
-<div id="talk-now" class="bench-now" hx-get="/workbench/talk/{{ now.agent_id }}/now?seen={{ now.seen }}&amp;go={{ now.go }}&amp;stands={{ now.stands }}&amp;lost={{ now.lost }}&amp;replays={{ now.replays }}" hx-trigger="every 2s, htmx:beforeRequest from:#bench-form delay:400ms" hx-swap="outerHTML" hx-sync="this:drop">
+<div id="talk-now" class="bench-now" hx-get="/workbench/talk/{{ now.agent_id }}/now?seen={{ now.seen }}&amp;go={{ now.go }}&amp;stands={{ now.stands }}&amp;lost={{ now.lost }}&amp;replays={{ now.replays }}&amp;on={{ now.on }}" hx-trigger="every 2s, htmx:beforeRequest from:#bench-form delay:400ms" hx-swap="outerHTML" hx-sync="this:drop">
   {%- if let Some(turn) = &now.running %}
   {%- if let Some(why) = now.no_stop %}
   <span>{{ why }}</span>

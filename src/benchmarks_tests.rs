@@ -393,6 +393,13 @@ async fn a_second_game_and_a_played_on_one_are_read() {
     let answered = "What the agent did with it";
     holds(&page, &[turn, answered]);
 
+    // Its name says so before its start is read.
+    let named = format!("{}-play-on", RUNS[0]);
+    laid(&o, 2, &named, &talk(&named, &texts), "").await;
+    let (_, page) = opened(&o, &named, "", false).await;
+    holds(&page, &["This talk was played on from an earlier turn"]);
+    lacks(&page, &[turn, "Replay to here", "Play on from here"]);
+
     let facts = "UPDATE trace.run SET replay = 'play_on', replayed_run = 'before', \
                  replayed_through = 1";
     sqlx::query("ALTER TABLE trace.run DISABLE TRIGGER USER")

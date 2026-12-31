@@ -27,6 +27,7 @@ use crate::conversations::Conversation;
 use crate::deadline;
 use crate::store::catch::RunRow;
 use crate::store::{AgentId, Store};
+use crate::trace_facts::ReplayKind;
 
 /// The template's own filter: a text of the trace made plain.
 mod filters {
@@ -343,7 +344,8 @@ async fn drawn(
     }
     let next = (open + 1 < told.len()).then_some(open + 2);
     let (of, turn) = told[open].at();
-    let played_on = row.facts.replay.is_some();
+    // The name says it too, and stands before the start of the trace is read.
+    let played_on = row.facts.replay.is_some() || ReplayKind::named(run).is_some();
     if played_on {
         said.push(PLAYED_ON.to_owned());
     }

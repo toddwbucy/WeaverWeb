@@ -175,6 +175,9 @@ struct NowAsk {
     /// The page was drawn while a replay stood, so it holds no composer.
     #[serde(default)]
     replays: bool,
+    /// The turn that the page says the talk goes on from ([`on_from`]).
+    #[serde(default)]
+    on: String,
 }
 
 /// **A turn's place on the page asks for what became of the turn.**
@@ -276,6 +279,8 @@ struct Now {
     go: String,
     /// The page holds no composer, since a replay stands.
     replays: bool,
+    /// The turn that the talk goes on from, where the box says so.
+    on: String,
 }
 
 #[derive(Template)]
@@ -564,6 +569,16 @@ fn on_from(turn: u64) -> String {
     )
 }
 
+/// The turn that the agent's talk goes on from, where it takes messages.
+fn goes_on(
+    asker: &crate::link::listener::Listener,
+    id: &crate::store::AgentId,
+    replays: bool,
+) -> Option<u64> {
+    let on = super::analysis_replaying::talk_from(asker, id).filter(|_| !replays);
+    on.map(|(stands, _)| stands.source.through)
+}
+
 /// Why nobody can talk to an agent that a replay stands on.
 const REPLAYS: &str = "A replay stands on this agent, so it takes no message now.";
 
@@ -640,6 +655,7 @@ fn now_of(
     no_stop: Option<&'static str>,
     lost: Lost,
     replays: bool,
+    on: Option<u64>,
 ) -> Now {
     let held = match go {
         Go::Held { why, .. } => why.as_str(),
@@ -660,6 +676,7 @@ fn now_of(
         stands: standing(row),
         lost: lost.0,
         replays,
+        on: on.map(|turn| turn.to_string()).unwrap_or_default(),
         no_stop,
         seen: short(state.unwrap_or_default()),
         go: short(held.to_owned()),
@@ -770,6 +787,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     if !runs.is_empty() {
         past_said.extend(remembers);
     }
+    let from = goes_on(&seams.asker, &id, replays);
     let page = TalkPage {
         here: if admin { "workbench" } else { "agents" },
         who: session.name,
@@ -783,7 +801,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         shared: shared && matches!(go, Go::Submit(_)),
         wait: seams.asker.silence().as_secs(),
         held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
-        now: now_of(&row, running, &go, no_stop, lost, replays),
+        now: now_of(&row, running, &go, no_stop, lost, replays, from),
         lost,
         go,
         swapped: false,
@@ -894,20 +912,18 @@ async fn now(
     };
     let events = seams.windows.snapshot(id.as_str()).unwrap_or_default();
     let running = in_flight(&events, &row).filter(|_| !replays);
-    let now = now_of(&row, running.as_ref(), &go, no_stop, lost, ask.replays);
+    let on = goes_on(&seams.asker, &id, replays);
+    let now = now_of(&row, running.as_ref(), &go, no_stop, lost, ask.replays, on);
     let lost = (lost.0 != ask.lost).then_some(lost);
-    let same = now.seen == ask.seen && now.go == ask.go;
+    // A replay may begin and become a talk between two reads, which leaves the
+    // button as it was.
+    let held = now.go != ask.go || now.on != ask.on;
+    let same = now.seen == ask.seen && !held;
     if same && stands.is_none() && lost.is_none() {
         return StatusCode::NO_CONTENT.into_response();
     }
     let go = (now.go != ask.go).then_some(go);
-    let held = go.as_ref().filter(|_| !ask.replays).map(|_| {
-        let on = super::analysis_replaying::talk_from(&seams.asker, &id).filter(|_| !replays);
-        (
-            replays,
-            on.map(|(stands, _)| on_from(stands.source.through)),
-        )
-    });
+    let held = (held && !ask.replays).then(|| (replays, on.map(on_from)));
     drawn_html(
         StatusCode::OK,
         NowFragment {

@@ -11193,7 +11193,8 @@ most for it, so a replay that was begun on the appliance itself is found too.
   on and is `certified`. Talk draws no composer and says so with a link here, and draws one again
   once the replay is gone. A page of Talk that was open before keeps its box and what is written in
   it, and a line at the box says why nothing can be sent. Where the replay becomes a talk that
-  plays on, that line says so. The data cycle's chat says why it is held.
+  plays on, that line says so, also where the page read nothing of the replay in between. The data
+  cycle's chat says why it is held.
 
 The steps are kept in memory. After a restart of this server the page shows what the agent's `show`
 says: the turns, their count and the outcome.
@@ -11340,7 +11341,7 @@ game does not go back with the talk**, and the page says so beside the offer: th
 it ended. The page of playing on says it too for every conversation in which a program sent a
 message. While the game goes on neither is offered, since both unload the agent. A talk that was
 itself played on stands in no list of conversations (section 6.8), so its page has no link to the
-Analysis tab, offers neither, and says why.
+Analysis tab, offers neither, and says why. The run's name tells it before its start is read.
 
 **Who wrote the messages** is said at the head: the program, and whose it is. Where no program sent
 a message in the run, the page says that the words may be a person's.

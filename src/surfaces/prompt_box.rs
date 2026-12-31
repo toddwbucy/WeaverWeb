@@ -167,8 +167,12 @@ pub mod why {
     pub const IN_TRANSITION: &str = "The agent is in transition.";
     pub const NONE_LOADABLE: &str = "No save point can be restored.";
     pub const NOT_SAVED: &str = "No version is saved yet.";
+    /// **A schema is laid** (Spec 6.3, 7.9): a prompt sent alone replaces
+    /// all of state, so the routes and every row would go. Install state
+    /// sends the saved prompt with them.
+    pub const LAID: &str = "A schema is laid: use Install state.";
     /// Every reason, for the test of their length.
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 17] = [
         SEED_NOT_GRANTED,
         READ_NOT_GRANTED,
         LIST_NOT_GRANTED,
@@ -185,6 +189,7 @@ pub mod why {
         IN_TRANSITION,
         NONE_LOADABLE,
         NOT_SAVED,
+        LAID,
     ];
 }
 
@@ -864,14 +869,20 @@ async fn offers_of(
         return Ok(None);
     };
     let granted = store.verbs_on(person, id).await?;
-    Ok(Some(offers(
+    let mut offers = offers(
         &granted,
         listener.takes_prompts(id),
         &live_ceiling(&row),
         row.load_state.as_deref(),
         row.in_transition_at.is_some(),
         listener.takes_moves(id) == Some(true),
-    )))
+    );
+    // **Never over a laid schema** (Spec 6.3): the prompt alone would
+    // replace all of state, the routes and the tables' rows with it.
+    if offers.install.is_none() && store.schema_laid(id).await?.is_some() {
+        offers.install = Some(why::LAID);
+    }
+    Ok(Some(offers))
 }
 
 /// The box answered: the fragment where htmx asked for it, else a page of
@@ -1310,6 +1321,13 @@ async fn install_asked(
         Ok(None) => {}
         Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
         Err(answer) => return answer,
+    }
+    // **A laid schema refuses it before any record** (Spec 6.3): the
+    // prompt alone would replace all of state, its rows among it.
+    match store.schema_laid(&id).await {
+        Ok(None) => {}
+        Ok(Some(_)) => return (StatusCode::CONFLICT, why::LAID).into_response(),
+        Err(e) => return fault(e),
     }
     // **The latest saved version, resolved before any record** (Spec 6.3):
     // Install prompt sends what was saved, and only the version the page

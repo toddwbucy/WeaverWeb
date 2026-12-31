@@ -30,6 +30,7 @@ use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
 use crate::surfaces::prepare::seed_why;
 use crate::surfaces::prepare_move::{LAY_STALE, LAY_UNKEPT, why};
+use crate::surfaces::prompt_box::why as prompt_why;
 use crate::surfaces::tables::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT};
 use crate::verbs_tests::{Operated, operated_saying};
 
@@ -1318,82 +1319,68 @@ fn a_key_names_a_table_or_a_part_of_one() {
     }
 }
 
-/// **Once a schema is laid, Seed waits for Install state's switch, and
-/// never sends an entry named as a laid table or a part of one** (Spec
-/// 7.9; the Planner's ruling of 2026-12-15 on #447): a seed replaces all
-/// of state, the tables' rows among it, and the agent lands an entry keyed
-/// by a laid table as that table's rows. Switched off, Seed is disabled
-/// with its reason and its post refused 403; on, it is offered, and an
-/// entry keyed `node` or `node.2` disables it and refuses its post 422;
-/// each refusal with no record and nothing sent.
-///
-/// Perturbations (each measured 2026-12-15): drop the switch's check in
-/// Seed's `prepared`, and the default server's Seed is not refused for
-/// the switch; drop the table-name check, and the entry keyed by the
-/// table is offered.
+/// **Once a schema is laid, neither Seed nor Install prompt is sent**
+/// (Spec 6.3, 7.9): each replaces all of state, so the routes and every
+/// row would go with it, and Install state sends the prompt and every
+/// entry with them. Before the lay both are offered; after it both are
+/// disabled with their reason, and a post of either is refused with no
+/// record and nothing sent: 409, and Seed 403 while Install state is
+/// switched off, which its reason says.
 #[tokio::test]
-async fn once_laid_seed_waits_for_the_switch_and_sends_no_table_named_entry() {
-    for key in ["node", "node.2"] {
-        let Some(mut o) = rigged().await else {
-            return;
-        };
-        let s = o.rig.store().clone();
-        let karl: AgentId = o.karl.parse().unwrap();
-        let bea = o.bea.clone();
-        let off = o.rig.app.clone();
-        let on = o.rig.with_install_state();
-        let prepare = format!("/agents/{}/loop?database=open", o.karl);
-        let uri = format!("/agents/{}/prepare/seed", o.karl);
-        let posted = format!("prompt=1&frame={}", "a".repeat(64));
-        crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
-        entry(&o, "k", "\"v\"").await;
-        let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
-        crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
-        laid(&o, &moved).await;
+async fn once_laid_neither_seed_nor_the_prompt_alone_is_sent() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    let off = o.rig.app.clone();
+    let on = o.rig.with_install_state();
+    let prepare = format!("/agents/{}/loop?database=open", o.karl);
+    let seed = format!("/agents/{}/prepare/seed", o.karl);
+    let prompt = format!("/agents/{}/prepare/prompt", o.karl);
+    let button = |label: &str| format!("<button type=\"submit\" class=\"verb\">{label}</button>");
+    let held = format!(
+        "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"seed-why\">Install prompt</button><span class=\"why\" id=\"seed-why\">{}</span>",
+        prompt_why::LAID
+    );
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    entry(&o, "k", "\"v\"").await;
+    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
+    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
 
-        let said = read_as(&o, &off, &prepare).await;
-        assert!(
-            said.contains(&seed_disabled(seed_why::LAID_SWITCHED_OFF)),
-            "{said}"
-        );
-        let before = records(&o).await;
-        let (status, _, said) =
-            send_as(&off, "POST", &uri, Some(posted.clone()), &o.bea_session).await;
-        assert_eq!(
-            (status, said.as_str()),
-            (StatusCode::FORBIDDEN, seed_why::LAID_SWITCHED_OFF)
-        );
-        assert_eq!(records(&o).await, before, "no record");
-        let said = read_as(&o, &on, &prepare).await;
-        assert!(
-            said.contains("<button type=\"submit\" class=\"verb\">Seed</button>"),
-            "{said}"
-        );
-
-        entry(&o, key, "\"[]\"").await;
-        let said = read_as(&o, &on, &prepare).await;
-        assert!(
-            said.contains(&seed_disabled(seed_why::ENTRY_NAMES_TABLE)),
-            "{key}: {said}"
-        );
-        let before = records(&o).await;
-        let (status, _, said) = send_as(&on, "POST", &uri, Some(posted), &o.bea_session).await;
-        assert_eq!(
-            (status, said.as_str()),
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                seed_why::ENTRY_NAMES_TABLE
-            ),
-            "{key}"
-        );
-        assert_eq!(records(&o).await, before, "{key}: no record");
-        nothing_asked(&mut o.admin_con).await;
-        let seeds: i64 = sqlx::query_scalar("SELECT count(*) FROM state_seed")
-            .fetch_one(&s.pool)
-            .await
-            .unwrap();
-        assert_eq!(seeds, 0, "{key}");
+    // **Before the lay both stand**, staged or not: nothing is replaced
+    // but a prompt and entries.
+    for app in [&off, &on] {
+        let said = read_as(&o, app, &prepare).await;
+        assert!(said.contains(&button("Seed")), "{said}");
+        let said = read_as(&o, app, &prompt).await;
+        assert!(said.contains(&button("Install prompt")), "{said}");
     }
+
+    laid(&o, &moved).await;
+    let before = records(&o).await;
+    for (app, why, refused) in [
+        (&off, seed_why::LAID_SWITCHED_OFF, StatusCode::FORBIDDEN),
+        (&on, seed_why::LAID, StatusCode::CONFLICT),
+    ] {
+        let said = read_as(&o, app, &prepare).await;
+        assert!(said.contains(&seed_disabled(why)), "{said}");
+        let form = Some(format!("prompt=1&frame={}", "a".repeat(64)));
+        let (status, _, said) = send_as(app, "POST", &seed, form, &o.bea_session).await;
+        assert_eq!((status, said.as_str()), (refused, why));
+
+        let said = read_as(&o, app, &prompt).await;
+        assert!(said.contains(&held), "{said}");
+        let form = Some("version=1".to_owned());
+        let (status, _, said) = send_as(app, "POST", &prompt, form, &o.bea_session).await;
+        assert_eq!(
+            (status, said.as_str()),
+            (StatusCode::CONFLICT, prompt_why::LAID)
+        );
+    }
+    assert_eq!(records(&o).await, before, "no record");
+    nothing_asked(&mut o.admin_con).await;
 }
 
 /// **A person whose roles lack the move's lines is refused under the

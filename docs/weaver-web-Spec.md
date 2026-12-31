@@ -7797,6 +7797,10 @@ text.
   the session, the admission and any grant (a refusal record for none), then **the grant of
   `seed`** (403, one refusal record, "Your grants lack seed."), judged before any saved
   version is read, so a person whose roles do not carry it never learns what is saved, then
+  **no schema laid on the agent** (409, no record, "A schema is laid: use Install state."),
+  since the prompt sent alone replaces all of state, the routes and every row with it (the
+  operator contract's section 8.12), and Install state sends the saved prompt with them (the
+  operator's approval of 2026-12-31), then
   the latest saved version resolved with no record, refused where none is saved ("No version is saved yet: save
   the text, then install it.", 422) or where it is newer than the version the form names (409,
   read the box again), then the person's `install_prompt` with that version's text, checked
@@ -7819,8 +7823,8 @@ text.
 - **Each verb is offered or disabled with the first condition that fails**, in one short line
   of at most 36 characters, as Build's are: a grant carrying its line, admin-con connected, its
   service at version 4 (the `prompt` capability), the ceiling carrying the line, and, for
-  Install prompt, the agent unloaded and not in transition and then a version saved ("No
-  version is saved yet."), and for Restore, the agent unloaded and a row that can be picked.
+  Install prompt, the agent unloaded and not in transition, then no schema laid ("A schema is
+  laid: use Install state.") and then a version saved ("No version is saved yet."), and for Restore, the agent unloaded and a row that can be picked.
   Save needs the grant carrying `seed` alone. The load state is the register row's. A running
   agent disables Install prompt and Restore while the box still reads back and takes text, and
   the agent judges last.
@@ -13150,12 +13154,14 @@ the version laid and a link that opens it.
 - **Install state is switched off unless the config turns it on** (`install_state`, false
   by default), on the Planner's word of 2026-12-15 that it stays off on the page until the
   operator says: the pane says so beside the disabled button, and the route answers 403
-  with no record. Lay schema stands either way. **Seed keeps the switch too** (the Planner's
-  ruling of 2026-12-15 on #447): at version 8 the root program lands an entry keyed by a laid
-  table as that table's rows under `seed_state` as well, and a seed replaces all of state.
-  So once a lay is answered Seed is refused while the switch is off (the page's reason, 403
-  with no record), and in every case a Seed whose keyed entry is named as a laid table or a
-  part of one is refused before any record (422).
+  with no record. Lay schema stands either way.
+- **Once a lay is answered Seed is refused, the switch on or off** (2026-12-31, which
+  replaces the Planner's ruling of 2026-12-15 on #447 that offered it with the switch on): a
+  seed replaces all of state, so the routes and every row would go, and Install state sends
+  the prompt and every entry with them. The page disables Seed with its reason, "A schema is
+  laid: use Install state.", and the post answers 409 with no record, or 403 while the switch
+  is off, whose reason says so. The prompt box holds Install prompt the same way (section
+  6.3).
 - **From version 8 the prompt's install is judged on `install-state`'s line**: on a
   connection that stated `move` the held ask reads the ceiling for `install-state`, the line
   admin-con runs it on, and the prompt box says "The ceiling lacks install-state." where it

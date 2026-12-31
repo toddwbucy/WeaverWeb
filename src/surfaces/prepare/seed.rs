@@ -43,7 +43,8 @@ pub const SEED_NOT_CONFIRMED: &str =
 /// to stand beside the button.
 pub mod why {
     pub use crate::surfaces::prompt_box::why::{
-        IN_TRANSITION, NOT_CONNECTED, NOT_READ, NOT_UNLOADED, SEED_NOT_CEILING, SEED_NOT_GRANTED,
+        IN_TRANSITION, LAID, NOT_CONNECTED, NOT_READ, NOT_UNLOADED, SEED_NOT_CEILING,
+        SEED_NOT_GRANTED,
     };
     /// admin-con's service speaks no version 6.
     pub const BEFORE_SIX: &str = "The appliance's admin is older.";
@@ -62,9 +63,6 @@ pub mod why {
     /// A schema is laid and Install state is switched off (Spec 7.9): a
     /// seed replaces all of state, the tables' rows among it.
     pub const LAID_SWITCHED_OFF: &str = "A schema is laid, and Install state is switched off.";
-    /// A keyed entry is named as a table of the schema laid, or a part of
-    /// one (Spec 7.9).
-    pub use crate::surfaces::tables::why::ENTRY_NAMES_TABLE;
 }
 
 /// **Whether the agent's connection carries Seed, or why not** (Spec 7.5):
@@ -98,33 +96,29 @@ pub fn carried(
 }
 
 /// **The seed the store holds now, or why none can be sent**: no schema
-/// laid while Install state is switched off (`install_on`), since a seed
-/// replaces all of state and the switch keeps the tables' rows from the
-/// agent (Spec 7.9); the latest saved prompt, every live entry with its
-/// head, in the order first declared, each of its shape, and no change
-/// held; no entry named as a laid table or a part of one, which the agent
-/// would land as that table's rows; then the frame, within its bound. The
-/// reason is the page's sentence, never a value.
+/// laid, since a seed replaces all of state, the routes and the tables'
+/// rows among it (Spec 7.9), and Install state sends the prompt and every
+/// entry with them; where Install state is switched off (`install_on`) the
+/// reason says that too. Then the latest saved prompt, every live entry
+/// with its head, in the order first declared, each of its shape, and no
+/// change held; then the frame, within its bound. The reason is the page's
+/// sentence, never a value.
 pub(super) async fn prepared(
     store: &Store,
     id: &AgentId,
     install_on: bool,
 ) -> anyhow::Result<Result<StateSeed, &'static str>> {
-    let tables = crate::surfaces::prepare_move::laid_tables(store, id).await?;
-    if tables.is_some() && !install_on {
-        return Ok(Err(why::LAID_SWITCHED_OFF));
+    if store.schema_laid(id).await?.is_some() {
+        return Ok(Err(if install_on {
+            why::LAID
+        } else {
+            why::LAID_SWITCHED_OFF
+        }));
     }
     let (prompt, heads) = match heads(store, id).await? {
         Ok(read) => read,
         Err(why) => return Ok(Err(why)),
     };
-    if let Some(tables) = &tables
-        && heads.iter().any(|(entry, _)| {
-            crate::link::state_install::names_a_table(&entry.key, tables.iter().map(String::as_str))
-        })
-    {
-        return Ok(Err(why::ENTRY_NAMES_TABLE));
-    }
     Ok(
         StateSeed::new(prompt.version, &prompt.text, &heads).map_err(|unfit| match unfit {
             SeedUnfit::Prompt(unfit) => unfit_said(&unfit),
@@ -274,12 +268,11 @@ pub fn parse_seed(body: &[u8]) -> Result<(i64, String), &'static str> {
 /// **Seed** (`POST`, Spec 6.4, 7.5): the form parsed (400); the session,
 /// the admission and any grant on the agent (none answered as an unknown
 /// agent, one refusal record naming [`SEED_ACTION`]); then the seed the
-/// store holds now, refused before any record where a schema is laid and
-/// Install state is switched off (403), where it cannot be made (422, its
-/// sentence: no prompt, an entry with no value or not of its shape, an
-/// entry named as a laid table or a part of one, a frame past its bound),
-/// where a change is held (409), or where
-/// it is not the seed the page showed (409); then the person's
+/// store holds now, refused before any record where a schema is laid (409,
+/// or 403 where Install state is switched off too), where it cannot be
+/// made (422, its sentence: no prompt, an entry with no value or not of
+/// its shape, a frame past its bound), where a change is held (409), or
+/// where it is not the seed the page showed (409); then the person's
 /// `seed_state` through the held ask, whose grant, ceiling and capability
 /// are checked under its hold, and the answer's save point kept beside the
 /// seed's record. No prompt or value enters a record, a log line or an
@@ -313,7 +306,7 @@ pub async fn seed(
     };
     let seed = match prepared(&store, &id, seams.cfg.install_state).await {
         Ok(Ok(seed)) => seed,
-        Ok(Err(why)) if why == why::HELD => {
+        Ok(Err(why)) if why == why::HELD || why == why::LAID => {
             return (StatusCode::CONFLICT, why).into_response();
         }
         Ok(Err(why)) if why == why::LAID_SWITCHED_OFF => {

@@ -166,7 +166,7 @@ async fn gate_closes(
 }
 
 fn has_stop(page: &str) -> bool {
-    page.contains(">Stop this answer</button>")
+    page.contains(">Stop the answer now running</button>")
 }
 
 /// **Talk stops the turn in flight and keeps what arrived of it** (Spec
@@ -187,7 +187,9 @@ fn has_stop(page: &str) -> bool {
 /// window unread after a stop that failed, and its warning stands over a turn
 /// that ended (measured 2026-12-29); draw the
 /// gate's close alone, and what arrived is gone; offer the forced unload
-/// whatever the grants, and a person who may only stop is offered it.
+/// whatever the grants, and a person who may only stop is offered it. Say
+/// "this answer" on the button or after the press, and the words are not
+/// found, which name the answer now running in every window.
 #[tokio::test]
 async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     let Some(mut o) = operated(&["show", "stop", "load", "force-unload"]).await else {
@@ -275,7 +277,9 @@ async fn talk_stops_the_turn_in_flight_and_keeps_what_arrived() {
     say(&mut o, stop, done).await;
     let (_, _, body) = pressed.await.unwrap();
     assert!(
-        body.contains("This answer is stopped. What had arrived"),
+        body.contains(
+            "The answer that was running is stopped. What had arrived of it stays. A message that waits behind it goes on."
+        ),
         "{body}"
     );
     assert!(!body.contains("force-unload"), "{body}");

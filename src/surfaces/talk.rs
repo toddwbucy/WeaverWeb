@@ -1172,7 +1172,8 @@ async fn stop(
     let (ok, said) = match (shown.exit, kind) {
         (Some(0), Some("turn_aborted")) => (
             true,
-            "This answer is stopped. What had arrived of it stays.".to_owned(),
+            "The answer that was running is stopped. What had arrived of it stays. A message that waits behind it goes on."
+                .to_owned(),
         ),
         (Some(0), Some("at_rest")) => (true, "Nothing was running.".to_owned()),
         (Some(_), Some("invocation_in_flight")) => (

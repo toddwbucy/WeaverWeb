@@ -326,7 +326,9 @@ async fn insert_row(
 /// the staged version `held` names otherwise are each a misfit, so every
 /// live row always fits the version staged and no two hold one key. A table
 /// whose key column changes is refused whole: its rows are removed or
-/// imported again first. Answers none where every row fits.
+/// imported again first. Where `held` does not read under today's rules no
+/// key column is compared, and a row whose key reads otherwise is itself the
+/// misfit. Answers none where every row fits.
 pub(crate) async fn misfits_under(
     tx: &mut Transaction<'_, Postgres>,
     agent: &AgentId,
@@ -335,13 +337,9 @@ pub(crate) async fn misfits_under(
 ) -> anyhow::Result<Vec<Misfit>> {
     let staging = schema_file::parse_saved(text.as_bytes())
         .map_err(|r| anyhow::anyhow!("a saved version does not parse: {r}"))?;
-    let held = match held {
-        Some(held) => Some(
-            schema_file::parse_saved(held.as_bytes())
-                .map_err(|r| anyhow::anyhow!("the staged version does not parse: {r}"))?,
-        ),
-        None => None,
-    };
+    // **A staged version that today's rules refuse names no key**, and never
+    // holds a good one back: each row is still judged by the key it has.
+    let held = held.and_then(|held| schema_file::parse_saved(held.as_bytes()).ok());
     let rows = sqlx::query(concat!(
         "SELECT ",
         columns!(),

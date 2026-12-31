@@ -78,7 +78,7 @@ pub(crate) async fn saved_before_the_rules(s: &Store) -> String {
 }
 
 /// `text` kept as version 3 of template 1, judged by nothing.
-async fn stored(s: &Store, text: &str) -> String {
+pub(crate) async fn stored(s: &Store, text: &str) -> String {
     let kept = "sv-00000000000000aa";
     sqlx::query(
         "INSERT INTO schema_version (version_id, schema_id, version, text, sha256, bytes, source) \
@@ -292,6 +292,69 @@ async fn a_version_that_does_not_read_says_so() {
     let reads = format!("{}?version={TEMPLATE_1_V2_VERSION}", page_of(&o.karl));
     let (_, _, page) = plain(&o.rig.app, "GET", &reads, None, &o.bea_session).await;
     assert!(!page.contains("id=\"unreadable\""), "{page}");
+}
+
+/// **A version that does not read, staged for `agent`** as one staged before
+/// a rule tightened is; its identity.
+pub(crate) async fn staged_unread(s: &Store, agent: &str) -> String {
+    let kept = stored(s, "no schema at all").await;
+    sqlx::query(
+        "INSERT INTO agent_schema_staged (agent_id, version_id, person_id, first_record) \
+         SELECT s.agent_id, $1, s.person_id, a.audit_id FROM agent_schema_staged s, audit a \
+         WHERE s.agent_id = $2 \
+           AND a.audit_id NOT IN (SELECT first_record FROM agent_schema_staged) LIMIT 1",
+    )
+    .bind(&kept)
+    .bind(agent)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    kept
+}
+
+/// **The page of rows offers no post on a version that does not read**,
+/// even where that version is the one staged, as a version staged before a
+/// rule tightened is: no row's form and no import, and the Move pane's
+/// buttons disabled. It holds no good version back.
+///
+/// Perturbations: in `prepare_schema::shown_view`, read a version that does
+/// not parse as template 1, and the page is no longer drawn; in
+/// `prepare_rows::resolved` or the import, answer a fault where the staged
+/// version does not read, and that post is not 409; in
+/// `state_row::misfits_under`, ask that the staged version parses, and the
+/// next staging answers 500.
+#[tokio::test]
+async fn a_version_that_does_not_read_offers_no_post_where_it_is_staged() {
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    staged_from_the_column(&o, TEMPLATE_1_V2_VERSION, "").await;
+    let kept = staged_unread(&s, &o.karl).await;
+    for at in [page_of(&o.karl), format!("{}?move=open", page_of(&o.karl))] {
+        let (status, _, page) = plain(&o.rig.app, "GET", &at, None, &o.bea_session).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("id=\"unreadable\""), "{page}");
+        let rows = format!("action=\"/agents/{}/prepare/schema/tables/", o.karl);
+        assert!(!page.contains(&rows), "{page}");
+        for label in ["Lay schema", "Install state"] {
+            let enabled = format!("class=\"verb\">{label}</button>");
+            assert!(!page.contains(&enabled), "{label}: {page}");
+        }
+    }
+    // The forms of a page drawn before are refused in words.
+    let table = format!("/agents/{}/prepare/schema/tables/node", o.karl);
+    for (path, form) in [
+        ("clear", format!("staged={kept}&read={}", "0".repeat(64))),
+        ("import", format!("staged={kept}&csv=id%0A1%0A")),
+    ] {
+        let at = format!("{table}/{path}");
+        let (status, _, page) = plain(&o.rig.app, "POST", &at, Some(form), &o.bea_session).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {page}");
+        assert!(page.contains("Stage a version that reads"), "{page}");
+    }
+    // A version that reads is staged over it.
+    staged_from_the_column(&o, TEMPLATE_1_V2_VERSION, &kept).await;
 }
 
 /// **The rows pane's import form**: a person who may write meets the

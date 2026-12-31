@@ -390,7 +390,7 @@ impl No {
             No::Unavailable => (
                 "unavailable",
                 StatusCode::SERVICE_UNAVAILABLE,
-                "Weaver Web cannot write its record now, so it sends nothing.",
+                "Weaver Web cannot read or write its records now, so it sends nothing.",
             ),
         };
         (word, status, say.to_owned())
@@ -776,7 +776,13 @@ async fn turn_of(
     sent: &Sent,
 ) -> anyhow::Result<Option<PastTurn>> {
     if let Some(turn) = &sent.turn {
-        return its_turn(door, agent, run, sent, turn).await;
+        let read = its_turn(door, agent, run, sent, turn).await;
+        // A record that cannot be read keeps no message under way for ever:
+        // it is not known then, and that can still change.
+        return Ok(read.unwrap_or_else(|e| {
+            tracing::error!("{agent}: a program's message could not be looked for: {e:#}");
+            None
+        }));
     }
     let since = sent.sent_at - CLOCKS;
     let turns = past_talk::all_since(&door.traces, agent, run, since).await?;
@@ -1087,7 +1093,21 @@ async fn sending(
             let stood = how_stands(&store, &door, &asks, *sent).await?;
             return Ok((StatusCode::OK, drawn(&stood)));
         }
-        Err(refused) => return Err(why_not(&store, &asks, refused).await),
+        Err(refused) => {
+            drop(following);
+            let Some(sent) = store.program_message(program, body.number).await? else {
+                return Err(why_not(&store, &asks, refused).await);
+            };
+            // **A refused ask leaves its number free**, and this one's row
+            // could not be taken back. So its message has its end here, which
+            // is known: it never left, and nobody looks for it.
+            let first = sent.first_record.as_str();
+            store.end_program_message(first, &never_left()).await?;
+            let sent = store.program_message(program, body.number).await?;
+            let sent = sent.ok_or(No::Unavailable)?;
+            let stood = how_stands(&store, &door, &asks, sent).await?;
+            return Ok((StatusCode::OK, drawn(&stood)));
+        }
     };
     let sent = json!({
         "number": body.number,
@@ -1157,6 +1177,15 @@ async fn why_not(store: &Store, asks: &Asks, refused: VerbError) -> No {
         | VerbError::Overtaken
         | VerbError::AlreadyAsked { .. }
         | VerbError::CheckOwed { .. } => No::Unavailable,
+    }
+}
+
+/// What is said of a message whose frame never left.
+fn never_left() -> Came {
+    let why = "The message did not leave Weaver Web, and no turn ran.";
+    Came {
+        why: Some(why.to_owned()),
+        ..Came::new(Stage::Refused)
     }
 }
 

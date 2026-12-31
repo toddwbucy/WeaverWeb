@@ -1216,6 +1216,47 @@ async fn one_turn_is_read_by_its_name() {
     }
 }
 
+/// **A turn is found by its name however far back it stands.** The 300 MiB
+/// after it are a file's hole but for a line's end in each MiB.
+///
+/// Perturbation: bound the read at 256 MiB, and the turn is not found, which
+/// its reader takes for a reply that the record does not hold. Take a file
+/// that cannot be opened for one that is not there, and no error comes.
+#[tokio::test]
+async fn a_turn_far_back_is_found_by_its_name() {
+    use std::os::unix::fs::FileExt;
+    const MIB: u64 = 1024 * 1024;
+    let Some(rig) = rig().await else { return };
+    let feed = rig.feed("1", 1).await;
+    let lines = turns(1, 2);
+    rig.run(&feed, 1, "2026-12-20T00:00:00Z", lines.as_bytes())
+        .await;
+    let store = &rig.fresh.store;
+    let mut runs = store.runs_newest(&rig.agent, None, 1).await.unwrap();
+    let mut run = runs.pop().unwrap().1;
+    let path = crate::link::catch::run_file(rig.dir.path(), rig.agent.as_str(), &feed, 1);
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    for n in 1..=300 {
+        file.write_all_at(b"\n", run.file_bytes + n * MIB - 1)
+            .unwrap();
+    }
+    run.file_bytes += 300 * MIB;
+    let since = chrono::DateTime::UNIX_EPOCH;
+    let found = crate::past_talk::named(rig.dir.path(), &rig.agent, &run, "t-2", since).await;
+    assert_eq!(
+        found.unwrap().map(|turn| turn.key.turn).as_deref(),
+        Some("t-2")
+    );
+    // One that cannot be read now is no turn that is not there.
+    let closed = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+    std::fs::set_permissions(&path, closed).unwrap();
+    let found = crate::past_talk::named(rig.dir.path(), &rig.agent, &run, "t-2", since).await;
+    assert!(found.is_err());
+    std::fs::remove_file(&path).unwrap();
+    let found = crate::past_talk::named(rig.dir.path(), &rig.agent, &run, "t-2", since).await;
+    assert_eq!(found.unwrap().map(|turn| turn.key.turn), None);
+}
+
 /// **Only the last turn of a run that was unloaded is the agent's own**, and
 /// one that is asked by its name says the same of itself as in the talk.
 #[tokio::test]

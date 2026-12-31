@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
@@ -194,13 +195,12 @@ pub async fn of_run(
     Ok(())
 }
 
-/// The most bytes read back for one turn that is asked by its name.
-const NAMED_MOST: u64 = 256 * 1024 * 1024;
-
-/// **One turn of a run by its name**, wherever it stands in the last
-/// [`NAMED_MOST`] bytes of the run's file, none where it is not there or its
-/// start is not. No other turn's text is held, and nothing is read that landed
-/// before `since`, by the agent's clock.
+/// **One turn of a run by its name**, wherever it stands in the run's file,
+/// none where it is not there or its start is not. No other turn's text is
+/// held, and nothing is read that landed before `since`, by the agent's clock,
+/// which alone bounds the read: a turn left out for its place would read as
+/// one that the record does not hold. So would a file that could not be read
+/// this time, which is an error; one that is not there or is damaged is none.
 pub async fn named(
     dir: &Path,
     agent: &AgentId,
@@ -218,11 +218,18 @@ pub async fn named(
             since,
             ..Backwards::default()
         };
-        backwards.read(&bytes, run_n, committed, NAMED_MOST, CHUNK);
-        backwards.out.turns.pop()
+        use std::io::ErrorKind::{InvalidData, NotFound, UnexpectedEof};
+        match backwards.file(&bytes, committed, u64::MAX, CHUNK) {
+            Err(e) if matches!(e.kind(), NotFound | InvalidData | UnexpectedEof) => {
+                tracing::warn!(run = run_n, kind = ?e.kind(), "a run's file does not hold it");
+            }
+            read => read?,
+        }
+        std::io::Result::Ok(backwards.out.turns.pop())
     };
     let found = tokio::task::spawn_blocking(read).await;
-    found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))
+    let found = found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))?;
+    found.with_context(|| format!("run {run_n} could not be read"))
 }
 
 /// **Every turn of a run since `since`**, by the agent's clock, oldest first.

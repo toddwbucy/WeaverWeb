@@ -116,7 +116,7 @@ line breaks.
 | `answered` | `text` is the whole reply | go on |
 | `no_reply` | the agent ended the turn and chose to say nothing | your rule |
 | `stopped` | the turn ended without its reply: a person stopped it, the agent was unloaded, or its loop failed. `why` says which | look at the talk, then your rule |
-| `refused` | the agent did not take the message, and no turn ran. `why` says it | a new number, if you still want it sent |
+| `refused` | the message did not reach the agent, or the agent did not take it, and no turn ran. `why` says it | a new number, if you still want it sent |
 | `not_known` | it was sent, and Weaver Web could not learn what became of it | section 6 |
 | `gone` | it had its end, and its reply is not here to read: a person removed the record, or the record does not hold it | nothing brings back what was removed |
 
@@ -150,8 +150,9 @@ so you may send a new one. Before you do:
 **`refused` is one word of this table.** `say` is a sentence for a person. **Nothing was sent, and
 the number is not used up,** so the same ask may be tried again where the table says so. They are
 judged in this order, and the first that holds is the answer. **A number that stands already with
-the same run and text is never refused by the rows after `number_used`:** it answers how it stands,
-as section 4 says.
+the same run and text is never refused by the rows after `number_used`, but by `unavailable`:** it
+answers how it stands, as section 4 says. **After `unavailable` alone a number may be used up
+though nothing was sent,** so send the very same ask, and not another text with that number.
 
 | `refused` | Status | When | Try again? |
 | --- | --- | --- | --- |
@@ -171,7 +172,7 @@ as section 4 says.
 | `takes_none` | 409 | this run never takes a message | no. A person must load the agent anew |
 | `one_under_way` | 409 | a message of this program has no end yet. With its `number` | when that one has its end |
 | `day_used` | 429 | the day's count is used up. With `again_at` | after that time |
-| `unavailable` | 503 | Weaver Web cannot write its record now, so it sends nothing | after 2 seconds |
+| `unavailable` | 503 | Weaver Web cannot read or write its records now, so it sends nothing | the very same ask, after 2 seconds |
 
 **An ask that gets no answer at all, or one that is not of this page** (a line that broke, a status
 500): send the very same ask again after 2 seconds. That is safe by section 4.
@@ -193,5 +194,6 @@ as section 4 says.
 2. If `under_way` holds a number, ask for that one first.
 3. Take a number higher than `last_number`. **Write it down with the text before you send.**
 4. Send. Where no answer comes, send the same again.
-5. Ask for the number with `wait=30` until it has an end.
+5. Ask for the number with `wait=30` for as long as its state is `waiting`. For `not_known` do as
+   section 6 says, and for any other state as the table of section 5 says.
 6. Act on the reply, and write down that you did. Go to 3.

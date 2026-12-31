@@ -670,7 +670,6 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
 .mark-ask { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--warn-bg); border: 1px solid var(--hold); border-radius: var(--r-ctl); }
 @media (min-width: 2200px) {
   .look { grid-template-columns: 680px minmax(0, 1fr) 760px; gap: var(--space-6); }
-  .game .look { grid-template-columns: 600px minmax(0, 1fr) 800px; }
   .mark-row button { min-height: 76px; font-size: 24px; }
   .look-marks label, .look-marks .now-kept, .look-marks .plan, .look-marks .other small { font-size: 21px; line-height: 32px; }
   .look-marks textarea { font-size: 23px; }
@@ -687,11 +686,14 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
   .the-turn .chat-turn, .the-turn .talk-said { font-size: 24px; line-height: 36px; }
   .the-turn { width: 100%; max-width: 1600px; margin: 0 auto; }
 }
-@media (max-width: 900px) { .look, .game .look { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .look { grid-template-columns: minmax(0, 1fr); } }
 /* A game of a benchmark (Spec 6.9): its messages, the board, and the open message. The kind of what
    stands on a tile is told by its frame and its letters, and the tile's title says it in words. */
 .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .game .look { grid-template-columns: 290px minmax(0, 1fr) 390px; }
+@media (min-width: 2000px) { .game .look { grid-template-columns: 540px minmax(0, 1fr) 660px; } }
+@media (min-width: 2200px) { .game .look { grid-template-columns: 600px minmax(0, 1fr) 800px; } }
+@media (max-width: 900px) { .game .look { grid-template-columns: minmax(0, 1fr); } }
 .game-over { display: flex; align-items: baseline; gap: var(--space-4); }
 .game-over .look-tabs { margin-block: -8px; }
 .game .bench-head > span { color: var(--dim); font: var(--type-cell); }
@@ -744,7 +746,6 @@ textarea.bench-prose { background: linear-gradient(var(--bg) 30%, transparent) t
   .bench-more { display: none; }
   .bench-side h2 { font-size: 25px; }
   .talk-note, .talk-run { font-size: 20px; }
-  .game .look { grid-template-columns: 540px minmax(0, 1fr) 660px; }
   .bench-talk .chat-turn, .talk-said, .bench-stage .chat-compose textarea { font-size: 23px; }
   .talk-said.own, .talk-turn:has(.talk-did.own) .talk-said { font-size: 19px; }
   .talk-rows, .talk-rows dd b, .talk-rows dt { font-size: 20px; }

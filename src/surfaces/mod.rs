@@ -1025,6 +1025,73 @@ mod tests {
         &body[..body.find('}').expect("the rule closes")]
     }
 
+    /// A rule: its selector, its body and the width that its `@media` begins
+    /// or ends at, as whether it is a least width, and which.
+    type Rule<'a> = (String, &'a str, Option<(bool, u32)>);
+
+    /// Every rule of the stylesheet, in its order.
+    fn ruled(css: &str) -> Vec<Rule<'_>> {
+        let mut rules = Vec::new();
+        let (mut within, mut rest) = (None, css);
+        while let Some(at) = rest.find(['{', '}']) {
+            let (head, after) = (rest[..at].trim(), &rest[at + 1..]);
+            rest = after;
+            if css[css.len() - after.len() - 1..].starts_with('}') {
+                within = None;
+            } else if head.starts_with('@') {
+                let of = |key: &str| {
+                    let (_, width) = head.split_once(key)?;
+                    width.split("px").next()?.trim().parse().ok()
+                };
+                let least = of("min-width:").map(|width| (true, width));
+                within = least.or_else(|| of("max-width:").map(|width| (false, width)));
+            } else {
+                let end = after.find('}').expect("the rule closes");
+                for selector in head.split(',') {
+                    rules.push((selector.trim().to_owned(), &after[..end], within));
+                }
+                rest = &after[end + 1..];
+            }
+        }
+        rules
+    }
+
+    /// **A rule for a window's width stands after the rule that it changes**,
+    /// and one for a wider window after the narrower, since of two equal ones
+    /// the later counts.
+    ///
+    /// Perturbation: put `.game .look` after its breakpoints, or its rule for
+    /// 2000 pixels after the one for 2200.
+    #[test]
+    fn a_breakpoint_stands_after_what_it_changes() {
+        let css = css();
+        // Of each selector's property, the least and the most width so far.
+        let mut last = std::collections::HashMap::new();
+        let mut wide = 0;
+        for (selector, body, within) in ruled(&css) {
+            for (property, _) in declarations(body) {
+                let key = (selector.clone(), property);
+                let before: (Option<u32>, Option<u32>) =
+                    last.get(&key).copied().unwrap_or_default();
+                let (right, now) = match within {
+                    None => (before == (None, None), before),
+                    Some((true, least)) => (
+                        before.0.is_none_or(|one| one <= least),
+                        (Some(least), before.1),
+                    ),
+                    Some((false, most)) => (
+                        before.1.is_none_or(|one| one >= most),
+                        (before.0, Some(most)),
+                    ),
+                };
+                assert!(right, "{key:?}: {within:?} stands after {before:?}");
+                wide += usize::from(within.is_some());
+                last.insert(key, now);
+            }
+        }
+        assert!(wide > 50, "the breakpoints were read: {wide}");
+    }
+
     /// The custom properties a block defines, with their values.
     fn defined(block: &str) -> Vec<(String, String)> {
         declarations(block)

@@ -247,6 +247,9 @@ async fn a_held_ask_gets_the_reply_and_the_record_keeps_it() {
 
 /// **A message whose answer was lost gets the one turn that can be its own**,
 /// and nothing is sent again for it. Until the record can hold it, it waits.
+///
+/// Perturbations: let a record that cannot be read end the look with its
+/// error, or give its reply as gone.
 #[tokio::test]
 async fn a_lost_message_is_found_in_the_record() {
     let Some(mut r) = rig(5).await else { return };
@@ -263,12 +266,29 @@ async fn a_lost_message_is_found_in_the_record() {
     );
     assert_eq!(r.talk().await.1["under_way"], 1);
     assert_eq!(r.refused(2, RUN).await.1["refused"], "one_under_way");
+    // A record that cannot be read now keeps nothing under way.
+    let file = r.traces.path().join(&r.o.karl);
+    let file = file.join("tf-0000000000000001/run-1.ndjson");
+    let mode = |mode| {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&file, mode).unwrap();
+    };
+    r.restarts(LONG);
+    mode(0o000);
+    assert_eq!(r.talk().await.1["under_way"], Value::Null);
+    assert_eq!(r.reads(1).await["state"], "not_known");
+    mode(0o600);
     let turn = whole("t-2", SAID, "yes", "stopped");
     r.record(&(earlier + &turn), "").await;
-    assert_eq!(
-        json!(of(&r.reads(1).await)),
-        json!(["answered", "t-2", "yes", "capacity"])
-    );
+    let told = json!(["answered", "t-2", "yes", "capacity"]);
+    assert_eq!(json!(of(&r.reads(1).await)), told);
+    // And no reply is gone for it.
+    mode(0o000);
+    let uri = "/programs/v1/messages/1";
+    let read = r.door.clone().oneshot(get(&r.key, uri)).await.unwrap();
+    assert_eq!(read.status(), StatusCode::SERVICE_UNAVAILABLE);
+    mode(0o600);
+    assert_eq!(json!(of(&r.reads(1).await)), told);
     assert_eq!(r.talk().await.1["under_way"], Value::Null);
     r.no_turn().await;
 }
@@ -287,7 +307,7 @@ async fn a_message_that_a_stopped_server_left_is_not_known_after_the_next_start(
     assert_eq!(r.rows().await, [state(1, "waiting")], "it may come yet");
     let door = r.restarts(LONG);
     lost_told(&s, &door).await.unwrap();
-    assert_eq!(r.rows().await, [state(1, "not_known")]);
+    assert_eq!(r.rows().await, [(1, "not_known".to_owned(), None)]);
     // The next one goes, and it is followed.
     assert_eq!(r.sends(2, RUN, SAID).await.0, StatusCode::ACCEPTED);
     take_turn(&mut r.gate).await;
@@ -296,10 +316,15 @@ async fn a_message_that_a_stopped_server_left_is_not_known_after_the_next_start(
     assert_eq!(r.rows().await, rows);
 }
 
-/// **A number that could not be given back** stands in no way either: its
-/// message is called not known when the next one is asked, and that one goes.
+/// **A number that could not be given back** ends its message where it is
+/// known that it never left: it is told as refused with its number used, and
+/// not by a refusal of the ask, which would say that the number is free (the
+/// contract's section 7). Nobody looks for it, and the next one goes.
+///
+/// Perturbations: answer the refusal without reading the row again; look for
+/// the message instead of giving it its end.
 #[tokio::test]
-async fn a_number_that_could_not_be_given_back_is_not_known() {
+async fn a_number_that_could_not_be_given_back_ends_its_message() {
     let Some(mut r) = rig(5).await else { return };
     let s = r.o.rig.store().clone();
     r.restarts(LONG);
@@ -318,13 +343,13 @@ async fn a_number_that_could_not_be_given_back_is_not_known() {
     reached.notified().await;
     let waits = r.o.rig.listener.first_waits(&r.o.karl.parse().unwrap());
     release.notify_one();
-    assert!(!sent.await.unwrap().status().is_success());
+    assert_eq!(sent.await.unwrap().status(), StatusCode::OK);
     drop(waits);
     r.no_turn().await;
-    assert_eq!(r.rows().await, [(1, "waiting".to_owned(), None)]);
+    assert_eq!(r.rows().await, [(1, "refused".to_owned(), None)]);
     assert_eq!(r.sends(2, RUN, SAID).await.0, StatusCode::ACCEPTED);
     take_turn(&mut r.gate).await;
-    assert_eq!(r.reads(1).await["state"], "not_known");
+    assert_eq!(r.reads(1).await["state"], "refused");
     r.no_turn().await;
 }
 

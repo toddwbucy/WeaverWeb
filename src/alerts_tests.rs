@@ -1470,6 +1470,19 @@ async fn losses(rig: &Rig, karl: &str, plane: &str, count: i32, what: &str) {
     assert_eq!(counted[0].occurrences, count, "{what}");
 }
 
+/// The trace's door opening, as a run's start opens it.
+fn door_opened() -> FromClient {
+    FromClient::Door {
+        open: true,
+        wall_ms: chrono::Utc::now().timestamp_millis() as u64,
+        tail: Some(Position {
+            generation: "1:1".into(),
+            offset: 100,
+            digest: "0".repeat(64),
+        }),
+    }
+}
+
 /// **Contact lost with an agent at rest raises nothing** (Spec 2.14; the
 /// Planner's answer of 2026-12-30), on either plane, gate-con's a moment
 /// after admin-con's too, and after a `load` that admin refused. The one
@@ -1611,19 +1624,29 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     // The trace's door opened, as a run's start opens it.
     let mut c = readmitted_admin(&admin_config, &both).await;
     stand(&rig, &karl, rest, false).await;
-    c.send(FromClient::Door {
-        open: true,
-        wall_ms: chrono::Utc::now().timestamp_millis() as u64,
-        tail: Some(Position {
-            generation: "1:1".into(),
-            offset: 100,
-            digest: "0".repeat(64),
-        }),
-    })
-    .await;
+    c.send(door_opened()).await;
     let _ = take_verb(&mut c).await;
     drop(c);
     losses(&rig, &karl, "admin", 8, "the door opened").await;
+
+    // The same, where the store does not take the door's own write.
+    let mut c = readmitted_admin(&admin_config, &both).await;
+    stand(&rig, &karl, rest, false).await;
+    for sql in [
+        "CREATE FUNCTION no_door() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'the test refuses this write'; END $$",
+        "CREATE TRIGGER no_door BEFORE UPDATE OF trace_door ON agent \
+         FOR EACH ROW EXECUTE FUNCTION no_door()",
+    ] {
+        sqlx::query(sql).execute(&rig.store().pool).await.unwrap();
+    }
+    c.send(door_opened()).await;
+    losses(&rig, &karl, "admin", 9, "the door opened, unwritten").await;
+    drop(c);
+    sqlx::query("DROP TRIGGER no_door ON agent")
+        .execute(&rig.store().pool)
+        .await
+        .unwrap();
 
     // A `show` that went before the `load`, though it was asked after it.
     let mut c = readmitted_admin(&admin_config, &both).await;
@@ -1642,7 +1665,7 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     let (_, verb, _) = take_verb(&mut c).await;
     assert_eq!(verb, "load");
     drop(c);
-    losses(&rig, &karl, "admin", 9, "a show that went before the load").await;
+    losses(&rig, &karl, "admin", 10, "a show that went before the load").await;
     let _ = asked.await.unwrap();
 
     // A teardown the store did not take: raised, and admin-con is gone, so
@@ -1653,7 +1676,7 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     assert!(rig.listener.at_rest(&id, Duration::ZERO));
     rig.listener.fail_next_teardown();
     drop(c);
-    losses(&rig, &karl, "admin", 10, "a teardown that was not written").await;
+    losses(&rig, &karl, "admin", 11, "a teardown that was not written").await;
     assert!(!rig.listener.at_rest(&id, Duration::ZERO));
 
     // A replay loads the agent too.
@@ -1661,7 +1684,7 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     stand(&rig, &karl, rest, false).await;
     rig.listener.went(&id, "replay");
     drop(c);
-    losses(&rig, &karl, "admin", 11, "a replay on its way").await;
+    losses(&rig, &karl, "admin", 12, "a replay on its way").await;
 }
 
 /// **A plane's loss is ordered before the restoration that follows it**:

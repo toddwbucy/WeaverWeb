@@ -10055,7 +10055,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // closed with a typed refusal so the reconnect asks again.
         let mut admission_show: Option<(u64, tokio::time::Instant)> = None;
         if plane == Plane::Admin {
-            inner.rest.admitted(&agent.agent_id);
+            inner.rest.admitted(&agent.agent_id, incarnation);
             inner.windows.ensure(agent.agent_id.as_str());
             if inner.windows.has_events(agent.agent_id.as_str()) {
                 inner
@@ -11193,7 +11193,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         break;
                     }
                     if landing == Landing::Observation && !answer.in_transition() {
-                        inner.rest.shown(&agent.agent_id, id);
+                        inner.rest.shown(&agent.agent_id, incarnation, id);
                     }
                     if is_admission {
                         if landing == Landing::Observation {
@@ -11292,6 +11292,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         .ok()
                         .and_then(DateTime::<Utc>::from_timestamp_millis)
                         .unwrap_or_else(Utc::now);
+                    // **An opened door overtakes the reading before its write**
+                    // (Spec 2.14), so a write that fails leaves none.
+                    if open {
+                        inner.rest.overtaken(&agent.agent_id);
+                    }
                     // **Bound to the connection like a link-state write**
                     // (Spec 2.12): it lands only while this incarnation is
                     // the row's live admin connection.
@@ -11349,9 +11354,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             };
                             break;
                         }
-                    }
-                    if open {
-                        inner.rest.overtaken(&agent.agent_id);
                     }
                     caught_up = !open || feeds;
                     boundary = tail;

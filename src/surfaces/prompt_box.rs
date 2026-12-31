@@ -606,6 +606,10 @@ async fn read_both(
             None
         };
         let list = if list_offered {
+            #[cfg(test)]
+            if let Some(held) = LIST_HELD_FOR_TEST.with(|h| h.take()) {
+                let _ = held.await;
+            }
             match admission.take() {
                 Some(held) => Some(
                     listener
@@ -1079,6 +1083,9 @@ fn redraw_bound(seams: &Seams) -> std::time::Duration {
 
 #[cfg(test)]
 thread_local! {
+    /// The next listing's ask waits until this is let go.
+    pub(crate) static LIST_HELD_FOR_TEST: std::cell::Cell<Option<tokio::sync::oneshot::Receiver<()>>> =
+        const { std::cell::Cell::new(None) };
     /// A test's shorter bound on a redraw's store parts.
     pub(crate) static REDRAW_BOUND_FOR_TEST: std::cell::Cell<Option<std::time::Duration>> =
         const { std::cell::Cell::new(None) };

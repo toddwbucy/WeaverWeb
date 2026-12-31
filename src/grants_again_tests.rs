@@ -13,14 +13,17 @@ use std::time::Duration;
 use axum::http::{StatusCode, header};
 
 use crate::admin_tests::{admin, send_as, signed_in};
-use crate::agents_tests::{Rig, rig};
+use crate::agents_tests::{Connector, Rig, rig};
 use crate::host;
 use crate::link::admin_con::{self, AdminConConfig};
 use crate::link::client::{Backoff, LinkStatus};
 use crate::link::fake_relay::FakeRelay;
 use crate::link::fake_service::{FakeService, Grants};
+use crate::link::frames::capability;
+use crate::link::listener::GrantsAgain;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
+use crate::verbs_tests::{admission, operated_saying};
 
 /// The sixteen lines a version 6 service may grant.
 const SIXTEEN: [&str; 16] = [
@@ -221,16 +224,16 @@ async fn audited(rig: &Rig, karl: &str) -> (i64, i64, i64) {
 }
 
 /// **The button reads the grants again** (Spec 7.2, 2.13): an admin-con
-/// admitted on an empty ceiling, the service granting the sixteen lines
-/// since; the press is a first record, the close and its outcome, answered
+/// admitted on an empty ceiling, the service granting since then every line
+/// this connection can carry; the press is a first record, the close and its outcome, answered
 /// by a 303 to the page it came from, here the agent's database, where the
 /// prompt box and Seed draw the form (Spec 6.3), and admin-con's next hello declares
-/// the sixteen, written on the row at that admission. Pressed again with
-/// every granted verb inside the ceiling, it is refused 403 with one
-/// record, and nothing closes.
+/// them, written on the row at that admission. Pressed again with every
+/// granted verb this connection can carry inside the ceiling, it is refused
+/// 403 with one record, and nothing closes.
 ///
 /// Perturbations: pull no close in `Inner::close_to_read_grants`, and the
-/// ceiling never holds sixteen lines (measured 2026-12-11); take the
+/// ceiling never holds the lines granted; take the
 /// database out of `back_of`'s own pages, and the press goes back to the
 /// agent's page (measured 2026-12-15).
 #[tokio::test]
@@ -240,8 +243,19 @@ async fn the_button_reads_the_grants_again() {
     };
     let (ceiling, first) = row(&rig, &karl).await;
     assert_eq!(ceiling, Some(Vec::new()), "the hello declared none");
+    // **Every line this connection can carry**, so that once read none is
+    // outside its ceiling. The fake service speaks a version below the
+    // replay's, so admin-con states no `replay`, and the operator's `replay`
+    // is not counted.
+    let mut every: Vec<String> = crate::link::admin_service::lines(u64::MAX)
+        .into_iter()
+        .filter(|line| *line != "replay")
+        .map(str::to_owned)
+        .collect();
+    every.sort();
+    let granted_since = every.clone();
     laid.service
-        .with(|s| s.grants = Grants::List(SIXTEEN.iter().map(|g| (*g).to_owned()).collect()));
+        .with(|s| s.grants = Grants::List(granted_since));
 
     let back = format!("/agents/{karl}/loop?database=open");
     let (status, at) = press(&rig, &karl, &back, &session).await;
@@ -249,7 +263,7 @@ async fn the_button_reads_the_grants_again() {
         (status, at.as_str()),
         (StatusCode::SEE_OTHER, back.as_str())
     );
-    assert_eq!(ceiling_of(&rig, &karl, 16).await, sixteen());
+    assert_eq!(ceiling_of(&rig, &karl, every.len()).await, every);
     let (_, second) = row(&rig, &karl).await;
     assert_ne!(first, second, "a new incarnation was admitted");
     assert_eq!(audited(&rig, &karl).await, (1, 1, 0));
@@ -477,4 +491,85 @@ async fn a_connection_closing_to_read_the_grants_takes_no_new_work() {
         rig.listener.grants_again_offered(&id, &granted).err(),
         Some(crate::link::listener::GrantsAgain::NotConnected)
     );
+}
+
+/// **The lines counted are those this connection can carry** (Spec 7.2,
+/// 2.13; issue #473): for each group, an admin-con that states its
+/// capability and lacks the line in its ceiling is offered the close, and
+/// the same admin-con without the capability is refused, since its next
+/// hello would not declare the line either. The eight lifecycle verbs need
+/// no capability, and a grant that names no admin line counts nowhere. The
+/// enrollment's two lines count for a person who holds `install-loop`, since
+/// no role names them.
+///
+/// Perturbations: count the lines of contract version 6 whatever the
+/// hello stated, or every line there is, and `install-loop` is offered
+/// without `loop`.
+#[tokio::test]
+async fn only_the_lines_this_connection_carries_are_counted() {
+    let Some(o) = operated_saying(&["show"], &[]).await else {
+        return;
+    };
+    let id: AgentId = o.karl.parse().unwrap();
+    let mut admin_con = o.admin_con;
+    for (line, needs) in [
+        ("validate", None),
+        ("install-loop", Some(capability::LOOP)),
+        ("read-loop", Some(capability::LOOP)),
+        ("gate-request", Some(capability::GATE)),
+        ("gate-adopt", Some(capability::GATE)),
+        ("seed", Some(capability::PROMPT)),
+        ("seed", Some(capability::SEED)),
+        ("read-prompt", Some(capability::PROMPT)),
+        ("list-save-points", Some(capability::PROMPT)),
+        ("check-model", Some(capability::CHECK)),
+        ("lay-schema", Some(capability::MOVE)),
+        ("install-state", Some(capability::MOVE)),
+        ("release-turn", Some(capability::HOLD)),
+        ("refuse-turn", Some(capability::HOLD)),
+        ("install-tables", Some(capability::HOLD)),
+        ("set-conversation", Some(capability::CONVERSATION)),
+        ("remove-loop", Some(capability::NAMED)),
+        ("replay", Some(capability::REPLAY)),
+    ] {
+        // No role names the enrollment's lines: an install asks them.
+        let grant = if needs == Some(capability::GATE) {
+            "install-loop"
+        } else {
+            line
+        };
+        let granted = std::collections::BTreeSet::from([grant.to_owned(), "turn".to_owned()]);
+        for stated in [true, false] {
+            let mut capabilities = vec![capability::CLOSE_SHOW.to_owned()];
+            if let Some(needs) = needs.filter(|_| stated) {
+                capabilities.push(needs.to_owned());
+            }
+            drop(admin_con);
+            let dialed =
+                Connector::redial_saying(&o.admin_config, &["show"], Some(capabilities), None)
+                    .await;
+            admin_con = admission(dialed, &["show"]).await;
+            // The admission's own `show` lands before the check reads it.
+            let until = tokio::time::Instant::now() + Duration::from_secs(5);
+            let offered = loop {
+                match o.rig.listener.grants_again_offered(&id, &granted) {
+                    Err(GrantsAgain::Busy | GrantsAgain::NotConnected)
+                        if tokio::time::Instant::now() < until =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    offered => break offered,
+                }
+            };
+            if stated || needs.is_none() {
+                assert!(offered.is_ok(), "{line} under {needs:?}: {offered:?}");
+            } else {
+                assert_eq!(
+                    offered,
+                    Err(GrantsAgain::NothingOutside),
+                    "{line} without {needs:?}"
+                );
+            }
+        }
+    }
 }

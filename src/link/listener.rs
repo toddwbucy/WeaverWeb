@@ -664,6 +664,42 @@ struct LiveConnection {
 }
 
 impl LiveConnection {
+    /// **The admin lines this connection can carry**, by the capabilities
+    /// its hello stated, each read as an ask's check reads it: the eight
+    /// lifecycle verbs, then each group its capability tells of. A line
+    /// outside this set is not declared by the next hello of the same
+    /// admin-con, whatever the grants.
+    fn carried_lines(&self) -> Vec<&'static str> {
+        use crate::link::admin_service as service;
+        // Version 0 names the eight alone.
+        let mut lines = service::lines(0);
+        let groups: [(bool, &[&str]); 9] = [
+            (self.loops, &service::LOOP_LINES),
+            (self.gates, &service::GATE_LINES),
+            (self.prompts, &service::PROMPT_LINES),
+            // `seed` also seeds the state, under its own capability.
+            (self.seeds && !self.prompts, &["seed"]),
+            (self.checks, &service::CHECK_LINES),
+            (self.moves, &service::MOVE_LINES),
+            (self.named, &service::NAMED_LINES),
+            (self.replays, &service::REPLAY_LINES),
+            (
+                self.holds,
+                &["release-turn", "refuse-turn", "install-tables"],
+            ),
+        ];
+        for (carried, group) in groups {
+            if carried {
+                lines.extend_from_slice(group);
+            }
+        }
+        // The last of version 9's four has a capability of its own.
+        if self.conversations {
+            lines.push("set-conversation");
+        }
+        lines
+    }
+
     /// **Whether the connection takes new work**: admitted, and no close
     /// to read the grants again asked of it (Spec 7.2; CodeRabbit on
     /// #433), since that close ends the connection at its teardown and
@@ -3637,7 +3673,8 @@ impl Listener {
 
     /// **Whether a person's "Read the grants again" would close the
     /// agent's admin connection now** (Spec 7.2, 2.13): an admitted admin
-    /// connection stands, one admin line `granted` carries is outside its
+    /// connection stands, one admin line that `granted` carries and the
+    /// connection can carry ([`LiveConnection::carried_lines`]) is outside its
     /// ceiling, and nothing is outstanding on it. Its incarnation where it
     /// would, which [`Listener::read_grants_again`] closes only if it still
     /// stands. Nothing is closed here, so the person's first record is
@@ -3652,11 +3689,18 @@ impl Listener {
             .get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.takes_work() && !c.torn)
             .ok_or(GrantsAgain::NotConnected)?;
-        let lines = crate::link::admin_service::lines(crate::link::admin_service::SEED_VERSION);
+        let lines = conn.carried_lines();
         let ceiling = conn.ceiling.as_deref();
-        let outside = granted.iter().any(|verb| {
-            lines.contains(&verb.as_str()) && !ceiling.is_some_and(|c| c.contains(verb))
-        });
+        // **The enrollment's two lines come with `install-loop`**: no role
+        // names them, and an install asks them under that grant (Spec 8.2).
+        let theirs = |line: &str| {
+            granted.contains(line)
+                || (crate::link::admin_service::GATE_LINES.contains(&line)
+                    && granted.contains("install-loop"))
+        };
+        let outside = lines
+            .iter()
+            .any(|line| theirs(line) && !ceiling.is_some_and(|c| c.iter().any(|v| v == line)));
         if !outside {
             return Err(GrantsAgain::NothingOutside);
         }
@@ -7731,7 +7775,7 @@ impl std::fmt::Display for GrantsAgain {
         f.write_str(match self {
             GrantsAgain::NotConnected => "the agent's admin-con is not connected",
             GrantsAgain::NothingOutside => {
-                "every verb your grants carry is inside the connection's ceiling"
+                "no verb your grants carry that this admin-con can carry is outside the connection's ceiling"
             }
             GrantsAgain::Busy => {
                 "an ask is outstanding on the agent's admin connection; read the grants again once it is answered"

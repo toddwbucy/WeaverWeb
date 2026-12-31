@@ -32,12 +32,14 @@
 //! `set-conversation` is granted. The steps are every ask's
 //! (`surfaces::ask`): identity and form (400, no record), session,
 //! admission, grant, then the asks in a task the request cannot cut,
-//! answered at the silence bound (202, naming each channel asked); 502
+//! answered at the silence bound (202, naming each channel as it stands then:
+//! answered, asked with no answer yet, or not asked yet); 502
 //! where no set was answered and one was sent and not confirmed. Each
 //! answer is said by admin's exit: kept at 0, refused at 1, not known at
 //! any other.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use askama::Template;
 use axum::Router;
@@ -105,7 +107,12 @@ pub const LOCK_HELD: &str =
 /// refusal alone, so whether the set was kept is not known.
 pub const SET_NOT_KNOWN: &str = "not known whether it was kept";
 /// A set asked and not answered within the silence bound.
-pub const ASKED_PENDING: &str = "asked; admin has not answered within the silence bound";
+pub const ASKED_PENDING: &str = "asked; admin had not answered when this page was drawn";
+/// A channel whose set the server had not enqueued at the silence bound.
+pub const NOT_ASKED_YET: &str = "not asked yet: nothing was sent for it when this page was drawn. The channels are asked one after another, and this page does not show what comes of it";
+/// **The heading past the silence bound** where the sets do not all stand
+/// asked with no answer: each channel's own line says how it stands.
+pub const STILL_ASKED: &str = "The asks still run: each channel is said as it stands now";
 /// **Set-again's headings**, by what came of its sets (#486's review: a
 /// heading never says the channels were set where a line does not): set
 /// again where admin kept every set asked; answered where it answered any;
@@ -501,6 +508,17 @@ async fn set_again(
     asked(store, seams, agent, a, sets, &AGAIN_HEADS).await
 }
 
+/// **What is known of one channel's set**, written by the task that asks
+/// and read by the finished page and by the page past the wait.
+enum Progress {
+    /// Not enqueued: nothing was sent for this channel.
+    NotAsked,
+    /// Enqueued, with no answer yet.
+    Asked,
+    /// Its line, and what came of it.
+    Said(String, Came),
+}
+
 /// **The sets asked one at a time**, under one admission, a refusal of one
 /// not stopping the next, in a task the request cannot cut.
 async fn asked(
@@ -518,23 +536,32 @@ async fn asked(
         admission,
     } = a;
     let person = asker.person_id.clone();
-    let asked: Vec<u64> = sets.iter().map(|(c, _)| *c).collect();
+    // **The one list of what came of each channel.** A lock is held to
+    // write or to read one state, never over an await.
+    let progress = Arc::new(Mutex::new(
+        sets.iter()
+            .map(|(c, _)| (*c, Progress::NotAsked))
+            .collect::<Vec<_>>(),
+    ));
     let (listener, task_agent) = (seams.asker.clone(), id.clone());
+    let list = progress.clone();
     let task = tokio::spawn(async move {
         let mut admission = Some(admission);
-        let mut said: Vec<(u64, String, Came)> = Vec::new();
-        for (channel, conversation) in sets {
+        for (at, (channel, conversation)) in sets.into_iter().enumerate() {
+            let learned = |now: Progress| {
+                list.lock().unwrap_or_else(|e| e.into_inner())[at].1 = now;
+            };
             // **An ask whose task ended abnormally** takes the admission with
             // it: no later set is asked under a place no longer held.
             let Some(held) = admission.take() else {
-                said.push((channel, NOT_ASKED_ENDED.to_owned(), Came::NotAsked));
+                learned(Progress::Said(NOT_ASKED_ENDED.to_owned(), Came::NotAsked));
                 continue;
             };
             let set = match ConversationSet::new(channel, conversation.as_deref()) {
                 Ok(set) => set,
                 Err(why) => {
                     admission = Some(held);
-                    said.push((channel, format!("not asked: {why}"), Came::NotAsked));
+                    learned(Progress::Said(format!("not asked: {why}"), Came::NotAsked));
                     continue;
                 }
             };
@@ -543,36 +570,39 @@ async fn asked(
                 .await;
             admission = back;
             let refused = match enqueued {
-                Ok(enqueued) => match enqueued.answer().await {
-                    Ok(outcome) => {
-                        let line = set_said(&outcome, conversation.as_deref());
-                        let came = if outcome.exit_code == Some(0) {
-                            Came::Kept
-                        } else {
-                            Came::Answered
-                        };
-                        said.push((channel, line, came));
-                        continue;
+                // **Asked from its enqueue**, and no sooner.
+                Ok(enqueued) => {
+                    learned(Progress::Asked);
+                    match enqueued.answer().await {
+                        Ok(outcome) => {
+                            let line = set_said(&outcome, conversation.as_deref());
+                            let came = if outcome.exit_code == Some(0) {
+                                Came::Kept
+                            } else {
+                                Came::Answered
+                            };
+                            learned(Progress::Said(line, came));
+                            continue;
+                        }
+                        // **Sent and not confirmed is no refusal**: the set may
+                        // have been kept with no answer read here.
+                        Err(refused) if unconfirmed(&refused) => {
+                            learned(Progress::Said(
+                                format!("sent and not confirmed: {refused}"),
+                                Came::Unconfirmed,
+                            ));
+                            continue;
+                        }
+                        Err(refused) => refused,
                     }
-                    // **Sent and not confirmed is no refusal**: the set may
-                    // have been kept with no answer read here.
-                    Err(refused) if unconfirmed(&refused) => {
-                        said.push((
-                            channel,
-                            format!("sent and not confirmed: {refused}"),
-                            Came::Unconfirmed,
-                        ));
-                        continue;
-                    }
-                    Err(refused) => refused,
-                },
+                }
                 Err(refused) => refused,
             };
             // **An unknown agent or a server's fault ends the asks** where
             // nothing was asked yet; every other refusal is said beside its
             // channel, and the next is asked.
             let status = refusal_status(&refused);
-            if said.is_empty()
+            if at == 0
                 && matches!(
                     status,
                     StatusCode::NOT_FOUND | StatusCode::INTERNAL_SERVER_ERROR
@@ -580,17 +610,26 @@ async fn asked(
             {
                 return Err(refused);
             }
-            said.push((
-                channel,
+            learned(Progress::Said(
                 asked_already(&refused).unwrap_or_else(|| format!("not asked: {refused}")),
                 Came::Refused(status),
             ));
         }
-        Ok(said)
+        Ok(())
     });
     let answers = tokio::time::timeout(seams.asker.silence(), task).await;
     let (status, pending, said, what) = match answers {
-        Ok(Ok(Ok(said))) => {
+        Ok(Ok(Ok(()))) => {
+            // **Every channel has its line once the task has ended.**
+            let said: Vec<(u64, String, Came)> = progress
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter_map(|(channel, now)| match now {
+                    Progress::Said(line, came) => Some((*channel, line.clone(), *came)),
+                    Progress::NotAsked | Progress::Asked => None,
+                })
+                .collect();
             let what = if !said.is_empty() && said.iter().all(|(_, _, c)| *c == Came::Kept) {
                 heads.of(Answer::Landed)
             } else if said
@@ -640,15 +679,26 @@ async fn asked(
             )
         }
         Ok(Err(e)) => return fault(anyhow::anyhow!("the sets' task ended: {e}")),
-        Err(_) => (
-            StatusCode::ACCEPTED,
-            true,
-            asked
-                .into_iter()
-                .map(|c| (c, ASKED_PENDING.to_owned()))
-                .collect(),
-            heads.of(Answer::Unanswered),
-        ),
+        Err(_) => {
+            let now = progress.lock().unwrap_or_else(|e| e.into_inner());
+            let head = if now.iter().all(|(_, p)| matches!(p, Progress::Asked)) {
+                heads.of(Answer::Unanswered)
+            } else {
+                STILL_ASKED
+            };
+            let said = now
+                .iter()
+                .map(|(channel, now)| {
+                    let line = match now {
+                        Progress::NotAsked => NOT_ASKED_YET,
+                        Progress::Asked => ASKED_PENDING,
+                        Progress::Said(line, _) => line,
+                    };
+                    (*channel, line.to_owned())
+                })
+                .collect();
+            (StatusCode::ACCEPTED, true, said, head)
+        }
     };
     let read = async {
         let admin = store.is_admin(&person).await?;

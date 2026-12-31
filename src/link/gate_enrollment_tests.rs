@@ -408,7 +408,7 @@ async fn an_enrollment_answer_not_of_its_shape_is_refused_at_the_door() {
     .await;
     let installed = installed.unwrap();
     assert!(
-        matches!(&installed.gate, Gate::Stopped { step: Step::Adopt, why } if why.contains("reads live")),
+        matches!(&installed.gate, Gate::Stopped { step: Step::Adopt, why } if why.text().contains("reads live")),
         "{installed:?}"
     );
 }
@@ -493,7 +493,7 @@ async fn the_enrollment_follows_loop_installed_and_signs_before_the_certificate_
     .await;
     let installed = installed.unwrap();
     assert!(
-        matches!(&installed.gate, Gate::Stopped { step: Step::Request, why } if why.contains("boundary_unverified")),
+        matches!(&installed.gate, Gate::Stopped { step: Step::Refused, why } if why.text().contains("boundary_unverified")),
         "{installed:?}"
     );
     nothing_sent(&mut fake).await;
@@ -601,7 +601,7 @@ async fn the_enrollment_follows_loop_installed_and_signs_before_the_certificate_
     .await;
     let installed = installed.unwrap();
     assert!(
-        matches!(&installed.gate, Gate::Stopped { step: Step::Adopt, why } if why.contains("gate_refused") && why.contains("reads live")),
+        matches!(&installed.gate, Gate::Stopped { step: Step::Adopt, why } if why.text().contains("gate_refused") && why.text().contains("reads live")),
         "{installed:?}"
     );
     let row = lab.agent(&ada.id).await;
@@ -829,7 +829,7 @@ async fn the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line() {
     .await;
     let installed = installed.unwrap();
     assert!(
-        matches!(&installed.gate, Gate::Stopped { step: Step::Request, why } if why.contains("gate-adopt")),
+        matches!(&installed.gate, Gate::Stopped { step: Step::Ceiling, why } if why.text().contains("gate-adopt")),
         "{installed:?}"
     );
     nothing_sent(&mut fake).await;
@@ -893,7 +893,7 @@ async fn a_request_answered_over_a_replaced_admin_credential_writes_nothing() {
     .await;
     let installed = installed.unwrap();
     assert!(
-        matches!(&installed.gate, Gate::Stopped { step: Step::Sign, why } if why.contains("admin_replaced")),
+        matches!(&installed.gate, Gate::Stopped { step: Step::Moved, why } if why.text().contains("admin_replaced")),
         "{installed:?}"
     );
     nothing_sent(&mut fake).await;
@@ -1276,7 +1276,7 @@ async fn an_enrollment_that_does_not_get_the_lock_in_its_wait_asks_nothing() {
         matches!(
             installed.unwrap().gate,
             Gate::Stopped {
-                step: Step::Request,
+                step: Step::Refused,
                 ..
             }
         ),
@@ -1419,7 +1419,7 @@ async fn two_agents_enroll_side_by_side_without_waiting_for_each_other() {
         matches!(
             ada_installed.unwrap().gate,
             Gate::Stopped {
-                step: Step::Request,
+                step: Step::Refused,
                 ..
             }
         ),
@@ -1427,4 +1427,115 @@ async fn two_agents_enroll_side_by_side_without_waiting_for_each_other() {
     );
     assert_eq!(lab.agent(&ada.id).await.gate.state, CredentialState::None);
     assert!(!EnrollmentLock::kept(&ada.id) && !EnrollmentLock::kept(&bob.id));
+}
+
+/// **A stop's sentence holds nothing of its error, which the log holds**
+/// (Spec 7.4; issue #521): a store that fails the row's write and an
+/// authority folder that cannot be read each stop the enrollment at their
+/// step. `gate_said`, which every page draws, says the step's sentence with
+/// no part of the error's text, and the server's log holds the text.
+///
+/// Perturbation: put the stop's why into `gate_said`'s line, and each page
+/// line holds its telling text.
+#[tokio::test]
+async fn a_stops_error_is_logged_and_no_page_says_it() {
+    const STORE_TEXT: &str = "telling-store-text";
+    const FOLDER: &str = "telling-folder-name";
+    let captured = crate::test_log::Captured::default();
+    let _logging = crate::test_log::scoped(
+        tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_max_level(tracing::Level::ERROR)
+            .with_ansi(false)
+            .finish(),
+    );
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let bob = lab.register("bob").await;
+    // **ada's write fails at the store**, and ada's alone.
+    let trigger = format!("fail_enrollment_{}", &ada.id.as_str()[3..]);
+    for statement in [
+        format!(
+            "CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION '{STORE_TEXT}'; END $$"
+        ),
+        format!(
+            "CREATE TRIGGER {trigger} BEFORE UPDATE ON agent FOR EACH ROW \
+             WHEN (NEW.agent_id = '{}' AND NEW.gate_state = 'live') \
+             EXECUTE FUNCTION {trigger}()",
+            ada.id.as_str()
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&lab.store.pool)
+            .await
+            .unwrap();
+    }
+    let dir = crate::test_dir::tempdir().unwrap();
+    let mut said = Vec::new();
+    for (agent, authority_dir, step, telling) in [
+        (&ada, None, Step::Sign, STORE_TEXT),
+        (&bob, Some(dir.path().join(FOLDER)), Step::Authority, FOLDER),
+    ] {
+        let mut cfg = lab_config(&lab);
+        if let Some(authority_dir) = authority_dir {
+            cfg.authority_dir = authority_dir;
+        }
+        let console = Console {
+            listener: &lab.listener,
+            store: &lab.store,
+            authority: &lab.authority,
+            cfg: &cfg,
+        };
+        gate_none(&lab, &agent.id).await;
+        let mut fake = admitted(&lab, agent, &TWELVE, &["loop", "gate"]).await;
+        let person = person_as(&lab.store, &agent.id, Some("operator")).await;
+        let (_, _, pem) = box_request(dir.path());
+        let (loop_install, sha, size) = install(&lab, &agent.id, &person.person_id).await;
+        let mark = captured.mark();
+        let drive = async {
+            let id = next_install(&mut fake).await;
+            say_installed(&mut fake, agent, id, &sha, size).await;
+            let id = next_request(&mut fake, &person.person_id).await;
+            say_request(&mut fake, agent, id, &pem).await;
+        };
+        let (installed, ()) = in_time(async {
+            tokio::join!(
+                console.install_loop(&person, &agent.id, loop_install),
+                drive
+            )
+        })
+        .await;
+        let gate = installed.unwrap().gate;
+        assert!(
+            matches!(&gate, Gate::Stopped { step: at, .. } if *at == step),
+            "{gate:?}"
+        );
+        assert!(
+            captured.logged(mark, &[telling], SOON).await,
+            "the log holds the error's text"
+        );
+        said.push((gate_said(&gate), telling));
+        std::fs::remove_file(dir.path().join("gate-con.key")).unwrap();
+        std::fs::remove_file(dir.path().join("gate-con.key.request")).unwrap();
+    }
+    for statement in [
+        format!("DROP TRIGGER {trigger} ON agent"),
+        format!("DROP FUNCTION {trigger}()"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&lab.store.pool)
+            .await
+            .unwrap();
+    }
+    for (line, telling) in &said {
+        assert!(!line.contains(telling), "{line}");
+        assert!(line.contains("gate-con: not enrolled."), "{line}");
+    }
+    assert!(said[0].0.contains("sign and record"), "{}", said[0].0);
+    assert!(
+        said[1].0.contains("the authority it loaded"),
+        "{}",
+        said[1].0
+    );
 }

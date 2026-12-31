@@ -140,7 +140,7 @@ async fn admitted(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
 
 /// The admission after the hello's answer: its `show` answered idle, and
 /// `caught_up`. A ceiling that grants no `show` is asked none.
-async fn admission(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
+pub(crate) async fn admission(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
     if !ceiling.contains(&"show") {
         admin_con.send(FromClient::CaughtUp).await;
         return admin_con;

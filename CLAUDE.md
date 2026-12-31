@@ -54,14 +54,14 @@ Weaver-Web has three inputs and no others:
   per-position series (turn, ordinal, token, entropy, surprisal) and a per-generation summary.
   Contract: `weaver-analysis-web-contract`. They land in this repository's own Postgres store.
 
-**The connectors are this repository's** (design session 2026-09-30, operator 2026-10-01).
+**The connectors are WeaverAgent's programs** (operator's ruling of 2026-12-29), written here
+first and installed with the agent.
 gate-con and admin-con are two binaries that stand on the agent's box and are the one party
 that reaches it: gate-con dials the gate socket, admin-con dials the weaver-admin service's
 socket. gate-con is the operator's name for what the whiteboard called web-con. Both are
 **clients** of this server's listener over a mutually authenticated link, and the server
 keeps a register of agents with two credentials per agent. The design is Spec section 8 and
-the brief named above. Both binaries stand: `gate-con` (act 3) and `admin-con` (act 6),
-on the shared client half `link::client`. The three contracts live in WeaverAgent
+the brief named above. The three contracts live in WeaverAgent
 under `docs/crates/contracts/`, not here, and are the pages the connectors build against.
 
 The first concrete consumer is the **HeroBench view**, where a researcher watches and
@@ -165,11 +165,11 @@ carried over). The edition is 2024.
 the language both ends of the link speak, and `weaver-connectors`, gate-con and admin-con. Their
 sources, guards and own tests stand in WeaverAgent, under `crates/`, and a change to them is made
 there. The modules keep their paths (`link::frames`), and the server names `weaver-link`'s by the
-same. Of `weaver-connectors` the server uses the config's reader alone, in `src/stage.rs`; its tests
-use all. **To take a newer commit**, write it in the four lines of `Cargo.toml` that name it, run
-`cargo update -p weaver-link -p weaver-connectors`, and see that `Cargo.lock` changes in the two
-packages' entries alone. The first build after it needs the network, or a `cargo fetch --locked`
-done before.
+same. The server does not use `weaver-connectors`; its tests alone take it, as a
+dev-dependency. **To take a newer commit**, write it in the three lines of `Cargo.toml` that name
+it, run `cargo update -p weaver-link -p weaver-connectors`, and see that `Cargo.lock` changes in
+the two packages' entries alone. The first build after it needs the network, or a
+`cargo fetch --locked` done before.
 
 ```sh
 cargo build --locked                     # the `passkeys` feature is on by default

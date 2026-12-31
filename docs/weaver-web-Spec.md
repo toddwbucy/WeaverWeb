@@ -50,8 +50,7 @@ src/
   hooks/        Weaver Web asked from an outside coding session (section 2.17)
   hugging_face/ the Hugging Face client, the server's one outward request (section 2.15)
   schema_file/  the schema file, the agent's grammar as read (section 6.4)
-  bin/          weaver-web, the server, gate-con and admin-con, the two
-                connectors of section 8, weaver-claude and weaver-wire-test
+  bin/          weaver-web, the server, weaver-claude and weaver-wire-test
                 (section 8.4), and weaver-web-stage (section 8.1)
   alerting.rs   the alerts' worker and the operations log of section 2.14
   box_report.rs what the box reports to the setup pages (section 6.2)
@@ -3020,11 +3019,15 @@ it decides are stated here and in section 2.8, and the reasons are there.
   at most 64 wait or are reserved, a write reserving room for its four at
   step three atomically and releasing what it does not hold on every path,
   so the bound counts the writes in flight; and a restart drops any not
-  taken, after which the admin rotates. The
+  taken, after which the admin rotates. **Pairing lays an appliance's files,
+  and a person places those of a rotation on the agent's appliance by hand**
+  (section 8.1): the Register page says both in one line, and the hand-over
+  page of a rotation says the second. The hand-over
   page says each key file holds its connector's private key, in a file of
-  its own (section 8), and that the four go to the box with the install,
+  its own (section 8), and that the four go to the agent's appliance,
   each key root's and read through its connector's own group alone at 0640,
-  and that the install adds `key_file` to each config. `register` and
+  and that `key_file` and the socket, comment lines at each config's end, are
+  filled in there and their `#` taken away, as each config says too. `register` and
   `rotate` from the host write the same four files, `gate-con.toml`,
   `gate-con.key`, `admin-con.toml` and `admin-con.key`, staged and renamed
   into place one by one, **each plane's key before its config**, so a
@@ -11529,9 +11532,7 @@ ceiling is empty and admin-con asks the service nothing, so the server asks no v
 alert for a log that does not yet exist. A config the
 pairing's `adopt` completes holds no `admin_socket`; the act that lays the agent
 adds it and restarts the service, whose next hello declares the ceiling the
-service's `grants` answer then names. The staging tool of section 8.1 still requires the two
-box facts for an agent it stages, `gate_socket` and `admin_socket`, since it
-stages an agent's connectors.
+service's `grants` answer then names.
 
 **admin-con asks the weaver-admin service for the grants and the verbs,
 and this crate holds no privileged invocation**, on the operator's rulings
@@ -15217,11 +15218,12 @@ named in `Cargo.toml` and held by `Cargo.lock`:
   of their configs and its rule of whose files it takes among them.
 
 `weaver-web`, the server and its own programs, is the one package of this repository. It uses
-`weaver-link`, and of `weaver-connectors` the config's reader alone, in the staging tool (section
-8.1). Neither of the two names it. **A path that begins `crates/` in this document is
-WeaverAgent's**, at that commit, and so are the tests it names there; where this document says
-"this crate" of the connectors, it speaks of their package. What the tests of both ends share
-stands in the two packages behind a feature, `stand-ins`, that no program turns on.
+`weaver-link`; only its tests take `weaver-connectors`, as a dev-dependency, so the server's
+normal dependency graph does not hold it. Neither of the two names it. **A path that begins
+`crates/` in this document is WeaverAgent's**, at that commit, and so are the tests it names
+there; where this document says "this crate" of the connectors, it speaks of their package.
+What the tests of both ends share stands in the two packages behind a feature, `stand-ins`, that
+no program turns on.
 
 **The commit moves by an act of its own**: one that takes a newer one says what of the two
 packages changed between, and runs the tests of both ends, which stand here. Nothing here follows
@@ -15401,8 +15403,8 @@ to: web-client-credential-stored-as-fingerprint-never-key
 through its config file at setup**, per the operator's ruling of 2026-10-01.
 Registration is a register verb run on the server: it writes the row of
 section 2.12, mints both credentials, and writes a client config to a path
-the operator names. An install script carries that config to the agent's
-box, and nothing of it enters any repository. **A rename is a new
+the operator names. A person carries that config to the agent's
+appliance, and nothing of it enters any repository. **A rename is a new
 registration**, the name being immutable per section 2.12, and the old row's
 credentials are revoked by it, as they are by any re-registration of a live
 box and name, so one agent never holds live credentials on two rows. **A
@@ -15727,8 +15729,9 @@ stopping that scope, or its own processes ending, whoever invoked the load.
 Each agent still has its own admin-con. **admin-con's service no longer
 contains the agent**: the limits of its control group do not reach the
 agent, and what does reach it is admin-con's execution context, which no
-move between control groups changes (the contract's section 2), so section
-8.1 names what admin-con's unit leaves unrestricted. An upgrade of
+move between control groups changes, so what admin-con's unit leaves
+unrestricted is the contract's section 2 to say, and the unit is
+WeaverAgent's. An upgrade of
 admin-con is a stop, the upgrade and a start, with the agent running
 throughout. **admin-con is a conduit, and its stop asks nothing of the
 agent**, on the operator's ruling of 2026-10-14 (section 2.14, ruling 3),
@@ -15883,8 +15886,8 @@ row's version, so a concurrent revoke, rotate or re-registration refuses on
 a stale version rather than overwriting a fingerprint or a state. Revoking
 sets one credential's state in section 2.12 and the next hello on it is
 refused before its roster is read, and rotating mints two new credentials
-for the row, revokes the old two, and writes a new client config for the
-install script to carry. Per the founding handoff's rule that credentials are
+for the row, revokes the old two, and writes a new client config for a
+person to place on the agent's appliance. Per the founding handoff's rule that credentials are
 revocable one at a time, and the operator's ruling that both connectors must
 match, which is why rotation is a pair and not one.
 
@@ -15896,7 +15899,7 @@ until the connector chooses to reconnect, is sixty seconds or longer of a
 party the operator distrusts still relaying. So the server closes the link
 in the revoking act, the row's link state for that plane reads disconnected
 with the act's date, and the agent is no longer present under the rule
-above. Rotation therefore drops both planes until the install script carries
+above. Rotation therefore drops both planes until a person has placed
 the new config, and the row reads disconnected on both planes in between.
 The operator confirms or resets this in review. **Admission and revocation
 are serialized per credential**: a connection is installed as the
@@ -15967,14 +15970,14 @@ connectors had only run as units typed by hand at a shell, so their
 properties were written down nowhere here and nothing survived a restart of
 the machine; the act of that date (`docs/project/brief-2026-11-11-the-install.md`)
 writes them down. Three rules from the hard boundaries shape it. **No
-location, account, group or socket is written into the repository**: each is
+location, account or database is written into the repository**: each is
 a named parameter with no default, read from a file the operator keeps
 outside it. **No privileged program stands in it**: the staging tool runs as
 the operator's own user, refuses to run as root, and writes a directory the
 operator applies; no privileged invocation stands in the repository, per
 section 7.2 and section 9's row. **No account, group or sudo
-rule is created**: those are WeaverAgent's (`create-agent.sh`), so the
-install requires them and refuses by name where one is missing at apply.
+rule is created**: the server's account stands on the machine before the
+install, which takes its name as a parameter.
 **The data's locations are the one exception to the first rule**: the
 operator's ruling of 2026-12-22 makes `/var/lib/weaver/trace` and
 `/var/lib/weaver/state` fixed defaults, and with them the model cache's
@@ -15984,7 +15987,7 @@ config root) may become overridable defaults, and whether a script the
 operator runs as root to apply the staged files stands outside the
 one-privileged-invocation rule, are the operator's, named in section 10.
 
-**Seven units, three of them templates.** `weaver-web.service` runs the
+**Four units.** `weaver-web.service` runs the
 server, with `TimeoutStopSec=90` (`listen::UNIT_STOP_SECS`): the server's
 own stop takes at most 75 seconds for its connections and 5 for its
 blocking tasks (section 2.13, #476), so it exits on its own before the
@@ -16076,60 +16079,43 @@ authority stands. **The server's unit never mints**: it carries no
 `ExecStartPre=` and runs no `authority` verb, since section 8 forbids
 minting at start. A certificate that needs further names (`--san`) is made
 by the guide's `systemd-run` line instead of the unit, which names none.
-`weaver-web-gate-con@.service` and `weaver-web-admin-con@.service`
-run the connectors, the instance being the agent's name, so one file per
-plane serves every agent on a box and each agent's connectors start, stop
-and fail apart. **The instance is the agent's name as written, never escaped**: a
-connector's unit is enabled as `weaver-web-admin-con@<name>.service`, its `%i` is that
-name, and every path the templates read through the instance reads `%i`. No template
-reads `%I`, which undoes an escaping the instance never had: a service manager unescapes
-`-` to `/`, so under `%I` an agent named `my-agent` would read its config at `my/agent`
-(measured 2026-12-12 against a unit enabled both as `my-agent` and as its escaped form).
-The register's names (`[A-Za-z0-9_-]`, migration 0010) hold no character a name as written
-cannot carry, and the stage names admin-con's drop-in by the same name. An install that
-enables a connector by an escaped name reads none of these paths. `weaver-web-gate-con@.path` starts gate-con's service when
-its config appears, which the loop's install lays (section 8.2). A template is one text to review and to verify, where
-units generated per agent would need a generator and its tests for no gain
-while the connectors' accounts are the box's and not the agent's (this
-document's election of 2026-11-11, recorded as such and not as the
-operator's ruling). The templates stand under `install/units/` with each
+
+**The units stand as templates under `install/units/`** with each
 location and account as a placeholder the staging tool fills, and it
 refuses a template carrying a placeholder it does not fill, so none stages
 half-rendered.
 
-**What every unit carries, and why:**
+**The connectors' programs, units and folders are WeaverAgent's**, installed
+with the agent, on the operator's ruling of 2026-12-29 that moved the
+connectors there. Pairing (section 8.2) lays each agent's config and key.
+`register` and `rotate` still write the two configs with their keys (section
+2.13), and after a rotation of an agent a person places the new files on the
+agent's appliance by hand. The connectors' build holds neither `openssl-sys`
+nor `x509-parser`: the dependency graph of their package holds no
+`openssl-sys` (section 2.13) and no `x509-parser`, which parses a
+certificate request on the server's side of the exchange alone.
 
-- **`User=`, the unit's account parameter, never the operator's uid**, per
-  the operator's rulings of 2026-10-02 and 2026-10-03 for the connectors;
-  the server takes the same rule as a system unit under its own account
-  (this document's election of 2026-11-11), so the console survives a restart
-  of the machine with nobody signed in. **A connector's unit sets `Group=`,
-  its plane's group parameter**, the group its config and key file are read
-  through under section 8's trust rule, which checks the file's group
-  against the connector's own effective group (the brief of 2026-11-27,
-  child 6); its account's other groups stay its own, which the box gives
-  it. The server's unit sets no `Group=`.
+**What the server's unit carries, and why:**
+
+- **`User=`, the server's account parameter, never the operator's uid**: the
+  server takes the rule of the operator's rulings of 2026-10-02 and
+  2026-10-03 as a system unit under its own account (this document's election
+  of 2026-11-11), so the console survives a restart of the machine with
+  nobody signed in. The server's unit sets no `Group=`.
 - **`UMask=0077`**: every file a program creates is its own alone, the
   server's authority and operations log among them.
 - **`Wants=` and `After=network-online.target`**: the server listens on
-  configured addresses and reaches its store, and each connector dials the
-  server. Where the store is local, ordering the server after it is the
-  box's, by a drop-in; the dump's unit orders after `postgresql.service`
-  itself (above).
+  configured addresses and reaches its store. Where the store is local,
+  ordering the server after it is the box's, by a drop-in; the dump's unit
+  orders after `postgresql.service` itself (above).
 - **`Restart=on-failure` with `RestartSec=5`**, a new behaviour for the
-  operator's ruling (section 10): a connector that exits on a fault comes
-  back on its own, and its own reconnect policy (above) carries it from
-  there; a stop asked of the service manager is not a failure, so a stopped
-  unit stays stopped.
+  operator's ruling (section 10): a server that exits on a fault comes back
+  on its own; a stop asked of the service manager is not a failure, so a
+  stopped unit stays stopped.
 - **`WantedBy=multi-user.target`**: an enabled unit starts at boot, the gap
   the brief measured.
 - **`ExecStart=`** the program under the binaries location with `--config`
-  naming its config: the server's at `<config root>/config.toml` with
-  `serve`, gate-con's at `<agents root>/<agent>/gate/gate-con.toml`, the
-  agent's own gate part on its box (below), and admin-con's at
-  `<config root>/connectors/<agent>/admin/admin-con.toml`, each plane in a
-  folder of its own, since the trust rule's folder is of the connector's
-  group and one folder carries one group.
+  naming its config, `<config root>/config.toml`, with `serve`.
 - **No log setting**: each program writes its log to standard output, which
   the service manager carries to its journal. Where it does (it sets
   `JOURNAL_STREAM` to that stream's device and inode, and the program's
@@ -16145,166 +16131,31 @@ half-rendered.
   stores as bytes, not text. A run at a terminal writes no prefix and keeps
   the log's own colour rule, `NO_COLOR` turning colours off.
 
-**What admin-con's unit adds, and why:**
-
-- **`KillMode=mixed`**: a stop signals admin-con alone, so the one process
-  that knows a verb is in flight decides how long to wait, within its
-  grace (section 8). What remains in the unit after admin-con exits is a
-  verb that outlasted the grace, which the box's own bounds limit; the
-  service manager's final kill reaches it there, and never the agent, which
-  runs in its own scope (section 8). A `load`'s admin has left the unit for
-  the agent's scope at its start step (`weaver-admin-Spec` section 6.1);
-  any other verb's admin runs in the unit until it ends. **Measured
-  nowhere yet**: the moment the final kill lands, when admin-con exits
-  before its stop timeout with a process left in the unit, is the service
-  manager's and is to be measured on a box before the operator rules on the
-  restart policy.
-- **`TimeoutStopSec=`, the agent's `stop_grace_secs` plus 60 seconds**, so
-  the service manager's timeout never cuts admin-con's own grace short.
-  The grace is a member of each agent's config, so the staging tool writes
-  the timeout as a drop-in per instance,
-  `weaver-web-admin-con@<agent>.service.d/stop-timeout.conf`, from the
-  value it stages into that agent's config (1080 unless the parameter
-  file sets it, so 1140), and the template carries 1140 for an instance
-  started without one.
-- **`Environment=PATH=`, admin-con's path parameter.** It was set while
-  admin-con invoked sudo, for the reason then that "the invoker finds sudo by
-  `PATH` and a path to it is a box path this repository does not carry
-  (section 7.2), so the unit's environment is part of what the invocation
-  trusts". admin-con now runs nothing (section 7.2), and the unit is
-  unchanged since the weaver-admin service replaced the invoker: whether it
-  keeps the parameter is section 10's election.
-- **No `Delegate=`.** `toddwbucy/WeaverWeb#46` asked for it on
-  2026-10-14, when admin made the agent's control group beneath the
-  invoker's, which then had to be delegated. Since `toddwbucy/WeaverAgent#166`
-  admin's start step leaves the invoker's control group for a scope of
-  root's that the service manager makes, and the invoker's containment is no
-  longer judged (`weaver-admin-Spec` section 6.1), so admin-con's unit needs
-  no delegation and asks for none.
-- **Nothing the contract forbids.** These were left out while admin-con
-  invoked sudo, because `weaver-admin-operator-contract` section 2 requires
-  the invoker's execution context to leave admin and the agent what they
-  need (the operator's ruling of 2026-11-09 on `toddwbucy/WeaverAgent#166`),
-  and calls providing it the invoker's install's. admin-con now runs nothing
-  (section 7.2), and the unit is unchanged since the weaver-admin service
-  replaced the invoker: it still sets none of these, and a test reads the
-  rendered unit for each. Whether it keeps setting none waits on the
-  contract's section 2 (section 10). Each item's reason below is the one
-  given while the invoker stood:
-  - **no new privileges**, left out because "under which sudo cannot gain
-    root":
-    `NoNewPrivileges`, and every directive the service manager documents as
-    implying it for a unit that runs as an account other than root:
-    `SystemCallFilter`, `SystemCallArchitectures`, `RestrictAddressFamilies`,
-    `RestrictNamespaces`, `PrivateDevices`, `ProtectKernelTunables`,
-    `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectClock`,
-    `MemoryDenyWriteExecute`, `RestrictRealtime`, `RestrictSUIDSGID`,
-    `DynamicUser` and `LockPersonality`;
-  - **no capability bounding set narrower than root's**:
-    `CapabilityBoundingSet`, `SecureBits` and `PrivateUsers`;
-  - **no system call filter** (`SystemCallFilter` and its siblings above,
-    and `SystemCallLog`), and **no address family filter** at all, which
-    admits `AF_UNIX` by setting none;
-  - **no private or read-only view** of `/sys/fs/cgroup`, `/run`, the
-    agent's territory, the admin config root or the stack's prefix:
-    `ProtectSystem`, `ProtectHome`, `ProtectControlGroups`, `ProtectProc`,
-    `ProcSubset`, `ReadOnlyPaths`, `InaccessiblePaths`, `TemporaryFileSystem`,
-    `BindReadOnlyPaths`, `RootDirectory` and `RootImage`;
-  - **no resource limit**: no `Limit` directive of any kind. It was left
-    out while admin-con invoked sudo, "since a limit set on admin-con passes
-    through sudo and admin to the agent, whose model loading it must not
-    cut, so the box's defaults apply". admin-con now starts no process for
-    admin, and the unit is unchanged since the weaver-admin service replaced
-    the invoker.
-
-  gate-con's unit and the server's take none of these either. They need
-  none, and hardening them is security posture, which the hard boundaries
-  keep out of this repository.
-
 **The parameters**, one TOML file the operator writes and keeps outside the
 repository, read by the staging tool alone:
 
 - **`[locations]`, always required**: `binaries`, the directory the
-  programs are placed in; `units`, the directory the unit files and their
-  drop-ins are placed in; `config_root`, the directory holding the server's
-  `config.toml` and `connectors/<agent>/admin/` beneath it; `agents_root`, the
-  folder holding each agent's own folder of settings on its box (below).
-- **`[server]`, where the server's unit is staged**: `account`,
-  `binary`, the built `weaver-web` to place, and `database`, the server's
-  database by name, which the dump's unit reads as the server's account.
-  **`database` is new on 2026-12-24 and required**: a parameter file written
-  before it stages nothing until the line is added, and the refusal names
-  the missing member.
-- **`[connectors]`, where the connectors are staged**: `gate_account`,
-  `admin_account`, `gate_group` and `admin_group` (each connector's unit's
-  `Group=`, and the group of its folder, config and key file),
-  `admin_path` (admin-con's `PATH`), `gate_con_binary`,
-  `admin_con_binary`, and `handover`, the directory `register` wrote into
-  (its `--out`), given with an agent and only then.
-- **`[[agent]]`, one per agent on the box**: `box` and `name` as registered,
-  the two box facts the connectors' configs require (`gate_socket` and
-  `admin_socket`), and optionally
-  `stop_grace_secs`, `verb_bound_secs` and `backfill_bytes`, which default
-  as admin-con's config does. **`backfill_bytes` is bounded as admin-con
-  bounds it**, on this document's election of 2026-11-13: at most 268435456
-  (256 MiB), zero admitted, refused above that naming the agent's
-  parameter before anything is written. It is composed into that agent's
-  admin-con config alone. It sizes what a server restart refills the live
-  window from, 1 MiB where absent, which one measured 86-turn run of
-  1,025,719 bytes barely fits.
+  programs are placed in; `units`, the directory the unit files are placed
+  in; `config_root`, the directory holding the server's `config.toml`.
+- **`[server]`, required**: `account`, `binary`, the built `weaver-web` to
+  place, and `database`, the server's database by name, which the dump's unit
+  reads as the server's account. **`database` is new on 2026-12-24 and
+  required**: a parameter file written before it stages nothing until the
+  line is added, and the refusal names the missing member.
 
-**gate-con reads its config in the agent's own gate part**, on the Planner's decision of
-2026-12-01, so the units find what the box lays. WeaverAgent's deploy lays each agent's
-folder of settings beside the admin base, and in it gate-con's part, `<agent>/gate/`,
-holding `gate-con.toml` and `gate-con.key`, of a group gate-con's account holds and with
-its own access list; `gate-adopt` lays the config there at the loop's install
-(WeaverAgent's weaver-admin-Spec section 4, at WeaverAgent #705's head `6568cc7c`, which
-names the folder's parent; this repository names it by the parameter `agents_root`
-alone). **Both gate-con units read `<agents root>/%i/gate/gate-con.toml`**: the path
-unit's `PathExists=`, and the service's `ConditionPathExists=` and its `--config`, one
-rendered path in all three. The template names stay `weaver-web-gate-con@.path` and
-`weaver-web-gate-con@.service`, instanced by the agent's name.
-- **For an agent enrolled through admin** (section 7.4), the stage writes no gate-con
-  config, no key and no per-agent unit. The root step lays the config, and the agent's
-  deploy enables the path unit's instance by the agent's name where the service manager
-  lists the template (WeaverAgent's `create-agent.sh` at the same head).
-- **For a host-staged `[[agent]]`**, whose handover carries gate-con's config and key,
-  the stage lays those two files in the agent's gate part, root's, of `gate_group`, at
-  0640, the composed `key_file` naming the key there, and **names no entry for the
-  folder**, which the agent's deploy lays with its group and access list; it makes no
-  `connectors/<agent>/gate/`. The manifest's rule that a file follows its folder holds for
-  every other file.
-
-**An appliance image stages the connectors' half and nothing of an
-agent**, on the operator's written rulings of 2026-11-14, that the
-appliance is a locked-down image and nothing of an agent rides it, and
-their word of the same day that the image's binaries are compiled inside
-it from a named commit. `[connectors]` with no `handover` and no
-`[[agent]]` stages the two programs, the two templates rendered with the
-image's accounts and groups, `binaries`, `config_root`, `agents_root` and `admin_path`, and the
-directories `binaries`, `units`, `config_root` and
-`<config root>/connectors`. It stages no handover, connector config or
-drop-in, and enables no instance, since an instance is an agent's name. A
-handover with no agent is refused, so none rides an image, and an agent
-with no handover is refused; the full path, each agent with its handover,
-stays the single-host install's. The image's accounts and locations are
-parameters with no default, as every location here is, and this repository
-fixes none of them.
-
-**An appliance's pairing changes nothing in the units** (section 8.2), on this
-document's election of 2026-11-17: `adopt` writes the config each unit reads, so the
-templates and the stage's checks of every directive stand as staged. **The connectors'
-build for a box holds neither `openssl-sys` nor `x509-parser`**: the dependency graph of
-their package holds no `openssl-sys` (section 2.13) and no
-`x509-parser`, which parses a certificate request on the server's side of the exchange
-alone.
+**A parameter file written for the connectors is refused before anything is
+written** (2026-12-30): one giving `[connectors]`, `[[agent]]` or
+`locations.agents_root` is answered with one sentence naming the members
+found, saying that the connectors are installed on the agent's appliance from
+the agent's own release (WeaverAgent), that pairing lays an agent's files,
+and that the members are to be taken out of the file. The text is read as a
+table first, so the operator is never shown only an unknown member.
 
 **What each must be**, refused otherwise: every path absolute, not the root
 directory, with no empty, `.` or `..` component and no trailing separator,
-and of printable ASCII outside the characters a unit or a `PATH` list would
+and of printable ASCII outside the characters a unit would
 read (whitespace, quotes, the backslash, `%`, `$`, `;` and `:`), so each is
-written into a unit as it stands; `admin_path` one or
-more such directories joined by `:`; every account a portable user name (a
+written into a unit as it stands; every account a portable user name (a
 lowercase letter or `_`, then lowercase letters, digits, `_` or `-`, at most
 32); `database` a lowercase letter or `_`, then lowercase letters, digits,
 `_` or `-`, at most 63, so pg_dump reads it as a name and never as a
@@ -16312,75 +16163,44 @@ connection string or an option, an uppercase letter refused with its
 reason, since PostgreSQL folds a name written without quotes to lowercase
 and pg_dump reads its argument as written (measured 2026-12-24: a database
 made under an unquoted mixed-case name is stored in lowercase, and pg_dump
-given the name as typed finds none); `name` letters, digits, `_` and `-`, and
-`box` those and `.`, not `.`
-or `..`, the grammar `register` holds them to, so a name is also a systemd
-instance name that needs no escaping; no `name` twice; no member
-the tool does not know, so a misspelled member is a refusal and not a
-default; and no file's destination may be a directory's or lie above
-another destination, since a program is not copied into the staged tree and
-the manifest would list one path as both, which no order applies.
+given the name as typed finds none); no member the tool does not know, so a
+misspelled member is a refusal and not a default; and no file's destination
+may be a directory's or lie above another destination, since a program is not
+copied into the staged tree and the manifest would list one path as both,
+which no order applies.
 
 **The staging tool**, `weaver-web-stage --params <file> --out <dir>`,
-built without default features so it runs on an agent's box as the
-connectors do. It runs as the operator's own user and refuses to run as
-root. It reads and checks every parameter, and renders every unit and
-composes every connector config in memory, before it writes anything; it
-then writes, loads each staged connector config through that connector's
-own loader, and where any step refuses removes everything it wrote, so a
-refusal leaves `<out>` as it found it. It makes `<out>` where absent, makes
-the tree under it, `files/`, by an exclusive make, and on a refusal removes
-only what that run made, so a second run on the same `<out>`, whose check
-passed before the first wrote, is refused at the tree's make and removes
-nothing of the first's. It writes, under `<out>`:
+needs none of the default features. It runs as the operator's own user and
+refuses to run as root. It reads and checks every parameter, and renders
+every unit in memory, before it writes anything; it then writes, and where
+any step fails removes everything it wrote, so a refusal leaves `<out>` as
+it found it. It makes `<out>` where absent, makes the tree under it,
+`files/`, by an exclusive make, and on a refusal removes only what that run
+made, so a second run on the same `<out>`, whose check passed before the
+first wrote, is refused at the tree's make and removes nothing of the
+first's. It writes, under `<out>`:
 
-- **`files/`**, a tree mirroring each destination: the seven units, each
-  admin-con instance's stop-timeout drop-in, and each agent's two
-  connector configs, each beside its key file in its plane's folder. **A
-  connector config is its handover file, unchanged, then the box facts from
-  the parameter file and `key_file`, the destination of its key**; the key
-  file is the handover's key, unchanged, refused before anything is written
-  where it is not one PKCS #8 ECDSA P-256 block or the config's certificate
-  is not over it. The tool loads the staged config through that connector's
-  own loader of the config alone (`load_unkeyed`: section 8's trust rule
-  with the invoking user's uid and group, the staged copy being the
-  operator's, then the plane, the members, the bounds and the absolute
-  paths), since the key stands at `key_file` only once the manifest is
-  applied, refusing where it does not load, where its `agent` is not the
-  parameter's `name`, or where a handover file is missing or is not a
-  regular file. A refusal names the member, never the file's text, nor a
-  key. Each handover file and each program is opened without following a
-  symlink and judged and read through the descriptor that open gave, so the
-  check and the read are one look at the name. **A handover file is held to
-  a rule of its own**: the invoking user's, at `0600` or tighter, since a
-  config names the server the connector will trust and a key file is the
-  connector's key, and the staged copy must not stand for a source anyone
-  else could have written or read. The
-  cost is the operator's: a handover downloaded through a browser from the
-  admin's agents page arrives under the browser's umask, often `0644`, so
-  the operator tightens it (`chmod 600`) before staging, and the refusal
-  names the mode found.
+- **`files/`**, a tree mirroring each destination: the four units. The
+  program is opened without following a symlink and judged and read through
+  the descriptor that open gave, so the check and the read are one look at
+  the name.
 - **`manifest.tsv`**, one line per directory and file in the order they are
   applied, parents first: the kind (`dir` or `file`), the source (the staged
   file, or for a program the built binary the parameter names), the
   destination, the owner, the group, the mode, and the SHA-256 of the source
   (`-` for a directory). The binaries, units and directories are `root`'s,
-  the directories and binaries at `0755` and the units at `0644`; **each
-  connector's config and key file are `root`'s, of its plane's group, at
-  `0640`, in a folder of `root`'s, of that group, at `0750`**, as section
-  8's trust rule requires, under an agent directory of `root`'s at `0755`.
-  A group of `-` is the owner's primary group.
+  the directories and binaries at `0755` and the units at `0644`. A group of
+  `-` is the owner's primary group.
 - **Its answer**, one JSON object on stdout with the exit status agreeing,
   the register verbs' shape (section 8): `verb` `stage`, `ok`, and on
   success the manifest's path and its line count, or on refusal the reason.
 
-**`<out>` holds keys**, the connectors' key files, so it must not exist or be
-an empty directory of the operator's own at `0700` or tighter, and the tool
-makes it `0700` (a relative `<out>` is taken against the working
-directory, and its `.` components and repeated or trailing separators are
-dropped, lexically, with no symlink resolved; a `..` is refused as in any
-path); the operator removes it after applying, as the handover
-copy is removed once both planes connect.
+**`<out>` is private**: it must not exist or be an empty directory of the
+operator's own at `0700` or tighter, and the tool makes it `0700` (a
+relative `<out>` is taken against the working directory, and its `.`
+components and repeated or trailing separators are dropped, lexically, with
+no symlink resolved; a `..` is refused as in any path); the operator removes
+it after applying.
 
 **Applying is the operator's, as root, in the manifest's order**: each
 directory made where it is absent, with its owner, group and mode, and left
@@ -16388,14 +16208,13 @@ as it stands where it is present, since a location may be a directory the
 box already keeps; each file placed with its
 owner, group and mode, a program only where the binary still has the
 manifest's sum; then the service manager reloaded and each unit enabled and
-started, the connectors as `weaver-web-gate-con@<agent>`, with its `.path`
-unit, and `weaver-web-admin-con@<agent>`, but for the authority's init unit,
-which is started once by hand and never enabled. **The server's first start
+started, but for the authority's init unit, which is started once by hand and
+never enabled. **The server's first start
 takes one order**: the database and the role the dump needs (above), then
 `weaver-web-authority-init.service` once, then `weaver-web.service` and
 `weaver-web-dump.timer`. Placing a file where one stands is a
-replacement, so a running connector is stopped before its program or config
-is replaced. This repository carries no script that does it.
+replacement, so a running server is stopped before its program is replaced.
+This repository carries no script that does it.
 
 **The check after the first load.** After the first `load` through
 admin-con, the operator reads the constituents the register holds for the
@@ -16403,7 +16222,7 @@ agent (section 2.12, the `agents` verb), and for each process id reads its
 control group as the kernel reports it in `/proc/<pid>/cgroup`, which needs
 no privilege where `/proc` is mounted without hiding other users'
 processes. Each must lie in the agent's own scope, as `weaver-admin-Spec`
-section 6.1 names it, and none in `weaver-web-admin-con@<agent>.service`. A
+section 6.1 names it, and none in admin-con's service. A
 constituent anywhere else fails the install, named: the operator unloads the
 agent and examines the box's provisioning before another load. The check is
 the install's, once, and drives no behaviour of admin-con's (section 8).
@@ -16443,10 +16262,9 @@ in `link::pairing`, the box's half in `link::pair_client`, the exchange in
 the commands on the box in `link::key_config` and `link::box_commands`.
 
 **A pairing enrolls admin-con alone; gate-con is enrolled later, through admin** (section
-7.4). The install's stage writes no gate-con config, key or per-agent unit for an
-appliance's agent (section 8.1): the root step that adopts the console's answer at the
-loop's install lays the config in the agent's own gate part, which both gate-con units
-read.
+7.4). This repository's stage writes nothing of an agent (section 8.1): the root step that
+adopts the console's answer at the loop's install lays the config in the agent's own gate
+part.
 
 **How it stands against registration as built on 2026-11-15:**
 
@@ -16471,8 +16289,7 @@ read.
   - The server never reaches an agent, since an enrollment is the appliance dialing in.
 - **What it replaces, for an appliance.** Section 8's making of keys on the server at
   registration, the operator's ruling of 2026-10-01, and with it the register page's
-  handover of the two client configs (section 2.13) and the staging tool's `handover`
-  member, which an image refuses (section 8.1). **No key leaves the console for an
+  handover of the two client configs (section 2.13). **No key leaves the console for an
   appliance**, since the console never holds one. A built config's other members still
   have to reach each connector: the server's link address, the name the server's
   certificate is verified under, the agent's name, the row's identity, the plane, and
@@ -16482,7 +16299,7 @@ read.
   Pair page. The exchange answers the rest (below). admin-con stands on the adopted
   config with none of its box facts, since no agent is laid yet (section 7.2), and the
   act that lays the agent adds them on the box, as for a registered agent.
-- **What coexists.** Registration and its handover stand as built (section 8.1). Both
+- **What coexists.** Registration and its handover stand as built (section 2.13). Both
   paths write the same row, registration with its two credentials live and the pairing
   with admin-con's live and the gate plane not enrolled until the loop's install. The setup flow serves a host as
   it serves a virtual machine, on the operator's rulings of 2026-11-16 (setup pages),
@@ -16859,13 +16676,9 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   the row's gate reads `none`, `gate_request` and `gate_adopt`. A later install skips the
   two gate asks. **When the console asks is the console's**: the Planner's reading of
   2026-11-30 is open in both documents, and the contract binds the asks alone.
-- **admin never starts a connector.** This repository's install lays a `.path` unit
-  beside `weaver-web-gate-con@.service` whose `PathExists=` on gate-con's config, in the
-  agent's own gate part (section 8.1), starts the service when the adopt lays it, and the service keeps `ConditionPathExists=` on
-  the same file, so a start with no config is skipped and not failed (the Planner's
-  decision of 2026-12-01: a condition alone is read only when a start job runs, so a
-  service started at the install, before the adopt, is skipped and nothing starts it
-  after). A test reads both units for these directives.
+- **admin never starts a connector.** The path unit that starts gate-con's service when
+  the adopt lays its config, and the condition that skips a start with no config, are the
+  connectors' units, which are WeaverAgent's (section 8.1).
 - **The console's answer in the `gate_adopt` frame** is the gate plane's answer in the
   grammar above: the console's link address and server name, the agent's name and
   identity, the box's name, and two certificates in PEM, the authority's and gate-con's,
@@ -17083,7 +16896,7 @@ loop's install, which enrolls gate-con, and the pairing runs neither:
    under the authority the answer carries, whose fingerprint is the one `pair` printed,
    and then writes `--out` new, never through a link, at 0644, holding certificates and
    paths alone: the members `register` writes and `key_file`, so the connector's unit
-   reads it unchanged once installed (section 8.1). Out: `adopted` (0), or `refused` (4)
+   reads it unchanged once installed. Out: `adopted` (0), or `refused` (4)
    with its reason, `key_mismatch` or `not_signed`, and nothing written; a relative
    `--key-file`, a request line that is not one, an `--out` that stands, and an answer
    carrying no certificate for the plane are `usage`, and nothing is written. **Each
@@ -17111,8 +16924,8 @@ steps, and the box commands keep their arguments and printed lines (the Planner'
 of 2026-11-24 on the plan).
 
 The box facts admin-con's config needs are added by the image's install, as for a
-registered agent, and gate-con's by the loop's install. **The pairing changes nothing in the units** (section 8.1), since
-`adopt` writes the config each unit reads.
+registered agent, and gate-con's by the loop's install. **The pairing changes nothing in the
+units**, since `adopt` writes the config each unit reads.
 
 **A new image for an agent that stands replaces the row's box**, on the operator's
 ruling of 2026-11-15 that a new image is a new enrollment and on this document's
@@ -18425,7 +18238,7 @@ ran.
 | the ceremonies in flight are bounded, each expiring and used once | perturbation in `src/passkeys_tests.rs`, on a paused clock: drop the cap, and a sixty-fifth ceremony starts; take a ceremony without removing it, and it finishes twice; drop the expiry, and a ceremony past five minutes is taken; keep expired ceremonies against the cap, and the table refuses while none is live |
 | the WebAuthn library links into the server binary alone | measurement and perturbation in `crates/weaver-connectors/tests/connectors_link.rs`: `ldd` on the connectors as `cargo test` builds them finds no `libcrypto`, and the normal graph of their package holds no `openssl-sys` and no `webauthn-rs`; and in `tests/connectors_link.rs` `ldd` on the server binary finds the library, which shows the reading. Make the library a dependency of the connectors' package, and the graph holds it |
 | no program turns on what the tests of both ends share (section 8) | perturbation in `tests/connectors_link.rs`, `no_program_turns_the_stand_ins_on`: the feature `stand-ins` stands in no normal graph of the three packages, and in the tests' graph it does. Name it in any package's `[dependencies]`, and the package is named |
-| whose files a connector reads has no switch, and in the server the staging tool alone names the connectors' package (sections 8 and 8.1) | perturbations in `tests/connectors_link.rs`, each measured 2026-12-29: take the test's own account where `stand-ins` is on too, and `the_stand_ins_leave_whose_files_a_connector_reads` reads that account and not 0; name the package in `src/config.rs`, and `the_staging_tool_alone_uses_the_connectors` names that file beside `stage.rs`. No code of the connectors names another rule than root's: `the_connectors_name_no_rule_but_their_own` in `crates/weaver-connectors/tests/connectors_link.rs`, beside that code, reads their sources, and names `gate-con.rs` where its `main` reads under the staging tool's rule |
+| whose files a connector reads has no switch, and no code of the server names the connectors' package, which the server's normal dependency graph does not hold (sections 8 and 8.1) | perturbations in `tests/connectors_link.rs`: take the test's own account where `stand-ins` is on too, and `the_stand_ins_leave_whose_files_a_connector_reads` reads that account and not 0 (measured 2026-12-29); name the package in a comment of `src/config.rs`, and `no_server_code_uses_the_connectors` names that file; name the package under `[dependencies]` in `Cargo.toml`, and `the_server_does_not_link_the_connectors` finds it in the normal graph (both measured 2026-12-30). No code of the connectors names another rule than root's: `the_connectors_name_no_rule_but_their_own` in `crates/weaver-connectors/tests/connectors_link.rs`, beside that code, reads their sources |
 | the admission's `show` is required only where the ceiling grants it | perturbation: ask `show` at every admission, and an agent whose ceiling grants no `show` is closed `admission_incomplete` at every reconnection and never stays admitted; skip it where it is granted, and the row reads the last process's state as current |
 | an admin connection is closed to read the grants again by a person's press or an empty ceiling's retry, never across an outstanding ask, never for a hello stating no capability, and the close loses no contact (sections 7.2, 2.13) | perturbations in `src/grants_again_tests.rs`: pull no close, and the ceiling never holds the lines granted since; answer nothing outstanding, and a press beside a held `show` is answered 303; retry any empty ceiling, and an admin-con with no agent laid is closed; take the close out of the server's own, and a lost-contact alert names it; `only_the_lines_this_connection_carries_are_counted`: count version 6's lines whatever the hello stated, or every line there is, and `install-loop` is offered without `loop` |
 | the ceiling declared in the hello is exactly what the weaver-admin service's `grants` answer names, among the eight verbs (section 7.2) | perturbation in `src/link/service_invoker_tests.rs`, against the fake service, `the_grants_are_the_services_list_and_every_refusal_names_its_word`: answer `grants` with the eight verbs whatever the service names, and a verb it does not grant is declared (measured 2026-11-27) |
@@ -18460,12 +18273,10 @@ ran.
 | a recovery holds exactly one of the person's places for its whole life | perturbation in `src/alerts_tests.rs`: admit again inside the sequence, and with the person's other three asks outstanding the choice's save-point is shed |
 | the prompt's `unload` follows only a hash-confirmed save point | perturbation in `src/alerts_tests.rs`: ask `unload` on any `save-point` answer, and a `save_point_not_taken`, or a `save_point_taken` with no report, is followed by an unload |
 | no privileged invocation exists in the repository (section 7.2) | perturbation, `tests/no_privilege.rs`: it reads every tracked file outside `docs/`, never following a symlink, comment lines aside by each file's syntax and Markdown read in its fences only, for a privilege-escalating program named as a word, a setuid family call, a child's user or group set on a command, and a setuid or setgid mode bit, with no file excepted; shown to fail when one of each family is planted, in Rust and in a README fence, and in the two files that once held admin-con's sudo invoker. Restore that invoker's file, tracked, and the test is red (measured 2026-11-27). No test reaches a privileged program: admin-con's verbs reach the fake service of `crates/weaver-connectors/src/link/fake_service.rs`, which runs no program |
-| the staged units carry section 8.1's properties, and admin-con's sets nothing the contract forbids | perturbation in `src/stage_tests.rs`, rendering with invented parameters into a temporary directory: drop `UMask`, `KillMode=mixed`, the stop timeout or `PATH` from a template, and the read of the rendered unit fails; plant one directive of each of section 8.1's five forbidden groups in admin-con's template, and the read fails; drop the renderer's refusal of a placeholder it does not fill, and its test renders such a template instead of refusing it. And the service manager's own verifier: each rendered unit, instanced, passes `systemd-analyze verify` with nothing on its error stream, since the verifier warns and still exits 0 on an unknown key or a value it cannot parse (measured 2026-11-11, systemd 262); the test prints a `skipped:` line where the verifier is absent |
-| a staged connector config is its handover file, the box facts and `key_file`, beside its handover key, and loads under the connector's own loader of the config alone | perturbation in `src/stage_tests.rs`: drop a box fact from the composition, and the connector's loader refuses the staged file; drop the key's check against its config's certificate, and another credential's key stages beside it; stage an admin plane's handover file as gate-con's, or one naming another agent, and the tool refuses at the staged file's load and leaves `<out>` as it found it; drop that load, or the agent's check, or the removal after a refusal, and the case stages or leaves `<out>` behind |
-| the staging tool refuses every parameter out of shape, and a refusal writes nothing | perturbation in `src/stage_tests.rs`, one case per refusal: a missing member, an unknown member, a relative path, a `..` component, a trailing separator, a character a unit would read, a relative element of admin-con's `PATH`, an account, a database or a name out of its grammar, a missing database, a name twice, an agent without `[connectors]`, a handover with no agent, an agent with no handover, a file that stages nothing, a program that is a directory or a symlink, a handover file that is missing, a symlink, a directory, open to others or not the operator's own, a location that is a program's destination or lies under one, an `<out>` that is not empty, open to others or not the operator's own; drop each check and its case stages instead, or is refused for another reason, which the case's expected reason catches; after every refusal `<out>` is absent, or as it stood, and a refusal after the writes began empties an `<out>` that stood empty. And a second run on the same `<out>`, its check passed before the first wrote, with `<out>` absent and with it standing empty: refused, the first run's files and manifest unchanged; make `files/` without exclusion, or let a run that made nothing remove `<out>`, and the test fails. And a relative `<out>` with a `.` component and repeated and trailing separators is taken against the working directory and stages, a `..` kept and refused: drop the normalization, and the case is refused for its `.` |
-| an appliance image stages the connectors' half and nothing of an agent | perturbation in `src/stage_tests.rs`, `an_image_stages_the_connectors_programs_and_templates_and_nothing_of_an_agent`, the manifest compared whole with the rendered units' lines and every file written: refuse `[connectors]` with no agent as before, and the image is refused; admit a handover with no agent, or an agent with no handover, and `every_parameter_out_of_shape_is_refused_and_writes_nothing` stages the case or refuses it for another reason (3 cases, each caught) |
-| the manifest names every directory and file with its owner, group, mode and sum, parents first | perturbation in `src/stage_tests.rs`, the manifest read line by line against the parameters: give a connector config another mode or owner, list a file before its directory, or leave a binary's sum out, and the read fails |
-| a staged backfill is bounded as admin-con bounds it | perturbation in `src/stage_tests.rs`, `a_staged_backfill_is_bounded_as_admin_con_bounds_it`: absent, the staged admin-con config carries no member and loads with admin-con's default; zero and admin-con's bound each stage and load as given, the other agent untouched, and gate-con's config carries none; one past the bound is refused naming the agent's parameter, and no `<out>` is made; drop the bound, tighten it to refuse the bound itself, refuse zero, leave the value out of admin-con's config or put it in gate-con's, and the case fails |
+| the staged units carry section 8.1's properties | perturbation in `src/stage_tests.rs`, rendering with invented parameters into a temporary directory: drop `UMask` from the server's template, and the read of the rendered unit fails; drop the renderer's refusal of a placeholder it does not fill, and its test renders such a template instead of refusing it. And the service manager's own verifier: each rendered unit passes `systemd-analyze verify` with nothing on its error stream, since the verifier warns and still exits 0 on an unknown key or a value it cannot parse (measured 2026-11-11, systemd 262); the test prints a `skipped:` line where the verifier is absent |
+| a parameter file written for the connectors is refused before anything is written, the sentence naming the members found and what to do (section 8.1) | the four `an_old_file_` tests in `src/stage_tests.rs`, one per member and one with all three: drop the look for those members, and the refusal reads as an unknown member (measured 2026-12-30) |
+| the staging tool refuses every parameter out of shape, and a refusal writes nothing | perturbation in `src/stage_tests.rs`, one case per refusal: a missing member, an unknown member, a relative path, a `..` component, a trailing separator, a character a unit would read, a database or an account name out of its grammar, a missing database, a file that stages nothing, a program that is missing, a directory or a symlink, a location that is a program's destination or lies under one, an `<out>` that is not empty, open to others or not the operator's own; drop each check and its case stages instead, or is refused for another reason, which the case's expected reason catches; after every refusal `<out>` is absent, or as it stood. A failure after the writes began, `a_failure_after_the_writes_begin_leaves_out_as_found`, leaves `<out>` absent, or empty where it stood: make `clean` remove nothing, and it fails (measured 2026-12-30). And a second run on the same `<out>`, its check passed before the first wrote, with `<out>` absent and with it standing empty: refused, the first run's files and manifest unchanged; make `files/` without exclusion, or let a run that made nothing remove `<out>`, and the test fails. And a relative `<out>` with a `.` component and repeated and trailing separators is taken against the working directory and stages, a `..` kept and refused: drop the normalization, and the case is refused for its `.` |
+| the manifest names every directory and file with its owner, group, mode and sum, parents first | perturbation in `src/stage_tests.rs`, the manifest compared whole with the lines the parameters and the staged files give, and every file written under `<out>`: give a unit another mode or owner, list a file before its directory, or leave a binary's sum out, and the comparison fails |
 | the staging tool never runs as root | perturbation in `src/stage_tests.rs`: the refusal is a function of the effective uid it is handed, and dropping it lets a uid of 0 stage |
 | a declaration's document refuses every field out of shape | perturbation in `src/declarations_tests.rs`: `every_refusal_names_its_field_and_its_reason`, one case per refusal of section 6.1 judged on the document by its field and its kind (a missing required field, a requirement that names nothing, a class giving both a family and a list, a requirement naming more than one kind, a roster the framework would not load, a format other than GGUF, an adapter out of shape, a name outside its grammar, a control character, a tunable value outside its kind (a count above the largest whole number TOML holds among them), an election outside its values (a turn context neither `continuous` nor `independent`, one not text, a null one; a boolean election that is text, a number or null), a state election out of its shape (a member of it or of an entry missing or of another shape, `all_kinds` not true or false, a kind outside the thirty-nine or `save_point`, a kind named twice, the refusal saying the agent would take the first entry and drop the rest, a path empty, with an empty segment or a control character, more than 32 paths or a path of 257 characters, an unknown member; 32 paths of 256 characters admitted, and a path of 256 characters of two bytes each, a path's length being counted in characters) and the default election beside the store `none`, the refusal naming admin's, a tool other than `sh`, an unknown member): drop each check and its case is admitted, or refused for another reason, which the case's kind and field catch; and `a_long_class_is_judged_in_one_pass`: a class of 20,000 distinct models is judged inside 5 s, and its first model typed again at its end is refused naming that slot; restore the scan of every earlier name, and the judgement takes minutes (101 s for 16,000 in the test build, measured 2026-11-12) |
 | the document's three elections are the agent's at the build's pin, as read | perturbation in `src/declaration/elections.rs`: `the_three_elections_are_the_agents_as_read`, each member's name, its table in the file, whether a serving load requires it and what its absence means read from the passages held in `elections-5ec7ecf8.md` (`AgentConfig`'s `turn_context` and the enum `TurnContext`, `DecoderInstruction`'s `residual_readout_election` and `surprisal_election`), and the turn context's values from the enum, and the decoder's `field_election` read as an option with a default that the file names in its last block and never writes; give a member a default in the copy or take one away, rename it, or write a member at another place, and the case fails; and `the_elections_were_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
@@ -18722,8 +18533,6 @@ ran.
 | `web-every-enrollment-of-one-agent-is-serialized`: every enrollment of one agent is serialized from before its row's read to its end under the agent's enrollment lock, kept in the server's memory for an agent with an enrollment in flight or waiting and no other; a second enrollment waits `LOCK_WAIT` and then reads the row, and one that does not get the lock reads no row, asks nothing and says so in one fixed sentence; two agents never wait for each other (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, against the real listener and a fake admin-con that keeps one request as the box does, `two_installs_of_one_agent_at_once_enroll_its_gate_con_once`: take no lock in `Console::enroll`, and two requests leave the server, the first install's adopt is refused `gate_refused` by the fake's own `adopt` against the key it kept, the second's write is refused `gate_not_none`, and the gate reads `live` with no config laid; `an_enrollment_that_does_not_get_the_lock_in_its_wait_asks_nothing`: go on to the row's read where the wait ended without the lock, and a `gate_request` reaches admin-con; `two_agents_enroll_side_by_side_without_waiting_for_each_other`: keep one lock for every agent, and the second agent's enrollment does not end while the first's is in flight (each measured 2026-12-24); and, on the lock alone, `two_enrollments_that_end_together_keep_no_lock`: let each lock's handle go after the map's lock and take the entry at a count of two, and the lock is kept once both have ended (measured 2026-12-25); the wait's bound is an entry of `src/timeouts_tests.rs` |
 | `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `crates/weaver-connectors/src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
-| gate-con's service starts when the loop's install lays its config and is skipped, never failed, before it, and its two units read the config at one path, the agent's own gate part (sections 7.4 and 8.1) | perturbations in `src/stage_tests.rs`, `gate_cons_path_unit_starts_its_service_when_its_config_appears`: point the path unit's `PathExists=`, the service's `ConditionPathExists=` or its `--config` at another file, and the three differ; drop `ConditionPathExists=`, and it is not found; `the_manifest_names_every_directory_and_file_parents_first`: stage gate-con's files beneath the config root again, and the agent's gate part holds none; `the_units_pass_the_service_managers_verifier` verifies the path unit (each measured 2026-12-01) |
-| a connector's unit is enabled by the agent's name as written: every path the three templates read through the instance reads `%i`, none reads `%I`, and the stage names admin-con's drop-in by the same name (section 8.1) | perturbation in `src/stage_tests.rs`, `the_units_read_a_dashed_agents_paths_by_its_name_as_written`, staged for an agent named `my-agent`: read admin-con's config through `%I`, and the template is named (measured 2026-12-12) |
 | a draft saved as a loop is judged as a save, its digest the console's own, its record naming the ask that read it, and no draft read for a person without `operator` on the agent and the admin grant (section 7.4) | perturbations in `src/loop_draft_tests.rs`, each measured 2026-12-01: `a_draft_is_judged_as_a_save`, the bytes read saved lossily and unjudged, and the refusals save; `a_draft_is_saved_as_the_next_version_its_record_naming_the_read`, the save's record written with a form save's action, and it names no ask; `a_draft_is_read_for_an_operator_holding_admin_alone`, the `operator` check dropped, and the admin holding `observer` has the draft read; `the_draft_pane_is_drawn_where_the_switch_is_on`, the button drawn offered whatever its reason, or the admin reason dropped, and the operator without admin is offered it. In `src/surfaces/loop_draft.rs`: a form's name taken twice, and `the_draft_form_names_one_draft_and_the_version_read` fails |
 | a loop's text enters no audit record: the save's records hold its digest and byte count (section 6.3) | perturbation in `src/store/loop_text_tests.rs`: write the text into the action, and the audit read finds it |
 | a wire file is refused one byte past 262,144 counted after CRLF is stored as LF, empty, holding a NUL or a carriage return left after the fold, or not UTF-8, a `%` not followed by two hex digits is not the form, the fixture saved through the form keeps its digest, and the route's bound admits the largest file in its longest form (section 6.3) | perturbation in `src/loop_tests.rs`, `a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8`: move the parse's bound one byte, and 262,145 bytes pass the parse and meet migration `0042`'s check, a 500 in place of the sentence; decode the form lossily, and a byte sequence that is not UTF-8 saves with U+FFFD; drop the hex check, and `%+5` decodes; drop the carriage return's refusal, and a lone one saves; set the route's bound under 1,572,879 bytes, and `the_largest_file_crosses_the_requests_bound` is refused 413 |
@@ -19287,9 +19096,10 @@ a `web-` assertion beside `weaver-admin`'s.
   one-privileged-invocation rule. The act is built to lose nothing either
   way: a default fills a parameter that already exists, and an applier
   applies the manifest the tool already writes.
-- **The connectors' restart policy, opened 2026-11-11.** Section 8.1 writes
+- **The connectors' restart policy, opened 2026-11-11.** Section 8.1 wrote
   `Restart=on-failure` for each unit as a new behaviour for the operator's
-  ruling. The interaction to rule on is admin-con's: at admin-con's fault,
+  ruling, and the connectors' units are now WeaverAgent's. The interaction
+  to rule on is admin-con's: at admin-con's fault,
   a `load`'s admin runs on in the agent's scope, any other verb's admin
   sits in admin-con's unit and ends with it as the service manager ends
   what the unit holds (the moment measured nowhere yet), and the restarted
@@ -19613,7 +19423,8 @@ a `web-` assertion beside `weaver-admin`'s.
   paragraphs on load and unload and on the console's stop and start. Settled by
   WeaverAgent's act on the operator contract, then by this repository's act on
   admin-con's verb map.
-- **admin-con's unit now that it runs nothing, opened 2026-11-27** (section 8.1): whether
+- **admin-con's unit now that it runs nothing, opened 2026-11-27** (the unit is
+  WeaverAgent's, section 8.1): whether
   admin-con's unit keeps the path parameter and keeps setting none of the
   no-new-privileges directives, the capability and system call filters, the private
   views and the limits, each of which was left so while admin-con invoked sudo. The

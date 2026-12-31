@@ -1,7 +1,7 @@
 //! TOML configuration, one file per process (Spec section 8). Box
 //! facts live in the box's config, and a connector's config is written
 //! by the server's register verb at registration and carried to the box
-//! by the operator's install script; nothing of it enters a repository.
+//! by a person; nothing of it enters a repository.
 //! The connectors' configs are read by `link::client` and
 //! `link::gate_con`, which hold their own trust rule.
 //! The server's config names where its authority stands and the one

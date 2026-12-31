@@ -464,6 +464,10 @@ impl Rig {
                     .any(|v| v.to_str().unwrap_or("").contains("PRIVATE KEY")),
             "the hand-over page carries handles, never a config"
         );
+        assert!(
+            page.contains("take the <code>#</code> away from both lines"),
+            "the page says that a comment line is not read"
+        );
         let id: String = sqlx::query_scalar(
             "SELECT agent_id FROM agent WHERE box = $1 AND name = $2 AND gate_state = 'live'",
         )
@@ -847,6 +851,10 @@ async fn registering_hands_over_two_configs_each_taken_once_and_valid() {
                 body.contains("# key_file = "),
                 "key_file is the install's box fact: {body}"
             );
+            assert!(
+                body.contains("# Take the # away from each line you fill in:\n"),
+                "a filled-in comment is still a comment: {body}"
+            );
         } else {
             assert!(
                 crate::link::key_config::one_key(&body),
@@ -1022,6 +1030,10 @@ async fn rotating_closes_the_old_and_admits_the_new() {
         .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert!(
+        page.contains("place the new files on the agent's appliance by hand"),
+        "{page}"
+    );
     assert!(
         old.closed().await,
         "the old credential's connection closed in the act"
@@ -1664,6 +1676,9 @@ async fn retiring_closes_both_planes_and_the_row_is_never_live_again() {
     let (_, _, page) = send_as(&rig.app, "GET", "/admin/agents", None, &session).await;
     crate::surfaces::assert_framed(&page);
     assert!(page.contains("retired; register it again"), "{page}");
+    let who_lays = "Pairing an appliance lays its files for you; the files of a rotation you \
+                    place on the appliance by hand.";
+    assert!(page.contains(who_lays), "{page}");
     assert!(
         !page.contains(&format!("name=\"agent\" value=\"{id}\"")),
         "no write on it"

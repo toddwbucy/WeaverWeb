@@ -231,6 +231,8 @@ struct TurnView {
     /// How it closed where it did not answer whole, or that it runs.
     note: Option<String>,
     at: Option<String>,
+    /// Its place on the Analysis tab, once it ended and its trace is kept.
+    look: Option<String>,
 }
 
 /// **What the trace alone says of a turn**: the first of the rows its loop
@@ -573,7 +575,13 @@ fn view(turn: PastTurn, spoke: &Spoke, again: Option<String>) -> TurnView {
         did: Did::of(turn.rows),
         note,
         at: turn.at.map(clock),
+        look: None,
     }
+}
+
+/// Where the Analysis tab opens on `turn`.
+fn look(agent: &str, turn: &TurnKey) -> String {
+    super::analysis::address(agent, &turn.run, Some(&turn.turn))
 }
 
 /// What is said of a talk that plays on, for as long as it stands.
@@ -884,7 +892,11 @@ fn drawn_past(
     let drawn = |turn: PastTurn| {
         let runs = running == Some(&turn.key);
         let again = runs.then(|| address(agent, "turn", &turn.key, &[]));
-        view(turn, spoke, again)
+        let look = (!runs).then(|| look(agent, &turn.key));
+        TurnView {
+            look,
+            ..view(turn, spoke, again)
+        }
     };
     let in_files = past
         .runs
@@ -1046,6 +1058,15 @@ async fn turn(
         events = seams.windows.snapshot(&agent).unwrap_or_default();
     }
     let traced = closed.as_ref().and_then(|turn| in_window(&events, turn));
+    let kept = match store.latest_feed(&placed.row.agent_id).await {
+        Ok(feed) => feed.is_some(),
+        // The answer came, so it is shown, without the way to its place.
+        Err(e) => {
+            tracing::warn!("{agent}: whether a trace is kept was not read: {e:#}");
+            false
+        }
+    };
+    let look = closed.as_ref().filter(|_| kept).map(|t| look(&agent, t));
     // **A turn whose trace is not closed yet goes on asking for it**, by the
     // name its close gave and never by what runs now: another turn may.
     let late = closed.filter(|turn| tells(&events) && !closed_in(&events, turn));
@@ -1065,6 +1086,7 @@ async fn turn(
         did: Did::default(),
         note: None,
         at: Some(clock(chrono::Utc::now())),
+        look,
     };
     match shown.close {
         // **The gate's answer stays as it was read**, whatever the trace
@@ -1189,8 +1211,13 @@ async fn turn_again(
                 Ok(spoke) => spoke,
                 Err(e) => return fault(e),
             };
+            let kept = match store.latest_feed(&id).await {
+                Ok(feed) => feed.is_some(),
+                Err(e) => return fault(e),
+            };
             let t = view(turn, &spoke, None);
             TurnView {
+                look: kept.then(|| look(&agent, &of)),
                 asked: t.asked.filter(|_| !ask.mine),
                 ..t
             }
@@ -1205,6 +1232,7 @@ async fn turn_again(
             did: Did::default(),
             note: Some(LEFT.to_owned()),
             at: None,
+            look: None,
         },
     };
     drawn_html(StatusCode::OK, TurnFragment { t }.render())

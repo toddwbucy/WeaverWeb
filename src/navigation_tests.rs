@@ -535,17 +535,17 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
             row("/admin/agents", "box-d/ivan", &off("registered")),
             row("/admin/agents", "box-c/jane", &off("registered")),
             row(
-                &format!("/setup/{}/models", setups["karl"]),
+                &format!("/workbench/make/{}", setups["karl"]),
                 "box-karl/karl",
                 &off("paired"),
             ),
             row(
-                &format!("/setup/{}/models", setups["lena"]),
+                &format!("/workbench/make/{}", setups["lena"]),
                 "box-lena/lena",
                 &off("declaring"),
             ),
             talked(
-                &format!("/setup/{}/models", setups["mara"]),
+                &format!("/workbench/make/{}", setups["mara"]),
                 "box-mara/mara",
                 &off("loaded when last heard"),
                 &mara,
@@ -595,7 +595,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         in_order(
             &list,
             &[talked(
-                &format!("/setup/{}/models", setups["mara"]),
+                &format!("/workbench/make/{}", setups["mara"]),
                 "box-mara/mara",
                 &format!("{state} <span class=\"status hold\">{status}</span>"),
                 &mara,
@@ -625,7 +625,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
                 &jane,
             ),
             row(
-                &format!("/setup/{}/models", setups["mara"]),
+                &format!("/workbench/make/{}", setups["mara"]),
                 "box-mara/mara",
                 &off("confirmed"),
             ),
@@ -699,11 +699,8 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         "/admin/hugging-face",
         "/passkeys",
         &format!("/pair/{setup}"),
-        &format!("/setup/{setup}/models"),
         &format!("/setup/{setup}/adapter"),
-        &format!("/setup/{setup}/placement"),
-        &format!("/setup/{setup}/confirm"),
-        &format!("/setup/{setup}/agent"),
+        &format!("/workbench/make/{setup}"),
         "/workbench/make",
     ] {
         pages.push((uri.to_owned(), page(&rig.app, uri, &ada).await));
@@ -721,10 +718,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         ("IAM", Some("Passkeys")),
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
+        ("Agents", Some("Workbench")),
         ("Agents", Some("Workbench")),
     ];
     assert_eq!(pages.len(), want.len());

@@ -5,8 +5,10 @@
 //! conforms: web-the-base-identity-is-blake3-over-the-parts-in-split-order
 //! conforms: web-an-open-setups-adapter-pick-can-be-dropped-and-a-confirmed-setups-cannot
 //!
-//! The models page (Spec 6.2, `src/surfaces/setup/models.rs`), against a
-//! fake Hugging Face of its own that lists repositories, answers a
+//! The model's and the adapter's picks (Spec 6.2,
+//! `src/surfaces/setup/models.rs`), the decoder's on the Workbench's Model
+//! step (Spec 6.6) and the adapter's on its own page, against a fake
+//! Hugging Face of its own that lists repositories, answers a
 //! file's `HEAD`, serves a file's bytes by range, gates one repository
 //! until the test grants it, and counts what it was asked. Two parts show
 //! as one choice. A header is read by range, kept, and "not read" past its
@@ -459,13 +461,14 @@ pub(crate) async fn setup_of(rig: &Rig, name: &str) -> (String, String) {
     (ada, setup)
 }
 
-fn models(setup: &str, repository: &str) -> String {
-    format!("/setup/{setup}/models?repository={repository}&revision=main")
-}
-
 /// The adapter's page, asked a repository: the step after the model's.
 fn adapter(setup: &str, repository: &str) -> String {
     format!("/setup/{setup}/adapter?repository={repository}&revision=main")
+}
+
+/// The Workbench's Model step, asked a repository.
+fn model_step(setup: &str, repository: &str) -> String {
+    format!("/workbench/make/{setup}?step=model&repository={repository}&revision=main")
 }
 
 fn header_of(setup: &str, repository: &str, choice: &str) -> String {
@@ -493,20 +496,41 @@ pub(crate) fn pick(
     form(&fields)
 }
 
+/// **Where a pick's form is posted, and as what**, by its role. A decoder
+/// is picked on the Workbench's Model step, whose form is the version and
+/// `pick`, one value for the repository, the commit and the choice; any
+/// other role's form is posted to the adapter's address as it stands.
+fn pick_post(setup: &str, body: String) -> (String, String) {
+    let fields: Vec<(String, String)> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+    let of = |name: &str| {
+        fields
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_default()
+    };
+    if of("role") != "decoder" {
+        return (format!("/setup/{setup}/models"), body);
+    }
+    let value = format!("{}@{}:{}", of("repository"), of("commit"), of("choice"));
+    (
+        format!("/workbench/make/{setup}/model"),
+        form(&[("version", of("version")), ("pick", &value)]),
+    )
+}
+
+/// A pick posted where its role's is ([`pick_post`]): the answer and its
+/// body.
 pub(crate) async fn post_pick(
     rig: &Rig,
     session: &str,
     setup: &str,
     body: String,
 ) -> (StatusCode, String) {
-    let (status, _, answer) = send_as(
-        &rig.app,
-        "POST",
-        &format!("/setup/{setup}/models"),
-        Some(body),
-        session,
-    )
-    .await;
+    let (uri, body) = pick_post(setup, body);
+    let (status, _, answer) = send_as(&rig.app, "POST", &uri, Some(body), session).await;
     (status, answer)
 }
 
@@ -557,6 +581,85 @@ pub(crate) async fn ended(s: &Store, pull_id: &str) -> String {
     panic!("the pull {pull_id} still runs");
 }
 
+/// **The model page's old address leads to the Workbench's Model step and
+/// writes nothing** (Spec 6.6): a read of it answers 303 there, with or
+/// without a session, and to htmx 200 with `hx-redirect`; an old page's
+/// post of a decoder's pick answers the same and leaves no pick, no pull,
+/// no record and no request to Hugging Face. An adapter's pick posted there
+/// is still taken, and lands on the adapter's page. An identity out of its
+/// shape answers 400.
+#[tokio::test]
+async fn the_model_pages_address_leads_to_the_workbench_and_writes_nothing() {
+    use tower::ServiceExt;
+    let Some((rig, fake, _, _cache)) = rig(true).await else {
+        return;
+    };
+    let s = rig.store();
+    let (ada, setup) = setup_of(&rig, "karl").await;
+    let old = format!("/setup/{setup}/models");
+    let step = format!("/workbench/make/{setup}?step=model");
+
+    for htmx in [false, true] {
+        let mut read = axum::http::Request::builder().method("GET").uri(&old);
+        if htmx {
+            read = read.header("hx-request", "true");
+        }
+        let answer = rig
+            .app
+            .clone()
+            .oneshot(read.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (status, header_name) = if htmx {
+            (StatusCode::OK, "hx-redirect")
+        } else {
+            (StatusCode::SEE_OTHER, "location")
+        };
+        assert_eq!(answer.status(), status, "htmx {htmx}");
+        assert_eq!(answer.headers()[header_name], step.as_str());
+    }
+
+    let decoder = || pick("1", "decoder", "org/lone", "lone.gguf", None);
+    let (status, headers, body) = send_as(&rig.app, "POST", &old, Some(decoder()), &ada).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(headers[header::LOCATION], step.as_str());
+    let (status, headers, body) =
+        crate::setup_refusal_tests::send_htmx(&rig.app, &old, decoder(), &ada).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers["hx-redirect"], step.as_str());
+    assert_eq!(count(s, "agent_setup_model").await, 0);
+    assert_eq!(count(s, "model_pull").await, 0);
+    assert_eq!(audited(s, "setup pick").await, (0, 0, 0, 0));
+    assert_eq!(s.setup(&setup).await.unwrap().unwrap().version, 1);
+    assert_eq!(fake.requests.load(Ordering::SeqCst), 0);
+
+    for body in [None, Some(decoder())] {
+        let method = if body.is_some() { "POST" } else { "GET" };
+        let (status, _, answer) =
+            send_as(&rig.app, method, "/setup/not-a-setup/models", body, &ada).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method}: {answer}");
+    }
+
+    let (status, headers, body) = send_as(
+        &rig.app,
+        "POST",
+        &old,
+        Some(pick(
+            "1",
+            "adapter",
+            "org/adapter",
+            "adapter.gguf",
+            Some("0.5"),
+        )),
+        &ada,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(headers[header::LOCATION], format!("/setup/{setup}/adapter"));
+    assert_eq!(audited(s, "setup pick").await, (1, 1, 0, 0));
+    assert_eq!(s.setup_models(&setup).await.unwrap()[0].role, "adapter");
+}
+
 /// **Two parts of one stem and count show as one choice with their total
 /// size**, named by its first part, its header's fragment offered, the
 /// revision resolved to its commit, and a file not GGUF no choice.
@@ -566,7 +669,7 @@ async fn two_parts_show_as_one_choice_with_their_total_size() {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let listed = page(&rig.app, &models(&setup, "org/split"), &ada).await;
+    let listed = page(&rig.app, &adapter(&setup, "org/split"), &ada).await;
     let (one, two) = split_parts();
     assert!(
         listed.contains(&format!(r#"<span class="mono">{COMMIT}</span>"#)),
@@ -598,34 +701,30 @@ async fn two_parts_show_as_one_choice_with_their_total_size() {
     );
     assert!(
         listed.contains(
-            &format!(
-                "{}&role=decoder",
-                header_of(&setup, "org%2Fsplit", "m-00001-of-00002.gguf")
-            )
-            .replace('&', "&#38;")
+            &header_of(&setup, "org%2Fsplit", "m-00001-of-00002.gguf").replace('&', "&#38;")
         ),
         "{listed}"
     );
     assert!(walk(&listed).is_empty(), "{:?}", walk(&listed));
-    // Nothing asked: the form and the roles, every pane walked.
-    let bare = page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
-    assert!(bare.contains("No decoder is picked."), "{bare}");
-    // The roster beyond one decoder and one adapter is not a pane but the
-    // page's one "Not in this version" note (the operator's design of
-    // 2026-11-29).
-    let note = crate::setup_tests::between(&bare, r#"<aside class="not-in-version""#, "</aside>")
-        .unwrap_or_else(|| panic!("the note: {bare}"));
+    // The Model step offers the two parts as one pick, with the same total.
+    let offered = page(&rig.app, &model_step(&setup, "org%2Fsplit"), &ada).await;
     assert!(
-        note.contains("<li>Extra models, adapter roles beyond the one decoder adapter")
-            && note.contains(
-                "a ruling that widens the roster beyond one decoder and at most one adapter"
-            ),
-        "{note}"
+        offered.contains(&format!(
+            r#"value="org/split@{COMMIT}:m-00001-of-00002.gguf""#
+        )),
+        "{offered}"
     );
     assert!(
-        !bare.contains("<h2>Beyond one decoder and one adapter</h2>"),
-        "{bare}"
+        offered.contains(&format!(
+            "{}, 2 parts",
+            bytes((one.len() + two.len()) as u64)
+        )),
+        "{offered}"
     );
+    assert!(!offered.contains("m-00002-of-00002.gguf"), "{offered}");
+    // Nothing asked: the form and the panes, every pane walked.
+    let bare = page(&rig.app, &format!("/setup/{setup}/adapter"), &ada).await;
+    assert!(bare.contains("No model is picked yet"), "{bare}");
     assert!(!bare.contains("first agent"), "{bare}");
     assert!(
         !bare.contains(r#"<span class="backing unbuilt">"#),
@@ -636,8 +735,8 @@ async fn two_parts_show_as_one_choice_with_their_total_size() {
 
 /// **A choice's header is read by range through the commit before any
 /// download**, its facts shown with llama.cpp's word for the precision,
-/// kept so a second fragment reads nothing, and a decoder's form offered
-/// for a model's file. A header past the bound is "not read" and a split
+/// kept so a second fragment reads nothing, and no form for a model's file,
+/// which the Workbench's Model step picks. A header past the bound is "not read" and a split
 /// count the names contradict is shown with its reason, neither offering
 /// a pick. **A read that fails offers to read again** (the Planner's
 /// review of part 4, 2026-11-28): its fragment carries a "Read again"
@@ -666,10 +765,10 @@ async fn the_header_is_read_by_range_and_one_past_the_bound_is_not_read() {
         "{fragment}"
     );
     assert!(
-        fragment.contains(r#"name="role" value="decoder""#),
+        fragment.contains("this file is a model, which the Workbench's Model step picks"),
         "{fragment}"
     );
-    assert!(!fragment.contains(r#"name="scale""#), "{fragment}");
+    assert!(!fragment.contains("<form"), "{fragment}");
     assert!(
         !fragment.contains("Read again"),
         "a read that stands: {fragment}"
@@ -752,9 +851,10 @@ async fn the_header_is_read_by_range_and_one_past_the_bound_is_not_read() {
 }
 
 /// **A gated repository the account lacks shows its accept link and a
-/// check again, and offers no pick**: no header is read and a pick is
-/// refused, saving nothing. Once the fake grants it, the header is
-/// offered and the pick lands.
+/// check again, and offers no pick**, on the adapter's page and on the
+/// Model step: no header is read and a pick is refused, saving nothing. Once
+/// the fake grants it, the header and the pick are offered and the pick
+/// lands.
 #[tokio::test]
 async fn a_gated_repository_offers_no_pick_until_it_is_granted() {
     let Some((rig, fake, base, _cache)) = rig(true).await else {
@@ -762,19 +862,31 @@ async fn a_gated_repository_offers_no_pick_until_it_is_granted() {
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let gated = page(&rig.app, &models(&setup, "org/gated"), &ada).await;
+    let gated = page(&rig.app, &adapter(&setup, "org/gated"), &ada).await;
     assert!(
         gated.contains(&format!(r#"<a href="{base}org/gated""#)),
         "{gated}"
     );
     assert!(
         gated.contains(&format!(
-            r#"<a href="/setup/{setup}/models?repository=org%2Fgated&#38;revision=main">check again</a>"#
+            r#"<a href="/setup/{setup}/adapter?repository=org%2Fgated&#38;revision=main">check again</a>"#
         )),
         "{gated}"
     );
     assert!(!gated.contains("models/header?"), "{gated}");
     assert!(walk(&gated).is_empty(), "{:?}", walk(&gated));
+    let step = page(&rig.app, &model_step(&setup, "org%2Fgated"), &ada).await;
+    assert!(
+        step.contains(&format!(r#"<a href="{base}org/gated""#)),
+        "{step}"
+    );
+    assert!(
+        step.contains(&format!(
+            r#"<a href="/workbench/make/{setup}?step=model&#38;repository=org%2Fgated&#38;revision=main">check again</a>"#
+        )),
+        "{step}"
+    );
+    assert!(!step.contains(r#"name="pick""#), "{step}");
     let (status, body) = post_pick(
         &rig,
         &ada,
@@ -783,14 +895,22 @@ async fn a_gated_repository_offers_no_pick_until_it_is_granted() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("gated"), "{body}");
+    assert!(
+        crate::setup_refusal_tests::refusal_of(&body).contains("gated"),
+        "{body}"
+    );
     assert_eq!(fake.header_reads(), 0);
     assert_eq!(count(s, "model_pull").await, 0);
     assert_eq!(audited(s, "setup pick").await, (0, 0, 0, 0));
 
     fake.granted.store(true, Ordering::SeqCst);
-    let granted = page(&rig.app, &models(&setup, "org/gated"), &ada).await;
+    let granted = page(&rig.app, &adapter(&setup, "org/gated"), &ada).await;
     assert!(granted.contains("models/header?"), "{granted}");
+    let step = page(&rig.app, &model_step(&setup, "org%2Fgated"), &ada).await;
+    assert!(
+        step.contains(&format!(r#"value="org/gated@{COMMIT}:g.gguf""#)),
+        "{step}"
+    );
     let (status, body) = post_pick(
         &rig,
         &ada,
@@ -804,7 +924,7 @@ async fn a_gated_repository_offers_no_pick_until_it_is_granted() {
 
 /// **A repository that is not there is said as that, and no token is
 /// blamed** (Spec 6.2), where no account is connected: Hugging Face answers
-/// such an ask as it answers a bad token. On the Models page, on the
+/// such an ask as it answers a bad token. On the adapter's page, on the
 /// Workbench's Model step and at a pick, which saves nothing and records no
 /// refusal.
 ///
@@ -817,8 +937,10 @@ async fn a_repository_that_is_not_there_blames_no_token() {
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let step = format!("/workbench/make/{setup}?step=model&repository=org%2Fnone&revision=main");
-    for uri in [models(&setup, "org/none"), step] {
+    for uri in [
+        adapter(&setup, "org/none"),
+        model_step(&setup, "org%2Fnone"),
+    ] {
         let said = page(&rig.app, &uri, &ada).await;
         assert!(said.contains("shows no such repository"), "{uri}: {said}");
         assert!(!said.contains("refused this token"), "{uri}: {said}");
@@ -831,15 +953,19 @@ async fn a_repository_that_is_not_there_blames_no_token() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains("shows no such repository"), "{body}");
+    assert!(
+        crate::setup_refusal_tests::refusal_of(&body).contains("shows no such repository"),
+        "{body}"
+    );
     assert_eq!(count(s, "model_pull").await, 0);
     assert_eq!(audited(s, "setup pick").await, (0, 0, 0, 0));
 }
 
 /// **A pick asks one pull** of the choice's parts in split order, the sizes
 /// and digests Hugging Face's listing gave, its role row naming it and
-/// keeping the header's facts, a first record and its `ok` outcome, and
-/// the page shows the pull. A stale version answers 409 and writes no pull.
+/// keeping the header's facts, a first record and its `ok` outcome, the
+/// adapter's page shows the pull and the Model step the pick. A stale
+/// version answers 409 and writes no pull.
 #[tokio::test]
 async fn a_pick_asks_one_pull_and_the_page_shows_its_record() {
     let Some((rig, _fake, _, _cache)) = rig(true).await else {
@@ -888,13 +1014,23 @@ async fn a_pick_asks_one_pull_and_the_page_shows_its_record() {
     assert_eq!(audited(s, "setup pick").await, (1, 1, 0, 0));
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().version, 2);
 
-    let shown = page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
+    let shown = page(&rig.app, &format!("/setup/{setup}/adapter"), &ada).await;
     assert!(shown.contains(&pull_id), "{shown}");
-    assert!(
-        shown.contains("<td>BF16</td>"),
-        "the role keeps its facts: {shown}"
-    );
     assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
+    assert_eq!(ended(s, &pull_id).await, "verified");
+    let step = page(
+        &rig.app,
+        &format!("/workbench/make/{setup}?step=model"),
+        &ada,
+    )
+    .await;
+    assert!(
+        step.contains(&format!(
+            r#"value="org/split@{COMMIT}:m-00001-of-00002.gguf" required checked"#
+        )),
+        "{step}"
+    );
+    assert!(step.contains("BF16, "), "the pick keeps its facts: {step}");
     let (status, _, fragment) = send_as(
         &rig.app,
         "GET",
@@ -930,7 +1066,9 @@ async fn a_pick_asks_one_pull_and_the_page_shows_its_record() {
 /// looked up, so no record, no row, no pull and no request to Hugging
 /// Face. A role beyond the roster and a field the pick does not take are
 /// each refused in the roster's words, one decoder and at most one adapter
-/// on it, naming no one agent's.
+/// on it, naming no one agent's. The Model step's post takes one `pick` and
+/// one version: with either given twice or not at all it is refused 400,
+/// saving nothing.
 #[tokio::test]
 async fn a_crafted_pick_is_refused_saving_nothing() {
     let Some((rig, fake, _, _cache)) = rig(true).await else {
@@ -941,10 +1079,11 @@ async fn a_crafted_pick_is_refused_saving_nothing() {
     let base = |extra: &[(&str, &str)]| {
         let mut fields = vec![
             ("version", "1"),
-            ("role", "decoder"),
-            ("repository", "org/lone"),
+            ("role", "adapter"),
+            ("repository", "org/adapter"),
             ("commit", COMMIT),
-            ("choice", "lone.gguf"),
+            ("choice", "adapter.gguf"),
+            ("scale", "1"),
         ];
         fields.extend_from_slice(extra);
         form(&fields)
@@ -972,6 +1111,34 @@ async fn a_crafted_pick_is_refused_saving_nothing() {
     ] {
         let (status, body) = post_pick(&rig, &ada, &setup, crafted).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{why}: {body}");
+    }
+    let lone = format!("org/lone@{COMMIT}:lone.gguf");
+    let split = format!("org/split@{COMMIT}:m-00001-of-00002.gguf");
+    for (why, fields) in [
+        (
+            "a second decoder",
+            vec![("version", "1"), ("pick", &lone), ("pick", &split)],
+        ),
+        (
+            "a second version",
+            vec![("version", "1"), ("version", "1"), ("pick", &lone)],
+        ),
+        ("no pick", vec![("version", "1")]),
+    ] {
+        let (status, _, body) = send_as(
+            &rig.app,
+            "POST",
+            &format!("/workbench/make/{setup}/model"),
+            Some(form(&fields)),
+            &ada,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{why}: {body}");
+        assert_eq!(
+            crate::setup_refusal_tests::refusal_of(&body),
+            "Pick a model from the list first.",
+            "{why}"
+        );
     }
     let beyond = |role: &str| {
         format!(
@@ -1120,7 +1287,8 @@ async fn a_named_fact_of_the_wrong_kind_refuses_the_pick() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("its header was not read: general.type is not a string"),
+        crate::setup_refusal_tests::refusal_of(&body)
+            .contains("its header was not read: general.type is not a string"),
         "{body}"
     );
     assert_eq!(count(s, "agent_setup_model").await, 0);
@@ -1128,8 +1296,8 @@ async fn a_named_fact_of_the_wrong_kind_refuses_the_pick() {
 }
 
 /// **A pick asks Hugging Face only after the admin gate**: a person
-/// without an admin grant is refused the page, the header, the pulls and
-/// the pick, the pick's refusal one record, and the fake was asked
+/// without an admin grant is refused the adapter's page, the Model step,
+/// the header, the pulls and the pick, the pick's refusal one record, and the fake was asked
 /// nothing.
 #[tokio::test]
 async fn a_pick_asks_hugging_face_only_after_the_admin_gate() {
@@ -1140,7 +1308,8 @@ async fn a_pick_asks_hugging_face_only_after_the_admin_gate() {
     let (_, setup) = setup_of(&rig, "karl").await;
     let (_, bea) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
     for uri in [
-        models(&setup, "org/lone"),
+        adapter(&setup, "org/lone"),
+        model_step(&setup, "org%2Flone"),
         header_of(&setup, "org/lone", "lone.gguf"),
         format!("/setup/{setup}/models/pull"),
     ] {
@@ -1436,14 +1605,14 @@ async fn a_git_kept_decoder_part_is_hashed_from_its_blob() {
 }
 
 /// **The models directory's need counts a blob two paths share once**,
-/// on the models page: two parts with the same bytes are one blob.
+/// on the adapter's page: two parts with the same bytes are one blob.
 #[tokio::test]
 async fn the_models_drives_need_counts_a_shared_blob_once() {
     let Some((rig, _fake, _, _cache)) = rig(true).await else {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let drives = format!("/setup/{setup}/models");
+    let drives = format!("/setup/{setup}/adapter");
     let before = page(&rig.app, &drives, &ada).await;
     assert!(before.contains("No model is picked."), "{before}");
     assert!(walk(&before).is_empty(), "{:?}", walk(&before));
@@ -1511,7 +1680,7 @@ fn adapter_pane(page: &str) -> &str {
 
 /// **An open setup's adapter pick is dropped by a write of its own, and a
 /// confirmed setup's never is** (Spec 6.2): with an adapter picked, the
-/// models page draws its Drop. A drop posting a field beside the version is
+/// adapter's page draws its Drop. A drop posting a field beside the version is
 /// refused 400 and records nothing, and one at a stale version is refused
 /// 409 after its first record. The drop at the page's version lands: the
 /// adapter's row is gone, the setup's version moves, its first record is
@@ -1657,7 +1826,7 @@ async fn an_open_setups_adapter_pick_is_dropped_and_a_confirmed_setups_is_not() 
 /// a task the request cannot cancel** (Spec 2.13, #150): the pick's request
 /// dropped while its first record is held, the pick still lands, its first
 /// record answered by its `ok` outcome, the pull it asks runs to verified,
-/// and the page then shows the pick's record. The adapter's drop, its
+/// and the Model step then shows the pick. The adapter's drop, its
 /// request dropped at its first record likewise, still lands: its outcome
 /// `ok`, the setup's version moved, the adapter's row gone and its pane
 /// saying the agent loads its base alone.
@@ -1674,14 +1843,11 @@ async fn a_pick_and_a_drop_dropped_at_their_first_records_still_land() {
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
     let person = person_named(s, "ada").await;
-    dropped_at_the_hold(
-        &rig.app,
-        &person,
-        &ada,
-        &format!("/setup/{setup}/models"),
+    let (uri, body) = pick_post(
+        &setup,
         pick("1", "decoder", "org/split", "m-00001-of-00002.gguf", None),
-    )
-    .await;
+    );
+    dropped_at_the_hold(&rig.app, &person, &ada, &uri, body).await;
     assert_eq!(outcome_of(s, &person, "setup pick").await, "ok");
     let pull_id = pull_of(s, &setup, "decoder").await;
     assert_eq!(ended(s, &pull_id).await, "verified", "the pick's pull ran");
@@ -1698,30 +1864,17 @@ async fn a_pick_and_a_drop_dropped_at_their_first_records_still_land() {
         ("org/split", "m-00001-of-00002.gguf"),
         "the pick saved the choice asked"
     );
-    let (status, _, shown) = send_as(
+    let step = page(
         &rig.app,
-        "GET",
-        &format!("/setup/{setup}/models"),
-        None,
+        &format!("/workbench/make/{setup}?step=model"),
         &ada,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    let at = shown
-        .find("<h2>The decoder</h2>")
-        .unwrap_or_else(|| panic!("the decoder's pane: {shown}"));
-    let pane = &shown[at..at + shown[at..].find("</section>").unwrap()];
     assert!(
-        pane.contains(r#"<span class="status ok">ok</span>"#),
-        "{pane}"
-    );
-    assert!(
-        pane.contains(r#"<tr><th>Repository</th><td class="mono">org/split</td></tr>"#),
-        "{pane}"
-    );
-    assert!(
-        pane.contains(r#"<tr><th>Choice</th><td class="mono">m-00001-of-00002.gguf</td></tr>"#),
-        "{pane}"
+        step.contains(&format!(
+            r#"value="org/split@{COMMIT}:m-00001-of-00002.gguf" required checked"#
+        )),
+        "{step}"
     );
 
     let (status, body) = post_pick(
@@ -1760,23 +1913,21 @@ async fn a_pick_and_a_drop_dropped_at_their_first_records_still_land() {
     );
 }
 
-/// **The declaration runs in the order of the work** (Spec 6.2; the
+/// **The declaration runs in the order of the work** (Spec 6.2, 6.6; the
 /// operator's words of 2026-11-27, the Planner's brief of 2026-11-28, part
-/// 4): Models draws the decoder's role alone and Adapter the adapter's, an
-/// adapter's page saying it goes on to Placement with none; each choice is
-/// a `<details>` whose header is read when it opens; a header offers its
-/// pick on its own role's page alone and says where the other is picked; a
-/// role of neither is refused; the decoder's pick lands on Adapter; and the
-/// downloads show each file's bytes done of its size, a whole percentage
-/// and a bar, and the same in all, re-fetched every 3 s.
+/// 4): the Model step offers the decoder's pick and no scale, and links the
+/// adapter's page, which draws the adapter's role alone and goes on to Place
+/// with none; on that page each choice is a `<details>` whose header is read
+/// when it opens; a header offers the adapter's pick alone and says where a
+/// model is picked; the decoder's pick lands on the Workbench; and the
+/// downloads show each file's bytes done of its size, a whole percentage and
+/// a bar, and the same in all, re-fetched every 3 s.
 ///
-/// Perturbations, each measured 2026-11-28: land the decoder's pick on
-/// Models again, and the location fails; offer a header's pick whatever
-/// page asked, and the model's header offers it on Adapter; draw both
-/// roles on both pages, and Models holds the adapter's pane; load each
-/// header on the page's load, and the trigger fails; drop a file's row or
-/// the row in all, and each is missing. The percentage's rounding and its
-/// cap at the size are `models::tests::a_downloads_progress_is_bytes_a_whole_percentage_and_a_bar`'s.
+/// Perturbations: offer a model's header a pick on the adapter's page, and
+/// it has a form; load each header on the page's load, and the trigger
+/// fails; drop a file's row or the row in all, and each is missing. The
+/// percentage's rounding and its cap at the size are
+/// `models::tests::a_downloads_progress_is_bytes_a_whole_percentage_and_a_bar`'s.
 #[tokio::test]
 async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progress() {
     let Some((rig, _fake, _, _cache)) = rig(true).await else {
@@ -1785,33 +1936,19 @@ async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progr
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
 
-    let models_page = page(&rig.app, &models(&setup, "org/split"), &ada).await;
+    let step = page(&rig.app, &model_step(&setup, "org%2Fsplit"), &ada).await;
     assert!(
-        models_page.contains("<h2>The decoder</h2>"),
-        "{models_page}"
-    );
-    assert!(
-        !models_page.contains("<h2>The adapter</h2>"),
-        "{models_page}"
-    );
-    assert!(
-        models_page.contains(&format!(
-            r#"<a class="btn primary" href="/setup/{setup}/adapter">Next: Adapter</a>"#
+        step.contains(&format!(
+            r#"name="pick" value="org/split@{COMMIT}:m-00001-of-00002.gguf""#
         )),
-        "{models_page}"
+        "{step}"
     );
+    assert!(!step.contains(r#"name="scale""#), "{step}");
     assert!(
-        models_page.contains(r#"hx-trigger="toggle from:closest details""#),
-        "{models_page}"
-    );
-    assert!(
-        !models_page.contains(r#"hx-trigger="load""#),
-        "{models_page}"
-    );
-    assert!(
-        models_page.contains(r#"hx-get="/setup/"#)
-            && models_page.contains(r#"hx-trigger="every 3s""#),
-        "{models_page}"
+        step.contains(&format!(
+            r#"<a href="/setup/{setup}/adapter">The Adapter page</a>"#
+        )),
+        "{step}"
     );
 
     let adapter_page = page(&rig.app, &adapter(&setup, "org/adapter"), &ada).await;
@@ -1824,12 +1961,8 @@ async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progr
         "{adapter_page}"
     );
     assert!(
-        !adapter_page.contains("<h2>Beyond one decoder and one adapter</h2>"),
-        "{adapter_page}"
-    );
-    assert!(
         adapter_page.contains(
-            "No adapter is picked: the agent loads its base alone. Pick one from a repository below, or go on to Placement with none."
+            "No adapter is picked: the agent loads its base alone. Pick one from a repository below, or go on to Place with none."
         ),
         "{adapter_page}"
     );
@@ -1839,62 +1972,56 @@ async fn the_adapters_step_follows_the_models_and_the_downloads_show_their_progr
         )),
         "{adapter_page}"
     );
-    assert!(adapter_page.contains("&#38;role=adapter"), "{adapter_page}");
+    assert!(
+        adapter_page.contains(r#"hx-trigger="toggle from:closest details""#),
+        "{adapter_page}"
+    );
+    assert!(
+        !adapter_page.contains(r#"hx-trigger="load""#),
+        "{adapter_page}"
+    );
+    assert!(
+        adapter_page.contains(r#"hx-get="/setup/"#)
+            && adapter_page.contains(r#"hx-trigger="every 3s""#),
+        "{adapter_page}"
+    );
     assert!(
         adapter_page.contains(&format!(
-            r#"<a class="btn primary" href="/setup/{setup}/placement">Next: Placement</a>"#
+            r#"<a href="/workbench/make/{setup}?step=model">Previous: Model</a>"#
+        )),
+        "{adapter_page}"
+    );
+    assert!(
+        adapter_page.contains(&format!(
+            r#"<a class="btn primary" href="/workbench/make/{setup}?step=place">Next: Place</a>"#
         )),
         "{adapter_page}"
     );
 
     let decoder_header = header_of(&setup, "org/split", "m-00001-of-00002.gguf");
     let adapter_header = header_of(&setup, "org/adapter", "adapter.gguf");
-    let elsewhere = part(&rig, &format!("{decoder_header}&role=adapter"), &ada).await;
+    let elsewhere = part(&rig, &decoder_header, &ada).await;
     assert!(!elsewhere.contains(r#"name="role""#), "{elsewhere}");
     assert!(
-        elsewhere.contains("this file is a model, which the Models step picks as the decoder"),
+        elsewhere.contains("this file is a model, which the Workbench's Model step picks"),
         "{elsewhere}"
     );
-    let elsewhere = part(&rig, &format!("{adapter_header}&role=decoder"), &ada).await;
-    assert!(!elsewhere.contains(r#"name="role""#), "{elsewhere}");
-    assert!(
-        elsewhere.contains("this file is an adapter, which the Adapter step picks after the model"),
-        "{elsewhere}"
-    );
-    let offered = part(&rig, &format!("{adapter_header}&role=adapter"), &ada).await;
+    let offered = part(&rig, &adapter_header, &ada).await;
     assert!(
         offered.contains(r#"name="role" value="adapter""#),
         "{offered}"
     );
-    let (status, _, body) = send_as(
-        &rig.app,
-        "GET",
-        &format!("{decoder_header}&role=classifier"),
-        None,
-        &ada,
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
-    let (status, headers, body) = send_as(
-        &rig.app,
-        "POST",
-        &format!("/setup/{setup}/models"),
-        Some(pick(
-            "1",
-            "decoder",
-            "org/split",
-            "m-00001-of-00002.gguf",
-            None,
-        )),
-        &ada,
-    )
-    .await;
+    let (uri, body) = pick_post(
+        &setup,
+        pick("1", "decoder", "org/split", "m-00001-of-00002.gguf", None),
+    );
+    let (status, headers, body) = send_as(&rig.app, "POST", &uri, Some(body), &ada).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
         headers[header::LOCATION],
-        format!("/setup/{setup}/adapter"),
-        "the model's pick lands on the adapter's step"
+        format!("/workbench/make/{setup}"),
+        "the model's pick lands on the Workbench"
     );
     let pull = pull_of(s, &setup, "decoder").await;
     assert_eq!(ended(s, &pull).await, "verified");
@@ -2050,10 +2177,10 @@ async fn the_downloads_poll_stops_once_nothing_on_it_can_move() {
     .unwrap();
     assert_eq!(status_of().await.as_u16(), 286, "verified and read");
 
-    let models_page = page(&rig.app, &models(&setup, "org/split"), &ada).await;
+    let listed = page(&rig.app, &adapter(&setup, "org/split"), &ada).await;
     assert!(
-        models_page.contains(r#"hx-trigger="toggle from:closest details""#)
-            && !models_page.contains("toggle once"),
-        "{models_page}"
+        listed.contains(r#"hx-trigger="toggle from:closest details""#)
+            && !listed.contains("toggle once"),
+        "{listed}"
     );
 }

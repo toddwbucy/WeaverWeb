@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 
-use crate::admin_tests::send_as;
+use crate::admin_tests::{form, send_as};
 use crate::box_report::Kept;
 use crate::enrollment_tests::version_of;
 use crate::hugging_face::RepoId;
@@ -59,6 +59,21 @@ async fn fragment(rig: &Rig, setup: &str, session: &str) -> String {
     let (status, _, body) = send_as(&rig.app, "GET", &uri, None, session).await;
     assert!(status.is_success(), "{status}: {body}");
     body.replace("&#39;", "'")
+}
+
+/// Confirm's own answer to a press at the setup's version: its status and
+/// its words.
+async fn confirm(rig: &Rig, setup: &str, session: &str) -> (StatusCode, String) {
+    let version = version_of(rig.store(), setup).await;
+    let (status, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &format!("/test/setup/{setup}/confirm"),
+        Some(form(&[("version", &version)])),
+        session,
+    )
+    .await;
+    (status, body)
 }
 
 /// A second setup by the same admin, its box paired.
@@ -161,18 +176,19 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
     assert_eq!(s.pull(&adapter).await.unwrap().unwrap().state, "running");
     assert_eq!(s.pull(&decoder).await.unwrap().unwrap().state, "queued");
     // Confirm waits on both, and says so.
-    let confirm = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    let (status, said) = confirm(&rig, &setup, &ada).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
     assert!(
-        confirm.contains(&format!(
-            "the decoder's files are still being downloaded or checked ({decoder}), and Confirm waits until every check has passed"
+        said.contains(&format!(
+            "the decoder's files are still being downloaded or checked ({decoder}), and the build waits until every check has passed"
         )),
-        "{confirm}"
+        "{said}"
     );
     assert!(
-        confirm.contains(&format!(
-            "the adapter's files are still being downloaded or checked ({adapter}), and Confirm waits until every check has passed"
+        said.contains(&format!(
+            "the adapter's files are still being downloaded or checked ({adapter}), and the build waits until every check has passed"
         )),
-        "{confirm}"
+        "{said}"
     );
     // The check passes, the adapter's download ends, and Confirm waits on
     // neither.
@@ -186,16 +202,17 @@ async fn a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_c
         "{pane}"
     );
     assert!(!pane.contains("provisional"), "{pane}");
-    let confirm = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    let (_, said) = confirm(&rig, &setup, &ada).await;
     assert!(
-        !confirm.contains("still being downloaded or checked"),
-        "{confirm}"
+        !said.contains("still being downloaded or checked"),
+        "{said}"
     );
-    assert!(!confirm.contains("waits in the queue"), "{confirm}");
+    assert!(!said.contains("waits in the queue"), "{said}");
 }
 
 /// **A failed check is named at Confirm**, with the pull's reason, which
-/// names the part, and Confirm's post is refused naming it.
+/// names the part: Confirm's press is refused naming it. The Model step
+/// says the download failed and to pick again.
 ///
 /// Perturbation: read the pull's state alone, and Confirm says the pull is
 /// failed without the part.
@@ -220,19 +237,17 @@ async fn a_failed_check_is_named_at_confirm() {
     .await
     .unwrap();
     let named = format!("the decoder's pull {decoder} failed: {reason}");
-    let confirm = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
-    assert!(confirm.contains(&named), "{confirm}");
-    let (status, body, _) = crate::setup_place_tests::post(
-        &rig,
+    let (status, said) = confirm(&rig, &setup, &ada).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(said.contains(&named), "{said}");
+    let step = read(
+        &rig.app,
+        &format!("/workbench/make/{setup}?step=model"),
         &ada,
-        &setup,
-        "confirm",
-        &[("version", &version_of(s, &setup).await)],
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        crate::setup_refusal_tests::refusal_of(&body).contains(&named),
-        "{body}"
+        step.contains("its download failed: pick it again to try once more"),
+        "{step}"
     );
 }

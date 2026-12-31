@@ -722,14 +722,17 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
     for uri in [
         "/workbench/make".to_owned(),
         format!("/pair/{setup}"),
-        format!("/setup/{setup}/models"),
-        format!("/setup/{setup}/placement"),
-        format!("/setup/{setup}/confirm"),
-        format!("/setup/{setup}/agent"),
+        format!("/workbench/make/{setup}"),
+        format!("/workbench/make/{setup}?step=model"),
+        format!("/workbench/make/{setup}?step=place"),
+        format!("/workbench/make/{setup}?step=build"),
+        format!("/setup/{setup}/adapter"),
         format!("/pair/{unknown}"),
-        format!("/setup/{unknown}/models"),
-        format!("/setup/{unknown}/placement"),
-        format!("/setup/{unknown}/confirm"),
+        format!("/workbench/make/{unknown}"),
+        format!("/workbench/make/{unknown}?step=model"),
+        format!("/workbench/make/{unknown}?step=place"),
+        format!("/workbench/make/{unknown}?step=build"),
+        format!("/setup/{unknown}/adapter"),
     ] {
         let (status, _, body) = send_as(&rig.app, "GET", &uri, None, &bea).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
@@ -745,18 +748,23 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
             ("confirm", vec![("version", "1")]),
             ("models/drop", vec![("version", "1")]),
         ] {
+            // Confirm's own handler is asked straight, by the route the
+            // test build alone serves, and answers bare.
             let uri = match page {
                 "pairing" => format!("/pair/{target}"),
+                "placement" => format!("/workbench/make/{target}/place"),
+                "confirm" => format!("/test/setup/{target}/confirm"),
                 _ => format!("/setup/{target}/{page}"),
             };
             let (status, _, body) =
                 send_as(&rig.app, "POST", &uri, Some(form(&fields)), &bea).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{target} {page}: {body}");
-            assert_eq!(
-                crate::setup_refusal_tests::refusal_of(&body),
-                crate::surfaces::admin::NOT_AN_ADMIN,
-                "{target}"
-            );
+            let said = if page == "confirm" {
+                body.trim().to_owned()
+            } else {
+                crate::setup_refusal_tests::refusal_of(&body)
+            };
+            assert_eq!(said, crate::surfaces::admin::NOT_AN_ADMIN, "{target}");
         }
     }
     // The Pair step's entry is served by the `enrollment` feature alone.
@@ -828,12 +836,14 @@ async fn a_second_open_setup_of_one_name_is_refused() {
 /// each state it draws: the Pair
 /// page before
 /// and after its box is paired, as a virtual machine at a loopback address
-/// and with the console at an unspecified one, the
-/// placement and confirm pages with nothing read, and the build page. No
+/// and with the console at an unspecified one, and the
+/// Adapter page. No
 /// page of the setup, the Pair page among them, carries a
 /// stage mark on a pane or a rail's tab. **No page of
-/// the setup names a Pairing step**: its rail holds the five pages of the
-/// declaration, Models first, and the old pairing and drives pages answer
+/// the setup names a Pairing step**: the Adapter page's rail holds Model,
+/// Adapter, Place, Build and Agent, each leading to its Workbench step but
+/// Adapter, its own page, its foot Previous: Model and Next: Place, and the
+/// old pairing and drives pages answer
 /// as no route does. **The paired Pair page ends with the directories as
 /// mounted**, read only, and names the model cache where it is set (the
 /// operator's second walk of 2026-12-03); the unpaired one draws neither. **No page waits on the image's setup script**:
@@ -848,7 +858,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let mut walked = Vec::new();
     let mut pair_pages = Vec::new();
     let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
     let setup = setup.unwrap();
@@ -861,12 +870,9 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         "{shown}"
     );
     pair_pages.push(("the Pair page, paired".to_owned(), shown));
-    // The adapter's page is walked last of the five, so the indexes the
-    // checks below read stand as they stood before it.
-    for p in ["models", "placement", "confirm", "agent", "adapter"] {
-        let uri = format!("/setup/{setup}/{p}");
-        walked.push((uri.clone(), page(&rig.app, &uri, &ada).await));
-    }
+    let adapter_uri = format!("/setup/{setup}/adapter");
+    let adapter = page(&rig.app, &adapter_uri, &ada).await;
+    let walked = vec![(adapter_uri.clone(), adapter.clone())];
     let (status, _, _) = send_as(
         &rig.app,
         "POST",
@@ -900,11 +906,10 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
             "{uri}: no setup rail"
         );
     }
-    // Every page of a setup carries the rail of its five pages in order,
-    // the current one marked, each served, and none of them Pairing.
-    let models = &walked[0].1;
-    let rail = between(models, r#"<nav class="rail""#, "</nav>").unwrap();
-    let order: Vec<usize> = ["Models", "Adapter", "Placement", "Confirm", "Agent"]
+    // The Adapter page carries the rail of the five in order, itself
+    // marked, and none of them Pairing.
+    let rail = between(&adapter, r#"<nav class="rail""#, "</nav>").unwrap();
+    let order: Vec<usize> = ["Model", "Adapter", "Place", "Build", "Agent"]
         .iter()
         .map(|t| {
             rail.find(&format!("\">{t}</a>"))
@@ -913,36 +918,27 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{rail}");
     assert_eq!(rail.matches(r#"<a class="step"#).count(), 5, "{rail}");
-    assert!(
-        rail.contains(&format!(
-            r#"<a class="step here" href="/setup/{setup}/models">"#
-        )),
-        "{rail}"
-    );
-    // **No stage mark, and the foot**: the previous page on the left, or
-    // Start, and the next after it.
-    let previous = |p: &str| {
-        format!(
-            r#"<a href="/setup/{setup}/{}">Previous: {}</a>"#,
-            p.to_lowercase(),
-            p
-        )
-    };
-    let feet = [
-        format!(r#"<a href="/pair/{setup}">Previous: Pair</a>"#),
-        previous("Adapter"),
-        previous("Placement"),
-        previous("Confirm"),
-        previous("Models"),
-    ];
-    for (at, foot) in feet.iter().enumerate() {
-        let pager = between(&walked[at].1, r#"<nav class="pager""#, "</nav>")
-            .unwrap_or_else(|| panic!("{}: no foot", walked[at].0));
-        assert!(pager.contains(foot.as_str()), "{}: {pager}", walked[at].0);
-        if let Some(next) = pager.find("Next: ") {
-            assert!(pager.find("Previous: ").unwrap() < next, "{pager}");
-        }
+    for link in [
+        format!(r#"<a class="step" href="/workbench/make/{setup}?step=model">Model</a>"#),
+        format!(r#"<a class="step here" href="/setup/{setup}/adapter">Adapter</a>"#),
+        format!(r#"<a class="step" href="/workbench/make/{setup}?step=place">Place</a>"#),
+        format!(r#"<a class="step" href="/workbench/make/{setup}?step=build">Build</a>"#),
+        format!(r#"<a class="step" href="/workbench/make/{setup}">Agent</a>"#),
+    ] {
+        assert!(rail.contains(&link), "{link}: {rail}");
     }
+    // **The foot**: the previous page on the left, and the next after it,
+    // drawn in the primary style.
+    let pager = between(&adapter, r#"<nav class="pager""#, "</nav>")
+        .unwrap_or_else(|| panic!("no foot: {adapter}"));
+    let previous = format!(r#"<a href="/workbench/make/{setup}?step=model">Previous: Model</a>"#);
+    let next = format!(
+        r#"<a class="btn primary" href="/workbench/make/{setup}?step=place">Next: Place</a>"#
+    );
+    assert!(
+        pager.find(&previous).expect("Previous") < pager.find(&next).expect("Next"),
+        "{pager}"
+    );
     for (uri, page) in &pair_pages {
         let pager = between(page, r#"<nav class="pager""#, "</nav>").unwrap_or("");
         assert!(
@@ -950,6 +946,13 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
             "{uri}: {pager}"
         );
     }
+    let paired_page = &pair_pages[1].1;
+    assert!(
+        paired_page.contains(&format!(
+            r#"<a class="btn primary" href="/workbench/make/{setup}?step=model">Next: Model</a>"#
+        )),
+        "{paired_page}"
+    );
     // **The stage once** (the operator's design of 2026-11-29): a setup
     // page's one mark at its rail's head, before the first step; the Pair
     // page's one above the title.
@@ -961,16 +964,8 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         );
         assert_eq!(page.matches(r#"<nav class="pager""#).count(), 1, "{uri}");
     }
-    for (uri, page) in &walked {
-        let rail = between(page, r#"<nav class="rail""#, "</nav>").unwrap();
-        let mark = rail
-            .find(DECLARE)
-            .unwrap_or_else(|| panic!("{uri}: {rail}"));
-        assert!(
-            mark < rail.find(r#"<a class="step"#).unwrap(),
-            "{uri}: {rail}"
-        );
-    }
+    let mark = rail.find(DECLARE).unwrap_or_else(|| panic!("{rail}"));
+    assert!(mark < rail.find(r#"<a class="step"#).unwrap(), "{rail}");
     for (uri, page) in &pair_pages {
         let head = format!(r#"<p class="page-stage">{DECLARE}</p>"#);
         let mark = page.find(&head).unwrap_or_else(|| panic!("{uri}: {page}"));
@@ -1008,22 +1003,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
         0,
         "{rail}"
     );
-    for (at, next) in [
-        (0, "adapter\">Next: Adapter"),
-        (4, "placement\">Next: Placement"),
-        (1, "confirm\">Next: Confirm"),
-    ] {
-        assert!(
-            walked[at].1.contains(&format!(
-                r#"<a class="btn primary" href="/setup/{setup}/{next}</a>"#
-            )),
-            "{}: {}",
-            walked[at].0,
-            walked[at].1
-        );
-    }
-    // Confirm's way forward stands only once Confirm does.
-    assert!(!walked[2].1.contains("Next:"), "{}", walked[2].1);
     // The Pair page offers no way on to the declaration before its box is
     // paired: the page read under its own URI, before `paired`, selected by
     // that URI so that the list's order cannot move the read.
@@ -1081,20 +1060,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers["location"], pairing.as_str());
-    // The Agent step says the console does not declare what no setup page
-    // asks yet, and that a load does not need it; it links no retired
-    // screen.
-    let build = &walked
-        .iter()
-        .find(|(uri, _)| uri.ends_with("/agent"))
-        .expect("the Agent step is walked")
-        .1;
-    assert!(
-        build.contains(
-            "The console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt. A load does not need them."
-        ),
-        "{build}"
-    );
     for (uri, page) in &walked {
         assert!(!page.contains(r#"href="/declarations"#), "{uri}: {page}");
     }
@@ -1175,11 +1140,12 @@ async fn the_new_agent_pages_address_leads_to_the_workbench_and_writes_nothing()
 }
 
 /// **A declaration opens once its box is paired** (the Planner's ruling
-/// of 2026-11-24 on the review): every declaration page of a setup whose
-/// box is not paired leads to its Pair page, and each declaration write,
+/// of 2026-11-24 on the review): the Adapter page and the Workbench's steps
+/// of a setup whose
+/// box is not paired lead to its Pair page, and each declaration write,
 /// a pick, the adapter's drop, the placement and Confirm, is refused 409
 /// naming the pairing, as a confirmed setup's writes are, with no record
-/// and nothing written. Once its box is paired, the pages serve.
+/// and nothing written. Once its box is paired, the Model step serves.
 #[tokio::test]
 async fn a_declaration_opens_once_its_box_is_paired() {
     let Some(rig) = rig().await else {
@@ -1189,8 +1155,13 @@ async fn a_declaration_opens_once_its_box_is_paired() {
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
     let setup = setup.unwrap();
-    for p in ["models", "adapter", "placement", "confirm", "agent"] {
-        let uri = format!("/setup/{setup}/{p}");
+    for uri in [
+        format!("/setup/{setup}/adapter"),
+        format!("/workbench/make/{setup}"),
+        format!("/workbench/make/{setup}?step=model"),
+        format!("/workbench/make/{setup}?step=place"),
+        format!("/workbench/make/{setup}?step=build"),
+    ] {
         let (status, headers, body) = send_as(&rig.app, "GET", &uri, None, &ada).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{uri}: {body}");
         assert_eq!(headers[header::LOCATION], format!("/pair/{setup}"), "{uri}");
@@ -1202,44 +1173,54 @@ async fn a_declaration_opens_once_its_box_is_paired() {
         unpaired.ends_with("pair it on its own Pair page, which the Workbench's Pair step lists"),
         "{unpaired}"
     );
-    for (page, body, action) in [
+    let choice = "m-00001-of-00002.gguf";
+    let decoder = format!("org/split@{}:{choice}", crate::setup_models_tests::COMMIT);
+    for (uri, body, action) in [
         (
-            "models",
+            format!("/setup/{setup}/models"),
             crate::setup_models_tests::pick(
                 "1",
-                "decoder",
-                "org/split",
-                "m-00001-of-00002.gguf",
-                None,
+                "adapter",
+                "org/adapter",
+                "adapter.gguf",
+                Some("0.5"),
             ),
             "setup pick",
         ),
-        ("models/drop", form(&[("version", "1")]), "setup drop"),
         (
-            "placement",
+            format!("/workbench/make/{setup}/model"),
+            form(&[("version", "1"), ("pick", &decoder)]),
+            "setup pick",
+        ),
+        (
+            format!("/setup/{setup}/models/drop"),
+            form(&[("version", "1")]),
+            "setup drop",
+        ),
+        (
+            format!("/workbench/make/{setup}/place"),
             form(&[("version", "1"), ("turn_context", "continuous")]),
             "setup placement",
         ),
-        ("confirm", form(&[("version", "1")]), "setup confirm"),
+        (
+            format!("/test/setup/{setup}/confirm"),
+            form(&[("version", "1")]),
+            "setup confirm",
+        ),
     ] {
-        let (status, _, answer) = send_as(
-            &rig.app,
-            "POST",
-            &format!("/setup/{setup}/{page}"),
-            Some(body),
-            &ada,
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT, "{page}: {answer}");
-        assert_eq!(
-            crate::setup_refusal_tests::refusal_of(&answer),
-            unpaired,
-            "{page}"
-        );
+        let (status, _, answer) = send_as(&rig.app, "POST", &uri, Some(body), &ada).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {answer}");
+        // Confirm's own handler answers bare; the others draw a page.
+        let said = if action == "setup confirm" {
+            answer.trim().to_owned()
+        } else {
+            crate::setup_refusal_tests::refusal_of(&answer)
+        };
+        assert_eq!(said, unpaired, "{uri}");
         assert_eq!(
             audited(s, action).await,
             (0, 0, 0, 0),
-            "{page} records nothing"
+            "{uri} records nothing"
         );
     }
     // The two fragments are refused as the writes are, before Hugging Face
@@ -1262,7 +1243,12 @@ async fn a_declaration_opens_once_its_box_is_paired() {
         "nothing written"
     );
     paired(s, &setup).await;
-    page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
+    page(
+        &rig.app,
+        &format!("/workbench/make/{setup}?step=model"),
+        &ada,
+    )
+    .await;
 }
 
 /// **The Pair page says what to do at the appliance** (the operator's
@@ -1560,8 +1546,13 @@ async fn an_unknown_setup_is_not_found_and_a_malformed_one_refused() {
         ("POST", "/pair/st-0123", StatusCode::BAD_REQUEST),
         (
             "GET",
-            "/setup/st-0123456789abcdef/models",
+            "/workbench/make/st-0123456789abcdef?step=model",
             StatusCode::NOT_FOUND,
+        ),
+        (
+            "GET",
+            "/workbench/make/st-0123?step=model",
+            StatusCode::BAD_REQUEST,
         ),
         ("GET", "/setup/st-0123/models", StatusCode::BAD_REQUEST),
         (
@@ -1573,26 +1564,36 @@ async fn an_unknown_setup_is_not_found_and_a_malformed_one_refused() {
         ("POST", "/setup/st-0123/models", StatusCode::BAD_REQUEST),
         (
             "GET",
-            "/setup/st-0123456789abcdef/placement",
+            "/workbench/make/st-0123456789abcdef?step=place",
             StatusCode::NOT_FOUND,
         ),
         ("GET", "/setup/st-0123/placement", StatusCode::BAD_REQUEST),
         (
             "POST",
-            "/setup/st-0123456789abcdef/placement",
+            "/workbench/make/st-0123456789abcdef/place",
             StatusCode::NOT_FOUND,
+        ),
+        (
+            "POST",
+            "/workbench/make/st-0123/place",
+            StatusCode::BAD_REQUEST,
         ),
         ("POST", "/setup/st-0123/placement", StatusCode::BAD_REQUEST),
         (
             "GET",
-            "/setup/st-0123456789abcdef/confirm",
+            "/workbench/make/st-0123456789abcdef?step=build",
             StatusCode::NOT_FOUND,
         ),
         ("GET", "/setup/st-0123/confirm", StatusCode::BAD_REQUEST),
         (
             "POST",
-            "/setup/st-0123456789abcdef/confirm",
+            "/test/setup/st-0123456789abcdef/confirm",
             StatusCode::NOT_FOUND,
+        ),
+        (
+            "POST",
+            "/test/setup/st-0123/confirm",
+            StatusCode::BAD_REQUEST,
         ),
         ("POST", "/setup/st-0123/confirm", StatusCode::BAD_REQUEST),
         (
@@ -1626,7 +1627,7 @@ async fn an_unknown_setup_is_not_found_and_a_malformed_one_refused() {
     ] {
         // Each post well shaped, so the setup's answer is what is judged.
         let body = (method == "POST").then(|| {
-            if uri.ends_with("/placement") {
+            if uri.ends_with("/place") {
                 form(&[("version", "1"), ("turn_context", "continuous")])
             } else {
                 form(&[("version", "1")])
@@ -1726,23 +1727,20 @@ async fn the_pair_step_holds_the_steps_at_the_appliance_and_one_form() {
     others.push(format!("/pair/{setup}"));
     none_hold_it(&rig.app, &ada, &others, "begun the old way, unpaired").await;
     paired(s, &setup).await;
-    for p in ["models", "adapter", "placement", "confirm", "agent"] {
-        others.push(format!("/setup/{setup}/{p}"));
+    others.push(format!("/setup/{setup}/adapter"));
+    for step in ["model", "place", "build"] {
+        others.push(format!("/workbench/make/{setup}?step={step}"));
     }
     none_hold_it(&rig.app, &ada, &others, "paired").await;
 }
 
 /// **The Agent tab replaces Prepare state and the Loop** (Spec 6.2, 6.3;
-/// the operator's design of 2026-12-15): the setup's two steps it replaced,
-/// `/setup/{setup}/prepare` and `/setup/{setup}/build`, answer 303 to its
-/// Agent step, `/setup/{setup}/agent`, reading nothing, a setup identity of
-/// another shape refused 400 in the setup pages' words; the Agent step is
-/// the rail's last, marked on its own page, which says the agent page is
-/// Blocked until Confirm stands.
+/// the operator's design of 2026-12-15): Agent is the rail's last step,
+/// after Build, leading to the Workbench while Confirm does not stand, and
+/// no step is named Prepare state or Loop.
 ///
-/// Perturbations (measured 2026-12-15): answer the two old steps 200 in the
-/// place of 303, and their status is 200; name the Agent tab Loop, and no
-/// step named Agent is marked.
+/// Perturbation (measured 2026-12-15): name the Agent tab Loop, and no
+/// step is named Agent.
 #[tokio::test]
 async fn the_agent_tab_replaces_prepare_state_and_the_loop() {
     let Some(rig) = rig().await else {
@@ -1753,37 +1751,51 @@ async fn the_agent_tab_replaces_prepare_state_and_the_loop() {
     let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
     let setup = setup.unwrap();
     paired(s, &setup).await;
-    for old in ["prepare", "build"] {
-        let uri = format!("/setup/{setup}/{old}");
-        let (status, headers, body) = send_as(&rig.app, "GET", &uri, None, &ada).await;
-        assert_eq!(status, StatusCode::SEE_OTHER, "{uri}: {body}");
-        assert_eq!(
-            headers[header::LOCATION],
-            format!("/setup/{setup}/agent"),
-            "{uri}"
-        );
-        let malformed = format!("/setup/karl/{old}");
-        let (status, _, body) = send_as(&rig.app, "GET", &malformed, None, &ada).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
-        assert_eq!(body, crate::surfaces::setup::MALFORMED_SETUP, "{malformed}");
-    }
-    let agent = page(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
-    let rail = between(&agent, r#"<nav class="rail""#, "</nav>").unwrap();
-    let marked = format!(r#"<a class="step here" href="/setup/{setup}/agent">Agent</a>"#);
-    let confirm = format!(r#"<a class="step" href="/setup/{setup}/confirm">Confirm</a>"#);
+    let adapter = page(&rig.app, &format!("/setup/{setup}/adapter"), &ada).await;
+    let rail = between(&adapter, r#"<nav class="rail""#, "</nav>").unwrap();
+    let agent = format!(r#"<a class="step" href="/workbench/make/{setup}">Agent</a>"#);
+    let build = format!(r#"<a class="step" href="/workbench/make/{setup}?step=build">Build</a>"#);
     assert!(
-        rail.find(&confirm).expect("Confirm") < rail.find(&marked).expect("Agent, marked"),
+        rail.find(&build).expect("Build") < rail.find(&agent).expect("Agent"),
         "{rail}"
     );
     assert!(
         !rail.contains(">Prepare state</a>") && !rail.contains(">Loop</a>"),
         "{rail}"
     );
-    assert!(agent.contains("<h2>Agent</h2>"), "{agent}");
-    assert!(
-        agent.contains(r#"<span class="status blocked">Blocked</span>"#),
-        "{agent}"
-    );
+}
+
+/// **The Agent step's address, and the two it replaced, lead to the
+/// Workbench** (Spec 6.3, 6.6): `/setup/{setup}/agent`, `/prepare` and
+/// `/build` answer 303 to `/workbench/make/{setup}`, reading nothing, so a
+/// setup that does not stand is led on too, and a setup identity of
+/// another shape is refused 400 in the setup pages' words.
+#[tokio::test]
+async fn the_agent_steps_addresses_lead_to_the_workbench() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let s = rig.store();
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
+    let setup = setup.unwrap();
+    paired(s, &setup).await;
+    for old in ["agent", "prepare", "build"] {
+        for named in [setup.as_str(), "st-0123456789abcdef"] {
+            let uri = format!("/setup/{named}/{old}");
+            let (status, headers, body) = send_as(&rig.app, "GET", &uri, None, &ada).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{uri}: {body}");
+            assert_eq!(
+                headers[header::LOCATION],
+                format!("/workbench/make/{named}"),
+                "{uri}"
+            );
+        }
+        let malformed = format!("/setup/karl/{old}");
+        let (status, _, body) = send_as(&rig.app, "GET", &malformed, None, &ada).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
+        assert_eq!(body, crate::surfaces::setup::MALFORMED_SETUP, "{malformed}");
+    }
 }
 
 /// **The Pair step gives Weaver Web's management address, never the data
@@ -1946,10 +1958,8 @@ async fn a_pairing_write_dropped_at_its_first_record_still_lands() {
 /// **Each step's confirming button and its Next link are the primary
 /// button** (the operator's walk of 2026-12-10 and the answer: "yes use the
 /// primary style"): the design system's solid ink, no new hue. A setting's
-/// Save, a removal, a listing and the adapter's alternative stay plain.
-///
-/// Perturbation (measured 2026-12-10): drop the class from Confirm, and
-/// its line is missing.
+/// Save, a removal, a listing and the adapter's alternative stay plain. The
+/// Workbench's steps hold one main button, drawn by one template.
 #[test]
 fn each_steps_confirming_button_and_its_next_link_are_primary() {
     for (file, source, line) in [
@@ -1974,24 +1984,9 @@ fn each_steps_confirming_button_and_its_next_link_are_primary() {
             r#"<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>"#,
         ),
         (
-            "setup_placement.html",
-            include_str!("surfaces/templates/setup_placement.html"),
-            r#"<button type="submit" class="primary">Save the placement</button>"#,
-        ),
-        (
-            "setup_models.html",
-            include_str!("surfaces/templates/setup_models.html"),
+            "setup_adapter.html",
+            include_str!("surfaces/templates/setup_adapter.html"),
             r#"<button type="submit" class="primary">Pick this adapter</button>"#,
-        ),
-        (
-            "setup_confirm.html",
-            include_str!("surfaces/templates/setup_confirm.html"),
-            r#"<button type="submit" class="primary">{% if transfer.is_some() %}Confirm again{% else %}Confirm{% endif %}</button>"#,
-        ),
-        (
-            "setup_confirm_check.html",
-            include_str!("surfaces/templates/setup_confirm_check.html"),
-            r#"<button type="submit" class="primary">{% if check.latest.is_some() %}Check the model again{% else %}Check the model{% endif %}</button>"#,
         ),
     ] {
         assert!(source.contains(line), "{file}: {line}");

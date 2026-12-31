@@ -1,5 +1,6 @@
 //! **A refusal on a setup page stays on the page** (Spec 6.2;
-//! `surfaces::setup::refusal`): for each write posted from a setup page,
+//! `surfaces::setup::refusal`): for each write posted from a setup page or
+//! a Workbench step,
 //! a refusal answered to a plain post is the page the form was posted
 //! from, its notice in the page's notice region at the refusal's own
 //! status, and to an htmx post the notice alone, swapped into that region;
@@ -19,7 +20,7 @@ use crate::box_report::Kept;
 use crate::enrollment_tests::version_of;
 use crate::passkeys_tests::{ORIGIN, authenticator};
 use crate::setup_models_tests::{pick, rig_boxed, setup_of};
-use crate::setup_place_tests::decoder_picked;
+use crate::setup_place_tests::{Reported, decoder_picked, pairing_report};
 use crate::setup_tests::{begin, rig};
 
 const REGION_OPEN: &str = r#"<div id="refusal" class="refusal" aria-live="polite">"#;
@@ -110,6 +111,11 @@ fn step_here(setup: &str, slug: &str) -> String {
     format!(r#"<a class="step here" href="/setup/{setup}/{slug}">"#)
 }
 
+/// The mark of the Workbench's open step, as its strip draws it.
+fn bench_here(tab: &str) -> String {
+    format!(r#"<span aria-current="step"><b>{tab}</b>"#)
+}
+
 /// **The pick refused past a full queue** (the operator's walk of
 /// 2026-11-29; a pick made while work runs is queued, so a full queue is
 /// the one way a pick meets other downloads as a refusal): the adapter's
@@ -175,15 +181,13 @@ async fn a_pick_whose_outcome_is_not_known_is_not_said_to_have_failed() {
     lose_the_commits_answer("setup pick");
     FAIL_THE_READ_BACK.with(|f| f.set(Some("setup pick")));
     let version = version_of(rig.store(), &setup).await;
-    let ask = pick(
-        &version,
-        "decoder",
-        "org/split",
-        "m-00001-of-00002.gguf",
-        None,
+    let choice = format!(
+        "org/split@{}:m-00001-of-00002.gguf",
+        crate::setup_models_tests::COMMIT
     );
-    let (status, headers, body) =
-        send_htmx(&rig.app, &format!("/setup/{setup}/models"), ask, &ada).await;
+    let ask = form(&[("version", &version), ("pick", &choice)]);
+    let uri = format!("/workbench/make/{setup}/model");
+    let (status, headers, body) = send_htmx(&rig.app, &uri, ask, &ada).await;
     in_place(status, &headers, &body, crate::fault::UNKNOWN);
     assert!(body.contains(">not known</span>"), "{body}");
 }
@@ -210,15 +214,40 @@ async fn a_drop_refused_stays_on_the_adapter_page() {
     in_place(status, &headers, &body, "adapter");
 }
 
-/// **Placement refused** for a form short of its fields: the Placement
-/// page again, its notice; to htmx, the notice alone.
+/// **A pick refused on the Workbench's Model step** for a form naming no
+/// model: the Model step again, its notice; to htmx, the notice alone.
 #[tokio::test]
-async fn a_placement_refused_stays_on_the_placement_page() {
+async fn a_pick_refused_stays_on_the_model_step() {
     let Some((rig, _fake, _base, _cache)) = rig_boxed(true, Arc::new(Kept)).await else {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/placement");
+    let uri = format!("/workbench/make/{setup}/model");
+    let ask = || form(&[("version", "1")]);
+    let words = "Pick a model from the list first.";
+    let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(ask()), &ada).await;
+    on_its_page(
+        status,
+        &body,
+        StatusCode::BAD_REQUEST,
+        &bench_here("2 Model"),
+        words,
+    );
+    let (status, headers, body) = send_htmx(&rig.app, &uri, ask(), &ada).await;
+    in_place(status, &headers, &body, words);
+}
+
+/// **Placement refused** for a form short of its fields: the Workbench's
+/// Place step again, its notice; to htmx, the notice alone.
+#[tokio::test]
+async fn a_placement_refused_stays_on_the_place_step() {
+    let Some((rig, _fake, _base, _cache)) = rig_boxed(true, Arc::new(Kept)).await else {
+        return;
+    };
+    let (ada, setup) = setup_of(&rig, "karl").await;
+    // The step is reached once a model is picked.
+    decoder_picked(&rig, &ada, &setup, &version_of(rig.store(), &setup).await).await;
+    let uri = format!("/workbench/make/{setup}/place");
     let ask = || form(&[("version", "1")]);
     let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(ask()), &ada).await;
     let words = notice_of(&body).unwrap_or_default();
@@ -227,35 +256,64 @@ async fn a_placement_refused_stays_on_the_placement_page() {
         status,
         &body,
         StatusCode::BAD_REQUEST,
-        &step_here(&setup, "placement"),
+        &bench_here("3 Place"),
         &words,
     );
     let (status, headers, body) = send_htmx(&rig.app, &uri, ask(), &ada).await;
     in_place(status, &headers, &body, &words);
 }
 
-/// **Confirm refused** with no decoder picked: the Confirm page again,
-/// its notice; to htmx, the notice alone.
+/// **A build pressed on a page that went stale** is refused: the
+/// Workbench's Build step again, its notice; to htmx, the notice alone.
+/// Confirm's own handler refuses a setup with no decoder picked, in words.
 #[tokio::test]
-async fn a_confirm_refused_stays_on_the_confirm_page() {
-    let Some((rig, _fake, _base, _cache)) = rig_boxed(true, Arc::new(Kept)).await else {
+async fn a_build_press_refused_stays_on_the_build_step() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(pairing_report());
+    let Some((rig, _fake, _base, _cache)) = rig_boxed(true, reported).await else {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/confirm");
-    let ask = || form(&[("version", "1")]);
-    let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(ask()), &ada).await;
-    let words = notice_of(&body).unwrap_or_default();
-    assert!(!words.is_empty(), "{body}");
+    let confirm = format!("/test/setup/{setup}/confirm");
+    let (status, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &confirm,
+        Some(form(&[("version", "1")])),
+        &ada,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!body.trim().is_empty(), "the refusal says why");
+    // The step is reached once a model is picked and placed.
+    decoder_picked(&rig, &ada, &setup, "1").await;
+    let version = version_of(rig.store(), &setup).await;
+    let (status, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &format!("/workbench/make/{setup}/place"),
+        Some(form(&[
+            ("version", &version),
+            ("context_length", "4096"),
+            ("turn_context", "independent"),
+            ("device", "0"),
+        ])),
+        &ada,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let uri = format!("/workbench/make/{setup}/build");
+    let stale = || form(&[("version", "1")]);
+    let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(stale()), &ada).await;
     on_its_page(
         status,
         &body,
         StatusCode::CONFLICT,
-        &step_here(&setup, "confirm"),
-        &words,
+        &bench_here("4 Build"),
+        "reload it",
     );
-    let (status, headers, body) = send_htmx(&rig.app, &uri, ask(), &ada).await;
-    in_place(status, &headers, &body, &words);
+    let (status, headers, body) = send_htmx(&rig.app, &uri, stale(), &ada).await;
+    in_place(status, &headers, &body, "reload it");
 }
 
 /// **The Pair page's checkbox refused** at a stale version: the Pair page

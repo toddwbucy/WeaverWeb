@@ -4,9 +4,8 @@
 //! (item 1, the stage once, is walked in `setup_tests`, `reading_tests` and
 //! `agents_tests`): build status behind a switch, off by default; what this
 //! version does not offer gathered in one note below a page's panes; a
-//! confirmed setup's pages drawn as its record; and one hash per part on
-//! Confirm. Each test runs on a store of its own. No name or address is a
-//! real one.
+//! confirmed setup's pages drawn as its record. Each test runs on a store of its own. No name or
+//! address is a real one.
 
 use std::sync::Arc;
 
@@ -16,7 +15,7 @@ use tower::ServiceExt;
 use crate::admin_tests::{form, send_as};
 use crate::box_report::Kept;
 use crate::passkeys_tests::ORIGIN;
-use crate::setup_models_tests::{pull_of, rig_boxed, setup_of};
+use crate::setup_models_tests::{rig_boxed, setup_of};
 use crate::setup_place_tests::{Reported, confirmed, pairing_report, read};
 use crate::setup_tests::between;
 
@@ -66,7 +65,7 @@ async fn build_status_stands_behind_a_switch_off_by_default() {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/models");
+    let uri = format!("/setup/{setup}/adapter");
 
     let (status, _, page) = send_as(&rig.app, "GET", &uri, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -126,13 +125,10 @@ async fn build_status_stands_behind_a_switch_off_by_default() {
 /// **What this version does not offer is gathered in one note below the
 /// panes** (the operator's design of 2026-11-29, grammar item 3; Spec
 /// 6.2): no page of an open setup holds an unbuilt
-/// pane; Models, Placement, Build and the paired Pair page each hold one
+/// pane; the paired Pair page holds one
 /// "Not in this version" note, after every pane and before the page's
-/// foot, naming what the page would offer; the Adapter and Confirm pages
-/// hold none.
-///
-/// Perturbation: put the fit's pane back on Placement, and an unbuilt pane
-/// stands in the working flow.
+/// foot, naming what the page would offer; the Adapter page
+/// holds none.
 #[tokio::test]
 async fn what_this_version_does_not_offer_is_one_note_below_the_panes() {
     let Some((rig, _fake, _, _cache)) = rig_boxed(false, Arc::new(Kept)).await else {
@@ -141,18 +137,11 @@ async fn what_this_version_does_not_offer_is_one_note_below_the_panes() {
     let (ada, setup) = setup_of(&rig, "karl").await;
     let note = r#"<aside class="not-in-version" aria-label="Not in this version">"#;
     for (page, names) in [
-        ("models", vec!["<li>Extra models, "]),
-        (
-            "placement",
-            vec!["<li>Another shard order: ", "<li>The fit: "],
-        ),
         (
             "pair",
             vec!["<li>An agent on a host rather than an appliance."],
         ),
-        ("agent", vec!["<li>The prompt tuple panel, "]),
         ("adapter", vec![]),
-        ("confirm", vec![]),
     ] {
         let uri = if page == "pair" {
             format!("/pair/{setup}")
@@ -209,112 +198,63 @@ async fn confirmed_setup() -> Option<(
 }
 
 /// **A confirmed setup's pages are its record** (the operator's design of
-/// 2026-11-29, grammar item 4; Spec 6.2): Models, Adapter, Placement,
-/// Confirm, Build and the Pair page of a confirmed setup hold
-/// no form, input, select, text area or button in their workspace and no
-/// "no pick" mark, but Check the model's one form and button on Confirm,
-/// the step that follows Confirm in its own pane (the operator's ruling of
-/// 2026-12-10, Q2); Models and Adapter show the picks as records, the
-/// decoder's repository and the adapter's with its scale, and Placement the
-/// context length, the turn context and the card kept.
-///
-/// Perturbations: draw Placement as open whatever the setup's state, and
-/// its inputs stand; offer the repository's browse on a confirmed Models
-/// page, and its form stands.
+/// 2026-11-29, grammar item 4; Spec 6.2): the Adapter page and the Pair
+/// page of a confirmed setup hold no form, input, select, text area or
+/// button in their workspace and no "no pick" mark, and the Workbench's
+/// Model and Place steps hold none in their stage; the Adapter page shows
+/// the adapter's pick with its scale as a record, the Model step the
+/// decoder's repository, and the Place step the context length, the turn
+/// context and the card kept.
 #[tokio::test]
 async fn a_confirmed_setups_pages_are_its_record() {
     let Some((rig, ada, setup, _identities, _fake, _cache)) = confirmed_setup().await else {
         return;
     };
-    for uri in [
-        format!("/setup/{setup}/models"),
-        format!("/setup/{setup}/adapter"),
-        format!("/setup/{setup}/placement"),
-        format!("/setup/{setup}/confirm"),
-        format!("/setup/{setup}/agent"),
-        format!("/pair/{setup}"),
+    for (uri, open, close) in [
+        (format!("/setup/{setup}/adapter"), "<main", "</main>"),
+        (format!("/pair/{setup}"), "<main", "</main>"),
+        (
+            format!("/workbench/make/{setup}?step=model"),
+            r#"<section class="bench-stage""#,
+            "</section>",
+        ),
+        (
+            format!("/workbench/make/{setup}?step=place"),
+            r#"<section class="bench-stage""#,
+            "</section>",
+        ),
     ] {
         let page = read(&rig.app, &uri, &ada).await;
-        let whole = between(&page, "<main", "</main>").unwrap();
-        // **Check the model's form alone stands on Confirm**: its pane is
-        // taken out, after its one form and button are counted.
-        let main = if uri.ends_with("/confirm") {
-            let check = between(whole, r#"<div id="check""#, "</form>")
-                .expect("Confirm draws Check the model once confirmed");
-            assert!(
-                check.contains(&format!(r#"action="/setup/{setup}/confirm/check""#)),
-                "{check}"
-            );
-            assert_eq!(whole.matches("<form").count(), 1, "{whole}");
-            assert_eq!(whole.matches("<button").count(), 1, "{whole}");
-            whole.replacen(check, "", 1)
-        } else {
-            whole.to_owned()
-        };
-        let main = main.as_str();
+        let main = between(&page, open, close).unwrap();
         for control in ["<form", "<input", "<select", "<textarea", "<button"] {
             assert!(!main.contains(control), "{uri}: {control}: {main}");
         }
         assert!(!main.contains("no pick"), "{uri}: {main}");
     }
-    let models = read(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
-    assert!(
-        models.contains(r#"<tr><th>Repository</th><td class="mono">org/split</td></tr>"#),
-        "{models}"
-    );
+    let models = read(
+        &rig.app,
+        &format!("/workbench/make/{setup}?step=model"),
+        &ada,
+    )
+    .await;
+    assert!(models.contains("<dd>org/split at "), "{models}");
     let adapter = read(&rig.app, &format!("/setup/{setup}/adapter"), &ada).await;
     assert!(
         adapter.contains(r#"<tr><th>Repository</th><td class="mono">org/adapter</td></tr>"#)
             && adapter.contains(r#"<tr><th>Scale</th><td class="mono">0.5</td></tr>"#),
         "{adapter}"
     );
-    let placement = read(&rig.app, &format!("/setup/{setup}/placement"), &ada).await;
+    let placement = read(
+        &rig.app,
+        &format!("/workbench/make/{setup}?step=place"),
+        &ada,
+    )
+    .await;
     for record in [
-        r#"<tr><th>Context length</th><td><span class="mono">4096</span></td></tr>"#,
-        r#"<p><span class="mono">independent</span>: "#,
-        "<p>Card 0: ",
+        "<dt>Context length</dt><dd>4096 tokens</dd>",
+        "<dt>Turn context</dt><dd>independent</dd>",
+        "<dt>Cards</dt><dd>card 0</dd>",
     ] {
         assert!(placement.contains(record), "{record}: {placement}");
-    }
-}
-
-/// **Confirm shows one hash per part** (the operator's design of
-/// 2026-11-29, grammar item 5; Spec 6.2): each part of the confirmed
-/// decoder, kept in Git LFS and so named in the cache by its SHA-256, shows
-/// its hash once on Confirm, labelled as its blob's name too, with no row of
-/// its own for the blob.
-///
-/// Perturbation: draw the blob's row beside the hash's, and each hash shows
-/// twice.
-#[tokio::test]
-async fn confirm_shows_one_hash_per_part() {
-    let Some((rig, ada, setup, _identities, _fake, _cache)) = confirmed_setup().await else {
-        return;
-    };
-    let s = rig.store();
-    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada)
-        .await
-        .replace("&#39;", "'");
-    let files = s
-        .pull_files(&pull_of(s, &setup, "decoder").await)
-        .await
-        .unwrap();
-    assert!(!files.is_empty());
-    for (at, part) in files.iter().enumerate() {
-        let sha256 = part.file.sha256.clone().unwrap();
-        assert!(part.file.lfs, "the fake's parts are kept in LFS");
-        assert_eq!(part.file.blob(), sha256);
-        assert_eq!(page.matches(&sha256).count(), 1, "{sha256}: {page}");
-        let n = at + 1;
-        assert!(
-            page.contains(&format!(
-                "<tr><th>Part {n}, SHA-256, which is also its blob's name</th><td class=\"mono\">{sha256}</td></tr>"
-            )),
-            "{page}"
-        );
-        assert!(
-            !page.contains(&format!("<th>Part {n}, blob</th>")),
-            "{page}"
-        );
     }
 }

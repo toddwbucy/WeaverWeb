@@ -62,8 +62,18 @@ pub(crate) fn over_a_save_point() -> String {
 
 /// The rig with that talk, its admin-con stating `states`.
 pub(crate) async fn talked(test: &str, trace: &str, states: &[&str]) -> Option<Operated> {
+    talked_over(test, trace, &LINES, states).await
+}
+
+/// The same, over an appliance that allows `lines`.
+pub(crate) async fn talked_over(
+    test: &str,
+    trace: &str,
+    lines: &[&str],
+    states: &[&str],
+) -> Option<Operated> {
     installed(test)?;
-    let o = operated_saying(&LINES, states).await?;
+    let o = operated_saying(lines, states).await?;
     talk_laid(&o).await;
     laid(&o, 3, THIRD, trace, "").await;
     Some(o)

@@ -30,7 +30,7 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use super::analysis_fork::{self, Forked};
-use super::analysis_fork_box::{self, Here, Of, Refused};
+use super::analysis_fork_box::{self, Has, Here, Of, Refused};
 use super::analysis_marks::{Judged, Listed as Marked, MarksView, Pressed};
 use super::analysis_press::{every, judged_of, press};
 use super::analysis_turn::{Act, Exchange, RunLine, Standing, TurnView};
@@ -257,6 +257,8 @@ struct AnalysisPage {
     side: Option<Side>,
     fork: String,
     foot: String,
+    /// The places of a fork's talk in the middle column.
+    on: String,
     swapped: bool,
 }
 
@@ -793,6 +795,7 @@ pub(super) async fn whole_page(
         side: drawn.side,
         fork: drawn.fork,
         foot: drawn.foot,
+        on: drawn.on,
         swapped: false,
     };
     answered(drawn.status, page.render())
@@ -812,6 +815,7 @@ struct Drawn {
     side: Option<Side>,
     fork: String,
     foot: String,
+    on: String,
 }
 
 /// **The way on where there is no turn to go to**, with its reason.
@@ -982,6 +986,7 @@ async fn draw(
             of: Of::new(&own.run, turns, place),
             conversation: own,
             exchange: &turns[place],
+            has: Has::default(),
         }
     });
     let person_id = &person.person_id;
@@ -990,9 +995,11 @@ async fn draw(
     let analysis_fork_box::Drawn {
         side: fork_box,
         foot,
+        on,
         new,
         row: being_made,
         run: standing_run,
+        ..
     } = beside.await?;
     if let (Some(conversation), Some(turn)) = (open, picked) {
         let own = in_fork.map_or(conversation, |fork| &fork.fork.trace);
@@ -1160,6 +1167,7 @@ async fn draw(
         side,
         fork: fork_box,
         foot,
+        on,
     })
 }
 

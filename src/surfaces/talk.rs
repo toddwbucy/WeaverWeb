@@ -158,6 +158,10 @@ struct TurnAsk {
     /// The run of the talk that the page showed.
     #[serde(default)]
     run: String,
+    /// **The page shows that talk alone**, a fork on the Analysis tab, so the
+    /// message is for no other, however often it is sent.
+    #[serde(default)]
+    alone: bool,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +185,10 @@ struct NowAsk {
     /// The turn that the page says the talk goes on from ([`on_from`]).
     #[serde(default)]
     on: String,
+    /// The foot of the Analysis tab, which has no part of the talk's page but
+    /// this one.
+    #[serde(default)]
+    tab: bool,
 }
 
 /// **A turn's place on the page asks for what became of the turn.**
@@ -284,6 +292,8 @@ struct Now {
     replays: bool,
     /// The turn that the talk goes on from, where the box says so.
     on: String,
+    /// It stands on the Analysis tab.
+    tab: bool,
 }
 
 #[derive(Template)]
@@ -682,10 +692,39 @@ fn now_of(
         lost: lost.0,
         replays,
         on: on.map(|turn| turn.to_string()).unwrap_or_default(),
+        tab: false,
         no_stop,
         seen: short(state.unwrap_or_default()),
         go: short(held.to_owned()),
     }
+}
+
+/// The part of the foot alone, as the Analysis tab holds it.
+fn on_the_tab(now: Now) -> askama::Result<String> {
+    let alone = NowFragment {
+        now: Now { tab: true, ..now },
+        go: None,
+        swapped: true,
+        stands: None,
+        lost: None,
+        held: None,
+    };
+    alone.render()
+}
+
+/// **The Stop of a fork's talk, for the Analysis tab's foot** (Spec 6.7), where
+/// a turn is in flight.
+pub(super) async fn stop_of_fork(
+    store: &Store,
+    asker: &crate::link::listener::Listener,
+    person: &str,
+    row: &Agent,
+) -> anyhow::Result<String> {
+    let (go, no_stop) = may(store, person, row, false).await?;
+    let events = asker.windows().snapshot(row.agent_id.as_str());
+    let running = in_flight(&events.unwrap_or_default(), row);
+    let now = now_of(row, running.as_ref(), &go, no_stop, Lost(""), false, None);
+    Ok(on_the_tab(now)?)
 }
 
 /// **Where the agent stands**: the steps' strip, for an admin, and the
@@ -922,6 +961,12 @@ async fn now(
     let running = in_flight(&events, &row).filter(|_| !replays);
     let on = goes_on(&seams.asker, &id, replays);
     let now = now_of(&row, running.as_ref(), &go, no_stop, lost, ask.replays, on);
+    if ask.tab {
+        return match now.seen == ask.seen {
+            true => StatusCode::NO_CONTENT.into_response(),
+            false => drawn_html(StatusCode::OK, on_the_tab(now)),
+        };
+    }
     let lost = (lost.0 != ask.lost).then_some(lost);
     // A replay may begin and become a talk between two reads, which leaves the
     // button as it was.
@@ -970,7 +1015,7 @@ async fn turn(
         seams,
         &headers,
         &agent,
-        Asking::turn(ask.text, ask.run),
+        Asking::turn(ask.text, ask.run, ask.alone),
     )
     .await
     {

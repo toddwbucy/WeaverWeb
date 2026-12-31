@@ -2,8 +2,30 @@
     one button, and one line on what goes on. The module of the page puts the
     word on the button that fits the words, and shows the reason that fits them.
     The words of a box stand after a newline, which a browser drops there. -#}
-<section class="fork" id="look-fork-box" aria-labelledby="look-fork-title"{% if let Some(again) = again %} hx-get="{{ again }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<section class="fork" id="look-fork-box" aria-labelledby="look-fork-title"{% if !keeps %}{% if let Some(again) = again %} hx-get="{{ again }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}{% endif %}>
   <h2 id="look-fork-title">{{ heading }}</h2>
+  {%- if let Some(goes) = goes %}
+  <form id="bench-form" class="chat-compose" method="post" action="/agents/{{ goes.agent }}/turn" hx-post="/workbench/talk/{{ goes.agent }}/turn" hx-target="#chat-log" hx-swap="beforeend" hx-sync="this:drop" hx-disabled-elt="find button">
+    <input type="hidden" name="run" value="{{ goes.run }}">
+    <input type="hidden" name="alone" value="true">
+    {%- if let Some(why) = goes.not %}
+    <p class="goes">{{ why }}</p>
+    {%- else %}
+    <textarea name="text" required autocomplete="off" aria-label="Your message in the fork">
+{{ goes.words }}</textarea>
+    <button type="submit" class="primary try">Send</button>
+    {%- endif %}
+    {%- if let Some((line, failed)) = line %}
+    <p class="goes{% if *failed %} not-kept{% endif %}" role="status">{{ line }}</p>
+    {%- endif %}
+    {%- if let Some(small) = small %}
+    <small>{{ small }}</small>
+    {%- endif %}
+  </form>
+  {%- if keeps %}
+  {% include "analysis_fork_late.html" %}
+  {%- endif %}
+  {%- else %}
   <form method="post" action="{{ to }}">
     <input type="hidden" name="run" value="{{ of.run }}">
     <input type="hidden" name="turn" value="{{ of.turn }}">
@@ -36,4 +58,5 @@
     <small>{{ small }}</small>
     {%- endif %}
   </form>
+  {%- endif %}
 </section>

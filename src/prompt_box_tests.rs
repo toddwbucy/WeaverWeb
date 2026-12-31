@@ -166,18 +166,26 @@ async fn prompt_read_asked(o: &mut Operated) -> u64 {
 /// **The prompt's read `id` answered**, then the listing.
 async fn answer_from(o: &mut Operated, id: u64, answer: Answer, list: serde_json::Value) {
     o.admin_con.send(prompt_frame(id, &answer)).await;
+    let id = listing_asked(o).await;
+    answer_listing(o, id, list).await;
+}
+
+/// The listing's ask reaching admin-con: its id.
+async fn listing_asked(o: &mut Operated) -> u64 {
     match next(&mut o.admin_con).await {
-        ToClient::Verb { id, verb, .. } if verb == "list-save-points" => {
-            o.admin_con
-                .send(FromClient::Verb {
-                    id,
-                    outcome: Some(outcome("list-save-points", 0, list)),
-                    error: None,
-                })
-                .await;
-        }
+        ToClient::Verb { id, verb, .. } if verb == "list-save-points" => id,
         other => panic!("expected the listing, got {other:?}"),
     }
+}
+
+/// **The listing `id` answered.**
+async fn answer_listing(o: &mut Operated, id: u64, list: serde_json::Value) {
+    let answer = FromClient::Verb {
+        id,
+        outcome: Some(outcome("list-save-points", 0, list)),
+        error: None,
+    };
+    o.admin_con.send(answer).await;
 }
 
 /// No frame but acknowledgements reaches admin-con within its bound.
@@ -1326,26 +1334,47 @@ async fn a_grant_ended_before_the_redraw_shows_no_saved_text() {
 
 /// **A read of the box asks for its reader again after the agent's reads**,
 /// which take as long as the agent does: one whose grant ended meanwhile
-/// meets the unknown agent and no saved text.
+/// meets the unknown agent and no saved text, whether the listing was asked
+/// before the grant ended or not. In the second case the listing's own check
+/// refuses it, and nothing of it reaches the agent.
 ///
 /// Perturbation: in `prompt_box::box_read`, load the saved text without
 /// asking `readable` again, and the box is drawn.
 #[tokio::test]
 async fn a_grant_ended_during_a_read_shows_no_saved_text() {
+    use crate::surfaces::prompt_box::LIST_HELD_FOR_TEST;
     let Some(mut o) = rigged().await else {
         return;
     };
+    let s = o.rig.store().clone();
     let session = o.bea_session.clone();
     let (status, page) = saved_reading(&mut o, &session, "Be brief.", 0, Answer::None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    let page = asked(&o, "GET", "prompt", None, &session);
-    let read = prompt_read_asked(&mut o).await;
-    let removed = host::grant_remove(o.rig.store(), &o.bea, "operator", Some(&o.karl), None).await;
-    assert!(removed.ok, "{}", removed.value);
-    answer_from(&mut o, read, Answer::None, listing(None)).await;
-    let (status, _, page) = page.await.unwrap();
-    assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
-    assert!(!page.contains("Be brief."), "{page}");
+    for listing_first in [true, false] {
+        let (let_go, held) = tokio::sync::oneshot::channel();
+        if !listing_first {
+            LIST_HELD_FOR_TEST.with(|h| h.set(Some(held)));
+        }
+        let page = asked(&o, "GET", "prompt", None, &session);
+        let read = prompt_read_asked(&mut o).await;
+        let list = match listing_first {
+            true => Some(listing_asked(&mut o).await),
+            false => None,
+        };
+        let removed = host::grant_remove(&s, &o.bea, "operator", Some(&o.karl), None).await;
+        assert!(removed.ok, "{}", removed.value);
+        let _ = let_go.send(());
+        o.admin_con.send(prompt_frame(read, &Answer::None)).await;
+        if let Some(id) = list {
+            answer_listing(&mut o, id, listing(None)).await;
+        }
+        let (status, _, page) = page.await.unwrap();
+        assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+        assert!(!page.contains("Be brief."), "{page}");
+        nothing_asked(&mut o.admin_con).await;
+        let again = host::grant_add(&s, &o.bea, "operator", Some(&o.karl), None).await;
+        assert!(again.ok, "{}", again.value);
+    }
 }
 
 /// **An answer in the box keeps its outcome though the box is not read**

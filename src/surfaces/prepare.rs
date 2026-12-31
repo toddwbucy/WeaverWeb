@@ -3,7 +3,7 @@
 //!
 //! **The agent page with its database open** (Spec 6.3, 6.4), where the
 //! Prepare state page stood (the operator's ruling of 2026-12-10: an
-//! agent's path is pairing, then Prepare state, then the loop; his design
+//! agent's path is pairing, then Prepare state, then the loop; their design
 //! of 2026-12-15: one agent page). `GET /agents/{agent}/loop?database=open`
 //! carries three panes for every person holding a grant on the agent, read
 //! as every reading page is, no grant answered exactly as an unknown agent,
@@ -1840,6 +1840,9 @@ mod tests {
 
     /// **The forms are read strictly**: each field once, no other field, a
     /// version from 1, a retirement carrying no sentence or shape.
+    ///
+    /// Perturbation: keep a `%` not before two hex digits as it stands, in
+    /// `prompt_box::strict`, and the sentence `a%QZb` is declared.
     #[test]
     fn the_forms_are_read_strictly() {
         assert_eq!(
@@ -1855,6 +1858,7 @@ mod tests {
             b"key=a&sentence=b&shape=text&shape=list",
             b"key=a&sentence=b&shape=text&value=1",
             b"key=%FF&sentence=b&shape=text",
+            b"key=a&sentence=a%QZb&shape=text",
         ] {
             assert_eq!(parse_declare(refused), Err(NOT_THE_FORM), "{refused:?}");
         }
@@ -1874,6 +1878,7 @@ mod tests {
             b"act=retire&version=3&sentence=s",
             b"act=revise&version=3&sentence=s",
             b"act=drop&version=3",
+            b"act=revise&version=3&sentence=a%QZb&shape=list",
             b"act=retire",
         ] {
             assert_eq!(parse_entry(refused), Err(NOT_THE_FORM), "{refused:?}");
@@ -1892,6 +1897,7 @@ mod tests {
             b"value=1&source=typed&read=-1",
             b"source=typed&read=0",
             b"value=1&source=typed&read=0&act=x",
+            b"value=%22a%QZb%22&source=typed&read=0",
         ] {
             assert_eq!(parse_draft(refused), Err(NOT_THE_VALUE_FORM), "{refused:?}");
         }

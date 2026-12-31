@@ -154,7 +154,7 @@ fn offered(page: &str) -> String {
     rest[..rest.find('"').unwrap()].to_owned()
 }
 
-/// What gate-con's step said, for karl as he is registered.
+/// What gate-con's step said, for karl as it is registered.
 async fn gate_now(o: &Operated) -> String {
     let karl: AgentId = o.karl.parse().unwrap();
     let row = o.rig.store().agent(&karl).await.unwrap().unwrap();

@@ -23,7 +23,7 @@ use crate::workbench_tests::drawn;
 
 type Answered = (StatusCode, axum::http::HeaderMap, String);
 
-/// An event of karl's trace, in his window as the listener lands it.
+/// An event of karl's trace, in its window as the listener lands it.
 fn landed(o: &Operated, seq: u64, turn: &str, kind: &str, payload: Value) {
     landed_in(o, "run-1", seq, Some(turn), kind, payload);
 }

@@ -642,6 +642,43 @@ async fn claude_codes_write_lands_over_its_head_and_is_held_otherwise() {
     );
 }
 
+/// **A confirmed held change's draft names the person who confirmed it**
+/// (Spec 6.4; #425), beside its turn and the confirm's record, not the
+/// person whose turn it was.
+///
+/// Perturbation: in `Store::confirm_state_held`, give the draft the turn's
+/// person, and the head names ada.
+#[tokio::test]
+async fn a_confirmed_changes_draft_names_the_person_who_confirmed_it() {
+    let Some((rig, karl, ada, turn_id)) = one_turn().await else {
+        return;
+    };
+    let s = rig.store().clone();
+    let (bo, _) = rig.admin("bo").await;
+    let granted = host::grant_add(&s, &bo, "operator", Some(karl.as_str()), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (notes, _) = declare(&s, &ada, &karl, "notes", Shape::Text).await;
+    // Made over a version not the head, so it is held.
+    let FromClaude::Held(held) =
+        from_claude(&s, &karl, &notes, 1, "\"theirs\"", &turn_id, &ada).await
+    else {
+        panic!("the write over another head was not held");
+    };
+    let (first, wrote) = held_act(&s, &bo, &karl, &held, Some(0)).await;
+    assert_eq!(wrote, Wrote::Done(1));
+    let head = s.state_draft_head(&notes).await.unwrap().unwrap();
+    assert_eq!(head.person_id, bo);
+    assert_eq!(head.turn_id.as_deref(), Some(turn_id.as_str()));
+    let record: Option<String> = sqlx::query_scalar(
+        "SELECT first_record FROM state_draft WHERE entry_id = $1 AND version = 1",
+    )
+    .bind(&notes)
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(record, Some(first));
+}
+
 /// **A retired entry's held change is offered no more, and a turn's file
 /// lands nothing once its person's authority is gone** (Spec 6.4;
 /// CodeRabbit on #416): retired, the entry's open change leaves the agent's

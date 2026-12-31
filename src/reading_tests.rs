@@ -577,7 +577,7 @@ async fn nothing_reaches_the_reader_after_the_cut() {
     );
 }
 
-/// karl registered by ada, bea signed in holding `observer` on him, and his
+/// karl registered by ada, bea signed in holding `observer` on it, and its
 /// admin-con dialed on its real config with its admission's `show`
 /// answered and landed, **not yet caught up**: the hello's boundary is
 /// offset 0 of generation `g`.

@@ -397,34 +397,6 @@ impl Finishing {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::confirm_ask;
-
-    /// **Confirm takes the version alone**: any member posted beside it, a
-    /// version given twice and a version out of its shape are refused.
-    #[test]
-    fn confirm_takes_the_version_alone() {
-        let f = |pairs: &[(&str, &str)]| {
-            pairs
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(confirm_ask(&f(&[("version", "4")])), Ok(4));
-        for refused in [
-            f(&[]),
-            f(&[("version", "0")]),
-            f(&[("version", "x")]),
-            f(&[("version", "4"), ("version", "4")]),
-            f(&[("version", "4"), ("devices", "0")]),
-            f(&[("context_length", "1"), ("version", "4")]),
-        ] {
-            assert!(confirm_ask(&refused).is_err(), "{refused:?}");
-        }
-    }
-}
-
 // ---- Check the model ----
 
 /// **A check that did not pass, in one text** (Spec 6.6): what it found in
@@ -631,4 +603,32 @@ pub(super) async fn check(
         [(axum::http::header::LOCATION, Step::Build.href(setup_id))],
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirm_ask;
+
+    /// **Confirm takes the version alone**: any member posted beside it, a
+    /// version given twice and a version out of its shape are refused.
+    #[test]
+    fn confirm_takes_the_version_alone() {
+        let f = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(confirm_ask(&f(&[("version", "4")])), Ok(4));
+        for refused in [
+            f(&[]),
+            f(&[("version", "0")]),
+            f(&[("version", "x")]),
+            f(&[("version", "4"), ("version", "4")]),
+            f(&[("version", "4"), ("devices", "0")]),
+            f(&[("context_length", "1"), ("version", "4")]),
+        ] {
+            assert!(confirm_ask(&refused).is_err(), "{refused:?}");
+        }
+    }
 }

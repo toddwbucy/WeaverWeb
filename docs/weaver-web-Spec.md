@@ -1094,7 +1094,7 @@ of the stack on 2026-11-28). The check itself is as strict as before.
 **Sign-out** is a `POST` that closes the session's row, clears the
 cookie and sends the browser to the sign-in page. **A signed-in page's
 navigation** is the bar, and carries the sign-out as a plain form; a page
-without a session names Agent Operations and sign-in, and has no second
+without a session names Operations and sign-in, and has no second
 row, since The Record answers a reader without a session with the way to
 sign in. **The bar stands in two rows** (the operator's words of
 2026-11-13; `docs/design/system/components/Masthead`). The top row holds
@@ -1107,7 +1107,7 @@ four tabs, in this order:
 - **Analysis** (the operator's approval of 2026-12-30), what was said and how it
   was judged, for every agent the person may read: **Conversations** and
   **Benchmarks** (section 6.9).
-- **Agent Operations**, holding The Record, the record of the whole
+- **Operations**, holding The Record, the record of the whole
   lifecycle and no stage's own. The operator's word of 2026-11-13 places
   experiments, the conversation with an agent, multi-agent workflow
   coordination and foundation-model support under this tab later, and puts
@@ -1187,13 +1187,21 @@ you pick an agent that already exists then you should be sent to the
 declaration for that agent with all its information there." For an admin it
 names every agent the register holds and every setup still waiting for its
 appliance, sorted by name, an agent by its box and name and a waiting setup
-by its name, each with one plain state word, and holds one button, Create
-new agent, which opens New agent (section 6.2). Nothing else stands on it.
+by its name, each with one plain state word, and holds one button, Make an
+agent, which opens the Workbench (section 6.6). Nothing else stands on it but
+the line for the retired agents, below.
 **A paired agent is one row**: a setup its pairing linked stands on its
-agent's row and is never a row of its own. **A name retired and registered
-again is two rows** of one box and name: the live row first, and the retired
-one saying `retired` and its identity beside its label, so an admin tells
-them apart (the review of the stack on 2026-11-28). An admin's row opens the agent's declaration: a waiting setup's Pair page,
+agent's row and is never a row of its own. **A retired agent is in no list a
+person works from** (the operator's word of 2026-12-31): not in this one, in
+Analysis (section 6.9), on the admin's Claude Code page or where the grants
+page picks an agent, and its open alerts are not in the count at the top. One
+line under this list, "11 retired" where there are eleven, opens them, each row
+saying `retired` and its identity beside its label, with its alerts, so a name
+retired and registered again reads apart (the review of the stack on
+2026-11-28), and nothing is out of reach: its pages answer as before. The
+register folds its retired rows the same way, and a grant that still stands on
+one stays listed there, for an admin to revoke. An admin's row opens the
+agent's declaration: a waiting setup's Pair page,
 and once paired its Models page, confirmed or not; an agent no setup
 names opens its own page where the admin holds a grant on it, and its row
 on the register where not. **The state word**, in this order: `retired`,
@@ -1237,7 +1245,7 @@ connectors answer an agent without a grant with a fragment saying so, at
 htmx answer is never 200 with a refusal inside it.
 **`GET /` sends the browser on**: to `/sign-in` where the request names no
 session that serves, and where it names one, to the Agents list, `/agents`,
-for every person, an admin's Create new agent leading on from it (the
+for every person, an admin's Make an agent leading on from it (the
 operator's words of 2026-11-27). **Every sign-in lands where `GET /` sends
 its session**, a passkey's and a sign-in token's alike (the Planner's ruling
 of 2026-11-25). It reads the session as any use does, and is a redirect
@@ -2543,8 +2551,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   2026-11-28**, when the declaration screen retired (section 6.1): an
   agent's declaration is its setup, which the Agents list opens.
 
-  On its stage rail, for an admin, Provision links to the register. Every
-  other mark is a span, Declare among them.
+  No mark of its stage rail is a link: a stage is no screen, and a screen
+  has one name, the register's being Register (the operator's word of
+  2026-12-31).
 
   **The page's Declare pane** (the operator's word of 2026-11-13, "yes the
   agent page should show its declaration"; as built that day) shows the
@@ -3498,7 +3507,8 @@ written is logged at error.
 **Seen by any grant, acknowledged by `operator`**: the agent page lists the
 agent's alerts, open first, newest first, each with its reason; `GET
 /agents` shows each agent's open count; the reading surfaces' nav shows the
-person's open alerts across the agents they hold a grant on. **An
+person's open alerts across the agents they hold a grant on that are not
+retired. **An
 acknowledgement names the version it read** (`POST
 /agents/{ag}/alerts/{al}/ack`) and takes the admin writes' order of section
 2.13: the identities parsed; the session; the grant check, no grant answered
@@ -6736,8 +6746,8 @@ and "The operator lays the disks
 before pairing, with our help: a models disk at least 10 GB larger than the model, and a
 state disk, mounted at our default paths unless they choose others." And on the ruling
 of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1." New agent
-opens from the Agents list's one button, Create new agent (section 2.8; the operator's
-words of 2026-11-27), its one stage mark above its title and none on a pane (the
+is linked from the Workbench's Pair step (section 6.6), its one stage mark above its title and none
+on a pane (the
 operator's design of 2026-11-29, section 2.8), and its page no setup rail. The agent is named there, so the setup row a pairing links is made
 when the agent is named, and no migration moves: the row stays the pairing's record (the
 Planner's ruling of 2026-11-24 on the plan). One box carries one setup, and the
@@ -7981,7 +7991,7 @@ composer. **Each turn is one box**: its writer, the message and the chip of what
 rode with, an entry or, on an older turn, an object, its start and **the page it was asked
 from** ("asked from the Loop page or the
 agent's Claude Code page", which keep one word, the first of them gone since, or "asked from
-the Prepare state page"; the operator's answer of 2026-12-11), then Claude's reply as the store
+the database page"; the operator's answer of 2026-12-11), then Claude's reply as the store
 holds it: **the
 assistant's text as markdown in the reading font**, and **each run of tool calls set apart**, folded as one under
 a line naming its count and its tools ("3 tool calls: Read, Write"), with a rule at its left
@@ -8002,7 +8012,7 @@ and time or why it was not tested, its output folded; while a pair awaits its te
 ended box says so and keeps re-reading itself, for at most 15 minutes after the end.
 **Both outcomes are said**, on whichever page the box stands (the Prepare console,
 2026-12-11): a drawing file's line (section 2.16) with no link, since no page draws it, and the
-state file's (section 6.4) with "On the Prepare state page". The
+state file's (section 6.4) with "On the database page". The
 re-read
 names the page the box stands on (`?page=`, `loop` where it names none, another word
 refused 400). **A running turn's box re-reads itself every second** through htmx, `GET
@@ -8908,6 +8918,11 @@ to: web-a-proposal-is-a-proposed-row
 ```
 
 ### 6.4 The Prepare state page
+
+**On the screen it is two pages by their own names** (the operator's word of 2026-12-31): The
+database, with the prompt, the entries and Seed, and Rows and install. No page says "Prepare
+state page" to a person. This document keeps the name for the two together, and so do the prompts
+written for Claude Code.
 
 **This page is the database on the agent page** (section 6.3, act 2a, 2026-12-15): it is drawn
 at `/agents/{agent}/loop?database=open`, titled The database, under the Agent tab, and its
@@ -10672,8 +10687,9 @@ page shows the latest run's** beside its load state (section 2.13), until a late
 
 **Talk** is the agent's chat of section 6.5 in the page's shape: the same form, the same turn
 route, the same held turns. **It opens on the agent's past talk**, below. **While the agent
-does not run the page says so, and the main button is "Load it again"** for a person who may
-load it: to the Workbench's Load step for an admin where a confirmed setup made the agent, else
+does not run the page says so, and the main button is "Load it again"**, or "Load it" for an
+agent this server never loaded (the operator's word of 2026-12-31), for a person who may load it: to
+the Workbench's Load step for an admin where a confirmed setup made the agent, else
 to the agent's page. For anyone else Send is held, with its reason.
 
 **A turn in flight can be stopped from Talk**, on the operator's word of 2026-12-28. The Stop, "Stop
@@ -10995,7 +11011,9 @@ to: web-a-changed-row-is-said-with-its-old-and-its-new
 **A person reads an agent's past turns here, one at a time** (the operator's approval of the
 pictures, 2026-12-30). `GET /workbench/analysis/{agent}` is for whoever holds a live grant on the
 agent, and an agent without one answers as an unknown one. Talk's head and the agent's page lead
-to it. It has the Workbench's look (section 6.6): one screen that does not scroll, each box on it
+to it, by the name "Its conversations", so that Analysis names the tab of the bar alone (the
+operator's word of 2026-12-31). It has the Workbench's look (section 6.6): one screen that does not
+scroll, each box on it
 scrolling alone, and one main button in the foot's right corner. It asks the agent nothing, so it
 works for one that is unloaded, away or retired. It writes a person's marks and nothing else.
 
@@ -11313,7 +11331,8 @@ to: web-a-talk-plays-on-only-once-it-is-fed-whole
 looks at what was said without going through one agent's pages first. It has two pages.
 
 **Conversations** (`GET /analysis`) lists the agents that the person holds a grant on, by box and
-name, each with the time its latest conversation began, and opens that agent's Analysis tab
+name, the retired left out (section 2.8), each with the time its latest conversation began, and
+opens that agent's Analysis tab
 (section 6.7), which stays as it is. It names no other agent, and a person with no grant is told
 that they hold none.
 
@@ -18293,15 +18312,15 @@ ran.
 | the capability table is the vendor's page as read, and every row cites its source | perturbation in `src/declarations_tests.rs`, `the_capability_table_is_the_page_as_read_and_every_row_cites_its_source`: the table against the vendor's page as read, row for row, every capability and family citing its source, a family by statement citing a guide's passage and one by name holding the name |
 | a row saved with the withdrawn placement reads without it, and a document or a form carrying it is refused naming it | perturbation in `src/declarations_tests.rs`: `a_document_or_a_form_carrying_placement_is_refused_as_an_unknown_member`, admit the member on the parse, or on the form, and a document or a post carrying it is judged a declaration; `a_saved_body_carrying_placement_reads_without_it`, read a saved body with the parse alone, and a row saved before 2026-11-14 does not read, or discard every unknown member on read, and a body carrying a member no grammar held reads |
 | a declaration row's authored half never changes | perturbation in `src/declarations_tests.rs`, `a_declaration_rows_authored_half_never_changes`: an update of each authored member, a delete and a truncate are refused by the trigger, and the last `validate` reading moves; drop the trigger, and the update lands. The key is an identity column no update may set |
-| the bar stands in two rows: Agents, Analysis, Agent Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Agent Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_four_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Agent Operations or put IAM before Agent Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Agent Operations, and it fails on its place; drop Agent Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Agent Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
+| the bar stands in two rows: Agents, Analysis, Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_four_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Operations or put IAM before Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Operations, and it fails on its place; drop Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
 | the theme is chosen in the masthead, Auto, Dark or Light, and drawn by the server, an older theme read as the theme of its kind | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto; and `an_older_theme_falls_back_by_its_kind`: a stored `slate`, `graphite` or `umber` is drawn as Dark and a `chalk`, `mist` or `paper` as Light, and reading every older theme as auto fails it (measured 2026-12-04) |
 | build status stands behind the masthead's switch, off by default: a page without the cookie leaves with no attribute on its root and the box unchecked, the stylesheet hiding every backing mark under such a root; `show=on` keeps the cookie and its absence clears it, any other value refused keeping nothing; a page with the cookie leaves marked shown and the box checked | perturbation in `src/setup_grammar_tests.rs`, `build_status_stands_behind_a_switch_off_by_default`: draw every page shown, or drop the stylesheet's rule, and it fails (both measured 2026-11-29); the cookie's reading and the page's marking in `surfaces::build_status`'s own tests |
 | a page names its stage once: the agent page's step bar each of the eight once and no pane, the register and the hand-over one `2 Provision` above the title | perturbations in `src/reading_tests.rs`, `the_agent_page_carries_the_eight_stages_with_run_current`, and `src/agents_tests.rs`, `the_register_names_provision_once_above_its_title`: put a mark back on a pane's header, and each fails (measured 2026-11-29) |
 | what a version does not offer stands in one "Not in this version" note below a setup page's panes, no pane is unbuilt; a confirmed setup's pages hold no control and no "no pick" mark, but Check the model's one form on Confirm (section 6.2), its picks, context, turn context and card drawn as records; Confirm shows one hash per part kept in Git LFS, labelled as its blob's name | perturbations in `src/setup_grammar_tests.rs`, `what_this_version_does_not_offer_is_one_note_below_the_panes`, `a_confirmed_setups_pages_are_its_record` and `confirm_shows_one_hash_per_part`: put the fit's pane back on Placement, draw Placement open whatever the state, offer the browse on a confirmed Models page, or draw the blob's row beside the hash's, and each fails (measured 2026-11-29) |
 | every page declares its sub-tab, and one table names each sub-tab's tab | perturbation in `src/navigation_tests.rs`, `every_page_declares_its_tab_and_sub_tab`, over every page an admin opens and a scan of every `here` the surfaces declare: put Register back under Agents (measured 2026-11-28), Persons under Agents or The Record under Agents, or leave Passkeys of no tab, and a page fails on its tab; have the agent page declare The Record, the hand-over the Agents list or the agent's page Register, and that page fails on its tab and sub-tab; have the passkeys page name no sub-tab, and it fails on the page and the scan (8 cases, each caught); it walks New agent, the requirements page and the Pair page, each under Agents |
-| the Agents list is the Agents tab's one page: for an admin every agent and every setup waiting for its appliance, by name with one plain state word, and one button, Create new agent, which opens New agent; a setup's row opens its declaration, an agent no setup names its own page under a grant and its register row without one; a load state is said only under a grant; a person who is not an admin sees the agents they hold a grant on, each opening its page, and no button; a paired agent is one row; a name retired and registered again is the live row first and the retired one marked beside its label | perturbation in `src/navigation_tests.rs`, `the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration`, over seven rows registered and retired of one box and name, registered, paired, declaring, confirmed or loaded, and waiting for its appliance: say the load state without a grant, and jane reads loaded to an admin holding none; drop the button's admin condition, and the page of a person without the grant holds it; open an admin's setup row at its agent's page, and mara's row fails; leave the setups in their pairing step out, and otto is missing; list every open setup as a row of its own, and the count fails; sort the retired row before the live one, and the order fails; drop the retired row's note, and it is missing (each measured 2026-11-28) |
+| the Agents list is the Agents tab's one page: for an admin every agent and every setup waiting for its appliance, by name with one plain state word, and one button, Make an agent, which opens the Workbench; a setup's row opens its declaration, an agent no setup names its own page under a grant and its register row without one; a load state is said only under a grant; a person who is not an admin sees the agents they hold a grant on, each opening its page, and no button; a paired agent is one row; a name retired and registered again is a live row and, under the line that opens the retired agents, one marked beside its label; a retired agent is in no list a person works from and its open alerts are not in the count at the top, and the register folds its own rows | perturbation in `src/navigation_tests.rs`, `the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration`, over seven rows registered and retired of one box and name, registered, paired, declaring, confirmed or loaded, and waiting for its appliance: say the load state without a grant, and jane reads loaded to an admin holding none; drop the button's admin condition, and the page of a person without the grant holds it; open an admin's setup row at its agent's page, and mara's row fails; leave the setups in their pairing step out, and otto is missing; list every open setup as a row of its own, and the count fails; drop the retired row's note, and it is missing (each measured 2026-11-28); in `a_retired_agent_is_in_no_working_list_and_one_line_opens_it`: @@R@@ |
 | a page's way forward stands where its condition holds and nowhere else | perturbation in `src/navigation_tests.rs`: let the register's form fill any name, or none, or drop the field's value, and `the_registers_form_fills_a_name_of_its_grammar_alone` fails on the prefill; invert the hand-over's read of the admin's grant, or fix it either way, drop the box sentence under a grant, or point the Grants link at the agent's page, and `the_hand_over_leads_on_to_the_agents_page_or_says_why_not` fails (11 cases, each caught); in `src/surfaces/agents.rs`, read a failed grant read as none held, and `a_grant_read_is_held_not_held_or_unread` fails; render an unread grant as none held, or drop either of its two links, and `the_hand_over_says_an_unread_grant_is_unread` fails (4 cases, each caught); in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: draw Confirm's form with a member unread, or the confirm page's next page before Confirm, and the held page offers it, `src/setup_tests.rs`'s walk naming the second too; drop Confirm's refusal of a member unread before its first record, and the refused post records one (each measured); in `src/enrollment_tests.rs`, `a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`, once the box is paired the Pair page's way on is the Models page and New agent no longer lists the agent: offer no way on once paired, or list paired setups on New agent too, and it fails (each measured 2026-11-24); in `src/setup_tests.rs`, `a_declaration_opens_once_its_box_is_paired`, every declaration page of an unpaired setup leading to its Pair page and its pick, drop, placement and Confirm refused 409 with no record: serve the page, or take the placement, drop or Confirm, or the pick, or serve the header or the pull fragment, and it fails (each measured 2026-11-24) |
-| the agent page leads every reader on to The Record and links no retired screen, the rail linking Provision for an admin alone and Declare for no reader | perturbation in `src/navigation_tests.rs`, `the_agent_page_leads_on_to_record_and_links_no_retired_screen`: drop the way on to The Record or its words that the record is not filtered by the agent, and it fails; draw a way back to a declaration, link the rail's Declare, link no mark for an admin, or link Provision for a person who is not one, and it fails on the rail, before or after two versions of the lineage are saved |
+| the agent page leads every reader on to The Record and links no retired screen, and no mark of its rail is a link | perturbation in `src/navigation_tests.rs`, `the_agent_page_leads_on_to_record_and_links_no_retired_screen`: drop the way on to The Record or its words that the record is not filtered by the agent, and it fails; draw a way back to a declaration, or link a mark of the rail, and it fails on the rail, before or after two versions of the lineage are saved |
 | the retired declaration screen and SSH keys page answer not found, and no page links them | perturbation in `src/navigation_tests.rs`, `the_retired_screens_answer_not_found`: serve `/declarations` or `/admin/ssh-key` again, and its case answers; the pages' own tests (`src/setup_tests.rs`, `src/declare_pane_tests.rs`, `src/navigation_tests.rs`) assert that no walked page links either |
 | the reported members are the agent's as read: each member the Declare pane reads from `show`'s facts or a load event is a field of that shape's struct at the pin, of the type it reads, under the rename it reads, and each it takes as absent is not one | `the_reported_members_are_the_agents_as_read` and `the_reported_members_were_read_at_the_builds_pin` in `src/declaration/reported.rs`, against the dated copy `src/declaration/reported-5ec7ecf8.md`: misname `show`'s state election, read a turn context from `show` or an artifact from a load event, read the load event's election by `show`'s name, or spell either flag as the other shape does, and it fails on the reader's tables; rename `LoadFacts`'s members, name the tee otherwise, give the serving record a turn context, add an engine or a turn context the reader does not read, or make the artifact optional, and it fails on the copy; move the pin without a reread, and the second fails (13 cases, each caught) |
 | each reported member reads equal, differs or not in this report, by the shape its source names, a state election by the first entry for each kind, and an absence is set beside the report as the agent reads it, a state election's beside nothing, since the laid schema holds it | `each_member_reads_equal_differs_or_not_in_this_report`, `an_absence_is_set_beside_the_report_as_the_agent_reads_it`, `a_kind_named_again_whose_first_entry_is_declared_reads_equal` and `a_kind_named_again_whose_first_entry_is_not_declared_differs` in `src/declaration/reported.rs`: read a state election's kinds in their order or a path named twice twice, compare a state election by its words, or show a difference between two elections that read alike by those words, read a null member as reported, read the tee's election in `show`'s spelling, read any engine or turn context word, or swap a difference's two sides, and the first fails; read an absent turn context as independent, an absent surprisal as true, an absent residual readout as false, or compare an absent state election with any default, and the second fails; keep every entry of a kind named again, and `a_kind_named_again_whose_first_entry_is_declared_reads_equal` fails; keep its last entry rather than its first, and that test and `a_kind_named_again_whose_first_entry_is_not_declared_differs` fail; drop the words that say the kind was named again, and both fail (16 cases, each caught) |

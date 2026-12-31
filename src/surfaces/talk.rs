@@ -614,10 +614,13 @@ async fn may(
             }
             _ => format!("/agents/{agent}"),
         };
-        Go::Link {
-            words: "Load it again",
-            href,
-        }
+        // An agent that never loaded is not loaded again.
+        let words = if store.loaded_before(&row.agent_id).await? {
+            "Load it again"
+        } else {
+            "Load it"
+        };
+        Go::Link { words, href }
     } else {
         let held = super::cycle::talk_said(
             row.admin_alone(),

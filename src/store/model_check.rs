@@ -14,8 +14,8 @@ use sqlx::Row;
 
 use crate::link::frames::VerbOutcome;
 use crate::link::listener::VerbError;
-use crate::store::Store;
 use crate::store::tuple::FileType;
+use crate::store::{AgentId, Store};
 
 /// **The longest text a check's row keeps in one member**, the store's
 /// bound (migration `0066`): a longer one is cut at a character boundary
@@ -448,6 +448,18 @@ impl Store {
             exit_code: r.try_get("exit_code")?,
             outcome,
         }))
+    }
+
+    /// **Whether this server has loaded the agent before** (migration
+    /// `0066`): a load made at the appliance alone records no first load.
+    pub async fn loaded_before(&self, agent: &AgentId) -> anyhow::Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT first_loaded_at IS NOT NULL FROM agent WHERE agent_id = $1")
+                .bind(agent.as_str())
+                .fetch_optional(&self.pool)
+                .await?
+                .unwrap_or(false),
+        )
     }
 
     /// **Whether a person's `load` of the agent is held for its check**

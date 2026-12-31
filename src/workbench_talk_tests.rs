@@ -447,7 +447,7 @@ async fn a_stop_unanswered_offers_the_forced_unload_and_a_stop_not_held_is_said(
     assert!(granted.ok, "{}", granted.value);
     state_is(&o, "unloaded").await;
     let page = talk(&o, &cara_session).await;
-    assert!(!page.contains("Load it again"), "{page}");
+    assert!(!page.contains(">Load it"), "{page}");
     assert!(page.contains("A person who may load it must"), "{page}");
     assert!(page.contains("The agent is not running."), "{page}");
     state_is(&o, "active").await;
@@ -722,10 +722,20 @@ async fn a_turn_is_known_by_its_run_and_its_name() {
     state_is(&o, "unloaded").await;
     let page = talk(&o, &o.bea_session).await;
     assert!(!has_stop(&page), "{page}");
-    let load = format!(
-        r#"<a class="btn primary" id="bench-go-to" href="/agents/{}">Load it again</a>"#,
-        o.karl
-    );
+    // An agent that never loaded is not loaded again (the operator's word
+    // of 2026-12-31).
+    let link = |words: &str| {
+        let href = format!("/agents/{}", o.karl);
+        format!(r#"<a class="btn primary" id="bench-go-to" href="{href}">{words}</a>"#)
+    };
+    assert!(page.contains(&link("Load it")), "{page}");
+    sqlx::query("UPDATE agent SET first_loaded_at = now() WHERE agent_id = $1")
+        .bind(&o.karl)
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+    let page = talk(&o, &o.bea_session).await;
+    let load = link("Load it again");
     let (_, foot) = again(&o, &before, &o.bea_session).await;
     for drawn in [&page, &foot] {
         assert!(drawn.contains("The agent is not running."), "{drawn}");

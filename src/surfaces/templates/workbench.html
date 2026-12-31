@@ -1,5 +1,5 @@
 {% extends "instrument.html" %}
-{% block title %}Workbench - weaver-web{% endblock %}
+{% block title %}Make an agent - weaver-web{% endblock %}
 {% block root %} data-theme="light"{% endblock %}
 {% block head %}
   {#- The slide between steps, this page's own: the browser's view
@@ -18,7 +18,7 @@
   <h1>Make an agent</h1>
   {%- if !agent.is_empty() %}
   <span class="mono">{{ agent }}</span>
-  <a href="{{ crate::surfaces::setup::workbench_start() }}">Make another</a>
+  <a href="{{ crate::surfaces::setup::workbench_start() }}">Make an agent</a>
   {%- else %}
   <a href="/pair">The older New agent page</a>
   {%- endif %}

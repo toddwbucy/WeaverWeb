@@ -9,7 +9,7 @@
     staged that the person may carry out (Spec 2.17), for an admin the line
     that one stands no one can carry out, a person's own programs on agents
     they may not talk to now (Spec 2.18), and for an admin one button,
-    Create new agent. Nothing else. No inline script. -#}
+    Make an agent. Nothing else. No inline script. -#}
 <h1>Agents</h1>
 <section class="pane">
   <header><h2>Agents</h2><span class="backing built">built</span><span class="source">{% if admin %}the register and the open setups{% else %}the register, scoped by your grants{% endif %}</span></header>
@@ -60,6 +60,6 @@
 </section>
 {%- endif %}
 {%- if admin %}
-<form method="get" action="/workbench/make"><button type="submit">Create new agent</button></form>
+<form method="get" action="/workbench/make"><button type="submit">Make an agent</button></form>
 {%- endif %}
 {% endblock %}

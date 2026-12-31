@@ -129,7 +129,7 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
         "{answer}"
     );
     assert!(
-        answer.contains("asked from the Prepare state page"),
+        answer.contains("asked from the database page"),
         "{answer}"
     );
     let facts = facts_of(&claude.seen());
@@ -156,7 +156,7 @@ async fn the_panel_on_prepare_draws_the_one_conversation_and_records_its_page() 
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains(&format!("id=\"turn-{turn}\"")), "{page}");
-    assert!(page.contains("asked from the Prepare state page"), "{page}");
+    assert!(page.contains("asked from the database page"), "{page}");
     assert!(
         page.contains("<input type=\"hidden\" name=\"page\" value=\"loop\">"),
         "{page}"
@@ -390,7 +390,7 @@ async fn a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note() {
     for drawn in [&on_prepare, &on_loop] {
         assert!(
             drawn.contains(&format!(
-                "<span class=\"status ok\">state proposed</span> Its state file was read: greeting landed as its draft 1. <a href=\"{prepare_href}\">On the Prepare state page</a>"
+                "<span class=\"status ok\">state proposed</span> Its state file was read: greeting landed as its draft 1. <a href=\"{prepare_href}\">On the database page</a>"
             )),
             "{drawn}"
         );

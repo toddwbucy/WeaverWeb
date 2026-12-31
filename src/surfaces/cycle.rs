@@ -64,8 +64,7 @@ pub const ELECTION_DEFAULT_SAID: &str =
 /// The election opened where this page reads no laid schema.
 pub const ELECTION_UNLAID: &str = "No laid schema to read it from";
 /// What to do then.
-pub const ELECTION_UNLAID_SAID: &str =
-    "What the tee keeps is set by the schema laid on the agent. Lay one on the Prepare state page.";
+pub const ELECTION_UNLAID_SAID: &str = "What the tee keeps is set by the schema laid on the agent. Lay one on the Rows and install page.";
 
 /// **What the State lane's counts are.**
 pub const STATE_SAID: &str =
@@ -92,7 +91,7 @@ pub const BAND_UNLIT: &str = "The band from State back to the loop lights when t
 /// **What this version does not offer** (Spec 6.5).
 pub const NOT_IN_THIS_VERSION: [&str; 3] = [
     "The agent's own filter may copy rows to its tables. This page leaves that out so far: it marks no event as caught, counts no copied row, and lists none of the filter's rules.",
-    "The loop's text and the schema are edited here: a table's rows, the prompt and the declared entries are edited on the Prepare state page until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
+    "The loop's text and the schema are edited here: a table's rows, the prompt and the declared entries are edited on the database pages until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
     "After Confirm, the appliance makes the agent by itself, and the Workbench waits for it.",
 ];
 

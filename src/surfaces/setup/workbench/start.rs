@@ -47,7 +47,7 @@ const RUNS_ON: &str = "The agent's appliance has not answered yet, and the insta
 const NO_OPERATOR: &str = "Approving who may talk to the agent needs the operator role on it. Another admin can add it on the Grants page.";
 const NO_WRITING: &str = "Your roles on this agent do not carry seed, which writing its prompt and its first route takes. Another admin can add it on the Grants page.";
 const NO_GATE_YET: &str = "Waiting for gate-con, the line that carries the talk. It connects by itself, in a minute or less.";
-const OTHER_ROUTES: &str = "This agent's routes hold more than the first one. Remove the others on its Prepare state page, then come back here.";
+const OTHER_ROUTES: &str = "This agent's routes hold more than the first one. Remove the others on its Rows and install page, then come back here.";
 const OTHER_STAGED: &str = "The schema staged for this agent is not the one laid on it. Stage the laid one again in the schema's column on the data cycle, then come back here.";
 const LAID_MOVED: &str =
     "The schema laid on this agent is not the one this page read. Load the page again.";

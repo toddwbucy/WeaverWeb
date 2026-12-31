@@ -8,12 +8,11 @@
 //!
 //! The bar and the path (Spec 2.8, 2.13 and 6.1; the operator's words of
 //! 2026-11-13): the bar stands in two rows, four tabs on top (Agents,
-//! Analysis, Agent Operations, IAM) with the status at the right and the page's tab's
+//! Analysis, Operations, IAM) with the status at the right and the page's tab's
 //! sub-tabs beneath, the Agents tab's two, an admin's sub-tabs absent for
 //! a person, and every page declaring its tab and sub-tab; each page's way
-//! forward stands where its condition holds and nowhere else; and the agent
-//! page's rail links Declare and Provision for an admin alone. Each test
-//! runs on a store of its own. No name is a real one.
+//! forward stands where its condition holds and nowhere else; and no
+//! mark of the agent page's rail is a link. Each test runs on a store of its own. No name is a real one.
 
 use axum::http::StatusCode;
 
@@ -117,10 +116,10 @@ async fn page(app: &axum::Router, uri: &str, session: &str) -> String {
 
 /// **The top row holds four tabs, and the status at the right** (the
 /// operator's words of 2026-11-13, and their approval of 2026-12-30 for
-/// Analysis): Agents, Analysis, Agent Operations and IAM, each
+/// Analysis): Agents, Analysis, Operations and IAM, each
 /// tab opening the first of its sub-tabs the person may open; then, at the
 /// right, who is signed in and the open-alert count beside it, a status
-/// and not a tab. A page without a session names Agent Operations and
+/// and not a tab. A page without a session names Operations and
 /// sign-in, as it named Record and sign-in before (The Record itself
 /// answers such a reader with the way to sign in), and the sign-in page,
 /// of no tab, has no second row.
@@ -139,7 +138,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
         pairs(&[
             ("/agents", "Agents"),
             ("/analysis", "Analysis"),
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/admin/persons", "IAM"),
             ("who", ""),
         ]),
@@ -151,7 +150,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
         pairs(&[
             ("/agents", "Agents"),
             ("/analysis", "Analysis"),
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/passkeys", "IAM"),
             ("who", ""),
         ]),
@@ -182,7 +181,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
         pairs(&[
             ("/agents", "Agents"),
             ("/analysis", "Analysis"),
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/admin/persons", "IAM"),
             ("who", ""),
             ("/agents", "1 open alert"),
@@ -195,7 +194,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
     assert_eq!(
         links(&top),
         pairs(&[
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/sign-in", "Sign in"),
             ("who", ""),
         ]),
@@ -212,7 +211,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
 /// one marked and the row named by its tab: under Agents, the Agents list,
 /// marked on every page of the tab but the Workbench's, New agent and the
 /// declaration among them (the operator's words of 2026-11-27), and the
-/// Workbench (Spec 6.6); under Agent Operations, The Record alone, nothing
+/// Workbench (Spec 6.6); under Operations, The Record alone, nothing
 /// being built there yet; under IAM, Persons, Grants, Register, Hugging Face
 /// and Passkeys. A person who is not an admin sees the sub-tabs they may
 /// open: Agents, The Record and Passkeys.
@@ -242,7 +241,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
         (
             "/record",
             &ada,
-            "Agent Operations",
+            "Operations",
             operations.clone(),
             "The Record",
         ),
@@ -272,7 +271,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
         (
             "/record",
             &bea,
-            "Agent Operations",
+            "Operations",
             operations.clone(),
             "The Record",
         ),
@@ -416,7 +415,7 @@ async fn a_retired_agent_is_in_no_working_list_and_one_line_opens_it() {
 /// operator's words of 2026-11-27: "on the first tab we should have a list
 /// of agents and teh create new agent button that is all"). An admin's
 /// names every agent and every open setup, by name, each with one plain
-/// state word, sorted by name, and holds one button, Create new agent,
+/// state word, sorted by name, and holds one button, Make an agent,
 /// which opens New agent, and nothing else. A setup's row opens its
 /// declaration: its Pair page while it waits for its appliance, its
 /// Models page once paired, confirmed or not. An agent no setup names
@@ -574,7 +573,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     );
     assert_eq!(body.matches("<form").count(), 1, "one button: {body}");
     assert!(
-        body.contains(r#"<form method="get" action="/workbench/make"><button type="submit">Create new agent</button></form>"#),
+        body.contains(r#"<form method="get" action="/workbench/make"><button type="submit">Make an agent</button></form>"#),
         "{body}"
     );
 
@@ -653,7 +652,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         "one row and the head: {body}"
     );
     assert!(!body.contains("<form"), "{body}");
-    assert!(!body.contains("Create new agent"), "{body}");
+    assert!(!body.contains("Make an agent"), "{body}");
 
     let (status, headers, _) = send_as(&rig.app, "GET", "/setup", None, &ada).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -717,7 +716,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         ("IAM", Some("Register")),
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
-        ("Agent Operations", Some("The Record")),
+        ("Operations", Some("The Record")),
         ("IAM", Some("Persons")),
         ("IAM", Some("Grants")),
         ("IAM", Some("Hugging Face")),
@@ -907,11 +906,11 @@ fn paragraph(page: &str, class: &str) -> Option<String> {
 
 /// **The agent page leads on to The Record, and links no retired screen**:
 /// The Record for every reader, saying it is the whole record and not this
-/// agent's; for an admin, the rail's Provision as a link. No screen writes
-/// a declaration now (the Planner's brief of 2026-11-28, part 5), so no way
-/// back to one stands and the rail's Declare is never a link, whether a
-/// declaration is saved under the name or not. A person who is not an
-/// admin sees no linked mark.
+/// agent's. No screen writes a declaration now (the Planner's brief of
+/// 2026-11-28, part 5), so no way back to one stands, whether a declaration
+/// is saved under the name or not. No mark of the rail is a link, an
+/// admin's page no other: the register is named Register and nothing else
+/// (the operator's word of 2026-12-31).
 #[tokio::test]
 async fn the_agent_page_leads_on_to_record_and_links_no_retired_screen() {
     let Some(rig) = rig().await else {
@@ -950,12 +949,8 @@ async fn the_agent_page_leads_on_to_record_and_links_no_retired_screen() {
         let page = page_of(&ada).await;
         assert!(paragraph(&page, "next").is_some(), "{page}");
         assert!(paragraph(&page, "back").is_none(), "{page}");
-        assert_eq!(
-            rail_links(&page),
-            [("2 Provision".to_owned(), "/admin/agents".to_owned())],
-            "{page}"
-        );
-        assert_eq!(rail(&page).len(), 8, "every stage, linked or not: {page}");
+        assert!(rail_links(&page).is_empty(), "no stage is a screen: {page}");
+        assert_eq!(rail(&page).len(), 8, "{page}");
         assert!(!page.contains("/declarations"), "{page}");
         page
     };

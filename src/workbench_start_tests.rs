@@ -433,7 +433,7 @@ async fn a_press_over_what_moved_since_writes_nothing() {
         laid.version_id
     );
     assert!(held.contains(&column), "{column}: {held}");
-    assert!(!held.contains("Open its Prepare state page"), "{held}");
+    assert!(!held.contains("Open its Rows and install page"), "{held}");
     let (status, _, body) = press(&o, &setup, &shown, "p", "4242").await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("is not the one laid on it"), "{body}");

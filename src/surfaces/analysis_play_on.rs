@@ -49,6 +49,9 @@ const NOT_READ: &str = "Weaver Web does not know how this conversation began, so
 
 pub(super) const GONE: &str = "The save point that this conversation began on is no longer kept, so it cannot be played on. It can still be replayed.";
 
+/// Where the mark on it was not put, and may be at the next press.
+pub(super) const NOT_HELD: &str = "The agent was busy, so it could not be told to keep the save point that this conversation began on. It was not unloaded. Press again.";
+
 const NOT_LOADABLE: &str = "The agent can no longer load the save point that this conversation began on, so it cannot be played on. It can still be replayed.";
 
 /// The agent's own refusal, where the listing did not say it before.

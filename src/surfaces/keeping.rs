@@ -195,6 +195,8 @@ impl Pane {
             true => (m.pack_id, "the next pack".to_owned()),
             false => (m.pack_id, "a pack that is not made now".to_owned()),
         }));
+        let talks = store.play_marks().await?.into_iter();
+        packs.extend(talks.map(|m| (m.mark_id, "a conversation that is played on".to_owned())));
         let keep = kept.as_ref().and_then(|kept| kept.keep).map(u64::from);
         let wanted = asked.map(|n| {
             n.trim()

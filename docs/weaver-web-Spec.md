@@ -11250,9 +11250,10 @@ things of its own (`src/surfaces/analysis_play_on.rs`):
   last two nothing is asked, so no
   refusal is recorded of a thing that nobody asked. The ask is the person's, recorded as every
   listing is. **The agent's own refusal has its sentence too**, and the page does not offer the talk
-  again after it unless a listing names the save point. The unload that comes before a play-on
-  writes a save point of its own, and an agent that keeps only so many may remove the one that was
-  just listed for it. The agent's refusal tells that.
+  again after it unless a listing names the save point. **The unload that comes before a play-on
+  writes a save point of its own**, and an agent that keeps only so many could then remove the one
+  that was just listed. So the server marks that one first (section 7.13). An agent that takes no
+  mark may remove it, and its refusal tells that.
 - **The press takes the grants `replay` and `turn`**, and `unload` where the agent runs.
 - **The message goes only once the agent's `show` says `certified`.** The server asks for it after 3
   seconds, then less often, down to every 30 seconds. The message is then the person's own turn over
@@ -14852,6 +14853,21 @@ agent is not connected". Nothing is queued. It holds:
 - A button that asks the agent for its list again, for a person whose roles carry
   `list-save-points` too. For another who may keep, the page names that line as missing.
 
+**A talk that is played on holds the save point that it began on**, where the agent is unloaded
+first (`src/play_mark.rs`). The server marks it before that unload, under a number of its own in the
+form of a pack's, drawn for this one play-on. The number stands in a row (`trace.play_on_mark`,
+migration `0101`) before the agent is asked, so it is never `person`: a person's own mark on the
+same save point is another one, and stays. The page names it "a conversation that is played on".
+Where the agent answers that the save point is gone, nothing is unloaded and the page says so. The
+same holds where the mark surely does not stand and may at the next press: the agent did something
+else, or the ask never reached it. Where the agent takes no mark, or no more of them, the talk goes
+on without one, as before, and so it does where the answer was lost, since the mark may stand.
+**The mark is taken off when no such talk stands any more**: where nothing was begun, once a `show`
+that is newer than the talk says that no replay stands, or when the next talk is played on, which
+needs that none stands. The job behind the packs asks for that at each turn until the agent answers,
+once a turn of an agent that does not. A row whose talk was never told as begun is over two hours
+after it, or at the server's next start, once the agent has said that no replay stands.
+
 **The agent takes 100 marks, and every pack holds one**, so an agent whose packs nobody deletes
 comes to that bound. A pack that gets no mark is not made, its runs stay loose, and the page says
 why.
@@ -15039,6 +15055,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-seal-of-the-next-pack-is-marked-ahead
+
+node: web-the-save-point-of-a-played-on-talk-is-held
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-save-point-of-a-played-on-talk-is-held
 
 node: web-a-pack-is-deleted-whole-by-a-person
 kind: assertion
@@ -18951,6 +18975,7 @@ ran.
 | what an agent keeps of its save points is said before it is asked: how many go at most with a smaller number, and who marked each one; a person sets the number and a person's mark alone, the page draws the agent's last answer with its time, and an agent that takes no such ask, or is away, is asked nothing (section 7.13) | perturbations: in `src/keeping_tests.rs` `a_person_sets_what_the_agent_keeps`, `an_agent_without_the_ask_is_asked_nothing` and `the_page_says_no_more_than_is_so`, each naming its perturbations |
 | a pack's mark stands only where the agent's answer is the state with it: a save point that is gone and an agent with no room end the try, whatever leaves it unknown is asked again, and the server's ask is its own in the audit and no person's (section 7.13) | perturbations: in `src/keeping_tests.rs` `the_server_marks_for_a_pack`, and in `src/link/keeping.rs` `an_answer_is_the_state_after_the_ask`, each naming its perturbations |
 | the packs are looked after behind the catch: one in the making is gone on with and waits a day for its agent's admin and no longer, the mark of one that is gone or was not made is asked off until the agent answers, the loose files go seven days after the seal of a pack that is sealed and whole, one whole pack is read each hour, and no pack or agent holds up the others (section 7.13) | perturbations: in `src/packing_tests.rs` `a_pack_waits_a_day_for_the_agent_and_no_longer`, `an_agent_that_does_not_answer_is_asked_once_a_turn`, `the_loose_files_go_after_seven_days`, `one_whole_pack_is_read_each_hour` and `no_loose_file_goes_for_a_pack_that_was_changed`, and in `src/pack_ahead_tests.rs` `a_retired_agent_is_asked_for_no_mark`, each naming its perturbations |
+| the save point of a talk that is played on is held through the unload before it: marked first, under a number that is never a person's and that a row names before the agent is asked, and let go only where nothing was begun or the agent says that no such talk stands, asked again until it answers (section 7.13) | perturbations: in `src/play_on_tests.rs` `a_played_on_talk_holds_its_save_point`, naming its perturbations |
 | a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
 | a pack is deleted whole by an `operator` holder, in the admin writes' order and only once they were told what goes with it: from its first step no reader opens it and its runs are dropped ones, a stop after any step is gone on with at the next start, which reports no loss and sets no feed back below what was deleted, and a pack whose file is missing is said, raises `pack_missing` and can be deleted too (section 7.13) | perturbations in `src/packs_tests.rs`: `a_pack_is_deleted_once_its_person_was_told`, `a_stop_in_a_deletion_is_gone_on_with`, `a_grant_that_ended_deletes_no_pack`, `a_missing_pack_is_said_and_can_be_deleted`, `a_pack_goes_only_as_its_person_was_told` and `a_deleted_packs_last_line_is_held_at_the_start`; and in `src/analysis_plan_tests.rs` `what_a_later_conversation_needs_is_said_before_it_goes` and `a_conversation_that_begins_after_the_question_stops_the_drop`, each naming its own |

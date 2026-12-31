@@ -20,8 +20,10 @@ use futures::future::BoxFuture;
 use tokio::sync::watch;
 
 use crate::alerting::Alerts;
+use crate::link::listener::Listener;
 use crate::pack_ahead::{self, Ahead};
 use crate::packing::{self, Found, Keeper, Kept, LOOSE_STAY, Made, Pace};
+use crate::play_mark;
 use crate::store::pack::{PackRow, PackState};
 use crate::store::{AgentId, Store};
 
@@ -97,11 +99,14 @@ fn within_the_hour(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
 }
 
 impl Job {
-    /// **The server's task**, until the server stops.
-    pub async fn run(self) {
+    /// **The server's task**, until the server stops. At each turn it lifts the
+    /// marks of played-on talks too, over `link`.
+    pub async fn run(self, link: Listener) {
         let mut stopping = self.stopping.clone();
+        let since = Utc::now();
         loop {
             self.turn(Utc::now(), packing::PACE).await;
+            play_mark::lift(&self.store, &link, since).await;
             let stop = stopping.wait_for(|stop| *stop);
             if tokio::time::timeout(EVERY, stop).await.is_ok() {
                 return;

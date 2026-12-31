@@ -19,14 +19,20 @@ use crate::analysis_tab_tests::{chained, holds, lacks, laid, page, talk_laid, tu
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, Position, ToClient, TurnFault, capability};
+use crate::link::frames::{
+    FromClient, Position, Principal, ToClient, TurnFault, VerbFault, capability,
+};
+use crate::link::keeping::Said;
 use crate::link::listener::{AskPoint, Listener};
+use crate::link::prompt_box::SavePoints;
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
+use crate::play_mark::lift;
 use crate::replay_ask::Named;
 use crate::replay_ask_tests::{next, says};
 use crate::replay_page_tests::get;
 use crate::store::AgentId;
+use crate::store::play_mark::MarkRow;
 use crate::surfaces::holds_talk;
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, dial_gate, operated_saying, records, take_turn};
@@ -164,7 +170,17 @@ async fn pressed(o: &mut Operated) -> (u64, Value, Vec<u8>) {
     shows(o, Value::Null).await;
     let (status, _, said) = press.await.unwrap();
     assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
-    match next(o).await {
+    let mut first = next(o).await;
+    // Where the agent keeps save points, this one is marked first.
+    if let ToClient::KeepSavePoints { id, mark, .. } = &first {
+        let mark = mark.as_ref().expect("a mark is put");
+        assert!(mark.owner.starts_with("tp-"), "{mark:?}");
+        let marks = json!([mark]);
+        let kept = json!({"kind": "save_points_kept", "keep": 10, "marks": marks});
+        says(o, *id, Ok(answer("keep-save-points", kept, 0))).await;
+        first = next(o).await;
+    }
+    match first {
         ToClient::Verb { id, verb, .. } if verb == "unload" => {
             says(o, id, Ok(answer("unload", json!({"kind": "left"}), 0))).await;
         }
@@ -1137,5 +1153,227 @@ async fn a_marks_answer_offers_no_message_that_nobody_wrote() {
         // the column comes back all the same.
         assert_eq!(status == StatusCode::OK, offers, "{column}");
         assert_eq!(has(&column), offers, "{column}");
+    }
+}
+
+/// **A talk that is played on holds the save point it began on** through the
+/// unload before it, by a mark whose number is never a person's. The mark
+/// stays while that talk stands and goes once the agent says that none does,
+/// or where nothing was begun. A lift with no answer is asked again. Where the
+/// save point is gone, nothing is unloaded.
+///
+/// Perturbations: unload before the mark is asked; mark as a person's; lift
+/// while the talk stands, or one that is just being begun, or by a word that is
+/// older than the talk; take a lift with no
+/// answer for one that is done; unload where the save point is gone, or where
+/// the agent did something else; or leave the marks before a talk as they are.
+///
+/// conforms: web-the-save-point-of-a-played-on-talk-is-held
+#[tokio::test]
+async fn a_played_on_talk_holds_its_save_point() {
+    if installed("a_played_on_talk_holds_its_save_point").is_none() {
+        return;
+    }
+    let lines = ["show", "replay", "unload", "load", "keep-save-points"];
+    let states = [
+        capability::REPLAY,
+        capability::PLAY_ON,
+        capability::PROMPT,
+        capability::KEEP,
+    ];
+    let Some(mut o) = operated_saying(&lines, &states).await else {
+        return;
+    };
+    talk_laid(&o).await;
+    laid(&o, 3, THIRD, &over_a_save_point(), "").await;
+    let own = "ab".repeat(32);
+    let began =
+        "UPDATE trace.run SET load_line = run_n + 1, from_save_point = $2 WHERE run_id = $1";
+    let began = sqlx::query(began).bind(THIRD).bind(&own);
+    began.execute(&o.rig.store().pool).await.unwrap();
+    let started = chrono::Utc::now() - chrono::TimeDelta::hours(1);
+
+    // The agent refuses the talk: its mark goes at the next look.
+    let (ask, ..) = pressed(&mut o).await;
+    let begins = marks(&o).await;
+    assert_eq!(begins.len(), 1, "{begins:?}");
+    assert_eq!((begins[0].stands, begins[0].over), (None, false));
+    lift(o.rig.store(), &o.rig.listener, started).await;
+    asks_nothing(&mut o).await;
+    says(
+        &mut o,
+        ask,
+        Ok(answer("replay", json!({"kind": "io_error"}), 1)),
+    )
+    .await;
+    // Known though the `show` after it has no answer yet.
+    let over = rows_until(&o, |rows| rows[0].over).await;
+    shows(&mut o, Value::Null).await;
+    let first = over[0].mark_id.clone();
+    let looks = lifting(&o, started);
+    let lost = lifted(&mut o, &first, &own).await;
+    let fault = json!({"kind": "invocation_in_flight"});
+    says(&mut o, lost, Ok(answer("keep-save-points", fault, 1))).await;
+    looks.await.unwrap();
+    assert_eq!(marks(&o).await, over);
+    let looks = lifting(&o, started);
+    let id = lifted(&mut o, &first, &own).await;
+    let person = json!([{"save_point": own, "owner": "person"}]);
+    let kept = json!({"kind": "save_points_kept", "keep": 10, "marks": person});
+    says(&mut o, id, Ok(answer("keep-save-points", kept.clone(), 0))).await;
+    looks.await.unwrap();
+    assert_eq!(marks(&o).await, []);
+
+    // One that is taken keeps its mark while it stands.
+    taken(&mut o).await;
+    let stood = rows_until(&o, |rows| rows[0].stands.is_some()).await;
+    // What the agent said last is older than this talk.
+    lift(o.rig.store(), &o.rig.listener, started).await;
+    assert_eq!(marks(&o).await, stood);
+    let second = stood[0].mark_id.clone();
+    assert_ne!(first, second);
+    shows(&mut o, stands(0, Value::Null)).await;
+    let line = json!({"name": "0001-20261201T100000Z.save-point", "sha256": own, "ordinal": 1,
+        "taken": "2026-12-01T10:00:00Z", "how": "published", "prompt": null, "loadable": true,
+        "marks": [second]});
+    let listed = json!({"kind": "save_points", "keep": 10, "cut": false, "lines": [line]});
+    let listed = Said::Listed(SavePoints::of(&listed).unwrap());
+    let agent: AgentId = o.karl.parse().unwrap();
+    let said = o.rig.store().points_said(&agent, &listed);
+    said.await.unwrap();
+    let to = format!("/agents/{}/trace/store", o.karl);
+    let (_, page) = get(&o, &to, &o.bea_session).await;
+    let named = "<td>a conversation that is played on</td>";
+    assert!(page.contains(named), "{page}");
+    lift(o.rig.store(), &o.rig.listener, started).await;
+    assert_eq!(marks(&o).await, stood);
+
+    // The next frame is the talk's own `show`, and no lift.
+    shows(&mut o, Value::Null).await;
+    let within = tokio::time::Instant::now() + Duration::from_secs(10);
+    let seen = o.rig.listener.replays_seen();
+    while seen.borrow().get(&agent).map(|seen| &seen.replay) != Some(&Named::None) {
+        assert!(tokio::time::Instant::now() < within);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let looks = lifting(&o, started);
+    let id = lifted(&mut o, &second, &own).await;
+    says(&mut o, id, Ok(answer("keep-save-points", kept, 0))).await;
+    looks.await.unwrap();
+    assert_eq!(marks(&o).await, []);
+
+    // One that a server before this one began is over as well.
+    let store = o.rig.store();
+    let left = "tp-00000000000000aa";
+    store
+        .begin_play_mark(left, &agent, &o.bea, &own)
+        .await
+        .unwrap();
+    lift(store, &o.rig.listener, started).await;
+    assert_eq!(marks(&o).await.len(), 1);
+    // Taken since the agent's last word, which tells nothing of it.
+    store.play_mark_stands(left).await.unwrap();
+    lift(store, &o.rig.listener, started).await;
+    assert!(!marks(&o).await[0].over);
+    let looks = lifting(&o, chrono::Utc::now());
+    let id = lifted(&mut o, left, &own).await;
+    let none = json!({"kind": "save_points_kept", "keep": 10, "marks": []});
+    says(&mut o, id, Ok(answer("keep-save-points", none, 0))).await;
+    looks.await.unwrap();
+
+    // The agent does something else, or the save point is gone: it is not
+    // unloaded for the talk.
+    let busy = json!({"kind": "invocation_in_flight"});
+    let gone = json!({"kind": "save_point_not_here", "save_point": own});
+    for (says_so, told) in [
+        (
+            Ok(answer("keep-save-points", busy, 1)),
+            "It was not unloaded.",
+        ),
+        (Err(VerbFault::BUSY), "It was not unloaded."),
+        (
+            Ok(answer("keep-save-points", gone, 0)),
+            "so it cannot be played on",
+        ),
+    ] {
+        let id = presses(&mut o).await;
+        says(&mut o, id, says_so).await;
+        until(&o, told).await;
+        asks_nothing(&mut o).await;
+    }
+    // Each was over at once, and a talk that is played on next ends any other.
+    let store = o.rig.store();
+    for number in ["tp-00000000000000ab", "tp-00000000000000ac"] {
+        let begun = store.begin_play_mark(number, &agent, &o.bea, &own).await;
+        begun.unwrap();
+        let rows = marks(&o).await;
+        assert!(rows.len() > 3, "{rows:?}");
+        assert!(
+            rows.iter().all(|m| m.over != (m.mark_id == number)),
+            "{rows:?}"
+        );
+    }
+}
+
+/// bea presses to play on, and the agent is asked for the mark.
+async fn presses(o: &mut Operated) -> u64 {
+    let (app, session) = (o.rig.app.clone(), o.bea_session.clone());
+    let to = format!("/workbench/analysis/{}/replay", o.karl);
+    let fields = form(&[
+        ("run", THIRD),
+        ("turn", "t-1"),
+        ("on", "yes"),
+        ("act", "replay"),
+        ("unloads", "yes"),
+        ("words", NEW),
+    ]);
+    let press =
+        tokio::spawn(async move { send_as(&app, "POST", &to, Some(fields), &session).await });
+    shows(o, Value::Null).await;
+    assert_eq!(press.await.unwrap().0, StatusCode::SEE_OTHER);
+    match next(o).await {
+        ToClient::KeepSavePoints { id, .. } => id,
+        other => panic!("the mark is due: {other:?}"),
+    }
+}
+
+/// The marks of played-on talks that are not off.
+async fn marks(o: &Operated) -> Vec<MarkRow> {
+    o.rig.store().play_marks().await.unwrap()
+}
+
+/// Those marks once `is` holds of them, within ten seconds.
+async fn rows_until(o: &Operated, is: impl Fn(&[MarkRow]) -> bool) -> Vec<MarkRow> {
+    let within = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let rows = marks(o).await;
+        if is(&rows) {
+            return rows;
+        }
+        assert!(tokio::time::Instant::now() < within, "{rows:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The server's look at them, beside which the agent answers.
+fn lifting(o: &Operated, since: chrono::DateTime<chrono::Utc>) -> tokio::task::JoinHandle<()> {
+    let (store, asker) = (o.rig.store().clone(), o.rig.listener.clone());
+    tokio::spawn(async move { lift(&store, &asker, since).await })
+}
+
+/// The server asks for the lift of `number` on `save_point`, and of no other.
+async fn lifted(o: &mut Operated, number: &str, save_point: &str) -> u64 {
+    match next(o).await {
+        ToClient::KeepSavePoints {
+            id,
+            principal: Principal::Server,
+            keep: None,
+            mark: None,
+            unmark: Some(mark),
+        } => {
+            assert_eq!((&*mark.owner, &*mark.save_point), (number, save_point));
+            id
+        }
+        other => panic!("a lift is due: {other:?}"),
     }
 }

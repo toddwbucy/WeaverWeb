@@ -19,12 +19,16 @@ use crate::analysis_tab_tests::{chained, holds, lacks, laid, page, talk_laid, tu
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, ToClient, TurnFault, capability};
-use crate::link::listener::AskPoint;
+use crate::link::frames::{FromClient, Position, ToClient, TurnFault, capability};
+use crate::link::listener::{AskPoint, Listener};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
+use crate::replay_ask::Named;
 use crate::replay_ask_tests::{next, says};
 use crate::replay_page_tests::get;
+use crate::store::AgentId;
+use crate::surfaces::holds_talk;
+use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, dial_gate, operated_saying, records, take_turn};
 
 const LINES: [&str; 4] = ["show", "replay", "unload", "load"];
@@ -489,6 +493,78 @@ async fn a_message_goes_into_no_other_talk() {
         assert!(page.contains(NEW), "{run}: {page}");
         assert!(page.contains("not sent"), "{run}: {page}");
     }
+}
+
+/// **Whoever holds the agents' last word of a replay waits for no other lock**:
+/// a turn's frame holds the two others while it reads that word, so the two
+/// would wait for each other for ever, and every page with them.
+///
+/// Perturbations: take the run's name from inside the change of the word, or
+/// ask for the wait while the word is read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agents_last_word_is_never_held_over_another_lock() {
+    let Some(mut o) = operated_saying(&LINES, &BOTH).await else {
+        return;
+    };
+    let (listener, agent): (_, AgentId) = (o.rig.listener.clone(), o.karl.parse().unwrap());
+    let (asks, of) = (listener.clone(), agent.clone());
+    let heard = tokio::spawn(async move { asks.verb(&of, "show").await });
+    shows(&mut o, stands(1, json!({"kind": "certified"}))).await;
+    assert!(heard.await.unwrap().is_ok());
+
+    let held = listener.holds_the_waits();
+    let (asks, of) = (listener.clone(), agent.clone());
+    let page = std::thread::spawn(move || holds_talk(&asks, &of));
+    let free = stays_free(&listener, &agent);
+    drop(held);
+    assert!(free, "a page kept the word while it waited");
+    assert!(!page.join().unwrap());
+
+    let run = format!("{THIRD}-play-on");
+    let raw = json!({"kind": "unload", "run": run, "wall_ms": 1, "payload": {}});
+    let event = TraceEvent {
+        seq: 1,
+        mark: None,
+        run: Some(run),
+        turn: None,
+        kind: Some("unload".into()),
+        raw,
+        replayed: false,
+    };
+    let position = Position {
+        generation: "g-1".into(),
+        offset: 100,
+        digest: "d".into(),
+    };
+    let unload = FromClient::Event {
+        position,
+        replayed: false,
+        event,
+    };
+    let held = listener.holds_the_names();
+    o.admin_con.send(unload).await;
+    let free = stays_free(&listener, &agent);
+    drop(held);
+    assert!(free, "an unload kept the word while it waited");
+    while !matches!(o.admin_con.recv().await, Some(ToClient::Ack { .. })) {}
+    assert_eq!(listener.run_loaded(&agent), None);
+    let said = listener.replays_seen().borrow()[&agent].replay.clone();
+    assert_eq!(said, Named::None);
+}
+
+/// Whether the word of `agent` can be written all through half a second. The
+/// one who writes has a thread of its own, since it may never come back.
+fn stays_free(listener: &Listener, agent: &AgentId) -> bool {
+    let (tells, told) = std::sync::mpsc::channel();
+    let (listener, agent) = (listener.clone(), agent.clone());
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            listener.age_replay_word(&agent, Duration::ZERO);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = tells.send(());
+    });
+    told.recv_timeout(Duration::from_secs(10)).is_ok()
 }
 
 /// **A message that the agent refused is told on the page that sent it**, which

@@ -22,6 +22,8 @@ mod analysis_press;
 pub mod analysis_replay;
 mod analysis_replayed;
 mod analysis_replaying;
+#[cfg(all(test, feature = "passkeys"))]
+pub(crate) use analysis_replaying::holds_talk;
 mod analysis_turn;
 pub mod app_prompt;
 pub mod ask;

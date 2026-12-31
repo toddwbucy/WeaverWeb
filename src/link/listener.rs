@@ -2743,6 +2743,10 @@ struct Inner {
     /// alone: the admission's `show` says it anew after a restart.
     replays_seen: watch::Sender<HashMap<AgentId, crate::replay_ask::Seen>>,
     /// The run that each agent has loaded, by its last word, in memory alone.
+    ///
+    /// **Three locks have one order**: `first_waits`, then `runs`, then
+    /// `replays_seen`. A turn's frame is judged under all three, so whoever
+    /// holds a later one never waits for an earlier one.
     runs: Mutex<HashMap<AgentId, RunWord>>,
     /// The agents whose talk plays on and whose first message has not gone.
     first_waits: Mutex<HashMap<AgentId, usize>>,
@@ -4281,6 +4285,18 @@ impl Listener {
                 c.asks.lock().unwrap().len(),
             )
         })
+    }
+
+    /// The locks that come before that of the agents' last word of a replay,
+    /// held for as long as what is given here is kept.
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn holds_the_waits(&self) -> impl Sized + '_ {
+        self.inner.first_waits.lock().unwrap()
+    }
+
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn holds_the_names(&self) -> impl Sized + '_ {
+        self.inner.runs.lock().unwrap()
     }
 
     /// What the agent last said of a replay, taken to be `by` older.
@@ -12259,7 +12275,10 @@ impl Inner {
         // line of an earlier run, landed late, says nothing of the one that
         // stands.
         if kind.as_deref() == Some("unload") && !own && !behind {
-            self.replays_seen.send_if_modified(|all| {
+            // The run's name and the replay end in one step, so no message is
+            // judged between the two. The lock of the names comes first.
+            let mut runs = self.runs.lock().unwrap();
+            let ended = self.replays_seen.send_if_modified(|all| {
                 let before = all.get(agent);
                 if !before.is_none_or(|seen| seen.unloaded_with(event.run.as_deref())) {
                     return false;
@@ -12267,9 +12286,11 @@ impl Inner {
                 let none = crate::replay_ask::Named::None;
                 let seen = crate::replay_ask::Seen::after(before, none, None);
                 all.insert(agent.clone(), seen);
-                self.run_is(agent, None);
                 true
             });
+            if ended && let Some(of) = runs.get_mut(agent) {
+                of.named = None;
+            }
         }
         if !own && !behind {
             self.told_of_replay(agent, &event);

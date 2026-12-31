@@ -802,10 +802,10 @@ pub(super) fn to_play_on(id: &AgentId, run: &str, turn: &str) -> Option<String> 
 
 /// **Whether a replay holds the agent from talk**, by the agent's own last word:
 /// any but one that plays on, was fed whole and has its first message.
-pub(super) fn holds_talk(asker: &Listener, id: &AgentId) -> bool {
-    let seen = asker.replays_seen();
-    let seen = seen.borrow();
-    seen.get(id).is_some_and(|seen| match &seen.replay {
+pub(crate) fn holds_talk(asker: &Listener, id: &AgentId) -> bool {
+    // A copy, since the wait has a lock that comes before the word's.
+    let said = asker.replays_seen().borrow().get(id).cloned();
+    said.is_some_and(|said| match &said.replay {
         Named::None => false,
         Named::Stands(stands) => !stands.talks() || asker.waits_first(id),
         Named::Unread => true,

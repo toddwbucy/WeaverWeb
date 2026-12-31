@@ -591,7 +591,8 @@ pub(super) struct Later {
 /// so there is nothing to say.
 ///
 /// `looked` takes all that this was read from, so that the drop sees what began
-/// since: also where the program gives no answer, which the person is told.
+/// since: also where the program gives no answer, which the person is told, and
+/// where there is none here, which nobody is told.
 pub(super) async fn stand_under(
     store: &Store,
     seams: &Seams,
@@ -684,10 +685,7 @@ pub(super) async fn stand_under(
         .program
         .ask_of(&["chat"], records.collect(), &["--brief"], None);
     let answer = match asked.await {
-        Err(Failed::NotHere) => {
-            *looked = None;
-            return Ok(Later::default());
-        }
+        Err(Failed::NotHere) => return Ok(Later::default()),
         answer => answer?,
     };
     let between = answer.of::<Between>("between")?;

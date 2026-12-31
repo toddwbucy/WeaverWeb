@@ -85,6 +85,17 @@ pub(super) fn window(lab: &Lab, id: &AgentId) -> Vec<TraceEvent> {
         .unwrap_or_default()
 }
 
+/// **The window holds just the records `expected`**, waited for: a lifecycle
+/// event enters it after its landing on the row, so one that reads the row first
+/// may be there before it.
+pub(super) async fn window_holds(lab: &Lab, id: &AgentId, expected: &[u64]) {
+    let until = tokio::time::Instant::now() + SOON;
+    while ns(&window(lab, id)) != expected && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(ns(&window(lab, id)), expected);
+}
+
 /// The `n` of every relayed record, in window order.
 pub(super) fn ns(events: &[TraceEvent]) -> Vec<u64> {
     events
@@ -516,8 +527,8 @@ async fn a_server_restart_bounds_its_backfill_at_the_length() {
         })
         .await;
     assert_eq!(row.state_source.as_deref(), Some("event"), "{row:?}");
+    window_holds(&lab, &id, &[26, 27, 28, 29, 30, 31]).await;
     let second = window(&lab, &id);
-    assert_eq!(ns(&second), [26, 27, 28, 29, 30, 31]);
     assert_eq!(
         verdicts(&second),
         [
@@ -1754,7 +1765,7 @@ async fn a_record_completed_after_the_size_read_is_live() {
         })
         .await;
     assert_eq!(row.state_source.as_deref(), Some("event"), "{row:?}");
-    assert_eq!(ns(&window(&lab, &id)), [1, 2]);
+    window_holds(&lab, &id, &[1, 2]).await;
     assert_eq!(verdicts(&window(&lab, &id)), [(1, true), (2, false)]);
     assert!(marks(&window(&lab, &id)).is_empty());
     con.stop().await;
@@ -1841,7 +1852,7 @@ async fn an_opening_at_the_length_is_admitted_with_nothing_read() {
         a.load_state.as_deref() == Some("idle")
     })
     .await;
-    assert_eq!(ns(&window(&lab, &id)), [1, 2, 3, 4]);
+    window_holds(&lab, &id, &[1, 2, 3, 4]).await;
     assert!(marks(&window(&lab, &id)).is_empty());
     assert_eq!(con.status().admissions, 1);
     con.stop().await;

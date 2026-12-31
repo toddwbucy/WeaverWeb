@@ -58,17 +58,17 @@ impl Line {
         let says = match (row.state, &row.deletion) {
             (PackState::Making, _) => "being made".to_owned(),
             (PackState::Missing, _) => format!(
-                "missing since {}: its file is not in the trace store, or is another one. Put it back.",
+                "missing since {}: its file is not in the trace store, is another one or cannot be read. Put it back.",
                 row.missing_since.map(when).unwrap_or_default()
             ),
             (PackState::Deleting, Some(d)) => {
                 format!("being deleted, asked by {by} at {}", when(d.since))
             }
             (PackState::Deleted, Some(d)) => {
-                let kept = match d.mark_off {
+                let kept = match row.mark_off {
                     Some(_) => "",
                     None => {
-                        " The agent still keeps its save point. Letting go of that needs a newer agent."
+                        " The agent still keeps its save point. Weaver Web asks it to let go of that, until it answers."
                     }
                 };
                 format!(

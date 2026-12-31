@@ -6,9 +6,10 @@
 //! after any step leaves what the next [`go_on`] finishes or takes back, and
 //! the loose files stand until seven days after the seal ([`free`]).
 //!
-//! Nothing makes a pack yet but the tests: the job that chooses the runs, and the
-//! ask of admin that [`Keeper`] stands for, are acts of their own. The start's
-//! look ([`at_start`]) and a person's deletion ([`delete`]) are the server's.
+//! Nothing begins a pack yet but the tests: the choice of the runs is an act of
+//! its own. What goes on with one, and looks after those that stand, is the
+//! server's own work ([`crate::pack_job`]). [`Keeper`] is the ask of admin
+//! ([`crate::link::keeping`]).
 //!
 //! What is read here is a trace's text, which enters no log line, no error and
 //! no reason (Spec 6.6).
@@ -696,8 +697,11 @@ pub const LOOSE_STAY: chrono::TimeDelta = chrono::TimeDelta::days(7);
 /// What a look at a sealed pack found, for the server's log and its alerts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    /// Its file is there, or it is being made.
+    /// Its file is there by its length, or nothing could be read now: another
+    /// is at this agent's packs, or the server stops.
     AsBefore,
+    /// It was read whole and is the one that was sealed.
+    Whole,
     /// Its file was missing and is there again.
     Back,
     /// Its file is not there or is another, and so are its runs.
@@ -705,6 +709,19 @@ pub enum Found {
     /// Its file is not there or is another, and its runs are read from their
     /// loose files.
     LooseAgain,
+}
+
+/// **Whether the file is the pack that was sealed**, by all its bytes. One that
+/// is not there is not, and neither is one that the drive does not give back.
+fn is_sealed(place: &Path, sealed: &(String, u64), step: pack::Step) -> io::Result<bool> {
+    match digest_of(place, step) {
+        Ok(found) => Ok(found.as_ref() == Some(sealed)),
+        Err(e) if is_stop(&e) => Err(e),
+        Err(e) => {
+            tracing::error!("a pack could not be read: {e}");
+            Ok(false)
+        }
+    }
 }
 
 /// The SHA-256 and the length of a file, none where it is not there.
@@ -727,12 +744,13 @@ fn lock_there(files: &Files) -> io::Result<Result<Option<Lock>, ()>> {
     }
 }
 
-/// **The start's look at one pack** (Spec 7.13): is its file there, at its
-/// length? Only where it is not, or was missing, is anything read whole.
+/// **A look at one pack** (Spec 7.13): is its file there, at its length? Only
+/// where it is not, or was missing, or `whole` is asked, is anything read whole.
 pub async fn look(
     store: &Store,
     dir: &Path,
     row: &crate::store::pack::PackRow,
+    whole: bool,
     pace: Pace,
     stopping: &watch::Receiver<bool>,
 ) -> anyhow::Result<Found> {
@@ -750,7 +768,7 @@ pub async fn look(
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    if length == Some(*bytes) && row.state == PackState::Sealed {
+    if !whole && length == Some(*bytes) && row.state == PackState::Sealed {
         return Ok(Found::AsBefore);
     }
     let runs = store.packed_as(&row.pack_id).await?;
@@ -760,7 +778,7 @@ pub async fn look(
     let read = tokio::task::spawn_blocking(move || -> io::Result<(bool, bool)> {
         let _held = held;
         let mut step = step(pace, stopping);
-        if length == Some(whole.1) && digest_of(&place, &mut step)?.as_ref() == Some(&whole) {
+        if length == Some(whole.1) && is_sealed(&place, &whole, &mut step)? {
             return Ok((true, false));
         }
         for run in runs.iter().filter(|run| run.length > 0) {
@@ -779,8 +797,8 @@ pub async fn look(
         read => read?,
     };
     if there {
-        store.pack_is_there(&row.pack_id, true).await?;
-        return Ok(Found::Back);
+        let news = store.pack_is_there(&row.pack_id, true).await?;
+        return Ok(if news { Found::Back } else { Found::Whole });
     }
     let why = "its file was gone or was another, and its runs' own files were there";
     let remove = || files.remove_all(true);
@@ -821,7 +839,7 @@ pub async fn free(
     let done = tokio::task::spawn_blocking(move || -> io::Result<bool> {
         let _held = held;
         let mut step = step(pace, stopping);
-        if digest_of(&place, &mut step)? != Some((sha256, bytes)) {
+        if !is_sealed(&place, &(sha256, bytes), &mut step)? {
             return Ok(false);
         }
         for run in &runs {
@@ -917,9 +935,10 @@ pub(crate) async fn remove_files(store: &Store, dir: &Path, pack_id: &str) -> an
 }
 
 /// **Step 4 of a deletion**: the agent lets go of the save point that the pack
-/// ended at. Answers whether it did now.
+/// ended at. So it does for a pack that was not made, whose mark may stand where
+/// the answer to it was lost. Answers whether it did now.
 pub async fn unmark(store: &Store, keeper: &dyn Keeper, row: &PackRow) -> anyhow::Result<bool> {
-    if row.state != PackState::Deleted {
+    if !matches!(row.state, PackState::Deleted | PackState::NotMade) {
         return Ok(false);
     }
     let agent: AgentId = row
@@ -960,18 +979,28 @@ pub(crate) async fn at_start(
             }
             continue;
         }
-        match look(store, dir, &row, pace, stopping).await {
-            Ok(Found::AsBefore) => {}
-            Ok(Found::Back) => tracing::info!("{name}: its file is there again"),
-            Ok(Found::LooseAgain) => tracing::warn!(
-                "{name}: its file was gone or was another, and its runs are read from their own files"
-            ),
-            Ok(Found::Missing) => {
-                tracing::error!("{name}: its file is not there, or is another");
-                missing(alerts, &row);
-            }
-            Err(e) => tracing::error!("{name}: it could not be looked at: {e:#}"),
+        say(
+            alerts,
+            &row,
+            look(store, dir, &row, false, pace, stopping).await,
+        );
+    }
+}
+
+/// What a look at a pack found, for the log and as an alert.
+pub(crate) fn say(alerts: &Alerts, row: &PackRow, found: anyhow::Result<Found>) {
+    let name = format!("{}: pack {} ({})", row.agent_id, row.count, row.pack_id);
+    match found {
+        Ok(Found::AsBefore | Found::Whole) => {}
+        Ok(Found::Back) => tracing::info!("{name}: its file is there again"),
+        Ok(Found::LooseAgain) => tracing::warn!(
+            "{name}: its file was gone or was another, and its runs are read from their own files"
+        ),
+        Ok(Found::Missing) => {
+            tracing::error!("{name}: its file is not there, is another or cannot be read");
+            missing(alerts, row);
         }
+        Err(e) => tracing::error!("{name}: it could not be looked at: {e:#}"),
     }
 }
 
@@ -988,7 +1017,7 @@ fn missing(alerts: &Alerts, row: &PackRow) {
             subject: row.pack_id.clone(),
             summary: format!("Pack {} of old traces is missing", row.count),
             detail: format!(
-                "The file of pack {} is not in the trace store, or it is another file. The conversations in it cannot be read. Put {}.tar back into this agent's folder of packs, and start Weaver Web again. Nothing was deleted.",
+                "The file of pack {} is not in the trace store, is another file or cannot be read. The conversations in it cannot be read. Put {}.tar back into this agent's folder of packs, and start Weaver Web again. Nothing was deleted.",
                 row.count, row.pack_id
             ),
             first: None,

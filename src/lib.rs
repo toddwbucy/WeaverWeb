@@ -155,6 +155,8 @@ mod model_pull_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod navigation_tests;
 pub mod pack;
+/// The server's own work at the packs that stand (Spec 7.13).
+pub mod pack_job;
 #[cfg(test)]
 mod pack_tests;
 pub mod packing;

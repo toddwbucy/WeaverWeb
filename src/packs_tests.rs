@@ -309,7 +309,7 @@ async fn a_pack_is_deleted_once_its_person_was_told() {
     let page = p.page(&o.bea_session).await;
     for says in [
         "deleted by bea at ",
-        "Letting go of that needs a newer agent.",
+        "Weaver Web asks it to let go of that, until it answers.",
         "deleted with pack 1 by bea at ",
     ] {
         assert!(page.contains(says), "{says}: {page}");
@@ -321,7 +321,7 @@ async fn a_pack_is_deleted_once_its_person_was_told() {
     // Step 4: the mark at the agent goes once, when the agent says so.
     let (away, there) = (Agent::that(Kept::Away), Agent::that(Kept::Stands));
     assert!(!unmark(store, &away, &p.row().await).await.unwrap());
-    assert_eq!(p.row().await.deletion.unwrap().mark_off, None);
+    assert_eq!(p.row().await.mark_off, None);
     assert!(unmark(store, &there, &p.row().await).await.unwrap());
     assert!(!unmark(store, &there, &p.row().await).await.unwrap());
     let (asked, lets_go) = (
@@ -381,10 +381,10 @@ async fn a_stop_in_a_deletion_is_gone_on_with() {
         // Nobody else touches a pack that is being deleted.
         let going = watch::channel(false).0;
         let (dir, row) = (o.rig.trace_store(), p.row().await);
-        look(store, &dir, &row, FULL, &going.subscribe())
+        look(store, &dir, &row, false, FULL, &going.subscribe())
             .await
             .unwrap();
-        let found = look(store, &dir, &before, FULL, &going.subscribe()).await;
+        let found = look(store, &dir, &before, false, FULL, &going.subscribe()).await;
         assert_eq!(found.unwrap(), Found::AsBefore);
         assert_eq!(p.row().await, row);
         assert_eq!(p.first_step().await.0, Deleting::NotStanding);
@@ -446,7 +446,7 @@ async fn a_missing_pack_is_said_and_can_be_deleted() {
     let page = p.page(&o.bea_session).await;
     for says in [
         "missing since ",
-        "or is another one. Put it back.",
+        "is another one or cannot be read. Put it back.",
         "lost with pack 1, missing since ",
     ] {
         assert!(page.contains(says), "{says}: {page}");

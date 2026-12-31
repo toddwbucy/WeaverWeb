@@ -14576,9 +14576,34 @@ the start sets the pack to "not made" and the runs are loose again, also where s
 and a copy brought them back. The same holds for a pack whose file is another than the one sealed,
 and that file is removed.
 
-**One job in the server makes packs**, for all agents, one pack at a time. It wakes at the start,
-after an `unload` is stored, and once an hour. It reads and writes at low speed, and stops at once
-when the server stops. The catch never waits for it. In the audit it is the principal `server` by
+**One job in the server does the work behind the packs** (`src/pack_job.rs`), for all agents, one
+pack at a time. It wakes at the start and every ten minutes. It reads and writes at low speed, and
+stops at once when the server stops. The catch never waits for it. At each turn it does these, and a
+fault at one pack is a line of the log that holds up no other:
+
+- **It goes on with a pack that is being made.**
+- **It takes off the mark of a pack that is deleted, and of one that was not made**, since the
+  agent may have put that mark and the answer was lost. It asks again until the agent answers, and
+  the row then says so (`mark_off_at`).
+- **It does step 7** for a pack that is sealed, seven days after the seal. One that says "missing"
+  gives no loose file up, and one that fails the check of step 7 is looked at in the same turn. A
+  step 7 that cannot be done is tried again an hour later.
+- **It reads one whole pack an hour** against its SHA-256, the one that was read longest ago
+  (`checked_at`, migration `0099`). One that the drive does not give back fails the check as one
+  that was changed does. A pack that nobody could read at that moment, since another hand was at
+  the agent's packs or the server stopped, keeps its turn. A fault at one takes its turn, so no
+  pack holds up the others.
+
+**Where an agent's admin does not answer**, a pack that is being made waits a day and no longer,
+counted from the first ask that this server made in vain. A server that was off itself so blames
+nobody. Until then its runs are read from their own files, and none of them can be dropped. After
+that day it ends as "not made", with that as its reason, its runs are free again, and its mark is
+asked off for as long as it takes. An agent that is away for a week costs no trace: its runs stay
+loose. **A fault of the trace store or the database** ends no pack: it is tried again at each turn,
+with a line of the log, and until then its runs are held and read as before. **The job begins no
+pack yet.**
+
+In the audit it is the principal `server` by
 the method `server`, and its action names the pack. Its first record stands before its first write
 (section 2.13). The record names the pack and the setting's version, and so the person who set it:
 who decided a pack always ends at a person.
@@ -14616,9 +14641,9 @@ The act is `trace_pack_delete` in the audit, and the columns are migration `0096
 (`src/surfaces/packs.rs`, `src/packing.rs`). It takes a sealed pack, or one that is missing, and
 no other. It needs no lock of the packs' folder, which the making of another pack may hold for long:
 whoever else writes or removes a file of a pack asks its row first. A file that cannot be removed
-leaves the row "being deleted", the page says so, and the next start goes on. **Step 4 waits for the
-agent's ask, as the making of packs does.** Until then the page says of a deleted pack that the
-agent still keeps its save point, and that letting go of it needs a newer agent.
+leaves the row "being deleted", the page says so, and the next start goes on. **Step 4 is
+the job's**, which asks until the agent answers. Until then the page says of a deleted pack that the
+agent still keeps its save point, and that Weaver Web asks it to let go of that.
 
 **Nothing is recorded or deleted before the person was told what goes**: how many runs the pack
 holds and which is the first and the last, how many of their turns are marked, whether its file is
@@ -14953,6 +14978,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-pack-is-sealed-only-where-its-mark-stands
+
+node: web-the-packs-are-looked-after-behind-the-catch
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-packs-are-looked-after-behind-the-catch
 
 node: web-a-pack-is-deleted-whole-by-a-person
 kind: assertion
@@ -18864,6 +18897,7 @@ ran.
 | the days before a pack are an `operator` holder's, set in the admin writes' order and only for an agent that can keep a save point; the page says what the next pack would hold before they are set (section 7.13) | `src/retention_tests.rs`: `the_page_says_what_a_time_would_pack` and `the_days_are_an_operators`, each naming its perturbations |
 | what an agent keeps of its save points is said before it is asked: how many go at most with a smaller number, and who marked each one; a person sets the number and a person's mark alone, the page draws the agent's last answer with its time, and an agent that takes no such ask, or is away, is asked nothing (section 7.13) | perturbations: in `src/keeping_tests.rs` `a_person_sets_what_the_agent_keeps`, `an_agent_without_the_ask_is_asked_nothing` and `the_page_says_no_more_than_is_so`, each naming its perturbations |
 | a pack's mark stands only where the agent's answer is the state with it: a save point that is gone and an agent with no room end the try, whatever leaves it unknown is asked again, and the server's ask is its own in the audit and no person's (section 7.13) | perturbations: in `src/keeping_tests.rs` `the_server_marks_for_a_pack`, and in `src/link/keeping.rs` `an_answer_is_the_state_after_the_ask`, each naming its perturbations |
+| the packs are looked after behind the catch: one in the making is gone on with and waits a day for its agent's admin and no longer, the mark of one that is gone or was not made is asked off until the agent answers, the loose files go seven days after the seal of a pack that is sealed and whole, one whole pack is read each hour, and no pack or agent holds up the others (section 7.13) | perturbations: in `src/packing_tests.rs` `a_pack_waits_a_day_for_the_agent_and_no_longer`, `an_agent_that_does_not_answer_is_asked_once_a_turn`, `the_loose_files_go_after_seven_days`, `one_whole_pack_is_read_each_hour` and `no_loose_file_goes_for_a_pack_that_was_changed`, each naming its perturbations |
 | a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
 | a pack is deleted whole by an `operator` holder, in the admin writes' order and only once they were told what goes with it: from its first step no reader opens it and its runs are dropped ones, a stop after any step is gone on with at the next start, which reports no loss and sets no feed back below what was deleted, and a pack whose file is missing is said, raises `pack_missing` and can be deleted too (section 7.13) | perturbations in `src/packs_tests.rs`: `a_pack_is_deleted_once_its_person_was_told`, `a_stop_in_a_deletion_is_gone_on_with`, `a_grant_that_ended_deletes_no_pack`, `a_missing_pack_is_said_and_can_be_deleted`, `a_pack_goes_only_as_its_person_was_told` and `a_deleted_packs_last_line_is_held_at_the_start`; and in `src/analysis_plan_tests.rs` `what_a_later_conversation_needs_is_said_before_it_goes` and `a_conversation_that_begins_after_the_question_stops_the_drop`, each naming its own |

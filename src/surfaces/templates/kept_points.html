@@ -25,6 +25,8 @@
   <form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="keep"><input type="hidden" name="value" value="{{ keep }}"><button type="submit"{% if !never.is_empty() %} disabled{% endif %}>Keep the last {% if *keep == 1 %}state{% else %}{{ keep }} states{% endif %}</button></form>
   {%- endif %}
   <form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="list"><button type="submit" class="verb">Ask the agent for its save points</button></form>
+  {%- else %}
+  <p class="note">Your roles on this agent do not carry <code>keep-save-points</code>, so you can neither set the number nor mark a save point here.</p>
   {%- endif %}
   {%- if unlisted %}
   <p>The agent has not listed its save points here yet.</p>
@@ -41,7 +43,7 @@
     <thead><tr><th>Taken</th><th>Save point</th><th>Marked by</th>{% if may %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {%- for point in lines %}
-    <tr><td>{{ point.taken }}</td><td class="mono">{{ point.short }}{% if !point.loadable %} <span class="note">cannot be loaded</span>{% endif %}</td><td>{{ point.marked }}</td>
+    <tr><td>{{ point.taken }}</td><td class="mono">{{ point.short }}{% if !point.loadable %} <span class="note">cannot be loaded</span>{% endif %}{% if point.goes %} <span class="note">may go at the next clean unload{% if let Some(keep) = asked %}, with {{ keep }} kept{% endif %}</span>{% endif %}</td><td>{{ point.marked }}</td>
       {%- if may %}<td>{% if point.own %}<form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="unmark"><input type="hidden" name="value" value="{{ point.sha256 }}"><button type="submit" class="verb"{% if !never.is_empty() %} disabled{% endif %}>Take the mark off</button></form>{% else if point.loadable %}<form method="post" action="/agents/{{ agent_id }}/trace/save-points"><input type="hidden" name="act" value="mark"><input type="hidden" name="value" value="{{ point.sha256 }}"><button type="submit" class="verb"{% if !never.is_empty() %} disabled{% endif %}>Keep this one</button></form>{% endif %}</td>{% endif -%}
     </tr>
     {%- endfor %}

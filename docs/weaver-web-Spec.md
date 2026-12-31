@@ -14768,7 +14768,10 @@ agent is not connected". Nothing is queued. It holds:
   ones out, the page says that the number is not known here. Then one button sets it.
 - **Each save point** with who marked it: a person, a pack by its count, or Weaver Web. "Keep this
   one" puts the person's mark, and "Take the mark off" stands beside a person's mark alone. A pack's
-  mark goes with the pack.
+  mark goes with the pack. **One that may go at the next clean unload says so**, by the number that
+  stands, or by the one that the page is asked about.
+- A person whose roles do not carry `keep-save-points` reads all this, is offered nothing, and is
+  told which line is missing.
 - A button that asks the agent for its list again.
 
 **The agent takes 100 marks, and every pack holds one**, so an agent whose packs nobody deletes

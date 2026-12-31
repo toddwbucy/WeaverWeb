@@ -149,7 +149,7 @@ fn lacks(page: &str, said: &[&str]) {
 /// draws the agent's answer, or says in one sentence why it was not done.
 ///
 /// Perturbations: count a marked save point among those that go; leave the next
-/// unload's own out of the count; offer to lift a pack's mark; write no answer
+/// unload's own out of the count; name the newest in place of the oldest; offer to lift a pack's mark; write no answer
 /// at the door; take the answer to another ask; let a cut list forget the marks
 /// on what it leaves out; write no record beside the first; raise an alert for a
 /// mark that finds no room; or say that nothing changed where that is not known.
@@ -213,6 +213,19 @@ async fn a_person_sets_what_the_agent_keeps() {
     ] {
         let looked = page(&o, &o.bea_session, &format!("?keep={number}")).await;
         holds(&looked, &["Nothing is removed now.", said]);
+        // The list names just those, the oldest that nobody marked.
+        let goes = format!("may go at the next clean unload, with {number} kept");
+        let named = ['e', 'd', 'b'].map(|of| {
+            let short = &digest(of)[..12];
+            let line = looked.split("<tr>").find(|line| line.contains(short));
+            line.unwrap().contains(&goes)
+        });
+        let of: usize = number.parse().unwrap();
+        assert_eq!(named, [of < 2, of < 3, of < 4], "{number}: {looked}");
+        assert_eq!(
+            looked.matches(&goes).count(),
+            named.iter().filter(|n| **n).count() + usize::from(of < 2)
+        );
         holds(&looked, &["The agent keeps its last 10 states"]);
     }
     let same = page(&o, &o.bea_session, "?keep=10").await;
@@ -239,6 +252,11 @@ async fn a_person_sets_what_the_agent_keeps() {
     let shown = page(&o, &o.bea_session, "").await;
     holds(&shown, &["The agent keeps its last 3 states"]);
     assert_eq!(shown.matches("Keep this one").count(), 5, "{shown}");
+    // With the number that stands the oldest that nobody marked may go next.
+    let next = "may go at the next clean unload</span>";
+    assert_eq!(shown.matches(next).count(), 1, "{shown}");
+    let line = shown.split("<tr>").find(|line| line.contains(next));
+    assert!(line.unwrap().contains(&digest('b')[..12]), "{shown}");
 
     // What the agent answers, where the press leads, and what it says.
     let full = json!({"kind": "keep_refused", "cause": "count"});
@@ -399,6 +417,8 @@ async fn an_agent_without_the_ask_is_asked_nothing() {
     assert!(granted.ok, "{}", granted.value);
     let shown = page(&o, &session, "?keep=5").await;
     holds(&shown, &["The agent keeps its last 10 states"]);
+    let why = "Your roles on this agent do not carry <code>keep-save-points</code>";
+    holds(&shown, &[why]);
     lacks(&shown, &["<button", "<form", "Nothing is removed now."]);
     let refused = press(&o, &session, "keep", "5").await.unwrap();
     assert_eq!(refused.0, StatusCode::FORBIDDEN, "{}", refused.2);

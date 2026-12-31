@@ -6,7 +6,7 @@
 //! put and taken off. The page draws what the agent said last, with its time,
 //! and asks nothing of it. Each press is one ask, whose answer the row holds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use askama::Template;
@@ -77,6 +77,8 @@ struct Line {
     own: bool,
     /// A load can restore it.
     loadable: bool,
+    /// It may go at the end of the next clean unload.
+    goes: bool,
 }
 
 /// The part of the page.
@@ -103,22 +105,22 @@ pub(super) struct Pane {
     unlisted: bool,
 }
 
-/// **How many save points go at the end of the next clean unload** where the
-/// agent keeps its last `keep` states: at most the ones past them that nobody
-/// marked, that unload's own counted among the kept. The agent counts several
+/// **The save points that may go at the end of the next clean unload** where the
+/// agent keeps its last `keep` states: the ones past them that nobody marked,
+/// the newest first, that unload's own counted among the kept. The agent counts several
 /// of the same state as one, which its list does not say, so fewer may go. Of a
 /// list that was cut these are the ones it names, and what it leaves out is
 /// older and goes before them.
-fn goes(points: &[Point], row: &KeptRow, keep: u64) -> usize {
-    let mut unmarked = points
+fn going<'a>(points: &'a [Point], row: &KeptRow, keep: u64) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    let unmarked = points
         .iter()
+        .rev()
         .filter(|p| p.loadable && row.owners(&p.sha256).next().is_none())
         .map(|p| p.sha256.as_str())
-        .collect::<Vec<_>>();
-    unmarked.sort_unstable();
-    unmarked.dedup();
+        .filter(|sha256| seen.insert(*sha256));
     let kept = usize::try_from(keep).unwrap_or(usize::MAX);
-    (unmarked.len() + 1).saturating_sub(kept)
+    unmarked.skip(kept.saturating_sub(1)).collect()
 }
 
 fn goes_said(row: Option<&KeptRow>, keep: u64) -> String {
@@ -128,7 +130,7 @@ fn goes_said(row: Option<&KeptRow>, keep: u64) -> String {
             "{when} Which ones go is not known, since the agent has not listed its save points here. They go at the end of the next clean unload."
         );
     };
-    let goes = goes(points, row, keep);
+    let goes = going(points, row, keep).len();
     if row.cut {
         let listed = match goes {
             0 => "none".to_owned(),
@@ -186,6 +188,10 @@ impl Pane {
         });
         let number = wanted.flatten().filter(|&n| Some(n) != keep);
         let points = kept.as_ref().and_then(|kept| kept.points.as_deref());
+        let going = match (kept.as_ref(), points, number.or(keep)) {
+            (Some(kept), Some(points), Some(keep)) => going(points, kept, keep),
+            _ => HashSet::new(),
+        };
         let mut lines: Vec<Line> = points
             .unwrap_or_default()
             .iter()
@@ -197,6 +203,7 @@ impl Pane {
                 marked: marked(kept.owners(&point.sha256), &packs),
                 own: kept.owners(&point.sha256).any(|o| o == OWNER_PERSON),
                 loadable: point.loadable,
+                goes: going.contains(point.sha256.as_str()),
                 sha256: point.sha256.clone(),
             })
             .collect();

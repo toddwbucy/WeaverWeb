@@ -1,9 +1,13 @@
 {#- **A schema form's Save** (Spec 6.5, act c): the new-agent sentence
     stands above it, and it is drawn disabled with its reason, never
-    hidden, where the person's grants lack seed. -#}
+    hidden, where the person's grants lack seed, or where the version shown
+    is no base (`schema_edit::not_a_base`) and the form is not the whole
+    file's, which corrects it. -#}
   <p class="note read">{{ s.new_agent_said }}</p>
-  {%- if s.may_write %}
-  <button type="submit" class="verb">Save as the next version</button>
-  {%- else %}
+  {%- if !s.may_write %}
   <button type="submit" class="verb" disabled aria-describedby="schema-save-why">Save as the next version</button><span class="why" id="schema-save-why">{{ s.not_in_roles }}</span>
+  {%- else if let Some(why) = s.no_save() %}
+  <button type="submit" class="verb" disabled aria-describedby="schema-save-why">Save as the next version</button><span class="why" id="schema-save-why">{{ why }}</span>
+  {%- else %}
+  <button type="submit" class="verb">Save as the next version</button>
   {%- endif %}

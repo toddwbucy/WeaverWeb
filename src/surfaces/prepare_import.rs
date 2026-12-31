@@ -408,7 +408,7 @@ pub async fn import(
     }
     let file = match schema_file::parse_saved(staged.version.text.as_bytes()) {
         Ok(file) => file,
-        Err(r) => return fault(anyhow::anyhow!("a staged version does not parse: {r}")),
+        Err(why) => return super::schema_edit::staged_unread(&why),
     };
     let Some(place) = file.tables.iter().position(|t| t.name == table) else {
         return (StatusCode::NOT_FOUND, NO_SUCH_TABLE).into_response();

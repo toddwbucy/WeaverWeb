@@ -7,7 +7,7 @@
   {%- if let Some(why) = now.no_stop %}
   <span>{{ why }}</span>
   {%- else %}
-  <form method="post" action="/agents/{{ now.agent_id }}/verb" hx-post="/workbench/talk/{{ now.agent_id }}/stop" hx-target="#talk-said" hx-swap="innerHTML" hx-disabled-elt="find button"><input type="hidden" name="verb" value="stop"><input type="hidden" name="run" value="{{ turn.run }}"><input type="hidden" name="turn" value="{{ turn.turn }}"><button type="submit" id="talk-stop" class="btn">Stop this answer</button></form>
+  <form method="post" action="/agents/{{ now.agent_id }}/verb" hx-post="/workbench/talk/{{ now.agent_id }}/stop" hx-target="#talk-said" hx-swap="innerHTML" hx-disabled-elt="find button"><input type="hidden" name="verb" value="stop"><input type="hidden" name="run" value="{{ turn.run }}"><input type="hidden" name="turn" value="{{ turn.turn }}"><button type="submit" id="talk-stop" class="btn">Stop the answer now running</button></form>
   {%- endif %}
   {%- else if now.down %}
   <span>The agent is not running.</span>

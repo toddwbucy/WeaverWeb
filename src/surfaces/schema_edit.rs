@@ -822,8 +822,8 @@ pub(crate) async fn ready(
 }
 
 /// **A saved version's file**, read by the rules of its day
-/// ([`schema_file::parse_saved`]); one that does not read is the server's
-/// fault, since every version was judged at its save.
+/// ([`schema_file::parse_saved`]); a post asks [`not_a_base`] first, so one
+/// that does not read here is the server's fault.
 pub(crate) fn saved_file(shown: &SchemaVersion) -> Result<SchemaFile, Box<Response>> {
     schema_file::parse_saved(shown.text.as_bytes()).map_err(|_| {
         Box::new(fault(anyhow::anyhow!(
@@ -831,6 +831,30 @@ pub(crate) fn saved_file(shown: &SchemaVersion) -> Result<SchemaFile, Box<Respon
             shown.version_id
         )))
     })
+}
+
+/// **Why a stored version that today's rules for a saved version refuse is
+/// no base** (Spec 6.4), with the reader's reason: said wherever an act
+/// that would start from it is drawn or posted. None for a version that
+/// reads.
+pub(crate) fn not_a_base(shown: &SchemaVersion) -> Option<String> {
+    schema_file::parse_saved(shown.text.as_bytes())
+        .err()
+        .map(|r| {
+            format!(
+                "This version was saved under an older rule and does not read under today's, so it cannot be staged or be the base of a new version: {r}. Its text can be corrected in the whole file and saved as the next version."
+            )
+        })
+}
+
+/// **Why no row is written under a staged version that does not read** (Spec
+/// 6.4), with the reader's reason: the answer to a row's form or an import
+/// from a page drawn before the rule that refuses it.
+pub(crate) fn staged_unread(why: &schema_file::Refused) -> Response {
+    let said = format!(
+        "The schema staged for this agent was saved under an older rule and does not read under today's: {why}. Stage a version that reads, then load the page of rows again."
+    );
+    (StatusCode::CONFLICT, said).into_response()
 }
 
 /// **The version shown with one table edited, written afresh**
@@ -913,9 +937,10 @@ pub(crate) async fn save_next(
 
 /// **A new template's steps** (Spec 2.13, 6.4): the session, the grant
 /// ([`NEW`], target the new template), the version `from` resolved (unknown
-/// 404, no record), the name judged (no record), then the first record and
-/// the template, its version 1 `from`'s bytes. What came of it, with the
-/// identity of that version.
+/// 404, no record), a version that is no base ([`not_a_base`]) and the name
+/// judged (no record), then the first record and the template, its version 1
+/// `from`'s bytes. What came of it, with the identity of that version, or
+/// why `from` is no base.
 pub(crate) async fn new_asked(
     store: &Store,
     seams: &Seams,
@@ -923,7 +948,7 @@ pub(crate) async fn new_asked(
     id: &AgentId,
     from: &str,
     name: &str,
-) -> Result<(SchemaWrote, String), Response> {
+) -> Result<Result<(SchemaWrote, String), String>, Response> {
     let session = session_of(store, &seams.policy, headers).await?;
     let schema_id = store.mint_key("sc").await.map_err(fault)?;
     let version_id = store.mint_key("sv").await.map_err(fault)?;
@@ -940,8 +965,11 @@ pub(crate) async fn new_asked(
         Ok(None) => return Err(not_found()),
         Err(e) => return Err(fault(e)),
     };
+    if let Some(said) = not_a_base(&source) {
+        return Ok(Err(said));
+    }
     if !name_fits(name) {
-        return Ok((SchemaWrote::BadName, version_id));
+        return Ok(Ok((SchemaWrote::BadName, version_id)));
     }
     let (store, id, name) = (store.clone(), id.clone(), name.to_owned());
     let made = version_id.clone();
@@ -967,13 +995,14 @@ pub(crate) async fn new_asked(
         closed(&store, &first, wrote, |w| matches!(w, SchemaWrote::Done(_))).await
     })
     .await?;
-    Ok((wrote, made))
+    Ok(Ok((wrote, made)))
 }
 
 /// **A staging's steps** (Spec 2.13, 6.4): the session,
 /// the grant ([`STAGE`], target the agent), the version resolved (unknown
-/// 404, no record), then the first record and the staging over `read`, the
-/// version staged as the page showed it.
+/// 404, no record), one that is no base ([`not_a_base`], no record), then
+/// the first record and the staging over `read`, the version staged as the
+/// page showed it. What came of it, or why the version is no base.
 pub(crate) async fn stage_asked(
     store: &Store,
     seams: &Seams,
@@ -981,7 +1010,7 @@ pub(crate) async fn stage_asked(
     id: &AgentId,
     version: &str,
     read: Option<&str>,
-) -> Result<StageWrote, Response> {
+) -> Result<Result<StageWrote, String>, Response> {
     let session = session_of(store, &seams.policy, headers).await?;
     granted(
         store,
@@ -991,14 +1020,17 @@ pub(crate) async fn stage_asked(
         STAGE,
     )
     .await?;
-    match store.schema_version(version).await {
-        Ok(Some(_)) => {}
+    let shown = match store.schema_version(version).await {
+        Ok(Some(shown)) => shown,
         Ok(None) => return Err(not_found()),
         Err(e) => return Err(fault(e)),
+    };
+    if let Some(said) = not_a_base(&shown) {
+        return Ok(Err(said));
     }
     let store = store.clone();
     let (id, version, read) = (id.clone(), version.to_owned(), read.map(str::to_owned));
-    super::admin::step_four_with(&seams.policy, async move {
+    let wrote = super::admin::step_four_with(&seams.policy, async move {
         let first = store
             .state_first(&session.person_id, Target::Agent(id.as_str()), STAGE)
             .await
@@ -1015,7 +1047,8 @@ pub(crate) async fn stage_asked(
             .await;
         closed(&store, &first, wrote, |w| matches!(w, StageWrote::Done(_))).await
     })
-    .await
+    .await?;
+    Ok(Ok(wrote))
 }
 
 /// **What a staging that did not land answers**, in the column's words: a

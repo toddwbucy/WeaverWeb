@@ -664,6 +664,8 @@ async fn a_large_import_lands_in_one_read_and_one_write() {
 ///
 /// Perturbation (measured 2026-12-14): stage without judging the rows, and
 /// the version adding a required column is staged over rows without it.
+/// In `state_row::misfits_under`, judge no row's key, and the version keyed
+/// otherwise is staged over one that does not read.
 #[tokio::test]
 async fn a_version_is_staged_only_where_every_row_fits() {
     let Some(o) = operated(&["show"]).await else {
@@ -754,6 +756,24 @@ async fn a_version_is_staged_only_where_every_row_fits() {
         StageWrote::Done(_)
     ));
     assert_eq!(s.state_rows(&karl, "node").await.unwrap().len(), 2);
+    // **Over a staged version that does not read no key column is compared**,
+    // and each row is still held to the key it has.
+    let unread = crate::prepare_schema_tests::staged_unread(&s, &o.karl).await;
+    let StageWrote::Misfits(misfits) = stage(&s, &o.bea, &karl, &v3, Some(&unread)).await else {
+        panic!("rows whose key reads otherwise are staged under");
+    };
+    assert_eq!(
+        misfits.iter().map(|m| m.key.as_deref()).collect::<Vec<_>>(),
+        [Some("1"), Some("2")]
+    );
+    assert!(
+        misfits.iter().all(|m| m.why.contains("reads otherwise")),
+        "{misfits:?}"
+    );
+    assert!(matches!(
+        stage(&s, &o.bea, &karl, &v5, Some(&unread)).await,
+        StageWrote::Done(_)
+    ));
 }
 
 /// **Template 1's second version is made by the migration**, its text the

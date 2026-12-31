@@ -23,6 +23,7 @@ use crate::link::frames::{TransferFile, no_transfer};
 use crate::link::listener::TransferOffer;
 use crate::link::setup_pull::Pace;
 use crate::link::transfers::TransferEnd;
+use crate::link::verified::Verified;
 use crate::setup_models_tests::{ended, pick, post_pick, pull_of};
 use crate::setup_pull_tests::{
     PACE, blob_at, decoder_commit, decoder_files, ready, split, through_snapshot,
@@ -449,13 +450,14 @@ async fn a_partial_gone_with_its_folder_starts_again_from_zero() {
 
 /// **A remembered blob is found without reading it, and a found blob of
 /// another mode is set 0644** (Spec 8.3): after a transfer, the first part
-/// is set 0000, so a read of it fails, and the second part's modification
-/// time is moved, so the memory no longer knows it; the next transfer finds
-/// both, the first from the memory, the second by its hash, sets the first
-/// 0644, and moves no byte.
+/// is set 0000, so a read of it fails, and the memory is written to hold it
+/// as it stands then, since a mode's change moves the change time. The second
+/// part is set 0600 and its modification time moved, so the memory no longer
+/// knows it. The next transfer finds both, the first from the memory, the
+/// second by its hash, sets both 0644, and moves no byte.
 ///
-/// Perturbations: read the memory as empty, and the first part, unreadable,
-/// is reported `failed`; set no mode on a found blob, and it stays 0000.
+/// Perturbation: write nothing into the memory, and the first part,
+/// unreadable, is reported `failed`.
 #[tokio::test]
 async fn a_remembered_blob_is_found_unread_and_a_wrong_mode_is_set() {
     let (_fake, base) = crate::setup_models_tests::fake().await;
@@ -472,6 +474,11 @@ async fn a_remembered_blob_is_found_unread_and_a_wrong_mode_is_set() {
     let first = blob_at(models.path(), &decoder[0].1);
     let second = blob_at(models.path(), &decoder[1].1);
     std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut memory = Verified::read(models.path());
+    let stands = std::fs::metadata(&first).unwrap();
+    memory.remember(&first, &stands, &decoder[0].1);
+    memory.write().unwrap();
     std::fs::File::options()
         .write(true)
         .open(&second)
@@ -483,7 +490,7 @@ async fn a_remembered_blob_is_found_unread_and_a_wrong_mode_is_set() {
     let (outcome, reason, files) = transferred(&rig, &agent, &fingerprint, &setup).await;
     assert_eq!((outcome.as_str(), reason), ("done", None), "{files:?}");
     assert!(files.iter().all(|f| f.result == "found"), "{files:?}");
-    assert_eq!(mode(&first), 0o644);
+    assert_eq!((mode(&first), mode(&second)), (0o644, 0o644));
     assert_eq!(rig.listener().transfers_served(), served, "no byte moved");
     admin_con.stop().await;
 }

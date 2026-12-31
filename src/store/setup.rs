@@ -80,13 +80,12 @@ const ACCOUNT: &str = "that name names one of a box's own accounts, so no agent 
 const FOLDER: &str =
     "that name names a folder the appliance keeps beside each agent's own, so no agent takes it";
 
-/// **The names the rule refuses past its letters and its length, said
-/// beside the name's field** (Spec 6.2): every one of [`RESERVED`] and the
-/// beginning [`ADMIN`], made from both, so the page cannot leave one out. A
-/// reserved name that begins so is said by the beginning.
-pub fn reserved_said() -> String {
+/// **The same rule, said on the Register page** (Spec 2.13), which takes
+/// the register's wider grammar and refuses none of these: a name out of
+/// the rule is one the appliance's agent-creation script refuses later.
+pub fn appliance_rule_said() -> String {
     format!(
-        "No agent is named {}, and no agent's name begins with {ADMIN}: the appliance keeps those for its own accounts and folders.",
+        "This form takes more names than an appliance does. For an agent the appliance's own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to {NAME_MOST} characters in all, never {}, and never one that begins with {ADMIN}.",
         reserved_past_admin().join(" or ")
     )
 }
@@ -98,16 +97,6 @@ fn reserved_past_admin() -> Vec<&'static str> {
         .map(|(name, _)| *name)
         .filter(|name| !name.starts_with(ADMIN))
         .collect()
-}
-
-/// **The same rule, said on the Register page** (Spec 2.13), which takes
-/// the register's wider grammar and refuses none of these: a name out of
-/// the rule is one the appliance's agent-creation script refuses later.
-pub fn appliance_rule_said() -> String {
-    format!(
-        "This form takes more names than an appliance does. For an agent the appliance's own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to {NAME_MOST} characters in all, never {}, and never one that begins with {ADMIN}.",
-        reserved_past_admin().join(" or ")
-    )
 }
 
 /// **The start page's rule** (Spec 6.2): the name as given, or why it is

@@ -632,7 +632,7 @@ async fn pair_page(
         Err(e) => return fault(e),
     };
     let read = async {
-        let first = Box::new(first_view(store, seams, session, kept).await?);
+        let first = Box::new(first_view(store, seams, kept).await?);
         let unbuilt = store
             .unbuilt_setups()
             .await?
@@ -817,16 +817,15 @@ async fn name_said(store: Store, seams: &Seams, headers: HeaderMap, ask: NameAsk
 /// refreshing the session's last use: 204 where the same appliances wait,
 /// which htmx swaps nothing for, so the form is never touched for no news.
 async fn waiting(store: Store, seams: &Seams, headers: HeaderMap, ask: WaitingAsk) -> Response {
-    let session = match reads_by_itself(&store, seams, &headers).await {
-        Ok(session) => session,
-        Err(answer) => return answer,
-    };
+    if let Err(answer) = reads_by_itself(&store, seams, &headers).await {
+        return answer;
+    }
     let kept = Kept {
         appliance: ask.appliance,
         name: ask.name,
         ..Kept::default()
     };
-    let first = match first_view(&store, seams, &session, kept).await {
+    let first = match first_view(&store, seams, kept).await {
         Ok(first) => Box::new(first),
         Err(e) => return fault(e),
     };

@@ -128,13 +128,10 @@ pub(crate) const MALFORMED_SETUP: &str = "a setup's identity is st- and sixteen 
 /// admin-con's invoker alone (Spec 7.2).
 pub(crate) const SETUP_COMMAND: &str = "weaver-setup";
 
-/// **The appliance's starting user and its first password, as the Pair step
-/// names them**: neither is printed until the operator rules on 72 (v),
-/// since a password in a template enters a public repository (`CLAUDE.md`,
-/// hard boundaries). Written here alone, so the answer changes one line
-/// each.
+/// **The appliance's starting user, as the Pair step names it**: not
+/// printed until the operator rules on 72 (v). Written here alone, so the
+/// answer changes one line.
 pub(crate) const STARTING_USER: &str = "the appliance's starting user";
-pub(crate) const FIRST_PASSWORD: &str = "Its first password";
 
 /// **The setup's pages, in the path's order** (Spec 6.2). Pairing is no
 /// page of the setup: it is the Pair step's, before the declaration.
@@ -557,7 +554,6 @@ struct FirstWaiting {
     handle: String,
     claim: String,
     peer: String,
-    waited: String,
     /// Dialed from a loopback address, Weaver Web's own machine, which a
     /// virtual machine never is: the page warns and never refuses.
     loopback: bool,
@@ -592,11 +588,8 @@ struct Kept {
 struct FirstPage {
     command: &'static str,
     starting_user: &'static str,
-    first_password: &'static str,
     /// Weaver Web's management door, which the script asks for.
     link: Link,
-    /// One door serves both planes (Spec 8).
-    one_door: bool,
     loopback_warning: bool,
     unspecified_warning: bool,
     /// The enrollment is served: false draws the appliances' pane held.
@@ -606,15 +599,8 @@ struct FirstPage {
     /// **The appliance chosen waits no longer** (Spec 6.6): the Workbench
     /// then chooses none in its place and clears what was typed for it.
     lost: bool,
-    /// An appliance listed dialed from a loopback address.
-    any_loopback: bool,
     name_most: usize,
-    /// The names the rule refuses past its letters and its length.
-    reserved: String,
     name: String,
-    entered: Option<pair::Entered>,
-    /// On an unknown outcome, the register's live rows holding the name.
-    rows: Option<Vec<pair::RowView>>,
     /// What is said beside the name for the appliance chosen, or the one
     /// that waits alone; empty where nothing is.
     beside: String,
@@ -623,14 +609,8 @@ struct FirstPage {
     unpaired: Vec<FirstUnpaired>,
 }
 
-/// **The Pair step, as drawn** for `session`, with what a post kept.
-async fn first_view(
-    store: &Store,
-    seams: &Seams,
-    session: &Session,
-    kept: Kept,
-) -> anyhow::Result<FirstPage> {
-    let chrome = super::Chrome::of(store, &session.person_id).await?;
+/// **The Pair step, as drawn**, with what a post kept.
+async fn first_view(store: &Store, seams: &Seams, kept: Kept) -> anyhow::Result<FirstPage> {
     // **The management door's address** (Spec 8): the script dials it for
     // the pairing and admin-con, never the data door's.
     let link = link_of(seams.cfg.link_address());
@@ -647,7 +627,6 @@ async fn first_view(
                     handle: w.handle,
                     claim: w.r#box,
                     peer: w.peer.to_string(),
-                    waited: pair::waited(w.waited),
                     loopback: w.peer.is_loopback(),
                 })
                 .collect(),
@@ -671,27 +650,17 @@ async fn first_view(
         })
         .collect();
     Ok(FirstPage {
-        here: "pair",
-        who: session.name.clone(),
-        admin: true,
-        chrome,
         command: SETUP_COMMAND,
         starting_user: STARTING_USER,
-        first_password: FIRST_PASSWORD,
-        one_door: seams.cfg.data_door().is_none(),
         loopback_warning: link.loopback,
         unspecified_warning: link.unspecified,
         link,
         live,
         fingerprint,
-        any_loopback: waiting.iter().any(|w| w.loopback),
         lost,
         waiting,
         name_most: crate::store::setup::NAME_MOST,
-        reserved: crate::store::setup::reserved_said(),
         name: kept.name,
-        entered: kept.entered,
-        rows: kept.rows,
         beside,
         unpaired,
     })

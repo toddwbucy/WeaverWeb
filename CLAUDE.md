@@ -453,11 +453,13 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
   `TurnId`, `PositionKey`, `ArmId`, `PlanId`). `experiment.rs` holds staged and registered
   experiments; a registered one is immutable by type.
 - `src/surfaces/` holds the browser surfaces: Record, enrollment, sign-in, one's own
-  passkeys, reading an agent and its pages, the setup pages, the Workbench, and the admin's
+  passkeys, reading an agent and its pages, a setup's Pair and Adapter pages, the Workbench, and the
+  admin's
   pages. **The Workbench** (`GET /workbench`, `setup/workbench.rs` and `talk.rs`; Spec 6.6) is
   where an admin makes an agent from Pair to Load (`/workbench/make`), and where a person with
   a grant on an agent reads its talk and, where the grant carries `turn`, writes to it
-  (`/workbench/talk/{agent}`); the older pages still stand. The router's
+  (`/workbench/talk/{agent}`). It is the one way to make an agent (2026-12-31): the older setup
+  pages' addresses lead to it. The router's
   state is `Store` alone. A surface reads the store and never writes the recorded half, since
   runs and positions land only by ingest. A surface that needs a seam takes it as its own
   argument rather than widening the router state.

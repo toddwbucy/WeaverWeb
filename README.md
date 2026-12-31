@@ -6,15 +6,17 @@ documentation of the pages, for what a page does not say itself.
 ## Where things are
 
 **Go to the Workbench first** to make an agent and talk to it. An admin opens `/workbench`,
-which leads to `/workbench/make`, or presses Create new agent on the Agents list. Its steps
+which leads to `/workbench/make`, or presses Make an agent on the Agents list. Its steps
 are Pair, Model, Place, Build, State, Loop, Load and Talk. Anyone holding a grant on an
 agent reads its talk at `/workbench/talk/{agent}`, by the Talk link on its row in that list,
 and writes to it where the grant carries `turn`.
 
-The older pages still stand:
+Other pages:
 
-- **Setup and pairing** (admin): New agent is `/pair`. A paired agent's row in the Agents
-  list opens its setup pages: Models, Adapter, Placement, Confirm and Agent.
+- **Pair and Adapter** (admin): the Workbench is the one way to make an agent since 2026-12-31,
+  and `/pair` and the older setup pages' addresses lead to it. A setup's Pair page,
+  `/pair/{setup}`, holds the appliance's report and directories. Its Adapter page,
+  `/setup/{setup}/adapter`, reached from the Model step, picks an adapter or none.
 - **The data cycle**, `/agents/{agent}/cycle`: the agent's loop, trace, filter and state, and
   a chat with it. `/agents/{agent}/loop` leads there.
 - **The database**, `/agents/{agent}/loop?database=open`: the system prompt and save points,

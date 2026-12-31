@@ -180,7 +180,7 @@ agent in a way that blocks many.
 
 | stage | what it holds | backing |
 | --- | --- | --- |
-| 1 Declare | New agent, the stage's first page (the operator's ruling of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1."), a page of its own where the agent is named (the operator's rulings of 2026-11-23: "Pairing is its own page", and "the agent is named at pairing"), holding what an agent needs, the steps at the appliance and one form, with no click before them (the operator's rulings of 2026-11-25), and the box's side of the setup (the operator's rulings of 2026-11-16, setup pages, and their addendum, of 2026-11-23 and of 2026-11-25): the operator adds a state disk and a models disk at least 10 GB larger than the model; the operator connects to the appliance over SSH as its starting user, changes its first password at the first login, and runs the appliance's setup script by one command, which walks the operator through finishing setup, the disks and the cards included, asks this server's management address and the appliance's name, and ends in pairing; the appliance dials this server over TLS, is listed as awaiting final initialization, and shows a short one-time code and this server's fingerprint; on New agent the operator compares the fingerprint, chooses the appliance, names the agent and enters the code; the connectors send the public halves of keys made in the box, this server signs them, and mutual TLS comes up; the survey's report crosses over TLS; once the name returns, the setup script lays the agent's own account and its folder of per-agent files (the operator's words of 2026-11-25 and the ruling of 2026-11-26), and this server asks nothing for it. The pairing is the connectors' and serves a host too. Weaver Web lists and formats no disk. Then a start page, the setup pages and the build page (the operator's rulings of 2026-11-16, setup pages, and their addendum, and of 2026-11-23): the start page lists the paired agents whose declaration is open, the agent being named where its box is paired, under New agent; the declaration starts at directories, and the setup pages run, in order, the directories as the box mounted them, the models, the placement and the confirmed deployment tuple; the build page holds the board, which wires what was declared, and the prompt tuple panel; the loop page, "a text editor on the wire file, plus reload" (the operator's words of 2026-11-25), keeps the agent's loop in this server, versioned, with no default loop held here (the operator's ruling of 2026-12-08; `weaver-web-Spec` section 6.3) | partly: the Workbench makes an agent, from Pair to Talk (Spec 6.6); New agent and the setup pages stand to the confirm page, each part live or held (Spec 6.2), the start page folded into the Agents list; the declaration screen of 2026-11-11 retired on 2026-11-28 (Spec 6.1); the build page gave way to the setup's Agent step; the board is built, and a loop is saved in versions, installed on the appliance and reloaded (Spec 6.3); the prompt tuple panel is not built |
+| 1 Declare | the Pair step, the stage's first page (the operator's ruling of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1."), a page of its own where the agent is named (the operator's rulings of 2026-11-23: "Pairing is its own page", and "the agent is named at pairing"), holding what an agent needs, the steps at the appliance and one form, with no click before them (the operator's rulings of 2026-11-25), and the box's side of the setup (the operator's rulings of 2026-11-16, setup pages, and their addendum, of 2026-11-23 and of 2026-11-25): the operator adds a state disk and a models disk at least 10 GB larger than the model; the operator connects to the appliance over SSH as its starting user, changes its first password at the first login, and runs the appliance's setup script by one command, which walks the operator through finishing setup, the disks and the cards included, asks this server's management address and the appliance's name, and ends in pairing; the appliance dials this server over TLS, is listed as awaiting final initialization, and shows a short one-time code and this server's fingerprint; on that page the operator compares the fingerprint, chooses the appliance, names the agent and enters the code; the connectors send the public halves of keys made in the box, this server signs them, and mutual TLS comes up; the survey's report crosses over TLS; once the name returns, the setup script lays the agent's own account and its folder of per-agent files (the operator's words of 2026-11-25 and the ruling of 2026-11-26), and this server asks nothing for it. The pairing is the connectors' and serves a host too. Weaver Web lists and formats no disk. Then the declaration (the operator's rulings of 2026-11-16, setup pages, and their addendum, and of 2026-11-23): the model and at most one adapter, the placement, and the confirmed deployment tuple with the model's check. Since 2026-12-31 the Workbench's steps are the one way through it, the Adapter page and a setup's Pair page beside them, and the older pages are gone (Spec 6.2 and 6.6); the loop page, "a text editor on the wire file, plus reload" (the operator's words of 2026-11-25), keeps the agent's loop in this server, versioned, with no default loop held here (the operator's ruling of 2026-12-08; `weaver-web-Spec` section 6.3) | partly: the Workbench makes an agent, from Pair to Talk (Spec 6.6), each part live or held (Spec 6.2); the declaration screen of 2026-11-11 retired on 2026-11-28 (Spec 6.1); the board went on 2026-12-30, and a loop is saved in versions, installed on the appliance and reloaded (Spec 6.3); the prompt tuple panel is not built |
 | 2 Provision | After pairing, the box pulls the model from this server's cache over TLS. Laying the disks is the operator's with the appliance's script, and a host's own script is later. A host install points at a state directory and a models directory and attaches and formats nothing. Every root act runs on the box at a screen the operator is sitting at, and this server's reach is the two connectors from pairing onward (section 10). Then `validate`, which reads the installed declaration. Registration and its one-time config handover stand as built | partly: the register page, the one-time config handover, the model's copy and the tuple's writing at Confirm, the model's check and `validate` are built; a host's setup is not |
 | 3 Run | load, serve turns through the gate, unload | built; `load` is offered as every verb is, where the person's grants and the connection's ceiling carry it, and the Workbench validates, loads and talks (Spec 6.6) |
 | 4 Observe | availability, alerts, the live trace | built |
@@ -234,10 +234,13 @@ the design session of 2026-11-06 drew, and on the operator's rulings of 2026-11-
 at directories, not drives". The pages stand to the confirmed deployment tuple
 of the confirm page (Spec 6.2), and the declaration screen of 2026-11-11 stays as built
 beside them, reached from the build page's stub for the fields no setup page asks (Spec
-6.1). **As of 2026-12-29** no start page, build page or declaration screen stands: the
-Agents list opens each setup (Spec 2.8), the setup ends at its Agent step (Spec 6.2), the
-board stands on the Loop page (Spec 6.3), and the declaration screen retired on 2026-11-28
-(Spec 6.1). The rulings below stay as they were written.
+6.1). **As of 2026-12-31** no start page, New agent, Models, Placement, Confirm, build page or
+declaration screen stands. The Workbench is the one way to build an agent (Spec 6.6), the Pair page
+and the Adapter page beside it (Spec 6.2), and the
+Agents list opens each setup (Spec 2.8). The
+board went on 2026-12-30 (Spec 6.3), and the declaration screen retired on 2026-11-28
+(Spec 6.1). The rulings below stay as they were written; where they name a gone page, the
+Workbench's step stands in its place.
 
 - **New agent comes first, the first page of stage 1** (the operator's ruling of
   2026-11-25), and holds everything before the pairing with no click before it (the yes
@@ -379,8 +382,8 @@ The declaration is a roster plus a wiring, **declared on the setup pages and the
 board**, per section 3.0 and the operator's rulings of 2026-11-16 (setup pages): the
 roster on the setup pages, each model picked from its Hugging Face repository and
 placed on a device, and the wiring on the board, where the loop is real topology the
-operator draws. As built on 2026-12-29, the roster is declared on the setup pages and on
-the Workbench, and the board stands on the Loop page (Spec 6.2, 6.6 and 6.3).
+operator draws. As built on 2026-12-31, the roster is declared on the Workbench and the Adapter page
+(Spec 6.6 and 6.2), and no page draws a board (Spec 6.3).
 
 **The roster offers the organ kinds the framework charters, and carries no
 enumeration of its own.** As of 2026-09-05 that is the decoder, mandatory,
@@ -1306,10 +1309,11 @@ carries does.
 box as the short one-time code, the single exception the operator accepts, in the
 operator's words of 2026-11-14: "a one-time use password on the line after that none".
 The rulings of 2026-11-16 and their addendum move it from a command line to the setup
-script's session, where the box shows it, and the console's page. It is the exception because no other way to
+script's session, where the box shows it, and the console's page. It is the exception because no
+other way to
 begin exists. **Three bounds hold it.** It is single-use. It is short-lived, on the
 order of ten minutes. It is bound to one pending enrollment, the box waiting and the
-agent the operator named under New agent, so it cannot enroll a box the operator did
+agent the operator named at pairing, so it cannot enroll a box the operator did
 not expect. Each bound narrows what a leaked secret is worth: it is spent once, it
 expires in minutes, and it serves only the enrollment the operator is waiting on. **The
 box shows it, and both ends derive it from that connection**, and the console limits the
@@ -1411,7 +1415,7 @@ reaches an agent. This charter names no address of a machine and no rule of a fi
 Hugging Face's layout is the declared standard for an agent's models: anyone with a
 model of their own can put it on Hugging Face, and a local source and the other sources
 are later, and named as later. **The console connects the operator's Hugging Face
-account once, as a console setting, before New agent.** It then reaches public
+account once, as a console setting, before pairing.** It then reaches public
 models, the operator's private repositories and the gated models the account has been
 granted. A gated model the account lacks is shown with the link to accept it on Hugging
 Face and a button to check again. The setting accepts a read-only or a read-write token.

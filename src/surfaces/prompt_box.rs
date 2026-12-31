@@ -311,10 +311,11 @@ fn one_field(body: &[u8], field: &str) -> Option<String> {
 }
 
 /// **A form member decoded strictly**: `+` a space and `%XX` its byte, as
-/// a browser encodes them, a `%` not before two hex digits kept, and the
-/// bytes then UTF-8 or nothing. A lossy decoder would turn bytes that are
-/// not UTF-8 into U+FFFD and install what was never typed; a U+FFFD sent
-/// as its own three bytes is taken.
+/// a browser encodes them, and the bytes then UTF-8 or nothing. A `%` not
+/// before two hex digits is nothing too, since a browser sends a `%` as
+/// `%25`. A lossy decoder would turn bytes that are not UTF-8 into U+FFFD
+/// and install what was never typed; a U+FFFD sent as its own three bytes
+/// is taken.
 pub(crate) fn strict(raw: &[u8]) -> Option<String> {
     let hex = |b: u8| char::from(b).to_digit(16);
     let mut out = Vec::with_capacity(raw.len());
@@ -325,16 +326,12 @@ pub(crate) fn strict(raw: &[u8]) -> Option<String> {
                 out.push(b' ');
                 at += 1;
             }
-            b'%' if at + 2 < raw.len() => match (hex(raw[at + 1]), hex(raw[at + 2])) {
-                (Some(high), Some(low)) => {
-                    out.push((high * 16 + low) as u8);
-                    at += 3;
-                }
-                _ => {
-                    out.push(b'%');
-                    at += 1;
-                }
-            },
+            b'%' => {
+                let high = hex(*raw.get(at + 1)?)?;
+                let low = hex(*raw.get(at + 2)?)?;
+                out.push((high * 16 + low) as u8);
+                at += 3;
+            }
             b => {
                 out.push(b);
                 at += 1;
@@ -609,6 +606,10 @@ async fn read_both(
             None
         };
         let list = if list_offered {
+            #[cfg(test)]
+            if let Some(held) = LIST_HELD_FOR_TEST.with(|h| h.take()) {
+                let _ = held.await;
+            }
             match admission.take() {
                 Some(held) => Some(
                     listener
@@ -965,11 +966,13 @@ async fn in_place(
         return answer;
     }
     let status = answer.status();
+    let not_known = crate::fault::not_known(&answer);
     let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
         Ok(words) => String::from_utf8_lossy(&words).into_owned(),
         Err(_) => "the answer could not be read".to_owned(),
     };
-    let said = if status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE {
+    let failed = status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE;
+    let said = if not_known || failed {
         format!("{NOT_CONFIRMED_SAID} ({} {words})", status.as_u16())
     } else {
         format!("{REFUSED_SAID} ({}): {words}", status.as_u16())
@@ -1017,7 +1020,8 @@ pub async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String
 
 /// **The box read for a reader**, at `status`, `typed` kept in the box and
 /// `outcome` above it: a person without a grant meets the unknown agent,
-/// and nothing is recorded but the reads.
+/// before the agent's reads and after them, and nothing is recorded but the
+/// reads.
 async fn box_read(
     store: &Store,
     seams: &Seams,
@@ -1043,6 +1047,11 @@ async fn box_read(
         None
     };
     let (prompt, list) = read_both(&seams.asker, admission, &asker, &id, &offers).await;
+    // The agent's reads can take as long as the silence bound, so the reader
+    // is asked for again before the saved text is loaded.
+    if let Err(answer) = readable(store, &seams.policy, headers, agent).await {
+        return answer;
+    }
     let saves = match saves_of(store, &id, &prompt).await {
         Ok(saves) => saves,
         Err(e) => return fault(e),
@@ -1072,6 +1081,9 @@ fn redraw_bound(seams: &Seams) -> std::time::Duration {
 
 #[cfg(test)]
 thread_local! {
+    /// The next listing's ask waits until this is let go.
+    pub(crate) static LIST_HELD_FOR_TEST: std::cell::Cell<Option<tokio::sync::oneshot::Receiver<()>>> =
+        const { std::cell::Cell::new(None) };
     /// A test's shorter bound on a redraw's store parts.
     pub(crate) static REDRAW_BOUND_FOR_TEST: std::cell::Cell<Option<std::time::Duration>> =
         const { std::cell::Cell::new(None) };
@@ -1127,8 +1139,16 @@ fn not_read_again(status: StatusCode, outcome: String, typed: Option<String>) ->
     )
 }
 
+/// Said beside a write's outcome where the writer may no longer read the
+/// agent, or is signed out.
+pub const NO_LONGER_READ: &str =
+    "The box is not shown, since you are signed out or may no longer read this agent.";
+
 /// **After a write, the box and the list read again**, the write's outcome
 /// above them and `typed` kept in the box where the write was refused.
+/// **Saved text is loaded only for a person who may still read the agent**,
+/// by the rule a fresh read of the box uses ([`readable`]); otherwise the
+/// outcome is said with no saved text and no editor.
 /// Each store part is bounded on its own ([`redraw_bound`]), apart from
 /// the reads' wait; past it the write is answered by [`unread`].
 async fn redrawn(
@@ -1170,6 +1190,22 @@ async fn redrawn(
     let (prompt, list) = read_both(&seams.asker, admission, &asker, &id, &offers).await;
     let said = outcome.clone();
     let rest = async {
+        // Asked after the agent's reads, so it is as close to the load of
+        // the saved text as it can stand.
+        if let Err(refused) = readable(store, &seams.policy, headers, &agent).await {
+            if refused.status().is_server_error() {
+                return not_read_again(status, outcome, kept.clone());
+            }
+            return finished(
+                status,
+                Unread {
+                    said: format!("{outcome} {NO_LONGER_READ}"),
+                    kept: TYPED_BELOW,
+                    typed: kept.clone(),
+                }
+                .render(),
+            );
+        }
         let saves = match saves_of(store, &id, &prompt).await {
             Ok(saves) => saves,
             Err(e) => {

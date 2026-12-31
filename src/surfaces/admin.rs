@@ -417,6 +417,13 @@ pub(crate) fn landed<T>(
     }
 }
 
+/// **An enrollment that may have landed**, said: its token is dropped, and
+/// is shown nowhere.
+pub(crate) const ENROLL_UNKNOWN: &str = "It is not known whether the person was enrolled: the store did not say. The token was dropped. Wait a moment and load the Persons page. Where the person stands there, issue a new token. Where they do not, enroll them again.";
+
+/// **A token that may have landed**, said: another replaces it either way.
+pub(crate) const TOKEN_UNKNOWN: &str = "It is not known whether the token was issued: the store did not say. It was dropped, and where it was issued, the person's earlier token no longer works. Issue another token.";
+
 /// One row of the page.
 struct Row {
     listed: Listed,
@@ -559,7 +566,7 @@ async fn enroll(store: Store, seams: &Seams, headers: HeaderMap, ask: EnrollAsk)
         match written {
             Ok(Ok(issued)) => shown_once(&store, session, ask.name.trim().to_owned(), issued).await,
             Ok(Err(refusal)) => refused(&refusal),
-            Err(e) => fault(e),
+            Err(e) => Fault(e).saying(ENROLL_UNKNOWN),
         }
     })
     .await
@@ -613,7 +620,7 @@ async fn token(store: Store, seams: &Seams, headers: HeaderMap, ask: PersonAsk) 
         match written {
             Ok(Ok((issued, name))) => shown_once(&store, session, name, issued).await,
             Ok(Err(refusal)) => refused(&refusal),
-            Err(e) => fault(e),
+            Err(e) => Fault(e).saying(TOKEN_UNKNOWN),
         }
     })
     .await

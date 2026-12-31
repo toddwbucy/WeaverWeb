@@ -39,7 +39,7 @@ The declaration screen of the rulings of 2026-11-11, as built:
 | agent.toml | the file the declaration becomes, derived at the pinned corpus commit and never edited; what the screen does not declare as comments naming what fills it, what the grammar has no place for as a trailing block | derived from the saved declaration | built |
 | Version | the row's version, last save and author, and whether it is its lineage's head | the store (Spec 2.4) | built |
 | Refusals and warning | what the form refuses on its own (a missing required field, a requirement that names nothing, a field out of its shape), each naming the field; the warning where a class spans more than one compute capability; per field, what it waits on | the form | built |
-| Declaration, on the agent page | the declaration saved under the agent's name, the head of that lineage: its version, last save and author; its parts, each the agent reports set beside the agent's report (equal, differs, or not in this report) and each it never reports marked so; the prompt by its length, its digest to an admin alone; the other live register rows of the name; the declaration screen's link for an admin | the saved declaration; the register row's tuple and its source | partly: which saved version the agent's file was derived from is not known until Provision writes the file and records its digest |
+| Declaration, on the agent page, only where one is saved under its name | the declaration saved under the agent's name, the head of that lineage: its version, last save and author; its parts, each the agent reports set beside the agent's report (equal, differs, or not in this report) and each it never reports marked so; the prompt by its length, its digest to an admin alone; the other live register rows of the name | the saved declaration; the register row's tuple and its source | partly: which saved version the agent's file was derived from is not known until Provision writes the file and records its digest |
 
 ## 2 Provision, partly
 
@@ -60,7 +60,7 @@ Provision holds registration and the steps on the box. The pairing, where the ag
 | --- | --- | --- | --- |
 | Load state | the agent's last word on its state, with its source (`show` or `event`) and date, and a transition standing beside it | the register row | built |
 | Verbs | one form per verb the person's roles carry and the ceiling grants; the rest disabled with why | `POST /agents/{ag}/verb` | built |
-| Turn | the turn form; a note when more than one person holds `turn` | `POST /agents/{ag}/turn` through gate-con | built |
+| Turn, on Talk and the data cycle | the turn form; a note when more than one person holds `turn` | `POST /agents/{ag}/turn` through gate-con | built |
 | Answer | admin's JSON verbatim with its exit status, or the typed reason it was not run | the verb's outcome | built |
 
 ## 4 Observe, built

@@ -286,7 +286,20 @@ fn about(r: &crate::store::pack::PackRun) -> About {
 }
 
 /// The lock of an agent's packs, freed once its last holder is done.
-type Lock = Arc<std::fs::File>;
+type Lock = Arc<Locked>;
+
+/// **A locked folder, unlocked as it is let go and not only closed**: the lock
+/// is the open file's, and a program begun at that moment holds a copy of that
+/// file until it runs, so a close alone would leave the lock standing.
+struct Locked(std::fs::File);
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.unlock() {
+            tracing::error!("the lock of a folder of packs could not be freed: {e}");
+        }
+    }
+}
 
 /// The files of a pack: its place, and the name it is written under.
 struct Files {
@@ -322,7 +335,7 @@ impl Files {
     fn lock(&self) -> io::Result<Option<Lock>> {
         let folder = std::fs::File::open(self.folder())?;
         match folder.try_lock() {
-            Ok(()) => Ok(Some(Arc::new(folder))),
+            Ok(()) => Ok(Some(Arc::new(Locked(folder)))),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(e),
         }
@@ -806,5 +819,27 @@ pub async fn free(
             store.loose_files_gone(&row.pack_id).await?;
             Ok(true)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A lock let go is free, whoever still has the open file**, as a
+    /// program begun beside it has for a moment.
+    ///
+    /// Perturbation: let the lock go by a close alone, and the next hand is
+    /// told that another is at the packs.
+    #[test]
+    fn a_lock_let_go_is_free_while_a_copy_of_its_file_is_open() {
+        let dir = crate::test_dir::tempdir().unwrap();
+        let files = Files::of(dir.path(), "ag-1", "pk-1");
+        std::fs::create_dir_all(files.folder()).unwrap();
+        let lock = files.lock().unwrap().expect("the first hand");
+        let _copy = lock.0.try_clone().unwrap();
+        assert!(files.lock().unwrap().is_none(), "two hands at once");
+        drop(lock);
+        assert!(files.lock().unwrap().is_some(), "the lock stood");
     }
 }

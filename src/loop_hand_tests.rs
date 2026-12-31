@@ -432,6 +432,51 @@ async fn a_save_that_wrote_nothing_keeps_the_persons_text() {
     assert_eq!(drafts.get("put_turn.py"), None);
 }
 
+/// **A person whose `operator` ended while a save ran gets the refusal that
+/// the page itself gives, and no file** (Spec 6.3; #398's class): the grant
+/// is taken away as the service answers the write.
+///
+/// Perturbation: in `loop_hand::both_read`, admit nobody again as the page is
+/// drawn, and it holds the file's text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_ended_during_a_save_shows_no_file() {
+    let drafts = Drafts::default();
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let granted = host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let answering = drafts.clone();
+    let (store, ada, karl) = (o.rig.store().clone(), o.ada.clone(), o.karl.clone());
+    let fake = Fake::start(move |line| {
+        let asked: serde_json::Value = serde_json::from_str(line).unwrap();
+        if asked["ask"] == "write" {
+            let removed = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(host::grant_remove(
+                    &store,
+                    &ada,
+                    "operator",
+                    Some(&karl),
+                    None,
+                ))
+            });
+            assert!(removed.ok, "{}", removed.value);
+        }
+        answering.answer(line)
+    })
+    .await;
+    let app = o
+        .rig
+        .with_drafts(Client::new(fake.socket.clone(), fake.socket.clone()));
+    step_drawn(&o, "put_turn", LEGS).await;
+    drafts.put("put_turn.py", "standing = 1\n");
+
+    *drafts.refuse.lock().unwrap() = Some("failed");
+    let (status, _, page) = save(&app, &o, "wire", "absent", "kept = 1\n").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+    assert!(!page.contains("standing = 1"), "{page}");
+}
+
 /// **A save made while a column turn runs is the person's, never the
 /// turn's**: while the turn runs, bytes no record names are said to be
 /// its, running; a person's save meanwhile is named theirs; and at the

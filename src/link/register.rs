@@ -1748,7 +1748,7 @@ impl std::fmt::Display for PairingRefusal {
         f.write_str(match self {
             PairingRefusal::SetupClosed => "the setup has left its pairing step",
             PairingRefusal::BoxAndNameLive => {
-                "a live row holds the box the connection claims and the setup's name"
+                "an agent of this name on this machine exists already"
             }
             PairingRefusal::Retired => "the row the replacement names was retired",
             PairingRefusal::FieldClosed => {

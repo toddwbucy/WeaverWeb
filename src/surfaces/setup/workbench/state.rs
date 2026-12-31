@@ -218,7 +218,8 @@ pub(super) async fn lay(
     if now.as_deref() != Some(version) {
         let read = Some(staged.as_str()).filter(|s| !s.is_empty());
         let wrote = match stage_asked(store, seams, headers, agent, version, read).await {
-            Ok(wrote) => wrote,
+            Ok(Ok(wrote)) => wrote,
+            Ok(Err(said)) => return Some((StatusCode::CONFLICT, said).into_response()),
             Err(answer) => return Some(answer),
         };
         match wrote {

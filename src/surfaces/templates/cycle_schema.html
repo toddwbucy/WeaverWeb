@@ -47,7 +47,11 @@
     {%- for part in o.tables %}
     <li><a href="{{ part.href }}"><span class="mono">{{ part.name }}</span></a> <span class="note read">{{ part.said }}</span></li>
     {%- endfor %}
+    {%- if let Some(why) = s.no_base %}
+    <li><span>New table</span> <span class="why" id="schema-table-new-why">{{ why }}</span></li>
+    {%- else %}
     <li><a href="{{ o.new_table_href }}">New table</a></li>
+    {%- endif %}
   </ul>
   <p class="note read">{{ s.new_agent_said }}</p>
   {%- if let Some(why) = o.routes_why %}

@@ -743,10 +743,8 @@ struct AgentPage {
     /// Run's two panes, the load state and the verbs, re-fetched every
     /// 15 s.
     run: RunView,
-    turn_form: bool,
     /// The person's roles carry `turn` here, whatever is connected.
     may_talk: bool,
-    shared: bool,
     chrome: super::Chrome,
     /// The two connectors, re-fetched every 15 s.
     planes: Vec<PlaneView>,
@@ -761,8 +759,9 @@ struct AgentPage {
     /// **The page's wait for an ask's answer**, the silence bound in
     /// seconds, which the asking lines name.
     wait: u64,
-    /// The Declare pane: the declaration saved under the agent's name.
-    declaration: DeclarePane,
+    /// The Declare pane: the declaration saved under the agent's name, none
+    /// where none is saved.
+    declaration: Option<DeclarePane>,
     /// **An admin's force-close of the agent's hooks folder**, said with its
     /// remedy (Spec 2.17), none where none holds.
     closed: Option<&'static str>,
@@ -1341,16 +1340,6 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Err(e) => return fault(e),
     };
     let ceiling = live_ceiling(&row);
-    // **The turn form** where the person's grants carry `turn` and gate-con
-    // is connected, and **the shared-conversation note** where more than
-    // one enabled person holds `turn` on the agent, by the grants page's
-    // own query, one definition (Spec 2.13).
-    let may_talk = granted.contains("turn");
-    let turn_form = may_talk && row.gate.connected;
-    let shared = match store.shared_turn().await {
-        Ok(shared) => shared.iter().any(|agent| agent == id.as_str()),
-        Err(e) => return fault(e),
-    };
     // **The agent's alerts** (Spec 2.14): seen by every grant holder,
     // acknowledged by an `operator` holder; the open prompt offers only the
     // options the person's grants and the connection's ceiling carry, and
@@ -1369,20 +1358,18 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         },
         Err(e) => return fault(e),
     };
-    // **The way back to the declaration, and the rail's links**, an
-    // admin's alone (Spec 2.13): Declare to the declaration saved under the
-    // agent's name, Provision to the register.
     // **The declaration saved under the agent's name** (Spec 2.13), for
-    // every reader: the Declare pane, and an admin's way back.
-    // **A read that fails here fails the pane alone** (the Planner's read
-    // of 2026-11-13): logged, said in the pane and the way back, never an
-    // error for the page that carries Run.
+    // every reader, and no pane where none is saved. **A read that fails here
+    // fails the pane alone** (the Planner's read of 2026-11-13): logged, said
+    // in the pane, never an error for the page that carries Run.
     let named = store.declaration_named(&row.name).await;
     if let Err(e) = &named {
         tracing::error!(agent = %id.as_str(), "the declaration saved under the name could not be read: {e:#}");
     }
-    let head = Head::of(&named);
-    let declaration = DeclarePane::of(&store, &row, head, admin, &session.person_id).await;
+    let declaration = match Head::of(&named) {
+        Some(head) => Some(DeclarePane::of(&store, &row, head, admin, &session.person_id).await),
+        None => None,
+    };
     // **No screen writes a declaration now** (the Planner's brief of
     // 2026-11-28, part 5): the rail links Provision alone, an admin's, and
     // the Agents list opens the agent's declaration on the setup pages.
@@ -1481,9 +1468,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         window: LIVE_WINDOW,
         run,
         trace,
-        turn_form,
-        may_talk,
-        shared,
+        may_talk: granted.contains("turn"),
         chrome,
         planes: planes_of(&seams.asker, &row),
         alerts,
@@ -1510,7 +1495,7 @@ struct VerbAsk {
     verb: String,
 }
 
-/// A turn placed from the agent's page: its text, which goes into its
+/// A turn placed on the agent, from Talk or the data cycle: its text, which goes into its
 /// frame and nowhere else.
 #[derive(serde::Deserialize)]
 struct TurnAsk {

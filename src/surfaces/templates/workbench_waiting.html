@@ -2,6 +2,10 @@
     the first appliance's arrival frees it (Spec 6.6). -#}
 {% include "workbench_waiting_list.html" %}
 {% include "workbench_go.html" %}
+{#- What is said beside the name goes with the appliance it is about: a name
+    typed before one dialed is judged as it arrives. -#}
+{%- let beside = first.beside.as_str() %}
+{% include "pair_beside.html" %}
 {#- What was typed and ticked for an appliance that is gone is no word on
     the next one, so both are cleared with the list. -#}
 {%- if first.lost %}

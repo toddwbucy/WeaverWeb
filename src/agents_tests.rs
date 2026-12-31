@@ -2015,6 +2015,81 @@ async fn a_register_whose_commits_answer_is_lost_reads_back_its_outcome() {
     }
 }
 
+/// **A registration, a rotation or a retirement whose outcome is not known
+/// says so, and what to do** (Spec 2.12, 2.13; issue #527): the commit
+/// landed, its answer was lost and the read-back failed. No config is handed
+/// over and no outcome is recorded, and the way that the words name gives a
+/// good pair.
+///
+/// Perturbations: answer the server's failure for an unknown outcome, and
+/// the page sends the admin nowhere; say the words of every error, and a
+/// registration that the store refused is said as one that may stand.
+#[tokio::test]
+async fn an_outcome_that_is_not_known_is_said_with_what_to_do() {
+    use crate::fault::UNKNOWN;
+    use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer};
+    use crate::surfaces::agents::{REGISTER_UNKNOWN, ROTATE_UNKNOWN};
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let lose = |kind: &'static str| {
+        lose_the_commits_answer(kind);
+        FAIL_THE_READ_BACK.with(|f| f.set(Some(kind)));
+    };
+    let ask = form(&[("box", "box-a"), ("name", "karl")]);
+
+    lose("register");
+    let (status, _, said) = rig
+        .post("/admin/agents/register", ask.clone(), &session)
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{said}");
+    assert_eq!(said, REGISTER_UNKNOWN);
+    let id: String = sqlx::query_scalar("SELECT agent_id FROM agent WHERE name = 'karl'")
+        .fetch_one(&s.pool)
+        .await
+        .expect("the registration landed");
+
+    lose("rotate");
+    let rotate = form(&[("agent", &id)]);
+    let (status, _, said) = rig
+        .post("/admin/agents/rotate", rotate.clone(), &session)
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{said}");
+    assert_eq!(said, ROTATE_UNKNOWN);
+    let (status, _, page) = rig
+        .post("/admin/agents/rotate", rotate.clone(), &session)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(Rig::handles(&page).len(), 4, "the way the words name");
+
+    // A retirement commits as a revocation of every live plane.
+    lose("agent revoke");
+    let (status, _, said) = rig.post("/admin/agents/retire", rotate, &session).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{said}");
+    assert_eq!(said, UNKNOWN);
+    assert_eq!(
+        rows(s, "SELECT count(*) FROM audit WHERE outcome = 'failed'").await,
+        0,
+        "no outcome is written for one that is not known"
+    );
+
+    // **A write that the store refused is none of these.**
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$; \
+         CREATE CONSTRAINT TRIGGER refuse_commit AFTER INSERT ON audit \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW \
+         WHEN (NEW.action = 'register' AND NEW.outcome = 'ok') \
+         EXECUTE FUNCTION refuse_commit()",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let (status, _, said) = rig.post("/admin/agents/register", ask, &session).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{said}");
+    assert_eq!(said, "the request could not be served");
+}
+
 /// A hold between a lost commit answer of `kind` and its read-back.
 fn hold_the_read_back(kind: &'static str) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
     let (read, release) = (

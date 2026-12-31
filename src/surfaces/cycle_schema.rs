@@ -61,10 +61,10 @@ use crate::surfaces::reading::{Seams, fault, live_ceiling, not_found};
 use crate::surfaces::schema_edit::NOT_PROVED_HERE;
 use crate::surfaces::schema_edit::{
     Fixed, GONE, NOT_THE_FORM, Ready, StructureForm, StructureView, TableAt, agent_of, as_shown,
-    fields, fixed_tables, is_version_id, new_asked, not_an_agent, parse_file, parse_fixed,
-    parse_new, parse_stage, parse_structure, ready, refused_at, rule_said, save_next, save_said,
-    saved_file, schema_name, searched_by, stage_asked, stage_said, structure_view, table_of,
-    with_table,
+    fields, fixed_tables, is_version_id, new_asked, not_a_base, not_an_agent, parse_file,
+    parse_fixed, parse_new, parse_stage, parse_structure, ready, refused_at, rule_said, save_next,
+    save_said, saved_file, schema_name, searched_by, stage_asked, stage_said, structure_view,
+    table_of, with_table,
 };
 use crate::surfaces::tables::thousands;
 
@@ -386,12 +386,12 @@ pub(crate) struct Overview {
     pub(crate) tables: Vec<PartLink>,
     pub(crate) new_table_href: String,
     /// Why Add routes is disabled, or none where it is offered.
-    pub(crate) routes_why: Option<&'static str>,
+    pub(crate) routes_why: Option<String>,
     /// Why Add the vocabulary tables is disabled, the same.
-    pub(crate) vocabulary_why: Option<&'static str>,
+    pub(crate) vocabulary_why: Option<String>,
     pub(crate) fixed_said: &'static str,
     /// Why New template is disabled, the same.
-    pub(crate) new_why: Option<&'static str>,
+    pub(crate) new_why: Option<String>,
     pub(crate) new_act: &'static str,
     /// The name a refused New template was given, else empty.
     pub(crate) new_name: String,
@@ -414,7 +414,7 @@ pub(crate) struct Overview {
     /// for none.
     pub(crate) staged_read: String,
     /// Why Stage is disabled, or none where it is offered.
-    pub(crate) stage_why: Option<&'static str>,
+    pub(crate) stage_why: Option<String>,
     pub(crate) lay: LayForm,
 }
 
@@ -470,6 +470,10 @@ pub(crate) struct SchemaColumn {
     pub(crate) missing: Option<&'static str>,
     /// The version does not read under today's rules: [`UNREADABLE`].
     pub(crate) unreadable: Option<&'static str>,
+    /// Then why no act starts from it, with the reader's reason
+    /// (`schema_edit::not_a_base`): New table is no link, and Stage and every
+    /// Save but the whole file's are disabled.
+    pub(crate) no_base: Option<String>,
     pub(crate) answer: Option<Answer>,
     pub(crate) unsaved: bool,
     /// Whether a post drew the page ([`Kept::posted`]).
@@ -485,6 +489,15 @@ pub(crate) struct SchemaColumn {
     pub(crate) rules_in_the_file: &'static str,
     pub(crate) form_keeps: &'static str,
     pub(crate) file_keeps: &'static str,
+}
+
+impl SchemaColumn {
+    /// Why the open form's Save is disabled on a version that is no base. The
+    /// whole file has none: its text replaces every part, so it is where such
+    /// a version is corrected.
+    pub(crate) fn no_save(&self) -> Option<&String> {
+        self.no_base.as_ref().filter(|_| self.file.is_none())
+    }
 }
 
 /// **Each named query's verdict**, by its name: why it is refused, or the
@@ -679,7 +692,10 @@ pub(crate) async fn column(
     let parsed = schema_file::parse_saved(loaded.text.as_bytes());
     let unreadable = parsed.is_err().then_some(UNREADABLE);
     let today = schema_file::parse(loaded.text.as_bytes());
-    let not_now = unreadable.or(today.is_err().then_some(REFUSED_NOW));
+    let no_base = not_a_base(&loaded);
+    let not_now = no_base
+        .clone()
+        .or_else(|| today.is_err().then(|| REFUSED_NOW.to_owned()));
     let file = parsed.unwrap_or(SchemaFile {
         about: None,
         tables: Vec::new(),
@@ -757,6 +773,7 @@ pub(crate) async fn column(
         file: None,
         missing: None,
         unreadable,
+        no_base,
         unsaved: kept.unsaved,
         posted: kept.posted,
         types: ["text", "integer", "boolean", "json"],
@@ -801,14 +818,16 @@ pub(crate) async fn column(
                 .as_ref()
                 .is_some_and(|s| s.version.version_id == loaded.version_id);
             let stage_why = if !may_write {
-                Some(NOT_IN_ROLES)
+                Some(NOT_IN_ROLES.to_owned())
+            } else if column.no_base.is_some() {
+                column.no_base.clone()
             } else if loaded_staged {
-                Some(STAGED_ALREADY)
+                Some(STAGED_ALREADY.to_owned())
             } else if laid
                 .as_ref()
                 .is_some_and(|l| l.version_id != loaded.version_id)
             {
-                Some(LAID)
+                Some(LAID.to_owned())
             } else {
                 None
             };
@@ -853,11 +872,11 @@ pub(crate) async fn column(
             };
             let fixed_why = |which: Fixed| {
                 if !may_write {
-                    Some(NOT_IN_ROLES)
+                    Some(NOT_IN_ROLES.to_owned())
                 } else if not_now.is_some() {
-                    not_now
+                    not_now.clone()
                 } else if fixed_tables(&file, which).is_empty() {
-                    Some(which.held())
+                    Some(which.held().to_owned())
                 } else {
                     None
                 }
@@ -889,7 +908,9 @@ pub(crate) async fn column(
                 routes_why: fixed_why(Fixed::Routes),
                 vocabulary_why: fixed_why(Fixed::Vocabulary),
                 fixed_said: FIXED_SAID,
-                new_why: (!may_write).then_some(NOT_IN_ROLES).or(not_now),
+                new_why: (!may_write)
+                    .then(|| NOT_IN_ROLES.to_owned())
+                    .or_else(|| not_now.clone()),
                 new_act: NEW_ACT,
                 new_name: kept.new_name.clone().unwrap_or_default(),
                 query_forms: file
@@ -1108,6 +1129,36 @@ async fn redrawn(
     }
 }
 
+/// **A post from a version that is no base** (`schema_edit::not_a_base`,
+/// Spec 6.4): the column drawn again at 409 with `said`, no record written.
+#[allow(clippy::too_many_arguments)]
+async fn refused_base(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    item: &Item,
+    version: &str,
+    said: String,
+    kept: Kept,
+) -> Response {
+    let kept = Kept {
+        answer: Some(Answer::refused(said)),
+        ..kept
+    };
+    redrawn(
+        store,
+        seams,
+        headers,
+        agent,
+        StatusCode::CONFLICT,
+        item,
+        Some(version),
+        kept,
+    )
+    .await
+}
+
 /// **A save, its content made**: what the shared steps made ready, the
 /// file's text, and where its answer is drawn.
 struct Saving {
@@ -1231,6 +1282,20 @@ async fn save_table(
         Ok(ready) => ready,
         Err(answer) => return answer,
     };
+    if let Some(said) = not_a_base(&ready.shown) {
+        let item = Item::Table(form.table);
+        let (version, read) = (form.version.clone(), Some(form.read));
+        let kept = Kept {
+            structure: Some(form),
+            read,
+            unsaved: true,
+            ..Kept::default()
+        };
+        return refused_base(
+            &store, &seams, &headers, &agent, &item, &version, said, kept,
+        )
+        .await;
+    }
     let (at, text) = match with_table(&ready.shown, form.table, edited) {
         Ok(made) => made,
         Err(answer) => return *answer,
@@ -1273,6 +1338,10 @@ async fn save_fixed(
         Ok(ready) => ready,
         Err(answer) => return answer,
     };
+    if let Some(said) = not_a_base(&ready.shown) {
+        let (item, kept) = (Item::Overview, Kept::default());
+        return refused_base(&store, &seams, &headers, &agent, &item, &shown, said, kept).await;
+    }
     let mut file = match saved_file(&ready.shown) {
         Ok(file) => file,
         Err(answer) => return *answer,
@@ -1317,7 +1386,16 @@ async fn new_template(
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
     let (wrote, made) = match new_asked(&store, &seams, &headers, &id, &from, &name).await {
-        Ok(wrote) => wrote,
+        Ok(Ok(wrote)) => wrote,
+        Ok(Err(said)) => {
+            let kept = Kept {
+                new_name: Some(name),
+                unsaved: true,
+                ..Kept::default()
+            };
+            let item = Item::Overview;
+            return refused_base(&store, &seams, &headers, &agent, &item, &from, said, kept).await;
+        }
         Err(answer) => return answer,
     };
     match wrote {
@@ -1376,6 +1454,21 @@ async fn save_query(
         Ok(ready) => ready,
         Err(answer) => return answer,
     };
+    if let Some(said) = not_a_base(&ready.shown) {
+        // The version draws no query's form, so the overview says it.
+        let (item, kept) = (Item::Overview, Kept::default());
+        return refused_base(
+            &store,
+            &seams,
+            &headers,
+            &agent,
+            &item,
+            &form.version,
+            said,
+            kept,
+        )
+        .await;
+    }
     let mut file = match saved_file(&ready.shown) {
         Ok(file) => file,
         Err(answer) => return *answer,
@@ -1470,7 +1563,18 @@ async fn stage(
         Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
     };
     let wrote = match stage_asked(&store, &seams, &headers, &id, &version, read.as_deref()).await {
-        Ok(wrote) => wrote,
+        Ok(Ok(wrote)) => wrote,
+        Ok(Err(said)) => {
+            let kept = Kept {
+                staged_read: Some(read.unwrap_or_default()),
+                ..Kept::default()
+            };
+            let item = Item::Overview;
+            return refused_base(
+                &store, &seams, &headers, &agent, &item, &version, said, kept,
+            )
+            .await;
+        }
         Err(answer) => return answer,
     };
     let (status, said) = match &wrote {
@@ -1557,6 +1661,19 @@ async fn lay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The query form is read strictly**: a `%` not before two hex digits
+    /// refuses it.
+    ///
+    /// Perturbation: keep such a `%` as it stands, in `prompt_box::strict`,
+    /// and the query holding `%QZ` is read.
+    #[test]
+    fn a_malformed_escape_refuses_the_query_form() {
+        let query =
+            |sql: &str| format!("version=sv-0000000000000001&read=1&query=recent&sql={sql}");
+        assert!(parse_query(query("a%25QZ").as_bytes()).is_ok());
+        assert!(parse_query(query("a%QZb").as_bytes()).is_err());
+    }
 
     /// **What the column opens on is read strictly**: each part by its
     /// word, a table by its number or `new`, a query by an identifier, and

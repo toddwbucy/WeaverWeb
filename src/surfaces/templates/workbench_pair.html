@@ -36,12 +36,14 @@
   <form id="bench-form" class="bench-box" method="post" action="/workbench/make" hx-post="/workbench/make" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button" hx-disinherit="*">
     <fieldset>
       <legend>Appliances waiting</legend>
-      <div id="waiting" hx-get="/workbench/waiting" hx-trigger="every 3s" hx-include="#waiting" hx-sync="closest form:abort" hx-swap="innerHTML">{% include "workbench_waiting_list.html" %}</div>
+      <div id="waiting" hx-get="/workbench/waiting" hx-trigger="every 3s" hx-include="#waiting, [name='name']" hx-sync="closest form:abort" hx-swap="innerHTML">{% include "workbench_waiting_list.html" %}</div>
     </fieldset>
     <div class="bench-fields">
-      <label>Name the agent <input type="text" name="name" value="{{ first.name }}" maxlength="{{ first.name_most }}" autocomplete="off" spellcheck="false" required aria-describedby="name-rule"></label>
+      <label>Name the agent <input type="text" name="name" value="{{ first.name }}" maxlength="{{ first.name_most }}" autocomplete="off" spellcheck="false" required aria-describedby="name-rule name-said" hx-get="/workbench/name" hx-trigger="input changed delay:300ms, change from:#waiting" hx-include="#waiting input:checked" hx-target="#name-said" hx-swap="innerHTML" hx-sync="this:replace"></label>
       <label>Code on the console {% include "workbench_code.html" %}</label>
     </div>
+    {%- let (beside, swapped) = (first.beside.as_str(), false) %}
+    <div id="name-said" aria-live="polite">{% include "pair_beside.html" %}</div>
     <p class="note" id="name-rule">2 to {{ first.name_most }} lowercase letters and digits, a letter first.</p>
     {%- if first.live %}
     <div class="bench-compare">

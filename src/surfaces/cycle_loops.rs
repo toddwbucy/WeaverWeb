@@ -229,37 +229,59 @@ pub fn gate_said(gate: &Gate) -> String {
         Gate::AnotherEnrolling => GATE_ANOTHER_ENROLLING.to_owned(),
         Gate::NotFromHooks => "gate-con: not enrolled from the hooks, since a session mints no credential; a person's install on the agent page enrolls it.".to_owned(),
         Gate::NotCarried => "gate-con: not enrolled here, since admin's service speaks an earlier version of the operator contract; a later install enrolls it.".to_owned(),
-        Gate::Enrolled {
-            fingerprint,
-            config_sha256,
-        } => format!(
-            "gate-con: enrolled, its certificate's fingerprint {fingerprint}; the box laid its config, sha256 {config_sha256}."
-        ),
-        Gate::Stopped { step, why } => match step {
-            Step::Adopt => format!(
-                "gate-con: its credential is live and the box did not lay its config ({why}); from now on the register's verbs alone move it."
-            ),
-            // **Nothing was written**: the row read `none` and the
-            // enrollment stopped before its write.
-            Step::Request | Step::Verify => format!(
-                "gate-con: not enrolled, stopped at {} ({why}); nothing was written, so its credential still reads none, and a later install that lands where admin-con states gate enrolls it.",
-                if matches!(step, Step::Request) {
-                    "its request"
-                } else {
-                    "the request's signature"
-                }
-            ),
-            // **Not confirmed**: the row was not read, or the write's
-            // outcome may be unknown, so the page promises nothing.
-            Step::Row | Step::Sign => format!(
-                "gate-con: not confirmed enrolled, stopped at {} ({why}); whether its credential moved is not confirmed here, so read it on the Register page: where it reads none, a later install that lands where admin-con states gate enrolls it.",
-                if matches!(step, Step::Row) {
-                    "the agent's row"
-                } else {
-                    "the signature and the register's write"
-                }
-            ),
-        },
+        Gate::Enrolled { .. } => "gate-con: enrolled. Messages can reach the agent once gate-con connects.".to_owned(),
+        Gate::Stopped { step, .. } => stopped_said(*step).to_owned(),
+    }
+}
+
+/// **One sentence for each step an enrollment stops at** (Spec 7.4; issue
+/// #521): what stopped, what stands and what the person does next. The
+/// list is closed, and no error's text is in it.
+#[cfg(feature = "enrollment")]
+fn stopped_said(step: Step) -> &'static str {
+    match step {
+        Step::Row => {
+            "gate-con: not confirmed enrolled. The loop is installed. Weaver Web could not read the agent's row, so it asked nothing of gate-con and wrote nothing. Ask an admin to read the agent on the Register page. Where its gate reads live, nothing more is needed. Where it reads not enrolled, install again."
+        }
+        Step::Ceiling => {
+            "gate-con: not enrolled. The loop is installed, but the appliance does not let admin-con ask for both gate-request and gate-adopt, so nothing was written and its credential still reads none. Ask whoever keeps the appliance to grant both and to start admin-con again, since it reads its grants as it connects. Then install again."
+        }
+        Step::Busy => {
+            "gate-con: not enrolled. The loop is installed, but too many asks were open to ask for gate-con, so nothing was written and its credential still reads none. Wait for the open asks to end, then install again."
+        }
+        Step::Grant => {
+            "gate-con: not enrolled. The loop is installed, but your session or your grant to install on this agent ended meanwhile, so nothing was written and its credential still reads none. Sign in again, or ask an admin for the grant, then install again."
+        }
+        Step::Refused => {
+            "gate-con: not enrolled. The loop is installed, but admin on the appliance refused to make gate-con's request, so nothing was written and its credential still reads none. Ask an admin to read the reason in Weaver Web's log, then install again."
+        }
+        Step::Unasked => {
+            "gate-con: not enrolled. The loop is installed, but Weaver Web could not record the ask for gate-con's request, so nothing was asked or written and its credential still reads none. Install again, and if it stops here again, ask an admin to read Weaver Web's log."
+        }
+        Step::Request => {
+            "gate-con: not enrolled. The loop is installed, but the ask for gate-con's request got no usable answer, so nothing was written and its credential still reads none. See that the appliance is connected, then install again."
+        }
+        Step::Verify => {
+            "gate-con: not enrolled. The loop is installed, but the appliance's request did not pass its check, so nothing was written and its credential still reads none. Install again, and if it stops here again, ask an admin to read Weaver Web's log."
+        }
+        Step::AuthorityBusy => {
+            "gate-con: not enrolled. The loop is installed, but another write to the register held the signing authority, so nothing was written and its credential still reads none. Wait a minute, then install again."
+        }
+        Step::Authority => {
+            "gate-con: not enrolled. The loop is installed, but Weaver Web cannot sign with the authority it loaded, so nothing was written and its credential still reads none. Ask an admin to check the authority and restart Weaver Web, then install again."
+        }
+        Step::Sign => {
+            "gate-con: not enrolled. The loop is installed, but Weaver Web could not sign and record gate-con's certificate, so nothing was written and its credential still reads none. Install again, and if it stops here again, ask an admin to read Weaver Web's log."
+        }
+        Step::Moved => {
+            "gate-con: not enrolled by this install. The agent's row changed in the register while the install ran, so this install wrote nothing for gate-con. Ask an admin to read the agent on the Register page, and install again where its admin reads live and its gate reads not enrolled."
+        }
+        Step::WriteUnknown => {
+            "gate-con: not confirmed enrolled. The loop is installed, but the store did not say whether gate-con's row was written. Ask an admin to read the agent on the Register page. Where its gate reads not enrolled, install again. Where it reads live, gate-con's config was not laid, and only the register's acts move it."
+        }
+        Step::Adopt => {
+            "gate-con: its credential is live, and its config is not confirmed laid. The loop is installed and gate-con's row is written, but Weaver Web does not know that the appliance laid the config. A later install asks nothing of gate-con, so ask an admin: only the register's acts move it now."
+        }
     }
 }
 
@@ -1521,29 +1543,85 @@ pub(crate) async fn staged(
 #[cfg(all(test, feature = "enrollment"))]
 mod tests {
     use super::*;
+    use crate::link::gate_enrollment::Why;
+
+    /// Every step an enrollment stops at. The match beside it stops the
+    /// build where a step is added and not listed here.
+    const EVERY_STEP: [Step; 14] = [
+        Step::Row,
+        Step::Ceiling,
+        Step::Busy,
+        Step::Grant,
+        Step::Refused,
+        Step::Unasked,
+        Step::Request,
+        Step::Verify,
+        Step::AuthorityBusy,
+        Step::Authority,
+        Step::Sign,
+        Step::Moved,
+        Step::WriteUnknown,
+        Step::Adopt,
+    ];
+
+    fn said(step: Step) -> String {
+        gate_said(&Gate::Stopped {
+            step,
+            why: Why::new("a telling why"),
+        })
+    }
 
     /// **gate-con's words promise only what is known** (Spec 7.4): a stop
     /// before the write says the credential still reads none; a stop at the
-    /// row or the write says nothing of the credential is confirmed.
+    /// row's read, at a row that moved or at a write that answered unknown
+    /// does not.
     ///
-    /// Perturbation: say a stop at the write as a stop before it, and its
-    /// words claim the credential still reads none.
+    /// Perturbation: say a write that answered unknown as a failed
+    /// signature, and its words claim the credential still reads none.
     #[test]
     fn gate_cons_words_promise_only_what_is_known() {
-        let said = |step| {
-            gate_said(&Gate::Stopped {
-                step,
-                why: "why".into(),
-            })
-        };
-        for step in [Step::Request, Step::Verify] {
+        for step in EVERY_STEP {
             let words = said(step);
-            assert!(words.contains("still reads none"), "{words}");
+            match step {
+                Step::Row | Step::Moved | Step::WriteUnknown | Step::Adopt => {
+                    assert!(!words.contains("still reads none"), "{words}");
+                }
+                Step::Ceiling
+                | Step::Busy
+                | Step::Grant
+                | Step::Refused
+                | Step::Unasked
+                | Step::Request
+                | Step::Verify
+                | Step::AuthorityBusy
+                | Step::Authority
+                | Step::Sign => assert!(words.contains("still reads none"), "{words}"),
+            }
         }
-        for step in [Step::Row, Step::Sign] {
+        for step in [Step::Row, Step::WriteUnknown] {
+            assert!(said(step).contains("not confirmed"), "{}", said(step));
+        }
+    }
+
+    /// **Every step has a sentence of its own, and none holds why** (Spec
+    /// 7.4; issue #521).
+    ///
+    /// Perturbation: say the ceiling's stop by the request's sentence, and
+    /// two steps say the same.
+    #[test]
+    fn every_step_has_a_sentence_of_its_own() {
+        let mut seen = BTreeSet::new();
+        for step in EVERY_STEP {
             let words = said(step);
-            assert!(!words.contains("still reads none"), "{words}");
-            assert!(words.contains("not confirmed"), "{words}");
+            assert!(words.starts_with("gate-con: "), "{words}");
+            // The row may name another box by then, which holds no loop.
+            assert_eq!(
+                words.contains("The loop is installed"),
+                step != Step::Moved,
+                "{words}"
+            );
+            assert!(!words.contains("a telling why"), "{words}");
+            assert!(seen.insert(words.clone()), "said twice: {words}");
         }
     }
 

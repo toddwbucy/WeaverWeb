@@ -2,7 +2,7 @@
 //!
 //! **The agent page's Declare pane** (Spec 2.13; the operator's word of
 //! 2026-11-13): the declaration saved under the agent's name, the truth line
-//! in each of its three states, each reported member's verdict, the parts
+//! in each of its states, no pane where none is saved, each reported member's verdict, the parts
 //! the agent never reports, the prompt by its length (its digest to an
 //! admin alone), the other live rows of the name as far as the reader may
 //! see, no link to the retired declaration screen for any reader, and the
@@ -131,34 +131,21 @@ async fn setting() -> Option<(crate::agents_tests::Rig, String, String, String)>
     Some((rig, ada, bea, karl))
 }
 
-/// **With no declaration saved under the name, the pane says so**, for
-/// every reader, with no parts, and says that no screen writes one now
-/// (the Planner's brief of 2026-11-28, part 5): no reader is offered a new
-/// one.
+/// **With no declaration saved under the name, no pane stands**, for every
+/// reader, and another agent's name brings none.
 ///
-/// Perturbation: draw the retired screen's link for an admin again, and the
-/// admin's pane fails the last assertion.
+/// Perturbation: draw the pane whatever the lookup read, and it is found.
 #[tokio::test]
-async fn with_no_declaration_saved_the_pane_says_so() {
+async fn with_no_declaration_saved_no_pane_stands() {
     let Some((rig, ada, bea, karl)) = setting().await else {
         return;
     };
+    save(rig.store(), &ada, None, posted(&[("name", "jane")], &[])).await;
     for session in [&bea, &ada] {
-        let p = pane(&page_of(&rig.app, &karl, session).await);
-        assert_eq!(
-            said(&p, "truth").as_deref(),
-            Some(
-                "No declaration is saved under the name karl. The declaration screen that \
-                 saved declarations is retired, so none is saved now: an agent's \
-                 declaration is its setup, which the Agents list opens."
-            ),
-            "{p}"
-        );
-        assert!(parts(&p).is_empty() && said(&p, "saved").is_none(), "{p}");
-        assert!(
-            !p.contains("/declarations"),
-            "no reader is offered a screen: {p}"
-        );
+        let page = page_of(&rig.app, &karl, session).await;
+        assert!(!page.contains(r#"id="declaration""#), "{page}");
+        assert!(!page.contains("/declarations"), "{page}");
+        assert!(page.contains(r#"id="run""#), "Run's panes stand: {page}");
     }
 }
 
@@ -405,6 +392,7 @@ async fn the_other_rows_of_the_name_are_listed_as_far_as_the_reader_may_see() {
         return;
     };
     let s = rig.store();
+    save(rig.store(), &ada, None, posted(&[], &[])).await;
     let (karl_b, _) = rig.register(&ada, "box-b", "karl").await;
     rig.register(&ada, "box-c", "jane").await;
     let p = pane(&page_of(&rig.app, &karl, &bea).await);
@@ -442,14 +430,11 @@ async fn the_other_rows_of_the_name_are_listed_as_far_as_the_reader_may_see() {
 }
 
 /// **The other rows' sentence claims only what was read of the head**:
-/// with nothing saved under the name, the other rows share it and no
-/// declaration is saved under it; with the head unread, the rows are named
-/// and nothing is said of a declaration; with the head saved, the same
-/// declaration stands behind them.
+/// with the head unread, the rows are named and nothing is said of a
+/// declaration; with the head saved, the same declaration stands behind them.
 ///
 /// Perturbation: say "the same declaration" whatever the head, and the rows
-/// of a name with nothing saved, or with its head unread, are said to stand
-/// behind one.
+/// of a name with its head unread are said to stand behind one.
 #[tokio::test]
 async fn the_other_rows_claim_only_what_was_read_of_the_head() {
     let Some((rig, ada, _, karl)) = setting().await else {
@@ -457,15 +442,6 @@ async fn the_other_rows_claim_only_what_was_read_of_the_head() {
     };
     let (karl_b, _) = rig.register(&ada, "box-b", "karl").await;
     let listed = format!("box-b/karl ({karl_b})");
-    let others = said(&pane(&page_of(&rig.app, &karl, &ada).await), "others")
-        .expect("an admin sees the other row");
-    assert!(
-        others.starts_with(
-            "The other live register rows of this name share it, and no declaration is saved under it:"
-        ) && others.contains(&listed),
-        "{others}"
-    );
-
     let s = rig.store();
     let row = s.agent(&karl.parse().unwrap()).await.unwrap().unwrap();
     let p = render(&DeclarePane::compose(

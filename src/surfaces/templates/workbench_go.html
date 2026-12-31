@@ -3,7 +3,7 @@
 <div id="bench-go" class="bench-go"{% if swapped %} hx-swap-oob="true"{% endif %}>
 {%- match go %}
 {%- when Go::Submit with (words) %}<button type="submit" form="bench-form" class="primary">{{ words }}</button>
-{%- when Go::Link with { words, href } %}<a class="btn primary" href="{{ href }}">{{ words }}</a>
+{%- when Go::Link with { words, href } %}<a class="btn primary" id="bench-go-to" href="{{ href }}">{{ words }}</a>
 {%- when Go::Held with { words, why } %}<span id="bench-why">{{ why }}</span><button type="submit" form="bench-form" class="primary" disabled aria-describedby="bench-why">{{ words }}</button>
 {%- endmatch -%}
 </div>

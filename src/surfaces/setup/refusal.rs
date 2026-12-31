@@ -151,9 +151,7 @@ pub(super) async fn on_the_page(
             .into_response();
     }
     let drawn = match here {
-        Here::Setup(page @ (Page::Models | Page::Adapter)) => {
-            super::models::drawn(store, seams, headers, setup_id, page).await
-        }
+        Here::Setup(Page::Adapter) => super::models::drawn(store, seams, headers, setup_id).await,
         Here::Setup(Page::Placement) => {
             super::placement::page(store, seams, headers, setup_id).await
         }

@@ -178,7 +178,7 @@ impl Page {
 
     fn title(self) -> &'static str {
         match self {
-            Page::Models => "Models",
+            Page::Models => "Model",
             Page::Adapter => "Adapter",
             Page::Placement => "Placement",
             Page::Confirm => "Confirm",
@@ -186,12 +186,24 @@ impl Page {
         }
     }
 
+    /// **The Workbench's step that took the page's place**, where one did.
+    fn step(self) -> Option<workbench::Step> {
+        match self {
+            Page::Models => Some(workbench::Step::Model),
+            _ => None,
+        }
+    }
+
     /// **The page's address for this setup.** The last step is the agent's
     /// own page (Spec 6.3, 6.5): the Agent tab opens the agent page, at the
     /// data cycle's address, where Confirm stands and the box is paired
     /// and the person reading may open it (`agent_open`), and the setup's
-    /// stub otherwise.
+    /// stub otherwise. **A page the Workbench replaced is its step there**
+    /// (Spec 6.6; the operator's word of 2026-12-31).
     fn href(self, setup: &Setup, agent_open: bool) -> String {
+        if let Some(step) = self.step() {
+            return step.href(&setup.setup_id);
+        }
         let agents = match self {
             Page::Agent => cycle_href(setup),
             _ => None,
@@ -563,22 +575,44 @@ fn pair_href(setup_id: &str) -> String {
     format!("/pair/{setup_id}")
 }
 
-/// The declaration's first page of `setup_id`, the way on from a pairing.
+/// The Workbench's Model step for `setup_id`, the way on from a pairing.
 fn declare_next(setup_id: &str) -> Next {
     Next {
-        href: format!("/setup/{setup_id}/{}", Page::ALL[0].slug()),
-        title: Page::ALL[0].title(),
+        href: workbench::Step::Model.href(setup_id),
+        title: Page::Models.title(),
     }
+}
+
+/// **The address of a page the Workbench replaced** (Spec 6.6; the
+/// operator's word of 2026-12-31): 303 to its step there, whether read or
+/// posted to, so a bookmark ends at no 404 and an old form writes nothing.
+/// It reads nothing, so it answers before any gate; the step stands behind
+/// its own. An old page's htmx is told to open the step, never to draw it
+/// inside itself.
+fn step_moved(setup: &str, headers: &HeaderMap, step: workbench::Step) -> Response {
+    if !is_setup_id(setup) {
+        return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
+    }
+    let to = step.href(setup);
+    if refusal::is_htmx(headers) {
+        return (StatusCode::OK, [("hx-redirect", to)]).into_response();
+    }
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
+}
+
+/// The Workbench at the step that comes next for `setup_id`.
+fn onward_href(setup_id: &str) -> String {
+    format!("{}/{setup_id}", workbench::MAKE)
 }
 
 /// **The way into a setup's declaration**, as the Agents list links it
 /// (Spec 2.8): its Pair page while it waits for its appliance, and the
-/// declaration's first page once paired.
+/// Workbench once paired, which opens on the step that comes next.
 pub(crate) fn declaration_href(setup: &Setup) -> String {
     if setup.in_pairing_step() {
         pair_href(&setup.setup_id)
     } else {
-        declare_next(&setup.setup_id).href
+        onward_href(&setup.setup_id)
     }
 }
 

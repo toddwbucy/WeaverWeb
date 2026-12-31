@@ -17,7 +17,7 @@ use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
 use crate::replay_ask_tests::{ask_of, id, marked_over, next, replaying, says, shows};
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, answer, records};
+use crate::verbs_tests::{Operated, answer, dial_gate, records, take_turn};
 
 const LINES: [&str; 4] = ["show", "replay", "unload", "load"];
 
@@ -185,6 +185,108 @@ async fn line(o: &mut Operated, seq: u64, session: &str, kind: &str, payload: Va
     o.admin_con.send(frame).await;
 }
 
+/// **The unload before a replay writes no summary where that cuts nothing**:
+/// the agent says that it is at rest, no message of this server's is with it,
+/// and none leaves until the unload is answered. Else it is the unload that
+/// waits.
+///
+/// **A save point is taken first**, and where none is known to be, nothing is
+/// unloaded and the page says why.
+///
+/// Perturbations: force it whatever the agent says; over a turn that is with
+/// the agent; without the person's right; let a message go meanwhile, or until
+/// the agent has said that it is at rest; force it
+/// with no save point asked, or whatever became of that; or take one with no
+/// digest for one.
+#[tokio::test]
+async fn an_unload_before_a_replay_writes_no_summary_and_cuts_nothing() {
+    const FORCED: &str = "force-unload";
+    const SAVES: &str = "save-point";
+    let lines = [&LINES[..], &[FORCED, SAVES]].concat();
+    let taken = json!({"kind": "save_point_taken", "report": {"save_point": "ab".repeat(32)}});
+    let idle = || json!({"kind": "state", "state": "idle", "replay": null});
+    for case in [
+        "rests",
+        "writes",
+        "with a message",
+        "not theirs",
+        "no saving",
+        "not saved",
+        "no digest",
+    ] {
+        let Some(mut o) = marked_over("an_unload_before_a_replay", &lines).await else {
+            return;
+        };
+        let mut gate = dial_gate(&o).await;
+        let to = format!("/agents/{}/turn", o.karl);
+        let turn = |text: &str| Some(form(&[("text", text)]));
+        let (app, bea) = (o.rig.app.clone(), o.bea_session.clone());
+        if case == "with a message" {
+            let (app, to, bea, sent) = (app.clone(), to.clone(), bea.clone(), turn("One."));
+            tokio::spawn(async move { send_as(&app, "POST", &to, sent, &bea).await });
+            take_turn(&mut gate).await;
+        }
+        if matches!(case, "not theirs" | "no saving") {
+            let one = if case == "not theirs" { SAVES } else { FORCED };
+            let verbs = [&LINES[..], &["turn", one]].concat();
+            let verbs: Vec<String> = verbs.into_iter().map(str::to_owned).collect();
+            let set = host::role_set(o.rig.store(), "operator", &verbs, None).await;
+            assert!(set.ok, "{}", set.value);
+        }
+        let (status, said) = begins(&mut o, &bea, Value::Null).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{case}: {said}");
+        let mut first = next(&mut o).await;
+        if matches!(case, "rests" | "writes" | "not saved" | "no digest") {
+            let state = match case {
+                "writes" => json!({"kind": "state", "state": "active", "replay": null}),
+                _ => idle(),
+            };
+            match first {
+                ToClient::Verb { id, verb, .. } if verb == "show" => {
+                    // The server's own way in is shut before it asks.
+                    let early = send_as(&app, "POST", &to, turn("Zero."), &bea).await;
+                    assert_eq!(early.0, StatusCode::CONFLICT, "{case}: {}", early.2);
+                    says(&mut o, id, Ok(answer("show", state, 0))).await;
+                }
+                other => panic!("{case}: the agent is asked how it stands: {other:?}"),
+            }
+            let saved = match case {
+                "rests" => Some((taken.clone(), 0)),
+                "not saved" => Some((
+                    json!({"kind": "save_point_not_taken", "leg": "published"}),
+                    1,
+                )),
+                "no digest" => Some((json!({"kind": "save_point_taken"}), 0)),
+                _ => None,
+            };
+            if let Some((said, exit)) = saved {
+                answers(&mut o, SAVES, said, exit).await;
+            }
+            if matches!(case, "not saved" | "no digest") {
+                let page = until(&o, "could not be saved first").await;
+                let stands = "So it was not unloaded, and the talk stands as it was.";
+                holds(&page, &[stands]);
+                crate::verbs_tests::no_frame(&mut o.admin_con).await;
+                assert!(!o.rig.listener.waits_first(&id(&o)), "{case}");
+                continue;
+            }
+            first = next(&mut o).await;
+        }
+        let ToClient::Verb { id: ask, verb, .. } = first else {
+            panic!("{case}: an unload is due: {first:?}");
+        };
+        assert_eq!(verb == FORCED, case == "rests", "{case}: {verb}");
+        let (status, _, not) = send_as(&app, "POST", &to, turn("Two."), &bea).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{case}: {not}");
+        assert!(not.contains("so it takes no other message now"), "{not}");
+        says(&mut o, ask, Ok(answer(&verb, json!({"kind": "left"}), 0))).await;
+        ask_of(&mut o).await;
+        assert!(!o.rig.listener.waits_first(&id(&o)), "{case}");
+        let alerts = o.rig.store().alerts_on(&id(&o), 9).await.unwrap();
+        assert!(alerts.is_empty(), "{case}: {alerts:?}");
+    }
+}
+
 /// **The page asks before it unloads, tells each step once it happened, and
 /// offers the load again.** The count comes from the replay's own trace, and
 /// another session's line moves nothing. Talk holds no composer meanwhile.
@@ -270,7 +372,7 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
         "recorded_text": " basil", "recomputed_text": " thyme"});
     let outcome = json!({"outcome": {"kind": "diverged", "divergence": parted}});
     line(&mut o, 3, &session, "replay.closed", outcome.clone()).await;
-    let words = "it wrote \" thyme\", and the first time \" basil\".";
+    let words = "the model wrote \" thyme\", and the first time \" basil\".";
     let ended = until(&o, words).await;
     holds(
         &ended,
@@ -288,7 +390,7 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
     says_state(&mut o, "active").await;
     until(
         &o,
-        &format!("The last replay: The model chose otherwise. At the first such place {words}"),
+        &format!("The last replay: Other words came out. At the first such place {words}"),
     )
     .await;
     let (_, talks) = get(&o, &talk, &o.bea_session).await;

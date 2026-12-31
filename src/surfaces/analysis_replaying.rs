@@ -1182,7 +1182,7 @@ fn said_of(outcome: &Outcome) -> (PartState, String) {
             (
                 PartState::Done,
                 format!(
-                    "The model chose otherwise. At the first such place it wrote {now}, and the first time {then}. The conversation keeps the first time's words."
+                    "Other words came out. At the first such place the model wrote {now}, and the first time {then}. The conversation keeps the first time's words."
                 ),
             )
         }
@@ -1281,7 +1281,7 @@ mod tests {
                 parted(
                     json!({"kind": "token_path", "recorded": 7, "recomputed": 8, "recomputed_text": "x"}),
                 ),
-                "it wrote \"x\", and the first time a piece with no text of its own (token 7)",
+                "the model wrote \"x\", and the first time a piece with no text of its own (token 7)",
             ),
             (
                 parted(json!({"kind": "readout", "position": 3, "layer": 12})),

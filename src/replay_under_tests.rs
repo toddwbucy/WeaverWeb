@@ -94,7 +94,7 @@ async fn a_replay_stands_under_its_conversation() {
     };
     let came = [
         "13:00, up to turn 2. It was stopped before its end.",
-        "12:00, up to turn 2. The model chose otherwise in turn 2.",
+        "12:00, up to turn 2. Other words came out in turn 2.",
         "11:00, up to turn 2. Every word came out again.",
     ];
     assert!(

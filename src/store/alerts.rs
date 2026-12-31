@@ -443,6 +443,23 @@ impl Store {
         .await?)
     }
 
+    /// **How many open alerts stand on the agents the person holds a live
+    /// grant on**, an enabled person's, for the count at the top of every
+    /// page (Spec 2.14): a retired agent's are not in it.
+    pub async fn open_alerts_counted(&self, person: &str) -> anyhow::Result<i64> {
+        Ok(sqlx::query_scalar(
+            "SELECT count(*) FROM alert a JOIN agent r ON r.agent_id = a.agent_id \
+             WHERE a.acknowledged_at IS NULL \
+             AND (r.gate_state = 'live' OR r.admin_state = 'live') AND a.agent_id IN ( \
+               SELECT g.agent_id FROM role_grant g JOIN person p ON p.person_id = g.person_id \
+               WHERE g.person_id = $1 AND g.agent_id IS NOT NULL AND g.revoked_at IS NULL \
+               AND p.enabled)",
+        )
+        .bind(person)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// **The open alerts on each agent the person holds a live grant on**,
     /// an enabled person's, by agent; nothing of any other agent.
     pub async fn open_alerts_by_agent(&self, person: &str) -> anyhow::Result<Vec<(String, i64)>> {

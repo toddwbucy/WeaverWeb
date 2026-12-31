@@ -1107,7 +1107,7 @@ async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
     let link = format!("<a href=\"{}\">", talk_href(&o.karl));
     assert!(page.contains(&link), "{page}");
     assert!(!page.contains(&talk_href(jane.as_str())), "{page}");
-    // A retired agent of the same name is told apart by its identity.
+    // A retired agent of the same name is not in the list (Spec 2.8).
     let store = o.rig.store();
     let retired: String = sqlx::query_scalar(
         "INSERT INTO agent (name, box, author, gate_fingerprint, admin_fingerprint, \
@@ -1124,10 +1124,9 @@ async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
     assert!(granted.await.ok);
     let panel = crate::surfaces::claude_code_pages::PANEL;
     let (_, page) = read(&app, panel, &o.ada_session).await;
-    for id in [&retired, &o.karl] {
-        let link = format!("<a href=\"{}\">box-a/karl ({id})</a>", talk_href(id));
-        assert!(page.contains(&link), "{page}");
-    }
+    let link = format!("<a href=\"{}\">box-a/karl</a>", talk_href(&o.karl));
+    assert!(page.contains(&link), "{page}");
+    assert!(!page.contains(&talk_href(&retired)), "{page}");
     let agent_page = format!("/agents/{}", o.karl);
     let words = format!(
         "<a href=\"{}\">Its talk with Claude Code</a>",

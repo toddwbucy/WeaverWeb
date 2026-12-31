@@ -321,6 +321,97 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
     );
 }
 
+/// **A retired agent is in no list a person works from** (Spec 2.8; the
+/// operator's word of 2026-12-31): not in the Agents list, in Analysis or
+/// where the grants page picks an agent, and its open alerts are not in the
+/// count at the top. One line under the Agents list opens it, with its
+/// alerts on its own row and its page behind it, for an admin and for one
+/// who holds a grant alone; the register folds its rows the same way.
+#[tokio::test]
+async fn a_retired_agent_is_in_no_working_list_and_one_line_opens_it() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let s = rig.store();
+    let (ada_id, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (bea_id, bea) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
+    let (jane, _) = rig.register(&ada, "box-c", "jane").await;
+    let (ivan, _) = rig.register(&ada, "box-d", "ivan").await;
+    for agent in [&jane, &ivan] {
+        for person in [&ada_id, &bea_id] {
+            let granted = host::grant_add(s, person, "observer", Some(agent), None).await;
+            assert!(granted.ok, "{}", granted.value);
+        }
+        s.raise_alert(&crate::store::alerts::Raise {
+            agent: agent.parse::<crate::store::AgentId>().unwrap(),
+            kind: crate::store::alerts::AlertKind::Failed,
+            subject: "load".into(),
+            summary: "load failed".into(),
+            detail: String::new(),
+            first: None,
+            options: Vec::new(),
+            source: "server",
+            once: false,
+        })
+        .await
+        .unwrap();
+    }
+    let count = async |session: &str| {
+        let (top, _) = bar(&page(&rig.app, "/record", session).await);
+        links(&top).last().unwrap().1.clone()
+    };
+    assert_eq!(count(&bea).await, "2 open alerts");
+    let before = page(&rig.app, "/agents", &bea).await;
+    assert!(!before.contains(" retired</summary>"), "{before}");
+
+    let retire = Some(form(&[("agent", &ivan)]));
+    let (status, _, answer) = send_as(&rig.app, "POST", "/admin/agents/retire", retire, &ada).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert_eq!(count(&bea).await, "1 open alert");
+
+    // The list, and what one line under it opens.
+    for session in [&ada, &bea] {
+        let list = page(&rig.app, "/agents", session).await;
+        let (above, under) = list
+            .split_once("<summary>1 retired</summary>")
+            .unwrap_or_else(|| panic!("no line opens it: {list}"));
+        assert!(above.contains(">box-c/jane</a>"), "{list}");
+        assert!(!above.contains("box-d/ivan"), "{list}");
+        let row = format!("<a href=\"/agents/{ivan}\">box-d/ivan</a>");
+        assert!(under.contains(&row), "{list}");
+        assert!(under.contains("1 open alert<"), "{list}");
+    }
+    page(&rig.app, &format!("/agents/{ivan}"), &bea).await;
+
+    // Analysis, and the grants page's pick.
+    let home = page(&rig.app, "/analysis", &bea).await;
+    assert!(
+        home.contains("box-c/jane") && !home.contains("box-d/ivan"),
+        "{home}"
+    );
+    let grants = page(&rig.app, "/admin/grants", &ada).await;
+    let option = |agent: &str| format!("<option value=\"{agent}\">");
+    assert!(grants.contains(&option(&jane)), "{grants}");
+    assert!(!grants.contains(&option(&ivan)), "{grants}");
+
+    let register = page(&rig.app, "/admin/agents", &ada).await;
+    let (above, under) = register
+        .split_once("<summary>1 retired</summary>")
+        .unwrap_or_else(|| panic!("the register folds it: {register}"));
+    assert!(!above.contains("box-d/ivan"), "{register}");
+    assert!(under.contains("retired; register it again"), "{register}");
+
+    // One who holds a grant on a retired agent alone has it under the line.
+    let revoked = host::grant_remove(s, &bea_id, "observer", Some(&jane), None).await;
+    assert!(revoked.ok, "{}", revoked.value);
+    let list = page(&rig.app, "/agents", &bea).await;
+    assert!(
+        list.contains("You hold no grant on an agent that is in use."),
+        "{list}"
+    );
+    assert!(list.contains("<summary>1 retired</summary>"), "{list}");
+}
+
 /// **The Agents list is the Agents tab's one page** (Spec 2.8; the
 /// operator's words of 2026-11-27: "on the first tab we should have a list
 /// of agents and teh create new agent button that is all"). An admin's
@@ -339,8 +430,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
 /// holds it; open an admin's setup row at its agent page, and mara's row
 /// fails; leave the setups in their pairing step out, and otto is missing;
 /// list every open setup as a row of its own, paired ones too, and the
-/// count of rows fails, since a paired agent is one row; sort the retired
-/// ivan before the live one, and the order fails; drop the retired row's
+/// count of rows fails, since a paired agent is one row; drop the retired row's
 /// note, and it is missing; keep a confirmed setup's step as the word
 /// (measured 2026-12-30), and an unloaded mara reads confirmed and not
 /// ready.
@@ -391,8 +481,8 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     // **A name retired and registered again** is two rows of one box and
-    // name: the live row first, the retired one saying so and naming its
-    // identity beside its label.
+    // name: the live row in the list, the retired one folded under it,
+    // saying so and naming its identity beside its label.
     let (ivan_again, _) = rig.register(&ada, "box-d", "ivan").await;
     assert_ne!(ivan_again, ivan);
     for agent in [&jane, &mara] {
@@ -445,7 +535,6 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         &list,
         &[
             row("/admin/agents", "box-d/ivan", &off("registered")),
-            retired.clone(),
             row("/admin/agents", "box-c/jane", &off("registered")),
             row(
                 &format!("/setup/{}/models", setups["karl"]),
@@ -468,13 +557,15 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
                 "otto",
                 "waiting for its appliance",
             ),
+            "<summary>1 retired</summary>".to_owned(),
+            retired.clone(),
         ],
     );
     let body = main(&list);
     assert_eq!(
         body.matches("<tr>").count(),
-        8,
-        "seven rows and the head: {body}"
+        9,
+        "six rows, the retired one, and two heads: {body}"
     );
     assert_eq!(
         body.matches(r#"<section class="pane">"#).count(),

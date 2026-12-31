@@ -547,7 +547,7 @@ pub(crate) fn state_word(
     let loaded = agent.filter(|_| granted).and_then(super::loaded);
     let up = agent.is_some_and(super::admin_up);
     if let Some(a) = agent {
-        if a.gate.state != CredentialState::Live && a.admin.state != CredentialState::Live {
+        if a.retired() {
             return "retired".to_owned();
         }
         if granted && a.in_transition_at.is_some() {
@@ -623,6 +623,8 @@ struct ListPage {
     admin: bool,
     chrome: super::Chrome,
     rows: Vec<ListRow>,
+    /// The retired agents, folded under the list.
+    retired: Vec<ListRow>,
     /// The person's programs on agents they may not talk to now.
     programs: Vec<crate::store::programs::Program>,
 }
@@ -691,12 +693,11 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
         .iter()
         .map(|a| {
             let id = a.agent_id.as_str();
-            let retired =
-                a.gate.state != CredentialState::Live && a.admin.state != CredentialState::Live;
+            let retired = a.retired();
             let granted = readable.iter().any(|r| r.agent_id == a.agent_id);
             let setup = setup_of.get(id).copied();
             let href = match setup {
-                Some((s, _)) if admin => super::setup::declaration_href(s),
+                Some((s, _)) if admin && !retired => super::setup::declaration_href(s),
                 _ if granted => format!("/agents/{id}"),
                 _ => "/admin/agents".to_owned(),
             };
@@ -744,12 +745,18 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
         }
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
+    // **A retired agent is no agent to work with** (the operator's word of
+    // 2026-12-31): one line under the list opens them.
+    let (retired, rows): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(|((_, _, retired, _), _)| *retired);
     match (ListPage {
         here: "agents",
         who: session.name,
         admin,
         chrome,
         rows: rows.into_iter().map(|(_, row)| row).collect(),
+        retired: retired.into_iter().map(|(_, row)| row).collect(),
         programs,
     })
     .render()

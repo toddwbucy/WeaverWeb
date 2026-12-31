@@ -656,19 +656,11 @@ struct PanelPage {
     closed_said: &'static str,
 }
 
-/// Each agent's name and its talk page, with its identity where two share the
-/// name, one of them retired.
+/// Each agent's name and its talk page. No two that stand share a name.
 fn talks_of(agents: &[Agent]) -> Vec<(String, String)> {
     let label = |a: &Agent| format!("{}/{}", a.r#box, a.name);
-    let named = |a: &Agent| {
-        let shared = agents.iter().filter(|b| label(b) == label(a)).count() > 1;
-        match shared {
-            true => format!("{} ({})", label(a), a.agent_id),
-            false => label(a),
-        }
-    };
     let href = |a: &Agent| talk_href(a.agent_id.as_str());
-    agents.iter().map(|a| (named(a), href(a))).collect()
+    agents.iter().map(|a| (label(a), href(a))).collect()
 }
 
 #[derive(Template)]
@@ -700,7 +692,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, which: Which) -> 
             chrome,
             switch_on: SWITCH_ON,
             asks_where: ASKS_WHERE,
-            talks: match store.readable_agents(&session.person_id).await {
+            talks: match store.standing_agents(&session.person_id).await {
                 Ok(agents) => talks_of(&agents),
                 Err(e) => return fault(e),
             },

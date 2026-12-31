@@ -231,8 +231,11 @@ async fn page(store: Store, policy: &Policy, headers: HeaderMap) -> Response {
                 name: role.name,
             })
             .collect(),
+        // A retired agent answers no one, so none is offered a grant on it;
+        // one that stands is a row above, marked.
         agents: agents
             .into_iter()
+            .filter(|agent| !agent.retired())
             .map(|agent| {
                 let agent_id = agent.agent_id.as_str().to_owned();
                 AgentRow {

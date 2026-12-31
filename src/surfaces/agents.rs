@@ -283,6 +283,8 @@ struct AgentsPage {
     admin: bool,
     chrome: super::Chrome,
     rows: Vec<AgentRow>,
+    /// The retired rows, folded under the register.
+    retired: Vec<AgentRow>,
     /// The register form's name, as a link from a saved declaration asks.
     name: String,
     /// The rule an appliance holds a name to, said and not enforced here.
@@ -314,7 +316,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, ask: Prefill) -> 
         Ok(agents) => agents,
         Err(e) => return fault(e),
     };
-    let rows = agents
+    let (rows, retired): (Vec<_>, Vec<_>) = agents
         .iter()
         .map(|a| AgentRow {
             agent_id: a.agent_id.as_str().to_owned(),
@@ -326,10 +328,9 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, ask: Prefill) -> 
             admin_alone: a.admin_alone(),
             presence: super::presence(a),
             registered: a.registered_at.format("%Y-%m-%d %H:%M UTC").to_string(),
-            live: matches!(a.gate.state, CredentialState::Live)
-                || matches!(a.admin.state, CredentialState::Live),
+            live: !a.retired(),
         })
-        .collect();
+        .partition(|row| row.live);
     let chrome = match super::Chrome::of(&store, &session.person_id).await {
         Ok(chrome) => chrome,
         Err(e) => return fault(e),
@@ -340,6 +341,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, ask: Prefill) -> 
         admin: true,
         chrome,
         rows,
+        retired,
         name: ask
             .name
             .filter(|name| crate::declaration::is_name(name))

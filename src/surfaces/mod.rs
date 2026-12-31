@@ -395,12 +395,7 @@ impl Chrome {
     }
 
     async fn about(store: &Store, person: &str, agent: Option<&str>) -> anyhow::Result<Self> {
-        let open_alerts = store
-            .open_alerts_by_agent(person)
-            .await?
-            .iter()
-            .map(|(_, n)| n)
-            .sum();
+        let open_alerts = store.open_alerts_counted(person).await?;
         let Some(agent) = agent else {
             return Ok(Self {
                 open_alerts,

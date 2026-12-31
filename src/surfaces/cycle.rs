@@ -120,7 +120,7 @@ pub const TALK_NOT_CARRIED: &str =
 pub const TALK_NOT_CONNECTED: &str =
     "No turn: gate-con is not connected, so the agent takes no turn now.";
 /// Why: a replay stands, which takes no message (Spec 6.8).
-pub const TALK_REPLAYS: &str = "No turn: a replay stands on this agent. It takes one again once it is loaded after the replay.";
+pub const TALK_REPLAYS: &str = "No turn: a replay stands on this agent, so it takes none now.";
 /// **The shared-conversation note** (Spec 2.13), where more than one
 /// enabled person holds `turn` on the agent, in the agent page's words.
 pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";

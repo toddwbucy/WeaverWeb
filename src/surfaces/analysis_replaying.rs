@@ -25,7 +25,7 @@ use super::analysis::Seams;
 use super::analysis_plan;
 use super::analysis_play_on::{self, NO_TURN};
 use super::analysis_replay::{
-    Begin, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered,
+    Begin, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered, unread,
 };
 use super::reading::{fault, live_ceiling, readable, readable_in_background};
 use super::setup::workbench::{Go, PartState};
@@ -238,7 +238,12 @@ impl Page {
             status = of;
             let held = [&view.words, &view.unsent];
             let words = ask.words.as_ref().map(|words| words.0.clone());
-            let words = words.filter(|w| !w.trim().is_empty() && !held.contains(&&Some(w.clone())));
+            // One that was sent as the trace has it keeps the ends of its lines.
+            let drawn = |w: &str| {
+                let mut held = held.iter().filter_map(|held| held.as_deref());
+                held.any(|held| held.replace("\r\n", "\n") == w)
+            };
+            let words = words.filter(|w| !w.trim().is_empty() && !drawn(w));
             (plain(&why), words)
         });
         let (now, go) = Now::of(&id, &ask, view);
@@ -300,13 +305,14 @@ impl Page {
             turn: press.turn.clone().filter(|turn| !turn.is_empty()),
             seen: None,
             on: press.on.clone().filter(|on| !on.is_empty()),
-            words: press.words.clone().map(Words),
+            // A browser ends a line in its own way.
+            words: press.words.map(|words| Words(words.replace("\r\n", "\n"))),
         };
         let to = address(&id, "", &ask, None);
         let by = Asker::session(session.session_id, session.person_id);
         let Some(admission) = self.asker.admit_ask(&by.person_id) else {
-            let shed = VerbError::Shed.to_string();
-            return (StatusCode::SERVICE_UNAVAILABLE, shed).into_response();
+            let shed = (StatusCode::SERVICE_UNAVAILABLE, VerbError::Shed.to_string());
+            return self.drawn(store, headers, agent, ask, Some(shed)).await;
         };
         let went = match (press.act.as_str(), &ask.run, &ask.turn) {
             ("again", ..) => {
@@ -318,7 +324,10 @@ impl Page {
                 let found = conversations::called(&store, &id, std::slice::from_ref(run)).await;
                 let conversation = match found {
                     Ok(mut found) => found.pop(),
-                    Err(e) => return fault(e),
+                    Err(e) => {
+                        let why = (StatusCode::INTERNAL_SERVER_ERROR, unread(&id, e));
+                        return self.drawn(store, headers, agent, ask, Some(why)).await;
+                    }
                 };
                 match conversation {
                     None => Err(NOT_KEPT.to_owned()),
@@ -705,6 +714,9 @@ impl Page {
     }
 }
 
+/// Where the gate's answer was lost: the message may have been read.
+const NOT_KNOWN: &str = "The answer of the agent's gate was lost, so it is not known whether the agent got your message. Talk shows its turn if it did.";
+
 const NOT_KEPT: &str = "The trace of this conversation is not kept any more.";
 
 const NO_LOAD: &str =
@@ -946,6 +958,7 @@ impl View {
                 Some(Sent::Going) => (PartState::Now, String::new()),
                 Some(Sent::Given | Sent::Sent) => (PartState::Done, String::new()),
                 Some(Sent::Failed(why)) => (PartState::Failed, plain(why)),
+                Some(Sent::NotKnown) => (PartState::Failed, NOT_KNOWN.to_owned()),
                 _ => (PartState::Waits, String::new()),
             };
             let name = "Your message is sent";

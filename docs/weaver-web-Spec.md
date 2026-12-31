@@ -2185,11 +2185,11 @@ it decides are stated here and in section 2.8, and the reasons are there.
   none and signs in as it did.
 - **The sign-in token, a second method, taken for the pre-release stage by the
   operator's ruling of 2026-11-10 and kept as the way back in by that of
-  2026-12-29.** In his words: "the passkey should be
+  2026-12-29.** In the operator's words: "the passkey should be
   optional not manditory at this stage. we can always tighten this stuff up
   before release". Earlier the same evening: "I already have way too many
   ways to log into way to many ... services ai WILL NOT STAND TO ADD
-  ANOTHER." **The reasons.** The ruling reads with his standing statement
+  ANOTHER." **The reasons.** The ruling reads with the operator's standing statement
   that WeaverWeb is "the operator's console at the same abstraction level as
   a Proxmox console, and never faces the public". A console of that kind is
   reached by the people who run the machines it manages, from the network
@@ -6694,7 +6694,7 @@ Models**, on the operator's rulings of 2026-11-23, in their words: "Pairing is i
 is named at pairing. The agent must be identified at every level where it interacts.";
 and "The operator lays the disks
 before pairing, with our help: a models disk at least 10 GB larger than the model, and a
-state disk, mounted at our default paths unless they choose others." And on his ruling
+state disk, mounted at our default paths unless they choose others." And on the ruling
 of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1." New agent
 opens from the Agents list's one button, Create new agent (section 2.8; the operator's
 words of 2026-11-27), its one stage mark above its title and none on a pane (the
@@ -6729,7 +6729,7 @@ directories page keeping the directories as mounted; the second walk of 2026-12-
 them back on the Pair page, after the report.
 
 **The operator's rulings of 2026-11-25** move the requirements and the name onto New
-agent: "New agent is the first page of stage 1"; his yes to "The first tab holds the
+agent: "New agent is the first page of stage 1"; the yes to "The first tab holds the
 requirements, then the name and Begin, with no click before them"; the setup script,
 "One script, run by command over SSH. No auto-run at first login.", whose last steps
 are "Ask for Weaver Web's address on the management plane.", "Dial Weaver Web. Weaver
@@ -6884,9 +6884,10 @@ Their names never change. The script does not make them." **With the account the
 script lays the agent's folder of per-agent files**, laid once the name is known, on
 the operator's words of the same day. It holds the loop's directory and gatecon's
 destinations file; root owns both, and the agent's group reads them. The file is the
-operator's, by his words of 2026-11-26: "Each install puts the digest of gatecon's
+operator's, by the words of 2026-11-26: "Each install puts the digest of gatecon's
 destinations file in the trace." That it sits in this folder is the Planner's reading of
-his words of 2026-11-25, and his to change. gate-con's config and its key file are not in that
+the words of 2026-11-25, and the operator's to change. gate-con's config and its key file are
+not in that
 folder's sentence: they are laid by section 8's trust rule, root's and gate-con's group's. The
 folder's location is the appliance's, and no document here names it. What the box lays from the tuple once
 Confirm stands is the rest of the agent (below). On the state drive each agent has a directory of its own under the state mount,
@@ -7597,7 +7598,8 @@ loop." A loop is one wire file, the grammar of `weaver-coordinator-loop-contract
 one UTF-8 Python file of at most 256 KiB defining `on_turn(board, text)`. Weaver Web
 keeps its text, versioned per agent; the agent's side runs it. The loop is a component
 of the harness, not a second party beside it. **Test**, whether the loop is functional,
-and **evaluate**, the agent's behaviour in context, are his two later words: create and
+and **evaluate**, the agent's behaviour in context, are two later words of the
+operator's: create and
 test are on the January path, and evaluate follows.
 
 **The Board went** (the operator's word of 2026-12-30). The Board,
@@ -11130,10 +11132,11 @@ most for it, so a replay that was begun on the appliance itself is found too.
   before. The agent is asked by a `show` once the load has ended. A load that failed says so until
   the agent is heard to run, and one that went through says so on the page that asked for it until
   the agent is heard to be unloaded.
-- **No message is offered while a replay stands**, which has no gate to take one, unless it plays on
-  and is `certified`. Talk draws no
-  composer and says so with a link here, and draws one again once the replay is gone. The data
-  cycle's chat says why it is held.
+- **No message is offered while a replay stands**, which has no gate to take one, unless it plays
+  on and is `certified`. Talk draws no composer and says so with a link here, and draws one again
+  once the replay is gone. A page of Talk that was open before keeps its box and what is written in
+  it, and a line at the box says why nothing can be sent. Where the replay becomes a talk that
+  plays on, that line says so. The data cycle's chat says why it is held.
 
 The steps are kept in memory. After a restart of this server the page shows what the agent's `show`
 says: the turns, their count and the outcome.
@@ -11144,7 +11147,9 @@ words that the person left in a box. The same page asks it, follows it and ends 
 things of its own (`src/surfaces/analysis_play_on.rs`):
 
 - **It is offered at a turn whose message a person typed**, but not at a conversation's first, and
-  only where admin-con states `play_on` beside `replay`. It needs no mark.
+  only where admin-con states `play_on` beside `replay`. It needs no mark. The answer to a mark
+  offers it as before where the analysis program could not read the turn just then, and not where
+  it says that there is none: the mark is kept, and is answered so.
 - **The box holds the message as it was typed.** Words that were not changed are sent as they stand
   in the trace, however a browser ends their lines. An empty message, and one that the gate cannot
   take, are refused before anything is unloaded, and a refused press leaves what was typed in the
@@ -11154,12 +11159,15 @@ things of its own (`src/surfaces/analysis_play_on.rs`):
   files and the world are as they are now; and the agent remembers nothing of it once it is loaded
   again. The word about tools stands in one place of the code beside the ask's, since the operator
   expects that to change.
-- **Nothing is unloaded for a talk that cannot go on.** Both streams of section 7.15 are made before
-  the unload as well as after it. A conversation in progress has no end in its trace yet, so its
-  streams are made only after the unload that ends it, and the page says so before the press. A
+- **Nothing is unloaded for a talk that cannot go on.** Both streams of section 7.15 are made
+  before the unload as well as after it. A conversation in progress has no end in its trace yet, so
+  its streams are made only after the unload that ends it, and the page says so before the press. A
   conversation that began on no save point, as an agent's first does, and an agent with no data
-  plane are told by their rows, so that no unload is needed to learn it. The program's reasons have
-  sentences of their own, and one that this page does not know is shown in the program's words.
+  plane are told by their rows, so that no unload is needed to learn it. A row may not hold how a
+  conversation began, as of one that was caught by an older version and has not ended. The page
+  then says that this is known once the conversation has ended, and offers nothing. The program's
+  reasons have sentences of their own, and one that this page does not know is shown in the
+  program's words.
 - **The press takes the grants `replay` and `turn`**, and `unload` where the agent runs.
 - **The message goes only once the agent's `show` says `certified`.** The server asks for it after 3
   seconds, then less often, down to every 30 seconds. The message is then the person's own turn over
@@ -11178,14 +11186,16 @@ things of its own (`src/surfaces/analysis_play_on.rs`):
   else: where the start or the feed failed, where the talk was ended before it went, and where the
   gate or the agent refused it, which the page reads on for until the turn is closed. **Only a
   fault that proves the agent never had it is said so** (`busy`, `not_started`, `unloaded` and
-  `line_too_long`): after any other it may have been answered, and nobody is told to send it again.
-  Where a press is not taken, the reason and the message stand beside what the page reads again, so
-  that they stay while another replay runs. Until it is
-  sent it stands in memory alone and enters no address, record or log line. A server that was started
-  again holds none, and the page says so.
+  `line_too_long`): after any other it may have been answered, so the step says that this is not
+  known, points to Talk, and tells nobody to send it again. Where a press is not taken, also
+  because the server takes no more asks, the reason and the message stand beside what the page
+  reads again, so that they stay while another replay runs. Until it is sent it stands in memory
+  alone and enters no address, record or log line. A server that was started again holds none, and
+  the page says so.
 - **Then Talk takes the next message.** It says that the talk goes on from an earlier turn, and
-  shows the new run's turns under the agent's conversations. The new run is no conversation of the
-  list. The load that ends it is the same second button as a replay's.
+  shows the new run's turns under the agent's conversations, and says there where it has more than
+  are drawn. The new run is no conversation of the list. The load that ends it is the same second
+  button as a replay's.
 
 ```graph
 node: web-a-person-asks-for-a-replay-and-reads-how-it-ended
@@ -15976,7 +15986,7 @@ script that applies the staged directory
 (the operator's rulings, section 10); the restart policy (the same);
 squashing the migrations into one schema file, which epic #18's install
 item carried under the operator's ruling of 2026-10-08 that no deployment
-held data before it, and which waits on his ruling now that one does; and
+held data before it, and which waits on the operator's ruling now that one does; and
 section 8's sentence on a service user per agent and plane, which
 WeaverAgent's layout of two connector accounts per box would change, waiting
 on `toddwbucy/WeaverAgent#533`'s merge, since no repository builds against
@@ -16181,9 +16191,9 @@ New agent's always is, the page warns and never refuses.
 
 **The pairing.** The operator signs in at the appliance's console as its starting user,
 since the appliance ships with SSH off (the Planner's brief of 2026-11-28, on the
-operator's walk of 2026-11-27, revising the SSH session of his rulings of 2026-11-25),
+operator's walk of 2026-11-27, revising the SSH session of the rulings of 2026-11-25),
 and runs the setup script by one command, with no auto-run at the first login (the
-operator's rulings of 2026-11-25, superseding the console prompt of his ruling of
+operator's rulings of 2026-11-25, superseding the console prompt of the ruling of
 2026-11-23). The script walks the operator through finishing setup, the cards and the
 disks included, and ends in pairing with Weaver Web. It asks for the console's address
 on the management plane, and for the appliance's name. The box dials the console over TLS and shows a short one-time code and the
@@ -16197,7 +16207,7 @@ starting user, run the command, the script's work, Weaver Web's management addre
 port at step 4, and the script's dial, which lists the appliance below. The command is
 the WeaverAgent seat's script's name as it stands, written once (`SETUP_COMMAND` in
 `surfaces::setup`), and the starting user and the first password are named nowhere until
-the operator rules, each written once beside it, so his answer changes one line. The
+the operator rules, each written once beside it, so the answer changes one line. The
 Pair page of a setup begun the old way says what it said as built. The pairing belongs
 with the connectors and serves a host too. The members are ruled: the console's address and port, the code,
 and the console's certificate fingerprint, which the operator compares. **As built, the
@@ -17292,7 +17302,7 @@ disk. On the addendum to the operator's rulings of 2026-11-16 (setup pages) the 
 a real account on the box, its home on the state drive. **The agent's own account takes
 its name**, on the operator's word of 2026-11-16, named from `weaver-<name>`, and the
 appliance's setup script lays it right after the pairing, once the name returns, with
-the agent's folder of per-agent files, on the operator's words of 2026-11-25 and his
+the agent's folder of per-agent files, on the operator's words of 2026-11-25 and the
 ruling of 2026-11-26; the connectors' two accounts are the image's (section 6.2). On the state drive each agent has a directory of its own under the state
 mount, named for it, which holds the agent's folder and its home side by side, and a
 host lays the same under its state directory. **The trace is never written to the
@@ -18762,7 +18772,7 @@ a `web-` assertion beside `weaver-admin`'s.
   library and the threat model. **Relaxed for the pre-release stage on 2026-11-10** by
   the operator: a sign-in token the host issues is a second method where the
   server's config admits it, the passkey staying the default; section 2.13's
-  item on the sign-in token states the ruling in his words, its reasons and
+  item on the sign-in token states the ruling in the operator's words, its reasons and
   what release decides.
 - **The role vocabulary, closed 2026-10-07** by the operator: per agent,
   `observer` (seeded with `show`) and `operator` (seeded with `show`,
@@ -18799,7 +18809,7 @@ a `web-` assertion beside `weaver-admin`'s.
   does change is that this crate's charter now records none of the three.
 - **The install's locations and its applier, opened 2026-11-11** by the act
   of that date (section 8.1). Two questions are the operator's, each
-  changing a hard boundary he wrote: whether this repository's own
+  changing a hard boundary that the operator wrote: whether this repository's own
   locations (the binaries, the units, its config root, the operations log)
   may be written as overridable defaults, the box facts that are
   WeaverAgent's staying out either way; **the data's locations are ruled**,
@@ -18815,7 +18825,7 @@ a `web-` assertion beside `weaver-admin`'s.
   applies the manifest the tool already writes.
 - **The connectors' restart policy, opened 2026-11-11.** Section 8.1 writes
   `Restart=on-failure` for each unit as a new behaviour for the operator's
-  ruling. The interaction he rules on is admin-con's: at admin-con's fault,
+  ruling. The interaction to rule on is admin-con's: at admin-con's fault,
   a `load`'s admin runs on in the agent's scope, any other verb's admin
   sits in admin-con's unit and ends with it as the service manager ends
   what the unit holds (the moment measured nowhere yet), and the restarted
@@ -18841,7 +18851,7 @@ a `web-` assertion beside `weaver-admin`'s.
 - **The gate's field, opened 2026-11-11** (section 6.1). The screen
   declares the gate's tool election alone, its admission being its
   gate-con's, filled at Provision. The operator's words for the first step
-  were "which gate", and he has spoken of an agent with several callers
+  were "which gate", and the operator has spoken of an agent with several callers
   through one gate, so the field may grow.
 - **A card's identity, opened 2026-11-11** (section 6.1). A specific card is
   held as the text the operator typed, and nothing the console reads
@@ -19052,7 +19062,7 @@ a `web-` assertion beside `weaver-admin`'s.
 - **The setup pages, opened 2026-11-16** (section 6.1). The operator's rulings of
   2026-11-16 (setup pages) and their addendum rule the start page, the setup pages in
   their order and the build page, the operator's rulings of 2026-11-23 move the pairing
-  to a page of its own and start the declaration at directories, his ruling of
+  to a page of its own and start the declaration at directories, the ruling of
   2026-11-25 makes that page New agent, the first page of stage 1, and section 6.2
   builds them to the confirm page, the
   placement page taking the turn context and the box's max-tokens-per-turn bounding the
@@ -19158,7 +19168,7 @@ a `web-` assertion beside `weaver-admin`'s.
   that a refusal name a word from a closed list with the line the grammar names. **The
   file reaching a line with root's authority on its standard input**, from this
   server's page with nobody at the appliance's screen, is ruled, the one exception to
-  his rulings of 2026-10-03 and 2026-11-16, on the operator's ruling of 2026-11-26:
+  the rulings of 2026-10-03 and 2026-11-16, on the operator's ruling of 2026-11-26:
   "Yes. Ruled again when sign-in returns. Each install puts the digest of gatecon's
   destinations file in the trace." Two riders stay open: it is ruled again when sign-in
   returns; and each install writes the digest of gatecon's destinations file to the

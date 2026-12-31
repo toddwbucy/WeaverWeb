@@ -67,6 +67,8 @@ pub enum Sent {
     Sent,
     /// It did not reach the agent, and why.
     Failed(String),
+    /// It left, and its answer was lost: the agent may have it.
+    NotKnown,
     /// The talk did not open, so nothing was sent. The replay's own outcome
     /// says why.
     NotOpened,

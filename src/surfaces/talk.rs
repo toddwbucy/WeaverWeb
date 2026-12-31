@@ -253,6 +253,8 @@ impl Did {
 
 struct RunView {
     began: Option<String>,
+    /// Earlier turns of its own are kept and not drawn.
+    cut: bool,
     turns: Vec<TurnView>,
 }
 
@@ -313,6 +315,10 @@ struct NowFragment {
     stands: Option<(Vec<Tab>, Facts)>,
     /// What stands of a lost memory, where it changed.
     lost: Option<Lost>,
+    /// Whether a replay holds the agent, and else what is said of a talk that
+    /// plays on, for the box on the page, where the main button changed and the
+    /// page has one.
+    held: Option<(bool, Option<String>)>,
 }
 
 #[derive(Template)]
@@ -559,8 +565,7 @@ fn on_from(turn: u64) -> String {
 }
 
 /// Why nobody can talk to an agent that a replay stands on.
-const REPLAYS: &str =
-    "A replay stands on this agent. You can talk to it again once it is loaded after the replay.";
+const REPLAYS: &str = "A replay stands on this agent, so it takes no message now.";
 
 /// **What the person may do now**: the composer's button, and the Stop's
 /// reason where it is not theirs. Presentation: each ask checks again.
@@ -827,6 +832,7 @@ fn drawn_past(
         .into_iter()
         .map(|run| RunView {
             began: run.began.map(clock),
+            cut: run.cut,
             turns: run.turns.into_iter().map(drawn).collect(),
         })
         .collect();
@@ -836,6 +842,7 @@ fn drawn_past(
             Some(run) if goes_on => run.turns.push(turn),
             _ => runs.push(RunView {
                 began: None,
+                cut: false,
                 turns: vec![turn],
             }),
         }
@@ -894,6 +901,13 @@ async fn now(
         return StatusCode::NO_CONTENT.into_response();
     }
     let go = (now.go != ask.go).then_some(go);
+    let held = go.as_ref().filter(|_| !ask.replays).map(|_| {
+        let on = super::analysis_replaying::talk_from(&seams.asker, &id).filter(|_| !replays);
+        (
+            replays,
+            on.map(|(stands, _)| on_from(stands.source.through)),
+        )
+    });
     drawn_html(
         StatusCode::OK,
         NowFragment {
@@ -902,6 +916,7 @@ async fn now(
             swapped: true,
             stands,
             lost,
+            held,
         }
         .render(),
     )

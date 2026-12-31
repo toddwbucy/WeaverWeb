@@ -169,7 +169,10 @@ async fn a_game_is_listed_as_the_program_reads_it() {
         RUNS[0].replace(':', "%3A")
     );
     assert!(page.contains(&first), "{page}");
-    holds(&page, &["python3 play.py start GAME.jsonl"]);
+    holds(
+        &page,
+        &["python3 play.py start GAME.jsonl", "add --ca CERTIFICATE"],
+    );
 
     let app = &o.rig.app;
     let (_, eve) = signed_in(app, o.rig.store(), &mut authenticator(), "eve").await;

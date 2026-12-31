@@ -378,7 +378,44 @@ impl Spoke {
     }
 }
 
+/// **A talk of programs with an agent**: one run in which one sent at least
+/// one message that reached a turn or may yet.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub(crate) struct ProgramTalk {
+    pub agent_id: String,
+    pub run: String,
+    /// Each program and whose it is, as "hero, of Ann".
+    pub players: Vec<String>,
+    pub messages: i64,
+    pub began: DateTime<Utc>,
+}
+
 impl Store {
+    /// **The latest talks of programs with these agents**, newest first, at
+    /// most `limit`, or those of one `run`. A message that was refused began
+    /// none.
+    pub(crate) async fn talks_of_programs(
+        &self,
+        agents: &[String],
+        run: Option<&str>,
+        limit: i64,
+    ) -> anyhow::Result<Vec<ProgramTalk>> {
+        Ok(sqlx::query_as(
+            "SELECT g.agent_id::text, m.run, \
+             array_agg(DISTINCT g.name || ', of ' || p.name) AS players, count(*) AS messages, min(m.sent_at) AS began \
+             FROM program_message m JOIN program g USING (program_id) \
+             JOIN person p ON p.person_id = g.owner \
+             WHERE g.agent_id::text = ANY($1) AND m.state <> 'refused' \
+             AND ($3::text IS NULL OR m.run = $3) \
+             GROUP BY g.agent_id, m.run ORDER BY began DESC, m.run LIMIT $2",
+        )
+        .bind(agents)
+        .bind(limit)
+        .bind(run)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// **The program a key is of**, ended or not. A key that was renewed is
     /// of none.
     pub async fn program_of_key(&self, key: &str) -> anyhow::Result<Option<(Program, AsProgram)>> {

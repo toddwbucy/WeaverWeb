@@ -167,6 +167,10 @@ impl Exchange {
     }
 
     /// How it ended, in a word or two, where that was not normal.
+    pub fn is_over(&self) -> bool {
+        self.close.is_some()
+    }
+
     pub fn ended_so(&self) -> Option<String> {
         match (self.close.as_deref(), &self.no_mark) {
             (Some("clean"), None) => None,

@@ -1,0 +1,24 @@
+{% extends "instrument.html" %}
+{% block title %}conversations - weaver-web{% endblock %}
+{% block body %}
+{#- The agents whose past conversations a person may look at (Spec 6.9). -#}
+<h1>Conversations</h1>
+<p class="lede">Pick an agent to look at what was said, mark a turn, or play one again.</p>
+<section class="pane">
+  <header><h2>Agents</h2><span class="backing built">built</span><span class="source">the traces kept here, scoped by your grants</span></header>
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Agent</th><th>Latest conversation</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr>
+      <td><a href="{{ row.href }}">{{ row.label }}</a></td>
+      <td>{% if let Some(latest) = row.latest %}{{ latest }}{% else %}none yet{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if rows.is_empty() %}<footer>You hold no grant on any agent.</footer>{% endif %}
+</section>
+{% endblock %}

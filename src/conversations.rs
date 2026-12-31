@@ -42,7 +42,7 @@ pub struct Conversation {
 
 impl Conversation {
     /// None where the catch holds no line that names the run, or no bytes.
-    fn of(row: RunRow) -> Option<Conversation> {
+    pub(crate) fn of(row: RunRow) -> Option<Conversation> {
         let began = row.started.as_deref();
         Some(Conversation {
             run: row.run_id.clone().filter(|_| row.file_bytes > 0)?,

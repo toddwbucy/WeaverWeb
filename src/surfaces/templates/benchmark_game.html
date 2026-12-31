@@ -1,0 +1,11 @@
+{% extends "instrument.html" %}
+{% block title %}{{ g.goal }} - weaver-web{% endblock %}
+{% block root %} data-theme="light"{% endblock %}
+{% block mainclass %} bench{% endblock %}
+{% block body %}
+{#- One game of HeroBench (Spec 6.9): its messages, the board as the agent was
+    told of it, and the open message with the agent's answer. -#}
+{% include "benchmark_game_whole.html" %}
+<p id="game-said" role="status"></p>
+<script src="/assets/surfaces/game.js" defer></script>
+{% endblock %}

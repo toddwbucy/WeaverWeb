@@ -7,8 +7,8 @@
 //! conforms: web-the-retired-screens-answer-not-found
 //!
 //! The bar and the path (Spec 2.8, 2.13 and 6.1; the operator's words of
-//! 2026-11-13): the bar stands in two rows, three tabs on top (Agents,
-//! Agent Operations, IAM) with the status at the right and the page's tab's
+//! 2026-11-13): the bar stands in two rows, four tabs on top (Agents,
+//! Analysis, Agent Operations, IAM) with the status at the right and the page's tab's
 //! sub-tabs beneath, the Agents tab's two, an admin's sub-tabs absent for
 //! a person, and every page declaring its tab and sub-tab; each page's way
 //! forward stands where its condition holds and nowhere else; and the agent
@@ -115,8 +115,9 @@ async fn page(app: &axum::Router, uri: &str, session: &str) -> String {
     page
 }
 
-/// **The top row holds three tabs, and the status at the right** (the
-/// operator's words of 2026-11-13): Agents, Agent Operations and IAM, each
+/// **The top row holds four tabs, and the status at the right** (the
+/// operator's words of 2026-11-13, and their approval of 2026-12-30 for
+/// Analysis): Agents, Analysis, Agent Operations and IAM, each
 /// tab opening the first of its sub-tabs the person may open; then, at the
 /// right, who is signed in and the open-alert count beside it, a status
 /// and not a tab. A page without a session names Agent Operations and
@@ -124,7 +125,7 @@ async fn page(app: &axum::Router, uri: &str, session: &str) -> String {
 /// answers such a reader with the way to sign in), and the sign-in page,
 /// of no tab, has no second row.
 #[tokio::test]
-async fn the_top_row_holds_three_tabs_and_the_status_at_the_right() {
+async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
     let Some(rig) = rig().await else {
         return;
     };
@@ -137,6 +138,7 @@ async fn the_top_row_holds_three_tabs_and_the_status_at_the_right() {
         links(&top),
         pairs(&[
             ("/agents", "Agents"),
+            ("/analysis", "Analysis"),
             ("/record", "Agent Operations"),
             ("/admin/persons", "IAM"),
             ("who", ""),
@@ -148,6 +150,7 @@ async fn the_top_row_holds_three_tabs_and_the_status_at_the_right() {
         links(&top),
         pairs(&[
             ("/agents", "Agents"),
+            ("/analysis", "Analysis"),
             ("/record", "Agent Operations"),
             ("/passkeys", "IAM"),
             ("who", ""),
@@ -178,6 +181,7 @@ async fn the_top_row_holds_three_tabs_and_the_status_at_the_right() {
         links(&top),
         pairs(&[
             ("/agents", "Agents"),
+            ("/analysis", "Analysis"),
             ("/record", "Agent Operations"),
             ("/admin/persons", "IAM"),
             ("who", ""),
@@ -223,6 +227,10 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
     let agents = pairs(&[("/agents", "Agents")]);
     let both = pairs(&[("/agents", "Agents"), ("/workbench", "Workbench")]);
     let operations = pairs(&[("/record", "The Record")]);
+    let analysis = pairs(&[
+        ("/analysis", "Conversations"),
+        ("/analysis/benchmarks", "Benchmarks"),
+    ]);
     let iam = pairs(&[
         ("/admin/persons", "Persons"),
         ("/admin/grants", "Grants"),
@@ -239,6 +247,27 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
             "The Record",
         ),
         ("/admin/grants", &ada, "IAM", iam.clone(), "Grants"),
+        (
+            "/analysis",
+            &ada,
+            "Analysis",
+            analysis.clone(),
+            "Conversations",
+        ),
+        (
+            "/analysis",
+            &bea,
+            "Analysis",
+            analysis.clone(),
+            "Conversations",
+        ),
+        (
+            "/analysis/benchmarks",
+            &bea,
+            "Analysis",
+            analysis.clone(),
+            "Benchmarks",
+        ),
         ("/agents", &bea, "Agents", agents.clone(), "Agents"),
         (
             "/record",

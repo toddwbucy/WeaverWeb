@@ -159,8 +159,8 @@ pub(super) const FINISHED: &str = "(r.end_reason IS NOT NULL OR r.closed OR f.cl
 
 /// **Whether each line of the run `r` follows the one before it**, by its file
 /// where that was read. None where breaks that were not kept each by itself
-/// may be this run's, by the one row that counts them, whose last line stands
-/// in its sentence.
+/// may be this run's, by a row that counts them, whose last line stands in its
+/// sentence.
 pub(super) const FOLLOWS: &str = "coalesce(r.follows, CASE WHEN NOT EXISTS (SELECT 1 FROM trace.break c \
      WHERE c.feed_id = r.feed_id AND c.n <= r.last_n \
      AND c.said LIKE 'breaks not kept each by itself: %' \

@@ -21,7 +21,10 @@ use crate::analysis::Failed;
 use crate::conversations::Conversation;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::Plane;
-use crate::link::listener::{Act, FirstWaits, Listener, TurnError, TurnText, fault_never_reached};
+use crate::link::listener::{
+    Act, Asker, FirstWaits, Listener, TurnError, TurnText, fault_never_reached,
+};
+use crate::link::prompt_box::{SavePoints, SavePointsBack};
 use crate::link::register::CredentialState;
 use crate::replay_ask::{Named, Report, Seen, Sent, Words};
 use crate::replay_stream;
@@ -43,6 +46,94 @@ const NO_SAVE_POINT: &str = "The agent had no save point when this conversation 
 /// A run whose row does not hold how it began, and which has not ended. Once it
 /// has, the program tells it from the trace.
 const NOT_READ: &str = "Weaver Web does not know how this conversation began, so it cannot tell yet whether a talk can go on from it. It can once the conversation has ended.";
+
+pub(super) const GONE: &str = "The save point that this conversation began on is no longer kept, so it cannot be played on. It can still be replayed.";
+
+const NOT_LOADABLE: &str = "The agent can no longer load the save point that this conversation began on, so it cannot be played on. It can still be replayed.";
+
+/// The agent's own refusal, where the listing did not say it before.
+pub(super) const REFUSED_FOR_IT: &str = "The agent no longer has the save point that this conversation began on, so the talk did not go on. The conversation can still be replayed.";
+
+/// **How long a listing of the save points is waited for**, whose files the
+/// agent reads whole: by the page that offers, and by a press.
+pub(super) const PAGE_WAITS: Duration = Duration::from_secs(5);
+pub(super) const PRESS_WAITS: Duration = Duration::from_secs(30);
+
+/// **Whether the agent still has the save point that a conversation began on**,
+/// which its state is built on again. A replay alone needs none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kept {
+    Stands,
+    /// It was removed, or can no longer be loaded, and the sentence for it.
+    Gone(&'static str),
+    /// No listing came, or one that was cut and does not name it. The agent
+    /// refuses then where it lacks it.
+    NotKnown,
+}
+
+impl Kept {
+    /// `digest` in what the agent listed.
+    fn of(listed: &SavePoints, digest: &str) -> Kept {
+        let mut named = listed.lines.iter().filter(|line| line.sha256 == digest);
+        match (
+            named.clone().any(|line| line.loadable.is_ok()),
+            named.next(),
+        ) {
+            (true, _) => Kept::Stands,
+            (false, Some(_)) => Kept::Gone(NOT_LOADABLE),
+            (false, None) if listed.cut => Kept::NotKnown,
+            (false, None) => Kept::Gone(GONE),
+        }
+    }
+}
+
+/// **The agent is asked for its save points**, by the person and before
+/// anything is unloaded. It lists them whether it is loaded or not. A person
+/// whose roles do not carry the listing is told nothing by it, and no refusal is
+/// recorded, since they did not ask for one.
+pub(super) async fn kept(
+    store: &Store,
+    asker: &Listener,
+    by: &Asker,
+    id: &AgentId,
+    conversation: &Conversation,
+    within: Duration,
+) -> Kept {
+    const LINE: &str = "list-save-points";
+    let Some(digest) = conversation.began_on() else {
+        return Kept::NotKnown;
+    };
+    let granted = store.verbs_on(&by.person_id, id).await;
+    if !granted.is_ok_and(|verbs| verbs.contains(LINE))
+        || asker.takes_prompts(id) != Some(true)
+        || asker.ceiling_carries(id, &[LINE]) != Some(true)
+    {
+        return Kept::NotKnown;
+    }
+    let (asker, by, id) = (asker.clone(), by.clone(), id.clone());
+    let listed = tokio::spawn(async move { asker.save_points_for_person(&by, &id).await });
+    match tokio::time::timeout(within, listed).await {
+        Ok(Ok(Ok(SavePointsBack::Listed(listed)))) => Kept::of(&listed, digest),
+        _ => Kept::NotKnown,
+    }
+}
+
+/// The sentence of a save point that is gone, where `why` is one.
+pub(super) fn gone(why: &str) -> Option<&'static str> {
+    [GONE, NOT_LOADABLE].into_iter().find(|gone| *gone == why)
+}
+
+/// What the page says where that is not known.
+pub(super) fn not_known(runs: bool) -> String {
+    let unloaded = if runs {
+        " The agent is unloaded by then."
+    } else {
+        ""
+    };
+    format!(
+        "It is not known here whether the agent still has the save point that this conversation began on. Where it does not, it refuses, and the talk does not go on.{unloaded}"
+    )
+}
 
 /// **Why the agent's appliance plays nothing on**, or none where it does or
 /// where that is a replay's own to say.

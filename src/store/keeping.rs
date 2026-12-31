@@ -59,6 +59,14 @@ impl KeptRow {
             None => Some(false),
         }
     }
+
+    /// **Whether the agent lost a save point that it kept at `kept`**: a whole
+    /// list that is newer names it no more.
+    pub fn lost(&self, digest: &str, kept: Option<DateTime<Utc>>) -> bool {
+        let named = |points: &Vec<Point>| points.iter().any(|point| point.sha256 == digest);
+        let newer = kept.is_some_and(|kept| self.listed_at.is_some_and(|at| at > kept));
+        newer && !self.cut && !self.points.as_ref().is_none_or(named)
+    }
 }
 
 impl Store {

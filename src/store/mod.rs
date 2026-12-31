@@ -60,6 +60,7 @@ pub(crate) mod loop_sketch_tests;
 pub mod loop_text;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_text_tests;
+pub mod mark_ahead;
 pub mod model_check;
 pub mod model_pull;
 pub mod pack;

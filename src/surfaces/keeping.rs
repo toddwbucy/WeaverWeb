@@ -157,11 +157,15 @@ fn goes_said(row: Option<&KeptRow>, keep: u64) -> String {
     }
 }
 
-/// Who marked a save point, in a person's words.
-fn marked(owners: impl Iterator<Item = impl AsRef<str>>, packs: &HashMap<String, u32>) -> String {
+/// Who marked a save point, in a person's words, `packs` naming each number
+/// that this server drew.
+fn marked(
+    owners: impl Iterator<Item = impl AsRef<str>>,
+    packs: &HashMap<String, String>,
+) -> String {
     let who = |owner: &str| match (owner, packs.get(owner)) {
         (OWNER_PERSON, _) => "a person".to_owned(),
-        (_, Some(count)) => format!("pack {count}"),
+        (_, Some(named)) => named.clone(),
         _ => "Weaver Web".to_owned(),
     };
     let owners: Vec<_> = owners.map(|owner| who(owner.as_ref())).collect();
@@ -182,7 +186,15 @@ impl Pane {
         let may = verbs.contains("keep-save-points");
         let kept = store.kept_points(id).await?;
         let packs = store.packs(id).await?;
-        let packs = packs.into_iter().map(|p| (p.pack_id, p.count)).collect();
+        let mut packs: HashMap<String, String> = packs
+            .into_iter()
+            .map(|p| (p.pack_id, format!("pack {}", p.count)))
+            .collect();
+        let ahead = store.marks_ahead(id).await?.into_iter();
+        packs.extend(ahead.map(|m| match m.waits() {
+            true => (m.pack_id, "the next pack".to_owned()),
+            false => (m.pack_id, "a pack that is not made now".to_owned()),
+        }));
         let keep = kept.as_ref().and_then(|kept| kept.keep).map(u64::from);
         let wanted = asked.map(|n| {
             n.trim()

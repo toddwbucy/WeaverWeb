@@ -21,6 +21,9 @@
   {%- if !first.is_empty() %}
   <p>{{ first }}{% if !young.is_empty() %} {{ young }}{% endif %}</p>
   {%- endif %}
+  {%- for said in ahead %}
+  <p>{{ said }}</p>
+  {%- endfor %}
   {%- if operator %}
   {%- if let Some((days, said)) = asked %}
   <form method="post" action="/agents/{{ agent_id }}/trace/retention"><input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="days" value="{{ days }}"><button type="submit"{% if !never.is_empty() %} disabled{% endif %}>Pack traces older than {{ said }}</button></form>
@@ -28,7 +31,7 @@
   <p><button type="button" disabled>Pack old traces</button> <span class="note">Write the days first, and see what would be packed.</span></p>
   {%- endif %}
   {%- if on %}
-  <form method="post" action="/agents/{{ agent_id }}/trace/retention"><input type="hidden" name="version" value="{{ version }}"><button type="submit" class="verb">Turn off</button> <span class="note">No new pack is made then. The packs that stand stay.</span></form>
+  <form method="post" action="/agents/{{ agent_id }}/trace/retention"><input type="hidden" name="version" value="{{ version }}"><button type="submit" class="verb">Turn off</button> <span class="note">No new pack is made then, and the agent is asked to let go of the save point that it kept for the next one. The packs that stand stay.</span></form>
   {%- endif %}
   {%- endif %}
   </div>

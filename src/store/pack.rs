@@ -43,8 +43,6 @@ pub struct Deletion {
     pub since: DateTime<Utc>,
     /// When its files were gone.
     pub done: Option<DateTime<Utc>>,
-    /// When the agent let go of the save point that it ended at.
-    pub mark_off: Option<DateTime<Utc>>,
 }
 
 /// **What a person's deletion of a pack came to** in its first transaction.
@@ -101,7 +99,14 @@ pub struct PackRow {
     pub sealed_at: Option<DateTime<Utc>>,
     pub missing_since: Option<DateTime<Utc>>,
     pub loose_gone_at: Option<DateTime<Utc>>,
+    /// When its whole SHA-256 was last read, after the seal.
+    pub checked_at: Option<DateTime<Utc>>,
     pub deletion: Option<Deletion>,
+    /// When the agent let go of the save point of a pack that is gone or was
+    /// not made.
+    pub mark_off: Option<DateTime<Utc>>,
+    /// When it ended as not made, or was taken apart again.
+    pub ended: Option<DateTime<Utc>>,
 }
 
 /// A run by its feed and the number of its `run` line.
@@ -116,6 +121,8 @@ pub struct NewPack<'a> {
     pub runs: &'a [RunKey],
     /// The audit's first record, written already.
     pub record: &'a str,
+    /// The audit's record of the change of the days that it is made under.
+    pub set_record: Option<&'a str>,
 }
 
 /// **Why no pack was begun**: nothing is written then.
@@ -174,8 +181,8 @@ pub struct PackRun {
 }
 
 const COLUMNS: &str = "pack_id, agent_id, count, state, seal, before_pack, record, began_at, why, \
-     bytes, sha256, sealed_at, missing_since, loose_gone_at, deleted_by, deleting_at, \
-     deleted_record, deleted_at, mark_off_at";
+     bytes, sha256, sealed_at, missing_since, loose_gone_at, checked_at, deleted_by, deleting_at, \
+     deleted_record, deleted_at, mark_off_at, not_made_at";
 
 fn pack_of(row: &sqlx::postgres::PgRow) -> PackRow {
     PackRow {
@@ -202,6 +209,9 @@ fn pack_of(row: &sqlx::postgres::PgRow) -> PackRow {
         sealed_at: row.get("sealed_at"),
         missing_since: row.get("missing_since"),
         loose_gone_at: row.get("loose_gone_at"),
+        checked_at: row.get("checked_at"),
+        mark_off: row.get("mark_off_at"),
+        ended: row.get("not_made_at"),
         deletion: row
             .get::<Option<String>, _>("deleted_by")
             .zip(row.get("deleted_record"))
@@ -211,7 +221,6 @@ fn pack_of(row: &sqlx::postgres::PgRow) -> PackRow {
                 record,
                 since,
                 done: row.get("deleted_at"),
-                mark_off: row.get("mark_off_at"),
             }),
     }
 }
@@ -258,8 +267,9 @@ impl Store {
         }
         anyhow::ensure!(!new.runs.is_empty(), "a pack holds a run at least");
         let count: i32 = sqlx::query_scalar(
-            "INSERT INTO trace.pack (pack_id, agent_id, count, state, seal, before_pack, record) \
-             SELECT $1, $2, coalesce(max(count), 0) + 1, 'making', $3, $4, $5 FROM trace.pack \
+            "INSERT INTO trace.pack (pack_id, agent_id, count, state, seal, before_pack, record, \
+             set_record) \
+             SELECT $1, $2, coalesce(max(count), 0) + 1, 'making', $3, $4, $5, $6 FROM trace.pack \
              WHERE agent_id = $2 AND state <> 'not_made' RETURNING count",
         )
         .bind(new.pack_id)
@@ -267,8 +277,14 @@ impl Store {
         .bind(new.seal)
         .bind(new.before)
         .bind(new.record)
+        .bind(new.set_record)
         .fetch_one(&mut *tx)
         .await?;
+        // A mark that was put ahead under this number is the pack's now.
+        sqlx::query("UPDATE trace.mark_ahead SET used_at = clock_timestamp() WHERE pack_id = $1")
+            .bind(new.pack_id)
+            .execute(&mut *tx)
+            .await?;
         for run in new.runs {
             let fits: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT r.dropped_at IS NULL AND r.pack_id IS NULL AND r.facts_read \
@@ -294,7 +310,22 @@ impl Store {
                 .await?;
         }
         tx.commit().await?;
+        #[cfg(test)]
+        crate::link::register::fail_after_commit("begin pack")?;
         Ok(Ok(count as u32))
+    }
+
+    /// **Whether a pack was begun after all**, once the transaction that was to
+    /// begin it has ended, whose answer was lost.
+    pub(crate) async fn pack_began(&self, agent: &AgentId, pack_id: &str) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
+            .bind(agent.as_str())
+            .execute(&mut *tx)
+            .await?;
+        let began = "SELECT EXISTS (SELECT 1 FROM trace.pack WHERE pack_id = $1)";
+        let began = sqlx::query_scalar(began).bind(pack_id);
+        Ok(began.fetch_one(&mut *tx).await?)
     }
 
     /// What the pack is to hold, where it is being made.
@@ -486,7 +517,8 @@ impl Store {
     ) -> anyhow::Result<bool> {
         let mut tx = self.pool.begin().await?;
         let record: Option<String> = sqlx::query_scalar(
-            "UPDATE trace.pack SET state = 'not_made', why = $2 \
+            "UPDATE trace.pack SET state = 'not_made', why = $2, \
+             not_made_at = clock_timestamp() \
              WHERE pack_id = $1 AND state = 'making' RETURNING record",
         )
         .bind(pack_id)
@@ -576,7 +608,8 @@ impl Store {
     ) -> anyhow::Result<bool> {
         let mut tx = self.pool.begin().await?;
         let taken = sqlx::query(
-            "UPDATE trace.pack SET state = 'not_made', why = $2, missing_since = NULL \
+            "UPDATE trace.pack SET state = 'not_made', why = $2, missing_since = NULL, \
+             not_made_at = clock_timestamp() \
              WHERE pack_id = $1 AND state IN ('sealed', 'missing')",
         )
         .bind(pack_id)
@@ -735,11 +768,38 @@ impl Store {
         Ok(true)
     }
 
-    /// Step 4 of a deletion: the agent let go of the pack's save point.
+    /// **The packs that the server's own work is at** (Spec 7.13): those being
+    /// made, those that are sealed or missing, and those whose mark may stand
+    /// at the agent though no pack does.
+    pub async fn packs_to_do(&self) -> anyhow::Result<Vec<PackRow>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM trace.pack WHERE state IN ('making', 'sealed', 'missing') \
+             OR state IN ('not_made', 'deleted') AND mark_off_at IS NULL \
+             ORDER BY agent_id, began_at"
+        )))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(pack_of).collect())
+    }
+
+    /// The pack's whole SHA-256 was read now.
+    pub async fn pack_checked(&self, pack_id: &str) -> anyhow::Result<()> {
+        sqlx::query(
+            "UPDATE trace.pack SET checked_at = clock_timestamp() \
+             WHERE pack_id = $1 AND state IN ('sealed', 'missing')",
+        )
+        .bind(pack_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The agent let go of the save point of a pack that is gone or was not
+    /// made.
     pub async fn pack_mark_off(&self, pack_id: &str) -> anyhow::Result<bool> {
         let off = sqlx::query(
             "UPDATE trace.pack SET mark_off_at = clock_timestamp() \
-             WHERE pack_id = $1 AND state = 'deleted' AND mark_off_at IS NULL",
+             WHERE pack_id = $1 AND state IN ('deleted', 'not_made') AND mark_off_at IS NULL",
         )
         .bind(pack_id)
         .execute(&self.pool)

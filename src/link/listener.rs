@@ -665,6 +665,42 @@ struct LiveConnection {
 }
 
 impl LiveConnection {
+    /// **The admin lines this connection can carry**, by the capabilities
+    /// its hello stated, each read as an ask's check reads it: the eight
+    /// lifecycle verbs, then each group its capability tells of. A line
+    /// outside this set is not declared by the next hello of the same
+    /// admin-con, whatever the grants.
+    fn carried_lines(&self) -> Vec<&'static str> {
+        use crate::link::admin_service as service;
+        // Version 0 names the eight alone.
+        let mut lines = service::lines(0);
+        let groups: [(bool, &[&str]); 9] = [
+            (self.loops, &service::LOOP_LINES),
+            (self.gates, &service::GATE_LINES),
+            (self.prompts, &service::PROMPT_LINES),
+            // `seed` also seeds the state, under its own capability.
+            (self.seeds && !self.prompts, &["seed"]),
+            (self.checks, &service::CHECK_LINES),
+            (self.moves, &service::MOVE_LINES),
+            (self.named, &service::NAMED_LINES),
+            (self.replays, &service::REPLAY_LINES),
+            (
+                self.holds,
+                &["release-turn", "refuse-turn", "install-tables"],
+            ),
+        ];
+        for (carried, group) in groups {
+            if carried {
+                lines.extend_from_slice(group);
+            }
+        }
+        // The last of version 9's four has a capability of its own.
+        if self.conversations {
+            lines.push("set-conversation");
+        }
+        lines
+    }
+
     /// **Whether the connection takes new work**: admitted, and no close
     /// to read the grants again asked of it (Spec 7.2; CodeRabbit on
     /// #433), since that close ends the connection at its teardown and
@@ -2707,6 +2743,10 @@ struct Inner {
     /// alone: the admission's `show` says it anew after a restart.
     replays_seen: watch::Sender<HashMap<AgentId, crate::replay_ask::Seen>>,
     /// The run that each agent has loaded, by its last word, in memory alone.
+    ///
+    /// **Three locks have one order**: `first_waits`, then `runs`, then
+    /// `replays_seen`. A turn's frame is judged under all three, so whoever
+    /// holds a later one never waits for an earlier one.
     runs: Mutex<HashMap<AgentId, RunWord>>,
     /// The agents whose talk plays on and whose first message has not gone.
     first_waits: Mutex<HashMap<AgentId, usize>>,
@@ -3734,7 +3774,8 @@ impl Listener {
 
     /// **Whether a person's "Read the grants again" would close the
     /// agent's admin connection now** (Spec 7.2, 2.13): an admitted admin
-    /// connection stands, one admin line `granted` carries is outside its
+    /// connection stands, one admin line that `granted` carries and the
+    /// connection can carry ([`LiveConnection::carried_lines`]) is outside its
     /// ceiling, and nothing is outstanding on it. Its incarnation where it
     /// would, which [`Listener::read_grants_again`] closes only if it still
     /// stands. Nothing is closed here, so the person's first record is
@@ -3749,11 +3790,18 @@ impl Listener {
             .get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.takes_work() && !c.torn)
             .ok_or(GrantsAgain::NotConnected)?;
-        let lines = crate::link::admin_service::lines(crate::link::admin_service::SEED_VERSION);
+        let lines = conn.carried_lines();
         let ceiling = conn.ceiling.as_deref();
-        let outside = granted.iter().any(|verb| {
-            lines.contains(&verb.as_str()) && !ceiling.is_some_and(|c| c.contains(verb))
-        });
+        // **The enrollment's two lines come with `install-loop`**: no role
+        // names them, and an install asks them under that grant (Spec 8.2).
+        let theirs = |line: &str| {
+            granted.contains(line)
+                || (crate::link::admin_service::GATE_LINES.contains(&line)
+                    && granted.contains("install-loop"))
+        };
+        let outside = lines
+            .iter()
+            .any(|line| theirs(line) && !ceiling.is_some_and(|c| c.iter().any(|v| v == line)));
         if !outside {
             return Err(GrantsAgain::NothingOutside);
         }
@@ -4237,6 +4285,18 @@ impl Listener {
                 c.asks.lock().unwrap().len(),
             )
         })
+    }
+
+    /// The locks that come before that of the agents' last word of a replay,
+    /// held for as long as what is given here is kept.
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn holds_the_waits(&self) -> impl Sized + '_ {
+        self.inner.first_waits.lock().unwrap()
+    }
+
+    #[cfg(all(test, feature = "passkeys"))]
+    pub(crate) fn holds_the_names(&self) -> impl Sized + '_ {
+        self.inner.runs.lock().unwrap()
     }
 
     /// What the agent last said of a replay, taken to be `by` older.
@@ -6099,16 +6159,19 @@ impl Inner {
             let waits = self.first_waits.lock().unwrap();
             let waiting = waits.contains_key(agent);
             // **A program's message names its run**, and another may be loaded
-            // since its program was let in.
-            if let Some(message) = &message {
-                let taken = self.takes_message(agent, message, waiting);
+            // since its program was let in. The name is held until the frame
+            // is placed, so no word of another run comes between the two.
+            let runs = message.as_ref().map(|_| self.runs.lock().unwrap());
+            if let Some((message, runs)) = message.as_ref().zip(runs.as_ref()) {
+                let named = runs.get(agent).and_then(|of| of.named.as_deref());
+                let taken = self.takes_message(agent, message, named, waiting);
                 taken.map_err(VerbError::NotTaken)?;
             }
             if waiting && !first {
                 return Err(VerbError::FirstWaits);
             }
             permit.send(act.frame(id, &asker.person_id));
-            drop(waits);
+            drop((runs, waits));
         } else {
             // **Nothing is owed under a replay's ask before it goes**, so one
             // that never leaves keeps no stream.
@@ -7069,6 +7132,16 @@ async fn send(tx: &mpsc::Sender<ToClient>, frame: ToClient) {
     let _ = tokio::time::timeout(Duration::from_secs(5), tx.send(frame)).await;
 }
 
+/// Why a connection closes when the catch could not read its feed.
+const CATALOG_UNREAD: &str = "the trace's catalog could not be read";
+
+/// The refusal it closes with, which admin-con retries under its waits.
+fn catalog_unread() -> ToClient {
+    ToClient::Refusal {
+        reason: Refusal::StoreUnavailable,
+    }
+}
+
 /// The verb that takes an agent from rest.
 const LOAD: &str = "load";
 const REPLAY: &str = "replay";
@@ -7931,7 +8004,7 @@ impl std::fmt::Display for GrantsAgain {
         f.write_str(match self {
             GrantsAgain::NotConnected => "the agent's admin-con is not connected",
             GrantsAgain::NothingOutside => {
-                "every verb your grants carry is inside the connection's ceiling"
+                "no verb your grants carry that this admin-con can carry is outside the connection's ceiling"
             }
             GrantsAgain::Busy => {
                 "an ask is outstanding on the agent's admin connection; read the grants again once it is answered"
@@ -10038,12 +10111,21 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // **The feed's next line, at each opening of the plane** (Spec
         // 7.11): the instance the catch last caught and the line after the
         // highest it holds.
-        if feeds
-            && let Some(next) = inner.feed_next(&agent.agent_id).await
-            && let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await
-        {
-            reason = why;
-            break 'serve;
+        if feeds {
+            match inner.feed_next(&agent.agent_id).await {
+                Ok(Some(next)) => {
+                    if let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await {
+                        reason = why;
+                        break 'serve;
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    send(&tx, catalog_unread()).await;
+                    reason = why;
+                    break 'serve;
+                }
+            }
         }
         // **The admission's `show` is the connection's initialisation.**
         // Until it answers with a usable observation the row's tuple and
@@ -10290,8 +10372,14 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 // given to the catch, and an instance, an `idle` and a
                 // `gone` checked for their shape and given to it.
                 (Plane::Admin, FromClient::FeedAsk) if feeds => {
-                    if let Some(next) = inner.feed_next(&agent.agent_id).await {
-                        send(&tx, next).await;
+                    match inner.feed_next(&agent.agent_id).await {
+                        Ok(Some(next)) => send(&tx, next).await,
+                        Ok(None) => {}
+                        Err(why) => {
+                            send(&tx, catalog_unread()).await;
+                            reason = why;
+                            break;
+                        }
                     }
                 }
                 (
@@ -10442,9 +10530,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             Ok(outs) => {
                                 inner.carry_catch(id, &tx, outs).await;
                             }
-                            Err(e) => tracing::error!(
-                                "link from {peer}: {id} (admin) sent a feed report the catch could not take: {e:#}"
-                            ),
+                            // **Ended, so admin-con's reconnect opens the
+                            // feed again** (Spec 7.11): no line is taken for a
+                            // feed the catch could not read.
+                            Err(e) => {
+                                tracing::error!(
+                                    "link from {peer}: {id} (admin) sent a feed report the catch could not take: {e:#}"
+                                );
+                                send(&tx, catalog_unread()).await;
+                                reason = CATALOG_UNREAD;
+                                break;
+                            }
                         }
                     }
                 }
@@ -12056,16 +12152,21 @@ impl Inner {
     }
 
     /// **A program's message judged at its frame** (Spec 2.18): the run it was
-    /// written for is the one that is loaded, by the last word, and takes it.
+    /// written for is the one that is loaded, `named` by the last word, and
+    /// takes it.
     fn takes_message(
         &self,
         agent: &AgentId,
         message: &Message,
+        named: Option<&str>,
         waits: bool,
     ) -> Result<(), NotTaken> {
-        match self.run_loaded(agent) {
+        match named {
             None => return Err(NotTaken::NotLoaded),
-            Some(run) if run != message.run => return Err(NotTaken::AnotherRun { run }),
+            Some(run) if run != message.run => {
+                let run = run.to_owned();
+                return Err(NotTaken::AnotherRun { run });
+            }
             Some(_) => {}
         }
         match self.takes(agent, waits) {
@@ -12174,7 +12275,10 @@ impl Inner {
         // line of an earlier run, landed late, says nothing of the one that
         // stands.
         if kind.as_deref() == Some("unload") && !own && !behind {
-            self.replays_seen.send_if_modified(|all| {
+            // The run's name and the replay end in one step, so no message is
+            // judged between the two. The lock of the names comes first.
+            let mut runs = self.runs.lock().unwrap();
+            let ended = self.replays_seen.send_if_modified(|all| {
                 let before = all.get(agent);
                 if !before.is_none_or(|seen| seen.unloaded_with(event.run.as_deref())) {
                     return false;
@@ -12182,9 +12286,11 @@ impl Inner {
                 let none = crate::replay_ask::Named::None;
                 let seen = crate::replay_ask::Seen::after(before, none, None);
                 all.insert(agent.clone(), seen);
-                self.run_is(agent, None);
                 true
             });
+            if ended && let Some(of) = runs.get_mut(agent) {
+                of.named = None;
+            }
         }
         if !own && !behind {
             self.told_of_replay(agent, &event);
@@ -12390,12 +12496,13 @@ impl Inner {
     }
 
     /// **The feed's next line, as the catch holds it** (Spec 7.11), none
-    /// where the listener's catch is not open or the catalog cannot be
-    /// read, each said. The server always keeps a trace store (its default
+    /// where the listener's catch is not open, and an error where the catalog
+    /// cannot be read, which ends the connection, each said. The server always
+    /// keeps a trace store (its default
     /// where the config names none), and its catch is open before its doors
     /// accept (`start_catching`), so only a listener a test starts with no
     /// catch meets none.
-    async fn feed_next(&self, agent: &AgentId) -> Option<ToClient> {
+    async fn feed_next(&self, agent: &AgentId) -> Result<Option<ToClient>, &'static str> {
         let Some(catch) = self.catch() else {
             let summary = "admin-con carries the trace's feed and the server's catch is not open: the agent's trace is not caught, and the agent's service holds its lines".to_owned();
             tracing::error!("{agent}: {summary}");
@@ -12417,15 +12524,15 @@ impl Inner {
                 reason: serde_json::json!({ "trace": "catch not open" }),
                 once_granted: false,
             });
-            return None;
+            return Ok(None);
         };
         match catch.next(agent).await {
-            Ok(frame) => Some(frame),
+            Ok(frame) => Ok(Some(frame)),
             Err(e) => {
                 tracing::error!(
                     "{agent}: the catch's catalog could not be read, the feed's next line not sent: {e:#}"
                 );
-                None
+                Err(CATALOG_UNREAD)
             }
         }
     }

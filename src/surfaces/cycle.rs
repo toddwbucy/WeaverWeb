@@ -28,9 +28,9 @@
 //! election, a table, the entries or an event, and, edited in place (act
 //! c), the loop's text (`cycle_loop`) and the schema (`open=schema` and its
 //! parts, `cycle_schema`). The caught mark, the
-//! State lane's counts from the trace and the Filter lane's rules arrive
-//! with WeaverAgent's filter (act f), and the page says so in its "Not in
-//! this version" note.
+//! State lane's counts from the trace and the Filter lane's rules are not
+//! drawn yet (act f), and the page says so in its "Not in this version"
+//! note.
 
 use std::collections::BTreeMap;
 
@@ -91,9 +91,9 @@ pub const BAND_UNLIT: &str = "The band from State back to the loop lights when t
 
 /// **What this version does not offer** (Spec 6.5).
 pub const NOT_IN_THIS_VERSION: [&str; 3] = [
-    "No event is marked caught yet: the caught mark, the State lane's counts from the trace and the Filter lane's rules arrive with WeaverAgent's filter.",
+    "The agent's own filter may copy rows to its tables. This page leaves that out so far: it marks no event as caught, counts no copied row, and lists none of the filter's rules.",
     "The loop's text and the schema are edited here: a table's rows, the prompt and the declared entries are edited on the Prepare state page until their faces land here, and a rule, a query or a table changed and saved is a new schema version, so a new agent.",
-    "After Confirm, the appliance's setup makes the agent from the laying; until WeaverAgent's setup does it, that step is done on the appliance by hand.",
+    "After Confirm, the appliance makes the agent by itself, and the Workbench waits for it.",
 ];
 
 /// What the chat says of itself: what it holds and where a turn goes.
@@ -111,7 +111,7 @@ pub(crate) struct Chat {
 }
 
 /// Why Talk to the agent's tab holds no composer: the agent's gate-con is
-/// not made yet, in the agent page's words.
+/// not made yet.
 pub const TALK_NO_GATE: &str = "No turn: gate-con is created at the loop's install.";
 /// Why: the person's grants on the agent carry no `turn`.
 pub const TALK_NOT_CARRIED: &str =
@@ -122,11 +122,11 @@ pub const TALK_NOT_CONNECTED: &str =
 /// Why: a replay stands, which takes no message (Spec 6.8).
 pub const TALK_REPLAYS: &str = "No turn: a replay stands on this agent, so it takes none now.";
 /// **The shared-conversation note** (Spec 2.13), where more than one
-/// enabled person holds `turn` on the agent, in the agent page's words.
+/// enabled person holds `turn` on the agent.
 pub const TALK_SHARED: &str = "More than one person holds turn on this agent: your turns interleave with theirs in the agent's one conversation, and each of you reads the other's.";
 
 /// **Why Talk to the agent's tab holds no composer**, or `None` where it
-/// holds one, in the agent page's order (Spec 2.13): an agent whose
+/// holds one, in this order (Spec 2.13): an agent whose
 /// gate-con is not made yet, then grants carrying no `turn`, then gate-con
 /// not connected. Presentation alone: the turn's route checks everything
 /// again.
@@ -1731,11 +1731,11 @@ mod tests {
         assert_eq!(mark_said(None).1, "load state not read");
     }
 
-    /// **Why Talk to the agent's tab holds no composer**, in the agent page's
+    /// **Why Talk to the agent's tab holds no composer**, in their
     /// order (Spec 2.13): gate-con not made first, then no `turn`, then
     /// gate-con not connected; with all three met, the composer.
     #[test]
-    fn the_talk_tabs_reasons_take_the_agent_pages_order() {
+    fn the_talk_tabs_reasons_take_their_order() {
         assert_eq!(talk_said(true, false, false), Some(TALK_NO_GATE));
         assert_eq!(talk_said(true, true, true), Some(TALK_NO_GATE));
         assert_eq!(talk_said(false, false, true), Some(TALK_NOT_CARRIED));

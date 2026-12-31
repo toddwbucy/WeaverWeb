@@ -295,7 +295,12 @@ fn fingerprint_of(pem: &str) -> String {
 
 /// A live row for `box`/`name`, registered as the host's `register` writes
 /// one, its fingerprints made up.
-async fn registered(s: &Store, r#box: &str, name: &str, authority: &Authority) -> AgentId {
+pub(crate) async fn registered(
+    s: &Store,
+    r#box: &str,
+    name: &str,
+    authority: &Authority,
+) -> AgentId {
     let id: AgentId = s.mint_key("ag").await.unwrap().parse().unwrap();
     let mut conn = s.pool.acquire().await.unwrap();
     Store::register_agent_on(
@@ -4094,6 +4099,106 @@ async fn a_name_an_open_setup_holds_is_refused_before_any_code_is_compared() {
     );
     assert!(!body.contains("its appliance is not paired"), "{body}");
     drop(dialed);
+}
+
+/// **A name a live agent holds on the appliance's machine is said beside
+/// the name, before the code is spent** (Spec 8.2): 409 with one refusal
+/// record, what the press came to at the form's top and the taken name said
+/// beside the name, there after an entry refused for its shape too, no retire
+/// offered, the appliance still waiting and still chosen; then the same code
+/// pairs it under another name. The same name on another machine is free.
+///
+/// Perturbation: drop the check before the comparison, and the code is spent
+/// on an exchange that refuses.
+#[tokio::test]
+async fn a_name_a_live_agent_holds_on_that_machine_is_refused_before_its_code_is_spent() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let live = registered(s, "box-a", "karl", &rig.authority).await;
+    let before = s.agent(&live).await.unwrap().unwrap();
+    let dialed = dial(&rig, &box_keys("box-a").claim).await;
+    let code = dialed.code().to_string();
+    let handle = handle_of(&rig, "box-a").await;
+    let (status, _, body) = finalize(&rig, &ada, "karl", &handle, &code).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let said =
+        "An agent named karl on the machine box-a exists already. Give this one another name.";
+    let beside = body.split(r#"<div id="name-said""#).nth(1).unwrap();
+    let beside = beside.split_once("</div>").unwrap().0;
+    assert!(beside.contains(said), "beside the name: {body}");
+    assert!(
+        body.contains("The name is taken, so nothing was sent to the appliance. The code on its console still counts.</p>"),
+        "at the top: {body}"
+    );
+    let (status, _, malformed) = finalize(&rig, &ada, "karl", &handle, "short").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
+    assert!(malformed.contains(said), "{malformed}");
+    for not in ["retire it", "box_and_name_live", "a live row"] {
+        assert!(!body.contains(not), "{not}: {body}");
+    }
+    assert!(
+        body.contains(&format!(r#"value="{handle}" required checked>"#)),
+        "the choice stands: {body}"
+    );
+    assert_eq!(pair_audit(s, "pair").await, (0, 0, 1));
+    assert_eq!(setups_named(s, "karl").await, 0);
+    assert_eq!(rig.listener.waiting().len(), 1, "the appliance still waits");
+    let the_box = tokio::spawn(the_box(dialed, Box::Whole));
+    let (status, _, body) = finalize(&rig, &ada, "otto", &handle, &code).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(the_box.await.unwrap().1, Some(LastWord::Paired));
+    let after = s.agent(&live).await.unwrap().unwrap();
+    assert_eq!(
+        after.version, before.version,
+        "the one that stands is as it was"
+    );
+
+    let dialed = dial(&rig, &box_keys("box-b").claim).await;
+    let code = dialed.code().to_string();
+    let handle = handle_of(&rig, "box-b").await;
+    let the_box = tokio::spawn(self::the_box(dialed, Box::Whole));
+    let (status, _, body) = finalize(&rig, &ada, "karl", &handle, &code).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(the_box.await.unwrap().1, Some(LastWord::Paired));
+}
+
+/// **A name taken between the page's check and the exchange's is said in the
+/// same words** (Spec 8.2, step 1), and that the code is spent: the exchange
+/// held at the authority lock, the row registered meanwhile.
+///
+/// Perturbation: draw the exchange's own words, and the page names a row, a
+/// box and a connection.
+#[tokio::test]
+async fn a_name_taken_as_the_pairing_ran_is_said_in_the_same_words() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let dialed = dial(&rig, &box_keys("box-a").claim).await;
+    let code = dialed.code().to_string();
+    let handle = handle_of(&rig, "box-a").await;
+    let held = s.authority_lock().await.unwrap();
+    let the_box = tokio::spawn(the_box(dialed, Box::Whole));
+    let meanwhile = async {
+        let until = tokio::time::Instant::now() + SOON;
+        while !rig.listener.waiting().is_empty() {
+            assert!(tokio::time::Instant::now() < until, "the code matches");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        registered(s, "box-a", "karl", &rig.authority).await;
+        drop(held);
+    };
+    let ((status, _, body), ()) =
+        tokio::join!(finalize(&rig, &ada, "karl", &handle, &code), meanwhile);
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let said = "An agent named karl on the machine box-a exists already. Give this one another name. The code is spent: run the setup script again to dial anew.";
+    assert!(body.contains(said), "{body}");
+    assert!(!body.contains("retire it"), "{body}");
+    let (heard, _) = the_box.await.unwrap();
+    assert!(
+        matches!(&heard, Heard::Refused(reason) if reason == "box_and_name_live"),
+        "{heard:?}"
+    );
 }
 
 /// **A chosen appliance whose wait ended is said so, apart from one gone**

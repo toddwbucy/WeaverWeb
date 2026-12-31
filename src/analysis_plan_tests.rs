@@ -7,7 +7,7 @@
 use axum::http::StatusCode;
 
 use crate::admin_tests::{form, send_as, signed_in};
-use crate::analysis_press_tests::{answered, form_of, kept, pressed, stood_in};
+use crate::analysis_press_tests::{answered, form_of, kept, pressed, seams_of, stood_in};
 use crate::analysis_tab_tests::{FIRST, SECOND, chained, events, holds, lacks, laid, page};
 use crate::analysis_tab_tests::{talked, turn};
 use crate::passkeys_tests::authenticator;
@@ -72,7 +72,13 @@ async fn a_turn_marked_replay_says_whether_it_can_be() {
         ],
     );
     catching(&o).await;
-    let (status, done) = drop_of(&o, "1", None).await;
+    // The drop says so of this conversation before it is made.
+    let (status, asked) = drop_of(&o, "1", None).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    holds(&asked, &[SECOND, "No turn of that one can be replayed"]);
+    let (_, told) = asked.split_once(r#"name="marked" value=""#).unwrap();
+    let told = told.split_once('"').unwrap().0;
+    let (status, done) = drop_of(&o, "1", Some(told)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
     holds(
         &page(&o, &turn(SECOND, "t-1")).await,
@@ -201,7 +207,8 @@ async fn a_drop_says_first_how_many_turns_are_marked() {
     let (status, done) = drop_of(&o, "2", Some("2")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
     assert_eq!(kept(&o).len(), marks, "the marks stay");
-    // A run without a mark goes unasked.
+    // A run without a mark goes unasked, since the later one that stands here
+    // needs nothing of it.
     let (status, done) = drop_of(&o, "1", None).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
 
@@ -220,6 +227,153 @@ async fn a_drop_says_first_how_many_turns_are_marked() {
     assert!(unknown.contains(r#"name="marked" value="not-known""#));
     let (status, done) = drop_of(&o, "3", Some("not-known")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
+}
+
+/// **A drop and the deletion of a pack say which later conversations need what
+/// goes** (Spec 7.13), by the program's word: the second one stands under
+/// instructions whose words are in the first. The third holds its own, the very
+/// same words, and is not named; the second is named all the same, since a
+/// replay of it asks for the first.
+///
+/// Perturbations: in `analysis::stand_under`, name every later conversation; or
+/// look at none; or take `runs_not_held` for it, and the second is not named.
+///
+/// conforms: web-a-pack-is-deleted-whole-by-a-person
+#[tokio::test]
+async fn what_a_later_conversation_needs_is_said_before_it_goes() {
+    let Some(o) = talked("what_a_later_conversation_needs").await else {
+        return;
+    };
+    laid(&o, 3, THIRD, &replayable(THIRD), "").await;
+    catching(&o).await;
+    let needs =
+        format!("A later conversation took its standing instructions from it: {SECOND}. No turn");
+    let (status, asked) = drop_of(&o, "1", None).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    holds(&asked, &[&needs, "After the drop nobody can read"]);
+    lacks(&asked, &["marked", "The marks stay", THIRD]);
+    assert!(drop_records(&o).await.is_empty());
+
+    // The same words of a pack, with the marks of every run in it.
+    let press = form_of(FIRST, "t-1", &[("press", "correct")]);
+    let (status, _, said) = answered(&o, &o.bea_session, press).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let pack_id = "tp-00000000000000a1";
+    for laid in [
+        "INSERT INTO trace.pack (pack_id, agent_id, count, state, seal, record, bytes, sha256, \
+         sealed_at) SELECT 'tp-00000000000000a1', agent_id, 1, 'sealed', repeat('5', 64), \
+         'au-00000000000000a1', 9, repeat('7', 64), now() FROM trace.feed",
+        "INSERT INTO trace.pack_run VALUES ('tp-00000000000000a1', 'tf-00000000000000f1', 1)",
+        "UPDATE trace.run SET closed = true, pack_id = 'tp-00000000000000a1', \
+         packed_sha256 = repeat('6', 64), packed_last_hash = end_hash WHERE run_n = 1",
+    ] {
+        let done = sqlx::query(laid).execute(&o.rig.store().pool).await;
+        assert_eq!(done.unwrap().rows_affected(), 1, "{laid}");
+    }
+    let uri = format!("/agents/{}/trace/pack", o.karl);
+    let body = Some(form(&[("pack", pack_id)]));
+    let (status, _, asked) = send_as(&o.rig.app, "POST", &uri, body, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    holds(
+        &asked,
+        &["1 turn of this pack is marked.", "The marks stay.", &needs],
+    );
+
+    // With the second one gone too, nothing stands under the first.
+    let (status, _) = drop_of(&o, "2", None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let body = Some(form(&[("pack", pack_id)]));
+    let (_, _, alone) = send_as(&o.rig.app, "POST", &uri, body, &o.bea_session).await;
+    lacks(&alone, &["later conversation"]);
+}
+
+/// **A conversation that begins between the question and the drop stops it**
+/// (Spec 7.11, 7.13): the drop waits for the writer's transaction, which looks
+/// again, deletes nothing and says why. Asked once more, it goes. A later one
+/// whose turn was read stays as it was told, whatever it says after that.
+///
+/// Where the program could not read them the person is told that, and where there
+/// is no program here nothing is asked: one that begins then stops it all the
+/// same.
+///
+/// Perturbations: in `Store::drop_run`, look at no later conversation. In
+/// `analysis::stand_under`, keep nothing where the program gives no answer, or where
+/// there is none; or hold every later one to the line that it was read to: the
+/// last drop is then refused too.
+///
+/// conforms: web-a-pack-is-deleted-whole-by-a-person
+#[tokio::test]
+async fn a_conversation_that_begins_after_the_question_stops_the_drop() {
+    let Some(mut o) = talked("a_conversation_that_begins_after").await else {
+        return;
+    };
+    // Laid as a replay, which is no conversation, until the drop waits.
+    laid(&o, 3, THIRD, &replayable(THIRD), "").await;
+    let pool = o.rig.store().pool.clone();
+    let replay = "UPDATE trace.run SET replay = 'replay' WHERE run_n = 3";
+    sqlx::query(replay).execute(&pool).await.unwrap();
+    catching(&o).await;
+    let marked = |page: &str| {
+        let (_, rest) = page.split_once(r#"name="marked" value=""#).unwrap();
+        rest.split_once('"').unwrap().0.to_owned()
+    };
+    let folder = o.rig.trace_store().join(&o.karl);
+    let second = folder.join("tf-00000000000000f1/run-2.ndjson");
+    let whole = std::fs::read(&second).unwrap();
+    let begins = "UPDATE trace.run SET replay = NULL WHERE run_n = 3";
+    let grows = "UPDATE trace.run SET last_n = last_n + 1 WHERE run_n = 3";
+    let here = o.rig.app.clone();
+    let none = seams_of(&o, &folder.join("no-program"));
+    let policy = o.rig.reading_seams().policy;
+    let nowhere = crate::surfaces::reading::routes(o.rig.reading_seams(), none);
+    let nowhere = nowhere.with_state(o.rig.store().clone());
+    let nowhere = crate::surfaces::gate::guard(nowhere, policy);
+    for (program, begins, answer) in [
+        ("fails", begins, StatusCode::CONFLICT),
+        ("is not here", begins, StatusCode::CONFLICT),
+        ("reads", begins, StatusCode::CONFLICT),
+        ("reads", grows, StatusCode::SEE_OTHER),
+    ] {
+        let laid = match program {
+            "fails" => b"no trace\n",
+            _ => &whole[..],
+        };
+        o.rig.app = match program {
+            "is not here" => nowhere.clone(),
+            _ => here.clone(),
+        };
+        std::fs::write(&second, laid).unwrap();
+        if begins != grows {
+            sqlx::query(replay).execute(&pool).await.unwrap();
+        }
+        // With no program here there is nothing to ask the person.
+        let mut told = None;
+        if program != "is not here" {
+            let (status, asked) = drop_of(&o, "1", None).await;
+            assert_eq!(status, StatusCode::OK, "{asked}");
+            let unknown = "Whether a later conversation took its standing instructions";
+            assert_eq!(asked.contains(unknown), program == "fails", "{asked}");
+            told = Some(marked(&asked));
+        }
+        let mut busy = pool.begin().await.unwrap();
+        sqlx::query("SELECT FROM trace.feed WHERE feed_id = 'tf-00000000000000f1' FOR UPDATE")
+            .execute(&mut *busy)
+            .await
+            .unwrap();
+        let before = drop_records(&o).await.len();
+        let (dropped, ()) = tokio::join!(drop_of(&o, "1", told.as_deref()), async {
+            let until = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+            while drop_records(&o).await.len() == before {
+                assert!(tokio::time::Instant::now() < until, "no first record");
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            sqlx::query(begins).execute(&mut *busy).await.unwrap();
+            busy.commit().await.unwrap();
+        });
+        assert_eq!(dropped.0, answer, "{program}: {}", dropped.1);
+        let says = dropped.1.contains("Nothing was deleted.");
+        assert_eq!(says, answer == StatusCode::CONFLICT, "{}", dropped.1);
+    }
 }
 
 /// **No mark is made between the number and the drop**: while the writer has

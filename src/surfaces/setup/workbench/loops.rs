@@ -387,7 +387,7 @@ async fn install(
     agent: &AgentId,
     press: Press<'_>,
 ) -> Option<Response> {
-    use crate::link::gate_enrollment::{Console, Gate, Installed};
+    use crate::link::gate_enrollment::{Console, Gate, Installed, Step};
     use crate::link::listener::LoopInstall;
     use crate::surfaces::ask::{
         admitted, asked_already, carried, in_its_words, refused_answer, unconfirmed,
@@ -471,12 +471,27 @@ async fn install(
         Ok(Ok(Ok(Installed { gate, .. }))) => match gate {
             Gate::Enrolled { .. }
             | Gate::AlreadyEnrolled(crate::link::register::CredentialState::Live) => return None,
+            // A stop's own sentence says what became of the loop.
             other => (
                 StatusCode::CONFLICT,
-                format!(
-                    "The loop is installed, and the line that carries the talk is not open. {}",
-                    gate_said(&other)
-                ),
+                match other {
+                    // What the gate reads is not known at these three.
+                    Gate::Stopped {
+                        step: Step::Row | Step::Moved | Step::WriteUnknown,
+                        ..
+                    } => format!(
+                        "It is not known whether the line that carries the talk is open. {}",
+                        gate_said(&other)
+                    ),
+                    Gate::Stopped { .. } => format!(
+                        "The line that carries the talk is not open. {}",
+                        gate_said(&other)
+                    ),
+                    _ => format!(
+                        "The loop is installed, and the line that carries the talk is not open. {}",
+                        gate_said(&other)
+                    ),
+                },
             ),
         },
         Ok(Ok(Err(refused))) if unconfirmed(&refused) => (

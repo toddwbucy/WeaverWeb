@@ -992,7 +992,7 @@ async fn the_rings_address_answers_the_data_cycle_and_no_page_links_it() {
     assert_eq!(status, StatusCode::OK, "{own}");
     assert!(
         own.contains(&format!(
-            r#"<a href="/agents/{karl}/cycle">a page of its own</a>"#
+            r#"<a href="/agents/{karl}/cycle">Its loop, tables and queries</a>"#
         )),
         "the agent's own page links the data cycle: {own}"
     );

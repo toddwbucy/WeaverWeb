@@ -19,12 +19,16 @@ use crate::analysis_tab_tests::{chained, holds, lacks, laid, page, talk_laid, tu
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, ToClient, TurnFault, capability};
-use crate::link::listener::AskPoint;
+use crate::link::frames::{FromClient, Position, ToClient, TurnFault, capability};
+use crate::link::listener::{AskPoint, Listener};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
+use crate::replay_ask::Named;
 use crate::replay_ask_tests::{next, says};
 use crate::replay_page_tests::get;
+use crate::store::AgentId;
+use crate::surfaces::holds_talk;
+use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, dial_gate, operated_saying, records, take_turn};
 
 const LINES: [&str; 4] = ["show", "replay", "unload", "load"];
@@ -209,7 +213,9 @@ async fn talk(o: &Operated) -> String {
 /// bytes. The message goes only once the agent says that every word came out
 /// again, as the person's own turn, and then Talk takes the next one.
 ///
-/// Perturbations: say nothing of the talk on a page that was open before; send
+/// Perturbations: say nothing of the talk on a page that was open before, or
+/// only where its button changed; offer to play on from a run that played on,
+/// where only its name says so; send
 /// the message at the `replaying`; name the whole stream
 /// as the state's; take any outcome as certified; or leave Talk without its
 /// composer.
@@ -299,11 +305,24 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
     let (_, foot) = get(&o, &foot, &o.bea_session).await;
     let said = r#"<div id="talk-held" hx-swap-oob="innerHTML"><p class="note">This talk goes on"#;
     assert!(foot.contains(said), "{foot}");
+    // And where the button is as it was: the replay began and became a talk
+    // between two of its reads.
+    let reads = talks.split_once("hx-get=\"/workbench/talk/").unwrap().1;
+    let reads = decoded(reads.split_once('"').unwrap().0);
+    let reads = format!("/workbench/talk/{reads}");
+    let (status, _) = get(&o, &reads, &o.bea_session).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{reads}");
+    let (before, _) = reads.split_once("&on=1").expect("what the page says");
+    let (_, foot) = get(&o, before, &o.bea_session).await;
+    assert!(foot.contains(said) && !foot.contains("bench-go"), "{foot}");
 
     // A turn that was fed again is whose it was the first time.
     let run = format!("{THIRD}-play-on");
     let trace = over_a_save_point().replace(THIRD, &run);
     laid(&o, 9, &run, &trace, "").await;
+    // Its name says what it is before its start is read.
+    let named = crate::analysis_tab_tests::turn(&run, "t-2");
+    lacks(&page(&o, &named).await, &["Play on from here"]);
     let facts = "UPDATE trace.run SET replay = 'play_on', replayed_run = $1, \
                  replayed_through = 1 WHERE run_id = $2";
     let facts = sqlx::query(facts).bind(THIRD).bind(&run);
@@ -474,6 +493,78 @@ async fn a_message_goes_into_no_other_talk() {
         assert!(page.contains(NEW), "{run}: {page}");
         assert!(page.contains("not sent"), "{run}: {page}");
     }
+}
+
+/// **Whoever holds the agents' last word of a replay waits for no other lock**:
+/// a turn's frame holds the two others while it reads that word, so the two
+/// would wait for each other for ever, and every page with them.
+///
+/// Perturbations: take the run's name from inside the change of the word, or
+/// ask for the wait while the word is read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agents_last_word_is_never_held_over_another_lock() {
+    let Some(mut o) = operated_saying(&LINES, &BOTH).await else {
+        return;
+    };
+    let (listener, agent): (_, AgentId) = (o.rig.listener.clone(), o.karl.parse().unwrap());
+    let (asks, of) = (listener.clone(), agent.clone());
+    let heard = tokio::spawn(async move { asks.verb(&of, "show").await });
+    shows(&mut o, stands(1, json!({"kind": "certified"}))).await;
+    assert!(heard.await.unwrap().is_ok());
+
+    let held = listener.holds_the_waits();
+    let (asks, of) = (listener.clone(), agent.clone());
+    let page = std::thread::spawn(move || holds_talk(&asks, &of));
+    let free = stays_free(&listener, &agent);
+    drop(held);
+    assert!(free, "a page kept the word while it waited");
+    assert!(!page.join().unwrap());
+
+    let run = format!("{THIRD}-play-on");
+    let raw = json!({"kind": "unload", "run": run, "wall_ms": 1, "payload": {}});
+    let event = TraceEvent {
+        seq: 1,
+        mark: None,
+        run: Some(run),
+        turn: None,
+        kind: Some("unload".into()),
+        raw,
+        replayed: false,
+    };
+    let position = Position {
+        generation: "g-1".into(),
+        offset: 100,
+        digest: "d".into(),
+    };
+    let unload = FromClient::Event {
+        position,
+        replayed: false,
+        event,
+    };
+    let held = listener.holds_the_names();
+    o.admin_con.send(unload).await;
+    let free = stays_free(&listener, &agent);
+    drop(held);
+    assert!(free, "an unload kept the word while it waited");
+    while !matches!(o.admin_con.recv().await, Some(ToClient::Ack { .. })) {}
+    assert_eq!(listener.run_loaded(&agent), None);
+    let said = listener.replays_seen().borrow()[&agent].replay.clone();
+    assert_eq!(said, Named::None);
+}
+
+/// Whether the word of `agent` can be written all through half a second. The
+/// one who writes has a thread of its own, since it may never come back.
+fn stays_free(listener: &Listener, agent: &AgentId) -> bool {
+    let (tells, told) = std::sync::mpsc::channel();
+    let (listener, agent) = (listener.clone(), agent.clone());
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            listener.age_replay_word(&agent, Duration::ZERO);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = tells.send(());
+    });
+    told.recv_timeout(Duration::from_secs(10)).is_ok()
 }
 
 /// **A message that the agent refused is told on the page that sent it**, which
@@ -677,6 +768,186 @@ async fn a_talk_goes_on_only_where_it_can() {
     let refused = of.iter().find(|r| r.action == "turn");
     assert!(refused.is_some(), "{of:?}");
     asks_nothing(&mut o).await;
+}
+
+/// **A talk whose save point the agent no longer has is not offered**, and a
+/// press on an older page unloads nothing for it (Spec 6.8). A listing that was
+/// cut and does not name it leaves the offer, with its word, and so does a role
+/// that does not carry the listing, for which nothing is asked.
+///
+/// What moves on the page asks as the page does, a refused press asks once, and
+/// an agent that refused the talk for it is not offered it again.
+///
+/// Perturbations: ask for no listing; take a cut one for whole; take a file that
+/// does not load for one that does; ask after the unload; say nothing where it
+/// is not known; ask again after a press that was refused for it; let the ask
+/// wait on once the page went without it; or offer the talk again after the
+/// agent's own refusal.
+#[tokio::test]
+async fn a_talk_whose_save_point_is_gone_is_not_offered() {
+    let lines = ["show", "replay", "unload", "load", "list-save-points"];
+    let states = [capability::REPLAY, capability::PLAY_ON, capability::PROMPT];
+    if installed("a_talk_whose_save_point_is_gone").is_none() {
+        return;
+    }
+    let Some(mut o) = operated_saying(&lines, &states).await else {
+        return;
+    };
+    talk_laid(&o).await;
+    laid(&o, 3, THIRD, &over_a_save_point(), "").await;
+    let (own, other) = ("ab".repeat(32), "cd".repeat(32));
+    let began =
+        "UPDATE trace.run SET load_line = run_n + 1, from_save_point = $2 WHERE run_id = $1";
+    let began = sqlx::query(began).bind(THIRD).bind(&own);
+    began.execute(&o.rig.store().pool).await.unwrap();
+    let listed = |of: &str, loadable: Value, cut: bool| {
+        json!({"kind": "save_points", "cut": cut, "lines": [{
+            "name": "0001-20261201T100000Z.save-point", "sha256": of, "ordinal": 1,
+            "taken": "2026-12-01T10:00:00Z", "how": "published", "prompt": null,
+            "loadable": loadable}]})
+    };
+    let gone = "The save point that this conversation began on is no longer kept, so it cannot be played on. It can still be replayed.";
+    let broken = "The agent can no longer load the save point";
+    let unknown = "It is not known here whether the agent still has the save point";
+    let offers = |page: &str| page.contains("name=\"words\"") && !page.contains(" disabled");
+    let yes = || Value::Bool(true);
+
+    let page = opens(&mut o, &listed(&own, yes(), false)).await;
+    lacks(&page, &["save point"]);
+    assert!(offers(&page), "{page}");
+    // One that says nothing within the page's time keeps no ask waiting.
+    let page = opens(&mut o, &Value::Null).await;
+    holds(&page, &[unknown]);
+    assert!(offers(&page), "{page}");
+    let page = opens(&mut o, &listed(&other, yes(), true)).await;
+    holds(&page, &[unknown]);
+    assert!(offers(&page), "{page}");
+    for (said, listed) in [
+        (gone, listed(&other, yes(), false)),
+        (broken, listed(&own, "its file does not stand".into(), true)),
+    ] {
+        let page = opens(&mut o, &listed).await;
+        holds(&page, &[said]);
+        assert!(!offers(&page), "{page}");
+        let to = uri(&o).replacen("/replay?", "/replay/now?", 1);
+        let (status, page, lists) = listing(&mut o, &listed, "GET", &to, None).await;
+        assert_eq!((status, lists), (StatusCode::OK, 1), "{page}");
+        assert!(page.contains(said) && !offers(&page), "{page}");
+        let to = format!("/workbench/analysis/{}/replay", o.karl);
+        let fields = form(&[
+            ("run", THIRD),
+            ("turn", "t-1"),
+            ("on", "yes"),
+            ("act", "replay"),
+            ("unloads", "yes"),
+            ("words", NEW),
+        ]);
+        let (status, page, lists) = listing(&mut o, &listed, "POST", &to, Some(fields)).await;
+        assert_eq!((status, lists), (StatusCode::CONFLICT, 1), "{page}");
+        holds(&page, &[said]);
+        assert_eq!(boxed(&page).as_deref(), Some(NEW));
+    }
+
+    let verbs = ["show", "replay", "unload", "load", "turn"].map(str::to_owned);
+    let set = host::role_set(o.rig.store(), "operator", &verbs, None).await;
+    assert!(set.ok, "{}", set.value);
+    let listings = async || -> i64 {
+        let asked = "SELECT count(*) FROM audit WHERE action = 'list-save-points'";
+        let asked = sqlx::query_scalar(asked);
+        asked.fetch_one(&o.rig.store().pool).await.unwrap()
+    };
+    let before = listings().await;
+    assert!(before > 0);
+    let page = shown(&o, &o.bea_session).await;
+    holds(&page, &[unknown]);
+    assert!(offers(&page), "{page}");
+    assert_eq!(listings().await, before);
+    asks_nothing(&mut o).await;
+
+    let (ask, ..) = pressed(&mut o).await;
+    let refusal = json!({"kind": "no_save_point"});
+    says(&mut o, ask, Ok(answer("replay", refusal, 1))).await;
+    let within = tokio::time::Instant::now() + Duration::from_secs(10);
+    let page = loop {
+        let to = uri(&o);
+        let (_, page, lists) = listing(&mut o, &Value::Null, "GET", &to, None).await;
+        assert_eq!(lists, 0);
+        if words(&page).contains("The agent no longer has the save point") {
+            break page;
+        }
+        assert!(tokio::time::Instant::now() < within, "{}", words(&page));
+    };
+    holds(&page, &[gone]);
+    lacks(&page, &[unknown]);
+    assert!(!offers(&page), "{page}");
+}
+
+/// The page of the offer, opened while the agent lists `listed`.
+async fn opens(o: &mut Operated, listed: &Value) -> String {
+    let to = uri(o);
+    let (status, page, lists) = listing(o, listed, "GET", &to, None).await;
+    assert_eq!((status, lists), (StatusCode::OK, 1), "{page}");
+    page
+}
+
+/// What bea's request came to while the agent answers each `show`, and each
+/// ask for its save points with `listed`, or with nothing where that is null,
+/// and how often it was asked for them. It is asked nothing else.
+async fn listing(
+    o: &mut Operated,
+    listed: &Value,
+    method: &'static str,
+    to: &str,
+    body: Option<String>,
+) -> (StatusCode, String, usize) {
+    let (app, session, to) = (o.rig.app.clone(), o.bea_session.clone(), to.to_owned());
+    let mut asks = tokio::spawn(async move { send_as(&app, method, &to, body, &session).await });
+    let (mut lists, mut quiet) = (0, None);
+    loop {
+        tokio::select! {
+            done = &mut asks => {
+                let (status, _, page) = done.unwrap();
+                if let Some(id) = quiet.take() {
+                    comes_late(o, id).await;
+                }
+                return (status, page, lists);
+            }
+            // Nothing more is asked of one that did not answer.
+            frame = next(o), if quiet.is_none() => {
+                let ToClient::Verb { id, verb, .. } = frame else {
+                    panic!("{frame:?}");
+                };
+                let said = match verb.as_str() {
+                    "show" => json!({"kind": "state", "state": "active", "replay": null}),
+                    "list-save-points" => {
+                        lists += 1;
+                        if listed.is_null() {
+                            quiet = Some(id);
+                            continue;
+                        }
+                        listed.clone()
+                    }
+                    other => panic!("{other} is not asked"),
+                };
+                says(o, id, Ok(answer(&verb, said, 0))).await;
+            }
+        }
+    }
+}
+
+/// The agent's answer to a listing whose page went without it: nothing waits for
+/// it here, and it is written as any other, so the next page may ask again.
+async fn comes_late(o: &mut Operated, id: u64) {
+    let (listener, agent) = (o.rig.listener.clone(), o.karl.parse().unwrap());
+    let held = || listener.held_asks(&agent).unwrap();
+    assert_eq!(held(), (0, 1));
+    let listed = json!({"kind": "save_points", "cut": false, "lines": []});
+    says(o, id, Ok(answer("list-save-points", listed, 0))).await;
+    let within = tokio::time::Instant::now() + Duration::from_secs(10);
+    while held().1 > 0 {
+        assert!(tokio::time::Instant::now() < within, "never written");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 async fn asks_nothing(o: &mut Operated) {

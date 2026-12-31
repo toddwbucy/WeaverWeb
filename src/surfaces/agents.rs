@@ -568,12 +568,12 @@ async fn register(store: Store, seams: &Seams, headers: HeaderMap, ask: Register
                 // outcome, and `settled` writes its `failed` outcome. Or
                 // **an unknown outcome** (`OutcomeUnknown`): the answer was
                 // lost and the read-back did not settle it, so the commit
-                // may have landed; `settled` writes no outcome for it, and
-                // the admin is answered a fault. The pair minted is dropped
+                // may have landed; `settled` writes no outcome for it. The
+                // pair minted is dropped
                 // with the error in both, never handed over: where an
                 // unknown outcome did land, the row names credentials no
                 // config was handed for, and a rotation gives a pair that
-                // is.
+                // is, which the answer says ([`REGISTER_UNKNOWN`]).
                 (Err(e), _) => Err(e),
             }
         };
@@ -598,11 +598,19 @@ async fn register(store: Store, seams: &Seams, headers: HeaderMap, ask: Register
                 .await
             }
             Ok(Err(refusal)) => refused(&refusal),
-            Err(e) => fault(e),
+            Err(e) => crate::fault::Fault(e).saying(REGISTER_UNKNOWN),
         }
     })
     .await
 }
+
+/// **A registration that may have landed**, said (Spec 2.12; issue #527). The
+/// pair minted is never handed over, since no row may name it.
+pub(crate) const REGISTER_UNKNOWN: &str = "It is not known whether the agent was registered: the store did not say. Its new credentials were dropped. Wait a moment and load the Register page. Where the agent stands there, rotate it, and take the files that the rotation gives. Where it does not, register it again.";
+
+/// **A rotation that may have landed**, said: another gives a good pair
+/// whether it did or not.
+pub(crate) const ROTATE_UNKNOWN: &str = "It is not known whether the credentials were rotated: the store did not say. The new ones were dropped, and where the rotation landed the old ones no longer work. Rotate the agent again, and take the files that it gives.";
 
 #[derive(Deserialize)]
 pub struct RotateAsk {
@@ -726,7 +734,7 @@ async fn rotate(store: Store, seams: &Seams, headers: HeaderMap, ask: RotateAsk)
                 .await
             }
             Ok(Err(refusal)) => refused(&refusal),
-            Err(e) => fault(e),
+            Err(e) => crate::fault::Fault(e).saying(ROTATE_UNKNOWN),
         }
     })
     .await

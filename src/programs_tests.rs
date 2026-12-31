@@ -520,7 +520,8 @@ async fn an_owner_finds_their_programs_with_the_agent_away_and_with_no_right() {
     let agent = format!("/agents/{}", o.karl);
     let link = format!("href=\"{agent}/programs\"");
     let page = read(&agent, &o.bea_session).await;
-    assert!(page.contains("No turn"), "the gate is away: {page}");
+    let away = "<tr><th>gate-con</th><td><span class=\"status hold\">not connected";
+    assert!(page.contains(away), "the gate is away: {page}");
     assert!(page.contains(&link), "{page}");
 
     let program = s.mint_key("pg").await.unwrap();

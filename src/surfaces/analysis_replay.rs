@@ -15,7 +15,7 @@ use tokio::time::Instant;
 
 use super::analysis::Seams;
 use super::analysis_plan::{self, NotReady};
-use super::analysis_play_on::{self, NO_TURN};
+use super::analysis_play_on::{self, Kept, NO_TURN};
 use super::ask::{in_its_words, runs_already, unconfirmed};
 use super::unshown::plain;
 use crate::analysis::Failed;
@@ -129,6 +129,14 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         let ends = not.open && begin.unloads && begin.runs_now().await?;
         if !ends {
             return Err(not.why);
+        }
+    }
+    // Nor for a talk whose save point the agent no longer has.
+    if begin.on.is_some() {
+        let (of, within) = (&begin.conversation, analysis_play_on::PRESS_WAITS);
+        let kept = analysis_play_on::kept(store, &begin.asker, by, &begin.agent, of, within);
+        if let Kept::Gone(why) = kept.await {
+            return Err(why.to_owned());
         }
     }
     // **What stands is not unloaded for another**, whatever an old page says,
@@ -669,6 +677,10 @@ fn read(answer: Result<VerbOutcome, VerbError>) -> Read {
     if text("kind") == Some("invocation_in_flight") {
         return said("Another command holds the agent. Ask again when it has ended.");
     }
+    // A replay alone stands on no save point.
+    if text("kind") == Some("no_save_point") {
+        return said(analysis_play_on::REFUSED_FOR_IT);
+    }
     if text("kind") != Some("replay_refused") {
         let words = in_its_words(&outcome);
         return Read::Came(Came::Refused(format!(
@@ -751,6 +763,10 @@ mod tests {
             (
                 outcome(1, json!({"kind": "gpu_busy", "card": 1})),
                 "gpu_busy (card 1)",
+            ),
+            (
+                outcome(1, json!({"kind": "no_save_point"})),
+                "no longer has the save point",
             ),
             (cause("go_on"), "It names: go_on"),
             (

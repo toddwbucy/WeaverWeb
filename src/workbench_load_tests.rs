@@ -21,12 +21,12 @@ use crate::workbench_tests::{drawn, open_step};
 
 const CEILING: [&str; 5] = ["show", "lay-schema", "install-loop", "validate", "load"];
 
-/// karl built with Basic laid, ada his operator: the setup, and his id.
+/// karl built with Basic laid, ada its operator: the setup, and its id.
 pub(crate) async fn laid(o: &mut Operated) -> (String, AgentId) {
     laid_from(o, TEMPLATE_1_V2_VERSION).await
 }
 
-/// karl built with the saved version `picked` laid, ada his operator.
+/// karl built with the saved version `picked` laid, ada its operator.
 pub(crate) async fn laid_from(o: &mut Operated, picked: &str) -> (String, AgentId) {
     let s = o.rig.store().clone();
     let granted = crate::host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
@@ -277,7 +277,7 @@ pub(crate) async fn looped(o: &mut Operated, setup: &str) {
     looped_with(o, setup, &LOOPS[0], "default").await;
 }
 
-/// karl made on the Workbench as far as Load, with ada an operator of his.
+/// karl made on the Workbench as far as Load, with ada an operator of it.
 pub(crate) async fn made_to_load() -> Option<Operated> {
     let carried = [capability::LOOP, capability::NAMED, capability::MOVE];
     let mut o = operated_saying(&CEILING, &carried).await?;

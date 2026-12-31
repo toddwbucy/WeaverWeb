@@ -18,8 +18,8 @@
 //! held until its COMMIT ends; the read-back takes the same lock on a fresh
 //! connection before it reads, and so returns only once the original has
 //! committed or aborted, when the outcome's absence is definitive. Its wait
-//! is bounded; past the bound the act's fate is unknown, answered as the
-//! server's failure with no outcome written, so a later read can settle it.
+//! is bounded; past the bound the act's fate is unknown, answered as what it
+//! is (`crate::fault`) with no outcome written, so a later read can settle it.
 //!
 //! **A read-back that fails leaves the act's fate unknown too** (CodeRabbit's
 //! review of #519). Where the fresh connection, the lock or the read itself
@@ -70,7 +70,7 @@ impl std::fmt::Display for OutcomeUnknown {
 impl std::error::Error for OutcomeUnknown {}
 
 /// Whether an act's error is an unknown outcome, which its caller answers
-/// as the server's failure without writing a `failed` outcome.
+/// as what it is without writing a `failed` outcome.
 pub(crate) fn outcome_unknown<T>(result: &anyhow::Result<T>) -> bool {
     matches!(result, Err(e) if e.is::<OutcomeUnknown>())
 }

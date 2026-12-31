@@ -307,19 +307,7 @@ pub async fn change(
     first: &str,
 ) -> anyhow::Result<Changed> {
     let mut tx = super::access::shared_hold(store).await?;
-    let operator: bool = if super::identity::session_stands(&mut tx, session_id, person).await? {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND agent_id = $2 \
-             AND role = 'operator' AND revoked_at IS NULL)",
-        )
-        .bind(person)
-        .bind(agent.as_str())
-        .fetch_one(&mut *tx)
-        .await?
-    } else {
-        false
-    };
-    if !operator {
+    if !super::identity::operates(&mut tx, session_id, person, agent).await? {
         tx.rollback().await?;
         return Ok(Changed::AuthorityGone);
     }

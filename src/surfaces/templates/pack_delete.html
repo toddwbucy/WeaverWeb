@@ -1,0 +1,21 @@
+{% extends "instrument.html" %}
+{% block title %}Delete pack {{ count }} of {{ label }} - weaver-web{% endblock %}
+{% block body %}
+{#- **Asked before a pack is deleted** (Spec 7.13): what goes with it, and the
+    form again with the word for what the person has now read. -#}
+<h1>Delete pack {{ count }}?</h1>
+<p>{{ holds }}</p>
+{%- for says in says %}
+<p>{{ says }}</p>
+{%- endfor %}
+{%- if missing %}
+<p>Its file is missing now. After this it is not read again, even if it is put back.</p>
+{%- endif %}
+<p>{% if let Some(known) = marks %}{% if *known %}The marks stay. {% else %}If there are any marks, they stay. {% endif %}{% endif %}After this nobody can read these conversations again, and no turn of them can be replayed. The list of runs stays and says who deleted them.</p>
+<form method="post" action="/agents/{{ agent_id }}/trace/pack">
+  <input type="hidden" name="pack" value="{{ pack }}">
+  <input type="hidden" name="told" value="{{ told }}">
+  <button type="submit">Delete it</button>
+</form>
+<p class="back"><a href="/agents/{{ agent_id }}/trace/store#packs">Keep it</a></p>
+{% endblock %}

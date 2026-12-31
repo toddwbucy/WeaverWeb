@@ -444,7 +444,8 @@ pub(crate) async fn laid(o: &Operated, version_id: &str) {
 /// Perturbations (each measured 2026-12-15): drop the proof's refusal in
 /// `SchemaLay::new`, and the unproved file's button is not disabled for
 /// its query; keep no answer in the lay's task, and the page names no
-/// version laid.
+/// version laid. Measured 2026-12-31: let `move_view` take no notice of the
+/// version laid, and the pane offers the lay after it was answered.
 #[tokio::test]
 async fn lay_schema_sends_the_staged_file_once_its_queries_prove() {
     let Some(mut o) = rigged().await else {
@@ -606,6 +607,11 @@ async fn lay_schema_sends_the_staged_file_once_its_queries_prove() {
         said.contains(&format!("Laid: version 1 ({moved}), digest {digest}.")),
         "{said}"
     );
+    for page in [said, page_on(&o, &app).await] {
+        let held = disabled("Lay schema", "lay-why", why::LAID);
+        assert!(page.contains(&held), "{page}");
+        assert!(!page.contains("Lay schema sends"), "{page}");
+    }
     let kept = s.schema_laid(&karl).await.unwrap().expect("a version laid");
     assert_eq!(
         (kept.version_id.as_str(), kept.sha256.as_str()),

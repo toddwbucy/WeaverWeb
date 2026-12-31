@@ -27,11 +27,12 @@ use crate::store::schema::{
 };
 use crate::store::{AgentId, Store};
 use crate::surfaces::cycle_schema::{
-    FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, NEW_AGENT_SAID,
+    FILE_KEEPS, FILE_PATH, FIXED_PATH, FORM_KEEPS, LAID, LAY_ACT, LAY_PATH, LOADED, NEW_AGENT_SAID,
     NEW_PATH, NO_SUCH_PART, NONE_LAID, NONE_STAGED, NOT_IN_ROLES, QUERY_PATH, REFUSED_HERE,
     REFUSED_NOW, RULES_IN_THE_FILE, SAVE_ACT, STAGE_ACT, STAGE_PATH, STAGED_ALREADY, TABLE_PATH,
     TRANSLATES, UNREADABLE,
 };
+use crate::surfaces::cycle_tables::UNLOAD_THERE;
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::{Fixed, NOT_GRANTED};
 use crate::surfaces::tables_refused::QUERY_FORMS;
@@ -1290,19 +1291,128 @@ async fn a_version_that_does_not_read_offers_no_add_and_no_template() {
     let bea = r.o.bea_session.clone();
     let (status, _, page) = plain(&r, "GET", &column(&r, "schema", old), None, &bea).await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(UNREADABLE), "{page}");
+    let reason = schema_file::parse_saved(b"no schema").unwrap_err();
+    let why = format!(
+        "{NO_BASE_SAID}{reason}. Its text can be corrected in the whole file and saved as the next version."
+    );
     for (label, id) in [
         ("Add routes", "schema-routes-why"),
         ("Add the vocabulary tables", "schema-vocabulary-why"),
         ("Make the template", "schema-new-why"),
     ] {
-        assert!(
-            page.contains(&disabled(label, id, UNREADABLE)),
-            "{label}: {page}"
-        );
+        assert!(page.contains(&disabled(label, id, &why)), "{label}: {page}");
     }
     let form = format!("name=Mine&from={old}");
     let (status, _, page) = plain(&r, "POST", &at(&r, NEW_PATH), Some(form), &bea).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+}
+
+/// What is said of a version that is no base, before the reader's reason.
+const NO_BASE_SAID: &str = "This version was saved under an older rule and does not read under today's, so it cannot be staged or be the base of a new version: ";
+
+/// **A version that does not read under today's rules is no base** (Spec
+/// 6.4, 6.5 act c): the column draws every act that would start from it
+/// disabled with the reader's reason and no link to a new table, and each
+/// post of them is refused 409 with that reason, no record written and no
+/// version saved. A person with no grant learns nothing of it. Its whole file
+/// is still saved, corrected, and a version that reads keeps its forms.
+///
+/// Perturbations: drop `not_a_base`'s check in `save_table`, `save_query` or
+/// `save_fixed`, or in `new_asked` or `stage_asked`, and that post is not 409;
+/// in `SchemaColumn::no_save`, answer none always, and the enabled Save is
+/// found on a table's form; answer `no_base` always, and the whole file has
+/// none; link New table there too, and the link is found.
+///
+/// conforms: web-the-schema-is-edited-in-place-as-its-next-version
+#[tokio::test]
+async fn a_version_that_does_not_read_is_no_base_of_any_post() {
+    let Some(r) = rigged().await else {
+        return;
+    };
+    let s = r.o.rig.store().clone();
+    let bea = r.o.bea_session.clone();
+    let text = schema_file::TEMPLATE_1_V2.replace("name = \"routes\"", "name = \"span\"");
+    assert!(schema_file::parse_saved(text.as_bytes()).is_err());
+    let old = crate::prepare_schema_tests::stored(&s, &text).await;
+    let said = format!("{NO_BASE_SAID}BadValue at table.1.name: is a name");
+    let no_form = |page: &str| {
+        for label in [
+            "Save as the next version",
+            "Add routes",
+            "Add the vocabulary tables",
+            "Make the template",
+            "Stage ",
+        ] {
+            let enabled = format!("class=\"verb\">{label}");
+            assert!(!page.contains(&enabled), "{label}: {page}");
+        }
+    };
+
+    let (status, _, page) = plain(&r, "GET", &column(&r, "schema", &old), None, &bea).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    no_form(&page);
+    for id in [
+        "schema-table-new-why",
+        "schema-routes-why",
+        "schema-vocabulary-why",
+        "schema-stage-why",
+        "schema-new-why",
+    ] {
+        let why = format!("id=\"{id}\">{said}");
+        assert!(page.contains(&why), "{id}: {page}");
+    }
+    assert!(!page.contains("open=schema-table%3Anew"), "{page}");
+    let open = column(&r, "schema-table:new", &old);
+    let (status, _, page) = plain(&r, "GET", &open, None, &bea).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    no_form(&page);
+    let why = format!("id=\"schema-save-why\">{said}");
+    assert!(page.contains(&why), "{page}");
+
+    let posts = [
+        (TABLE_PATH, table_form(&old, 3, "added")),
+        (
+            TABLE_PATH,
+            format!(
+                "version={old}&read=3&table=new&name=more&about=&key=0&c0_name=id&c0_type=integer&c0_required=on&c0_about="
+            ),
+        ),
+        (QUERY_PATH, query_form(&old, 3, "by_label", "SELECT 1")),
+        (FIXED_PATH, format!("version={old}&read=3&which=routes")),
+        (FIXED_PATH, format!("version={old}&read=3&which=vocabulary")),
+        (NEW_PATH, format!("name=Mine&from={old}")),
+        (STAGE_PATH, format!("version={old}&read=")),
+    ];
+    // Every post is made before any is judged, so a failure names each.
+    let mut wrong = Vec::new();
+    for (path, form) in posts {
+        let before = (audited(&s).await, versions(&s).await);
+        let (status, _, page) = plain(&r, "POST", &at(&r, path), Some(form), &bea).await;
+        let after = (audited(&s).await, versions(&s).await);
+        if status != StatusCode::CONFLICT || !page.contains(&said) || after != before {
+            wrong.push(format!("{path}: {status}, {before:?} then {after:?}"));
+            continue;
+        }
+        no_form(&page);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    let form = Some(format!("version={old}&read=3&which=routes"));
+    let (status, _, page) = plain(&r, "POST", &at(&r, FIXED_PATH), form, &r.dee).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+    assert!(!page.contains("does not read"), "{page}");
+
+    // The whole file corrects it, and a version that reads keeps its forms.
+    let save = "class=\"verb\">Save as the next version";
+    for (open, version) in [("schema-file", &old), ("schema-table:new", &r.v1)] {
+        let (_, _, page) = plain(&r, "GET", &column(&r, open, version), None, &bea).await;
+        assert!(page.contains(save), "{open}: {page}");
+    }
+    let mended = format!("{}# mended\n", schema_file::TEMPLATE_1_V2);
+    let form = format!("version={old}&read=3&text={}", encoded(&mended));
+    let (status, _, page) = plain(&r, "POST", &at(&r, FILE_PATH), Some(form), &bea).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
 }
 
 /// **A new template is made from the version loaded** (Spec 6.5, act c): its
@@ -1749,6 +1859,8 @@ async fn an_answer_outlives_the_page_it_could_not_be_drawn_on() {
 /// only where a form is unsaved, and the refused lay's page names none. A
 /// refused lay's page and a lay's answer each name the column's own
 /// address (`data-page`).
+/// Measured 2026-12-31: in `cycle_schema::column`, leave the link out, and
+/// "unload it first" leads nowhere; draw it for every reason or none.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[cfg(feature = "schema")]
@@ -1795,6 +1907,17 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
         page.contains("<button type=\"submit\" class=\"verb\">Lay the schema</button>"),
         "{page}"
     );
+
+    // A loaded agent's reason leads to the page that can unload it.
+    let stands = "UPDATE agent SET load_state = $2 WHERE agent_id = $1";
+    let there = format!(r#"</span> <a href="/agents/{karl}">{UNLOAD_THERE}</a></form>"#);
+    for (state, leads) in [("idle", true), ("unloaded", false)] {
+        let set = sqlx::query(stands).bind(karl.as_str()).bind(state);
+        set.execute(&s.pool).await.unwrap();
+        let (_, _, page) = plain(&r, "GET", &overview, None, &bea).await;
+        assert_eq!(page.contains(LOADED), leads, "{state}: {page}");
+        assert_eq!(page.contains(&there), leads, "{state}: {page}");
+    }
 
     // Not the page's read: 409, said under Refused here, nothing asked.
     let (status, _, page) = plain(
@@ -1886,6 +2009,7 @@ async fn the_schema_is_laid_from_the_column_and_never_over_a_laid_one() {
         page.contains(&disabled("Lay the schema", "schema-lay-why", LAID)),
         "{page}"
     );
+    assert!(!page.contains(UNLOAD_THERE), "no other reason leads there");
     let (status, headers, body) = plain(
         &r,
         "POST",
@@ -2008,7 +2132,8 @@ async fn the_page_of_rows_reads_what_the_column_saves_and_stages() {
 /// words, the form kept.
 ///
 /// Perturbation (measured 2026-12-30): in `schema_edit::table_of`, read the
-/// form's key alone, and the saved table is keyed by one column.
+/// form's key alone, and the saved table is keyed by one column. In the form's
+/// template, leave a cell without its name.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -2048,6 +2173,17 @@ async fn a_table_save_of_a_two_column_key_lands() {
             && !page.contains("name=\"key2\" value=\"\" checked"),
         "{page}"
     );
+    // Beside its control each cell says its own name where the headings are
+    // not drawn: the saved columns' and the one to add.
+    let columns = page
+        .split("<table class=\"schema-columns\">")
+        .nth(1)
+        .unwrap();
+    let columns = columns.split("</table>").next().unwrap();
+    for said in ["Name", "Type", "Required", "Key", "Second key", "About"] {
+        let cells = columns.matches(&format!("data-said=\"{said}\"")).count();
+        assert_eq!(cells, 4, "{said}: {columns}");
+    }
 
     let posted = Some(form(3, "1"));
     let (status, _, page) = plain(&r, "POST", &at(&r, TABLE_PATH), posted, &bea).await;

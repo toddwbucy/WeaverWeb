@@ -138,6 +138,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the connections' tasks, abandoned past it, the warning counting them
     ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),     // the decision, 202 pending
+    ("src/surfaces/analysis_play_on.rs", "kept", Join), // the listing of the save points, whose placing runs on
     ("src/surfaces/analysis_replay.rs", "settled", Reads), // the agent's next `show`, after an answer that was lost
     ("src/surfaces/analysis_replaying.rs", "hear", Join),  // the agent's `show`, which runs on
     ("src/surfaces/loop_install.rs", "install", Join),     // the install, 202 pending
@@ -145,7 +146,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending
-    ("src/surfaces/prepare/seed.rs", "seed", Join),    // the state's seed, 202 pending
+    ("src/surfaces/packs.rs", "delete", Join), // a pack's deletion, which goes on past the page's wait
+    ("src/surfaces/prepare/seed.rs", "seed", Join), // the state's seed, 202 pending
     ("src/surfaces/prepare_move.rs", "lay_asked", Join), // the schema's lay, 202 pending
     ("src/surfaces/prepare_move.rs", "install_asked", Join), // the state's install, 202 pending
     ("src/surfaces/setup/workbench/loops.rs", "install", Join), // the Workbench's install, 504 pending

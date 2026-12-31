@@ -1,0 +1,48 @@
+{#- **Data retention** (Spec 7.13): the time after which traces are packed,
+    set by an operator holder in two steps, so the page says what will happen
+    before the time is set: first the days are shown, then turned on. Plain
+    forms alone. The switch stays disabled where the agent cannot keep the
+    save point that a pack ends at. -#}
+<section class="pane" id="data-retention">
+  <header><h2>Data retention</h2><span class="backing built">built</span><span class="source">the catch's catalog</span></header>
+  <div class="body">
+  <p>{{ stands }}</p>
+  {%- if !never.is_empty() %}
+  <p class="note">{{ never }}</p>
+  {%- endif %}
+  <p class="note">A pack holds old traces in one compressed file and ends at a save point of the agent. The pages read a packed trace as before. The files it was made from stay seven days more, so a pack frees space a week after it is made. A run that has not ended is never packed.</p>
+  <form method="get" action="/agents/{{ agent_id }}/trace/store#data-retention">
+    <label>Pack traces older than <input type="text" name="days" value="{{ field }}" inputmode="numeric" size="5"> days</label>
+    <button type="submit">Show what would be packed</button>
+  </form>
+  {%- if !wrong.is_empty() %}
+  <p class="status fail" role="alert">{{ wrong }}</p>
+  {%- endif %}
+  {%- if !first.is_empty() %}
+  <p>{{ first }}{% if !young.is_empty() %} {{ young }}{% endif %}</p>
+  {%- endif %}
+  {%- if operator %}
+  {%- if let Some((days, said)) = asked %}
+  <form method="post" action="/agents/{{ agent_id }}/trace/retention"><input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="days" value="{{ days }}"><button type="submit"{% if !never.is_empty() %} disabled{% endif %}>Pack traces older than {{ said }}</button></form>
+  {%- else if !on %}
+  <p><button type="button" disabled>Pack old traces</button> <span class="note">Write the days first, and see what would be packed.</span></p>
+  {%- endif %}
+  {%- if on %}
+  <form method="post" action="/agents/{{ agent_id }}/trace/retention"><input type="hidden" name="version" value="{{ version }}"><button type="submit" class="verb">Turn off</button> <span class="note">No new pack is made then. The packs that stand stay.</span></form>
+  {%- endif %}
+  {%- endif %}
+  </div>
+  {%- if !left.is_empty() %}
+  <div class="body"><h3>Not in the next pack, for another reason than their age</h3>{% if more > 0 %}<p class="note">{{ more }} more are not named here.</p>{% endif %}</div>
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Run</th><th>Why it stays</th></tr></thead>
+    <tbody>
+    {%- for (name, why) in left %}
+    <tr><td class="mono">{{ name }}</td><td>{{ why }}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+</section>

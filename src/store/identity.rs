@@ -373,6 +373,28 @@ pub async fn session_stands(
     Ok(standing.is_some())
 }
 
+/// **Whether the session stands and its person holds `operator` on the
+/// agent**, in the write's own transaction.
+pub async fn operates(
+    tx: &mut Transaction<'_, Postgres>,
+    session_id: i64,
+    person_id: &str,
+    agent: &super::AgentId,
+) -> anyhow::Result<bool> {
+    if !session_stands(tx, session_id, person_id).await? {
+        return Ok(false);
+    }
+    let granted = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND agent_id = $2 \
+         AND role = 'operator' AND revoked_at IS NULL)",
+    )
+    .bind(person_id)
+    .bind(agent.as_str())
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(granted)
+}
+
 /// **A passkey that earned a write still stands**, its person's, read in
 /// the write's transaction under the identity exclusion.
 pub async fn passkey_stands(

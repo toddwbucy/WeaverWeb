@@ -2,6 +2,8 @@
 //! conforms: web-the-catch-keeps-each-line-once-and-says-each-break
 //! conforms: web-the-catch-is-bounded-and-asks-again-alone
 //! conforms: web-a-dropped-runs-file-is-gone-by-its-row
+//! conforms: web-a-start-sets-aside-what-the-catalog-does-not-name
+//! conforms: web-the-lines-taken-again-stand-on-the-drive-until-named
 //!
 //! **The catch** (Spec 7.11): the server's memory of each agent's feed
 //! first, and its files and catalog behind. A line admin-con relays is
@@ -10,12 +12,13 @@
 //! names it, and only then acknowledges it, so `taken` means stored. Every
 //! break is kept and said; the server alone decides every ask again.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use chrono::{DateTime, Utc};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -25,7 +28,7 @@ use crate::link::admin_service::sha256_hex;
 use crate::link::frames::ToClient;
 use crate::run_bytes::RunBytes;
 use crate::store::alerts::{AlertKind, Raise};
-use crate::store::catch::{BreakRow, Commit, Dropped, RunRow};
+use crate::store::catch::{BreakRow, Commit, Dropped, Dropping, RunRow};
 use crate::store::{AgentId, Store};
 use crate::trace_facts::{Point, ReplayKind, RunFacts, run_name};
 use crate::traceview::{TraceEvent, TraceViews, parse_line};
@@ -52,6 +55,18 @@ pub const SEND_BOUND: Duration = Duration::from_secs(5);
 pub const MAX_N: u64 = i64::MAX as u64;
 /// The catalog's bound on a body's name (`last_body`).
 pub const BODY_NAME: usize = 64;
+/// **The most breaks of one agent that wait for the trace store** each by
+/// itself (Spec 7.11); the ones past it are counted, and one break says them.
+pub const BREAKS_QUEUED: usize = 1024;
+/// The folder, in a feed's, for what a start set aside (Spec 7.11).
+const ASIDE: &str = "aside";
+/// **The copy of the lines a start takes again** (Spec 7.11), in the feed's
+/// folder: it stands from before their files are cut until the catalog names
+/// the last of them.
+const AGAIN: &str = "again.ndjson";
+/// That copy while it is written. No start reads it: until it is renamed,
+/// what it was made from stands whole.
+const AGAIN_PART: &str = "again.ndjson.part";
 
 /// **A feed's identity's shape**, the catalog's own (migration `0080`):
 /// `tf-` and 16 lowercase hexadecimal digits.
@@ -153,6 +168,9 @@ struct Inner {
     /// How long a frame to the connection waits for room: five seconds,
     /// or the retry where it is shorter, as in the tests.
     send_bound: Duration,
+    /// A test's lever: the catalog's reads that fail next.
+    #[cfg(test)]
+    fail_reads: AtomicU64,
 }
 
 struct Agent {
@@ -167,6 +185,9 @@ struct State {
     feed: Option<Feed>,
     link: Option<mpsc::Sender<ToClient>>,
     queue: VecDeque<Item>,
+    /// The `Item::Break`s not yet committed, in the queue or in the writer's
+    /// batch, never past [`BREAKS_QUEUED`].
+    breaks: usize,
     /// Lines held and not yet acknowledged: their feed, number and bytes.
     held: VecDeque<(String, u64, Arc<Vec<u8>>)>,
     held_bytes: u64,
@@ -180,6 +201,9 @@ struct State {
     /// **The writer has stopped**, with the server: a drop asked now is
     /// refused, never queued to a writer that will not take it.
     stopped: bool,
+    /// The feed whose copy of the lines taken again stands, and the last of
+    /// them ([`AGAIN`]).
+    again: Option<(String, u64)>,
 }
 
 /// Where a line is written: the feed's own file, or a run's.
@@ -214,10 +238,6 @@ struct Feed {
     opened_at: u64,
     /// Which file holds which numbers, for comparing a line that came again.
     segments: Vec<(u64, u64, File)>,
-    /// **Each file's length the catalog names**, read at load: what the
-    /// writer takes as committed at its first open of a file, never the
-    /// file's own length, since bytes past it were never acknowledged.
-    lengths: HashMap<File, u64>,
     /// **The runs whose trace was dropped**, by their `run` line: their
     /// files are gone by their rows (Spec 7.11). The feed's own file is
     /// never dropped while the catch carries the feed: only a closed feed's
@@ -255,6 +275,8 @@ enum Item {
         point: Option<Box<Point>>,
     },
     Break(String, BreakRow),
+    /// **The breaks past the bound**, counted and said as one.
+    Unkept(String, Unkept),
     Idle(String, u64, DateTime<Utc>),
     Feed {
         feed_id: String,
@@ -267,11 +289,7 @@ enum Item {
 
 /// A drop as the writer takes it, and where it answers.
 struct DropAsk {
-    feed_id: String,
-    run_n: u64,
-    session_id: i64,
-    person: String,
-    first: String,
+    asked: Dropping,
     answer: oneshot::Sender<anyhow::Result<DropDone>>,
 }
 
@@ -302,12 +320,113 @@ pub struct DropDone {
 impl Item {
     fn feed_id(&self) -> &str {
         match self {
-            Item::Line { feed_id, .. } | Item::Break(feed_id, _) | Item::Idle(feed_id, ..) => {
-                feed_id
-            }
+            Item::Line { feed_id, .. }
+            | Item::Break(feed_id, _)
+            | Item::Unkept(feed_id, _)
+            | Item::Idle(feed_id, ..) => feed_id,
             Item::Feed { feed_id, .. } => feed_id,
-            Item::Drop(ask) => &ask.feed_id,
+            Item::Drop(ask) => &ask.asked.feed_id,
         }
+    }
+}
+
+/// **The breaks a full queue did not keep each by itself** (Spec 7.11): how
+/// many, the lowest line and its break's kind, and the highest line.
+#[derive(Debug, Clone, Copy)]
+struct Unkept {
+    count: u64,
+    first: u64,
+    kind: &'static str,
+    last: u64,
+    /// The trace store refused the batch that held it. Its row may stand all
+    /// the same, where the commit's answer was lost, so it is written again
+    /// word for word and takes nothing more in.
+    tried: bool,
+}
+
+impl Unkept {
+    fn add(&mut self, other: Unkept) {
+        self.count += other.count;
+        if other.first < self.first {
+            self.first = other.first;
+            self.kind = other.kind;
+        }
+        self.last = self.last.max(other.last);
+    }
+
+    /// The one break that says them. Its line and its kind are those of the
+    /// lowest, so a `skipped` or a `gone` kind names a line that is missing.
+    fn row(&self) -> BreakRow {
+        BreakRow {
+            n: self.first,
+            kind: self.kind,
+            said: format!(
+                "breaks not kept each by itself: {}, from line {} to line {}: {BREAKS_QUEUED} breaks of this agent already waited for the trace store",
+                self.count, self.first, self.last
+            ),
+            bytes: None,
+            sha256: None,
+        }
+    }
+}
+
+/// The count of a feed's breaks past the bound, where the queue holds one that
+/// was in no batch yet.
+fn unkept_of<'a>(queue: &'a mut VecDeque<Item>, feed_id: &str) -> Option<&'a mut Unkept> {
+    queue.iter_mut().rev().find_map(|item| match item {
+        Item::Unkept(feed, unkept) if feed == feed_id && !unkept.tried => Some(unkept),
+        _ => None,
+    })
+}
+
+/// **What the writer takes at once from the queue's front.**
+fn batch_of(queue: &mut VecDeque<Item>) -> Vec<Item> {
+    // One feed's items at a time: a new feed ends the batch, and a
+    // drop is a batch of its own.
+    let mut batch = Vec::new();
+    while let Some(item) = queue.front() {
+        if let Item::Feed { .. } | Item::Drop(_) = item {
+            if batch.is_empty() {
+                batch.push(queue.pop_front().expect("front"));
+            }
+            break;
+        }
+        if batch
+            .first()
+            .is_some_and(|b: &Item| b.feed_id() != item.feed_id())
+        {
+            break;
+        }
+        // **A count that was tried ends its batch**, so the newer one
+        // waits until it landed, and no feed has more than the two.
+        let tried = matches!(item, Item::Unkept(_, unkept) if unkept.tried);
+        batch.push(queue.pop_front().expect("front"));
+        if tried {
+            break;
+        }
+    }
+    batch
+}
+
+/// **A batch the trace store refused, put back at the queue's front**, in its
+/// order. What came while it was written stands behind it: a newer `idle` of
+/// its feed takes its `idle`'s place. Its count of breaks stays as it was, so
+/// that a row which landed is not counted once more under other words, and the
+/// newer one stands behind it by itself.
+fn put_back(queue: &mut VecDeque<Item>, batch: Vec<Item>) {
+    for mut item in batch.into_iter().rev() {
+        match &mut item {
+            Item::Idle(feed, ..)
+                if queue
+                    .iter()
+                    .any(|q| matches!(q, Item::Idle(f, ..) if f == feed)) =>
+            {
+                continue;
+            }
+            Item::Unkept(_, unkept) => unkept.tried = true,
+            _ => {}
+        }
+        queue.push_front(item);
     }
 }
 
@@ -335,6 +454,36 @@ pub(crate) fn pack_file(dir: &Path, agent_id: &str, pack_id: &str) -> PathBuf {
     dir.join(agent_id)
         .join("packs")
         .join(format!("{pack_id}.tar"))
+}
+
+/// **What still stands loose of the runs that a deleted pack held goes**
+/// (Spec 7.13, step 2 of a deletion): each run's file, a closed feed's own
+/// where it went with the last of its runs, and their folders synced. One that
+/// is gone already is no fault, since a stop may have come after it.
+pub(crate) fn remove_dropped(
+    dir: &Path,
+    agent_id: &str,
+    runs: &[(String, u64)],
+    feeds: &[String],
+) -> std::io::Result<()> {
+    let gone = |done: std::io::Result<()>| match done {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    for (feed_id, run_n) in runs {
+        let path = path_of(dir, agent_id, feed_id, File::Run(*run_n));
+        gone(std::fs::remove_file(path))?;
+    }
+    for feed_id in feeds {
+        let path = path_of(dir, agent_id, feed_id, File::Feed);
+        gone(std::fs::remove_file(path))?;
+    }
+    let folders: HashSet<&String> = runs.iter().map(|(feed_id, _)| feed_id).collect();
+    for feed_id in folders {
+        let folder = std::fs::File::open(folder(dir, agent_id, feed_id));
+        gone(folder.and_then(|folder| folder.sync_all()))?;
+    }
+    Ok(())
 }
 
 /// **A run's file**, for [`crate::run_bytes`], through which every reader
@@ -393,13 +542,13 @@ fn gap_said(on_full: Option<&str>, lines: u64, bytes: u64) -> String {
 impl Catch {
     /// **The catch at the server's start** (Spec 7.11): each feed's last
     /// line is the catalog's. The whole lines a file of an agent's latest
-    /// feed holds past its catalog row (written and synced, not yet named)
-    /// are read, each file is cut back to the length its row names, a
-    /// run's file no row names is removed, and the lines read are taken
-    /// again in order while their numbers and chain continue the catalog,
-    /// so the writer writes and names them; a partial last line, or one
-    /// that does not continue, was never acknowledged, and the service
-    /// still holds it. An earlier feed's files are only cut back.
+    /// feed holds past its catalog row are read, and those whose numbers and
+    /// chain continue the catalog are taken again, so the writer writes and
+    /// names them. **No other whole line that the catalog does not name is
+    /// destroyed**: it is set aside in the feed's folder, and an alert says
+    /// so. Then each file is cut back to the length its row names, and a
+    /// file no row names is removed. A partial last line was never
+    /// acknowledged and is cut.
     pub async fn open(
         store: Store,
         cfg: Config,
@@ -407,11 +556,17 @@ impl Catch {
         windows: TraceViews,
     ) -> anyhow::Result<Self> {
         let (reads, dir, stopping) = (store.clone(), cfg.dir.clone(), windows.stopping());
+        let packs = (store.clone(), cfg.dir.clone(), alerts.clone());
         let catch = Self::open_inner(store, cfg, alerts, windows, RETRY, ASK_SETTLES).await?;
         // **Old traces are read behind the catch** (Spec 7.13), by a task
         // that neither the start nor the stop waits for.
         let pace = crate::trace_reader::PACE;
-        tokio::spawn(crate::trace_reader::run(reads, dir, pace, stopping));
+        tokio::spawn(crate::trace_reader::run(reads, dir, pace, stopping.clone()));
+        // So is the look at each pack, and the rest of a deletion.
+        tokio::spawn(async move {
+            let (store, dir, alerts) = packs;
+            crate::packing::at_start(&store, &dir, &alerts, crate::packing::PACE, &stopping).await;
+        });
         Ok(catch)
     }
 
@@ -443,11 +598,20 @@ impl Catch {
             let place = latest.entry(feed.agent_id.clone()).or_insert(feed.place);
             *place = (*place).max(feed.place);
         }
+        let named: HashSet<String> = feeds.iter().map(|f| f.feed_id.clone()).collect();
+        // **A feed's folder that the catalog does not name is said and left**
+        // (Spec 7.11). A store that cannot be listed stops no start.
+        let unnamed = unnamed_folders(&cfg.dir, &named).unwrap_or_else(|e| {
+            tracing::error!("the trace store's folders could not be listed at the start: {e}");
+            BTreeMap::new()
+        });
         let mut again: Vec<(crate::store::catch::FeedRow, Vec<Numbered>)> = Vec::new();
         // **What the catalog names and the store no longer holds** (Spec
         // 7.11): a feed's folder gone, or a file shorter than its row, is a
         // loss, a break and an alert, never skipped.
         let mut lost: Vec<(String, String, BreakRow)> = Vec::new();
+        // The feeds whose files faulted: a break each, and no loss.
+        let mut faults: Vec<(String, String, BreakRow)> = Vec::new();
         // Loose files of packed runs that are not as long as the packed copy.
         let mut odd: Vec<(String, String)> = Vec::new();
         for feed in feeds {
@@ -478,7 +642,10 @@ impl Catch {
             }
             let is_latest = latest.get(&feed.agent_id) == Some(&feed.place);
             let (agent_id, feed_id) = (feed.agent_id.clone(), feed.feed_id.clone());
-            match recover_feed(&store, &cfg, feed, runs, is_latest, &mut lost, &mut odd).await {
+            let files = recover_feed(
+                &store, &cfg, &alerts, feed, runs, is_latest, &mut lost, &mut odd,
+            );
+            match files.await {
                 Ok(Some(found)) => again.push(found),
                 Ok(None) => {}
                 // **A fault in one feed's files is that agent's loss, said**
@@ -489,7 +656,7 @@ impl Catch {
                         "{agent_id}: feed {feed_id}'s files could not be read at the server's start: {e:#}"
                     );
                     let b = fault_break(&feed_id, &e);
-                    lost.push((agent_id, feed_id, b));
+                    faults.push((agent_id, feed_id, b));
                 }
                 Err(e) => return Err(e),
             }
@@ -505,9 +672,13 @@ impl Catch {
                 retry,
                 ask_settles,
                 send_bound: retry.min(SEND_BOUND),
+                #[cfg(test)]
+                fail_reads: AtomicU64::new(0),
             }),
         };
-        for (agent_id, feed_id, b) in lost {
+        let lost = lost.into_iter().map(|l| (l, true));
+        let faults = faults.into_iter().map(|f| (f, false));
+        for ((agent_id, feed_id, b), is_loss) in lost.chain(faults) {
             let id: AgentId = agent_id
                 .parse()
                 .map_err(|_| anyhow::anyhow!("a catalog row names agent {agent_id}"))?;
@@ -523,15 +694,17 @@ impl Catch {
             }
             tracing::error!("{id}: {}", b.said);
             catch.mark(&id, &b.said);
-            catch.raise(
-                &id,
-                "trace store lost lines",
-                format!(
+            // **A fault deleted nothing**, so its alert speaks of no loss.
+            let (subject, summary) = if is_loss {
+                let summary = format!(
                     "{}; the agent's service no longer holds them, since they were taken",
                     b.said
-                ),
-                b.said.clone(),
-            );
+                );
+                ("trace store lost lines", summary)
+            } else {
+                ("trace store not read at the start", b.said.clone())
+            };
+            catch.raise(&id, subject, summary, b.said.clone());
         }
         // Said at each start while it stands: an alert that is open is one.
         for (agent_id, said) in odd {
@@ -541,26 +714,23 @@ impl Catch {
             tracing::error!("{id}: {said}");
             catch.raise(&id, "trace store odd file", said.clone(), said);
         }
-        for (feed, mut lines) in again {
+        for (feed, lines) in again {
             let id: AgentId = feed
                 .agent_id
                 .parse()
                 .map_err(|_| anyhow::anyhow!("a catalog row names agent {}", feed.agent_id))?;
-            lines.sort_by_key(|(n, _)| *n);
-            lines.dedup_by_key(|(n, _)| *n);
-            let mut highest = feed.last_n;
-            let mut last = feed.last_hash.clone().unwrap_or_else(|| ZEROS.to_owned());
-            let mut taken = 0;
+            let (mut highest, taken) = (feed.last_n, lines.len());
+            let agent = catch.agent(&id);
+            agent.state.lock().expect("state").again =
+                lines.last().map(|(n, _)| (feed.feed_id.clone(), *n));
             for (n, bytes) in lines {
-                let prev = serde_json::from_slice::<serde_json::Value>(&bytes)
-                    .ok()
-                    .and_then(|v| text(&v, "prev").map(str::to_owned));
-                if n != highest + 1 || prev.as_deref() != Some(last.as_str()) {
-                    break;
-                }
-                last = sha256_hex(&bytes);
                 highest = n;
-                for out in catch.line(&id, &feed.instance, n, bytes).await? {
+                // **Not held to the catch's bounds**: the lines are in memory
+                // already, and no service may hold them any more.
+                for out in catch
+                    .take_line(&id, &feed.instance, n, bytes, false)
+                    .await?
+                {
                     if let Out::Event(mut event) = out
                         && is_shown_live(&event)
                     {
@@ -569,13 +739,76 @@ impl Catch {
                         catch.inner.windows.ingest(id.as_str(), event);
                     }
                 }
-                taken += 1;
             }
             tracing::info!(
                 "{id}: {taken} lines synced past the catalog at the server's start taken again, through line {highest}"
             );
         }
+        // After the lines taken again: nothing here ends the start.
+        for (agent_id, feeds) in unnamed {
+            let more = match feeds.len().saturating_sub(ASIDE_NAMED) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            let said = format!(
+                "the trace store holds folders of feeds that the catalog does not name: {}{more}. Nothing of them was read or deleted, and no page shows their lines. A database restored from an older copy is the usual cause",
+                feeds[..feeds.len().min(ASIDE_NAMED)].join(", ")
+            );
+            tracing::error!("{agent_id}: {said}");
+            // An alert is a registered agent's; of another the log alone says.
+            let Ok(id) = agent_id.parse::<AgentId>() else {
+                continue;
+            };
+            match catch.inner.store.agent(&id).await {
+                Ok(Some(_)) => {
+                    catch.raise(&id, "trace store folders not named", said.clone(), said)
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::error!("{id}: whether it is registered could not be read: {e:#}")
+                }
+            }
+        }
         Ok(catch)
+    }
+
+    /// Whether the agent's writer has ended.
+    #[cfg(test)]
+    pub(crate) fn writer_ended(&self, id: &AgentId) -> bool {
+        self.agent(id).state.lock().expect("state").stopped
+    }
+
+    /// The next read of the catalog for an agent's feed fails.
+    #[cfg(test)]
+    pub(crate) fn fail_next_read(&self) {
+        self.inner.fail_reads.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn read_fault(&self) -> anyhow::Result<()> {
+        #[cfg(test)]
+        if self
+            .inner
+            .fail_reads
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            anyhow::bail!("the catalog's read failed by the test's lever");
+        }
+        Ok(())
+    }
+
+    /// The `idle`s, breaks and counts of breaks that wait for an agent's
+    /// writer now.
+    #[cfg(test)]
+    pub(crate) fn queued(&self, id: &AgentId) -> (usize, usize, usize) {
+        let agent = self.agent(id);
+        let state = agent.state.lock().expect("state");
+        let count = |of: fn(&Item) -> bool| state.queue.iter().filter(|i| of(i)).count();
+        (
+            count(|i| matches!(i, Item::Idle(..))),
+            count(|i| matches!(i, Item::Break(..))),
+            count(|i| matches!(i, Item::Unkept(..))),
+        )
     }
 
     /// The bytes held and not yet acknowledged across all agents.
@@ -624,6 +857,7 @@ impl Catch {
         if agent.state.lock().expect("state").loaded {
             return Ok(agent);
         }
+        self.read_fault()?;
         let row = self.inner.store.latest_feed(id).await?;
         let feed = match row {
             None => None,
@@ -644,10 +878,8 @@ impl Catch {
                     .find(|r| r.end_reason.is_none() && !r.closed)
                     .cloned();
                 let mut segments = Vec::new();
-                let mut lengths = HashMap::from([(File::Feed, row.feed_bytes)]);
                 for r in &runs {
                     segments.push((r.run_n, r.last_n, File::Run(r.run_n)));
-                    lengths.insert(File::Run(r.run_n), r.file_bytes);
                 }
                 let dropped = runs
                     .iter()
@@ -668,7 +900,6 @@ impl Catch {
                     run: open,
                     opened_at: row.last_n,
                     segments,
-                    lengths,
                     dropped,
                 })
             }
@@ -741,6 +972,7 @@ impl Catch {
         if let Some(stored) = same {
             return Ok(stored.into_iter().map(Out::Send).collect());
         }
+        self.read_fault()?;
         let feed_id = self.inner.store.mint_key("tf").await?;
         let mut state = agent.state.lock().expect("state");
         state.hole = None;
@@ -756,7 +988,6 @@ impl Catch {
             run: None,
             opened_at: 0,
             segments: Vec::new(),
-            lengths: HashMap::new(),
             dropped: HashSet::new(),
         });
         state.queue.push_back(Item::Feed {
@@ -777,11 +1008,7 @@ impl Catch {
     pub async fn drop_run(
         &self,
         id: &AgentId,
-        feed_id: &str,
-        run_n: u64,
-        session_id: i64,
-        person: &str,
-        first: &str,
+        asked: Dropping,
     ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<DropDone>>> {
         let agent = self.loaded(id).await?;
         let (answer, answered) = oneshot::channel();
@@ -789,14 +1016,8 @@ impl Catch {
         if state.stopped {
             return Err(Stopping.into());
         }
-        state.queue.push_back(Item::Drop(Box::new(DropAsk {
-            feed_id: feed_id.to_owned(),
-            run_n,
-            session_id,
-            person: person.to_owned(),
-            first: first.to_owned(),
-            answer,
-        })));
+        let ask = DropAsk { asked, answer };
+        state.queue.push_back(Item::Drop(Box::new(ask)));
         drop(state);
         agent.wake.notify_one();
         Ok(answered)
@@ -819,28 +1040,26 @@ impl Catch {
     fn keep_break(&self, id: &AgentId, state: &mut State, feed_id: &str, b: BreakRow) {
         tracing::warn!("{id}: the trace's feed breaks: {}", b.said);
         self.mark(id, &b.said);
-        state.queue.push_back(Item::Break(feed_id.to_owned(), b));
+        if state.breaks < BREAKS_QUEUED {
+            state.breaks += 1;
+            state.queue.push_back(Item::Break(feed_id.to_owned(), b));
+            return;
+        }
+        let one = Unkept {
+            count: 1,
+            first: b.n,
+            kind: b.kind,
+            last: b.n,
+            tried: false,
+        };
+        match unkept_of(&mut state.queue, feed_id) {
+            Some(unkept) => unkept.add(one),
+            None => state.queue.push_back(Item::Unkept(feed_id.to_owned(), one)),
+        }
     }
 
     fn raise(&self, id: &AgentId, subject: &str, summary: String, detail: String) {
-        self.inner.alerts.raise(Failure {
-            raise: Raise {
-                agent: id.clone(),
-                kind: AlertKind::DataAtRisk,
-                subject: subject.to_owned(),
-                summary,
-                detail,
-                first: None,
-                options: Vec::new(),
-                source: "server",
-                once: false,
-            },
-            plane: "admin",
-            principal: "server".to_owned(),
-            outcome: "failed",
-            reason: serde_json::json!({ "trace": subject }),
-            once_granted: false,
-        });
+        raise(&self.inner.alerts, id, subject, summary, detail);
     }
 
     /// **A line, whole** (Spec 7.11): kept once by its number, checked
@@ -852,6 +1071,18 @@ impl Catch {
         instance: &str,
         n: u64,
         bytes: Vec<u8>,
+    ) -> anyhow::Result<Vec<Out>> {
+        self.take_line(id, instance, n, bytes, true).await
+    }
+
+    /// [`Catch::line`], held to the catch's bounds where `bounded`.
+    async fn take_line(
+        &self,
+        id: &AgentId,
+        instance: &str,
+        n: u64,
+        bytes: Vec<u8>,
+        bounded: bool,
     ) -> anyhow::Result<Vec<Out>> {
         if n > MAX_N {
             tracing::warn!(
@@ -1028,7 +1259,7 @@ impl Catch {
         let total = self.inner.total.load(Ordering::Relaxed);
         let over_agent = state.held_bytes + len > self.inner.cfg.agent_bytes;
         let over_total = total + len > self.inner.cfg.total_bytes;
-        if !state.held.is_empty() && (over_agent || over_total) {
+        if bounded && !state.held.is_empty() && (over_agent || over_total) {
             state.hole = Some(Hole {
                 at: n,
                 why: Why::Full,
@@ -1308,6 +1539,11 @@ impl Catch {
         let Some(f) = state.feed.as_mut().filter(|f| f.instance == instance) else {
             return Ok(out);
         };
+        // **One `idle` of a feed waits**: the newer takes the older's place at
+        // the queue's end, since the catalog keeps the last one alone.
+        state
+            .queue
+            .retain(|i| !matches!(i, Item::Idle(feed, ..) if *feed == f.feed_id));
         state
             .queue
             .push_back(Item::Idle(f.feed_id.clone(), next, Utc::now()));
@@ -1475,15 +1711,16 @@ impl Catch {
 /// A line's number and its bytes.
 type Numbered = (u64, Vec<u8>);
 
-/// **The whole lines of `bytes`**, each ended by a newline, by their
-/// number; a part with no newline after it is left out.
 /// **One feed's files at the server's start** (Spec 7.11): set back where a
 /// lost answer left them cut, each loss said, the lines synced past the
-/// catalog found again for the latest feed, and the rest cut. A fault in
-/// the files is answered as an error the caller says as that agent's loss.
+/// catalog found again for the latest feed, what else the catalog does not
+/// name set aside, and the rest cut. A fault in the files is answered as an
+/// error the caller says as that agent's loss.
+#[allow(clippy::too_many_arguments)]
 async fn recover_feed(
     store: &Store,
     cfg: &Config,
+    alerts: &Alerts,
     mut feed: crate::store::catch::FeedRow,
     runs: Vec<RunRow>,
     is_latest: bool,
@@ -1559,12 +1796,12 @@ async fn recover_feed(
             tails.insert(path.clone(), tail);
         }
         // **The highest line held**: a file's last whole line, or the last
-        // line a drop took, a dropped run's end, its hash kept on its row
-        // (Spec 7.11), or the last of a packed run, kept the same way
-        // (Spec 7.13). A drop takes only lines stored and taken, so no
-        // `from` asks for them, and the feed is never set back below one.
-        // The latest feed is never closed, so its own file is never
-        // dropped.
+        // line a drop took, a dropped run's end or the last line of one that
+        // went with its pack, its hash kept on its row (Spec 7.11), or the
+        // last of a packed run, kept the same way (Spec 7.13). A drop takes
+        // only lines stored and taken, so no `from` asks for them, and the
+        // feed is never set back below one. The latest feed is never closed,
+        // so its own file is never dropped.
         let filed = tails
             .values()
             .flatten()
@@ -1575,11 +1812,11 @@ async fn recover_feed(
             });
         let took = runs
             .iter()
-            .filter(|r| r.dropped.is_some())
             .filter_map(|r| {
-                r.end_hash
-                    .clone()
-                    .map(|hash| (r.last_n, hash, "end".to_owned()))
+                let drop = r.dropped.as_ref()?;
+                let body = r.end_hash.as_ref().map_or("line", |_| "end");
+                let hash = r.end_hash.clone().or(drop.last_hash.clone())?;
+                Some((r.last_n, hash, body.to_owned()))
             })
             .max_by_key(|(n, ..)| *n);
         let in_pack = runs
@@ -1723,10 +1960,21 @@ async fn recover_feed(
             ));
         }
     }
-    let mut lines = Vec::new();
+    // The files that hold bytes past what the catalog names.
+    let mut past: Vec<Past> = Vec::new();
     let mut removed = false;
     for entry in std::fs::read_dir(&dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
+        // **What a start set aside is passed over** (Spec 7.11): the server
+        // neither reads it nor removes it.
+        if entry.file_name() == ASIDE && entry.file_type()?.is_dir() {
+            continue;
+        }
+        // The copy of an earlier start is read apart, below.
+        if entry.file_name() == AGAIN || entry.file_name() == AGAIN_PART {
+            continue;
+        }
         // **A dropped run's file a drop left is removed unread**, and one
         // that cannot be removed is logged and left, never a loss: nothing
         // of it is lost, and the next start tries again.
@@ -1766,38 +2014,166 @@ async fn recover_feed(
         if len.is_some_and(|len| held <= len) {
             continue;
         }
+        let mut tail = Vec::new();
         if is_latest {
             // Only what lies past the catalog's length is read.
             use std::io::{Read, Seek};
             let mut file = std::fs::File::open(&path)?;
             file.seek(std::io::SeekFrom::Start(len.unwrap_or(0)))?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            lines.extend(whole_lines(&bytes));
+            file.read_to_end(&mut tail)?;
         }
-        match len {
+        past.push(Past {
+            path,
+            len,
+            held,
+            tail,
+            aside: false,
+            needed: false,
+        });
+    }
+    // **The copy an earlier start left** (Spec 7.11): it holds the lines of
+    // files that are cut already, so its lines are taken like theirs.
+    let copy = dir.join(AGAIN);
+    let copied = match std::fs::read(&copy) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        read => Some(read),
+    };
+    let copy_tail = match &copied {
+        Some(Ok(bytes)) => bytes.as_slice(),
+        _ => &[],
+    };
+    // **What is taken again is decided over all the feed's files together**,
+    // before anything is cut.
+    let lines = if is_latest {
+        let tails = past.iter().map(|f| f.tail.as_slice());
+        continuing(&feed, tails.chain([copy_tail]))
+    } else {
+        Vec::new()
+    };
+    let taken: HashSet<&[u8]> = lines.iter().map(|(_, bytes)| bytes.as_slice()).collect();
+    let own = path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, File::Feed);
+    for file in &mut past {
+        // **A closed feed's own file a drop or a close left** is that drop's
+        // leftover: a person asked for it, and it is cut unread.
+        if feed.own_dropped.is_some() && file.path == own {
+            continue;
+        }
+        file.aside = if is_latest {
+            !all_taken(&file.tail, &taken)
+        } else {
+            holds_a_line(&file.path, file.len.unwrap_or(0))?
+        };
+    }
+    // **All that is set aside stands aside before anything is cut or
+    // removed**, the copies first, so a copy that fails moves no file.
+    let id: AgentId = feed
+        .agent_id
+        .parse()
+        .map_err(|_| anyhow::anyhow!("a catalog row names agent {}", feed.agent_id))?;
+    // **A file whose lines only the new copy will hold is copied aside and
+    // stands until that copy does**, though no row names it: moved first, its
+    // lines would be read by no later start where the copy cannot be written.
+    let stands: HashSet<&[u8]> = copy_tail.split(|b| *b == b'\n').collect();
+    for file in &mut past {
+        file.needed = file
+            .tail
+            .split(|b| *b == b'\n')
+            .any(|l| taken.contains(l) && !stands.contains(l));
+    }
+    let mut aside: Vec<(&Path, Option<u64>)> = past
+        .iter()
+        .filter(|f| f.aside)
+        .map(|f| (f.path.as_path(), f.len.or(f.needed.then_some(0))))
+        .collect();
+    // **A copy that cannot be read is moved aside, and one that holds a line
+    // held nowhere else and not taken again is copied there**, since it still
+    // holds the others until the new copy stands.
+    match &copied {
+        Some(Err(e)) => {
+            tracing::error!(
+                "{}: {} could not be read: {e}",
+                feed.agent_id,
+                copy.display()
+            );
+            aside.push((&copy, None));
+        }
+        // Where that cannot be told, it is set aside.
+        Some(Ok(bytes)) => {
+            let path = |file| path_of(&cfg.dir, &feed.agent_id, &feed.feed_id, file);
+            if only_in_the_copy(bytes, &taken, &feed, &runs, &keep, path).unwrap_or(true) {
+                aside.push((&copy, Some(0)));
+            }
+        }
+        None => {}
+    }
+    aside.sort_by_key(|(path, len)| (len.is_none(), *path));
+    keep_aside(alerts, &id, &feed.feed_id, &dir, &aside, is_latest)?;
+    // **The lines taken again stand in one copy before their files are cut**
+    // (Spec 7.11; issue #643), written over an earlier start's only as a
+    // whole. Where it cannot be written, nothing is cut. **An earlier copy
+    // that holds them all stays**, so a full drive stops no start that needs
+    // no new one.
+    let stands = lines.iter().all(|(_, l)| stands.contains(l.as_slice()));
+    if lines.is_empty() {
+        for path in [copy, dir.join(AGAIN_PART)] {
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed = true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => tracing::error!(
+                    "{}: {} is needed no more and could not be removed: {e}",
+                    feed.agent_id,
+                    path.display()
+                ),
+            }
+        }
+    } else {
+        let kept = match stands {
+            // Its own start may have ended before the rename was synced.
+            true => std::fs::File::open(&dir).and_then(|d| d.sync_all()),
+            false => keep_again(&dir, &lines).await,
+        };
+        kept.context("copying the lines to be taken again")?;
+    }
+    dies_at("copy").await;
+    // **A file that cannot be cut or removed is left as it is**, never the
+    // feed's fault: the lines read for the writer would go with it, and other
+    // files are cut by then. The writer's first write, or the next start,
+    // meets what is left.
+    for file in &past {
+        let done = match file.len {
             Some(len) => {
                 tracing::warn!(
                     "{}: {} holds {} bytes past its catalog row, cut back to {len}",
                     feed.agent_id,
-                    path.display(),
-                    held - len
+                    file.path.display(),
+                    file.held - len
                 );
-                let file = std::fs::OpenOptions::new().write(true).open(&path)?;
-                file.set_len(len)?;
-                file.sync_all()?;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&file.path)
+                    .and_then(|f| f.set_len(len).and_then(|()| f.sync_all()))
             }
+            // Moved aside already.
+            None if file.aside && !file.needed => Ok(()),
             None => {
                 tracing::warn!(
                     "{}: {} is named by no catalog row, removed",
                     feed.agent_id,
-                    path.display()
+                    file.path.display()
                 );
-                std::fs::remove_file(&path)?;
                 removed = true;
+                std::fs::remove_file(&file.path)
             }
+        };
+        if let Err(e) = done {
+            tracing::error!(
+                "{}: {} could not be cut back at the server's start and is left: {e}",
+                feed.agent_id,
+                file.path.display()
+            );
         }
     }
+    dies_at("cut").await;
     // **A removal is synced into the feed's folder**, so a file removed at
     // the start does not stand again after a crash.
     if removed && let Err(e) = std::fs::File::open(&dir).and_then(|d| d.sync_all()) {
@@ -1808,6 +2184,368 @@ async fn recover_feed(
         );
     }
     Ok((!lines.is_empty()).then_some((feed, lines)))
+}
+
+/// A file of a feed that holds bytes past what the catalog names: the length
+/// its row names, none where no row names it, its own length, those bytes for
+/// the latest feed, whether they are set aside, and whether they hold a line
+/// taken again that no copy of an earlier start holds.
+struct Past {
+    path: PathBuf,
+    len: Option<u64>,
+    held: u64,
+    tail: Vec<u8>,
+    aside: bool,
+    needed: bool,
+}
+
+/// **The lines of the latest feed's files that continue the catalog**, over
+/// all of them together (`tails`, what each holds past it): the next number,
+/// its `prev` the hash of the line before.
+fn continuing<'a>(
+    feed: &crate::store::catch::FeedRow,
+    tails: impl Iterator<Item = &'a [u8]>,
+) -> Vec<Numbered> {
+    let mut held: BTreeMap<u64, Vec<Vec<u8>>> = BTreeMap::new();
+    for (n, bytes) in tails.flat_map(whole_lines) {
+        held.entry(n).or_default().push(bytes);
+    }
+    let mut n = feed.last_n;
+    let mut last = feed.last_hash.clone().unwrap_or_else(|| ZEROS.to_owned());
+    let mut out = Vec::new();
+    while let Some(bytes) = held.remove(&(n + 1)).and_then(|same| {
+        same.into_iter().find(|bytes| {
+            serde_json::from_slice::<serde_json::Value>(bytes)
+                .ok()
+                .is_some_and(|v| text(&v, "prev") == Some(last.as_str()))
+        })
+    }) {
+        n += 1;
+        last = sha256_hex(&bytes);
+        out.push((n, bytes));
+    }
+    out
+}
+
+/// Whether every whole line of `tail` is one of `taken`. A part with no
+/// newline after it is no line.
+fn all_taken(tail: &[u8], taken: &HashSet<&[u8]>) -> bool {
+    tail.iter().rposition(|b| *b == b'\n').is_none_or(|last| {
+        tail[..last]
+            .split(|b| *b == b'\n')
+            .all(|l| taken.contains(l))
+    })
+}
+
+/// **The whole lines of a copy left by an earlier start that are held nowhere
+/// else** (Spec 7.11): not `taken` again, and not among the bytes that the
+/// catalog names of the file they belong to (`keep`, each file's length). A
+/// number below the catalog's last proves nothing, since a `gone` or a skip
+/// passes a line that was never stored. A dropped run's lines, a dropped own
+/// file's and a packed run's are that drop's and that pack's.
+fn only_in_the_copy(
+    copy: &[u8],
+    taken: &HashSet<&[u8]>,
+    feed: &crate::store::catch::FeedRow,
+    runs: &[RunRow],
+    keep: &HashMap<PathBuf, u64>,
+    path_of: impl Fn(File) -> PathBuf,
+) -> std::io::Result<bool> {
+    use std::io::{BufRead, BufReader, Read};
+    let Some(last) = copy.iter().rposition(|b| *b == b'\n') else {
+        return Ok(false);
+    };
+    let mut of: HashMap<PathBuf, HashSet<&[u8]>> = HashMap::new();
+    for line in copy[..last].split(|b| *b == b'\n') {
+        if taken.contains(line) {
+            continue;
+        }
+        let read = serde_json::from_slice::<serde_json::Value>(line).ok();
+        let Some(n) = read.and_then(|v| v.get("n")?.as_u64()) else {
+            return Ok(true);
+        };
+        let run = runs.iter().find(|r| (r.run_n..=r.last_n).contains(&n));
+        if run.map_or(feed.own_dropped.is_some(), |r| !is_loose(r)) {
+            continue;
+        }
+        let file = run.map_or(File::Feed, |r| File::Run(r.run_n));
+        of.entry(path_of(file)).or_default().insert(line);
+    }
+    for (path, mut lines) in of {
+        let len = keep.get(&path).copied().unwrap_or(0);
+        let mut held = BufReader::new(std::fs::File::open(&path)?.take(len));
+        let mut line = Vec::new();
+        while !lines.is_empty() && held.read_until(b'\n', &mut line)? > 0 {
+            if line.last() == Some(&b'\n') {
+                lines.remove(&line[..line.len() - 1]);
+            }
+            line.clear();
+        }
+        if !lines.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// **One copy of `lines` in the feed's folder `dir`** (Spec 7.11): written
+/// under a second name, synced and renamed over an earlier one, so a whole
+/// copy stands at every moment.
+async fn keep_again(dir: &Path, lines: &[Numbered]) -> std::io::Result<()> {
+    use std::io::Write;
+    let part = dir.join(AGAIN_PART);
+    let f = std::fs::File::create(&part)?;
+    dies_at("part").await;
+    let written = (|| {
+        let mut out = std::io::BufWriter::new(&f);
+        for (_, bytes) in lines {
+            out.write_all(bytes)?;
+            out.write_all(b"\n")?;
+        }
+        out.flush()?;
+        drop(out);
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        // A full drive gets its room back.
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    std::fs::rename(&part, dir.join(AGAIN))?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The point where a test's start goes no further, as one that is killed
+    /// there; emptied as the start reaches it.
+    pub(crate) static DIE_AT: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+async fn dies_at(point: &str) {
+    if DIE_AT.with(|d| d.get()) == Some(point) {
+        DIE_AT.with(|d| d.set(None));
+        std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(not(test))]
+async fn dies_at(_: &str) {}
+
+/// Whether the file holds a whole line past its first `from` bytes.
+fn holds_a_line(path: &Path, from: u64) -> std::io::Result<bool> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(path)?;
+    file.seek(std::io::SeekFrom::Start(from))?;
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut chunk)? {
+            0 => return Ok(false),
+            read if chunk[..read].contains(&b'\n') => return Ok(true),
+            _ => {}
+        }
+    }
+}
+
+/// The most set-aside files an alert names; the log names each.
+const ASIDE_NAMED: usize = 5;
+
+/// **The bytes of `files` past what the catalog names, set aside and said**
+/// (Spec 7.11): stored in the feed's folder `aside`, then said by one alert.
+/// Each file comes with the length that it is copied from, none where it is
+/// moved whole.
+/// Where one fails the rest are left, and what stands aside is still said.
+/// `taken` where some of the lines may be taken again, as in the latest feed.
+fn keep_aside(
+    alerts: &Alerts,
+    id: &AgentId,
+    feed_id: &str,
+    folder: &Path,
+    files: &[(&Path, Option<u64>)],
+    taken: bool,
+) -> std::io::Result<()> {
+    let mut names = Vec::new();
+    let mut bytes = 0;
+    let mut kept = Ok(());
+    for (path, from) in files {
+        let held = std::fs::metadata(path).map(|m| m.len().saturating_sub(from.unwrap_or(0)));
+        match held.and_then(|held| Ok((held, set_aside(folder, path, *from)?))) {
+            Ok((held, name)) => {
+                tracing::error!("{id}: {held} bytes of feed {feed_id} set aside as {name}");
+                bytes += held;
+                names.push(name);
+            }
+            Err(e) => {
+                kept = Err(e);
+                break;
+            }
+        }
+    }
+    if names.is_empty() {
+        return kept;
+    }
+    // Both folders: the new names', and the one a move took a file from.
+    let synced = std::fs::File::open(folder.join(ASIDE))
+        .and_then(|f| f.sync_all())
+        .and_then(|()| std::fs::File::open(folder)?.sync_all());
+    let shown = if taken {
+        "the lines there that the catch does not take again"
+    } else {
+        "these lines"
+    };
+    let more = match names.len().saturating_sub(ASIDE_NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    names.truncate(ASIDE_NAMED);
+    let said = format!(
+        "the trace store set {bytes} bytes of feed {feed_id} aside, in the folder {ASIDE} of that feed's folder: {}{more}. The catalog does not name them. Nothing was deleted, and no page shows {shown}. A database restored from an older copy is the usual cause",
+        names.join(", ")
+    );
+    tracing::error!("{id}: {said}");
+    let subject = format!("trace store set lines aside: {feed_id}");
+    raise(alerts, id, &subject, said.clone(), said);
+    kept.and(synced)
+}
+
+/// **Set aside** (Spec 7.11): into the folder `aside` of the feed's `folder`,
+/// as `<file's name>.<Unix seconds>`, over no file that stands. A file the
+/// catalog names, and one whose lines are still needed where they stand, is
+/// copied from `from` on and the copy synced, for the caller to cut or remove;
+/// another is synced and renamed whole. **A copy of the same
+/// bytes that stands already is synced and taken as the copy**, so a cut that fails at
+/// every start makes one copy and not one at each. The caller syncs the
+/// folders. The name it took is answered.
+fn set_aside(folder: &Path, path: &Path, from: Option<u64>) -> std::io::Result<String> {
+    use std::io::{ErrorKind, Seek};
+    let aside = folder.join(ASIDE);
+    match std::fs::create_dir(&aside) {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(from) = from {
+        for entry in std::fs::read_dir(&aside)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.rsplit_once('.').is_some_and(|(of, _)| of == file)
+                // One that cannot be read is not the same.
+                && same_bytes(path, from, &entry.path()).unwrap_or(false)
+            {
+                // Its own start may have ended before it was synced.
+                std::fs::File::open(entry.path())?.sync_all()?;
+                return Ok(name);
+            }
+        }
+    }
+    let mut at = Utc::now().timestamp();
+    let (name, to) = loop {
+        let name = format!("{file}.{at}");
+        let to = aside.join(&name);
+        match std::fs::symlink_metadata(&to) {
+            Ok(_) => at += 1,
+            Err(e) if e.kind() == ErrorKind::NotFound => break (name, to),
+            Err(e) => return Err(e),
+        }
+    };
+    let Some(from) = from else {
+        // A rename needs no right to read.
+        if let Ok(held) = std::fs::File::open(path) {
+            held.sync_all()?;
+        }
+        std::fs::rename(path, &to)?;
+        return Ok(name);
+    };
+    let mut held = std::fs::File::open(path)?;
+    held.seek(std::io::SeekFrom::Start(from))?;
+    let mut copy = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&to)?;
+    if let Err(e) = std::io::copy(&mut held, &mut copy).and_then(|_| copy.sync_all()) {
+        // Part of a copy, whose source stands whole.
+        let _ = std::fs::remove_file(&to);
+        return Err(e);
+    }
+    Ok(name)
+}
+
+/// Whether `copy` holds exactly what `path` holds past its first `from` bytes.
+fn same_bytes(path: &Path, from: u64, copy: &Path) -> std::io::Result<bool> {
+    use std::io::{BufRead, BufReader, Seek};
+    let (mut a, b) = (std::fs::File::open(path)?, std::fs::File::open(copy)?);
+    if a.metadata()?.len().saturating_sub(from) != b.metadata()?.len() {
+        return Ok(false);
+    }
+    a.seek(std::io::SeekFrom::Start(from))?;
+    let (mut a, mut b) = (BufReader::new(a), BufReader::new(b));
+    loop {
+        let (x, y) = (a.fill_buf()?, b.fill_buf()?);
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return Ok(x.len() == y.len());
+        }
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        a.consume(n);
+        b.consume(n);
+    }
+}
+
+/// **The folders of an agent's feeds that the catalog does not name** (Spec
+/// 7.11), those that hold anything: each agent's folder's name and its feeds'.
+fn unnamed_folders(
+    dir: &Path,
+    named: &HashSet<String>,
+) -> std::io::Result<BTreeMap<String, Vec<String>>> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for agent in std::fs::read_dir(dir)? {
+        let agent = agent?;
+        let agent_id = agent.file_name().to_string_lossy().into_owned();
+        if !crate::store::identity::is_agent_id(&agent_id) || !agent.file_type()?.is_dir() {
+            continue;
+        }
+        for feed in std::fs::read_dir(agent.path())? {
+            let feed = feed?;
+            let feed_id = feed.file_name().to_string_lossy().into_owned();
+            if is_feed_id(&feed_id)
+                && !named.contains(&feed_id)
+                && feed.file_type()?.is_dir()
+                && std::fs::read_dir(feed.path())?.next().is_some()
+            {
+                found.entry(agent_id.clone()).or_default().push(feed_id);
+            }
+        }
+    }
+    for feeds in found.values_mut() {
+        feeds.sort();
+    }
+    Ok(found)
+}
+
+/// **A `data_at_risk` alert of the catch's**, the server's own.
+fn raise(alerts: &Alerts, id: &AgentId, subject: &str, summary: String, detail: String) {
+    alerts.raise(Failure {
+        raise: Raise {
+            agent: id.clone(),
+            kind: AlertKind::DataAtRisk,
+            subject: subject.to_owned(),
+            summary,
+            detail,
+            first: None,
+            options: Vec::new(),
+            source: "server",
+            once: false,
+        },
+        plane: "admin",
+        principal: "server".to_owned(),
+        outcome: "failed",
+        reason: serde_json::json!({ "trace": subject }),
+        once_granted: false,
+    });
 }
 
 /// **Whether the run's lines stand in its own file**, neither dropped nor in a
@@ -1846,15 +2584,16 @@ impl std::fmt::Display for Damaged {
 
 impl std::error::Error for Damaged {}
 
-/// **A fault in a feed's files at the start, said as a loss**: what the
-/// files held past the catalog's last line is not read again.
+/// **A fault in a feed's files at the start, said as a break**: what the
+/// files hold past the catalog's last line is not read, and stands until the
+/// next start or the next write sets it aside.
 fn fault_break(feed_id: &str, e: &anyhow::Error) -> BreakRow {
     match e.downcast_ref::<Damaged>() {
         Some(d) => BreakRow {
             n: d.n,
             kind: "lost",
             said: format!(
-                "the trace store's {} of feed {feed_id} does not end with a line the catch wrote: it was not read at the server's start, and what it held past its last line stored is lost",
+                "the trace store's {} of feed {feed_id} does not end with a line the catch wrote: it was not read at the server's start. Nothing of it was deleted, and no page shows what it holds past its last line stored",
                 d.name
             ),
             bytes: None,
@@ -1868,7 +2607,7 @@ fn fault_break(feed_id: &str, e: &anyhow::Error) -> BreakRow {
                 n: 1,
                 kind: "lost",
                 said: format!(
-                    "the trace store's files of feed {feed_id} could not be read at the server's start ({kind}): what they held past the catalog's last line is lost"
+                    "the trace store's files of feed {feed_id} could not be read or set aside at the server's start ({kind}). Nothing of them was deleted, and no page shows what they hold past the catalog's last line"
                 ),
                 bytes: None,
                 sha256: None,
@@ -1944,6 +2683,8 @@ fn last_whole_line(path: &Path, end: u64) -> anyhow::Result<Option<(u64, Vec<u8>
     }
 }
 
+/// **The whole lines of `bytes`**, each ended by a newline, by their
+/// number; a part with no newline after it is left out.
 fn whole_lines(bytes: &[u8]) -> Vec<Numbered> {
     let Some(last) = bytes.iter().rposition(|b| *b == b'\n') else {
         return Vec::new();
@@ -2079,25 +2820,7 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
         }
         let batch: Vec<Item> = {
             let mut state = agent.state.lock().expect("state");
-            // One feed's items at a time: a new feed ends the batch, and a
-            // drop is a batch of its own.
-            let mut batch = Vec::new();
-            while let Some(item) = state.queue.front() {
-                if let Item::Feed { .. } | Item::Drop(_) = item {
-                    if batch.is_empty() {
-                        batch.push(state.queue.pop_front().expect("front"));
-                    }
-                    break;
-                }
-                if batch
-                    .first()
-                    .is_some_and(|b: &Item| b.feed_id() != item.feed_id())
-                {
-                    break;
-                }
-                batch.push(state.queue.pop_front().expect("front"));
-            }
-            batch
+            batch_of(&mut state.queue)
         };
         if batch.is_empty() {
             // **What a failed send left owed** goes again: a `feed_stored`,
@@ -2131,7 +2854,14 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
         .await
         {
             Ok(frames) => {
-                let failing = std::mem::take(&mut agent.state.lock().expect("state").failing);
+                let failing = {
+                    let mut state = agent.state.lock().expect("state");
+                    state.breaks -= batch
+                        .iter()
+                        .filter(|i| matches!(i, Item::Break(..)))
+                        .count();
+                    std::mem::take(&mut state.failing)
+                };
                 if failing {
                     tracing::info!("{}: the trace store takes writes again", agent.id);
                 }
@@ -2140,9 +2870,7 @@ async fn writer(catch: Catch, agent: Arc<Agent>) {
             Err(e) => {
                 let first = {
                     let mut state = agent.state.lock().expect("state");
-                    for item in batch.into_iter().rev() {
-                        state.queue.push_front(item);
-                    }
+                    put_back(&mut state.queue, batch);
                     !std::mem::replace(&mut state.failing, true)
                 };
                 if first {
@@ -2187,10 +2915,15 @@ async fn close_queued_drops(catch: &Catch, agent: &Agent) {
         tracing::warn!(
             "{}: run {} of feed {} was not dropped: the server stopped before its writer took the drop",
             agent.id,
-            ask.run_n,
-            ask.feed_id
+            ask.asked.run_n,
+            ask.asked.feed_id
         );
-        if let Err(e) = catch.inner.store.audit_outcome(&ask.first, false).await {
+        if let Err(e) = catch
+            .inner
+            .store
+            .audit_outcome(&ask.asked.first, false)
+            .await
+        {
             tracing::error!(
                 "{}: the drop's outcome could not be written: {e:#}",
                 agent.id
@@ -2216,19 +2949,15 @@ async fn take_drop(
     durable: &mut HashMap<PathBuf, u64>,
     files: &mut HashMap<PathBuf, tokio::fs::File>,
 ) {
-    let DropAsk {
+    let DropAsk { asked, answer } = ask;
+    let dropped = catch.inner.store.drop_run(&agent.id, &asked).await;
+    let Dropping {
         feed_id,
         run_n,
-        session_id,
         person,
         first,
-        answer,
-    } = ask;
-    let dropped = catch
-        .inner
-        .store
-        .drop_run(session_id, &person, &agent.id, &feed_id, run_n, &first)
-        .await;
+        ..
+    } = asked;
     let failed = match &dropped {
         Ok(Dropped::Done { .. }) => false,
         Ok(_) => true,
@@ -2296,6 +3025,41 @@ async fn take_drop(
         Err(e) => Err(e),
     };
     let _ = answer.send(done);
+}
+
+/// **The copy of the lines taken again goes once the catalog names the last
+/// of them** (Spec 7.11), here line `n` of the feed, or none where the commit
+/// held no line: the catalog is asked then. One that cannot be removed is
+/// tried again at the next commit, and at the next start.
+async fn again_named(catch: &Catch, agent: &Agent, feed_id: &str, n: Option<u64>) {
+    let again = agent.state.lock().expect("state").again.clone();
+    let Some((_, last)) = again.filter(|(feed, _)| feed == feed_id) else {
+        return;
+    };
+    let named = match n {
+        Some(n) => n,
+        None => match catch.inner.store.latest_feed(&agent.id).await {
+            Ok(feed) => feed
+                .filter(|f| f.feed_id == feed_id)
+                .map_or(0, |f| f.last_n),
+            Err(e) => {
+                tracing::warn!("{}: the feed's row could not be read: {e:#}", agent.id);
+                0
+            }
+        },
+    };
+    if named < last {
+        return;
+    }
+    let copy = folder(&catch.inner.cfg.dir, agent.id.as_str(), feed_id).join(AGAIN);
+    match tokio::fs::remove_file(&copy).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::error!(
+            "{}: {} is needed no more and could not be removed: {e}",
+            agent.id,
+            copy.display()
+        ),
+        _ => agent.state.lock().expect("state").again = None,
+    }
 }
 
 /// One batch: written, synced and committed, or on any failure every file
@@ -2429,17 +3193,33 @@ async fn write(
                                 // when the service sends it again. The first
                                 // append cuts the file back to it. A file
                                 // shorter than its row lost what it held past
-                                // its length, said at the start.
-                                let named = agent
-                                    .state
-                                    .lock()
-                                    .expect("state")
-                                    .feed
-                                    .as_ref()
-                                    .filter(|f| f.feed_id == feed_id)
-                                    .and_then(|f| f.lengths.get(file).copied())
-                                    .unwrap_or(0);
+                                // its length, said at the start. **The whole lines
+                                // that this cut would take are set aside
+                                // first**, and where they cannot be, the batch
+                                // fails and nothing is cut.
+                                // **The catalog itself is asked**, by the
+                                // batch's own feed, which may have been
+                                // followed by another since.
+                                let run = match file {
+                                    File::Feed => None,
+                                    File::Run(n) => Some(*n),
+                                };
+                                let named = catch.inner.store.stored_bytes(&feed_id, run).await?;
                                 let held = f.metadata().await?.len();
+                                if held > named {
+                                    let alerts = catch.inner.alerts.clone();
+                                    let (id, feed) = (agent.id.clone(), feed_id.clone());
+                                    let path = path.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        if holds_a_line(&path, named)? {
+                                            let folder = path.parent().unwrap_or(Path::new("."));
+                                            let files = [(path.as_path(), Some(named))];
+                                            keep_aside(&alerts, &id, &feed, folder, &files, true)?;
+                                        }
+                                        Ok::<_, std::io::Error>(())
+                                    })
+                                    .await??;
+                                }
                                 durable.insert(path.clone(), held.min(named));
                             }
                             files.insert(path.clone(), f);
@@ -2496,6 +3276,7 @@ async fn write(
                     }
                 }
                 Item::Break(_, b) => commit.breaks.push(b.clone()),
+                Item::Unkept(_, unkept) => commit.breaks.push(unkept.row()),
                 Item::Idle(_, next, at) => commit.idle = Some((*next, *at)),
                 Item::Feed { .. } | Item::Drop(_) => {}
             }
@@ -2526,6 +3307,7 @@ async fn write(
                     durable.insert(path.clone(), m.len());
                 }
             }
+            again_named(catch, agent, &feed_id, last_n.as_ref().map(|(n, _)| *n)).await;
             // **A run's file is closed at its `end`.**
             for item in batch {
                 if let Item::Line {
@@ -2563,5 +3345,60 @@ async fn write(
             }
             Err(e)
         }
+    }
+}
+
+#[cfg(test)]
+mod put_back_tests {
+    use super::*;
+
+    /// **A batch put back keeps one `idle` of a feed, and its count of breaks
+    /// word for word**, since its row may stand already: the newer count stays
+    /// by itself, and takes in what comes.
+    ///
+    /// Perturbations: in `put_back`, push every item of the batch to the front,
+    /// and the queue holds two `idle`s; do not mark the count tried, and the
+    /// next break changes the words of a row that may stand; go on past it in
+    /// `batch_of`, and a third count can come behind the two.
+    ///
+    /// conforms: web-the-catch-is-bounded-and-asks-again-alone
+    #[test]
+    fn a_batch_put_back_keeps_one_idle_and_its_count_word_for_word() {
+        let idle = |next| Item::Idle("tf-a".to_owned(), next, Utc::now());
+        let unkept = |count, first, kind, last| {
+            let of = Unkept {
+                count,
+                first,
+                kind,
+                last,
+                tried: false,
+            };
+            Item::Unkept("tf-a".to_owned(), of)
+        };
+        let mut queue = VecDeque::from([idle(9), unkept(2, 7, "twice", 8)]);
+        put_back(&mut queue, vec![idle(5), unkept(3, 4, "gone", 6)]);
+        let of = |unkept: &Unkept| (unkept.count, unkept.first, unkept.kind, unkept.last);
+        let [
+            Item::Unkept(_, before),
+            Item::Idle(_, next, _),
+            Item::Unkept(_, newer),
+        ] = queue.make_contiguous()
+        else {
+            panic!("the count that was tried, one idle and the newer count, in that order");
+        };
+        assert_eq!(*next, 9);
+        assert_eq!(of(before), (3, 4, "gone", 6));
+        assert_eq!(of(newer), (2, 7, "twice", 8));
+        let last = unkept_of(&mut queue, "tf-a").expect("the newer one takes the next");
+        assert_eq!(last.first, 7);
+
+        // The newer one is in no batch before the tried one landed.
+        let sizes = [batch_of(&mut queue).len(), batch_of(&mut queue).len()];
+        assert_eq!((sizes, queue.len()), ([1, 2], 0));
+
+        // With the tried one alone the next begins one of its own.
+        let mut queue = VecDeque::new();
+        put_back(&mut queue, vec![unkept(3, 4, "gone", 6)]);
+        assert!(unkept_of(&mut queue, "tf-a").is_none());
     }
 }

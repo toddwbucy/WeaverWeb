@@ -978,6 +978,49 @@ async fn slow_the_disables_commit(s: &Store, secs: f64) {
     .unwrap();
 }
 
+/// **An enrollment, a token or another write whose outcome is not known says
+/// so, and what to do** (Spec 2.13; issue #527): the token is shown nowhere,
+/// and the way that the words name gives another.
+///
+/// Perturbation: answer the server's failure for an unknown outcome, and
+/// nothing tells the admin that the person may stand.
+#[tokio::test]
+async fn a_token_whose_outcome_is_not_known_is_said_with_what_to_do() {
+    use crate::fault::UNKNOWN;
+    use crate::store::commit::FAIL_THE_READ_BACK;
+    use crate::surfaces::admin::{ENROLL_UNKNOWN, TOKEN_UNKNOWN};
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let (_, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let post = |kind: Option<&'static str>, uri: &'static str, body: String| {
+        if let Some(kind) = kind {
+            lose_the_commits_answer(kind);
+            FAIL_THE_READ_BACK.with(|f| f.set(Some(kind)));
+        }
+        send_as(&app, "POST", uri, Some(body), &session)
+    };
+    let failed = StatusCode::SERVICE_UNAVAILABLE;
+
+    let ask = form(&[("name", "cara")]);
+    let (status, _, said) = post(Some("person enroll"), "/admin/persons/enroll", ask).await;
+    assert_eq!((status, said.as_str()), (failed, ENROLL_UNKNOWN));
+    let cara = s.person("cara").await.unwrap().unwrap().person_id;
+
+    let ask = form(&[("person", &cara)]);
+    let (status, _, said) = post(Some("person token"), "/admin/persons/token", ask.clone()).await;
+    assert_eq!((status, said.as_str()), (failed, TOKEN_UNKNOWN));
+    let (status, _, page) = post(None, "/admin/persons/token", ask).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+
+    let v = version(s, &cara).await;
+    let ask = form(&[("person", &cara), ("version", &v)]);
+    let (status, _, said) = post(Some("person disable"), "/admin/persons/disable", ask).await;
+    assert_eq!((status, said.as_str()), (failed, UNKNOWN));
+}
+
 /// **A lost answer's read-back waits for the original transaction to
 /// end** (Spec 2.13): the disable's COMMIT is sent and the server gives up
 /// on its answer while the backend is still committing; the read-back takes
@@ -1029,8 +1072,8 @@ async fn a_lost_answers_read_back_waits_for_its_transaction_to_end() {
 }
 
 /// **Past the read-back's bound, the outcome is unknown and left
-/// unwritten**: the commit outlasts the bound, the write answers the
-/// server's failure with no outcome written, and once the commit completes
+/// unwritten**: the commit outlasts the bound, the write says
+/// so with no outcome written, and once the commit completes
 /// its own `ok` outcome stands, settling the act. The test waits for that
 /// outcome, within a bound, and not for a fixed time.
 #[tokio::test]
@@ -1058,11 +1101,7 @@ async fn past_the_read_backs_bound_the_outcome_is_left_unwritten() {
     )
     .await;
     crate::store::commit::READ_BACK_BOUND_FOR_TEST.with(|b| b.set(None));
-    assert_eq!(
-        status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "unknown: the server's failure"
-    );
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "said as unknown");
     let outcomes = || async {
         sqlx::query_as::<_, (i64, i64)>(
             "SELECT count(*) FILTER (WHERE outcome = 'ok'), \

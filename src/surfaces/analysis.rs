@@ -41,8 +41,10 @@ use crate::deadline;
 use crate::link::listener::Listener;
 use crate::marks::Marks;
 use crate::replay_ask::Replays;
+use crate::store::catch::{Looked, RunRow};
 use crate::store::program_messages::EITHER;
 use crate::store::{AgentId, Store};
+use crate::trace_facts::ReplayKind;
 
 /// **The pages drawn at once.** A page holds its answers while it reads them,
 /// each as large as the program may give, so this bounds the memory they take.
@@ -401,10 +403,11 @@ fn answered(status: StatusCode, html: askama::Result<String>) -> Response {
 }
 
 /// The page on which the talk goes on from the turn, where the agent's
-/// appliance takes that and the turn is not the conversation's first.
+/// appliance takes that and the turn is not the conversation's first. A run
+/// that was itself played on is told by its name, before its start is read.
 pub(super) fn play_on(seams: &Seams, id: &AgentId, run: &str, turn: &str) -> Option<String> {
     let takes = seams.asker.as_ref()?.takes_play_on(id) == Some(true);
-    takes
+    (takes && ReplayKind::named(run).is_none())
         .then(|| super::analysis_replaying::to_play_on(id, run, turn))
         .flatten()
 }
@@ -537,10 +540,14 @@ async fn marks_of(
     }
 }
 
-/// **How many turns of `run` are marked**, by whomever, or why that is not
+/// **How many turns of `runs` are marked**, by whomever, or why that is not
 /// known. The marks file alone says it, and an agent without a mark needs no
 /// program.
-pub(super) async fn turns_marked(seams: &Seams, id: &AgentId, run: &str) -> Result<usize, Failed> {
+pub(super) async fn turns_marked(
+    seams: &Seams,
+    id: &AgentId,
+    runs: &[&str],
+) -> Result<usize, Failed> {
     let read = async {
         let file = seams.marks.read(id).await?;
         let held = tokio::fs::metadata(file.path()).await?;
@@ -556,9 +563,157 @@ pub(super) async fn turns_marked(seams: &Seams, id: &AgentId, run: &str) -> Resu
         return Ok(0);
     }
     let all = every(seams, file.path()).await?;
-    let turns = all.iter().filter(|j| j.stands() && j.mark.run == run);
-    let turns: HashSet<&str> = turns.map(|j| j.mark.turn.as_str()).collect();
+    let turns = all
+        .iter()
+        .filter(|j| j.stands() && runs.contains(&j.mark.run.as_str()));
+    let turns: HashSet<_> = turns.map(|j| (&j.mark.run, &j.mark.turn)).collect();
     Ok(turns.len())
+}
+
+/// The conversations that [`stand_under`] looks among.
+const LOOKED: i64 = 200;
+
+/// **The later conversations that need a trace that is to go.**
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Later {
+    /// Their names, the oldest first.
+    pub names: Vec<String>,
+    /// Whether some were not looked at, past a bound.
+    pub unread: bool,
+}
+
+/// **Which later conversations stand under instructions whose words stand in
+/// `gone`** (Spec 7.13), by the program's own word: the first `identity` recall
+/// of a run names the runs whose words it opened under, and a replay asks for
+/// just those. The program's `runs_not_held` would not do: it is silent where
+/// another run handed over holds the same words. The newest are looked at first,
+/// up to [`COUNTED`] bytes. With no program here nothing can be replayed at all,
+/// so there is nothing to say.
+///
+/// `looked` takes all that this was read from, so that the drop sees what began
+/// since: also where the program gives no answer, which the person is told, and
+/// where there is none here, which nobody is told.
+pub(super) async fn stand_under(
+    store: &Store,
+    seams: &Seams,
+    id: &AgentId,
+    gone: &[(i32, RunRow)],
+    looked: &mut Option<Looked>,
+) -> Result<Later, Failed> {
+    #[derive(Deserialize)]
+    struct OfRun {
+        run: String,
+    }
+    #[derive(Deserialize)]
+    struct Between {
+        run: String,
+        step: Step,
+    }
+    #[derive(Deserialize)]
+    struct Step {
+        kind: String,
+        ask: Option<Ask>,
+        #[serde(default)]
+        returned: Vec<Named>,
+    }
+    #[derive(Deserialize)]
+    struct Ask {
+        verb: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Named {
+        run: Option<String>,
+    }
+    impl Step {
+        fn opens(&self) -> bool {
+            let verb = self.ask.as_ref().and_then(|ask| ask.verb.as_deref());
+            self.kind == "recall" && verb == Some("identity")
+        }
+    }
+    let of = |(place, row): &(i32, RunRow)| (*place, row.run_n);
+    let Some(oldest) = gone.iter().map(of).min() else {
+        return Ok(Later::default());
+    };
+    let goes: HashSet<_> = gone.iter().map(of).collect();
+    let rows = store.runs_newest(id, None, LOOKED).await.map_err(|e| {
+        tracing::error!("the later conversations could not be read: {e:#}");
+        Failed::Unread
+    })?;
+    let whole = rows.len() < LOOKED as usize || rows.last().is_some_and(|row| of(row) <= oldest);
+    let after = rows.last().filter(|_| !whole).map_or(oldest, of);
+    let mut seen = Looked {
+        after,
+        runs: goes.iter().map(|run| (*run, None)).collect(),
+    };
+    let (mut left, mut later) = (COUNTED, Later::default());
+    later.unread = !whole;
+    let mut stay = Vec::new();
+    for row in rows.into_iter().filter(|row| of(row) > oldest) {
+        if goes.contains(&of(&row)) {
+            continue;
+        }
+        let (at, last_n) = (of(&row), row.1.last_n);
+        // One that the program is not asked of may say it yet.
+        seen.runs.insert(at, Some(last_n));
+        match Conversation::of(row.1) {
+            Some(c) if c.committed <= left => {
+                left -= c.committed;
+                stay.push((at, c));
+            }
+            Some(_) => {
+                later.unread = true;
+                // The person is told that it was not looked at.
+                seen.runs.insert(at, None);
+            }
+            None => {}
+        }
+    }
+    if stay.is_empty() {
+        *looked = Some(seen);
+        return Ok(later);
+    }
+    let mut unanswered = seen.clone();
+    let of_stay = stay.iter().map(|(at, _)| (*at, None));
+    unanswered.runs.extend(of_stay);
+    *looked = Some(unanswered);
+    // The program reads a run after the run that landed before it.
+    let records = stay
+        .iter()
+        .rev()
+        .map(|(_, c)| c.record(&seams.trace_store, id));
+    let asked = seams
+        .program
+        .ask_of(&["chat"], records.collect(), &["--brief"], None);
+    let answer = match asked.await {
+        Err(Failed::NotHere) => return Ok(Later::default()),
+        answer => answer?,
+    };
+    let between = answer.of::<Between>("between")?;
+    let turns = answer.of::<OfRun>("exchange")?;
+    let mut settled: HashSet<String> = turns.into_iter().map(|turn| turn.run).collect();
+    let names: HashSet<&str> = gone
+        .iter()
+        .filter_map(|(_, row)| row.run_id.as_deref())
+        .collect();
+    let needs = |step: &Step| {
+        let mut runs = step
+            .returned
+            .iter()
+            .filter_map(|named| named.run.as_deref());
+        runs.any(|run| names.contains(run))
+    };
+    let mut opened = HashSet::new();
+    for line in between.into_iter().filter(|line| line.step.opens()) {
+        if opened.insert(line.run.clone()) && needs(&line.step) {
+            later.names.push(line.run);
+        }
+    }
+    settled.extend(opened);
+    for (at, _) in stay.iter().filter(|(_, c)| settled.contains(&c.run)) {
+        seen.runs.insert(*at, None);
+    }
+    *looked = Some(seen);
+    Ok(later)
 }
 
 /// **The marks of the agent's turns by the file alone**, not held to a trace.

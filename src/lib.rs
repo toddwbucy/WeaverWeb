@@ -248,6 +248,8 @@ mod staging_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod standing_tests;
 pub use weaver_link::state_value;
+/// The mark on the save point that a talk is played on from (Spec 7.13).
+pub(crate) mod play_mark;
 #[cfg(test)]
 mod stop_tests;
 pub mod store;

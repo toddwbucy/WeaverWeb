@@ -504,7 +504,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         silent: Default::default(),
         vain: Default::default(),
     };
-    tokio::spawn(packs.run());
+    tokio::spawn(packs.run(link.clone()));
 
     // **The instrument's surfaces are mounted on the store alone**, per
     // Spec section 6: a surface that renders what is kept reads the store

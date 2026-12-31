@@ -189,6 +189,18 @@ impl Listener {
         KeptBack::of(asked.answer().await?)
     }
 
+    /// **The server's mark on a save point that is no pack's yet**, under a
+    /// number of its own in the form of a pack's: a talk is played on from it.
+    pub(crate) async fn mark_for_server(
+        &self,
+        agent: &AgentId,
+        save_point: &str,
+        number: &str,
+    ) -> Result<KeptBack, VerbError> {
+        let ask = KeepAsk::Mark(of_pack(save_point, number));
+        self.keep_for_pack(agent, ask).await
+    }
+
     /// The server's own mark for a pack, or its lifting.
     async fn keep_for_pack(&self, agent: &AgentId, ask: KeepAsk) -> Result<KeptBack, VerbError> {
         KeptBack::of(self.keep_as_server(agent, ask, WAIT).await?)

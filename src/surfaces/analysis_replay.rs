@@ -23,6 +23,7 @@ use crate::conversations::{self, Conversation};
 use crate::link::frames::{Plane, VerbFault, VerbOutcome};
 use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
 use crate::link::replay_crossing::ReplayAsk;
+use crate::play_mark::{self, Held};
 use crate::replay_ask::{
     Again, Came, Named, Place, PlaysOn, Replays, Report, Sent, Stage, Stands, Step, Taken, Words,
 };
@@ -182,10 +183,23 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
     };
     let ours = report.clone();
     tokio::spawn(async move {
+        let held = match begin.holds().await {
+            Ok(held) => held,
+            Err(why) => {
+                step.send_replace(Step::Came(Stage::Unload, Came::Refused(why)));
+                return;
+            }
+        };
         let came = begin.run(admission, place, session, &step).await;
         let stage = step.borrow().stage();
+        let refused = matches!(came, Came::Refused(_));
+        // Before the agent is asked anything more, whose answer may not come.
+        // The lift itself is the server's own work's.
+        if let Some(mark) = held {
+            play_mark::begun(&begin.store, &begin.agent, &mark, !refused).await;
+        }
         // As after a load.
-        if begin.unloads && stage != Stage::Unload && matches!(came, Came::Refused(_)) {
+        if begin.unloads && stage != Stage::Unload && refused {
             let _ = begin.asker.verb(&begin.agent, "show").await;
         }
         let stands = matches!(came, Came::Stands { .. });
@@ -263,6 +277,25 @@ impl Begin {
 
     async fn hear(&self) -> Result<(), String> {
         hear(&self.asker, &self.agent).await
+    }
+
+    /// **The save point that the talk goes on from is marked before the unload**
+    /// (Spec 7.13), which could remove it. The mark's number, or none where
+    /// nothing is unloaded or the agent takes no mark; why nothing is begun
+    /// where the save point is gone or could not be marked now.
+    async fn holds(&self) -> Result<Option<String>, String> {
+        let digest = self.conversation.began_on();
+        let Some(digest) = digest.filter(|_| self.on.is_some() && self.unloads) else {
+            return Ok(None);
+        };
+        let (store, asker, by) = (&self.store, &self.asker, &self.by.person_id);
+        match play_mark::hold(store, asker, &self.agent, by, digest).await {
+            Ok(Held::Under(mark)) => Ok(Some(mark)),
+            Ok(Held::Not) => Ok(None),
+            Ok(Held::Gone) => Err(analysis_play_on::GONE.to_owned()),
+            Ok(Held::NotNow) => Err(analysis_play_on::NOT_HELD.to_owned()),
+            Err(e) => Err(unread(&self.agent, e)),
+        }
     }
 
     /// **The report of this press where its replay stands already**, or why

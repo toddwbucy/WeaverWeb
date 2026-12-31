@@ -107,8 +107,8 @@ pub(super) struct Pane {
 
 /// **The save points that may go at the end of the next clean unload** where the
 /// agent keeps its last `keep` states: the ones past them that nobody marked,
-/// the newest first, that unload's own counted among the kept. The agent counts several
-/// of the same state as one, which its list does not say, so fewer may go. Of a
+/// that unload's own counted among the kept. The agent counts several of the
+/// same state as one, which its list does not say, so fewer may go. Of a
 /// list that was cut these are the ones it names, and what it leaves out is
 /// older and goes before them.
 fn going<'a>(points: &'a [Point], row: &KeptRow, keep: u64) -> HashSet<&'a str> {

@@ -149,8 +149,9 @@ fn lacks(page: &str, said: &[&str]) {
 /// draws the agent's answer, or says in one sentence why it was not done.
 ///
 /// Perturbations: count a marked save point among those that go; leave the next
-/// unload's own out of the count; name the newest in place of the oldest; offer to lift a pack's mark; write no answer
-/// at the door; take the answer to another ask; let a cut list forget the marks
+/// unload's own out of the count; name the newest in place of the oldest, or
+/// none, in the list; offer to lift a pack's mark; write no answer at the door;
+/// take the answer to another ask; let a cut list forget the marks
 /// on what it leaves out; write no record beside the first; raise an alert for a
 /// mark that finds no room; or say that nothing changed where that is not known.
 ///

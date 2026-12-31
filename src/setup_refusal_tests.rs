@@ -160,6 +160,34 @@ async fn a_pick_past_a_full_queue_stays_on_the_adapter_page() {
     in_place(status, &headers, &body, words);
 }
 
+/// **A pick that may have landed is said so in the page's own notice**
+/// (Spec 2.13; issue #527), and not as one that failed.
+///
+/// Perturbation: in `refusal::on_the_page`, label by the status alone, and
+/// the notice says "failed".
+#[tokio::test]
+async fn a_pick_whose_outcome_is_not_known_is_not_said_to_have_failed() {
+    use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer};
+    let Some((rig, _fake, _base, _cache)) = rig_boxed(true, Arc::new(Kept)).await else {
+        return;
+    };
+    let (ada, setup) = setup_of(&rig, "karl").await;
+    lose_the_commits_answer("setup pick");
+    FAIL_THE_READ_BACK.with(|f| f.set(Some("setup pick")));
+    let version = version_of(rig.store(), &setup).await;
+    let ask = pick(
+        &version,
+        "decoder",
+        "org/split",
+        "m-00001-of-00002.gguf",
+        None,
+    );
+    let (status, headers, body) =
+        send_htmx(&rig.app, &format!("/setup/{setup}/models"), ask, &ada).await;
+    in_place(status, &headers, &body, crate::fault::UNKNOWN);
+    assert!(body.contains(">not known</span>"), "{body}");
+}
+
 /// **The drop refused** with no adapter picked: the Adapter page again,
 /// its notice; to htmx, the notice alone.
 #[tokio::test]

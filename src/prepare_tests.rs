@@ -278,6 +278,28 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     );
 }
 
+/// **An entry whose write may have landed is said above the forms**, and
+/// what the person typed stays in them (Spec 2.13; issue #527).
+///
+/// Perturbation: in `Fault::saying`, name no place for the words, and they
+/// come in place of the entries' box.
+#[tokio::test]
+async fn a_declaration_whose_outcome_is_not_known_leaves_the_forms() {
+    use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer};
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let declare_at = format!("/agents/{}/prepare/entries", o.karl);
+    let kind = crate::store::state::DECLARE;
+    lose_the_commits_answer(kind);
+    FAIL_THE_READ_BACK.with(|f| f.set(Some(kind)));
+    let body = "key=greeting&sentence=The+first+line+said.&shape=text";
+    let (status, headers, said) = htmx(&o.rig.app, &declare_at, body, &o.bea_session).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{said}");
+    assert_eq!(headers["hx-reswap"], "afterbegin");
+    assert_eq!(said, crate::fault::UNKNOWN);
+}
+
 /// **Declaring, revising and retiring answer in the entries' box** (Spec
 /// 6.4): each through htmx answers the box alone with its outcome, and a
 /// plain post the whole page; each landed write has its first record and

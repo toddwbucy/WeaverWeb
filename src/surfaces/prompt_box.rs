@@ -966,11 +966,13 @@ async fn in_place(
         return answer;
     }
     let status = answer.status();
+    let not_known = crate::fault::not_known(&answer);
     let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
         Ok(words) => String::from_utf8_lossy(&words).into_owned(),
         Err(_) => "the answer could not be read".to_owned(),
     };
-    let said = if status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE {
+    let failed = status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE;
+    let said = if not_known || failed {
         format!("{NOT_CONFIRMED_SAID} ({} {words})", status.as_u16())
     } else {
         format!("{REFUSED_SAID} ({}): {words}", status.as_u16())

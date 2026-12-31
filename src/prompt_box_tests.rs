@@ -905,6 +905,32 @@ async fn htmx_post(
     (status, decoded(std::str::from_utf8(&bytes).unwrap()))
 }
 
+/// **A save that may have landed is not said to be refused** (Spec 2.13;
+/// issue #527): the box says that it is not confirmed, and keeps the text.
+///
+/// Perturbation: in `prompt_box::in_place`, read the status alone, and the
+/// box says "Refused".
+#[tokio::test]
+async fn a_save_whose_outcome_is_not_known_is_not_confirmed() {
+    use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer};
+    use crate::surfaces::prompt_box::{NOT_CONFIRMED_SAID, REFUSED_SAID};
+    let Some(older) = operated_saying(&CEILING, &[]).await else {
+        return;
+    };
+    set_state(&older, "unloaded").await;
+    let kind = crate::store::system_prompt::ACTION;
+    lose_the_commits_answer(kind);
+    FAIL_THE_READ_BACK.with(|f| f.set(Some(kind)));
+    let uri = format!("/agents/{}/prepare/prompt/save", older.karl);
+    let body = "prompt=Be+brief.&base=0".to_owned();
+    let (status, page) = htmx_post(&older.rig.app, &uri, body, &older.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let said = format!("{NOT_CONFIRMED_SAID} (503 {})", crate::fault::UNKNOWN);
+    assert!(page.contains(&said), "{page}");
+    assert!(!page.contains(REFUSED_SAID), "{page}");
+    assert!(page.contains("Be brief."), "{page}");
+}
+
 /// **Each write answers in the box where htmx posted it** (Spec 6.4; the
 /// operator's walk of 2026-12-10, which found Save leading to a page of its
 /// own): Save, Install prompt and Restore each post through htmx into

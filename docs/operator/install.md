@@ -362,6 +362,20 @@ lays the default one; a folder `model_cache` names is yours to make.
 The catalog names no path, so a store moves by a systems step: stop the server, move the
 folder, set or unset its setting in the config, and start the server.
 
+### Putting a new release on
+
+Weaver Web holds the only copy of every trace. In a release without the mend of issue #644, a
+restart of Weaver Web, a trace store that refuses writes and a restart of the agent's appliance
+can, all three together, cut a stored file to nothing. So, in this order:
+
+1. See that no agent has an open alert "trace store refuses writes". Where one stands, mend the
+   disk first and wait for "the trace store takes writes again" in the server's log. Until then
+   restart neither the appliance nor its admin service.
+2. See that the disk that holds the trace store has room.
+3. Unload the agents. Their runs have then ended, and no run's file is open.
+4. Take a backup, as above, and put the new release on.
+5. Load each agent once before its appliance is restarted.
+
 ### Upgrading an install made before these defaults
 
 Before the operator's ruling of 2026-12-22, `model_cache` and `trace_store` had no default.

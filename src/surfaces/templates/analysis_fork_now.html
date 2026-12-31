@@ -1,12 +1,18 @@
 {#- What moves on the Analysis tab, read again (Spec 6.7): each part takes the
-    place of the one that stands, and one that is over goes. -#}
+    place of the one that stands, and one that is over goes. A page whose box
+    takes messages keeps it. -#}
+{%- if goes %}
+{% include "analysis_fork_late.html" %}
+{%- else %}
 {{ side|safe }}
+{%- endif %}
 {{ foot|safe }}
+{{ on|safe }}
 {%- match pane %}
 {%- when Some with (pane) %}
 {% include "analysis_pane.html" %}
 {%- when None %}
-{%- if !own %}
+{%- if !own && !goes %}
 <div id="look-new" hx-swap-oob="delete"></div>
 {%- endif %}
 {%- endmatch %}
@@ -14,5 +20,7 @@
 {%- when Some with (t) %}
 {% include "analysis_row.html" %}
 {%- when None %}
+{%- if !goes %}
 <a id="look-fork" hx-swap-oob="delete"></a>
+{%- endif %}
 {%- endmatch %}

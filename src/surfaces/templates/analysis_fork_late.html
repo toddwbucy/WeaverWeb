@@ -1,0 +1,3 @@
+{#- What still comes of a fork whose box takes messages already (Spec 6.7): it is
+    asked for from here, so that no answer draws the box and its words anew. -#}
+<div id="look-late"{% if let Some(again) = again %} hx-get="{{ again }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>{% if let Some(told) = told %}<p class="goes" role="status">{{ told }}</p>{% endif %}</div>

@@ -39,7 +39,7 @@
 </section>
 <section aria-labelledby="look-turn">
   <h2 id="look-turn">{% if let Some(heading) = heading %}{{ heading }}{% else %}No turn is open{% endif %}</h2>
-  <div class="bench-box" tabindex="0" role="region" aria-labelledby="look-turn">
+  <div class="bench-box" id="look-middle" tabindex="0" role="region" aria-labelledby="look-turn">
     {%- for line in said %}
     <p>{{ line }}</p>
     {%- endfor %}
@@ -47,6 +47,7 @@
     {%- for pane in panes %}
     {% include "analysis_pane.html" %}
     {%- endfor %}
+    {{ on|safe }}
     </div>
   </div>
 </section>
@@ -73,4 +74,5 @@
   </div>
 </div>
 <script src="/assets/surfaces/analysis.js" defer></script>
+<script type="module" src="/assets/surfaces/chat.js"></script>
 {% endblock %}

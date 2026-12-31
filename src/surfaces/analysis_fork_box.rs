@@ -13,7 +13,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use tokio::time::Instant;
@@ -42,6 +42,7 @@ use crate::replay_stream::TOOLS_SAID;
 use crate::store::{AgentId, Store};
 use crate::trace_facts::ReplayKind;
 
+const GO_ON: &str = "Go on in the fork";
 const HEADING: &str = "From here, try this instead";
 const REPLAY: &str = "Replay it as it was";
 const TRY: &str = "Try it";
@@ -53,6 +54,11 @@ const END: &str = "End this talk and load the agent again";
 /// What is said beside a fork of the turns that were fed for it. **The new answer
 /// stands beside it**, so the line names what it is about.
 const EARLIER: &str = "The earlier turns came out word for word.";
+
+/// For how many minutes a page asks for a trace of which nothing comes.
+const LATE_MINUTES: i64 = 5;
+/// What a page says that keeps its box once its fork is over.
+const NOT_HERE: &str = "This fork is over, so a message from here is not sent. Load this page again to see how the agent stands.";
 
 const NOTHING_ASKED: &str =
     "The model was not asked anything here, so there is nothing to replay and nothing to try anew.";
@@ -120,6 +126,24 @@ pub(super) struct Moves {
 }
 
 impl Moves {
+    /// **The way back where nothing stands**: a load after a replay may fail, and
+    /// leaves the agent unloaded.
+    fn unloaded() -> Moves {
+        Moves {
+            source: None,
+            fork: false,
+            run: None,
+            talks: false,
+            line: String::new(),
+            failed: false,
+            back: Some(LOAD),
+            foot: "The agent is unloaded. It takes messages once it is loaded again.",
+            polls: false,
+            shown: replaying::token(&Named::None),
+            report: None,
+        }
+    }
+
     pub fn of(seams: &Seams, asker: &Listener, id: &AgentId) -> Option<Moves> {
         let seen = asker.replays_seen().borrow().get(id).cloned();
         let stands = seen.as_ref().map_or(Named::None, |s| s.replay.clone());
@@ -313,6 +337,33 @@ struct ForkBox {
     said: Vec<String>,
     line: Option<(String, bool)>,
     link: Option<(&'static str, String)>,
+    /// The fork takes messages here.
+    goes: Option<Goes>,
+    /// Its composer can be typed in, so no answer draws it anew.
+    keeps: bool,
+    /// What a page that keeps its composer is told beside it.
+    told: Option<String>,
+}
+
+/// **The place where a person goes on in the fork** (Spec 6.7): Talk's own
+/// composer, whose message is for this fork alone.
+struct Goes {
+    agent: String,
+    run: String,
+    /// Words that the agent never got, for the one who wrote them.
+    words: String,
+    /// Why this person sends nothing here.
+    not: Option<&'static str>,
+}
+
+/// **The places of the talk in the middle column**: the turns that are placed
+/// here, a turn that is held, and what a press of Stop came to.
+#[derive(Template)]
+#[template(path = "analysis_go_on.html")]
+struct GoOn<'a> {
+    /// None while no fork takes messages, and then the place is empty.
+    agent: Option<&'a str>,
+    swapped: bool,
 }
 
 /// **The foot's own part**: what stands on the agent, and the way back.
@@ -324,6 +375,8 @@ struct Foot<'a> {
     moves: Option<&'a Moves>,
     /// Why the person cannot take the way back.
     not: Option<&'static str>,
+    /// The Stop, where the fork that takes messages is the open turn's.
+    stop: String,
     swapped: bool,
 }
 
@@ -334,10 +387,17 @@ struct Foot<'a> {
 struct Now {
     side: String,
     foot: String,
+    /// The places of the talk, where the page has none yet.
+    on: String,
     pane: Option<Pane>,
     t: Option<TurnRow>,
     /// The page is the fork's own, whose turn is not the new side of another.
     own: bool,
+    /// The page's box takes messages, so it stays, and `again` is where the
+    /// rest is asked for.
+    goes: bool,
+    again: Option<String>,
+    told: Option<String>,
     swapped: bool,
 }
 
@@ -346,6 +406,11 @@ struct Now {
 pub(super) struct Drawn {
     pub side: String,
     pub foot: String,
+    /// The places of the talk in the middle column.
+    pub on: String,
+    /// Where what moves is read again.
+    again: Option<String>,
+    told: Option<String>,
     /// The new side of the pair, and the time that the old one began.
     pub new: Option<Pane>,
     pub row: Option<TurnRow>,
@@ -369,6 +434,17 @@ pub(super) struct Here<'a> {
     pub of: Of,
     pub conversation: &'a Conversation,
     pub exchange: &'a Exchange,
+    pub has: Has,
+}
+
+/// **What the page has already**, which no later answer takes from it: the places
+/// of the talk, the composer with what is typed in it, and whether it asked long
+/// enough for what still comes.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Has {
+    on: bool,
+    goes: bool,
+    late: bool,
 }
 
 struct Reader<'a> {
@@ -406,16 +482,24 @@ pub(super) async fn drawn(
     let granted = store.verbs_on(person, id).await?;
     let nowhere = Of::default();
     let of = here.map_or(&nowhere, |here| &here.of);
-    let foot = reader.foot(of, moves.as_ref(), &granted, &row, swapped)?;
+    let foot = reader
+        .foot(of, moves.as_ref(), &granted, &row, swapped)
+        .await?;
+    let ours = moves.as_ref().filter(|moves| moves.is_of(of));
+    let on = GoOn {
+        agent: ours.filter(|moves| moves.talks).map(|_| id.as_str()),
+        swapped,
+    };
+    let on = on.render()?;
     let Some(here) = here else {
         return Ok(Drawn {
             foot,
+            on,
             ..Drawn::default()
         });
     };
     // Before the trace is read, so that what lands meanwhile is found again.
     let seen = seen(store, id, moves.as_ref(), of).await?;
-    let ours = moves.as_ref().filter(|moves| moves.is_of(of));
     let making = ours.filter(|moves| moves.makes_a_fork() && !of.is_fork());
     let (new, over) = match making {
         Some(moves) => reader.new_side(here, moves).await?,
@@ -423,28 +507,65 @@ pub(super) async fn drawn(
     };
     // One that gives refused words back is not read again, so that they stay.
     let holds = refused.as_ref().is_some_and(|r| r.words.is_some());
-    let polls = moves.as_ref().is_some_and(|m| m.polls) || over == Some(false);
     let mut shape = reader
         .shape(here, moves.as_ref(), (&granted, &row), refused)
         .await?;
-    if polls && !holds {
-        shape.again = Some(again(id, of, &seen));
+    if let Some(moves) = ours.filter(|moves| moves.talks && !moves.polls && !holds) {
+        // Its trace tells the turn that left it, so an earlier message that
+        // went nowhere is over.
+        let told = new.as_ref().is_some_and(|new| new.turn.asked.is_some());
+        let went_on = of.is_fork() || told;
+        reader
+            .goes_on(&mut shape, moves, went_on, &granted, &row)
+            .await?;
+    }
+    let goes = shape.goes.as_ref();
+    shape.keeps = goes.is_some_and(|goes| goes.not.is_none());
+    let down = goes.is_some_and(|goes| goes.not == Some(super::cycle::TALK_NOT_CONNECTED));
+    let has = Has {
+        on: here.has.on || ours.is_some_and(|moves| moves.talks),
+        goes: here.has.goes || shape.keeps,
+        late: here.has.late && shape.keeps,
+    };
+    shape.told = if has.late {
+        let said = format!(
+            "Nothing came of the fork's trace for {LATE_MINUTES} minutes. Load this page again to look for it."
+        );
+        Some(said)
+    } else {
+        (here.has.goes && shape.goes.is_none()).then(|| NOT_HERE.to_owned())
+    };
+    let polls = moves.as_ref().is_some_and(|m| m.polls) || over == Some(false) || down;
+    if polls && !holds && !has.late {
+        shape.again = Some(again(id, of, &seen, has));
     }
     Ok(Drawn {
         side: shape.render()?,
+        again: shape.again.clone(),
+        told: shape.told.clone(),
         foot,
+        on,
         row: making.map(|moves| reader.row(of, moves, new.as_ref().filter(|_| over == Some(true)))),
         run: making.and_then(|moves| moves.run.clone()),
         new,
     })
 }
 
-fn again(id: &AgentId, of: &Of, seen: &str) -> String {
+/// Where it is read again, and what the page has by then: the places of the
+/// talk, and the composer, whose words no answer takes away. A page with a
+/// composer may wait for a trace that never comes, so it is told until when it
+/// asks.
+fn again(id: &AgentId, of: &Of, seen: &str, has: Has) -> String {
+    let until = Utc::now() + TimeDelta::minutes(LATE_MINUTES);
+    let until = has.goes.then(|| until.timestamp().to_string());
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("run", &of.run)
         .append_pair("turn", &of.turn)
         .extend_pairs(of.cut.as_ref().map(|cut| ("cut", cut)))
         .append_pair("seen", seen)
+        .append_pair("on", if has.on { "true" } else { "false" })
+        .append_pair("goes", if has.goes { "true" } else { "false" })
+        .extend_pairs(until.map(|until| ("until", until)))
         .finish();
     format!("/workbench/analysis/{id}/fork/now?{query}")
 }
@@ -457,14 +578,19 @@ async fn seen(
     moves: Option<&Moves>,
     of: &Of,
 ) -> anyhow::Result<String> {
-    let run = moves.filter(|moves| moves.talks && moves.is_of(of) && !of.is_fork());
+    let ours = moves.filter(|moves| moves.talks && moves.is_of(of));
+    let gate = match ours {
+        Some(_) => store.agent(id).await?.is_some_and(|a| a.gate.connected),
+        None => false,
+    };
+    let run = ours.filter(|_| !of.is_fork());
     let fork = match run.and_then(|moves| moves.run.as_ref()) {
         Some(run) => conversations::fork_called(store, id, run).await?,
         None => None,
     };
     let bytes = fork.map_or(0, |fork| fork.trace.committed);
     let of = moves.map(|m| (&m.line, m.back, m.polls, &m.shown, &m.source));
-    let of = format!("{of:?} {bytes}");
+    let of = format!("{of:?} {bytes} {gate}");
     Ok(crate::link::admin_service::sha256_hex(of.as_bytes())[..16].to_owned())
 }
 
@@ -483,7 +609,7 @@ impl ForkBox {
 }
 
 impl Reader<'_> {
-    fn foot(
+    async fn foot(
         &self,
         of: &Of,
         moves: Option<&Moves>,
@@ -491,16 +617,64 @@ impl Reader<'_> {
         row: &Agent,
         swapped: bool,
     ) -> anyhow::Result<String> {
+        let stop = match moves.is_some_and(|moves| moves.talks && moves.is_of(of)) {
+            true => super::talk::stop_of_fork(self.store, self.asker, self.person, row).await?,
+            false => String::new(),
+        };
+        // Where nothing stands there is nothing to unload.
+        let unloads = moves.is_some();
+        // For the one who can load it alone, since the keys stand here else.
+        let down = moves.is_none() && row.load_state.as_deref() == Some("unloaded");
+        let down = down && replaying::may_load(granted, row, false).is_none();
+        let down = down.then(Moves::unloaded);
+        let moves = moves.or(down.as_ref());
         let foot = Foot {
+            stop,
             to: format!("/workbench/analysis/{}/fork", self.id),
             of,
             moves,
             not: moves
                 .and_then(|moves| moves.back)
-                .and_then(|_| replaying::may_load(granted, row, true)),
+                .and_then(|_| replaying::may_load(granted, row, unloads)),
             swapped,
         };
         Ok(foot.render()?)
+    }
+
+    /// **The box takes the next message**, once the first one is done with. Where
+    /// the talk `went_on` since, what became of that one is no news.
+    async fn goes_on(
+        &self,
+        shape: &mut ForkBox,
+        moves: &Moves,
+        went_on: bool,
+        granted: &BTreeSet<String>,
+        row: &Agent,
+    ) -> anyhow::Result<()> {
+        let Some(run) = &moves.run else {
+            return Ok(());
+        };
+        let on = moves.report.as_ref().and_then(|r| r.on.as_ref());
+        let failed = on.is_some_and(|on| matches!(*on.sent.borrow(), Sent::Failed(_)));
+        let unsent = moves.words(self.person).filter(|_| failed && !went_on);
+        if went_on {
+            shape.line = Some((format!("{EARLIER} {TOOLS_SAID}"), false));
+        }
+        let turns = granted.contains("turn");
+        shape.heading = GO_ON;
+        shape.words = None;
+        shape.goes = Some(Goes {
+            agent: self.id.to_string(),
+            run: run.clone(),
+            words: unsent.unwrap_or_default().to_owned(),
+            not: super::cycle::talk_said(row.admin_alone(), turns, row.gate.connected),
+        });
+        let shared = self.store.shared_turn().await?;
+        shape.small = shared
+            .iter()
+            .any(|agent| agent == self.id.as_str())
+            .then_some("Others talk with this agent too, in the same conversation.");
+        Ok(())
     }
 
     /// The box as it stands.
@@ -518,13 +692,11 @@ impl Reader<'_> {
             heading: HEADING,
             ..ForkBox::default()
         };
-        let talk = || format!("/workbench/talk/{}", self.id);
         if of.is_fork() {
-            shape.heading = "Go on in the fork";
+            shape.heading = GO_ON;
             match moves.filter(|moves| moves.is_of(of)) {
                 Some(moves) => {
                     shape.line = Some((moves.line.clone(), moves.failed));
-                    shape.link = moves.talks.then(|| ("Go on in Talk", talk()));
                 }
                 None => shape.said.push(FORK_OVER.to_owned()),
             }
@@ -558,7 +730,6 @@ impl Reader<'_> {
             };
             shape.words = words.map(plain).map(|words| (words.clone(), words));
             shape.line = Some((moves.line.clone(), moves.failed));
-            shape.link = moves.talks.then(|| ("Go on in Talk", talk()));
             shape.not_taken(refused);
             return Ok(shape);
         }
@@ -823,6 +994,14 @@ struct Look {
     turn: String,
     cut: Option<String>,
     seen: Option<String>,
+    /// The page has the places of the talk already.
+    #[serde(default)]
+    on: bool,
+    /// It has the composer too.
+    #[serde(default)]
+    goes: bool,
+    /// Until when it asks where nothing comes, in seconds of the epoch.
+    until: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -904,7 +1083,10 @@ async fn again_drawn(
         leaves_out: false,
     };
     let moves = Moves::of(seams, page.asker(), id);
-    if ask.seen == Some(seen(store, id, moves.as_ref(), &of).await?) {
+    let same = ask.seen == Some(seen(store, id, moves.as_ref(), &of).await?);
+    let past = |until| Utc::now().timestamp() > until;
+    let late = same && ask.until.is_some_and(past);
+    if same && !late {
         return Ok(None);
     }
     let place = deadline::before(seams.pages.acquire(), Instant::now() + WAITS).await;
@@ -931,11 +1113,20 @@ async fn again_drawn(
         of: Of::new(&of.run, &turns, at),
         conversation: &conversation,
         exchange: &turns[at],
+        has: Has {
+            on: ask.on,
+            goes: ask.goes,
+            late,
+        },
     };
     let drawn = drawn(store, seams, id, person, Some(&here), None, true).await?;
     let now = Now {
         side: drawn.side,
         foot: drawn.foot,
+        on: if ask.on { String::new() } else { drawn.on },
+        goes: ask.goes,
+        again: drawn.again,
+        told: drawn.told,
         pane: drawn.new,
         t: drawn.row,
         own: here.of.is_fork(),

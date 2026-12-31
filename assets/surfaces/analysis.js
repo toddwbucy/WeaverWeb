@@ -10,13 +10,30 @@
 //
 // The button of the fork's box says what it does by the words that stand there, and the reason
 // beside it is the one for that. What the server takes the press for, it reads from the words
-// itself. This module sends nothing itself and keeps nothing.
+// itself. Where the fork takes messages the box is Talk's composer, which htmx sends and chat.js
+// draws. This module sends nothing itself and keeps nothing.
 "use strict";
 (() => {
   const open = document.querySelector(".turn-pick.here");
   open?.scrollIntoView({ block: "nearest" });
   // The fork stands under the turn that it left where the page has no room beside it.
   document.querySelector(".pair > :last-child")?.scrollIntoView({ block: "nearest" });
+
+  // What is said in the fork from here on stands at the end of the middle column, which stays there
+  // once a message is sent, until the person scrolls back.
+  const middle = document.getElementById("look-middle");
+  let follows = false;
+  middle?.addEventListener("scroll", () => {
+    follows &&= middle.scrollHeight - middle.scrollTop - middle.clientHeight < 40;
+  });
+  document.addEventListener("htmx:beforeRequest", (event) => {
+    if (event.detail?.elt?.matches?.("#look-fork-box .chat-compose, #talk-now form")) follows = true;
+  });
+  if (middle) {
+    new MutationObserver(() => {
+      if (follows) middle.scrollTop = middle.scrollHeight;
+    }).observe(middle, { childList: true, subtree: true });
+  }
 
   const plain = (text) => text.replaceAll("\r\n", "\n");
   const says = () => {

@@ -215,7 +215,7 @@ async fn the_chats_module_draws_words_as_text_and_keeps_nothing() {
         .collect::<Vec<_>>()
         .join("\n");
     // The words sent are the field's as the turn leaves, drawn as text.
-    assert!(code.contains("    sent = field.value;"), "{code}");
+    assert!(code.contains("  sent = field.value;"), "{code}");
     assert!(code.contains("words.textContent = sent;"), "{code}");
     // The field cleared on a 2xx alone, while it still holds the words
     // sent (CodeRabbit on #449: a draft typed in flight stays), and the

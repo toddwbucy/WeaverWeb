@@ -88,7 +88,7 @@ async fn taken(o: &mut Operated) -> String {
 }
 
 /// The agent says how it stands, once it is asked after a load.
-async fn says_state(o: &mut Operated, state: &str) {
+pub(crate) async fn says_state(o: &mut Operated, state: &str) {
     let state = json!({"kind": "state", "state": state, "replay": null});
     answers(o, "show", state, 0).await;
 }
@@ -150,7 +150,7 @@ async fn until(o: &Operated, words: &str) -> String {
 }
 
 /// The next frame asks `verb`, and the agent answers it.
-async fn answers(o: &mut Operated, verb: &str, said: Value, exit: i32) {
+pub(crate) async fn answers(o: &mut Operated, verb: &str, said: Value, exit: i32) {
     match next(o).await {
         ToClient::Verb { id, verb: of, .. } if of == verb => {
             says(o, id, Ok(answer(verb, said, exit))).await;

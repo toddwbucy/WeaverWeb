@@ -32,7 +32,14 @@ fn landed(o: &Operated, seq: u64, turn: &str, kind: &str, payload: Value) {
 }
 
 /// One of the run `run`, naming a turn or none.
-fn landed_in(o: &Operated, run: &str, seq: u64, turn: Option<&str>, kind: &str, payload: Value) {
+pub(crate) fn landed_in(
+    o: &Operated,
+    run: &str,
+    seq: u64,
+    turn: Option<&str>,
+    kind: &str,
+    payload: Value,
+) {
     let line = json!({"session": "s", "run": run, "turn": turn, "sequence": seq.to_string(),
                       "kind": kind, "wall_ms": 1_798_480_800_000_i64, "payload": payload});
     let event = parse_line(seq, &line.to_string());
@@ -153,7 +160,7 @@ async fn read_at(o: &Operated, uri: &str) -> Answered {
 }
 
 /// The gate's close of `turn` in `run`.
-async fn gate_closes(
+pub(crate) async fn gate_closes(
     gate: &mut Connector,
     id: u64,
     (run, turn): (&str, &str),

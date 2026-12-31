@@ -10,37 +10,46 @@
 // inline script.
 const NO_ANSWER =
   "No answer came back for this turn. It may have reached the agent: the live trace on the agent's page shows what arrived.";
-const log = document.getElementById("chat-log");
-const form = document.querySelector("form.chat-compose");
-if (log && form) {
-  const field = form.querySelector("textarea");
-  let sent = "";
-  form.addEventListener("htmx:beforeRequest", () => {
-    sent = field.value;
-    const turn = document.createElement("p");
-    turn.className = "chat-turn";
-    const who = document.createElement("b");
-    who.textContent = "you";
-    const words = document.createElement("span");
-    words.textContent = sent;
-    turn.append(who, " ", words);
-    log.append(turn);
-  });
-  form.addEventListener("htmx:afterRequest", (event) => {
-    const status = event.detail.xhr ? event.detail.xhr.status : 0;
-    if (status >= 200 && status < 300) {
-      if (field.value === sent) {
-        field.value = "";
-      }
-    } else if (event.detail.successful !== true) {
-      const none = document.createElement("p");
-      none.className = "note";
-      none.setAttribute("role", "status");
-      none.textContent = NO_ANSWER;
-      log.append(none);
+// The form and its log may come after the page, as they do on the Analysis tab,
+// so both are looked up as a turn leaves.
+let sent = "";
+const placed = (event) => {
+  const form = event.detail?.elt;
+  const log = document.getElementById("chat-log");
+  const field = form?.matches?.("form.chat-compose") && form.querySelector("textarea");
+  return log && field ? { log, field } : null;
+};
+document.body.addEventListener("htmx:beforeRequest", (event) => {
+  const { log, field } = placed(event) ?? {};
+  if (!log) return;
+  sent = field.value;
+  const turn = document.createElement("p");
+  turn.className = "chat-turn";
+  const who = document.createElement("b");
+  who.textContent = "you";
+  const words = document.createElement("span");
+  words.textContent = sent;
+  turn.append(who, " ", words);
+  log.append(turn);
+});
+document.body.addEventListener("htmx:afterRequest", (event) => {
+  const { log, field } = placed(event) ?? {};
+  if (!log) return;
+  const status = event.detail.xhr ? event.detail.xhr.status : 0;
+  if (status >= 200 && status < 300) {
+    if (field.value === sent) {
+      field.value = "";
+      // Words that the page itself put there are sent now too.
+      field.defaultValue = "";
     }
-  });
-}
+  } else if (event.detail.successful !== true) {
+    const none = document.createElement("p");
+    none.className = "note";
+    none.setAttribute("role", "status");
+    none.textContent = NO_ANSWER;
+    log.append(none);
+  }
+});
 // A held turn's deadline (Spec 6.3, s107c): each second, the time left is
 // drawn beside the deadline's text, as text, from the harness's wall clock
 // and so approximate; past it, the hold has lapsed. The panel is re-fetched

@@ -268,7 +268,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
                       Path(agent): Path<String>,
                       Form(placed): Form<TurnAsk>| {
                     let seams = turn_seams.clone();
-                    let asking = Asking::turn(placed.text, placed.run);
+                    let asking = Asking::turn(placed.text, placed.run, placed.alone);
                     async move { act(store, &seams, headers, agent, asking).await }
                 },
             ),
@@ -1551,6 +1551,9 @@ struct TurnAsk {
     /// The run of the talk that the page showed, empty where it knew none.
     #[serde(default)]
     run: String,
+    /// The page shows that talk alone, a fork on the Analysis tab.
+    #[serde(default)]
+    alone: bool,
 }
 
 /// **What a page's form carries of the talk that it shows** (Spec 6.6): the run
@@ -1564,16 +1567,19 @@ struct RunNow {
 }
 
 /// What the page asks: a verb, or a turn's text and the run of the talk that
-/// the page showed, where it named one.
+/// the page showed, where it named one, and whether it shows that one alone.
 pub(super) enum Asking {
     Verb(String),
-    Turn(String, Option<String>),
+    Turn(String, Option<String>, bool),
 }
+
+/// Why a message for a fork went nowhere, once another talk stands.
+const FORK_IS_OVER: &str = "Your message was not sent. This fork is over, and the agent is in another talk now. Load this page again to see how it stands.";
 
 impl Asking {
     /// A turn as a page's form holds it.
-    pub(super) fn turn(text: String, run: String) -> Asking {
-        Asking::Turn(text, Some(run).filter(|run| !run.is_empty()))
+    pub(super) fn turn(text: String, run: String, alone: bool) -> Asking {
+        Asking::Turn(text, Some(run).filter(|run| !run.is_empty()), alone)
     }
 }
 
@@ -1953,13 +1959,13 @@ pub(super) async fn asked(
                 "not a lifecycle verb".to_owned(),
             ));
         }
-        Asking::Turn(text, _) if text.trim().is_empty() => {
+        Asking::Turn(text, ..) if text.trim().is_empty() => {
             return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "a turn needs its text".to_owned(),
             ));
         }
-        Asking::Turn(text, _) if !fits_the_line(text) => {
+        Asking::Turn(text, ..) if !fits_the_line(text) => {
             return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "the turn is longer than the gate's line bound".to_owned(),
@@ -2009,21 +2015,30 @@ pub(super) async fn asked(
         }
     }
     let asker = Asker::session(session.session_id, session.person_id.clone());
+    let alone = matches!(asking, Asking::Turn(_, _, true));
     let mut meant = None;
     let act = match asking {
         Asking::Verb(verb) => Act::Verb(verb),
-        Asking::Turn(text, run) => {
+        Asking::Turn(text, run, _) => {
             meant = run.clone();
             Act::Turn(TurnText::of_page(text, run))
         }
     };
     // The page is told which talk stands now, and keeps the words.
     let elsewhere = |other: OtherTalk| {
-        let run = other.run().map(str::to_owned);
-        let said = VerbError::OtherTalk(other).to_string();
+        let now = match alone && other.run().is_some() {
+            true => RunNow {
+                run: None,
+                said: FORK_IS_OVER.to_owned(),
+            },
+            false => RunNow {
+                run: other.run().map(str::to_owned),
+                said: VerbError::OtherTalk(other).to_string(),
+            },
+        };
         match htmx {
-            true => super::talk::drawn_html(StatusCode::CONFLICT, RunNow { run, said }.render()),
-            false => refusal_of(StatusCode::CONFLICT, said),
+            true => super::talk::drawn_html(StatusCode::CONFLICT, now.render()),
+            false => refusal_of(StatusCode::CONFLICT, now.said),
         }
     };
     let enqueued = match seams.asker.ask_as_person(admission, &asker, &id, act).await {

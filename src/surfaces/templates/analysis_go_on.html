@@ -1,0 +1,12 @@
+{#- The places of a fork's talk in the middle column (Spec 6.7), empty while no
+    fork takes messages: what is said here from now on, a turn that is held, and
+    what a press of Stop came to. Each is Talk's own, by Talk's names. -#}
+<div id="look-on"{% if swapped %} hx-swap-oob="true"{% endif %}>
+{%- if let Some(agent) = agent %}
+<div class="chat-log" id="chat-log" aria-live="polite"></div>
+<div id="held" hx-get="/agents/{{ agent }}/held" hx-trigger="load, every 5s" hx-swap="innerHTML" hx-sync="this:drop"></div>
+<div id="held-answer" aria-live="polite"></div>
+<div id="talk-said" aria-live="polite"><div id="talk-not-stopped"></div></div>
+<div id="talk-forced" aria-live="polite"></div>
+{%- endif -%}
+</div>

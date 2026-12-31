@@ -3,6 +3,7 @@
 <div id="look-foot" class="look-foot"{% if swapped %} hx-swap-oob="true"{% endif %}>
 {%- if let Some(moves) = moves %}
   <span>{{ moves.foot }}</span>
+  {{ stop|safe }}
   {%- if let Some(words) = moves.back %}
   <form method="post" action="{{ to }}">
     <input type="hidden" name="run" value="{{ of.run }}">

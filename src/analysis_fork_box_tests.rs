@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::adapters::gate::GateClose;
 use crate::admin_tests::{form, send_as, signed_in};
+use crate::agents_tests::Connector;
 use crate::analysis_fork_tests::{forked_from, picks};
 use crate::analysis_plan_tests::THIRD;
 use crate::analysis_press_tests::kept;
@@ -20,11 +21,13 @@ use crate::link::frames::{FromClient, ToClient, capability};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::play_on_tests::{
-    BOTH, NEW, asks_nothing, over_a_save_point, shows, shows_as, stands, talked, turns_within,
-    unloaded_and_asked,
+    BOTH, NEW, asks_nothing, over_a_save_point, shows, shows_as, stands, talked, talked_over,
+    turns_within, unloaded_and_asked,
 };
 use crate::replay_ask_tests::{ask_of, id, next, replaying, says};
-use crate::verbs_tests::{Operated, answer, dial_gate, take_turn};
+use crate::replay_page_tests::{answers, says_state};
+use crate::verbs_tests::{Operated, answer, close, dial_gate, send_hx, take_turn};
+use crate::workbench_talk_tests::{gate_closes, landed_in};
 
 const WAS: &str = "Every Tuesday and Friday, before breakfast.";
 
@@ -99,8 +102,9 @@ async fn until(o: &Operated, said: &str) -> String {
 
 /// Where the box of `page` is read again.
 fn again(page: &str) -> Option<String> {
-    let of = boxed(page).split_once("hx-get=\"")?.1;
-    Some(decoded(of.split('"').next()?))
+    let mut asked = page.split("hx-get=\"").skip(1);
+    let of = asked.find_map(|of| of.split('"').next().filter(|of| of.contains("/fork/now?")));
+    of.map(decoded)
 }
 
 async fn get(o: &Operated, uri: &str) -> (StatusCode, String) {
@@ -377,11 +381,21 @@ async fn changed_words_make_a_fork_beside_the_old_answer() {
         "The earlier turns came out word for word. Tools are off",
     )
     .await;
-    holds(boxed(&talks), &["Go on in Talk"]);
+    holds(boxed(&talks), &["Go on in the fork"]);
+    assert!(
+        boxed(&talks).contains(r#"<textarea name="text""#),
+        "{talks}"
+    );
     assert!(foot(&talks).contains("End this talk and load the agent again"));
-    // Its trace has not landed, so it is still waited for.
+    // Its trace has not landed, so it is still waited for, and not for ever.
     let look = again(&talks).expect("the answer is waited for");
     assert_eq!(get(&o, &look).await.0, StatusCode::NO_CONTENT);
+    let (before, _) = look.split_once("until=").expect("an end");
+    let (status, late) = get(&o, &format!("{before}until=1")).await;
+    assert_eq!(status, StatusCode::OK, "{late}");
+    holds(&late, &["Nothing came of the fork's trace for 5 minutes."]);
+    assert!(!late.contains("/fork/now"), "{late}");
+    assert!(!late.contains("<textarea"), "{late}");
 
     let events = trace.lines().filter_map(|line| {
         let event = line.split_once(r#""event":"#)?.1.strip_suffix('}')?;
@@ -401,7 +415,10 @@ async fn changed_words_make_a_fork_beside_the_old_answer() {
     }
     holds(&came, &["The fork, ", NEW]);
     lacks(&came, &["The new answer comes here.", "Being made"]);
-    assert_eq!(again(&came), None, "its turn is over");
+    // **The composer stays as it is**, with what was typed in it meanwhile.
+    assert!(!came.contains("<textarea"), "{came}");
+    assert!(!came.contains(r#"id="chat-log""#), "{came}");
+    assert!(came.contains(r#"<div id="look-late"></div>"#), "{came}");
     let whole = at(&o, "t-2", &cal_session).await;
     holds(&whole, &["As it was, ", "The fork, ", NEW]);
     assert_eq!(whole.matches(r#"id="look-fork""#).count(), 1);
@@ -417,10 +434,221 @@ async fn changed_words_make_a_fork_beside_the_old_answer() {
         own.contains("look-foot") && !own.contains("look-new"),
         "{own}"
     );
-    // At its own address the box is closed, and leads to Talk.
-    let theirs = page(&o, &turn(&fork, "t-2")).await;
-    holds(boxed(&theirs), &["Go on in the fork", "Go on in Talk"]);
+    // At its own address the talk goes on too.
+    let own = page(&o, &turn(&fork, "t-2")).await;
+    holds(boxed(&own), &["Go on in the fork", "Send"]);
+    assert!(own.contains(r#"id="chat-log""#), "{own}");
+
+    // **While the gate is away there is no box, and it comes by itself.**
+    gate.shut().await;
+    let away = until(&o, "gate-con is not connected, so the agent takes no turn").await;
+    assert!(!boxed(&away).contains("<textarea"), "{away}");
+    let look = again(&away).expect("the gate is waited for");
+    let _gate = dial_gate(&o).await;
+    let (status, came) = get(&o, &look).await;
+    assert_eq!(status, StatusCode::OK, "{came}");
+    assert!(boxed(&came).contains(r#"<textarea name="text""#), "{came}");
+}
+
+/// karl plays on from `t-2` in bea's words, and its first message is with the
+/// gate. The fork's run and that turn's frame.
+async fn forks(o: &mut Operated, gate: &mut Connector) -> (String, u64) {
+    let (status, said) = presses(o, NEW).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let (ask, _, _) = unloaded_and_asked(o).await;
+    let fork = format!("{THIRD}-play-on");
+    let source = json!({"session": "garden", "run": THIRD, "through": 1});
+    let taken = json!({"kind": "replaying", "session": "garden", "source": source,
+        "run": fork, "turns": 1});
+    says(o, ask, Ok(answer("replay", taken, 0))).await;
+    for _ in 0..2 {
+        shows(o, stands(1, json!({"kind": "certified"}))).await;
+    }
+    let (first, text) = take_turn(gate).await;
+    assert_eq!(text, NEW);
+    (fork, first)
+}
+
+/// A message from the box, as htmx sends it: what the box holds, with `text`.
+fn goes_on(o: &Operated, page: &str, text: &str) -> tokio::task::JoinHandle<(StatusCode, String)> {
+    let of = boxed(page);
+    let to = of.split_once("hx-post=\"").expect("a composer").1;
+    let to = to.split('"').next().unwrap().to_owned();
+    let held = |name: &str| {
+        let value = of.split_once(&format!(r#"name="{name}" value=""#));
+        decoded(value.expect("a field").1.split('"').next().unwrap())
+    };
+    let fields = [
+        ("text", text),
+        ("run", &held("run")),
+        ("alone", &held("alone")),
+    ];
+    let (app, bea, body) = (o.rig.app.clone(), o.bea_session.clone(), form(&fields));
+    tokio::spawn(async move {
+        let (status, _, said) = send_hx(&app, "POST", &to, Some(body), &bea).await;
+        (status, said)
+    })
+}
+
+/// **A person goes on in the fork where it is read** (Spec 6.7): the message
+/// goes as Talk's does, the foot has the Stop while it runs, and once the agent
+/// is in another talk nothing goes there, however often it is sent.
+///
+/// Perturbations: leave the Stop out of the foot; judge the message as Talk's
+/// page does; let a person write whose roles carry no `turn`; or offer the box
+/// before the first message is answered.
+#[tokio::test]
+async fn a_person_goes_on_in_the_fork_where_it_is_read() {
+    let lines = ["show", "replay", "unload", "load", "stop"];
+    let trace = over_a_save_point();
+    let Some(mut o) = talked_over("a_person_goes_on_in", &trace, &lines, &BOTH).await else {
+        return;
+    };
+    let mut gate = dial_gate(&o).await;
+    let store = o.rig.store().clone();
+    let (cal, cal_session) = signed_in(&o.rig.app, &store, &mut authenticator(), "cal").await;
+    let granted = host::grant_add(&store, &cal, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (fork, first) = forks(&mut o, &mut gate).await;
+
+    // The places of the talk are there before the composer is, and are drawn
+    // no second time.
+    let runs = until(&o, "The agent answers now.").await;
+    assert!(!boxed(&runs).contains("<textarea name=\"text\""), "{runs}");
+    assert!(runs.contains(r#"id="talk-said""#), "{runs}");
+    let look = again(&runs).expect("the answer is waited for");
+    assert!(look.contains("on=true&goes=false"), "{look}");
+    let answers = close("answered", Some("It is well."), None, None);
+    gate_closes(&mut gate, first, (&fork, "t-2"), answers).await;
+    let talks = until(
+        &o,
+        "The earlier turns came out word for word. Tools are off",
+    )
+    .await;
+    let (status, came) = get(&o, &look).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        came.contains("bench-form") && !came.contains(r#"id="chat-log""#),
+        "{came}"
+    );
+
+    let sends = goes_on(&o, &talks, "And the mint?");
+    let (id, text) = take_turn(&mut gate).await;
+    assert_eq!(text, "And the mint?");
+    let begun = json!({"request": "And the mint?"});
+    landed_in(&o, &fork, 1, Some("t-3"), "turn.started", begun);
+    let of_foot = |page: &str| {
+        let now = page
+            .split_once(r#"<div id="talk-now""#)
+            .expect("the foot")
+            .1;
+        decoded(
+            now.split_once("hx-get=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap(),
+        )
+    };
+    let idle = of_foot(&talks);
+    let (status, stop) = get(&o, &idle).await;
+    assert_eq!(status, StatusCode::OK, "{stop}");
+    holds(&stop, &["Stop the answer now running"]);
+    // Nothing of Talk's page beside it, which this one has no place for.
+    assert!(!stop.contains("hx-swap-oob"), "{stop}");
+    assert_eq!(get(&o, &of_foot(&stop)).await.0, StatusCode::NO_CONTENT);
+    let at_foot = at(&o, "t-2", &o.bea_session).await;
+    assert!(foot(&at_foot).contains("Stop the answer now running"));
+    let answers = close("answered", Some("It is dry."), None, None);
+    gate_closes(&mut gate, id, (&fork, "t-3"), answers).await;
+    let (status, said) = sends.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{said}");
+    holds(&said, &["It is dry."]);
+
+    // One whose roles carry no message reads why, and has no box.
+    let theirs = at(&o, "t-2", &cal_session).await;
+    holds(
+        boxed(&theirs),
+        &["Go on in the fork", "whose roles carry turn"],
+    );
     assert!(!boxed(&theirs).contains("<textarea"), "{theirs}");
+
+    // **The agent was loaded again elsewhere.**
+    tells(&mut o, "run-9", Value::Null).await;
+    for _ in 0..2 {
+        let (status, not) = goes_on(&o, &talks, "And now?").await.unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{not}");
+        holds(
+            &not,
+            &["This fork is over, and the agent is in another talk now."],
+        );
+        assert!(!not.contains("talk-run"), "{not}");
+    }
+    // Without a script too.
+    let fields = [("text", "And now?"), ("run", &fork), ("alone", "true")];
+    let to = format!("/agents/{}/turn", o.karl);
+    let (app, bea) = (&o.rig.app, &o.bea_session);
+    let (status, _, not) = send_as(app, "POST", &to, Some(form(&fields)), bea).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{not}");
+    assert!(
+        not.starts_with("Your message was not sent. This fork is over"),
+        "{not}"
+    );
+    assert_eq!(turns_within(&mut gate, 200).await, [""; 0]);
+}
+
+/// **A first message that the agent did not get stands in the composer**, for
+/// the one who wrote it.
+///
+/// Perturbations: leave them out; show them to whoever reads the page; or go on
+/// showing them once the fork's trace holds a turn of its own.
+#[tokio::test]
+async fn an_unsent_first_message_stands_in_the_composer() {
+    let trace = over_a_save_point();
+    let Some(mut o) = talked("an_unsent_first_message", &trace, &BOTH).await else {
+        return;
+    };
+    let mut gate = dial_gate(&o).await;
+    let (fork, first) = forks(&mut o, &mut gate).await;
+    let refused = GateClose {
+        run: None,
+        turn: None,
+        ..close("refused", None, Some("not_ready"), None)
+    };
+    let (close, error) = (Some(refused), None);
+    let id = first;
+    gate.send(FromClient::Turn { id, close, error }).await;
+    let page = until(&o, "The agent refused your message.").await;
+    assert_eq!(typed(&page), NEW);
+    holds(boxed(&page), &["Go on in the fork", "Send"]);
+    holds(&page, &["The agent did not get the message."]);
+    let store = o.rig.store().clone();
+    let (cal, cal_session) = signed_in(&o.rig.app, &store, &mut authenticator(), "cal").await;
+    let granted = host::grant_add(&store, &cal, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let theirs = at(&o, "t-2", &cal_session).await;
+    assert_eq!(typed(&theirs), "");
+
+    // **Sent from the box since**, it is no message that waits.
+    let sends = goes_on(&o, &page, NEW);
+    let (id, _) = take_turn(&mut gate).await;
+    let answers = crate::verbs_tests::close("answered", Some("It is well."), None, None);
+    gate_closes(&mut gate, id, (&fork, "t-2"), answers).await;
+    assert_eq!(sends.await.unwrap().0, StatusCode::OK);
+    let events = trace.lines().filter_map(|line| {
+        let event = line.split_once(r#""event":"#)?.1.strip_suffix('}')?;
+        Some(event.to_owned())
+    });
+    let own = [("t-2", "t-2", NEW)];
+    forked_from(&o, (9, &fork), (THIRD, events.collect()), 1, &own).await;
+    let page = at(&o, "t-2", &o.bea_session).await;
+    assert_eq!(typed(&page), "");
+    lacks(&page, &["The agent refused your message."]);
+    holds(
+        boxed(&page),
+        &["The earlier turns came out word for word. Tools are off"],
+    );
 }
 
 /// **A press that is not taken keeps its words in the box**, with the reason,
@@ -478,4 +706,99 @@ async fn a_press_that_is_not_taken_keeps_its_words() {
     drop(places);
     assert!(kept(&o).is_empty());
     asks_nothing(&mut o).await;
+}
+
+/// bea presses the way back in the foot of `page`.
+fn goes_back(o: &Operated, page: &str) -> tokio::task::JoinHandle<(StatusCode, String)> {
+    let foot = page
+        .split_once(r#"<div id="look-foot""#)
+        .expect("the foot")
+        .1;
+    let shown = foot
+        .split_once(r#"name="shown" value=""#)
+        .expect("a way back")
+        .1;
+    let shown = decoded(shown.split('"').next().unwrap());
+    let fields = [
+        ("run", THIRD),
+        ("turn", "t-2"),
+        ("act", "again"),
+        ("shown", &shown),
+    ];
+    let to = format!("/workbench/analysis/{}/fork", o.karl);
+    let (app, bea, body) = (o.rig.app.clone(), o.bea_session.clone(), form(&fields));
+    tokio::spawn(async move {
+        let (status, _, said) = send_as(&app, "POST", &to, Some(body), &bea).await;
+        (status, said)
+    })
+}
+
+/// **The way back stands in the foot until the agent runs again**, also where
+/// its load failed and nothing stands on it any more.
+///
+/// Perturbations: offer none once nothing stands; offer it to one who cannot
+/// load the agent; ask for the right to unload it too; or forget what the page
+/// has once the fork is over.
+#[tokio::test]
+async fn the_way_back_stands_until_the_agent_runs() {
+    let trace = over_a_save_point();
+    let Some(mut o) = talked("the_way_back_stands", &trace, &BOTH).await else {
+        return;
+    };
+    let store = o.rig.store().clone();
+    let (cal, cal_session) = signed_in(&o.rig.app, &store, &mut authenticator(), "cal").await;
+    let granted = host::grant_add(&store, &cal, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let mut gate = dial_gate(&o).await;
+    let (fork, first) = forks(&mut o, &mut gate).await;
+    let close = close("answered", Some("It is well."), None, None);
+    gate_closes(&mut gate, first, (&fork, "t-2"), close).await;
+    let talks = until(
+        &o,
+        "The earlier turns came out word for word. Tools are off",
+    )
+    .await;
+    let back = goes_back(&o, &talks);
+    shows(&mut o, stands(1, json!({"kind": "certified"}))).await;
+    let (status, said) = back.await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
+    until(&o, "The agent is loaded now.").await;
+    // **A page with the composer keeps it, and what was said there**, to the
+    // end of the load too.
+    let over = "This fork is over, so a message from here is not sent.";
+    let keeps = |came: &str| {
+        holds(came, &[over]);
+        assert!(!came.contains("<section"), "{came}");
+        assert!(!came.contains(r#"id="look-on""#), "{came}");
+    };
+    let look = again(&talks).expect("its trace is waited for");
+    let (status, came) = get(&o, &look).await;
+    assert_eq!(status, StatusCode::OK, "{came}");
+    keeps(&came);
+    let look = again(&came).expect("the load is waited for");
+    answers(&mut o, "load", json!({"kind": "gpu_busy", "card": 1}), 1).await;
+    says_state(&mut o, "unloaded").await;
+    until(&o, "The agent is unloaded.").await;
+    let (status, came) = get(&o, &look).await;
+    assert_eq!(status, StatusCode::OK, "{came}");
+    keeps(&came);
+    let failed = until(&o, "The agent is unloaded.").await;
+    assert!(foot(&failed).contains("Load the agent again"));
+    let theirs = at(&o, "t-2", &cal_session).await;
+    assert!(!foot(&theirs).contains("Load the agent again"));
+    // One who can load it needs no right to unload it here.
+    let loads = ["show".to_owned(), "load".to_owned()];
+    let set = host::role_set(&store, "observer", &loads, None).await;
+    assert!(set.ok, "{}", set.value);
+    let theirs = at(&o, "t-2", &cal_session).await;
+    assert!(foot(&theirs).contains("Load the agent again"), "{theirs}");
+    assert!(!theirs.contains("look-back-why"), "{theirs}");
+
+    let (status, said) = goes_back(&o, &failed).await.unwrap();
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    answers(&mut o, "load", json!({"kind": "ready"}), 0).await;
+    says_state(&mut o, "active").await;
+    let runs = until(&o, "Keys: Up and Down").await;
+    assert!(!foot(&runs).contains("Load the agent again"));
 }

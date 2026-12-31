@@ -94,6 +94,7 @@ pub(super) struct Exchange {
     unsure: Option<Unsure>,
     no_unsure: Option<Why>,
     no_mark: Option<Why>,
+    no_replay: Option<Why>,
     reply_end: Option<ReplyEnd>,
 }
 
@@ -107,9 +108,11 @@ struct Said {
     text_unmatched: bool,
 }
 
-/// A fixed word, which the tab does not need, and the sentence beside it.
+/// A fixed word and the sentence beside it.
 #[derive(Deserialize)]
 struct Why {
+    #[serde(default)]
+    reason: Option<String>,
     words: String,
 }
 
@@ -164,6 +167,20 @@ impl Exchange {
     pub fn typed(&self) -> Option<&str> {
         let request = self.request.as_deref();
         request.filter(|_| self.turn_kind.is_none())
+    }
+
+    /// Its place among the turns of its session, as its name counts them.
+    pub fn number(&self) -> Option<u64> {
+        self.turn.strip_prefix("t-")?.parse().ok()
+    }
+
+    /// Whether the record shows that it asked the model for something.
+    pub fn asked_the_model(&self) -> bool {
+        let why = self
+            .no_replay
+            .as_ref()
+            .and_then(|why| why.reason.as_deref());
+        why != Some("not_asked")
     }
 
     /// Whether its end is in the trace.
@@ -229,6 +246,7 @@ impl Exchange {
             ran,
             asked_by,
             asked,
+            changed: Vec::new(),
             did,
             then,
             answer: sure.answer.take().or(answer.map(whole)),
@@ -352,6 +370,9 @@ pub(super) struct TurnView {
     pub ran: Option<String>,
     pub asked_by: String,
     pub asked: Option<String>,
+    /// The same in its parts, and whether each was changed for a fork. Empty
+    /// where it is held against no other.
+    pub changed: Vec<(String, bool)>,
     pub did: Vec<Act>,
     /// What it did after the answer, where the record names the answer.
     pub then: Vec<Act>,

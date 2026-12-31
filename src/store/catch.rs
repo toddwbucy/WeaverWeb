@@ -680,13 +680,14 @@ impl Store {
         Ok(row.as_ref().map(run_of))
     }
 
-    /// **The replays of the agent's run `run`**, newest first, at most
-    /// `limit`: each run that was fed again from it, whose trace still stands,
-    /// and the turn that it went to (Spec 6.7). One that played on is none.
+    /// **The runs that were fed again from the agent's run `run`**, those of
+    /// `kind`, newest first and at most `limit`: each whose trace still stands,
+    /// and the last turn that it was fed (Spec 6.7).
     pub async fn replays_of(
         &self,
         agent: &AgentId,
         run: &str,
+        kind: ReplayKind,
         limit: i64,
     ) -> anyhow::Result<Vec<(u64, RunRow)>> {
         let rows = sqlx::query(
@@ -696,7 +697,7 @@ impl Store {
              AND r.dropped_at IS NULL ORDER BY f.place DESC, r.run_n DESC LIMIT $4",
         )
         .bind(agent.as_str())
-        .bind(ReplayKind::Replay.word())
+        .bind(kind.word())
         .bind(run)
         .bind(limit)
         .fetch_all(&self.pool)

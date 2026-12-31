@@ -344,14 +344,23 @@ async fn a_version_that_does_not_read_offers_no_post_where_it_is_staged() {
     }
     // The forms of a page drawn before are refused in words.
     let table = format!("/agents/{}/prepare/schema/tables/node", o.karl);
-    for (path, form) in [
-        ("clear", format!("staged={kept}&read={}", "0".repeat(64))),
-        ("import", format!("staged={kept}&csv=id%0A1%0A")),
+    for (path, form, says) in [
+        (
+            "clear",
+            format!("staged={kept}&read={}", "0".repeat(64)),
+            "that this page was drawn from was saved under an older rule",
+        ),
+        (
+            "import",
+            format!("staged={kept}&csv=id%0A1%0A"),
+            "staged for this agent",
+        ),
     ] {
         let at = format!("{table}/{path}");
         let (status, _, page) = plain(&o.rig.app, "POST", &at, Some(form), &o.bea_session).await;
         assert_eq!(status, StatusCode::CONFLICT, "{path}: {page}");
-        assert!(page.contains("Stage a version that reads"), "{page}");
+        assert!(page.contains(says), "{page}");
+        assert!(page.contains("oad the page of rows again."), "{page}");
     }
     // A version that reads is staged over it.
     staged_from_the_column(&o, TEMPLATE_1_V2_VERSION, &kept).await;

@@ -625,9 +625,11 @@ impl Store {
 
     /// **Whether anyone else asked the agent for a turn that may have begun
     /// between `since` and `until`**, by the record. An agent takes one turn
-    /// after another, so an ask is over that had its answer before, that came
+    /// after another, so an ask is over that had its answer before, that went
     /// before one that had its answer before, or that came before the run
-    /// `began`. One of a program whose turn is known is that turn.
+    /// `began`. One of a program whose turn is known is that turn. **An ask's
+    /// frame goes within `leaves` of its record**, so of two that stand closer
+    /// the record does not say which one went first.
     pub(crate) async fn another_asked_a_turn(
         &self,
         agent: &AgentId,
@@ -635,6 +637,7 @@ impl Store {
         began: Option<DateTime<Utc>>,
         since: DateTime<Utc>,
         until: DateTime<Utc>,
+        leaves: std::time::Duration,
     ) -> anyhow::Result<bool> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM audit a WHERE a.target_kind = 'agent' \
@@ -644,7 +647,7 @@ impl Store {
              AND NOT EXISTS (SELECT 1 FROM audit o WHERE o.answers = a.audit_id AND o.at < $3) \
              AND NOT EXISTS (SELECT 1 FROM audit b JOIN audit o ON o.answers = b.audit_id \
                WHERE b.target_kind = 'agent' AND b.target_id = $1 AND b.action = 'turn' \
-               AND b.at > a.at AND o.outcome = 'ok' AND o.at < $3) \
+               AND b.at > a.at + $6 * interval '1 second' AND o.outcome = 'ok' AND o.at < $3) \
              AND NOT EXISTS (SELECT 1 FROM program_message m \
                WHERE m.first_record = a.audit_id AND m.turn IS NOT NULL))",
         )
@@ -653,6 +656,7 @@ impl Store {
         .bind(since)
         .bind(until)
         .bind(began)
+        .bind(leaves.as_secs_f64())
         .fetch_one(&self.pool)
         .await?)
     }

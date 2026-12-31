@@ -16,21 +16,24 @@
     const [row, box] = [open(), by("game-messages")].map((e) => e?.getBoundingClientRect());
     return !!row && !!box && row.bottom > box.top && row.top < box.bottom;
   };
-  let stood = { tops: new Map(), folds: new Map(), focus: "", sight: true };
+  let stood = { tops: new Map(), folds: new Map(), focus: "", fold: "", sight: true };
   document.addEventListener("htmx:beforeSwap", () => {
+    const at = document.activeElement?.closest("#game") ? document.activeElement : null;
     stood = {
       tops: new Map(boxes().map((box) => [box.id, box.scrollTop])),
       folds: new Map(folds().map((fold) => [named(fold), fold.open])),
-      focus: document.activeElement?.closest("#game")
-        ? document.activeElement.id || document.activeElement.closest("[id]").id
-        : "",
+      // A fold is known by its words, and all else that takes the focus by its name.
+      focus: at?.id || "",
+      fold: at?.matches("summary") ? at.textContent : "",
       sight: inSight(),
     };
   });
   document.addEventListener("htmx:afterSwap", () => {
     for (const fold of folds()) fold.open = stood.folds.get(named(fold)) ?? fold.open;
     for (const box of boxes()) box.scrollTop = stood.tops.get(box.id) ?? 0;
-    if (stood.focus) by(stood.focus)?.focus({ preventScroll: true });
+    const fold = stood.fold && folds().find((fold) => named(fold) === stood.fold);
+    const at = stood.focus ? by(stood.focus) : fold && fold.querySelector("summary");
+    at?.focus({ preventScroll: true });
     if (stood.sight && document.querySelector("#game[data-follows]")) {
       open()?.scrollIntoView({ block: "nearest" });
     }

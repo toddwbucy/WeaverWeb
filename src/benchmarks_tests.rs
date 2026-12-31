@@ -350,6 +350,12 @@ async fn a_game_that_is_over_is_looked_into() {
             continue;
         }
         holds(&second, &offers);
+        // The page keeps the focus on a link by its name when it is drawn anew.
+        let game = second.split_once("<div id=\"game\"").unwrap().1;
+        for link in game.split("<a ").skip(1) {
+            let link = link.split_once('>').unwrap().0;
+            assert!(link.contains("id=\""), "{link}");
+        }
         let (_, first) = opened(&o, RUNS[0], "?message=1", false).await;
         holds(&first, &offers[..1]);
         lacks(&first, &offers[1..]);
@@ -424,10 +430,11 @@ async fn a_page_follows_its_game_or_stays() {
     let Some(_) = installed("a_page_follows_its_game") else {
         return;
     };
-    let Some(o) = operated(&["show"]).await else {
+    let Some(mut o) = operated(&["show"]).await else {
         return;
     };
     let (program, _) = made(&o, 100).await;
+    let s = o.rig.store().clone();
     let (new, taken, refused) = (said("new"), said("taken"), said("refused"));
     let two = talk(RUNS[0], &[&new, &taken]);
     let three = talk(RUNS[0], &[&new, &taken, &refused]);
@@ -439,7 +446,7 @@ async fn a_page_follows_its_game_or_stays() {
         .await
         .unwrap();
     let far = "UPDATE trace.run SET file_bytes = $1, end_reason = NULL, end_hash = NULL";
-    let pool = &o.rig.store().pool;
+    let pool = &s.pool;
     let bytes = two.len() as i64;
     sqlx::query(far).bind(bytes).execute(pool).await.unwrap();
     sent(&o, &program, RUNS[0], 3, "answered", "1 day").await;
@@ -480,6 +487,22 @@ async fn a_page_follows_its_game_or_stays() {
         "{list}"
     );
     assert!(list.contains("id=\"message-1\"") && !list.contains("<svg"));
+
+    // Where the map that a held page shows proves to be another game's, the page
+    // is drawn whole once, says so, and asks for its list alone from then on.
+    let app = o.rig.app.clone();
+    let shows = holding.replace("&list", "&map=true&list");
+    for (rocks, whole) in [("plum_rocks", false), ("fig_rocks", true)] {
+        with_map(&mut o, rocks);
+        let (_, held) = opened(&o, RUNS[0], &shows, true).await;
+        assert_eq!(held.contains("<div id=\"game\""), whole, "{rocks}: {held}");
+        let asks = held.replace("&#38;", "&");
+        assert_eq!(asks.contains("map=true&list=true"), !whole, "{asks}");
+        if whole {
+            holds(&held, &["This game has another map", "Message 1"]);
+        }
+    }
+    o.rig.app = app;
 
     // The game's end comes to the page that is held too, and is asked for
     // until the agent's answer to it is whole.

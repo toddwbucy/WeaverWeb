@@ -73,9 +73,9 @@
     {%- endif %}
     {%- if let Some(replay) = g.replay %}
     <h3>This talk once more</h3>
-    <p>A replay has the model take every message up to this one again, and holds each word against the first time's. It touches no game. <a href="{{ replay }}">Replay to here</a></p>
+    <p>A replay has the model take every message up to this one again, and holds each word against the first time's. It touches no game. <a id="game-replay" href="{{ replay }}">Replay to here</a></p>
     {%- if let Some(play_on) = g.play_on %}
-    <p>Or the agent takes this message anew, in other words if you like, and the talk goes on from there. <b>The game does not go back.</b> It stands where it ended, and the agent knows only what it was told up to here. <a href="{{ play_on }}">Play on from here</a></p>
+    <p>Or the agent takes this message anew, in other words if you like, and the talk goes on from there. <b>The game does not go back.</b> It stands where it ended, and the agent knows only what it was told up to here. <a id="game-play-on" href="{{ play_on }}">Play on from here</a></p>
     {%- endif %}
     {%- endif %}
   </div>

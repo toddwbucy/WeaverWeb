@@ -115,6 +115,14 @@ pub struct Door {
     held: Arc<Semaphore>,
 }
 
+/// A reply that the record may not hold yet: its message, its run, its text.
+#[derive(Clone)]
+struct Held {
+    number: i64,
+    run: String,
+    text: String,
+}
+
 #[derive(Clone)]
 struct Places {
     asks: Arc<Semaphore>,
@@ -123,8 +131,8 @@ struct Places {
     /// never told of a message that then does not leave.
     sends: Arc<tokio::sync::Mutex<()>>,
     /// The latest reply as the gate gave it, for the short time until the
-    /// record holds it: the number and the text.
-    reply: Arc<Mutex<Option<(i64, String)>>>,
+    /// record holds it.
+    reply: Arc<Mutex<Option<Held>>>,
     /// Rung when a message has its end.
     news: Arc<Notify>,
 }
@@ -805,7 +813,14 @@ async fn turn_of(
     let at = only.at.unwrap_or(sent.sent_at);
     let began = past_talk::began(run).map(|at| at - CLOCKS);
     let other = store
-        .another_asked_a_turn(agent, first, began, at - CLOCKS, at + CLOCKS)
+        .another_asked_a_turn(
+            agent,
+            first,
+            began,
+            at - CLOCKS,
+            at + CLOCKS,
+            door.asker.silence(),
+        )
         .await?;
     Ok((!other).then_some(only))
 }
@@ -872,13 +887,16 @@ fn came_of(turn: &PastTurn) -> Came {
 async fn with_reply(store: &Store, door: &Door, asks: &Asks, sent: Sent) -> Result<Stands, No> {
     let run = store.run_named(&asks.agent, &sent.run).await?;
     if run.as_ref().is_some_and(|run| run.dropped.is_some()) {
-        asks.places.reply.lock().unwrap().take();
+        // One of another run stays, and none of this one.
+        let mut held = asks.places.reply.lock().unwrap();
+        held.take_if(|held| held.run == sent.run);
+        drop(held);
         return Ok(Stands::bare(sent, GONE));
     }
     let held = asks.places.reply.lock().unwrap().clone();
-    let held = held.filter(|(number, _)| *number == sent.number);
+    let held = held.filter(|held| held.number == sent.number);
     let text = match (held, &run, &sent.turn) {
-        (Some((_, text)), ..) => Some(text),
+        (Some(held), ..) => Some(held.text),
         (None, Some(run), Some(turn)) => {
             let turn = its_turn(door, &asks.agent, run, &sent, turn).await?;
             turn.and_then(|turn| turn.reply().map(str::to_owned))
@@ -1242,7 +1260,11 @@ async fn followed(store: Store, enqueued: Enqueued, following: Followed) {
     {
         let (program, number) = &following.message;
         let places = following.door.places(program);
-        *places.reply.lock().unwrap() = Some((*number, text));
+        *places.reply.lock().unwrap() = Some(Held {
+            number: *number,
+            run: following.run.clone(),
+            text,
+        });
     }
     let came = came(close, &following.run);
     if let Err(e) = store.end_program_message(&first, &came).await {

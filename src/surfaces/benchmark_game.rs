@@ -96,6 +96,8 @@ struct GameView {
     /// It is on the newest message, and goes on with it.
     follows: bool,
     live: bool,
+    /// The ask was for the list, and that is all that changed.
+    list_alone: bool,
     /// The whole map can be drawn.
     map_known: bool,
     board: Board,
@@ -232,10 +234,11 @@ async fn again(
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let g = drawn(&store, seams, &id, &run, &row, &ask).await?;
-    if ask.list && g.live {
+    if g.list_alone {
         return Ok(answered(List { g }.render()));
     }
-    // A held page draws its list alone, until the game ends.
+    // A held page draws its list alone, until the game ends or the map that
+    // it shows proves to be another game's.
     let mut answer = answered(Whole { g }.render());
     answer
         .headers_mut()
@@ -351,7 +354,8 @@ async fn drawn(
     }
     // The answer to the closing message may still be on its way.
     let mut answering = game.reached.is_some() && next.is_none();
-    let list_alone = ask.list && next.is_some() && !over && game.reached.is_none();
+    let disproved = ask.map && board.map != Known::Whole;
+    let list_alone = ask.list && next.is_some() && !over && game.reached.is_none() && !disproved;
     let mut view = None;
     let mut typed = false;
     let conversation = Conversation::of(row.clone()).filter(|c| c.run == of && !list_alone);
@@ -381,8 +385,9 @@ async fn drawn(
         match (held, next) {
             (Some(held), Some(_)) => (
                 format!(
-                    "{}?message={held}{on}&list=true&drawn={drawn}",
-                    game_at(agent, run)
+                    "{}?message={held}{}&list=true&drawn={drawn}",
+                    game_at(agent, run),
+                    if disproved { "" } else { on }
                 ),
                 "#game-list",
             ),
@@ -413,6 +418,7 @@ async fn drawn(
         again,
         follows: held.is_none(),
         live,
+        list_alone,
         board_title: format!("The board at message {number}"),
         board_words: board_words(&board, ask.map, gap),
         map_known: board.map == Known::Whole,

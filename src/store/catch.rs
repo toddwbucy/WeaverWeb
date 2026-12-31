@@ -690,6 +690,29 @@ impl Store {
         Ok(rows.iter().map(run_of).collect())
     }
 
+    /// **How many bytes of a file the catalog names**: a run's by its `run`
+    /// line, or the feed's own; 0 where no row names it.
+    pub async fn stored_bytes(&self, feed_id: &str, run_n: Option<u64>) -> anyhow::Result<u64> {
+        let bytes: Option<i64> = match run_n {
+            Some(n) => {
+                sqlx::query_scalar(
+                    "SELECT file_bytes FROM trace.run WHERE feed_id = $1 AND run_n = $2",
+                )
+                .bind(feed_id)
+                .bind(i64::try_from(n)?)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+            None => {
+                sqlx::query_scalar("SELECT feed_bytes FROM trace.feed WHERE feed_id = $1")
+                    .bind(feed_id)
+                    .fetch_optional(&self.pool)
+                    .await?
+            }
+        };
+        Ok(u64::try_from(bytes.unwrap_or(0))?)
+    }
+
     /// **One run of the agent's**, by its feed and its `run` line, with
     /// whether its feed is closed; none where the agent holds no such run.
     pub async fn run_on(

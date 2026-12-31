@@ -125,7 +125,7 @@ async fn build_status_stands_behind_a_switch_off_by_default() {
 
 /// **What this version does not offer is gathered in one note below the
 /// panes** (the operator's design of 2026-11-29, grammar item 3; Spec
-/// 6.2): no page of an open setup, New agent among them, holds an unbuilt
+/// 6.2): no page of an open setup holds an unbuilt
 /// pane; Models, Placement, Build and the paired Pair page each hold one
 /// "Not in this version" note, after every pane and before the page's
 /// foot, naming what the page would offer; the Adapter and Confirm pages
@@ -183,12 +183,6 @@ async fn what_this_version_does_not_offer_is_one_note_below_the_panes() {
             assert!(aside.contains(name), "{page}: {name}: {aside}");
         }
     }
-    let new_agent = read(&rig.app, "/pair", &ada).await;
-    assert!(
-        !new_agent.contains(r#"<span class="backing unbuilt">"#),
-        "{new_agent}"
-    );
-    assert!(new_agent.matches(note).count() <= 1, "{new_agent}");
 }
 
 /// A confirmed setup with the fake's adapter, on a rig whose base identity

@@ -37,9 +37,8 @@ fn edited(edit: impl FnOnce(&mut Value)) -> String {
     value.to_string()
 }
 
-/// The walk of the Pair page: its panes carry `1 Declare`, a page under
-/// New agent, the first page of stage 1 (the operator's ruling of
-/// 2026-11-25).
+/// The walk of the Pair page: its panes, on a page of `1 Declare` (the
+/// operator's ruling of 2026-11-25).
 fn pair_walk(page: &str) -> Vec<String> {
     crate::setup_tests::walk(page)
 }

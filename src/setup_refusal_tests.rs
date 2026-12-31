@@ -317,13 +317,13 @@ async fn a_code_refused_stays_on_the_pair_page() {
     );
 }
 
-/// **New agent's Finalize refused** where the console serves no pairing:
-/// New agent again, its notice. A person without the admin grant, whose
+/// **The Pair step's Finalize refused** where the console serves no pairing:
+/// the Pair step again, its notice. A person without the admin grant, whose
 /// page cannot be drawn, has the notice on a page of its own with the way
 /// back.
 #[cfg(feature = "enrollment")]
 #[tokio::test]
-async fn a_finalize_refused_stays_on_new_agent() {
+async fn a_finalize_refused_stays_on_the_pair_step() {
     let Some(rig) = rig().await else {
         return;
     };
@@ -335,7 +335,7 @@ async fn a_finalize_refused_stays_on_new_agent() {
         status,
         &body,
         StatusCode::SERVICE_UNAVAILABLE,
-        "<h1>New agent</h1>",
+        "<h1>Make an agent</h1>",
         "this build of Weaver Web serves no pairing",
     );
     let (status, body) = crate::setup_tests::finalize_named(&rig.app, &bea, "otto").await;
@@ -343,7 +343,7 @@ async fn a_finalize_refused_stays_on_new_agent() {
         status,
         &body,
         StatusCode::FORBIDDEN,
-        r#"<a href="/pair">Back to the page</a>"#,
+        r#"<a href="/workbench/make">Back to the page</a>"#,
         crate::surfaces::admin::NOT_AN_ADMIN,
     );
 }

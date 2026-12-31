@@ -415,8 +415,8 @@ async fn the_pair_page_lists_the_waiting_box_as_it_claims() {
 /// alone" and never present; the box hears its answer, the console's
 /// authority among it and no gate certificate, and then `paired`. **The
 /// Pair page leads into the declaration**: once paired, its way on is the
-/// declaration's first page, and New agent
-/// no longer does. Its paired line says the appliance's setup script now
+/// declaration's first page, and the Pair step
+/// no longer lists that page. Its paired line says the appliance's setup script now
 /// lays the agent's account and its folder under the agent's name (the
 /// operator's ruling of 2026-11-26).
 ///
@@ -506,8 +506,11 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
         )),
         "{pairing}"
     );
-    let pair = page(&rig.app, "/pair", &ada).await;
-    assert!(!pair.contains(&setup), "{pair}");
+    let pair = page(&rig.app, "/workbench/make", &ada).await;
+    assert!(
+        !pair.contains(&format!(r#"href="/pair/{setup}""#)),
+        "{pair}"
+    );
     let register = page(&rig.app, "/admin/agents", &ada).await;
     assert!(
         register.contains(r#"<span class="status ok">paired, setup running</span>"#),
@@ -3231,7 +3234,7 @@ async fn the_report_lands_with_the_row_in_one_transaction() {
 
 /// **Nothing of a report is drawn before the code matches** (Spec 6.2,
 /// 8.2, section 9): while two boxes wait, each with a `pairing` stage
-/// report naming it, neither the start page nor the agent's Pair page,
+/// report naming it, neither the Pair step nor the agent's Pair page,
 /// which lists the waiting boxes, draws a member of either.
 ///
 /// Perturbation: draw a waiting box's report on its row (its report's text
@@ -3251,7 +3254,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
         assert!(tokio::time::Instant::now() < until, "both boxes wait");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    for uri in ["/pair".to_owned(), format!("/pair/{setup}")] {
+    for uri in ["/workbench/make".to_owned(), format!("/pair/{setup}")] {
         let shown = page(&rig.app, &uri, &ada).await;
         for r#box in ["box-a", "box-b"] {
             assert!(
@@ -3260,7 +3263,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
             );
         }
     }
-    for uri in ["/pair".to_owned(), format!("/pair/{setup}")] {
+    for uri in ["/workbench/make".to_owned(), format!("/pair/{setup}")] {
         let pair = page(&rig.app, &uri, &ada).await;
         assert!(
             pair.contains("box-a") && pair.contains("box-b"),
@@ -3270,7 +3273,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
     drop((first, second));
 }
 
-/// New agent's post as its form sends it: the agent's name, the appliance
+/// The Pair step's post as its form sends it: the agent's name, the appliance
 /// chosen by its handle and the code, the comparison confirmed.
 pub(crate) async fn finalize(
     rig: &impl Enrolling,
@@ -3282,7 +3285,7 @@ pub(crate) async fn finalize(
     send_as(
         rig.app(),
         "POST",
-        "/pair",
+        "/workbench/make",
         Some(form(&[
             ("compared", "on"),
             ("name", name),
@@ -3327,15 +3330,15 @@ fn neither(a: &str, b: &str) -> &'static str {
         .unwrap()
 }
 
-/// **An appliance that dialed before its agent was named is listed on New
-/// agent, and pairs** (Spec 8.2; the operator's words of 2026-11-25: "The
+/// **An appliance that dialed before its agent was named is listed on the
+/// Pair step, and pairs** (Spec 8.2; the operator's words of 2026-11-25: "The
 /// operator pastes the code into Weaver Web, picks the appliance, names the
 /// agent, and finalizes the pairing"): with no setup standing, the box
-/// dials and waits; New agent lists it by the name it claims, a choice by
-/// its handle; one post names the agent and enters its code; the exchange
+/// dials and waits; the Pair step lists it by the name it claims, a choice
+/// by its handle; one post names the agent and enters its code; the exchange
 /// makes the setup with the row, a virtual machine begun by the admin and
 /// linked to the row as `pair`, and the box hears `paired`. The answer
-/// leads to the agent's Pair page, whose way on is the declaration.
+/// leads to the new setup's Workbench address, which opens Model.
 ///
 /// Perturbation: run the exchange as for a setup that stands (`begun`
 /// false, so `begun_by` none), and the post makes no setup and pairs
@@ -3350,22 +3353,17 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     let code = dialed.code().to_string();
     let handle = handle_of(&rig, "box-a").await;
     assert_eq!(setups_named(s, "karl").await, 0, "no setup before the post");
-    let first = page(&rig.app, "/pair", &ada).await;
+    let first = page(&rig.app, "/workbench/make", &ada).await;
     assert!(
         first.contains(&format!(
-            r#"<label><input type="radio" name="appliance" value="{handle}" required> <span class="mono">box-a</span>, from <span class="mono">127.0.0.1</span>, waiting 0 min "#
+            r#"name="appliance" value="{handle}" required checked> <span><b class="mono">box-a</b><small>dialed from 127.0.0.1, Weaver Web's own machine, which a VM is not</small></span></label>"#
         )),
         "{first}"
     );
     assert!(!first.contains(&code), "the page never holds the code");
     assert!(
-        first.contains(r#"<button type="submit" class="primary">Finalize the pairing</button>"#),
+        first.contains(r#"<button type="submit" form="bench-form" class="primary">Pair</button>"#),
         "one appliance waits, the button offered: {first}"
-    );
-    assert!(
-        crate::setup_tests::walk(&first).is_empty(),
-        "{:?}",
-        crate::setup_tests::walk(&first)
     );
 
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
@@ -3379,7 +3377,10 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
         ("karl", "box-a")
     );
     let location = headers[header::LOCATION].to_str().unwrap().to_owned();
-    let setup = location.strip_prefix("/pair/").unwrap().to_owned();
+    let setup = location
+        .strip_prefix("/workbench/make/")
+        .unwrap()
+        .to_owned();
     assert!(crate::store::identity::is_setup_id(&setup), "{location}");
     let made = s
         .setup(&setup)
@@ -3408,14 +3409,9 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     assert_eq!(setups_named(s, "karl").await, 1);
     assert_eq!(rows_named(s, "karl").await, 1);
     assert_eq!(pair_audit(s, "pair").await, (1, 1, 0));
-    let pairing = page(&rig.app, &location, &ada).await;
-    assert!(
-        pairing.contains(&format!(
-            r#"<a class="btn primary" href="/setup/{setup}/models">Next: Models</a>"#
-        )),
-        "{pairing}"
-    );
-    let first = page(&rig.app, "/pair", &ada).await;
+    let next = page(&rig.app, &location, &ada).await;
+    assert_eq!(crate::workbench_tests::open_step(&next), "Model", "{next}");
+    let first = page(&rig.app, "/workbench/make", &ada).await;
     assert!(
         !first.contains("box-a"),
         "a paired appliance waits no more: {first}"
@@ -3567,7 +3563,7 @@ async fn misses_on_one_appliance_leave_anothers_tries_whole() {
     drop((first, second));
 }
 
-/// **Every compared miss New agent learns of leaves its record** (Spec 8.2;
+/// **Every compared miss the Pair step learns of leaves its record** (Spec 8.2;
 /// the fix round of 2026-11-25, point 1): the chosen connection compares,
 /// misses, and ends as it answers, its place given back before the answer
 /// is sent (`pairing::Lever::EndOnMiss`); the post still says two tries
@@ -3595,7 +3591,7 @@ async fn a_miss_compared_as_its_connection_ends_still_leaves_its_record() {
     drop(dialed);
 }
 
-/// **On an unknown outcome New agent draws the register's rows holding the
+/// **On an unknown outcome the Pair step draws the register's rows holding the
 /// name** (Spec 8.2; the review of pull request 214, finding 8): the
 /// pairing's COMMIT outlasts the read-back's bound, so whether its write
 /// landed cannot be said; the page says "the rows below" and draws the
@@ -3611,7 +3607,7 @@ async fn a_miss_compared_as_its_connection_ends_still_leaves_its_record() {
 /// fingerprint are absent; say the register holds no row, as before, and
 /// the empty case fails (each measured 2026-11-26).
 #[tokio::test]
-async fn on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_name() {
+async fn on_an_unknown_outcome_the_pair_step_draws_the_registers_rows_holding_the_name() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
@@ -3709,26 +3705,24 @@ async fn on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_na
     }
 }
 
-/// **A malformed entry on New agent is drawn back into the form** (Spec
+/// **A malformed entry on the Pair step is drawn back into it** (Spec
 /// 8.2; the review of pull request 214, finding 7): a refused name, no
 /// appliance's handle, a code not of its alphabet and an unticked
-/// comparison each answer New agent drawn again at 400, with the words,
-/// the name as typed and the chosen appliance kept, and the code's field
-/// empty. Each is still no miss: no record, no setup, the appliance still
-/// listed with every try left. Whoever is not an admin is answered as New
-/// agent's own page answers them, with no record. **Each refusal stands at
-/// the top of the form, in a fail status**, the form posting to
-/// `/pair#finalize` so the browser lands there, **and each is logged** with
-/// its refusal and the admin who posted, the code never (the Planner's brief
-/// of 2026-11-28, part 2), the code's miss after them too.
+/// comparison each answer a plain post with the Pair step drawn again at
+/// 400, with the words, the name as typed and the chosen appliance kept,
+/// and the code's field empty. Each is still no miss: no record, no setup,
+/// each appliance still listed with every try left. Whoever is not an admin
+/// is answered as the Pair step's own page answers them, with no record.
+/// **Each refusal stands in the step's notice region, above the form, in a
+/// fail status**, **and each is logged** with its refusal and the admin who
+/// posted, the code never (the Planner's brief of 2026-11-28, part 2), the
+/// code's miss after them too.
 ///
-/// Perturbation: answer the four with bare text, as before, and the first
-/// post's body is the words alone, with no form (measured 2026-11-26); draw
-/// the refusal above the panes again, or post to `/pair` with no fragment,
-/// and the first fails at the form's top; drop the log line, and the first
-/// is not logged (each measured 2026-11-28).
+/// Perturbations: answer the four with bare text, and the first post's body
+/// is the words alone, with no form; drop the log line, and the first is not
+/// logged.
 #[tokio::test]
-async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
+async fn a_malformed_entry_on_the_pair_step_is_drawn_back_into_it() {
     let logs = crate::test_log::Captured::default();
     let _logging = crate::test_log::scoped(
         tracing_subscriber::fmt()
@@ -3744,13 +3738,17 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     let dialed = dial(&rig, &box_keys("box-a").claim).await;
     let code = dialed.code().to_string();
     let a = handle_of(&rig, "box-a").await;
+    // A second appliance, so that one kept chosen is not the one that waits
+    // alone.
+    let other = dial(&rig, &box_keys("box-b").claim).await;
+    handle_of(&rig, "box-b").await;
     let refused_name = crate::store::setup::agent_name("9karl").unwrap_err();
     let logged = |refusal: &str| {
         let text = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
         text.lines()
             .filter(|line| {
                 line.contains("WARN")
-                    && line.contains("New agent's Finalize was refused")
+                    && line.contains("the Pair step's Finalize was refused")
                     && line.contains(&format!("refusal=\"{refusal}\""))
                     && line.contains(&format!("by={ada_id}"))
             })
@@ -3788,14 +3786,29 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
         if !compared.is_empty() {
             fields.push(("compared", compared));
         }
-        let (status, _, body) = send_as(&rig.app, "POST", "/pair", Some(form(&fields)), &ada).await;
+        let (status, _, body) = send_as(
+            &rig.app,
+            "POST",
+            "/workbench/make",
+            Some(form(&fields)),
+            &ada,
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{words}: {body}");
-        assert!(body.contains("<h1>New agent</h1>"), "{words}: {body}");
+        assert!(body.contains("<h1>Make an agent</h1>"), "{words}: {body}");
+        let region = body
+            .split_once(r#"<div id="refusal" class="refusal" aria-live="polite">"#)
+            .unwrap_or_else(|| panic!("{words}: no notice region: {body}"))
+            .1;
         assert!(
-            body.contains(&format!(
-                "<form method=\"post\" action=\"/pair#finalize\" id=\"finalize\" class=\"stack\">\n<p class=\"note\" role=\"alert\"><span class=\"status fail\">fail</span> {words}</p>"
+            region.trim_start().starts_with(&format!(
+                r#"<p class="note" role="alert"><span class="status fail">fail</span> {words}</p>"#
             )),
-            "{words}: at the top of the form: {body}"
+            "{words}: in the notice region: {body}"
+        );
+        assert!(
+            region.contains(r#"<form id="bench-form""#),
+            "{words}: above the form: {body}"
         );
         assert_eq!(body.matches(r#"role="alert""#).count(), 1, "{words}");
         assert!(
@@ -3808,7 +3821,7 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
             "{words}: the choice kept where it was a handle: {body}"
         );
         assert!(
-            body.contains(r#"<input type="text" name="code" autocomplete="off""#),
+            body.contains(r#"<input id="bench-code" type="text" name="code" autocomplete="off""#),
             "{words}: the code's field empty: {body}"
         );
         assert!(!body.contains(&code), "{words}: the code never drawn back");
@@ -3816,7 +3829,7 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     let (status, _, body) = send_as(
         &rig.app,
         "POST",
-        "/pair",
+        "/workbench/make",
         Some(form(&[
             ("name", "9karl"),
             ("appliance", &a),
@@ -3832,9 +3845,9 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     );
     assert_eq!(pair_audit(s, "pair").await, (0, 0, 0), "no record of any");
     assert_eq!(setups_named(s, "karl").await, 0);
-    assert_eq!(rig.listener.waiting().len(), 1, "the appliance still waits");
+    assert_eq!(rig.listener.waiting().len(), 2, "both still wait");
     // No probe counted a miss: the next miss leaves two tries.
-    let wrong = neither(&code, &code);
+    let wrong = neither(&code, &other.code().to_string());
     let (status, _, body) = finalize(&rig, &ada, "karl", &a, wrong).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("2 tries are left on it."), "{body}");
@@ -3850,7 +3863,7 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
         assert!(!lines[0].contains(&code), "the code is never logged");
     }
     assert!(logged("malformed name")[0].contains(r#"name="9karl""#));
-    drop(dialed);
+    drop((dialed, other));
 }
 
 /// **An appliance whose wait ended leaves the list before its close**
@@ -3986,7 +3999,7 @@ async fn a_chosen_appliance_that_does_not_answer_is_said_so_and_never_called_gon
     assert_eq!(last, Some(LastWord::Paired));
 }
 
-/// **New agent's entry dropped once its code matched still pairs, and makes
+/// **The Pair step's entry dropped once its code matched still pairs, and makes
 /// its setup** (Spec 8.2, 2.13): the comparison, the match, the first
 /// record, the exchange and the outcome run in one task a dropped request
 /// cannot cut. The request is dropped while its first record is held, and
@@ -3997,7 +4010,7 @@ async fn a_chosen_appliance_that_does_not_answer_is_said_so_and_never_called_gon
 /// the dropped request takes the box's connection with it (measured
 /// 2026-11-25).
 #[tokio::test]
-async fn new_agents_entry_dropped_once_matched_still_pairs_and_makes_its_setup() {
+async fn the_pair_steps_entry_dropped_once_matched_still_pairs_and_makes_its_setup() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (person, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
@@ -4012,7 +4025,7 @@ async fn new_agents_entry_dropped_once_matched_still_pairs_and_makes_its_setup()
             send_as(
                 &app,
                 "POST",
-                "/pair",
+                "/workbench/make",
                 Some(form(&[
                     ("compared", "on"),
                     ("name", "karl"),
@@ -4071,14 +4084,17 @@ async fn a_name_an_open_setup_holds_is_refused_before_any_code_is_compared() {
     let (status, _, body) = finalize(&rig, &ada, "karl", &handle, &code).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("an open setup holds the name karl"), "{body}");
-    // **A holder never paired is pointed to its own Pair page**, listed
-    // below the form (the review of pull request 214, findings 5 and 6).
+    // **A holder never paired is pointed to its own Pair page**, listed on
+    // the step (the review of pull request 214, findings 5 and 6).
     assert!(
-        body.contains("its appliance is not paired, so choose another name, or pair it on its own Pair page, listed below"),
+        body.contains("its appliance is not paired, so choose another name, or pair it on its own Pair page, listed under Begun before and not paired"),
         "{body}"
     );
-    assert!(body.contains("<h2>Setups not yet paired</h2>"), "{body}");
-    assert!(body.contains("<h1>New agent</h1>"), "{body}");
+    assert!(
+        body.contains("<h3>Begun before and not paired</h3>"),
+        "{body}"
+    );
+    assert!(body.contains("<h1>Make an agent</h1>"), "{body}");
     assert_eq!(pair_audit(s, "pair").await, (0, 0, 1));
     assert_eq!(setups_named(s, "karl").await, 1);
     assert_eq!(rig.listener.waiting().len(), 1, "the appliance still waits");

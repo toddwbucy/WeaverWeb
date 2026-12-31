@@ -13577,12 +13577,24 @@ feed's fault, said as below. **A folder of a feed that the catalog does not name
 database restored from an older copy leaves, is neither read nor removed; an alert, "trace store
 folders not named", names the first five of a registered agent's, and of any other the log alone
 does. It is judged after the lines are taken again, and a register that does not answer is logged
-and ends no start. **The lines taken again stand in the server's memory alone from the cut to the
-writer's commit**: a server that ends in between loses those that the service no longer holds
-(issue #643). **The catch's first write to a file after a start that faulted keeps the same
+and ends no start. **The lines taken again stand on the drive until the catalog names them**
+(issue #643): before a start cuts or removes a file that holds one of them, it writes them all to
+one copy, `again.ndjson` in the feed's folder, under a second name that is synced and renamed over
+an earlier copy, so a whole copy stands at every moment. The writer removes it after the commit
+that names the last of them, and one that it cannot remove at a later commit. **A start reads the
+copy that an earlier one left** as it reads the feed's files, so what continues the catalog is
+taken from it too, and a new copy holds it. An earlier copy that holds them all stays, and no new
+one is made. A line of the copy that stands among the bytes the catalog names of its file, or
+belongs to what a person dropped or to a packed run, is passed over. **A number that the catalog
+has passed is no proof**, since the service may have said the line gone. A copy that holds any
+other line, or that cannot be read, is set aside as a file is, with the same alert, and the start
+goes on for that feed and every other. Where nothing is taken again, a copy left behind is
+removed. Where the copy cannot be written, nothing is cut or removed, and it is that feed's fault,
+said as below. **The catch's first write to a file after a start that faulted keeps the same
 rule**: the whole lines past the length that the catalog names for the file, in the line's own
 feed, are set aside, with the same alert, before the file is cut back to its row, and where they
-cannot be, nothing is cut or written and the trace store refuses writes, as above. **A file
+cannot be, nothing is cut or written and the trace store refuses writes, as above.
+**A file
 shorter than its row in an agent's latest feed is set back, not lost, where only lines past the
 last line its files hold are missing**: no file holds the catalog's last line, a file whose row
 ends at or below that line is whole, and one whose row ends past it holds every line of its own
@@ -13635,6 +13647,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-start-sets-aside-what-the-catalog-does-not-name
+```
+
+```graph
+node: web-the-lines-taken-again-stand-on-the-drive-until-named
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-lines-taken-again-stand-on-the-drive-until-named
 ```
 
 **The chain is checked, and a break is shown.** The server hashes each line's bytes as
@@ -18519,6 +18541,7 @@ ran.
 | a line is acknowledged only once it is written, synced and named by the feed's catalog row, as received with a newline, one file per run and one for the feed's own lines, the run's row keeping its `run` line's buffer and setting, its first `prev`, and its `end`'s reason and hash; an event enters the window live; a new connection is named the instance last caught and the highest line stored (section 7.11) | `a_line_is_acknowledged_only_once_written_synced_and_named` in `src/link/catch_tests.rs`: skip the catalog's commit in `link::catch::write`, and `feed_stored` comes with the row naming no line; leave the event out of what `Catch::line` answers, and the window holds none (each measured 2026-12-20); end to end in `admin_con_reports_taken_for_what_the_catch_stored`, admin-con against the fake service serving the I01 row, the service hearing `taken` 4 once the catalog names line 4 |
 | at the server's start the lines synced past the catalog are named where their numbers and chain continue it, a run's file no row names among them, and a file that also holds a line past a skip is set aside whole (section 7.11) | `at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut` in `src/link/catch_tests.rs`: skip taking the lines read again in `Catch::open_inner`, and the feed stays at line 3; take the partial last line as whole in `whole_lines`, and line 7, whole JSON with no newline, is named (each measured 2026-12-20) |
 | no whole line that the catalog does not name is destroyed at a start: in an earlier feed every one past its row, and in the latest feed every file holding one that does not continue, is set aside with one alert for the feed and no break, once; lines that continue are taken again past the catch's bounds; half a line, an empty file and what a drop left set nothing aside; a set-aside that fails cuts and removes nothing, a cut that fails keeps no line from being taken again and makes one copy, a folder that no row names is said and left, a register that does not answer ends no start, and the first write after a start that faulted keeps the same rule by the catalog's length for the line's own feed (section 7.11) | `src/link/catch_tests.rs`: `at_start_an_earlier_feeds_lines_past_its_catalog_are_set_aside_once`, `at_start_a_line_that_does_not_continue_is_set_aside`, `at_start_lines_that_continue_and_half_a_line_set_nothing_aside`, `at_start_a_set_aside_that_fails_cuts_nothing`, `at_start_the_lines_taken_again_are_not_held_to_the_bound`, `a_feed_that_faulted_at_start_is_cut_back_to_its_rows_before_a_write`, `a_line_that_waits_past_its_feed_is_written_after_the_lines_stored`, `at_start_a_file_that_cannot_be_cut_keeps_no_line_from_being_taken_again`, `at_start_a_cut_that_fails_again_makes_no_second_copy`, `at_start_a_feeds_folder_that_no_row_names_is_said_and_left`, `at_start_a_register_that_does_not_answer_loses_no_line_taken_again` and `a_feeds_close_takes_its_own_file_once_every_run_is_dropped`, each naming its perturbation |
+| the lines a start takes again stand on the drive, in the feed's files or in one whole copy, until the catalog names them: through a database that refuses and an orderly stop, and through starts killed between their writes; a line of the copy that its file holds as the catalog names it is passed over, a copy that cannot be read or holds another line, one said gone among them, is set aside with its alert and stops no feed, and where the copy cannot be written nothing is cut (section 7.11) | `src/link/catch_tests.rs`: `the_lines_taken_again_outlast_a_refusing_database_and_a_stop`, `starts_killed_between_their_writes_lose_no_line_taken_again`, `a_copy_left_behind_gives_only_what_the_catalog_lacks`, `a_copy_whose_lines_were_said_gone_is_set_aside`, `a_copy_that_cannot_be_read_is_set_aside_and_stops_no_feed`, `where_the_copy_cannot_be_written_nothing_is_cut` and `a_copy_that_could_not_be_removed_goes_at_a_later_commit`, each naming its perturbation |
 | a catalog that cannot be read ends the admin connection `store_unavailable`, and the next one carries the feed (section 7.11) | `a_catalog_that_cannot_be_read_ends_the_connection` in `src/link/catch_tests.rs`: keep the connection where `feed_next` fails, or where a report is refused, and no refusal comes |
 | one `idle` of a feed and at most 1024 breaks of an agent wait for the writer, the breaks past them counted and said in one break, a batch put back taking in what came while it was written (section 7.11) | `one_idle_of_a_feed_waits_while_the_store_refuses` and `breaks_past_the_bound_are_counted_and_said_as_one` in `src/link/catch_tests.rs`, `a_batch_put_back_takes_in_what_came_while_it_was_written` in `src/link/catch.rs`, each naming its perturbation |
 | every break is kept as a catalog row and a window mark with its sentence: a `prev` that is not the last line's hash, a `gap` under each setting, a `malformed`, the same number with different bytes (its length and sha256 kept, the first held standing), and a `gone` past the lines held; the same bytes again are no break (section 7.11) | `every_break_is_kept_and_said` in `src/link/catch_tests.rs`: skip the chain's check in `Catch::line`, and the chain's break is missing; keep no break for a line that came twice with other bytes, and that break is missing (each measured 2026-12-20) |

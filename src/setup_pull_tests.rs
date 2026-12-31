@@ -32,6 +32,8 @@ pub(crate) const PACE: Pace = Pace {
     stall: Duration::from_secs(10),
     backoff: Duration::from_millis(10),
     setbacks: 6,
+    busy_pause: Duration::from_millis(10),
+    busy_limit: Duration::from_secs(10),
 };
 
 /// A rig with the listener serving pulls from the puller's cache, a setup

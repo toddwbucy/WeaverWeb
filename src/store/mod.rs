@@ -37,6 +37,7 @@ pub mod hugging_face;
 pub mod identity;
 #[cfg(test)]
 mod identity_tests;
+pub mod keeping;
 pub mod key;
 pub mod loop_assembly;
 #[cfg(all(test, feature = "passkeys"))]

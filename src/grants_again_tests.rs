@@ -245,11 +245,11 @@ async fn the_button_reads_the_grants_again() {
     assert_eq!(ceiling, Some(Vec::new()), "the hello declared none");
     // **Every line this connection can carry**, so that once read none is
     // outside its ceiling. The fake service speaks a version below the
-    // replay's, so admin-con states no `replay`, and the operator's `replay`
-    // is not counted.
+    // replay's and the keeping's, so admin-con states neither, and the
+    // operator's two lines of them are not counted.
     let mut every: Vec<String> = crate::link::admin_service::lines(u64::MAX)
         .into_iter()
-        .filter(|line| *line != "replay")
+        .filter(|line| !matches!(*line, "replay" | "keep-save-points"))
         .map(str::to_owned)
         .collect();
     every.sort();
@@ -531,6 +531,7 @@ async fn only_the_lines_this_connection_carries_are_counted() {
         ("set-conversation", Some(capability::CONVERSATION)),
         ("remove-loop", Some(capability::NAMED)),
         ("replay", Some(capability::REPLAY)),
+        ("keep-save-points", Some(capability::KEEP)),
     ] {
         // No role names the enrollment's lines: an install asks them.
         let grant = if needs == Some(capability::GATE) {

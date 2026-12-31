@@ -781,7 +781,7 @@ fn drawn(
         (None, None) => shipped_default().to_owned(),
     };
     let (rows, cut, list_said) = match list {
-        Read::Got(SavePointsBack::Listed(SavePoints { lines, cut })) => {
+        Read::Got(SavePointsBack::Listed(SavePoints { lines, cut, .. })) => {
             let last = lines.len().saturating_sub(1);
             let rows: Vec<Row> = lines
                 .into_iter()

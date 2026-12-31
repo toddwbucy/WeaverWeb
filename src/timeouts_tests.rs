@@ -97,6 +97,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "write_transfer", Socket), // the flush, within the last chunk's deadline
     ("src/link/listener.rs", "start_opening", Reads),   // the lock's ping
     ("src/link/listener.rs", "answer_hold", Join),      // a held turn's answer asked again, 202
+    ("src/link/listener.rs", "keep_as_server", Channel), // the answer's receiver, still written at the door past it
+    ("src/link/listener.rs", "save_points_as_server", Channel), // the answer's receiver, as above
     ("src/link/listener.rs", "record_ask", WriteOutside), // the first record's hand-over
     ("src/link/listener.rs", "enqueue", Channel),
     ("src/link/listener.rs", "trace_full_once", Channel), // the answer's receiver, the ask written not confirmed past it
@@ -141,8 +143,9 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/analysis_play_on.rs", "kept", Join), // the listing of the save points, whose placing runs on
     ("src/surfaces/analysis_replay.rs", "settled", Reads), // the agent's next `show`, after an answer that was lost
     ("src/surfaces/analysis_replaying.rs", "hear", Join),  // the agent's `show`, which runs on
-    ("src/surfaces/loop_install.rs", "install", Join),     // the install, 202 pending
-    ("src/surfaces/loop_install.rs", "read", Join),        // the read, 202 pending
+    ("src/surfaces/keeping.rs", "press", Join), // the ask of what the agent keeps, which runs on
+    ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
+    ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
     ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending

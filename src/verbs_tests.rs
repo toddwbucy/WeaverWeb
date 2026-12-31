@@ -1598,7 +1598,11 @@ async fn a_turns_text_is_in_no_log_line() {
     // The text whole and its words; its digits alone would meet a
     // timestamp or a port in the process's lines.
     for part in [SAID, "zebra", "kumquat"] {
-        assert!(!output.contains(part), "a log line holds the text: {part}");
+        let line = output.lines().find(|line| line.contains(part));
+        assert!(
+            line.is_none(),
+            "a log line holds the text: {part}: {line:?}"
+        );
     }
 }
 
@@ -2603,6 +2607,7 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         .chain(crate::store::identity::HOLD_LINES)
         .chain(crate::store::identity::FACE_LINES)
         .chain(crate::store::identity::REPLAY_LINES)
+        .chain(crate::store::identity::KEEP_LINES)
         .collect();
     for &line in &posted {
         assert!(

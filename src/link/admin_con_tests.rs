@@ -903,17 +903,28 @@ async fn a_verb_past_its_bound_answers_unknown() {
     con.stop().await;
 }
 
-/// **The `grants` ask is bounded**: an invoker that never answers declares
-/// the empty ceiling at the hello's bound, and the link comes up.
+/// **An admin-con that has no answer to `grants` is not connected**, and no
+/// ceiling is written for its agent: each ask ends at the hello's bound, and no
+/// hello is said. The first one that is answered brings the link up with the
+/// ceiling it named.
+///
+/// Perturbation: end no ask at its bound, and the link never comes up.
 #[tokio::test]
-async fn a_grants_ask_that_never_answers_declares_the_empty_ceiling() {
-    struct Hung;
+async fn a_grants_ask_that_never_answers_says_no_hello() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Hung {
+        asked: AtomicUsize,
+        silent: usize,
+    }
     impl Invoker for Hung {
         async fn grants(&self) -> anyhow::Result<Vec<String>> {
-            std::future::pending().await
+            if self.asked.fetch_add(1, Ordering::SeqCst) < self.silent {
+                std::future::pending::<()>().await;
+            }
+            Ok(vec!["load".to_owned()])
         }
         async fn run(&self, _: &str, _: &str, _: &Principal) -> Result<VerbOutcome, VerbFault> {
-            unreachable!("nothing is inside the empty ceiling")
+            unreachable!("nobody asks for a load, and no `show` is granted")
         }
     }
     let Some(lab) = Lab::open().await else { return };
@@ -922,9 +933,18 @@ async fn a_grants_ask_that_never_answers_declares_the_empty_ceiling() {
     let (id, path) = installed(&lab, &trace.socket, out.path(), None).await;
     let mut cfg = config(&path);
     cfg.grants_bound = Duration::from_millis(300);
-    let mut con = Running::start(cfg, Arc::new(Hung));
+    let hung = Hung {
+        asked: AtomicUsize::new(0),
+        silent: 3,
+    };
+    let mut con = Running::start(cfg, Arc::new(hung));
+    let status = con.wait("a second ask", |s| s.attempts >= 2).await;
+    assert_eq!(status.admissions, 0, "{status:?}");
+    let end = status.last_end.unwrap();
+    assert!(end.contains("passed its 300ms bound"), "{end}");
+    assert_eq!(lab.agent(&id).await.ceiling, None);
     con.wait("admitted", |s| s.admitted).await;
-    assert_eq!(lab.agent(&id).await.ceiling, Some(Vec::new()));
+    assert_eq!(lab.agent(&id).await.ceiling, Some(vec!["load".to_owned()]));
     con.stop().await;
 }
 

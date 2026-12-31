@@ -261,6 +261,7 @@ async fn a_verb_not_offered_is_disabled_with_why_and_never_absent() {
             && !crate::store::identity::HOLD_LINES.contains(v)
             && !crate::store::identity::FACE_LINES.contains(v)
             && !crate::store::identity::REPLAY_LINES.contains(v)
+            && !crate::store::identity::KEEP_LINES.contains(v)
     }) {
         assert!(
             page.contains(&format!(">{verb}</button>")),

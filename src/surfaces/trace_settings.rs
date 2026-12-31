@@ -22,6 +22,7 @@ use crate::link::register::Agent;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::catch::{BreakRow, Dropped, FeedRow, RunRow};
 use crate::store::identity::is_agent_id;
+use crate::store::pack::PackRow;
 use crate::store::trace_setting::{self, Changed, Outcome, TraceSetting};
 use crate::store::{AgentId, Store};
 use crate::surfaces::reading::{Seams, fault, in_place, not_found, readable, session_of, when};
@@ -632,6 +633,8 @@ pub(super) struct RunLine {
     dropped: String,
     /// Whether the run is closed and kept, so an operator may drop it.
     droppable: bool,
+    /// What its pack says of it, empty where it is in none.
+    pack: String,
     feed_id: String,
 }
 
@@ -657,18 +660,20 @@ pub(super) struct FeedView {
     breaks_before: u64,
 }
 
-fn run_line(run: RunRow, feed_closed: bool) -> RunLine {
-    let droppable = run.droppable(feed_closed);
+fn run_line(run: RunRow, feed_closed: bool, pack: Option<&PackRow>) -> RunLine {
+    let droppable = run.droppable(feed_closed) && pack.is_none();
+    let pack = pack.map_or_else(String::new, super::packs::run_said);
     RunLine {
         droppable,
         feed_id: run.feed_id.clone(),
         dropped: run.dropped.as_ref().map_or_else(String::new, |d| {
-            format!(
-                "dropped by {} at {}",
-                d.name.as_deref().unwrap_or(d.by.as_str()),
-                when(d.at)
-            )
+            let by = d.name.as_deref().unwrap_or(d.by.as_str());
+            match pack.as_str() {
+                "" => format!("dropped by {by} at {}", when(d.at)),
+                with => format!("deleted {with} by {by} at {}", when(d.at)),
+            }
         }),
+        pack,
         run_n: run.run_n,
         run_id: run.run_id.unwrap_or_default(),
         replay: run
@@ -723,6 +728,9 @@ struct StorePage {
     label: String,
     /// "Data retention" ([`super::retention`]), empty on a page of older feeds.
     retention: String,
+    /// "Packs" ([`super::packs`]), empty where the agent has none, and on a page
+    /// of older feeds.
+    packs: String,
     feeds: Vec<FeedView>,
     /// The page of older feeds, where any stands past these.
     older: Option<String>,
@@ -790,6 +798,10 @@ pub(super) async fn store_page(
             (Ok(runs), Ok(breaks)) => (runs, breaks),
             (Err(e), _) | (_, Err(e)) => return fault(e),
         };
+    let packs = match store.packs_of_runs(&ids).await {
+        Ok(packs) => packs,
+        Err(e) => return fault(e),
+    };
     let older = older
         .then(|| rows.last().map(|f| f.place))
         .flatten()
@@ -807,7 +819,10 @@ pub(super) async fn store_page(
             runs_before: every_run.saturating_sub(runs.len() as u64),
             runs: runs
                 .into_iter()
-                .map(|run| run_line(run, feed.closed))
+                .map(|run| {
+                    let pack = packs.get(&(run.feed_id.clone(), run.run_n));
+                    run_line(run, feed.closed, pack)
+                })
                 .collect(),
             breaks_before: every_break.saturating_sub(breaks.len() as u64),
             breaks: breaks.into_iter().map(break_line).collect(),
@@ -827,12 +842,18 @@ pub(super) async fn store_page(
             .await
             .and_then(|pane| Ok(pane.render()?)),
     };
-    let retention = match retention {
-        Ok(pane) => pane,
-        Err(e) => return fault(e),
+    let packs = match before {
+        Some(_) => Ok(None),
+        None => super::packs::Pane::of(&store, &id, operator).await,
+    };
+    let packs = packs.and_then(|pane| Ok(pane.map(|pane| pane.render()).transpose()?));
+    let (retention, packs) = match (retention, packs) {
+        (Ok(retention), Ok(packs)) => (retention, packs.unwrap_or_default()),
+        (Err(e), _) | (_, Err(e)) => return fault(e),
     };
     match (StorePage {
         retention,
+        packs,
         here: "agents",
         who: session.name,
         admin,
@@ -893,7 +914,7 @@ pub(crate) const DROP_WAIT: Duration = Duration::from_secs(10);
 const NOT_TAKEN: &str = "the server is stopping, and the trace store's writer did not take the drop; ask it again once the server is back";
 
 /// The page's wait for the writer: [`DROP_WAIT`], or a test's own.
-fn drop_wait() -> Duration {
+pub(super) fn drop_wait() -> Duration {
     #[cfg(test)]
     if let Some(wait) = DROP_WAIT_FOR_TEST.with(|w| w.get()) {
         return wait;
@@ -917,14 +938,12 @@ pub(super) struct DropForm {
     /// The store page's `before` the drop was asked from, if any.
     before: Option<String>,
     /// **What the person was told of the run's marks**, from the page that
-    /// asks ([`DropAsked`]): how many turns are marked, or [`NOT_KNOWN`].
+    /// asks ([`DropAsked`]): [`Told::word`](super::packs::Told::word).
     marked: Option<String>,
 }
 
-/// In a drop's `marked`: the marks could not be read.
-const NOT_KNOWN: &str = "not-known";
-
-/// **Asked before a marked run is dropped** (Spec 7.11).
+/// **Asked before a run goes that has marked turns, or that a later
+/// conversation needs** (Spec 7.11).
 #[derive(Template)]
 #[template(path = "trace_drop.html")]
 struct DropAsked {
@@ -934,42 +953,14 @@ struct DropAsked {
     chrome: super::Chrome,
     agent_id: String,
     label: String,
-    says: String,
-    /// Whether `says` gives the number.
-    known: bool,
+    says: Vec<String>,
+    /// As [`Told::marks`](super::packs::Told::marks).
+    marks: Option<bool>,
     feed: String,
     run_n: u64,
     before: String,
     marked: String,
     back: String,
-}
-
-/// **What a person is told of the run's marks before it is dropped**, and
-/// the word for it that their answer carries, or none where no turn of it is
-/// marked.
-async fn marks_said(
-    analysis: &super::analysis::Seams,
-    id: &AgentId,
-    run: Option<&str>,
-) -> Option<(String, String)> {
-    match super::analysis::turns_marked(analysis, id, run?).await {
-        Ok(0) => None,
-        Ok(1) => Some((
-            "1".to_owned(),
-            "1 turn of this conversation is marked.".to_owned(),
-        )),
-        Ok(n) => Some((
-            n.to_string(),
-            format!("{n} turns of this conversation are marked."),
-        )),
-        Err(failed) => Some((
-            NOT_KNOWN.to_owned(),
-            format!(
-                "Whether turns of this conversation are marked is not known. {}",
-                super::unshown::plain(&failed.said())
-            ),
-        )),
-    }
 }
 
 /// **A person's drop of a run's trace** (Spec 7.11), in the admin writes'
@@ -1109,8 +1100,12 @@ pub(super) async fn drop_run(
     // it takes no mark, past this page's wait too, so none is lost unasked.
     let run_id = run.run_id.as_deref();
     let going = run_id.map(|run| analysis.marks.goes(&id, run));
-    let marks = marks_said(analysis, &id, run_id).await;
-    if let Some((marked, says)) = marks.filter(|(marked, _)| form.marked.as_ref() != Some(marked)) {
+    let gone = match store.run_placed(&id, &feed_id, run_n).await {
+        Ok(gone) => Vec::from_iter(gone),
+        Err(e) => return fault(e),
+    };
+    let told = super::packs::Told::of(&store, analysis, &id, &gone, "this conversation").await;
+    if !told.word.is_empty() && form.marked.as_ref() != Some(&told.word) {
         let (admin, chrome) = match (
             store.is_admin(&session.person_id).await,
             super::Chrome::for_agent(&store, &session.person_id, id.as_str()).await,
@@ -1125,12 +1120,12 @@ pub(super) async fn drop_run(
             chrome,
             agent_id: id.as_str().to_owned(),
             label: format!("{}/{}", row.r#box, row.name),
-            says,
-            known: marked != NOT_KNOWN,
+            says: told.says,
+            marks: told.marks,
             feed: feed_id,
             run_n,
             before: before.map(|place| place.to_string()).unwrap_or_default(),
-            marked,
+            marked: told.word,
             back,
         };
         return match asked.render() {

@@ -5,6 +5,8 @@
 //! transaction with every run's row, or not made, with the reason. Until that
 //! transaction every reader reads a run's loose file, and after it the pack.
 
+use std::collections::HashMap;
+
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use sqlx::Row;
@@ -26,6 +28,54 @@ pub enum PackState {
     Sealed,
     /// Sealed, and its file is not there or is another.
     Missing,
+    /// A person deletes it: its runs are dropped, and its files may stand yet.
+    Deleting,
+    Deleted,
+}
+
+/// **A pack's deletion** (Spec 7.13), as its row keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deletion {
+    pub by: String,
+    /// The audit's first record of it, which its runs' rows name too.
+    pub record: String,
+    pub since: DateTime<Utc>,
+    /// When its files were gone.
+    pub done: Option<DateTime<Utc>>,
+    /// When the agent let go of the save point that it ended at.
+    pub mark_off: Option<DateTime<Utc>>,
+}
+
+/// **What a person's deletion of a pack came to** in its first transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deleting {
+    Begun,
+    /// The session or the `operator` grant ended before it.
+    AuthorityGone,
+    /// The agent has no such pack that stands: it is being made, or was not,
+    /// or another deletion took it.
+    NotStanding,
+}
+
+/// What the files of a pack that is being deleted are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToRemove {
+    pub pack_id: String,
+    pub agent_id: String,
+    pub runs: Vec<RunKey>,
+    /// The closed feeds whose own file went with the last of their runs.
+    pub feeds: Vec<String>,
+}
+
+/// One pack for the trace store's page, with the runs it was begun for.
+#[derive(Debug, Clone)]
+pub struct PackShown {
+    pub row: PackRow,
+    pub runs: u64,
+    /// Before they were compressed.
+    pub plain: u64,
+    /// The current name of the person who deletes it.
+    pub deleted_by: Option<String>,
 }
 
 /// One pack's row.
@@ -47,6 +97,7 @@ pub struct PackRow {
     pub sealed_at: Option<DateTime<Utc>>,
     pub missing_since: Option<DateTime<Utc>>,
     pub loose_gone_at: Option<DateTime<Utc>>,
+    pub deletion: Option<Deletion>,
 }
 
 /// A run by its feed and the number of its `run` line.
@@ -118,7 +169,8 @@ pub struct PackRun {
 }
 
 const COLUMNS: &str = "pack_id, agent_id, count, state, seal, before_pack, record, began_at, why, \
-     bytes, sha256, sealed_at, missing_since, loose_gone_at";
+     bytes, sha256, sealed_at, missing_since, loose_gone_at, deleted_by, deleting_at, \
+     deleted_record, deleted_at, mark_off_at";
 
 fn pack_of(row: &sqlx::postgres::PgRow) -> PackRow {
     PackRow {
@@ -129,6 +181,8 @@ fn pack_of(row: &sqlx::postgres::PgRow) -> PackRow {
             "making" => PackState::Making,
             "sealed" => PackState::Sealed,
             "missing" => PackState::Missing,
+            "deleting" => PackState::Deleting,
+            "deleted" => PackState::Deleted,
             _ => PackState::NotMade,
         },
         seal: row.get("seal"),
@@ -143,6 +197,17 @@ fn pack_of(row: &sqlx::postgres::PgRow) -> PackRow {
         sealed_at: row.get("sealed_at"),
         missing_since: row.get("missing_since"),
         loose_gone_at: row.get("loose_gone_at"),
+        deletion: row
+            .get::<Option<String>, _>("deleted_by")
+            .zip(row.get("deleted_record"))
+            .zip(row.get("deleting_at"))
+            .map(|((by, record), since)| Deletion {
+                by,
+                record,
+                since,
+                done: row.get("deleted_at"),
+                mark_off: row.get("mark_off_at"),
+            }),
     }
 }
 
@@ -436,10 +501,11 @@ impl Store {
     }
 
     /// **The packs of every agent that a start or step 7 looks at**: those
-    /// being made, and those sealed, their files there or missing.
+    /// being made, those sealed, their files there or missing, and those being
+    /// deleted.
     pub async fn packs_standing(&self) -> anyhow::Result<Vec<PackRow>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM trace.pack WHERE state <> 'not_made' \
+            "SELECT {COLUMNS} FROM trace.pack WHERE state NOT IN ('not_made', 'deleted') \
              ORDER BY agent_id, count"
         )))
         .fetch_all(&self.pool)
@@ -528,5 +594,188 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    /// **Step 1 of a pack's deletion, its one transaction** (Spec 7.13), a
+    /// person's, its first record `first` written already: the session and the
+    /// `operator` grant are asked for again, the pack is "deleting" with who
+    /// and when, and each of its runs is dropped with the same record, so no
+    /// reader opens the pack from then on. A closed feed's own file goes with
+    /// the last of its runs, by the drop's rule. A sealed pack is deleted, and
+    /// one whose file is missing.
+    pub async fn delete_pack(
+        &self,
+        session_id: i64,
+        person: &str,
+        agent: &AgentId,
+        pack_id: &str,
+        first: &str,
+    ) -> anyhow::Result<Deleting> {
+        let mut tx = super::access::shared_hold(self).await?;
+        if !super::identity::operates(&mut tx, session_id, person, agent).await? {
+            return Ok(Deleting::AuthorityGone);
+        }
+        let at: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "UPDATE trace.pack SET state = 'deleting', missing_since = NULL, deleted_by = $3, \
+             deleting_at = clock_timestamp(), deleted_record = $4 \
+             WHERE pack_id = $1 AND agent_id = $2 AND state IN ('sealed', 'missing') \
+             RETURNING deleting_at",
+        )
+        .bind(pack_id)
+        .bind(agent.as_str())
+        .bind(person)
+        .bind(first)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(at) = at else {
+            return Ok(Deleting::NotStanding);
+        };
+        // A feed's row is locked before its runs', as a drop does, so that a
+        // feed that closes now sees them dropped, or is seen closed here.
+        let feeds: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT feed_id, closed_at IS NOT NULL FROM trace.feed WHERE feed_id IN \
+             (SELECT feed_id FROM trace.pack_run WHERE pack_id = $1) ORDER BY place FOR UPDATE",
+        )
+        .bind(pack_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE trace.run SET dropped_by = $2, dropped_at = $3, dropped_record = $4, \
+             dropped_last_hash = packed_last_hash, closed = closed OR end_reason IS NULL, \
+             pack_id = NULL, packed_sha256 = NULL, packed_last_hash = NULL WHERE pack_id = $1",
+        )
+        .bind(pack_id)
+        .bind(person)
+        .bind(at)
+        .bind(first)
+        .execute(&mut *tx)
+        .await?;
+        for (feed_id, _) in feeds.iter().filter(|(_, closed)| *closed) {
+            Self::take_own_file(&mut tx, feed_id).await?;
+        }
+        // Whether it landed is read from the pack's row, which names `first`.
+        tx.commit().await.map_err(|e| {
+            tracing::error!("the answer to a pack's deletion was lost: {e}");
+            anyhow::Error::from(super::commit::OutcomeUnknown)
+        })?;
+        Ok(Deleting::Begun)
+    }
+
+    /// The runs of a pack with their feeds' places, by those and their lines.
+    pub async fn runs_in_pack(&self, pack_id: &str) -> anyhow::Result<Vec<(i32, RunRow)>> {
+        let rows = sqlx::query(
+            "SELECT r.*, f.place FROM trace.pack_run p JOIN trace.run r USING (feed_id, run_n) \
+             JOIN trace.feed f USING (feed_id) WHERE p.pack_id = $1 ORDER BY f.place, r.run_n",
+        )
+        .bind(pack_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let of = |row: &sqlx::postgres::PgRow| (row.get("place"), super::catch::run_of(row));
+        Ok(rows.iter().map(of).collect())
+    }
+
+    /// What step 2 removes of a pack that is being deleted; none where it is
+    /// not.
+    pub async fn to_remove(&self, pack_id: &str) -> anyhow::Result<Option<ToRemove>> {
+        let row = self.pack(pack_id).await?;
+        let Some(row) = row.filter(|row| row.state == PackState::Deleting) else {
+            return Ok(None);
+        };
+        let feeds = sqlx::query_scalar(
+            "SELECT feed_id FROM trace.feed WHERE own_dropped_n IS NOT NULL AND feed_id IN \
+             (SELECT feed_id FROM trace.pack_run WHERE pack_id = $1)",
+        )
+        .bind(pack_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(Some(ToRemove {
+            runs: self.runs_of_pack(pack_id).await?,
+            feeds,
+            pack_id: row.pack_id,
+            agent_id: row.agent_id,
+        }))
+    }
+
+    /// **Step 3 of a deletion, its second transaction**: the files are gone,
+    /// and the audit has its outcome. Answers false where the pack was not
+    /// being deleted.
+    pub async fn pack_deleted(&self, pack_id: &str) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let record: Option<String> = sqlx::query_scalar(
+            "UPDATE trace.pack SET state = 'deleted', deleted_at = clock_timestamp() \
+             WHERE pack_id = $1 AND state = 'deleting' RETURNING deleted_record",
+        )
+        .bind(pack_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(record) = record else {
+            return Ok(false);
+        };
+        super::commit::commit_with_outcome(tx, "trace pack delete", self, &record)
+            .await
+            .context("a pack's deletion")?;
+        Ok(true)
+    }
+
+    /// Step 4 of a deletion: the agent let go of the pack's save point.
+    pub async fn pack_mark_off(&self, pack_id: &str) -> anyhow::Result<bool> {
+        let off = sqlx::query(
+            "UPDATE trace.pack SET mark_off_at = clock_timestamp() \
+             WHERE pack_id = $1 AND state = 'deleted' AND mark_off_at IS NULL",
+        )
+        .bind(pack_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(off.rows_affected() == 1)
+    }
+
+    /// **The agent's packs for its page**, the latest first, at most `most`,
+    /// and how many there are; those that were not made are left out.
+    pub async fn packs_shown(
+        &self,
+        agent: &AgentId,
+        most: i64,
+    ) -> anyhow::Result<(Vec<PackShown>, u64)> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS}, (SELECT name FROM person WHERE person_id = deleted_by) AS deleter, \
+             (SELECT count(*) FROM trace.pack_run r WHERE r.pack_id = p.pack_id) AS runs, \
+             (SELECT coalesce(sum(t.file_bytes), 0)::bigint FROM trace.pack_run r \
+             JOIN trace.run t USING (feed_id, run_n) WHERE r.pack_id = p.pack_id) AS plain, \
+             count(*) OVER () AS every FROM trace.pack p \
+             WHERE agent_id = $1 AND state <> 'not_made' ORDER BY count DESC LIMIT $2"
+        )))
+        .bind(agent.as_str())
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?;
+        let every = rows.first().map_or(0, |row| row.get::<i64, _>("every"));
+        let shown = |row: &sqlx::postgres::PgRow| PackShown {
+            row: pack_of(row),
+            runs: row.get::<i64, _>("runs") as u64,
+            plain: row.get::<i64, _>("plain") as u64,
+            deleted_by: row.get("deleter"),
+        };
+        Ok((rows.iter().map(shown).collect(), every as u64))
+    }
+
+    /// **The pack of each run of these feeds** that is in one, is being packed
+    /// or went with one.
+    pub async fn packs_of_runs(
+        &self,
+        feeds: &[String],
+    ) -> anyhow::Result<HashMap<RunKey, PackRow>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS}, r.feed_id, r.run_n FROM trace.pack_run r \
+             JOIN trace.pack p USING (pack_id) \
+             WHERE r.feed_id = ANY($1) AND p.state <> 'not_made'"
+        )))
+        .bind(feeds)
+        .fetch_all(&self.pool)
+        .await?;
+        let of = |row: &sqlx::postgres::PgRow| {
+            let run = (row.get("feed_id"), row.get::<i64, _>("run_n") as u64);
+            (run, pack_of(row))
+        };
+        Ok(rows.iter().map(of).collect())
     }
 }

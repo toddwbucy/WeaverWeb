@@ -43,11 +43,17 @@ impl Keeper for Agent {
         self.asked.lock().unwrap().push(asked);
         Box::pin(async { self.kept.clone() })
     }
+
+    fn let_go<'a>(&'a self, _: &'a AgentId, pack: &'a str) -> BoxFuture<'a, bool> {
+        let asked = ("off".to_owned(), pack.to_owned());
+        self.asked.lock().unwrap().push(asked);
+        Box::pin(async { self.kept == Kept::Stands })
+    }
 }
 
 /// Lines numbered from `from`, each naming the one before it, the first
 /// `prev`. Answers their bytes and the last one's hash.
-fn chain(from: u64, prev: &str, count: u64) -> (Vec<u8>, String) {
+pub(crate) fn chain(from: u64, prev: &str, count: u64) -> (Vec<u8>, String) {
     let (mut bytes, mut prev) = (Vec::new(), prev.to_owned());
     for n in from..from + count {
         let line =
@@ -667,6 +673,10 @@ async fn a_second_try_leaves_a_sealed_pack_alone() {
                 Kept::Refused("late".to_owned())
             })
         }
+
+        fn let_go<'a>(&'a self, _: &'a AgentId, _: &'a str) -> BoxFuture<'a, bool> {
+            Box::pin(async { false })
+        }
     }
     let (store, dir) = (&rig.fresh.store, rig.dir.path());
     let late = Late(&rig, &pack_id);
@@ -825,6 +835,10 @@ async fn the_catalog_keeps_what_is_packed() {
         "UPDATE trace.pack SET sha256 = repeat('0', 64)",
         "UPDATE trace.pack SET state = 'making'",
         "UPDATE trace.pack SET count = 7",
+        "UPDATE trace.pack SET state = 'deleting'",
+        "UPDATE trace.pack SET state = 'deleted', deleted_at = now()",
+        "UPDATE trace.pack SET mark_off_at = now()",
+        "UPDATE trace.run SET dropped_last_hash = repeat('0', 64)",
         "DELETE FROM trace.pack_run",
         "DELETE FROM trace.pack",
         "TRUNCATE trace.pack CASCADE",

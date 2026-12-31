@@ -159,6 +159,8 @@ pub mod packing;
 #[cfg(test)]
 mod packing_tests;
 #[cfg(all(test, feature = "passkeys"))]
+mod packs_tests;
+#[cfg(all(test, feature = "passkeys"))]
 mod page_words;
 #[cfg(feature = "passkeys")]
 pub mod passkeys;

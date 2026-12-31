@@ -1,11 +1,14 @@
 {% extends "instrument.html" %}
 {% block title %}Drop a run of {{ label }} - weaver-web{% endblock %}
 {% block body %}
-{#- **Asked before a marked run is dropped** (Spec 7.11): the drop's form
+{#- **Asked before a run goes that has marked turns, or that a later
+    conversation needs** (Spec 7.11): the drop's form
     again, with what the person has now read in `marked`. -#}
 <h1>Drop this run?</h1>
+{%- for says in says %}
 <p>{{ says }}</p>
-<p>{% if known %}The marks stay.{% else %}If there are any, they stay.{% endif %} After the drop nobody can read this conversation again, and no turn of it can be replayed.</p>
+{%- endfor %}
+<p>{% if let Some(known) = marks %}{% if *known %}The marks stay. {% else %}If there are any, they stay. {% endif %}{% endif %}After the drop nobody can read this conversation again, and no turn of it can be replayed.</p>
 <form method="post" action="/agents/{{ agent_id }}/trace/drop">
   <input type="hidden" name="feed" value="{{ feed }}">
   <input type="hidden" name="run" value="{{ run_n }}">

@@ -761,7 +761,8 @@ async fn a_turn_is_known_by_its_run_and_its_name() {
 /// across its runs, a line where each began, and finds Send held with its
 /// reason; the Agents list and the agent's page link it. A person without a
 /// grant is answered 404 at the page, the foot, the turn, the stop and the force, as
-/// for an unknown agent. An agent whose trace was never caught says so.
+/// for an unknown agent. An agent whose trace was never caught says so. Each
+/// turn that ended leads to its place on the Analysis tab.
 ///
 /// Perturbation (measured 2026-12-28): read the past only where `turn` is
 /// carried, and the observer's page holds none.
@@ -797,6 +798,11 @@ async fn talk_opens_on_the_past_for_every_person_with_a_grant() {
         let next = page[at..].find(words);
         at += next.unwrap_or_else(|| panic!("{words:?}: {page}")) + words.len();
     }
+    let looks = format!(
+        r#"<a href="/workbench/analysis/{}?run=r-last&turn=t">Look at this turn</a>"#,
+        o.karl
+    );
+    assert!(decoded(&page).contains(&looks), "{page}");
     // What the agent does with earlier turns is said of a loop Weaver Web
     // knows, and of no other.
     let chat = &crate::template_library::TEMPLATES[0];

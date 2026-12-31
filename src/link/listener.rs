@@ -6863,6 +6863,16 @@ async fn send(tx: &mpsc::Sender<ToClient>, frame: ToClient) {
     let _ = tokio::time::timeout(Duration::from_secs(5), tx.send(frame)).await;
 }
 
+/// Why a connection closes when the catch could not read its feed.
+const CATALOG_UNREAD: &str = "the trace's catalog could not be read";
+
+/// The refusal it closes with, which admin-con retries under its waits.
+fn catalog_unread() -> ToClient {
+    ToClient::Refusal {
+        reason: Refusal::StoreUnavailable,
+    }
+}
+
 /// Why a connection closes when its `show`'s first record could not be
 /// written: the audit's, named so.
 const AUDIT_UNWRITTEN: &str = "the audit could not record the server's show";
@@ -9828,12 +9838,21 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // **The feed's next line, at each opening of the plane** (Spec
         // 7.11): the instance the catch last caught and the line after the
         // highest it holds.
-        if feeds
-            && let Some(next) = inner.feed_next(&agent.agent_id).await
-            && let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await
-        {
-            reason = why;
-            break 'serve;
+        if feeds {
+            match inner.feed_next(&agent.agent_id).await {
+                Ok(Some(next)) => {
+                    if let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await {
+                        reason = why;
+                        break 'serve;
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    send(&tx, catalog_unread()).await;
+                    reason = why;
+                    break 'serve;
+                }
+            }
         }
         // **The admission's `show` is the connection's initialisation.**
         // Until it answers with a usable observation the row's tuple and
@@ -10079,8 +10098,14 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 // given to the catch, and an instance, an `idle` and a
                 // `gone` checked for their shape and given to it.
                 (Plane::Admin, FromClient::FeedAsk) if feeds => {
-                    if let Some(next) = inner.feed_next(&agent.agent_id).await {
-                        send(&tx, next).await;
+                    match inner.feed_next(&agent.agent_id).await {
+                        Ok(Some(next)) => send(&tx, next).await,
+                        Ok(None) => {}
+                        Err(why) => {
+                            send(&tx, catalog_unread()).await;
+                            reason = why;
+                            break;
+                        }
                     }
                 }
                 (
@@ -10225,9 +10250,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             Ok(outs) => {
                                 inner.carry_catch(id, &tx, outs).await;
                             }
-                            Err(e) => tracing::error!(
-                                "link from {peer}: {id} (admin) sent a feed report the catch could not take: {e:#}"
-                            ),
+                            // **Ended, so admin-con's reconnect opens the
+                            // feed again** (Spec 7.11): no line is taken for a
+                            // feed the catch could not read.
+                            Err(e) => {
+                                tracing::error!(
+                                    "link from {peer}: {id} (admin) sent a feed report the catch could not take: {e:#}"
+                                );
+                                send(&tx, catalog_unread()).await;
+                                reason = CATALOG_UNREAD;
+                                break;
+                            }
                         }
                     }
                 }
@@ -12055,12 +12088,13 @@ impl Inner {
     }
 
     /// **The feed's next line, as the catch holds it** (Spec 7.11), none
-    /// where the listener's catch is not open or the catalog cannot be
-    /// read, each said. The server always keeps a trace store (its default
+    /// where the listener's catch is not open, and an error where the catalog
+    /// cannot be read, which ends the connection, each said. The server always
+    /// keeps a trace store (its default
     /// where the config names none), and its catch is open before its doors
     /// accept (`start_catching`), so only a listener a test starts with no
     /// catch meets none.
-    async fn feed_next(&self, agent: &AgentId) -> Option<ToClient> {
+    async fn feed_next(&self, agent: &AgentId) -> Result<Option<ToClient>, &'static str> {
         let Some(catch) = self.catch() else {
             let summary = "admin-con carries the trace's feed and the server's catch is not open: the agent's trace is not caught, and the agent's service holds its lines".to_owned();
             tracing::error!("{agent}: {summary}");
@@ -12082,15 +12116,15 @@ impl Inner {
                 reason: serde_json::json!({ "trace": "catch not open" }),
                 once_granted: false,
             });
-            return None;
+            return Ok(None);
         };
         match catch.next(agent).await {
-            Ok(frame) => Some(frame),
+            Ok(frame) => Ok(Some(frame)),
             Err(e) => {
                 tracing::error!(
                     "{agent}: the catch's catalog could not be read, the feed's next line not sent: {e:#}"
                 );
-                None
+                Err(CATALOG_UNREAD)
             }
         }
     }

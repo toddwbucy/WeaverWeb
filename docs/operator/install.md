@@ -77,17 +77,23 @@ hand.
 
 The store's catalog records, for each feed and each run, its file's length at its last
 commit, and each start reads the files against it. A database restored alone, older than
-the trace files beside it, makes the next start cut each trace file back to the length
-that older database names, and the lines past it are lost. A trace store restored alone,
-older than the database, holds less than the database names, and the next start records
-each shortfall as a loss, with a break and an alert. So a backup of the two is taken at
+the trace files beside it, names less than the files hold. The next start takes again the
+lines that continue each agent's latest feed, and moves every other whole line it does not
+name into a folder `aside` in that feed's folder, with an alert. No page shows those lines. The
+folder of a feed that the older database does not know at all stays where it is, and an alert
+names it, or the server's log where the database does not know the agent either. A trace store
+restored alone, older than the database, holds less than the database names, and the next start
+records each shortfall as a loss, with a break and an alert. So a backup of the two is taken at
 one point in time, and a restore puts both back from that point.
 
 **The dump is the database's copy, and it runs once a day.** A snapshot of `trace/` taken
 hours after the last dump holds lines that dump does not name. Restored together, the next
-start finds those lines again in each agent's latest feed, and cuts them from every other
-feed, with only a warning in the server's log. So the dump runs by hand just before each
+start finds those lines again in each agent's latest feed, and sets them aside from every
+other feed, with an alert for each feed. So the dump runs by hand just before each
 backup, as the next section says, and the backup takes the trace store after it.
+
+The server never removes what stands in an `aside` folder and shows it on no page, and the
+drop of a run does not reach into it. Remove the folder by hand once you no longer need it.
 
 ### The daily dump
 
@@ -218,7 +224,7 @@ The trace store and the dump are taken together, the dump first:
    or one backup run.
 
 Lines the server catches between the dump's end and the snapshot are found again at a
-restore's start in each agent's latest feed, and cut from every other. For a backup with no
+restore's start in each agent's latest feed, and set aside from every other. For a backup with no
 such window, stop `weaver-web.service` before step 1 and start it after step 2.
 
 The server's config is not under `/var/lib/weaver`. Keep a copy of it with your backups: a
@@ -324,10 +330,11 @@ the name the authority was made for, or the server refuses to start.
    The journal says, in order, that the authority loaded, that the store connected with
    its migrations applied, that the trace's catch opened over its store, and where the
    server listens. A warning that a trace file "holds ... bytes past its catalog row, cut
-   back" is expected: those are the lines caught after the dump, found again in each
-   agent's latest feed and cut from every other. An error that a feed's files "could not
-   be read at the server's start", or that the trace store "holds no folder" for a feed,
-   is step 3 skipped or a trace store older than the dump.
+   back" is expected, and so is an error that the start set bytes of a file aside: those
+   are the lines caught after the dump, found again in each agent's latest feed and set
+   aside from every other, each with an alert. An error that a feed's files "could not
+   be read or set aside at the server's start", or that the trace store "holds no folder" for a
+   feed, is step 3 skipped or a trace store older than the dump.
 
 **Why `--no-owner`, in both cases.** A dump names an owner for every table, sequence and
 function, the role that owned it when the dump was taken, and `pg_restore` gives each back

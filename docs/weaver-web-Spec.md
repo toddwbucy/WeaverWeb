@@ -13175,57 +13175,99 @@ server has admin-con send `from` at the first line it dropped. Room has returned
 both bounds have it, or where the agent's catch holds nothing, since its empty catch
 admits a line whatever the total. The operations log and the
 agent's alerts say the catch is full, naming the agent, or for the total each agent
-waiting, and how many bytes wait.
+waiting, and how many bytes wait. The lines a start takes again (below) are not held to
+either bound.
 
 **A full or failing `trace_store`** (a write or a sync refused, the storage full): the
 writer stops for the feed it was writing and tries again every five seconds; nothing more is
 acknowledged for that agent; the lines already caught stay in memory and are never dropped
 while the server stands, and since none of them was acknowledged the service holds them too.
 The catch fills, the agent's setting acts, and the operations log and the agent's alerts say
-the trace store refuses writes, with the error. **A feed's opening whose answer was lost**
+the trace store refuses writes, with the error. **What waits for the writer has its bounds
+too.** One `idle` of a feed waits, the newest, since the catalog keeps the last alone. At most
+1024 breaks of an agent wait each by itself. The ones past them are counted, and each is still
+marked in the window and logged. When the store takes writes again one break of the feed says
+them: "breaks not kept each by itself: {count}, from line {first} to line {last}: 1024 breaks
+of this agent already waited for the trace store". Its line and its kind are those of the
+break at the lowest line counted. A `skipped` or a `gone` that is counted and is not that
+break is named by no row, so a run holding that hole does not pack (section 7.13).
+**A catalog that cannot be read ends the admin connection**: at the opening, at a `feed_ask`
+or at an instance, `idle` or `gone` that the catch could not take, the server answers
+`store_unavailable` and closes, and admin-con dials again under its waits. No line was
+acknowledged meanwhile, so none is lost. **A feed's opening whose answer was lost**
 after the database committed it is answered again as committed, with the runs it closed, so
 the writer's next try never inserts it twice and the catch is never held by its own opening.
 **A frame to admin-con not sent within five seconds is owed**: a `feed_stored` goes again at
 the writer's next pass, and the `feed_from` of a full catch whose room returned leaves its
 first line unasked, so the next pass asks again; a new trace connection's opening names the
 line and what is stored itself. **At the server's start**, each feed's last
-line is the catalog's: lines a file holds past it (synced and not yet named) are read, kept
-where their numbers and chain continue it, and named; only what lies past the catalog's
-length is read, and a partial last line, with no newline,
-was never acknowledged and is cut off. The service, still holding every line not taken,
-sends the rest. **A file shorter than its row in an agent's latest feed is set back, not
-lost, where only lines past the last line its files hold are missing**: no file holds the
-catalog's last line, a file whose row ends at or below that line is whole, and one whose row
-ends past it holds every line of its own through it. That is the shape a commit whose answer
-was lost leaves, the files cut back and the catalog ahead of them, and nothing past what the
-files hold was acknowledged, so the service still holds it. A number below that line no file
-holds outside every run, as a skip or a `gone` leaves, is read as missing, so the rule errs
-toward saying a loss. The feed's row is set back to the last line its
-files hold (its number, hash and body, and the feed file's length), each run's row to what
-its file holds, a run whose `end` the files lost open again, as is a run that a later `run`
-line had closed and whose own lines the files lost, and a run that starts past that
-line read as not yet caught until its `run` line comes again, and where a new instance
-closes it first, said as a run whose lines were not caught; no break is kept, and
-`feed_next` names that line, so the service carries the rest again. **A packed run has no
-file by right** (section 7.13): the start leaves it out of this check, as it leaves a dropped
-one, and sets no feed back below its last line, by the hash its row keeps. **What the catalog
-names and the store no longer holds is otherwise a loss, said**: a feed's folder gone where
-its rows name lines stored, or a file shorter than its row that is not set back, is a
-`lost` break, "the trace store holds no folder for feed {feed}: every line it stored, through
-line {n}, is lost" or "the trace store's {file} of feed {feed} holds {held} bytes where
-{length} were stored: what it held past them is lost", a mark in the agent's window and an
-alert ("trace store lost lines"), since the service freed those lines once they were taken.
-**A loss is said once**: a later start that finds it again keeps no second row, and marks
-and raises nothing. **A fault in one feed's files is that agent's loss, and the start goes
-on for every other agent**: a file that does not end with a line the catch wrote is "the
-trace store's {file} of feed {feed} does not end with a line the catch wrote: it was not
-read at the server's start, and what it held past its last line stored is lost", and files
-that cannot be read "the trace store's files of feed {feed} could not be read at the
-server's start ({error}): what they held past the catalog's last line is lost", each a
-`lost` break, a mark and an alert. A file whose length cannot be read is said as "the
-trace store's {file} of feed {feed} could not be read at the server's start: what it held is
-lost", never as holding no bytes. A fault of the catalog itself stops the start, since
-nothing can be read.
+line is the catalog's. In an agent's latest feed, the whole lines a file holds past its
+catalog row (synced and not yet named), a file no row names among them, are read, and those
+whose numbers and chain continue the catalog, over all the feed's files together, are taken
+again and named. **No other whole line that the catalog does not name is destroyed at a
+start: it is set aside, and an alert says so.** A whole line is one that ends in a newline.
+In the latest feed a file that holds a whole line that is not taken again, and in an earlier
+feed a file that holds any whole line past its row, has all its bytes past its row's length
+copied into the folder `aside` of the feed's folder before it is cut. A file no row names is
+moved there whole. The name there is `<file>.<Unix seconds>`, never that of a file that
+stands. The copy and the folders are synced, and all that is set aside stands there before
+anything is cut or removed. One `data_at_risk` alert for each feed says what was set aside, "trace
+store set lines aside: {feed}": the byte count, the first five files' names and how many more,
+that nothing was deleted, that no page shows the lines not taken again, and a database restored
+from an older copy as the usual cause; it names no full path, and the server's log names every
+file. At the writer's first write each file raises it by itself, and the alert holds the newest. A
+file that is copied and then cannot be cut stays as it is, is logged, and is met again by the next
+write or the next start, which syncs the copy that stands, takes it as its copy and makes no
+second one. **The server does nothing more with `aside`**: no page shows it, no start reads it, no
+drop of a run reaches into it and no bound counts it, so a person removes the folder by hand once
+they need it no more. What holds no whole line is cut or removed with no alert: half a last line
+was never acknowledged, and the service, still holding every line not taken, sends it again. A
+dropped run's file that a drop left, and a closed feed's own file that a drop or a close left, are
+removed or cut unread, since a person asked for that. A packed run's loose file stands as it is
+(section 7.13). Where setting aside fails, nothing is cut or removed at the start, and it is that
+feed's fault, said as below. **A folder of a feed that the catalog does not name**, which a
+database restored from an older copy leaves, is neither read nor removed; an alert, "trace store
+folders not named", names the first five of a registered agent's, and of any other the log alone
+does. It is judged after the lines are taken again, and a register that does not answer is logged
+and ends no start. **The lines taken again stand in the server's memory alone from the cut to the
+writer's commit**: a server that ends in between loses those that the service no longer holds
+(issue #643). **The catch's first write to a file after a start that faulted keeps the same
+rule**: the whole lines past the length that the catalog names for the file, in the line's own
+feed, are set aside, with the same alert, before the file is cut back to its row, and where they
+cannot be, nothing is cut or written and the trace store refuses writes, as above. **A file
+shorter than its row in an agent's latest feed is set back, not lost, where only lines past the
+last line its files hold are missing**: no file holds the catalog's last line, a file whose row
+ends at or below that line is whole, and one whose row ends past it holds every line of its own
+through it. That is the shape a commit whose answer was lost leaves, the files cut back and the
+catalog ahead of them, and nothing past what the files hold was acknowledged, so the service still
+holds it. A number below that line no file holds outside every run, as a skip or a `gone` leaves,
+is read as missing, so the rule errs toward saying a loss. The feed's row is set back to the last
+line its files hold (its number, hash and body, and the feed file's length), each run's row to
+what its file holds, a run whose `end` the files lost open again, as is a run that a later `run`
+line had closed and whose own lines the files lost, and a run that starts past that line read as
+not yet caught until its `run` line comes again, and where a new instance closes it first, said as
+a run whose lines were not caught; no break is kept, and `feed_next` names that line, so the
+service carries the rest again. **A packed run has no file by right** (section 7.13): the start
+leaves it out of this check, as it leaves a dropped one, and sets no feed back below its last
+line, by the hash its row keeps. **What the catalog names and the store no longer holds is
+otherwise a loss, said**: a feed's folder gone where its rows name lines stored, or a file shorter
+than its row that is not set back, is a `lost` break, "the trace store holds no folder for feed
+{feed}: every line it stored, through line {n}, is lost" or "the trace store's {file} of feed
+{feed} holds {held} bytes where {length} were stored: what it held past them is lost", a mark in
+the agent's window and an alert ("trace store lost lines"), since the service freed those lines
+once they were taken. **A loss is said once**: a later start that finds it again keeps no second
+row, and marks and raises nothing. **A fault in one feed's files is that agent's loss, and the
+start goes on for every other agent**: a file that does not end with a line the catch wrote is
+"the trace store's {file} of feed {feed} does not end with a line the catch wrote: it was not read
+at the server's start. Nothing of it was deleted, and no page shows what it holds past its last
+line stored", and files that cannot be read or set aside "the trace store's files of feed {feed}
+could not be read or set aside at the server's start ({error}). Nothing of them was deleted, and
+no page shows what they hold past the catalog's last line", each a `lost` break, a mark and an
+alert, "trace store not read at the start". A fault that stands since before 2026-12-31 keeps its
+break under the older sentence and is said once more under this one. A file whose length cannot be
+read is said as "the trace store's {file} of feed {feed} could not be read at the server's start:
+what it held is lost", never as holding no bytes. A fault of the catalog itself stops the start,
+since nothing can be read.
 
 ```graph
 node: web-the-catch-is-bounded-and-asks-again-alone
@@ -13235,6 +13277,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-catch-is-bounded-and-asks-again-alone
+```
+
+```graph
+node: web-a-start-sets-aside-what-the-catalog-does-not-name
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-start-sets-aside-what-the-catalog-does-not-name
 ```
 
 **The chain is checked, and a break is shown.** The server hashes each line's bytes as
@@ -14054,7 +14106,9 @@ drop of a run in the pack is refused: "this run is being packed".
 
 **One hand is at an agent's packs at a time.** Whoever makes a pack, looks at one or does step 7
 holds the lock of the agent's `packs` folder until its last write is done, also where the one who
-asked has gone. Another that comes meanwhile waits for a later turn.
+asked has gone. Another that comes meanwhile waits for a later turn. The lock is unlocked as it is
+let go, and not only closed: a program that the server begins at that moment holds a copy of the
+open folder until it runs, and a close alone would leave the lock standing.
 
 **A run's lines are followed while it is packed**: each carries the next number and names the hash
 of the line before it. Numbers may be missing only where a `skipped` or `gone` break says so, and
@@ -17452,10 +17506,11 @@ a local address, through the same seam that sets the API's base.
 **`/var/lib/weaver` must be on storage the operator backs up.** A mirror is not a backup:
 it copies a deletion, a corruption or a bad upgrade at once. The database's dump and the
 trace store are taken at one point in time and restored together, since a database
-restored alone cuts the trace's files back to the lengths it names. The dump runs once a
+restored alone does not name the lines caught after it, which the next start sets aside
+where no page shows them (section 7.11). The dump runs once a
 day, so a backup runs it by hand just before it takes the trace store: lines caught after
-the dump are found again at a restore's start only in each agent's latest feed, and cut
-from every other, and the loose files of a pack sealed after the dump still stand
+the dump are taken again at a restore's start only in each agent's latest feed, and set
+aside from every other, and the loose files of a pack sealed after the dump still stand
 (section 7.13) (the operator's guide, `docs/operator/install.md`, "Taking a backup").
 Where `trace_store` or `authority_dir` names another folder, that folder is the one taken
 and restored.
@@ -18096,7 +18151,10 @@ ran.
 | a line sent as `taken` is not asked for again at an opening of its instance, and a number 0 from the server is dropped (section 7.11) | `a_line_taken_is_not_carried_again` in `src/link/feed_tests.rs`: drop the check of the highest `taken` sent in `FeedDoor::open`, and the second connection asks from 4; `a_feed_stored_naming_line_0_is_dropped`: drop the check of 0 in `take_feed_word`, and the second connection asks from 0 (each measured 2026-12-20) |
 | a hello stating `feed` with its door open or a boundary is refused as malformed (sections 7.11, 8) | `a_hello_stating_feed_with_its_door_open_is_refused` in `src/link/feed_tests.rs`: drop the check in the listener, and the hello is answered (measured 2026-12-20) |
 | a line is acknowledged only once it is written, synced and named by the feed's catalog row, as received with a newline, one file per run and one for the feed's own lines, the run's row keeping its `run` line's buffer and setting, its first `prev`, and its `end`'s reason and hash; an event enters the window live; a new connection is named the instance last caught and the highest line stored (section 7.11) | `a_line_is_acknowledged_only_once_written_synced_and_named` in `src/link/catch_tests.rs`: skip the catalog's commit in `link::catch::write`, and `feed_stored` comes with the row naming no line; leave the event out of what `Catch::line` answers, and the window holds none (each measured 2026-12-20); end to end in `admin_con_reports_taken_for_what_the_catch_stored`, admin-con against the fake service serving the I01 row, the service hearing `taken` 4 once the catalog names line 4 |
-| at the server's start the lines synced past the catalog are named where their numbers and chain continue it, a run's file no row names among them, and a line past a skip and a partial last line are cut off (section 7.11) | `at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut` in `src/link/catch_tests.rs`: skip taking the lines read again in `Catch::open_inner`, and the feed stays at line 3; take the partial last line as whole in `whole_lines`, and line 7, whole JSON with no newline, is named (each measured 2026-12-20) |
+| at the server's start the lines synced past the catalog are named where their numbers and chain continue it, a run's file no row names among them, and a file that also holds a line past a skip is set aside whole (section 7.11) | `at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut` in `src/link/catch_tests.rs`: skip taking the lines read again in `Catch::open_inner`, and the feed stays at line 3; take the partial last line as whole in `whole_lines`, and line 7, whole JSON with no newline, is named (each measured 2026-12-20) |
+| no whole line that the catalog does not name is destroyed at a start: in an earlier feed every one past its row, and in the latest feed every file holding one that does not continue, is set aside with one alert for the feed and no break, once; lines that continue are taken again past the catch's bounds; half a line, an empty file and what a drop left set nothing aside; a set-aside that fails cuts and removes nothing, a cut that fails keeps no line from being taken again and makes one copy, a folder that no row names is said and left, a register that does not answer ends no start, and the first write after a start that faulted keeps the same rule by the catalog's length for the line's own feed (section 7.11) | `src/link/catch_tests.rs`: `at_start_an_earlier_feeds_lines_past_its_catalog_are_set_aside_once`, `at_start_a_line_that_does_not_continue_is_set_aside`, `at_start_lines_that_continue_and_half_a_line_set_nothing_aside`, `at_start_a_set_aside_that_fails_cuts_nothing`, `at_start_the_lines_taken_again_are_not_held_to_the_bound`, `a_feed_that_faulted_at_start_is_cut_back_to_its_rows_before_a_write`, `a_line_that_waits_past_its_feed_is_written_after_the_lines_stored`, `at_start_a_file_that_cannot_be_cut_keeps_no_line_from_being_taken_again`, `at_start_a_cut_that_fails_again_makes_no_second_copy`, `at_start_a_feeds_folder_that_no_row_names_is_said_and_left`, `at_start_a_register_that_does_not_answer_loses_no_line_taken_again` and `a_feeds_close_takes_its_own_file_once_every_run_is_dropped`, each naming its perturbation |
+| a catalog that cannot be read ends the admin connection `store_unavailable`, and the next one carries the feed (section 7.11) | `a_catalog_that_cannot_be_read_ends_the_connection` in `src/link/catch_tests.rs`: keep the connection where `feed_next` fails, or where a report is refused, and no refusal comes |
+| one `idle` of a feed and at most 1024 breaks of an agent wait for the writer, the breaks past them counted and said in one break, a batch put back taking in what came while it was written (section 7.11) | `one_idle_of_a_feed_waits_while_the_store_refuses` and `breaks_past_the_bound_are_counted_and_said_as_one` in `src/link/catch_tests.rs`, `a_batch_put_back_takes_in_what_came_while_it_was_written` in `src/link/catch.rs`, each naming its perturbation |
 | every break is kept as a catalog row and a window mark with its sentence: a `prev` that is not the last line's hash, a `gap` under each setting, a `malformed`, the same number with different bytes (its length and sha256 kept, the first held standing), and a `gone` past the lines held; the same bytes again are no break (section 7.11) | `every_break_is_kept_and_said` in `src/link/catch_tests.rs`: skip the chain's check in `Catch::line`, and the chain's break is missing; keep no break for a line that came twice with other bytes, and that break is missing (each measured 2026-12-20) |
 | a new instance closes the feed before it, its open run closed with its `end` not caught, and is joined to it in the next place, the join saying what was seen: "an unknown number of lines", "No loss seen" after an `end` and an `idle` naming the line after it, and the lines an `idle` named past the last caught; a load answered after the last line is named with its time (section 7.11) | `a_new_instance_closes_the_feed_and_is_joined_to_it` in `src/link/catch_tests.rs`: leave the earlier feed's runs open in `Store::open_feed`, and the run reads not closed; read no `end` as the earlier feed's last line in `join_said`, and the second join reads "an unknown number of lines" (each measured 2026-12-20); `a_join_names_the_load_answered_after_the_last_line`, the load's sentences |
 | catalog rows and break rows are never removed, and a break is never changed (section 7.11, migration `0080`) | `the_catalog_keeps_its_rows` in `src/link/catch_tests.rs`: drop the break's update and delete trigger, and the delete of the breaks goes through (measured 2026-12-20) |
@@ -18217,7 +18275,7 @@ ran.
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, one that was not kept is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file, or forget the place where the cutting failed; `a_line_that_was_not_kept_is_not_read_though_its_cutting_failed`, read a file whose last line is whole as it stands, or write the newline with the line; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
 | a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
-| a stop after any step of a pack's making loses no line and is gone on with, a pack that cannot be made leaves its runs loose, the reason without a word of a run, and no file but one that may hold the only whole copy of a run, a damaged run is not packed, one hand is at an agent's packs at a time, and the loose files go only for a pack that is whole, each at the length that was packed (section 7.13) | perturbations in `src/packing_tests.rs`: `a_stop_after_any_step_is_gone_on_with`, take no notice of a file that was renamed, or name no run's row; `a_pack_that_cannot_be_made_says_why_and_leaves_the_runs`, follow no line's hash, look at no line's number, or leave the files; `the_loose_files_go_for_a_whole_pack_alone`, read no SHA-256, or remove a file of another length; `a_second_try_leaves_a_sealed_pack_alone`, remove the files before the row is looked at; `a_run_of_no_lines_is_packed`, open the file of every run; `a_pack_that_is_not_there_gives_its_runs_back`, take a loose file by its length alone, leave a file that is another, or refuse a pack that step 7 was done for; `a_pack_that_is_not_made_costs_no_line`, take every file for one that is not needed, or for one that is; `one_hand_is_at_an_agents_packs_at_a_time`, take the folder without its lock; `a_runs_numbers_and_its_last_line_are_followed`, follow the next number alone, take one too low, look at no hole, or name no hash after the run; `a_stop_is_heard_in_the_first_run`, open every run's file before the first is read, or count a run's bytes with no look at the stop; and `an_open_run_and_a_broken_one_are_not_begun`, begin either |
+| a stop after any step of a pack's making loses no line and is gone on with, a pack that cannot be made leaves its runs loose, the reason without a word of a run, and no file but one that may hold the only whole copy of a run, a damaged run is not packed, one hand is at an agent's packs at a time, and the loose files go only for a pack that is whole, each at the length that was packed (section 7.13) | perturbations in `src/packing_tests.rs`: `a_stop_after_any_step_is_gone_on_with`, take no notice of a file that was renamed, or name no run's row; `a_pack_that_cannot_be_made_says_why_and_leaves_the_runs`, follow no line's hash, look at no line's number, or leave the files; `the_loose_files_go_for_a_whole_pack_alone`, read no SHA-256, or remove a file of another length; `a_second_try_leaves_a_sealed_pack_alone`, remove the files before the row is looked at; `a_run_of_no_lines_is_packed`, open the file of every run; `a_pack_that_is_not_there_gives_its_runs_back`, take a loose file by its length alone, leave a file that is another, or refuse a pack that step 7 was done for; `a_pack_that_is_not_made_costs_no_line`, take every file for one that is not needed, or for one that is; `one_hand_is_at_an_agents_packs_at_a_time`, take the folder without its lock; `a_runs_numbers_and_its_last_line_are_followed`, follow the next number alone, take one too low, look at no hole, or name no hash after the run; `a_stop_is_heard_in_the_first_run`, open every run's file before the first is read, or count a run's bytes with no look at the stop; and `an_open_run_and_a_broken_one_are_not_begun`, begin either; `a_lock_let_go_is_free_while_a_copy_of_its_file_is_open` in `src/packing.rs`: let the lock go by a close alone |
 | a replay's stream is the program's own, up to its turn and no further, under a name drawn for it alone, its size and digest are of the bytes that cross in parts of 1 MiB, and none of its words stand on a disk, in a log or in an error (section 7.15) | perturbations in `src/replay_stream_tests.rs`: `a_stream_is_made_up_to_its_turn`, hand the conversation over alone, draw no name, take one turn more, name the digest of other bytes, or write the text where the stream is logged; `a_stream_that_is_not_made_says_why`, read a turn's number where there is none; and `a_stream_is_cut_as_the_link_says`, cut parts of another size |
 | a replay crosses the link one part at a time (section 7.16): the ask names the stream's size and digest, a part goes only once the count before it is held, a `show` goes between two parts, a count that no part made closes the connection, and nothing is owed after the answer | perturbations: in `src/replay_ask_tests.rs` `the_parts_go_one_at_a_time`, take a count that no part made, send two parts at once, send the first part again, or name another digest, and `an_answer_that_is_none_is_followed`, keep the stream after its answer; and in `src/link/replay_crossing.rs` `a_part_held_too_late_gets_no_other`, leave the time unread |
 | a replay is asked as the link says (section 7.16): only of an admin-con that stated `replay` and whose ceiling and the person's grant hold the line, with the run, the turn, the bytes and the digest beside its first record and none of its words, `replaying` taken only where it names what was sent, the same stream once more after `not_started` and one made anew after a refusal of the stream, what the root program says beside its word in no alert, a lost answer settled by the agent's next `show`, and the word given to an unedited `operator` alone (section 2.13) | perturbations: in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, name another digest in the record; `a_replay_is_not_asked_where_none_can_be`, ask an admin-con that did not state the word; `a_replay_is_not_begun_without_its_grant`, leave the grant to the ask; `an_answer_that_names_another_replay_is_not_taken`, take any `replaying`; `an_answer_that_is_none_is_followed`, ask no second time, read a lost answer as a refusal, take any replay that stands for ours, take no unload or any run's for the replay's, or make a stream with no plan; and `a_stream_that_was_refused_is_made_anew`, send the same stream again, keep the refusal's `stderr`, or leave out the name of the replay that stands; in `src/surfaces/analysis_replay.rs` `every_answer_is_read_as_the_link_says`, read `unknown` as a refusal, or `not_started` as lost; in `src/replay_ask.rs` `an_answer_says_whether_a_replay_stands`, read a member that does not read as none; and in `src/verbs_tests.rs` `the_plain_forms_never_offer_or_take_the_loops_lines`, count the line among the plain verbs, and in `src/store/identity_tests.rs` `the_unedited_operator_gains_a_replays_line_and_an_edited_one_is_left`, give the word to a narrowed or a widened `operator` |

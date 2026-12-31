@@ -4,7 +4,7 @@
 //! **Talk** (Spec 6.6): an agent's chat in the Workbench's shape, for every
 //! person holding a live grant on it. It opens on the agent's past turns,
 //! read from the trace this server keeps ([`crate::past_talk`]), places a
-//! turn by the agent page's own ask, and **while a turn is in flight holds a
+//! turn by the same ask as the turn's own route, and **while a turn is in flight holds a
 //! Stop**, the person's own `stop`. Whether one is in flight is read from
 //! the listener's window, never from the browser, so a page loaded again in
 //! the middle of a turn draws the Stop too.
@@ -884,7 +884,7 @@ pub(super) fn drawn_html(status: StatusCode, html: askama::Result<String>) -> Re
     }
 }
 
-/// **A turn placed from Talk**, by the agent page's own ask with its record,
+/// **A turn placed from Talk**, by the ask of the turn's own route with its record,
 /// its answer drawn as a turn of the talk. The person's words are never
 /// answered back: the page draws them itself.
 async fn turn(

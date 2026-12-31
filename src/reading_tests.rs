@@ -235,8 +235,8 @@ async fn the_agent_page_carries_the_eight_stages_with_run_current() {
     );
     assert_eq!(
         page.matches(r#"<span class="backing "#).count(),
-        8 + 8,
-        "a backing badge on each stage and on each of the eight panes, Declare's and the trace store's among them, no decision standing"
+        8 + 7,
+        "a backing badge on each stage and on each of the seven panes, no decision standing and no declaration saved"
     );
 }
 
@@ -1010,12 +1010,11 @@ async fn an_unrecovered_call_passes_the_relay_the_window_and_the_live_view() {
 /// **A row whose gate plane is not enrolled reads admin alone and never
 /// present, and raises no turns banner** (Spec 8, 2.14, section 9): with
 /// admin-con connected the agent page reads "admin alone" with `ok`, the
-/// gate-con mark "not enrolled", the turn form held saying gate-con is
-/// created at the loop's install; with admin-con gone, "admin alone,
+/// gate-con mark "not enrolled", saying gate-con is created at the loop's
+/// install; with admin-con gone, "admin alone,
 /// admin-con down" as a fault; the register page says the same in each
 /// state; never present, and neither the agent page nor the list carries
-/// "turns unavailable". The reader holds `operator`, whose role carries
-/// `turn`, so the held turn form is the gate's doing.
+/// "turns unavailable".
 ///
 /// Perturbation: raise the banner for a gate that is not revoked
 /// (`unavailable_for`), and the agent page carries "turns unavailable";
@@ -1029,8 +1028,6 @@ async fn an_agent_with_admin_con_alone_reads_admin_alone_and_never_present() {
     let (karl, handles) = rig.register(&admin_session, "box-a", "karl").await;
     let admin_config = rig.take_config(&handles, 1, &admin_session).await;
     let (bea, session) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
-    // `operator` holds `turn`, so the turn form's absence is the gate's
-    // doing and not the role's.
     let granted = host::grant_add(s, &bea, "operator", Some(&karl), None).await;
     assert!(granted.ok, "{}", granted.value);
     sqlx::query(
@@ -1060,10 +1057,9 @@ async fn an_agent_with_admin_con_alone_reads_admin_alone_and_never_present() {
         "{page}"
     );
     assert!(
-        page.contains("No turn: gate-con is created at the loop's install."),
+        page.contains("not enrolled: gate-con is created at the loop&#39;s install"),
         "{page}"
     );
-    assert!(page.contains("not enrolled"), "{page}");
     assert!(!page.contains("both planes connected"), "{page}");
     assert!(!page.contains("turns unavailable"), "{page}");
     let list = read("/agents".to_owned()).await;

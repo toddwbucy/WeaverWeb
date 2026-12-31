@@ -1553,43 +1553,6 @@ async fn a_malformed_or_unconnected_turn_is_refused() {
     no_turn(&mut gate).await;
 }
 
-/// **Where a turn is placed, the page says the conversation is shared**:
-/// shown where more than one enabled person holds `turn` on the agent, not
-/// with one, and not once the second is disabled.
-#[tokio::test]
-async fn the_turn_form_says_when_the_conversation_is_shared() {
-    let Some(o) = operated(&["show"]).await else {
-        return;
-    };
-    let _gate = dial_gate(&o).await;
-    let note = "your turns interleave";
-    let page = || async {
-        let (status, _, page) = send_as(
-            &o.rig.app,
-            "GET",
-            &format!("/agents/{}", o.karl),
-            None,
-            &o.bea_session,
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(page.contains("/turn\""), "the turn form: {page}");
-        page
-    };
-    assert!(!page().await.contains(note), "one holder: no note");
-    let s = o.rig.store().clone();
-    let (cara, _) = signed_in(&o.rig.app, &s, &mut authenticator(), "cara").await;
-    let granted = host::grant_add(&s, &cara, "operator", Some(&o.karl), None).await;
-    assert!(granted.ok, "{}", granted.value);
-    assert!(page().await.contains(note), "two holders: the note");
-    sqlx::query("UPDATE person SET enabled = false, version = version + 1 WHERE person_id = $1")
-        .bind(&cara)
-        .execute(&s.pool)
-        .await
-        .unwrap();
-    assert!(!page().await.contains(note), "the second disabled: no note");
-}
-
 /// **A turn's text appears in no log line**: across a placed turn, a
 /// refused one and a stalled one, the process's capture at every level
 /// holds nothing of it, and does hold the stall's own line for this agent.
@@ -2498,12 +2461,6 @@ async fn the_agent_page_asks_in_place() {
         !page.contains("closest #run") && !page.contains("#run form button"),
         "no verb waits behind another's request: {page}"
     );
-    assert!(
-        page.contains(&format!(
-            r##"<form method="post" action="/agents/{karl}/turn" class="field" hx-post="/agents/{karl}/turn" hx-target="#turn-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button" hx-indicator="#turn-asked">"##
-        )),
-        "the turn asks in place: {page}"
-    );
     // Every lifecycle verb's slot, offered or not: `unload` and
     // `force-unload` are not offered here.
     for verb in [
@@ -2522,12 +2479,6 @@ async fn the_agent_page_asks_in_place() {
         ] {
             assert_eq!(page.matches(&slot).count(), 1, "{slot}: {page}");
         }
-    }
-    for slot in [
-        r#"<div class="asked" id="turn-asked">"#,
-        r#"<div class="answer" id="turn-answer" aria-live="polite"></div>"#,
-    ] {
-        assert!(page.contains(slot), "{slot}: {page}");
     }
     assert!(
         page.contains("within the page&#39;s wait of 60 s")

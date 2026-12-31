@@ -219,34 +219,35 @@ async fn which_loop_ran_is_said_from_the_row() {
     );
 }
 
-/// **The agent page links its loop page**, under the Declare pane, for
-/// every grant holder: the agent page drawing its data cycle (Spec 6.5,
-/// act (e), R1), and the panes page, where the loop's saved versions are.
+/// **The agent page leads to where the agent is changed**, for every grant
+/// holder: the data cycle and the agent's database, each in plain words, and
+/// neither the panes page nor a form for a turn, which Talk has, though
+/// gate-con is connected and the reader's role carries `turn`.
 ///
-/// Perturbation (measured 2026-12-30): call the data cycle's page "its
-/// agent page" again, and the sentence is not found.
+/// Perturbation: draw the link to the panes page or the turn's form again, or
+/// drop either of the two, and it fails.
 #[tokio::test]
-async fn the_agent_page_links_its_loop_page() {
+async fn the_agent_page_leads_to_where_the_agent_is_changed() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
-    let (status, _, page) = send_as(
-        &o.rig.app,
-        "GET",
-        &format!("/agents/{}", o.karl),
-        None,
-        &o.bea_session,
-    )
-    .await;
+    let _gate = crate::verbs_tests::dial_gate(&o).await;
+    let uri = format!("/agents/{}", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert!(page.contains("both planes connected"), "{page}");
     assert_eq!(status, StatusCode::OK, "{page}");
-    let declare = page.find("id=\"declaration\"").expect("the Declare pane");
-    let link = page
-        .find(&format!(
-            "Its data cycle is drawn on <a href=\"/agents/{}/cycle\">a page of its own</a>, and the saved versions of its loop are on <a href=\"/agents/{}/loop/panes\">the loop's page</a>.",
-            o.karl, o.karl
-        ))
-        .expect("the link");
-    assert!(link > declare, "under the Declare pane");
+    let at = page.find("id=\"change-agent\"").expect("the box");
+    let pane = &page[at..at + page[at..].find("</section>").unwrap()];
+    for link in [
+        format!("<a href=\"{uri}/cycle\">Its loop, tables and queries</a>"),
+        format!("<a href=\"{uri}/loop?database=open\">Its rows, prompt and memory</a>"),
+    ] {
+        assert!(pane.contains(&link), "{link}: {pane}");
+    }
+    assert!(!page.contains("/loop/panes"), "{page}");
+    assert!(!page.contains(&format!("action=\"{uri}/turn\"")), "{page}");
+    let talk = format!("<a href=\"/workbench/talk/{}\">", o.karl);
+    assert!(page.contains(&talk), "{page}");
 }
 
 /// The loop records the audit holds: target, action, refusal and outcome.

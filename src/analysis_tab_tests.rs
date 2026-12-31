@@ -622,7 +622,7 @@ async fn analysis_in_the_menu_lists_the_agents_a_person_may_read() {
     holds(&asked(&o.bea_session).await, &["28 Dec, 16:40"]);
     let (_, eve) = signed_in(&o.rig.app, s, &mut authenticator(), "eve").await;
     let none = asked(&eve).await;
-    holds(&none, &["You hold no grant on any agent."]);
+    holds(&none, &["You hold no grant on an agent that is in use."]);
     assert!(!none.contains(&o.karl) && !none.contains("karl"), "{none}");
     let (status, ..) = send_as(&o.rig.app, "GET", "/analysis", None, "no-session").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

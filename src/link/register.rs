@@ -125,6 +125,12 @@ impl Agent {
         self.gate.state == CredentialState::None && self.admin.state == CredentialState::Live
     }
 
+    /// **Retired** (Spec 2.12): no plane's credential is live, and such a row
+    /// is never live again.
+    pub fn retired(&self) -> bool {
+        self.gate.state != CredentialState::Live && self.admin.state != CredentialState::Live
+    }
+
     pub fn credential(&self, plane: Plane) -> &Credential {
         match plane {
             Plane::Gate => &self.gate,

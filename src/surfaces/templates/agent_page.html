@@ -1,16 +1,11 @@
 {% extends "instrument.html" %}
 {% block title %}{{ label }} - weaver-web{% endblock %}
 {% block rail %}
-{#- The agent's eight stages, Run current. A mark is a link where its stage
-    has a page for this agent that the person may open (for an admin,
-    Declare and Provision); every other mark is a span. -#}
+{#- The agent's eight stages, Run current. No mark is a link: a stage is no
+    screen, and a screen has one name. -#}
 <nav class="rail" aria-label="Stages of {{ label }}">
   {%- for stage in stages %}
-  {%- if let Some(href) = stage.href %}
-  <a class="step" href="{{ href }}"><span class="stage"><b>{{ stage.number }}</b> {{ stage.name }}</span><span class="backing {{ stage.backing }}">{{ stage.backing }}</span></a>
-  {%- else %}
   <span class="step{% if stage.here %} here{% endif %}"><span class="stage"><b>{{ stage.number }}</b> {{ stage.name }}</span><span class="backing {{ stage.backing }}">{{ stage.backing }}</span></span>
-  {%- endif %}
   {%- endfor %}
   <span class="left">{{ left }}</span>
 </nav>
@@ -40,7 +35,7 @@
     2026-11-13). Every lifecycle verb has its slot, offered or not, so a
     verb the poll offers later has one. -#}
 <h1>{{ label }}</h1>
-<p class="lede"><span class="mono">{{ agent_id }}</span>; your roles: {{ roles }}. <a href="/workbench/talk/{{ agent_id }}">Talk to it on the Workbench</a>, or <a href="/workbench/analysis/{{ agent_id }}">read its past turns</a>.{% if may_talk %} <a href="/agents/{{ agent_id }}/programs">Programs of yours</a> can talk to it too.{% endif %}</p>
+<p class="lede"><span class="mono">{{ agent_id }}</span>; your roles: {{ roles }}. <a href="/workbench/talk/{{ agent_id }}">Talk to it on the Workbench</a>, or <a href="/workbench/analysis/{{ agent_id }}">read its conversations</a>.{% if may_talk %} <a href="/agents/{{ agent_id }}/programs">Programs of yours</a> can talk to it too.{% endif %}</p>
 {%- if let Some(closed) = closed %}
 <p class="note read" id="force-closed"><span class="status fail">needs the operator</span> {{ closed }}</p>
 {%- endif %}

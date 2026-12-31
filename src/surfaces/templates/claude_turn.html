@@ -75,7 +75,7 @@
     <p><span class="status {{ hue }}">{{ word }}</span> {{ words }}</p>
     {%- endif %}
     {%- if let Some((word, hue, words)) = state %}
-    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }} <a href="{{ prepare_href }}">On the Prepare state page</a></p>
+    <p><span class="status {{ hue }}">{{ word }}</span> {{ words }} <a href="{{ prepare_href }}">On the database page</a></p>
     {%- endif %}
     {%- for test in tests %}
     <p><span class="status {{ test.hue }}">{{ test.word }}</span> the test of <span class="mono">{{ test.draft }}</span>: {{ test.said }}</p>

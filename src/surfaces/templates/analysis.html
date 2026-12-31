@@ -1,12 +1,12 @@
 {% extends "instrument.html" %}
-{% block title %}Analysis of {{ agent }} - weaver-web{% endblock %}
+{% block title %}Conversations of {{ agent }} - weaver-web{% endblock %}
 {% block root %} data-theme="light"{% endblock %}
 {% block mainclass %} bench{% endblock %}
 {% block body %}
 {#- The Analysis tab (Spec 6.7): the conversations and the open one's turns,
     the open turn as a talk, and in the foot the one main button. -#}
 <div class="bench-head">
-  <h1>{{ agent }}</h1>
+  <h1>Conversations of {{ agent }}</h1>
   {%- let tab = "analysis" %}
   {% include "agent_tabs.html" %}
 </div>

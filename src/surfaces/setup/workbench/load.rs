@@ -136,7 +136,7 @@ async fn validate_then_load(
                 };
                 if let Some(name) = crate::surfaces::tables_refused::unproved_query(&outcome) {
                     return Err(format!(
-                        "{what} The text of its query {name} does not run on the schema laid. Correct that row of queries on the agent's Prepare state page, approve it and install the tables. Then press the button again."
+                        "{what} The text of its query {name} does not run on the schema laid. Correct that row of queries on the agent's Rows and install page, approve it and install the tables. Then press the button again."
                     ));
                 }
                 let words = crate::surfaces::ask::in_its_words(&outcome);

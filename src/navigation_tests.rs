@@ -8,12 +8,11 @@
 //!
 //! The bar and the path (Spec 2.8, 2.13 and 6.1; the operator's words of
 //! 2026-11-13): the bar stands in two rows, four tabs on top (Agents,
-//! Analysis, Agent Operations, IAM) with the status at the right and the page's tab's
+//! Analysis, Operations, IAM) with the status at the right and the page's tab's
 //! sub-tabs beneath, the Agents tab's two, an admin's sub-tabs absent for
 //! a person, and every page declaring its tab and sub-tab; each page's way
-//! forward stands where its condition holds and nowhere else; and the agent
-//! page's rail links Declare and Provision for an admin alone. Each test
-//! runs on a store of its own. No name is a real one.
+//! forward stands where its condition holds and nowhere else; and no
+//! mark of the agent page's rail is a link. Each test runs on a store of its own. No name is a real one.
 
 use axum::http::StatusCode;
 
@@ -117,10 +116,10 @@ async fn page(app: &axum::Router, uri: &str, session: &str) -> String {
 
 /// **The top row holds four tabs, and the status at the right** (the
 /// operator's words of 2026-11-13, and their approval of 2026-12-30 for
-/// Analysis): Agents, Analysis, Agent Operations and IAM, each
+/// Analysis): Agents, Analysis, Operations and IAM, each
 /// tab opening the first of its sub-tabs the person may open; then, at the
 /// right, who is signed in and the open-alert count beside it, a status
-/// and not a tab. A page without a session names Agent Operations and
+/// and not a tab. A page without a session names Operations and
 /// sign-in, as it named Record and sign-in before (The Record itself
 /// answers such a reader with the way to sign in), and the sign-in page,
 /// of no tab, has no second row.
@@ -139,7 +138,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
         pairs(&[
             ("/agents", "Agents"),
             ("/analysis", "Analysis"),
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/admin/persons", "IAM"),
             ("who", ""),
         ]),
@@ -151,7 +150,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
         pairs(&[
             ("/agents", "Agents"),
             ("/analysis", "Analysis"),
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/passkeys", "IAM"),
             ("who", ""),
         ]),
@@ -182,7 +181,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
         pairs(&[
             ("/agents", "Agents"),
             ("/analysis", "Analysis"),
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/admin/persons", "IAM"),
             ("who", ""),
             ("/agents", "1 open alert"),
@@ -195,7 +194,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
     assert_eq!(
         links(&top),
         pairs(&[
-            ("/record", "Agent Operations"),
+            ("/record", "Operations"),
             ("/sign-in", "Sign in"),
             ("who", ""),
         ]),
@@ -212,7 +211,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
 /// one marked and the row named by its tab: under Agents, the Agents list,
 /// marked on every page of the tab but the Workbench's, New agent and the
 /// declaration among them (the operator's words of 2026-11-27), and the
-/// Workbench (Spec 6.6); under Agent Operations, The Record alone, nothing
+/// Workbench (Spec 6.6); under Operations, The Record alone, nothing
 /// being built there yet; under IAM, Persons, Grants, Register, Hugging Face
 /// and Passkeys. A person who is not an admin sees the sub-tabs they may
 /// open: Agents, The Record and Passkeys.
@@ -242,7 +241,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
         (
             "/record",
             &ada,
-            "Agent Operations",
+            "Operations",
             operations.clone(),
             "The Record",
         ),
@@ -272,7 +271,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
         (
             "/record",
             &bea,
-            "Agent Operations",
+            "Operations",
             operations.clone(),
             "The Record",
         ),
@@ -321,11 +320,107 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
     );
 }
 
+/// **A retired agent is in no list a person works from** (Spec 2.8; the
+/// operator's word of 2026-12-31): not in the Agents list, in Analysis or
+/// where the grants page picks an agent, and its open alerts are not in the
+/// count at the top. One line under the Agents list opens it, with its
+/// alerts on its own row and its page behind it, for an admin and for one
+/// who holds a grant alone; the register folds its rows the same way.
+///
+/// Perturbations (each measured 2026-12-31): count a retired agent's
+/// alerts; leave it in the Agents list; leave it in `standing_agents`,
+/// which Analysis reads; leave it in the grants page's pick; leave it in
+/// the register's first table.
+#[tokio::test]
+async fn a_retired_agent_is_in_no_working_list_and_one_line_opens_it() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let s = rig.store();
+    let (ada_id, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (bea_id, bea) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
+    let (jane, _) = rig.register(&ada, "box-c", "jane").await;
+    let (ivan, _) = rig.register(&ada, "box-d", "ivan").await;
+    for agent in [&jane, &ivan] {
+        for person in [&ada_id, &bea_id] {
+            let granted = host::grant_add(s, person, "observer", Some(agent), None).await;
+            assert!(granted.ok, "{}", granted.value);
+        }
+        s.raise_alert(&crate::store::alerts::Raise {
+            agent: agent.parse::<crate::store::AgentId>().unwrap(),
+            kind: crate::store::alerts::AlertKind::Failed,
+            subject: "load".into(),
+            summary: "load failed".into(),
+            detail: String::new(),
+            first: None,
+            options: Vec::new(),
+            source: "server",
+            once: false,
+        })
+        .await
+        .unwrap();
+    }
+    let count = async |session: &str| {
+        let (top, _) = bar(&page(&rig.app, "/record", session).await);
+        links(&top).last().unwrap().1.clone()
+    };
+    assert_eq!(count(&bea).await, "2 open alerts");
+    let before = page(&rig.app, "/agents", &bea).await;
+    assert!(!before.contains(" retired</summary>"), "{before}");
+
+    let retire = Some(form(&[("agent", &ivan)]));
+    let (status, _, answer) = send_as(&rig.app, "POST", "/admin/agents/retire", retire, &ada).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert_eq!(count(&bea).await, "1 open alert");
+
+    // The list, and what one line under it opens.
+    for session in [&ada, &bea] {
+        let list = page(&rig.app, "/agents", session).await;
+        let (above, under) = list
+            .split_once("<summary>1 retired</summary>")
+            .unwrap_or_else(|| panic!("no line opens it: {list}"));
+        assert!(above.contains(">box-c/jane</a>"), "{list}");
+        assert!(!above.contains("box-d/ivan"), "{list}");
+        let row = format!("<a href=\"/agents/{ivan}\">box-d/ivan</a>");
+        assert!(under.contains(&row), "{list}");
+        assert!(under.contains("1 open alert<"), "{list}");
+    }
+    page(&rig.app, &format!("/agents/{ivan}"), &bea).await;
+
+    // Analysis, and the grants page's pick.
+    let home = page(&rig.app, "/analysis", &bea).await;
+    assert!(
+        home.contains("box-c/jane") && !home.contains("box-d/ivan"),
+        "{home}"
+    );
+    let grants = page(&rig.app, "/admin/grants", &ada).await;
+    let option = |agent: &str| format!("<option value=\"{agent}\">");
+    assert!(grants.contains(&option(&jane)), "{grants}");
+    assert!(!grants.contains(&option(&ivan)), "{grants}");
+
+    let register = page(&rig.app, "/admin/agents", &ada).await;
+    let (above, under) = register
+        .split_once("<summary>1 retired</summary>")
+        .unwrap_or_else(|| panic!("the register folds it: {register}"));
+    assert!(!above.contains("box-d/ivan"), "{register}");
+    assert!(under.contains("retired; register it again"), "{register}");
+
+    // One who holds a grant on a retired agent alone has it under the line.
+    let revoked = host::grant_remove(s, &bea_id, "observer", Some(&jane), None).await;
+    assert!(revoked.ok, "{}", revoked.value);
+    let list = page(&rig.app, "/agents", &bea).await;
+    assert!(
+        list.contains("You hold no grant on an agent that is in use."),
+        "{list}"
+    );
+    assert!(list.contains("<summary>1 retired</summary>"), "{list}");
+}
+
 /// **The Agents list is the Agents tab's one page** (Spec 2.8; the
 /// operator's words of 2026-11-27: "on the first tab we should have a list
 /// of agents and teh create new agent button that is all"). An admin's
 /// names every agent and every open setup, by name, each with one plain
-/// state word, sorted by name, and holds one button, Create new agent,
+/// state word, sorted by name, and holds one button, Make an agent,
 /// which opens New agent, and nothing else. A setup's row opens its
 /// declaration: its Pair page while it waits for its appliance, its
 /// Models page once paired, confirmed or not. An agent no setup names
@@ -339,8 +434,7 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
 /// holds it; open an admin's setup row at its agent page, and mara's row
 /// fails; leave the setups in their pairing step out, and otto is missing;
 /// list every open setup as a row of its own, paired ones too, and the
-/// count of rows fails, since a paired agent is one row; sort the retired
-/// ivan before the live one, and the order fails; drop the retired row's
+/// count of rows fails, since a paired agent is one row; drop the retired row's
 /// note, and it is missing; keep a confirmed setup's step as the word
 /// (measured 2026-12-30), and an unloaded mara reads confirmed and not
 /// ready.
@@ -391,8 +485,8 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     // **A name retired and registered again** is two rows of one box and
-    // name: the live row first, the retired one saying so and naming its
-    // identity beside its label.
+    // name: the live row in the list, the retired one folded under it,
+    // saying so and naming its identity beside its label.
     let (ivan_again, _) = rig.register(&ada, "box-d", "ivan").await;
     assert_ne!(ivan_again, ivan);
     for agent in [&jane, &mara] {
@@ -445,7 +539,6 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         &list,
         &[
             row("/admin/agents", "box-d/ivan", &off("registered")),
-            retired.clone(),
             row("/admin/agents", "box-c/jane", &off("registered")),
             row(
                 &format!("/setup/{}/models", setups["karl"]),
@@ -468,13 +561,15 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
                 "otto",
                 "waiting for its appliance",
             ),
+            "<summary>1 retired</summary>".to_owned(),
+            retired.clone(),
         ],
     );
     let body = main(&list);
     assert_eq!(
         body.matches("<tr>").count(),
-        8,
-        "seven rows and the head: {body}"
+        9,
+        "six rows, the retired one, and two heads: {body}"
     );
     assert_eq!(
         body.matches(r#"<section class="pane">"#).count(),
@@ -483,7 +578,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     );
     assert_eq!(body.matches("<form").count(), 1, "one button: {body}");
     assert!(
-        body.contains(r#"<form method="get" action="/workbench/make"><button type="submit">Create new agent</button></form>"#),
+        body.contains(r#"<form method="get" action="/workbench/make"><button type="submit">Make an agent</button></form>"#),
         "{body}"
     );
 
@@ -562,7 +657,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         "one row and the head: {body}"
     );
     assert!(!body.contains("<form"), "{body}");
-    assert!(!body.contains("Create new agent"), "{body}");
+    assert!(!body.contains("Make an agent"), "{body}");
 
     let (status, headers, _) = send_as(&rig.app, "GET", "/setup", None, &ada).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -626,7 +721,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         ("IAM", Some("Register")),
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
-        ("Agent Operations", Some("The Record")),
+        ("Operations", Some("The Record")),
         ("IAM", Some("Persons")),
         ("IAM", Some("Grants")),
         ("IAM", Some("Hugging Face")),
@@ -816,11 +911,11 @@ fn paragraph(page: &str, class: &str) -> Option<String> {
 
 /// **The agent page leads on to The Record, and links no retired screen**:
 /// The Record for every reader, saying it is the whole record and not this
-/// agent's; for an admin, the rail's Provision as a link. No screen writes
-/// a declaration now (the Planner's brief of 2026-11-28, part 5), so no way
-/// back to one stands and the rail's Declare is never a link, whether a
-/// declaration is saved under the name or not. A person who is not an
-/// admin sees no linked mark.
+/// agent's. No screen writes a declaration now (the Planner's brief of
+/// 2026-11-28, part 5), so no way back to one stands, whether a declaration
+/// is saved under the name or not. No mark of the rail is a link, an
+/// admin's page no other: the register is named Register and nothing else
+/// (the operator's word of 2026-12-31).
 #[tokio::test]
 async fn the_agent_page_leads_on_to_record_and_links_no_retired_screen() {
     let Some(rig) = rig().await else {
@@ -859,12 +954,8 @@ async fn the_agent_page_leads_on_to_record_and_links_no_retired_screen() {
         let page = page_of(&ada).await;
         assert!(paragraph(&page, "next").is_some(), "{page}");
         assert!(paragraph(&page, "back").is_none(), "{page}");
-        assert_eq!(
-            rail_links(&page),
-            [("2 Provision".to_owned(), "/admin/agents".to_owned())],
-            "{page}"
-        );
-        assert_eq!(rail(&page).len(), 8, "every stage, linked or not: {page}");
+        assert!(rail_links(&page).is_empty(), "no stage is a screen: {page}");
+        assert_eq!(rail(&page).len(), 8, "{page}");
         assert!(!page.contains("/declarations"), "{page}");
         page
     };

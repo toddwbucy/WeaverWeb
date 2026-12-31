@@ -336,7 +336,7 @@ pub fn install_refusal_said(outcome: &VerbOutcome, keys: &BTreeMap<String, Vec<S
         .or_else(|| {
             unproved_query(outcome).map(|name| {
                 format!(
-                    "The agent refused the install: the text of its query {name} does not run on the schema laid. Nothing was installed. Correct that row of queries on the agent's Prepare state page, and approve it again."
+                    "The agent refused the install: the text of its query {name} does not run on the schema laid. Nothing was installed. Correct that row of queries on the agent's Rows and install page, and approve it again."
                 )
             })
         })

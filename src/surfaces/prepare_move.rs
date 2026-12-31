@@ -197,28 +197,6 @@ fn lay_of(
     Err((why::UNPROVED, None))
 }
 
-/// **The tables of the version laid on the agent** (Spec 7.9), or none
-/// where no lay is answered: Seed refuses a keyed entry named as one of
-/// them, or as a part of one, as Install state does. A laid version the
-/// store no longer parses names no table, since it was proved before it
-/// was sent.
-pub(crate) async fn laid_tables(
-    store: &Store,
-    id: &AgentId,
-) -> anyhow::Result<Option<Vec<String>>> {
-    let Some(laid) = store.schema_laid(id).await? else {
-        return Ok(None);
-    };
-    let Some(version) = store.schema_version(&laid.version_id).await? else {
-        return Ok(Some(Vec::new()));
-    };
-    Ok(Some(
-        crate::schema_file::parse_saved(version.text.as_bytes())
-            .map(|file| file.tables.into_iter().map(|t| t.name).collect())
-            .unwrap_or_default(),
-    ))
-}
-
 /// **The install the store holds now, or why none can be sent**: a version
 /// laid and staged, the prompt and every head as a seed reads them, and
 /// each table of the version laid with its live rows, every row judged

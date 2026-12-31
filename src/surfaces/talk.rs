@@ -45,7 +45,7 @@ const NOT_KEPT: &str = "No past turn is drawn: this agent's appliance has not se
 const UNREAD: &str = "Some of this agent's trace could not be read, so turns may be missing here. Weaver Web's own log says why: ask who keeps the server.";
 /// Beside the word that the agent does not run, to a person who may not
 /// load it.
-const MAY_NOT_LOAD: &str = "A person who may load it must load it again before it can talk.";
+const MAY_NOT_LOAD: &str = "A person who may load it must load it before it can talk.";
 /// Where nothing of the turn drawn unanswered is left in the live window.
 const LEFT: &str = "The answer is no longer in the live view. Load this page again to read it.";
 /// Where a message found an agent whose loop does not start.
@@ -614,10 +614,13 @@ async fn may(
             }
             _ => format!("/agents/{agent}"),
         };
-        Go::Link {
-            words: "Load it again",
-            href,
-        }
+        // An agent that never loaded is not loaded again.
+        let words = if store.loaded_before(&row.agent_id).await? {
+            "Load it again"
+        } else {
+            "Load it"
+        };
+        Go::Link { words, href }
     } else {
         let held = super::cycle::talk_said(
             row.admin_alone(),

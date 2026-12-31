@@ -9,7 +9,7 @@
     staged that the person may carry out (Spec 2.17), for an admin the line
     that one stands no one can carry out, a person's own programs on agents
     they may not talk to now (Spec 2.18), and for an admin one button,
-    Create new agent. Nothing else. No inline script. -#}
+    Make an agent. Nothing else. No inline script. -#}
 <h1>Agents</h1>
 <section class="pane">
   <header><h2>Agents</h2><span class="backing built">built</span><span class="source">{% if admin %}the register and the open setups{% else %}the register, scoped by your grants{% endif %}</span></header>
@@ -18,16 +18,27 @@
     <thead><tr><th>Agent</th><th>State</th></tr></thead>
     <tbody>
     {% for row in rows %}
-    <tr>
-      <td><a href="{{ row.href }}">{{ row.label }}</a>{% if let Some(note) = row.note %} <span class="mono">{{ note }}</span>{% endif %}{% if let Some(talk) = row.talk %} <a class="btn" href="{{ talk }}" aria-label="Talk to {{ row.label }}">Talk</a>{% endif %}</td>
-      <td>{{ row.state }}{% if let Some(p) = row.presence %} <span class="status {{ p.hue }}">{{ p.word }}</span>{% endif %}{% if let Some(at) = row.heard %} last heard {{ at }}{% endif %}{% if row.alerts > 0 %} <span class="status fail">{{ row.alerts }} open alert{% if row.alerts != 1 %}s{% endif %}</span>{% endif %}{% if row.staged > 0 %} <a class="status hold" href="{{ row.staged_href }}">{{ row.staged }} staged for you to carry out</a>{% endif %}{% if let Some(s) = row.stranded %} <span class="status warn">{{ s }}</span>{% endif %}</td>
-    </tr>
+    {%- include "agents_list_row.html" %}
     {% endfor %}
     </tbody>
   </table>
   </div>
-  {% if rows.is_empty() %}<footer>{% if admin %}No agent yet.{% else %}You hold no grant on any agent.{% endif %}</footer>{% endif %}
+  {% if rows.is_empty() %}<footer>{% if admin && retired.is_empty() %}No agent yet.{% else if admin %}No agent is in use.{% else %}You hold no grant on an agent that is in use.{% endif %}</footer>{% endif %}
 </section>
+{%- if !retired.is_empty() %}
+<details class="loop-box" id="retired"><summary>{{ retired.len() }} retired</summary>
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Agent</th><th>State</th></tr></thead>
+    <tbody>
+    {% for row in retired %}
+    {%- include "agents_list_row.html" %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+{%- endif %}
 {%- if !programs.is_empty() %}
 <section class="pane">
   <header><h2>Programs of yours that cannot talk now</h2><span class="backing built">built</span><span class="source">the store's entries</span></header>
@@ -49,6 +60,6 @@
 </section>
 {%- endif %}
 {%- if admin %}
-<form method="get" action="/workbench/make"><button type="submit">Create new agent</button></form>
+<form method="get" action="/workbench/make"><button type="submit">Make an agent</button></form>
 {%- endif %}
 {% endblock %}

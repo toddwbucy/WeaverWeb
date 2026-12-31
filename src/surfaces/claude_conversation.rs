@@ -842,7 +842,7 @@ pub fn state_line(said: Option<(String, String)>) -> Option<(&'static str, &'sta
 pub fn asked_from_said(page: TurnPage) -> &'static str {
     match page {
         TurnPage::Loop => "asked from the Loop page or the agent's Claude Code page",
-        TurnPage::Prepare => "asked from the Prepare state page",
+        TurnPage::Prepare => "asked from the database page",
     }
 }
 

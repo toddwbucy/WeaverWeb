@@ -1,0 +1,5 @@
+{#- One agent's row on the Agents list, the retired ones' too. -#}
+    <tr>
+      <td><a href="{{ row.href }}">{{ row.label }}</a>{% if let Some(note) = row.note %} <span class="mono">{{ note }}</span>{% endif %}{% if let Some(talk) = row.talk %} <a class="btn" href="{{ talk }}" aria-label="Talk to {{ row.label }}">Talk</a>{% endif %}</td>
+      <td>{{ row.state }}{% if let Some(p) = row.presence %} <span class="status {{ p.hue }}">{{ p.word }}</span>{% endif %}{% if let Some(at) = row.heard %} last heard {{ at }}{% endif %}{% if row.alerts > 0 %} <span class="status fail">{{ row.alerts }} open alert{% if row.alerts != 1 %}s{% endif %}</span>{% endif %}{% if row.staged > 0 %} <a class="status hold" href="{{ row.staged_href }}">{{ row.staged }} staged for you to carry out</a>{% endif %}{% if let Some(s) = row.stranded %} <span class="status warn">{{ s }}</span>{% endif %}</td>
+    </tr>

@@ -127,4 +127,13 @@ impl Store {
         agents.sort_by(|a, b| (&a.r#box, &a.name).cmp(&(&b.r#box, &b.name)));
         Ok(agents)
     }
+
+    /// **The agents the person may read that are not retired** (Spec 2.8),
+    /// for every list a person works from. A retired one stands under the
+    /// Agents list alone, and its pages answer as before.
+    pub async fn standing_agents(&self, person: &str) -> anyhow::Result<Vec<Agent>> {
+        let mut agents = self.readable_agents(person).await?;
+        agents.retain(|agent| !agent.retired());
+        Ok(agents)
+    }
 }

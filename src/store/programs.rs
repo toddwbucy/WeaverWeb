@@ -230,7 +230,8 @@ impl Store {
 
     /// **The person's programs that stand on an agent they may not talk to
     /// now**, by agent and name: its owner may end each, and the agent's own
-    /// page is not theirs to open.
+    /// page is not theirs to open. A retired agent's are left out (Spec 2.8):
+    /// no right brings one back, and the grants page lists each to an admin.
     pub async fn programs_without_a_right(&self, person: &str) -> anyhow::Result<Vec<Program>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{ENTRY} WHERE g.ended_at IS NULL AND g.owner = $1 ORDER BY agent, g.name_key"
@@ -238,7 +239,11 @@ impl Store {
         .bind(person)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.iter().map(read).filter(|p| !p.owner_may).collect())
+        Ok(rows
+            .iter()
+            .map(read)
+            .filter(|p| !p.owner_may && !p.agent_retired)
+            .collect())
     }
 
     /// A program by its identity, ended or not.

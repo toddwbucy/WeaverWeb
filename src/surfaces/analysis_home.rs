@@ -59,7 +59,8 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         )
 }
 
-/// **The agents a person holds a grant on, and no other**: one who holds none
+/// **The agents a person holds a grant on, and no other**, a retired one left
+/// out (Spec 2.8): one who holds none
 /// is told that alone, and not that there are agents.
 async fn home(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
     let session = match session_of(&store, &seams.policy, &headers).await {
@@ -69,7 +70,7 @@ async fn home(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
     let read = async {
         let now = Utc::now();
         let mut rows = Vec::new();
-        for agent in store.readable_agents(&session.person_id).await? {
+        for agent in store.standing_agents(&session.person_id).await? {
             let id: AgentId = agent
                 .agent_id
                 .as_str()
@@ -169,7 +170,7 @@ async fn games(
     seams: &Seams,
     person: &str,
 ) -> anyhow::Result<(Vec<GameRow>, Vec<String>)> {
-    let agents = store.readable_agents(person).await?;
+    let agents = store.standing_agents(person).await?;
     let ids: Vec<String> = agents.iter().map(|a| a.agent_id.to_string()).collect();
     let mut talks = store
         .talks_of_programs(&ids, None, LISTED as i64 + 1)

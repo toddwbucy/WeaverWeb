@@ -2,6 +2,6 @@
     `agent_id` is the agent's identity and `tab` the page's own name. -#}
 <nav class="look-tabs" aria-label="This agent">
   <a href="/workbench/talk/{{ agent_id }}"{% if tab == "talk" %} class="here" aria-current="page"{% endif %}>Talk</a>
-  <a href="/workbench/analysis/{{ agent_id }}"{% if tab == "analysis" %} class="here" aria-current="page"{% endif %}>Analysis</a>
+  <a href="/workbench/analysis/{{ agent_id }}"{% if tab == "analysis" %} class="here" aria-current="page"{% endif %}>Its conversations</a>
   <a href="/agents/{{ agent_id }}">The agent's page</a>
 </nav>

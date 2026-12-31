@@ -96,14 +96,11 @@ struct StageView {
     name: &'static str,
     backing: &'static str,
     here: bool,
-    /// The page this stage has for this agent, where the person may open
-    /// it; a span otherwise.
-    href: Option<String>,
 }
 
-/// The rail's eight stages, the current one marked, each stage named in
-/// `links` a link to its page (Spec 2.13).
-fn stages(links: &[(u8, String)]) -> Vec<StageView> {
+/// The rail's eight stages, the current one marked. None is a link (Spec
+/// 2.13): a stage is no screen, and a screen has one name.
+fn stages() -> Vec<StageView> {
     STAGES
         .into_iter()
         .map(|(number, name, backing)| StageView {
@@ -111,10 +108,6 @@ fn stages(links: &[(u8, String)]) -> Vec<StageView> {
             name,
             backing,
             here: number == CURRENT_STAGE,
-            href: links
-                .iter()
-                .find(|(n, _)| *n == number && number != CURRENT_STAGE)
-                .map(|(_, href)| href.clone()),
         })
         .collect()
 }
@@ -547,7 +540,7 @@ pub(crate) fn state_word(
     let loaded = agent.filter(|_| granted).and_then(super::loaded);
     let up = agent.is_some_and(super::admin_up);
     if let Some(a) = agent {
-        if a.gate.state != CredentialState::Live && a.admin.state != CredentialState::Live {
+        if a.retired() {
             return "retired".to_owned();
         }
         if granted && a.in_transition_at.is_some() {
@@ -623,6 +616,8 @@ struct ListPage {
     admin: bool,
     chrome: super::Chrome,
     rows: Vec<ListRow>,
+    /// The retired agents, folded under the list.
+    retired: Vec<ListRow>,
     /// The person's programs on agents they may not talk to now.
     programs: Vec<crate::store::programs::Program>,
 }
@@ -691,12 +686,11 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
         .iter()
         .map(|a| {
             let id = a.agent_id.as_str();
-            let retired =
-                a.gate.state != CredentialState::Live && a.admin.state != CredentialState::Live;
+            let retired = a.retired();
             let granted = readable.iter().any(|r| r.agent_id == a.agent_id);
             let setup = setup_of.get(id).copied();
             let href = match setup {
-                Some((s, _)) if admin => super::setup::declaration_href(s),
+                Some((s, _)) if admin && !retired => super::setup::declaration_href(s),
                 _ if granted => format!("/agents/{id}"),
                 _ => "/admin/agents".to_owned(),
             };
@@ -744,12 +738,18 @@ async fn list(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
         }
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
+    // **A retired agent is no agent to work with** (the operator's word of
+    // 2026-12-31): one line under the list opens them.
+    let (retired, rows): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(|((_, _, retired, _), _)| *retired);
     match (ListPage {
         here: "agents",
         who: session.name,
         admin,
         chrome,
         rows: rows.into_iter().map(|(_, row)| row).collect(),
+        retired: retired.into_iter().map(|(_, row)| row).collect(),
         programs,
     })
     .render()
@@ -1415,14 +1415,6 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Some(head) => Some(DeclarePane::of(&store, &row, head, admin, &session.person_id).await),
         None => None,
     };
-    // **No screen writes a declaration now** (the Planner's brief of
-    // 2026-11-28, part 5): the rail links Provision alone, an admin's, and
-    // the Agents list opens the agent's declaration on the setup pages.
-    let links: Vec<(u8, String)> = if admin {
-        vec![(2, "/admin/agents".to_owned())]
-    } else {
-        Vec::new()
-    };
     let can_ack = roles.iter().any(|r| r == "operator");
     let carries = |verb: &str| granted.contains(verb) && ceiling.iter().any(|c| c == verb);
     let prompt = stored
@@ -1519,7 +1511,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         alerts,
         can_ack,
         prompt,
-        stages: stages(&links),
+        stages: stages(),
         left: left(),
         wait: seams.asker.silence().as_secs(),
         declaration,

@@ -724,7 +724,7 @@ input[type=file] { font: var(--type-control); }
   .schema-columns td:empty { display: none; }
   .schema-columns td::before { content: attr(data-said); order: 1; flex: none; font: var(--type-cell); }
   .schema-columns td.schema-about { grid-column: 1 / -1; order: 1; }
-  .schema-columns td.schema-about::before { order: 0; }
+  .schema-columns :is([data-said="Name"], [data-said="Type"], .schema-about)::before { order: 0; }
   .schema-columns td select { width: 100%; }
 }
 

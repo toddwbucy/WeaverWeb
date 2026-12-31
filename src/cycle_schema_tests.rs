@@ -2132,7 +2132,8 @@ async fn the_page_of_rows_reads_what_the_column_saves_and_stages() {
 /// words, the form kept.
 ///
 /// Perturbation (measured 2026-12-30): in `schema_edit::table_of`, read the
-/// form's key alone, and the saved table is keyed by one column.
+/// form's key alone, and the saved table is keyed by one column. In the form's
+/// template, leave a cell without its name.
 ///
 /// conforms: web-the-schema-is-edited-in-place-as-its-next-version
 #[tokio::test]
@@ -2172,6 +2173,17 @@ async fn a_table_save_of_a_two_column_key_lands() {
             && !page.contains("name=\"key2\" value=\"\" checked"),
         "{page}"
     );
+    // Beside its control each cell says its own name where the headings are
+    // not drawn: the saved columns' and the one to add.
+    let columns = page
+        .split("<table class=\"schema-columns\">")
+        .nth(1)
+        .unwrap();
+    let columns = columns.split("</table>").next().unwrap();
+    for said in ["Name", "Type", "Required", "Key", "Second key", "About"] {
+        let cells = columns.matches(&format!("data-said=\"{said}\"")).count();
+        assert_eq!(cells, 4, "{said}: {columns}");
+    }
 
     let posted = Some(form(3, "1"));
     let (status, _, page) = plain(&r, "POST", &at(&r, TABLE_PATH), posted, &bea).await;

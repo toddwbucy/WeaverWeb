@@ -3195,7 +3195,10 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     );
     assert!(report.contains(&mark("ok", "at least 9 GiB")), "{report}");
     assert!(
-        report.contains("No model is picked, so its free space is not judged."),
+        report.replace("&#39;", "'").contains(&format!(
+            "{} Its free space holds the picks' need of ",
+            mark("ok", "room")
+        )),
         "{report}"
     );
     // No SSH key goes down: the appliance ships with SSH off (the Planner's

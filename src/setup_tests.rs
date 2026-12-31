@@ -1981,7 +1981,7 @@ fn each_steps_confirming_button_and_its_next_link_are_primary() {
         (
             "setup_frame.html",
             include_str!("surfaces/templates/setup_frame.html"),
-            r#"<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>"#,
+            r#"<a class="btn primary" href="{{ frame.next.href }}">Next: {{ frame.next.title }}</a>"#,
         ),
         (
             "setup_adapter.html",

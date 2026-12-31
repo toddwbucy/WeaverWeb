@@ -482,7 +482,7 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
         r#"<span class="status fail">refused</span>"#
     );
     assert!(refused.contains("Refused for cause 4: "), "{refused}");
-    assert!(refused.contains("Confirm holds"), "{refused}");
+    assert!(refused.contains("The build holds"), "{refused}");
     assert!(!page.contains("weaver-survey/9"), "{page}");
     assert!(walk(&page).is_empty(), "{:?}", walk(&page));
 

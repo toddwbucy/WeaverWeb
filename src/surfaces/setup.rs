@@ -20,14 +20,15 @@
 //! chosen appliance's code, `GET /pair` leads to it, and the exchange makes the setup with the
 //! row, so nothing is written before the code matches. `GET /pair/{setup}`
 //! is that agent's Pair page, which shows the pairing stage's report and
-//! leads on to the declaration, and `POST /pair/{setup}` keeps its
-//! checkbox. A setup begun before the Pair step named agents in one form keeps
-//! its Pair page as built, its code field among it. **The declaration is Declare's**: the Agents list
-//! (`GET /agents`) opens it, `GET /setup` leads there, and `GET /setup/{setup}/{page}`
-//! draws one page of the setup. The models page and its fragments are the child
-//! module `models` (`setup/models.rs`), the placement page and its post
-//! `placement` (`setup/placement.rs`), and the confirm page and Confirm
-//! `confirm` (`setup/confirm.rs`). What the box reports, the survey's cards
+//! leads on to the Workbench, and `POST /pair/{setup}` keeps its
+//! checkbox. A setup begun before the Pair step named agents in one form
+//! keeps its Pair page as built, its code field among it. **The declaration
+//! is the Workbench's** (Spec 6.6; the operator's word of 2026-12-31): each
+//! page `/setup/{setup}/{page}` once drew leads to its step there, but the
+//! Adapter's, which stands. The adapter's page and the pick of either role
+//! are the child module `models` (`setup/models.rs`), the placement and its
+//! save `placement` (`setup/placement.rs`), and Confirm and the model's
+//! check `confirm` (`setup/confirm.rs`). What the box reports, the survey's cards
 //! and the box's members, comes through the `boxes` seam, which reads the
 //! reports the setup keeps through the survey's reader (`box_report::Kept`).
 //!
@@ -84,7 +85,7 @@ pub use pair::Enrollment;
 
 /// What the surface takes beside the store: the session policy; the
 /// server's config, for the console's link address and `model_cache`; and,
-/// for the models page, the Hugging Face client (whose base is the test
+/// for the Model step, the Hugging Face client (whose base is the test
 /// seam), the puller a pick asks, the directory the seal key stands in, and
 /// the headers kept in memory. For the placement and confirm pages, it
 /// takes what the box reports, and for Confirm the transfer.
@@ -166,22 +167,12 @@ impl Page {
         Page::Agent,
     ];
 
-    fn slug(self) -> &'static str {
-        match self {
-            Page::Models => "models",
-            Page::Adapter => "adapter",
-            Page::Placement => "placement",
-            Page::Confirm => "confirm",
-            Page::Agent => "agent",
-        }
-    }
-
     fn title(self) -> &'static str {
         match self {
             Page::Models => "Model",
             Page::Adapter => "Adapter",
             Page::Placement => "Place",
-            Page::Confirm => "Confirm",
+            Page::Confirm => "Build",
             Page::Agent => "Agent",
         }
     }
@@ -191,7 +182,8 @@ impl Page {
         match self {
             Page::Models => Some(workbench::Step::Model),
             Page::Placement => Some(workbench::Step::Place),
-            _ => None,
+            Page::Confirm => Some(workbench::Step::Build),
+            Page::Adapter | Page::Agent => None,
         }
     }
 
@@ -209,7 +201,7 @@ impl Page {
             Page::Agent => cycle_href(setup)
                 .filter(|_| agent_open)
                 .unwrap_or_else(|| onward_href(&setup.setup_id)),
-            _ => format!("/setup/{}/{}", setup.setup_id, self.slug()),
+            _ => adapter_href(&setup.setup_id),
         }
     }
 }
@@ -233,13 +225,6 @@ const AGENT_TAIL: &str = "cycle";
 /// Confirm stands and the setup's box is paired.
 fn cycle_href(setup: &Setup) -> Option<String> {
     agent_href(setup, AGENT_TAIL)
-}
-
-/// **The agent page with its database open** (Spec 6.3, 6.4), where
-/// Confirm stands and the setup's box is paired: where the path goes after
-/// Confirm, the state prepared before the loop is run.
-fn database_href(setup: &Setup) -> Option<String> {
-    agent_href(setup, super::prepare::DATABASE_TAIL)
 }
 
 /// **A step of the agent page's rail**: the setup's pages, the Agent tab
@@ -269,7 +254,7 @@ pub(crate) fn agent_rail(setup: &Setup) -> Vec<RailStep> {
 /// stands, the setup's box is paired, and the person holds a role on the
 /// register row the pairing wrote, since the data cycle and the database,
 /// as every page of the agent's, answer any other person as they answer an
-/// unknown agent (404). It gates the Agent step's link to the data cycle
+/// unknown agent (404). It gates the rail's link to the data cycle
 /// and Confirm's way on to the database. Confirm grants the confirming
 /// admin `operator`; another admin may hold no role.
 async fn agent_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<bool> {
@@ -280,21 +265,6 @@ async fn agent_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Resul
         return Ok(false);
     };
     Ok(!store.roles_on(person, &id).await?.is_empty())
-}
-
-/// **The agent page with its database open, for the person reading**,
-/// where they may open it ([`agent_open`]), else `None`: where a passed
-/// check leads (Spec 6.2, 6.3), the next page on the path after Confirm.
-async fn database_href_for(
-    store: &Store,
-    person: &str,
-    setup: &Setup,
-) -> anyhow::Result<Option<String>> {
-    Ok(if agent_open(store, person, setup).await? {
-        database_href(setup)
-    } else {
-        None
-    })
 }
 
 pub fn routes(seams: Seams) -> Router<Store> {
@@ -360,11 +330,15 @@ pub fn routes(seams: Seams) -> Router<Store> {
             "/setup/{setup}/build",
             get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
         );
+    #[cfg(all(test, feature = "passkeys"))]
+    {
+        router = router.merge(confirm::alone(&seams));
+    }
     router
         .route("/setup/{setup}/directories", get(directories_moved))
         .merge(models::routes(&seams))
         .merge(placement::routes())
-        .merge(confirm::routes(&seams))
+        .merge(confirm::routes())
         .merge(workbench::routes(&seams))
 }
 
@@ -388,10 +362,8 @@ struct Frame {
     begun_by: String,
     begun_at: String,
     steps: Vec<Step>,
-    /// The previous page: the one before on the rail, or the setup's Pair
-    /// page before the first.
-    previous: Option<Next>,
-    next: Option<Next>,
+    previous: Next,
+    next: Next,
 }
 
 /// A way to another page: the next, or the previous.
@@ -400,29 +372,15 @@ struct Next {
     title: &'static str,
 }
 
-/// The frame of `here`. **Confirm's way forward is Confirm itself**, so
-/// the confirm page offers the next page only once the setup is confirmed
-/// (Spec 6.2). `agent_open` says whether the person reading may open the
-/// agent page ([`agent_open`]), so the Agent step leads there or to the
-/// setup's Agent step.
-fn frame(setup: &Setup, here: Page, agent_open: bool) -> Frame {
-    let at = Page::ALL.iter().position(|p| *p == here).unwrap_or(0);
-    // **Confirm's way forward is the agent's database** (Spec 6.2, 6.3), as
-    // its passed check's is: the state is prepared before the loop is run,
-    // so the foot's Next opens the agent page with its database open where
-    // the person may open it, and the setup's Agent step otherwise.
-    let next = Page::ALL
-        .get(at + 1)
-        .filter(|_| here != Page::Confirm || setup.state == "confirmed")
-        .map(|p| Next {
-            href: match p {
-                Page::Agent if agent_open => {
-                    database_href(setup).unwrap_or_else(|| p.href(setup, agent_open))
-                }
-                _ => p.href(setup, agent_open),
-            },
-            title: p.title(),
-        });
+/// **The Adapter page's frame** (Spec 6.2): between the Workbench's Model
+/// step and its Place. `agent_open` says whether the person reading may
+/// open the agent page ([`agent_open`]), so the rail's Agent leads there or
+/// to the Workbench.
+fn frame(setup: &Setup, agent_open: bool) -> Frame {
+    let to = |p: Page| Next {
+        href: p.href(setup, agent_open),
+        title: p.title(),
+    };
     Frame {
         setup_id: setup.setup_id.clone(),
         name: setup.name.clone(),
@@ -434,20 +392,11 @@ fn frame(setup: &Setup, here: Page, agent_open: bool) -> Frame {
             .map(|p| Step {
                 title: p.title(),
                 href: p.href(setup, agent_open),
-                here: *p == here,
+                here: *p == Page::Adapter,
             })
             .collect(),
-        previous: Some(match at.checked_sub(1).and_then(|p| Page::ALL.get(p)) {
-            Some(p) => Next {
-                href: p.href(setup, agent_open),
-                title: p.title(),
-            },
-            None => Next {
-                href: pair_href(&setup.setup_id),
-                title: "Pair",
-            },
-        }),
-        next,
+        previous: to(Page::Models),
+        next: to(Page::Placement),
     }
 }
 
@@ -750,8 +699,13 @@ async fn first_view(
 }
 
 /// Back to the setup's page, the write landed.
-fn landed(written: anyhow::Result<Result<(), Refusal>>, setup_id: &str, page: Page) -> Response {
-    landed_at(written, &format!("/setup/{setup_id}/{}", page.slug()))
+fn landed(written: anyhow::Result<Result<(), Refusal>>, setup_id: &str) -> Response {
+    landed_at(written, &adapter_href(setup_id))
+}
+
+/// The one page of the declaration that stands beside the Workbench.
+fn adapter_href(setup_id: &str) -> String {
+    format!("/setup/{setup_id}/adapter")
 }
 
 /// The Workbench's first step, which its pages link.

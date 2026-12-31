@@ -21,7 +21,7 @@
 //! Where the page cannot be drawn, the notice stands on a page of its own
 //! with the way back to it, so no refusal is ever a bare body.
 
-use super::{Page, Seams};
+use super::Seams;
 use crate::store::Store;
 use crate::surfaces::admin::fault;
 use askama::Template;
@@ -31,7 +31,8 @@ use axum::response::{Html, IntoResponse, Response};
 /// **Where a write was posted from**, the page its refusal is drawn on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Here {
-    Setup(Page),
+    /// The Adapter page.
+    Adapter,
     /// A setup's Pair page.
     Pair,
     /// A step of the Workbench (Spec 6.6).
@@ -41,7 +42,7 @@ pub(super) enum Here {
 impl Here {
     fn href(self, setup_id: &str) -> String {
         match self {
-            Here::Setup(page) => format!("/setup/{setup_id}/{}", page.slug()),
+            Here::Adapter => super::adapter_href(setup_id),
             Here::Pair => format!("/pair/{setup_id}"),
             Here::Workbench(step) => step.href(setup_id),
         }
@@ -151,9 +152,7 @@ pub(super) async fn on_the_page(
             .into_response();
     }
     let drawn = match here {
-        Here::Setup(Page::Adapter) => super::models::drawn(store, seams, headers, setup_id).await,
-        Here::Setup(Page::Confirm) => super::confirm::page(store, seams, headers, setup_id).await,
-        Here::Setup(_) => return answer,
+        Here::Adapter => super::models::drawn(store, seams, headers, setup_id).await,
         Here::Pair => super::pair_box(store, seams, headers, setup_id).await,
         Here::Workbench(step) => {
             super::workbench::drawn(store, seams, headers, setup_id, step).await

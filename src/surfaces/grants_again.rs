@@ -21,7 +21,7 @@
 //!   no lost-contact alert is raised.
 //! - **The answer is the page the form came from**, `back`, one of a closed
 //!   set of the same agent's pages (its page, its run, its Prepare state
-//!   page) or a setup's Confirm page, and the agent's page otherwise.
+//!   page) or a setup's Build step, and the agent's page otherwise.
 
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -82,19 +82,15 @@ pub fn form_beside(agent: &str, back: &str, reasons: &[Option<&str>]) -> Option<
 
 /// **Every reason a page gives that names the connection's ceiling**, the
 /// reasons the form stands beside.
-pub const CEILING_REASONS: [&str; 5] = [
+pub const CEILING_REASONS: [&str; 4] = [
     crate::surfaces::prompt_box::why::SEED_NOT_CEILING,
     crate::surfaces::prompt_box::why::READ_NOT_CEILING,
     crate::surfaces::prompt_box::why::LIST_NOT_CEILING,
     crate::surfaces::prompt_box::why::RESTORE_NOT_CEILING,
-    CHECK_NOT_CEILING,
 ];
 
-/// Why Check the model is not offered where the ceiling lacks its line.
-pub const CHECK_NOT_CEILING: &str = "The connection's ceiling lacks check-model.";
-
 /// **The page to go back to**: one of the agent's own pages or a setup's
-/// Confirm page, else the agent's page.
+/// Build step (Spec 6.6), else the agent's page.
 pub fn back_of(agent: &str, back: Option<&str>) -> String {
     let page = format!("/agents/{agent}");
     let Some(back) = back else {
@@ -113,8 +109,8 @@ pub fn back_of(agent: &str, back: Option<&str>) -> String {
         return back.to_owned();
     }
     match back
-        .strip_prefix("/setup/")
-        .and_then(|rest| rest.strip_suffix("/confirm"))
+        .strip_prefix("/workbench/make/")
+        .and_then(|rest| rest.strip_suffix("?step=build"))
     {
         Some(setup) if is_setup_id(setup) => back.to_owned(),
         _ => page,
@@ -227,8 +223,8 @@ mod tests {
 
     const AGENT: &str = "ag-0123456789abcdef";
 
-    /// **The way back is one of the agent's pages or a setup's Confirm
-    /// page**, the agent's database among them (Spec 6.3) and the Prepare
+    /// **The way back is one of the agent's pages or a setup's Build
+    /// step**, the agent's database among them (Spec 6.3) and the Prepare
     /// address it replaced, and the agent's page for anything else: never
     /// another agent's page, another site or another query.
     #[test]
@@ -239,7 +235,7 @@ mod tests {
             format!("{page}/run"),
             format!("{page}/prepare"),
             format!("{page}/loop?database=open"),
-            "/setup/st-0123456789abcdef/confirm".to_owned(),
+            "/workbench/make/st-0123456789abcdef?step=build".to_owned(),
         ] {
             assert_eq!(back_of(AGENT, Some(&own)), own);
         }
@@ -252,8 +248,10 @@ mod tests {
             Some(&format!("{page}/loop")),
             Some(&format!("{page}/loop?database=open&x=1")),
             Some("/agents/ag-fedcba9876543210/loop?database=open"),
-            Some("/setup/st-zz/confirm"),
-            Some("/setup/st-0123456789abcdef/confirm/../x"),
+            Some("/workbench/make/st-zz?step=build"),
+            Some("/workbench/make/st-0123456789abcdef?step=build&x=1"),
+            Some("/workbench/make/st-0123456789abcdef?step=load"),
+            Some("/setup/st-0123456789abcdef/confirm"),
         ] {
             assert_eq!(back_of(AGENT, other), page, "{other:?}");
         }
@@ -264,7 +262,7 @@ mod tests {
     fn the_form_stands_beside_a_ceilings_reason() {
         let back = format!("/agents/{AGENT}/prepare");
         assert!(form_beside(AGENT, &back, &[None, Some("not granted")]).is_none());
-        let form = form_beside(AGENT, &back, &[None, Some(CHECK_NOT_CEILING)]).unwrap();
+        let form = form_beside(AGENT, &back, &[None, Some(CEILING_REASONS[0])]).unwrap();
         assert!(
             form.contains(&format!("action=\"/agents/{AGENT}/grants\"")),
             "{form}"

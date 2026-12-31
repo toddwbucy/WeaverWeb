@@ -28,7 +28,7 @@ pub const NAME_MOST: usize = 16;
 /// refuses a context capacity below it, since a capacity under the per-turn
 /// ceiling makes an agent whose turn can exceed its whole context, which an
 /// appliance fixes only by taking the agent down and creating it again. So
-/// the placement page's context length is bounded below by it, and the
+/// the Place step's context length is bounded below by it, and the
 /// deployment tuple carries it beside the context length. This constant is
 /// the one place it is written, so a later per-agent value replaces it here.
 pub const MAX_TOKENS_PER_TURN: i64 = 4096;
@@ -156,11 +156,11 @@ pub struct Setup {
     pub begun_at: DateTime<Utc>,
     /// `open` or `confirmed`.
     pub state: String,
-    /// The context length the placement page kept, and none until it does.
+    /// The context length the Place step kept, and none until it does.
     pub context_length: Option<i64>,
-    /// The turn context the placement page kept, and none until it does.
+    /// The turn context the Place step kept, and none until it does.
     pub turn_context: Option<String>,
-    /// The devices the placement page kept, ascending, and none until it
+    /// The devices the Place step kept, ascending, and none until it
     /// does.
     pub devices: Option<Vec<i32>>,
     pub version: i64,
@@ -391,7 +391,7 @@ impl Store {
     }
 }
 
-/// **The placement page's three fields** (Spec 6.2), each already held to
+/// **The Place step's three fields** (Spec 6.2), each already held to
 /// its source: the context length to the decoder's maximum, the devices to
 /// the survey's cards, ascending. A field the page holds is none.
 pub struct Placement<'a> {
@@ -401,7 +401,7 @@ pub struct Placement<'a> {
 }
 
 impl Store {
-    /// **The placement page's save** (Spec 6.2), over the open setup read
+    /// **The Place step's save** (Spec 6.2), over the open setup read
     /// at `version`: the three fields written as the page holds them, a
     /// held one none. Stale where the row is not what the page read.
     pub async fn setup_placement(

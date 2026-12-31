@@ -1274,7 +1274,7 @@ async fn bench(
             onward(),
         ),
         Step::Build => {
-            let (parts, go) = building(store, seams, setup, past).await?;
+            let (parts, go) = building(store, seams, &session.person_id, setup, past).await?;
             (Stage::Build(parts), go.unwrap_or_else(onward))
         }
         Step::State if past.laid.is_some() => (
@@ -1395,6 +1395,9 @@ struct Part {
     /// **The unload offered beside a load refused since the agent runs**:
     /// the agent it is asked of.
     unload: Option<String>,
+    /// **Read the grants again**, rendered, beside the agent's making where
+    /// the connection's ceiling lacks `check-model` (Spec 7.2).
+    grants: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1433,6 +1436,7 @@ const CHECK: &str = "Check the model";
 async fn building(
     store: &Store,
     seams: &Seams,
+    person: &str,
     setup: &Setup,
     past: &Past,
 ) -> anyhow::Result<(Vec<Part>, Option<Go>)> {
@@ -1443,8 +1447,7 @@ async fn building(
         let (why, at) = s.failed.clone()?;
         Some((s.part, why, at))
     });
-    // **A row written after the build stopped says more than its words**, one
-    // the older pages wrote among them.
+    // **A row written after the build stopped says more than its words.**
     let later = |at: chrono::DateTime<chrono::Utc>| stopped.as_ref().is_none_or(|(.., t)| at > *t);
     let stopped_at = |part: At| {
         stopped
@@ -1470,6 +1473,7 @@ async fn building(
             said,
             progress: None,
             unload: None,
+            grants: None,
         }
     };
     let mut ready = Part {
@@ -1478,6 +1482,7 @@ async fn building(
         said: String::new(),
         progress: None,
         unload: None,
+        grants: None,
     };
     let mut held = None;
     if open {
@@ -1521,7 +1526,7 @@ async fn building(
             copied.progress = super::confirm::copied(seams, setup, &t);
             if copied.state != PartState::Now {
                 copied.state = PartState::Now;
-                copied.said = "A copy begun on the older page runs.".to_owned();
+                copied.said = "A copy begun earlier runs.".to_owned();
                 held = Some("The button opens when the copy that runs has ended.");
             }
         } else if copied.state == PartState::Now {
@@ -1551,17 +1556,27 @@ async fn building(
         checked.state = PartState::Failed;
         checked.said = super::confirm::check_said(check);
     }
-    let parts = vec![
-        ready,
-        copied,
-        part(
-            "The appliance makes the agent",
-            At::Made,
-            made,
-            "Its console shows each part of it. This takes some minutes.",
-        ),
-        checked,
-    ];
+    let mut agent_made = part(
+        "The appliance makes the agent",
+        At::Made,
+        made,
+        "Its console shows each part of it. This takes some minutes.",
+    );
+    if !open
+        && !made
+        && let Some(agent) = &agent
+    {
+        agent_made.grants = grants_form(
+            store,
+            seams,
+            person,
+            agent,
+            &setup.setup_id,
+            running.is_some(),
+        )
+        .await?;
+    }
+    let parts = vec![ready, copied, agent_made, checked];
     let words = if open { BUILD } else { CHECK };
     let go = if past.passed() {
         None
@@ -1579,6 +1594,34 @@ async fn building(
         Some(Go::Submit(words))
     };
     Ok((parts, go))
+}
+
+/// **Read the grants again on Build** (Spec 7.2), where the connection's
+/// ceiling lacks `check-model` and the person's grants on the agent carry
+/// it, since a press without one is refused. A build that runs reads an
+/// empty ceiling again by itself, so the form waits for its end there.
+async fn grants_form(
+    store: &Store,
+    seams: &Seams,
+    person: &str,
+    agent: &AgentId,
+    setup_id: &str,
+    running: bool,
+) -> anyhow::Result<Option<String>> {
+    if seams.checks.takes(agent) != Some(true) || seams.checks.carries(agent) != Some(false) {
+        return Ok(None);
+    }
+    if running {
+        let row = store.agent(agent).await?;
+        if row.is_none_or(|row| crate::surfaces::reading::live_ceiling(&row).is_empty()) {
+            return Ok(None);
+        }
+    }
+    let granted = store.verbs_on(person, agent).await?;
+    Ok(granted
+        .contains("check-model")
+        .then(|| crate::surfaces::grants_again::form(agent.as_str(), &Step::Build.href(setup_id)))
+        .flatten())
 }
 
 /// **Load's parts and its button** (Spec 6.6): what runs or stopped from
@@ -1653,6 +1696,7 @@ async fn loading(
         said: String::new(),
         progress: None,
         unload: None,
+        grants: None,
     };
     if past.loaded {
         line.state = if past.talks {

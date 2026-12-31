@@ -1024,7 +1024,7 @@ pub enum VerbError {
     /// **A `load` held for the model's check** (Spec 6.2; the operator's
     /// ruling of 2026-12-10, Q2): the agent has never loaded and its
     /// tuple's latest check is not `model_checked` at exit 0. Refused with
-    /// one record, naming the setup whose Confirm page runs the check.
+    /// one record, naming the setup whose Build step runs the check.
     CheckOwed { setup: String },
 }
 
@@ -1096,7 +1096,7 @@ impl std::fmt::Display for VerbError {
             ),
             VerbError::CheckOwed { setup } => write!(
                 f,
-                "the model's check is owed: this agent has not loaded, and its tuple's latest check has not answered model_checked, so load was not asked; run Check the model on the setup's Confirm page, /setup/{setup}/confirm"
+                "the model's check is owed: this agent has not loaded, and its tuple's latest check has not answered model_checked, so load was not asked; run Check the model on the Workbench's Build step, /workbench/make/{setup}?step=build"
             ),
         }
     }
@@ -3689,7 +3689,7 @@ impl Listener {
 
     /// **Whether the agent's admin connection takes the model's check**
     /// (Spec 7.6, 8): its hello stated [`capability::CHECK`]. `None` where
-    /// no admitted admin connection stands; Confirm's pane reads `false` as
+    /// no admitted admin connection stands; the Build step reads `false` as
     /// the service at an older version.
     pub fn takes_checks(&self, agent: &AgentId) -> Option<bool> {
         let live = self.inner.live.lock().unwrap();

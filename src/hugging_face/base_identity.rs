@@ -76,7 +76,7 @@ pub fn identity_of(
 
 /// **The file type of one choice's cached first part** (Spec 6.2): its
 /// header read from the blob's start, at most `gguf::BOUND` bytes, as the
-/// models page reads a header. A header naming no `general.file_type`, or
+/// Model step reads a header. A header naming no `general.file_type`, or
 /// one the reader refuses, is kept refused with the reason; a blob that
 /// cannot be opened or read is an error, kept nowhere, and read again at
 /// the next pass.

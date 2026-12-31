@@ -1,7 +1,7 @@
 //! conforms: web-the-gguf-reader-refuses-what-its-buffer-does-not-hold
 //!
 //! **A reader of GGUF metadata of the console's own** (Spec 6.2), linking
-//! no crate of the agent (Spec 1). It reads the header the models page
+//! no crate of the agent (Spec 1). It reads the header the Model step
 //! shows before any download: the precision, the maximum context, the
 //! block count, the KV heads, the split's count and number, and
 //! `general.type`. It reads versions 2 and 3, little-endian, and every
@@ -34,7 +34,7 @@ pub const MOST_TEXT: u64 = 256;
 /// per block, well past any model's block count.
 pub const MOST_LIST: u64 = 4096;
 
-/// The facts the models page shows, each `None` where the header does not
+/// The facts the Model step shows, each `None` where the header does not
 /// carry it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Header {

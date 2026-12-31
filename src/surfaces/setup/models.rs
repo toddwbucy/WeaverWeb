@@ -126,7 +126,7 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                             }
                             Err(rejected) => rejected.into_response(),
                         };
-                        let here = Here::Setup(Page::Adapter);
+                        let here = Here::Adapter;
                         on_the_page(store, &seams, headers, &setup, here, answer).await
                     }
                 },
@@ -169,7 +169,7 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                             }
                             Err(rejected) => rejected.into_response(),
                         };
-                        let here = Here::Setup(Page::Adapter);
+                        let here = Here::Adapter;
                         on_the_page(store, &seams, headers, &setup, here, answer).await
                     }
                 },
@@ -225,7 +225,7 @@ async fn through(store: &Store, seams: &Seams) -> anyhow::Result<Through> {
     })
 }
 
-/// A role of the models page's roster.
+/// A role of the roster.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
     Decoder,
@@ -710,7 +710,7 @@ async fn page(
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, Page::Adapter, agent_open),
+        frame: frame(&setup, agent_open),
         role: role_view(&rows, &setup),
         listing,
         no_pick,
@@ -1707,7 +1707,7 @@ pub(super) async fn pick(
         settled(&store, &first, &written).await;
         // **An adapter's pick lands on its own page**, where the
         // downloads' progress shows; the Workbench answers its own.
-        landed(written, &setup_id, Page::Adapter)
+        landed(written, &setup_id)
     })
     .await
 }
@@ -1783,7 +1783,7 @@ async fn drop_adapter(
             )
             .await;
         settled(&store, &first, &written).await;
-        landed(written, &setup_id, Page::Adapter)
+        landed(written, &setup_id)
     })
     .await
 }

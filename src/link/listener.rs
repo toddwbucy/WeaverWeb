@@ -2484,7 +2484,7 @@ pub enum AskPoint {
 
 /// What is said of a turn that would go before the first message of a talk that
 /// plays on.
-pub(crate) const FIRST_WAITS: &str = "this agent goes on with a talk from an earlier turn, and the first message of it is still on its way. Send yours once that one has gone";
+pub(crate) const FIRST_WAITS: &str = "this agent goes back to an earlier turn of a talk, so it takes no other message now. Send yours once that is over";
 
 /// **What is known of an agent's loaded run** (Spec 2.18).
 #[derive(Debug, Clone, Default)]
@@ -3829,13 +3829,22 @@ impl Listener {
             })
     }
 
-    /// **The first message of a talk that plays on has not gone yet**, for as
-    /// long as what is given here is kept.
+    /// **No other message leaves for `agent`**, for as long as what is given here
+    /// is kept: the first one of a talk that plays on has not gone yet, or the
+    /// agent is unloaded for a replay.
     pub(crate) fn first_waits(&self, agent: &AgentId) -> FirstWaits {
         let mut waits = self.inner.first_waits.lock().unwrap();
         *waits.entry(agent.clone()).or_default() += 1;
         drop(waits);
         FirstWaits(self.clone(), agent.clone())
+    }
+
+    /// **Whether a turn is with the agent**, or may still go to it: any that this
+    /// server asked and that nothing has answered.
+    pub(crate) fn turn_in_flight(&self, agent: &AgentId) -> bool {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Gate))
+            .is_some_and(|c| !c.asks.lock().unwrap().is_empty())
     }
 
     /// Whether one waits for `agent`.

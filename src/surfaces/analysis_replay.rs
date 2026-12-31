@@ -331,7 +331,7 @@ impl Begin {
         };
         let mut ends = Instant::now();
         if self.unloads {
-            admission = match unload(&self.asker, admission, &self.by, &self.agent).await {
+            admission = match self.unloaded(admission).await {
                 Ok(admission) => admission,
                 Err(why) => return Came::Refused(why),
             };
@@ -394,6 +394,27 @@ impl Begin {
                 self.settled(&session, known).await
             }
         }
+    }
+
+    /// **The agent unloaded for the replay, without the summary that a run ends
+    /// with** where that cuts nothing: no message leaves this server meanwhile,
+    /// none is with the agent, and it says itself that it is at rest.
+    async fn unloaded(&self, admission: Admission) -> Result<Admission, String> {
+        let (asker, by, agent) = (&self.asker, &self.by, &self.agent);
+        let _shut = asker.first_waits(agent);
+        let granted = self.store.verbs_on(&by.person_id, agent).await;
+        let both = [SAVES, FORCED];
+        if granted.is_ok_and(|verbs| both.iter().all(|verb| verbs.contains(*verb)))
+            && asker.ceiling_carries(agent, &both) == Some(true)
+            && !asker.turn_in_flight(agent)
+            && at_rest(asker, agent).await
+        {
+            // A forced unload goes on where its save point fails, so what was
+            // said since the last one is kept first.
+            let admission = saved(asker, admission, by, agent).await?;
+            return unload(asker, admission, by, agent, FORCED).await;
+        }
+        unload(asker, admission, by, agent, "unload").await
     }
 
     /// **The stream, planned anew under the name that it stands under**, since
@@ -552,25 +573,86 @@ const LOOK: Duration = match cfg!(test) {
     false => Duration::from_secs(2),
 };
 
-/// **The person's own `unload`**, its admission kept for what they ask next, or
-/// why the agent is not known to be down.
-async fn unload(
+/// The unload that takes the save point and writes no summary (the operator
+/// contract's section 4.1).
+const FORCED: &str = "force-unload";
+const SAVES: &str = "save-point";
+
+/// Whether the agent's `show` says now that no turn runs.
+async fn at_rest(asker: &Listener, agent: &AgentId) -> bool {
+    let said = asker.verb(agent, "show").await.ok();
+    let answer = said.and_then(|outcome| outcome.answer);
+    let state = answer.as_ref().and_then(|a| a.get("state")?.as_str());
+    state == Some("idle")
+}
+
+/// **A save point of the agent as it stands**, asked as the person's and
+/// confirmed by its digest, or why none is known to be taken. Nothing is
+/// unloaded then.
+async fn saved(
     asker: &Listener,
     admission: Admission,
     by: &Asker,
     agent: &AgentId,
 ) -> Result<Admission, String> {
-    let (kept, asked) = asker
-        .ask_under(admission, by, agent, Act::Verb("unload".to_owned()))
-        .await;
+    let (kept, outcome) = asked(asker, admission, by, agent, SAVES).await;
+    let why = match outcome {
+        Ok(outcome) if super::alerts::confirmed(&outcome).is_some() => {
+            return kept.or_else(|| asker.admit_ask(&by.person_id)).ok_or_else(|| {
+                "This server takes no more asks at this moment. The agent was not unloaded, and the talk stands as it was. Ask again soon.".to_owned()
+            });
+        }
+        Ok(outcome) if of_kind(&outcome) == Some("activity_not_at_rest") => {
+            "an answer is being written".to_owned()
+        }
+        Ok(outcome) => format!("it says: {}", in_its_words(&outcome)),
+        Err(e) if unconfirmed(&e) => "its answer did not come".to_owned(),
+        Err(e) => e.to_string(),
+    };
+    let why = why.trim_end_matches('.');
+    Err(format!(
+        "The agent's state could not be saved first: {why}. So it was not unloaded, and the talk stands as it was."
+    ))
+}
+
+/// `verb` asked as the person's own, and its answer.
+async fn asked(
+    asker: &Listener,
+    admission: Admission,
+    by: &Asker,
+    agent: &AgentId,
+    verb: &str,
+) -> (Option<Admission>, Result<VerbOutcome, VerbError>) {
+    let act = Act::Verb(verb.to_owned());
+    let (kept, asked) = asker.ask_under(admission, by, agent, act).await;
     let answer = match asked {
         Ok(asked) => asked.answer().await,
         Err(refused) => Err(refused),
     };
+    (kept, answer)
+}
+
+/// The kind of what the agent's appliance answered.
+fn of_kind(outcome: &VerbOutcome) -> Option<&str> {
+    outcome.answer.as_ref()?.get("kind")?.as_str()
+}
+
+/// **The person's own unload by `verb`**, its admission kept for what they ask
+/// next, or why the agent is not known to be down.
+async fn unload(
+    asker: &Listener,
+    admission: Admission,
+    by: &Asker,
+    agent: &AgentId,
+    verb: &str,
+) -> Result<Admission, String> {
+    let (kept, answer) = asked(asker, admission, by, agent, verb).await;
     let outcome = answer.map_err(|e| not_done("unload", &e))?;
-    let kind = outcome.answer.as_ref().and_then(|a| a.get("kind"));
-    match (outcome.exit_code, kind.and_then(|k| k.as_str())) {
+    match (outcome.exit_code, of_kind(&outcome)) {
         (Some(0), _) => {}
+        (_, Some("save_point_not_taken")) if verb == FORCED => {
+            return Err("The agent is unloaded, and its last save point is not in its place yet. The agent's next load puts it there. Load the agent, and ask again.".to_owned());
+        }
         (_, Some("save_point_not_taken")) => {
             return Err("The agent's last save point could not be taken, so its unload stopped. The agent's page says how it stands and asks you what to do next.".to_owned());
         }
@@ -637,7 +719,7 @@ async fn loaded(
 ) -> Again {
     let unloads = step.borrow().0 == Again::Unloading;
     if unloads {
-        admission = match unload(asker, admission, by, agent).await {
+        admission = match unload(asker, admission, by, agent, "unload").await {
             Ok(admission) => admission,
             Err(why) => return Again::Failed(Stage::Unload, why),
         };

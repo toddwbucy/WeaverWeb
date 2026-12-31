@@ -434,7 +434,7 @@ async fn a_talk_that_was_not_fed_whole_is_not_opened() {
     holds(
         &said,
         &[
-            "it wrote \" thyme\", and the first time \" basil\"",
+            "the model wrote \" thyme\", and the first time \" basil\"",
             "Load the agent again",
         ],
     );
@@ -495,10 +495,7 @@ async fn a_message_goes_into_no_other_talk() {
         let sent = Some(form(&[("text", "Good morning.")]));
         let (status, _, not) = send_as(&o.rig.app, "POST", &to, sent, &o.bea_session).await;
         assert_eq!(status, StatusCode::CONFLICT, "{not}");
-        assert!(
-            not.contains("the first message of it is still on its way"),
-            "{not}"
-        );
+        assert!(not.contains("so it takes no other message now"), "{not}");
         let (listener, agent) = (o.rig.listener.clone(), o.karl.parse().unwrap());
         let heard = tokio::spawn(async move { listener.verb(&agent, "show").await });
         shows_as(&mut o, run, replay).await;
@@ -1037,7 +1034,7 @@ async fn a_turn_already_on_its_way_waits_for_the_first_message_too() {
     release.notify_one();
     let (status, _, not) = sent.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{not}");
-    assert!(not.contains("is still on its way"), "{not}");
+    assert!(not.contains("takes no other message now"), "{not}");
     assert_eq!(turns_within(&mut gate, 200).await, [""; 0]);
     let of = records(&o).await;
     let failed = of.iter().any(|r| r.outcome.as_deref() == Some("failed"));

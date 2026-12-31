@@ -63,10 +63,10 @@ impl Came {
                     "Every word came out again, but the model's inner values were not the same, first in its layer {n}."
                 ),
                 Some(Differed { turn: Some(t), .. }) => format!(
-                    "The model chose otherwise in turn {}.",
+                    "Other words came out in turn {}.",
                     plain(t.strip_prefix("t-").unwrap_or(t))
                 ),
-                _ => "The model chose otherwise.".to_owned(),
+                _ => "Other words came out.".to_owned(),
             },
             "stopped" => {
                 let why = self.why.as_ref().or(self.reason.as_ref());

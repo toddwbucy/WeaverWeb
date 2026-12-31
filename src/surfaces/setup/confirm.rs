@@ -1559,7 +1559,7 @@ async fn check_fragment(
     };
     // **A check passed leads on** (Spec 6.2, 6.3): to the next page on the
     // path, the agent page with its database open for a person holding a
-    // role on it, else to the setup's Agent step, since the agent's page
+    // role on it, else to the Workbench, since the agent's page
     // answers such a person 404 (CodeRabbit on #400). **A
     // superseded setup leads nowhere** though its own check passed: its
     // pane names the later setup's Confirm page, whose check the gate
@@ -1568,7 +1568,7 @@ async fn check_fragment(
         let next = check
             .database_href
             .clone()
-            .unwrap_or_else(|| format!("/setup/{setup_id}/agent"));
+            .unwrap_or_else(|| super::onward_href(setup_id));
         return (StatusCode::OK, [("HX-Redirect", next)]).into_response();
     }
     let status = if check.running.is_some() {

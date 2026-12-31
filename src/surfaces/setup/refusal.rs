@@ -153,7 +153,7 @@ pub(super) async fn on_the_page(
     let drawn = match here {
         Here::Setup(Page::Adapter) => super::models::drawn(store, seams, headers, setup_id).await,
         Here::Setup(Page::Confirm) => super::confirm::page(store, seams, headers, setup_id).await,
-        Here::Setup(page) => super::page(store, seams, headers, setup_id, page).await,
+        Here::Setup(_) => return answer,
         Here::Pair => super::pair_box(store, seams, headers, setup_id).await,
         Here::Workbench(step) => {
             super::workbench::drawn(store, seams, headers, setup_id, step).await

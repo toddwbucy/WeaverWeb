@@ -198,19 +198,17 @@ impl Page {
     /// **The page's address for this setup.** The last step is the agent's
     /// own page (Spec 6.3, 6.5): the Agent tab opens the agent page, at the
     /// data cycle's address, where Confirm stands and the box is paired
-    /// and the person reading may open it (`agent_open`), and the setup's
-    /// stub otherwise. **A page the Workbench replaced is its step there**
+    /// and the person reading may open it (`agent_open`), and the Workbench
+    /// at the setup's next step otherwise. **A page the Workbench replaced is its step there**
     /// (Spec 6.6; the operator's word of 2026-12-31).
     fn href(self, setup: &Setup, agent_open: bool) -> String {
         if let Some(step) = self.step() {
             return step.href(&setup.setup_id);
         }
-        let agents = match self {
-            Page::Agent => cycle_href(setup),
-            _ => None,
-        };
-        match agents {
-            Some(href) if agent_open => href,
+        match self {
+            Page::Agent => cycle_href(setup)
+                .filter(|_| agent_open)
+                .unwrap_or_else(|| onward_href(&setup.setup_id)),
             _ => format!("/setup/{}/{}", setup.setup_id, self.slug()),
         }
     }
@@ -300,17 +298,6 @@ async fn database_href_for(
 }
 
 pub fn routes(seams: Seams) -> Router<Store> {
-    macro_rules! read {
-        ($page:expr) => {{
-            let seams = seams.clone();
-            get(
-                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
-                    let seams = seams.clone();
-                    async move { page(store, &seams, headers, &setup, $page).await }
-                },
-            )
-        }};
-    }
     let pair_seams = seams.clone();
     let pairing_seams = seams.clone();
     let mut router = Router::new()
@@ -358,14 +345,13 @@ pub fn routes(seams: Seams) -> Router<Store> {
     {
         router = router.route("/pair/{setup}/code", pair::route(seams.clone()));
     }
-    // The pages drawn here alone. The rest are their child modules'.
+    // **The Agent step, and the two it replaced** (Spec 6.3), answer 303
+    // to the Workbench, so a link to any of them ends at no 404.
     router = router
         .route(
-            &format!("/setup/{{setup}}/{}", Page::Agent.slug()),
-            read!(Page::Agent),
+            "/setup/{setup}/agent",
+            get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
         )
-        // **The two steps Agent replaced** (Spec 6.3) answer 303 to it, so
-        // a link to either reaches it.
         .route(
             "/setup/{setup}/prepare",
             get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
@@ -1070,80 +1056,20 @@ async fn directories_moved(Path(setup): Path<String>) -> Response {
         .into_response()
 }
 
-/// **A step Agent replaced, read** (Spec 6.3): 303 to the setup's Agent
-/// step where the setup's identity has its shape, refused 400 in the
-/// setup pages' words otherwise, reading nothing: the step it leads to
-/// checks the admin and the setup.
+/// **The Agent step, and the two it replaced, read** (Spec 6.3, 6.6; the
+/// operator's word of 2026-12-31): 303 to the Workbench at the step that
+/// comes next for the setup, refused 400 where the setup's identity has
+/// not its shape. It reads nothing: the Workbench checks the admin and the
+/// setup.
 fn agent_step_moved(setup: &str) -> Response {
     if !is_setup_id(setup) {
         return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
     }
     (
         StatusCode::SEE_OTHER,
-        [(
-            header::LOCATION,
-            format!("/setup/{setup}/{}", Page::Agent.slug()),
-        )],
+        [(header::LOCATION, onward_href(setup))],
     )
         .into_response()
-}
-
-/// **The setup's Agent step** (Spec 6.2, 6.3): what lays the agent, and a
-/// link to the agent page where the person may open it.
-#[derive(Template)]
-#[template(path = "setup_agent.html")]
-struct AgentPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: super::Chrome,
-    frame: Frame,
-    /// **The agent page**, where Confirm stands, the setup's box is paired
-    /// and the person holds a role on the agent.
-    cycle_href: Option<String>,
-}
-
-/// **One page of a setup**, drawn from the store and the config alone.
-async fn page(
-    store: Store,
-    seams: &Seams,
-    headers: HeaderMap,
-    setup_id: &str,
-    at: Page,
-) -> Response {
-    let (session, setup) = match declaration_read(&store, seams, &headers, setup_id).await {
-        Ok(read) => read,
-        Err(answer) => return answer,
-    };
-    let chrome = match super::Chrome::for_setup(&store, &session.person_id, &setup).await {
-        Ok(chrome) => chrome,
-        Err(e) => return fault(e),
-    };
-    let agent_open = match agent_open(&store, &session.person_id, &setup).await {
-        Ok(open) => open,
-        Err(e) => return fault(e),
-    };
-    let frame = frame(&setup, at, agent_open);
-    let who = session.name.clone();
-    let rendered = match at {
-        Page::Agent => AgentPage {
-            here: "declarations",
-            who,
-            admin: true,
-            chrome,
-            frame,
-            cycle_href: agent_open.then(|| cycle_href(&setup)).flatten(),
-        }
-        .render(),
-        // Each is its child module's, never routed here.
-        Page::Models | Page::Adapter | Page::Placement | Page::Confirm => {
-            return StatusCode::NOT_FOUND.into_response();
-        }
-    };
-    match rendered {
-        Ok(html) => Html(html).into_response(),
-        Err(e) => fault(e),
-    }
 }
 
 #[cfg(test)]

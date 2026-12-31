@@ -430,6 +430,36 @@ pub(crate) fn pack_file(dir: &Path, agent_id: &str, pack_id: &str) -> PathBuf {
         .join(format!("{pack_id}.tar"))
 }
 
+/// **What still stands loose of the runs that a deleted pack held goes**
+/// (Spec 7.13, step 2 of a deletion): each run's file, a closed feed's own
+/// where it went with the last of its runs, and their folders synced. One that
+/// is gone already is no fault, since a stop may have come after it.
+pub(crate) fn remove_dropped(
+    dir: &Path,
+    agent_id: &str,
+    runs: &[(String, u64)],
+    feeds: &[String],
+) -> std::io::Result<()> {
+    let gone = |done: std::io::Result<()>| match done {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    for (feed_id, run_n) in runs {
+        let path = path_of(dir, agent_id, feed_id, File::Run(*run_n));
+        gone(std::fs::remove_file(path))?;
+    }
+    for feed_id in feeds {
+        let path = path_of(dir, agent_id, feed_id, File::Feed);
+        gone(std::fs::remove_file(path))?;
+    }
+    let folders: HashSet<&String> = runs.iter().map(|(feed_id, _)| feed_id).collect();
+    for feed_id in folders {
+        let folder = std::fs::File::open(folder(dir, agent_id, feed_id));
+        gone(folder.and_then(|folder| folder.sync_all()))?;
+    }
+    Ok(())
+}
+
 /// **A run's file**, for [`crate::run_bytes`], through which every reader
 /// outside the catch reads it (Spec 7.13): the one place the layout is stated
 /// stays [`path_of`].
@@ -500,11 +530,17 @@ impl Catch {
         windows: TraceViews,
     ) -> anyhow::Result<Self> {
         let (reads, dir, stopping) = (store.clone(), cfg.dir.clone(), windows.stopping());
+        let packs = (store.clone(), cfg.dir.clone(), alerts.clone());
         let catch = Self::open_inner(store, cfg, alerts, windows, RETRY, ASK_SETTLES).await?;
         // **Old traces are read behind the catch** (Spec 7.13), by a task
         // that neither the start nor the stop waits for.
         let pace = crate::trace_reader::PACE;
-        tokio::spawn(crate::trace_reader::run(reads, dir, pace, stopping));
+        tokio::spawn(crate::trace_reader::run(reads, dir, pace, stopping.clone()));
+        // So is the look at each pack, and the rest of a deletion.
+        tokio::spawn(async move {
+            let (store, dir, alerts) = packs;
+            crate::packing::at_start(&store, &dir, &alerts, crate::packing::PACE, &stopping).await;
+        });
         Ok(catch)
     }
 
@@ -1743,12 +1779,12 @@ async fn recover_feed(
             tails.insert(path.clone(), tail);
         }
         // **The highest line held**: a file's last whole line, or the last
-        // line a drop took, a dropped run's end, its hash kept on its row
-        // (Spec 7.11), or the last of a packed run, kept the same way
-        // (Spec 7.13). A drop takes only lines stored and taken, so no
-        // `from` asks for them, and the feed is never set back below one.
-        // The latest feed is never closed, so its own file is never
-        // dropped.
+        // line a drop took, a dropped run's end or the last line of one that
+        // went with its pack, its hash kept on its row (Spec 7.11), or the
+        // last of a packed run, kept the same way (Spec 7.13). A drop takes
+        // only lines stored and taken, so no `from` asks for them, and the
+        // feed is never set back below one. The latest feed is never closed,
+        // so its own file is never dropped.
         let filed = tails
             .values()
             .flatten()
@@ -1759,11 +1795,11 @@ async fn recover_feed(
             });
         let took = runs
             .iter()
-            .filter(|r| r.dropped.is_some())
             .filter_map(|r| {
-                r.end_hash
-                    .clone()
-                    .map(|hash| (r.last_n, hash, "end".to_owned()))
+                let drop = r.dropped.as_ref()?;
+                let body = r.end_hash.as_ref().map_or("line", |_| "end");
+                let hash = r.end_hash.clone().or(drop.last_hash.clone())?;
+                Some((r.last_n, hash, body.to_owned()))
             })
             .max_by_key(|(n, ..)| *n);
         let in_pack = runs

@@ -82,6 +82,9 @@ pub struct RunDrop {
     /// The dropper's current name, where the read joins it (the trace
     /// store's page).
     pub name: Option<String>,
+    /// The hash of its last line, where it went with its pack (Spec 7.13): it
+    /// may have no `end` whose hash would say it.
+    pub last_hash: Option<String>,
 }
 
 impl RunRow {
@@ -240,6 +243,7 @@ pub(super) fn run_of(row: &sqlx::postgres::PgRow) -> RunRow {
                     .try_get::<Option<String>, _>("dropped_name")
                     .ok()
                     .flatten(),
+                last_hash: row.get("dropped_last_hash"),
             }),
             _ => None,
         },
@@ -752,6 +756,25 @@ impl Store {
             .map(|row| (run_of(row), row.get::<bool, _>("feed_closed"))))
     }
 
+    /// The run on line `run_n` of the feed, with its feed's place.
+    pub async fn run_placed(
+        &self,
+        agent: &AgentId,
+        feed_id: &str,
+        run_n: u64,
+    ) -> anyhow::Result<Option<(i32, RunRow)>> {
+        let row = sqlx::query(
+            "SELECT r.*, f.place FROM trace.run r JOIN trace.feed f USING (feed_id) \
+             WHERE f.agent_id = $1 AND f.feed_id = $2 AND r.run_n = $3",
+        )
+        .bind(agent.as_str())
+        .bind(feed_id)
+        .bind(i64::try_from(run_n)?)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| (row.get("place"), run_of(&row))))
+    }
+
     /// **A person's drop of a run's trace, in the catalog** (Spec 7.11),
     /// its first record `first` written already by the caller and run by
     /// the catch's writer for the agent, so no file being written is
@@ -859,7 +882,7 @@ impl Store {
     /// where the feed holds a run and every run of it is dropped, the feed
     /// names its last line, that line's hash and its body's name, and its
     /// own file's length is 0. Answers that last line where it took it.
-    async fn take_own_file(
+    pub(super) async fn take_own_file(
         tx: &mut sqlx::PgConnection,
         feed_id: &str,
     ) -> anyhow::Result<Option<u64>> {

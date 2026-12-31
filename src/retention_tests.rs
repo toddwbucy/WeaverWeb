@@ -97,6 +97,7 @@ fn dropped(mut run: Run) -> Run {
         by: "pe-0000000000000001".to_owned(),
         at: now(),
         name: None,
+        last_hash: None,
     });
     run
 }

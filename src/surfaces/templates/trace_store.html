@@ -24,6 +24,7 @@
 <p class="note">These are older feeds. <a href="/agents/{{ agent_id }}/trace/store">The latest feeds</a></p>
 {%- endif %}
 {{ retention|safe }}
+{{ packs|safe }}
 {%- if feeds.is_empty() %}
 <section class="pane">
   <header><h2>Feeds</h2><span class="backing built">built</span><span class="source">the catch's catalog</span></header>
@@ -53,6 +54,7 @@
     <tr><td>{{ run.run_n }}</td><td class="mono">{{ run.run_id }}{% if !run.replay.is_empty() %} <span class="note">{{ run.replay }}</span>{% endif %}</td><td>{{ run.started }}</td><td>{{ run.size }}</td><td>{{ run.on_full }}</td><td>{{ run.lines }}</td><td>{{ run.end }}</td><td>{{ run.bytes }}</td><td>
       {%- if !run.dropped.is_empty() %}{{ run.dropped }}
       {%- else if run.droppable && operator %}<form method="post" action="/agents/{{ agent_id }}/trace/drop"><input type="hidden" name="feed" value="{{ run.feed_id }}"><input type="hidden" name="run" value="{{ run.run_n }}">{% if !before.is_empty() %}<input type="hidden" name="before" value="{{ before }}">{% endif %}<button type="submit" class="verb">Drop</button></form>
+      {%- else if !run.pack.is_empty() %}{{ run.pack }}
       {%- else %}kept{% endif -%}
     </td></tr>
     {%- endfor %}
@@ -75,7 +77,7 @@
   </table>
   </div>
   {%- endif %}
-  <footer>Runs are kept until a person drops them. A drop removes the run's file and keeps its row; the feed's own lines go with the last of its runs. Catalog rows and breaks are never removed.</footer>
+  <footer>Runs are kept until a person drops them, or deletes the pack they are in. A drop removes the run's file and keeps its row; the feed's own lines go with the last of its runs. Catalog rows and breaks are never removed.</footer>
 </section>
 {%- endfor %}
 {%- if let Some(older) = older %}

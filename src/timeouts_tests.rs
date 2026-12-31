@@ -145,7 +145,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending
-    ("src/surfaces/prepare/seed.rs", "seed", Join),    // the state's seed, 202 pending
+    ("src/surfaces/packs.rs", "delete", Join), // a pack's deletion, which goes on past the page's wait
+    ("src/surfaces/prepare/seed.rs", "seed", Join), // the state's seed, 202 pending
     ("src/surfaces/prepare_move.rs", "lay_asked", Join), // the schema's lay, 202 pending
     ("src/surfaces/prepare_move.rs", "install_asked", Join), // the state's install, 202 pending
     ("src/surfaces/setup/workbench/loops.rs", "install", Join), // the Workbench's install, 504 pending

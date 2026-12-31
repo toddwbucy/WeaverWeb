@@ -72,7 +72,13 @@ async fn a_turn_marked_replay_says_whether_it_can_be() {
         ],
     );
     catching(&o).await;
-    let (status, done) = drop_of(&o, "1", None).await;
+    // The drop says so of this conversation before it is made.
+    let (status, asked) = drop_of(&o, "1", None).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    holds(&asked, &[SECOND, "No turn of that one can be replayed"]);
+    let (_, told) = asked.split_once(r#"name="marked" value=""#).unwrap();
+    let told = told.split_once('"').unwrap().0;
+    let (status, done) = drop_of(&o, "1", Some(told)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
     holds(
         &page(&o, &turn(SECOND, "t-1")).await,
@@ -201,7 +207,8 @@ async fn a_drop_says_first_how_many_turns_are_marked() {
     let (status, done) = drop_of(&o, "2", Some("2")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
     assert_eq!(kept(&o).len(), marks, "the marks stay");
-    // A run without a mark goes unasked.
+    // A run without a mark goes unasked, since the later one that stands here
+    // needs nothing of it.
     let (status, done) = drop_of(&o, "1", None).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
 
@@ -220,6 +227,64 @@ async fn a_drop_says_first_how_many_turns_are_marked() {
     assert!(unknown.contains(r#"name="marked" value="not-known""#));
     let (status, done) = drop_of(&o, "3", Some("not-known")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{done}");
+}
+
+/// **A drop and the deletion of a pack say which later conversations need what
+/// goes** (Spec 7.13), by the program's word: the second one stands under
+/// instructions whose words are in the first. The third holds its own, the very
+/// same words, and is not named; the second is named all the same, since a
+/// replay of it asks for the first.
+///
+/// Perturbations: in `analysis::stand_under`, name every later conversation; or
+/// look at none; or take `runs_not_held` for it, and the second is not named.
+///
+/// conforms: web-a-pack-is-deleted-whole-by-a-person
+#[tokio::test]
+async fn what_a_later_conversation_needs_is_said_before_it_goes() {
+    let Some(o) = talked("what_a_later_conversation_needs").await else {
+        return;
+    };
+    laid(&o, 3, THIRD, &replayable(THIRD), "").await;
+    catching(&o).await;
+    let needs =
+        format!("A later conversation took its standing instructions from it: {SECOND}. No turn");
+    let (status, asked) = drop_of(&o, "1", None).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    holds(&asked, &[&needs, "After the drop nobody can read"]);
+    lacks(&asked, &["marked", "The marks stay", THIRD]);
+    assert!(drop_records(&o).await.is_empty());
+
+    // The same words of a pack, with the marks of every run in it.
+    let press = form_of(FIRST, "t-1", &[("press", "correct")]);
+    let (status, _, said) = answered(&o, &o.bea_session, press).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let pack_id = "tp-00000000000000a1";
+    for laid in [
+        "INSERT INTO trace.pack (pack_id, agent_id, count, state, seal, record, bytes, sha256, \
+         sealed_at) SELECT 'tp-00000000000000a1', agent_id, 1, 'sealed', repeat('5', 64), \
+         'au-00000000000000a1', 9, repeat('7', 64), now() FROM trace.feed",
+        "INSERT INTO trace.pack_run VALUES ('tp-00000000000000a1', 'tf-00000000000000f1', 1)",
+        "UPDATE trace.run SET closed = true, pack_id = 'tp-00000000000000a1', \
+         packed_sha256 = repeat('6', 64), packed_last_hash = end_hash WHERE run_n = 1",
+    ] {
+        let done = sqlx::query(laid).execute(&o.rig.store().pool).await;
+        assert_eq!(done.unwrap().rows_affected(), 1, "{laid}");
+    }
+    let uri = format!("/agents/{}/trace/pack", o.karl);
+    let body = Some(form(&[("pack", pack_id)]));
+    let (status, _, asked) = send_as(&o.rig.app, "POST", &uri, body, &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    holds(
+        &asked,
+        &["1 turn of this pack is marked.", "The marks stay.", &needs],
+    );
+
+    // With the second one gone too, nothing stands under the first.
+    let (status, _) = drop_of(&o, "2", None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let body = Some(form(&[("pack", pack_id)]));
+    let (_, _, alone) = send_as(&o.rig.app, "POST", &uri, body, &o.bea_session).await;
+    lacks(&alone, &["later conversation"]);
 }
 
 /// **No mark is made between the number and the drop**: while the writer has

@@ -163,6 +163,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let grants_seams = seams.clone();
     let (on_full_seams, buffer_seams, store_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (drop_seams, days_seams) = (seams.clone(), seams.clone());
+    let (pack_seams, pack_analysis) = (seams.clone(), analysis.clone());
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let (cycle_seams, talk_seams) = (seams.clone(), seams.clone());
     let import_seams = seams.clone();
@@ -366,6 +367,21 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
                     async move {
                         let of = (&seams, &analysis);
                         super::trace_settings::drop_run(store, of, headers, agent, form).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/trace/pack",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Form(form): Form<super::packs::DeleteForm>| {
+                    let (seams, analysis) = (pack_seams.clone(), pack_analysis.clone());
+                    async move {
+                        let of = (&seams, &analysis);
+                        super::packs::delete(store, of, headers, agent, form).await
                     }
                 },
             ),

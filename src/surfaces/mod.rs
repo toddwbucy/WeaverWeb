@@ -60,6 +60,7 @@ pub mod loop_object;
 pub mod loop_page;
 pub mod loop_parts;
 pub mod markdown;
+pub mod packs;
 pub mod prepare;
 pub mod prepare_import;
 pub mod prepare_move;

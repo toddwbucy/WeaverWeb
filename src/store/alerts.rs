@@ -49,7 +49,8 @@ pub fn bounded(text: &str, bound: usize) -> String {
 
 /// What an alert is about: `failed`, `unknown`, `refused`, `lost_contact`,
 /// `save_point_missed` (the decision prompt of ruling 2), `data_at_risk`, or
-/// `data_lost` (a loss that already happened, migration `0020`).
+/// `data_lost` (a loss that already happened, migration `0020`), or
+/// `pack_missing` (a pack's file is not there, migration `0096`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlertKind {
     Failed,
@@ -59,6 +60,7 @@ pub enum AlertKind {
     SavePointMissed,
     DataAtRisk,
     DataLost,
+    PackMissing,
 }
 
 impl AlertKind {
@@ -71,6 +73,7 @@ impl AlertKind {
             AlertKind::SavePointMissed => "save_point_missed",
             AlertKind::DataAtRisk => "data_at_risk",
             AlertKind::DataLost => "data_lost",
+            AlertKind::PackMissing => "pack_missing",
         }
     }
 }

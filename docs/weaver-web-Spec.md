@@ -3282,11 +3282,14 @@ written or at the teardown:
   hold, or holds otherwise, or that a pack is sealed to and the agent cannot load. Raised once
   ever for one agent and digest. It blocks nothing and has no options;
 - `pack_missing`: a sealed pack of section 7.13 is not at its place, or its bytes are not the
-  sealed ones, or a loose file beside it is not the one packed. No options: a person puts the file
-  back from a backup. A pack whose loose files still stand never raises it, since those runs are
-  loose again.
+  sealed ones. No options: a person puts the file back from a backup. A pack whose loose files still
+  stand never raises it, since those runs are loose again, and neither does one that a person
+  deletes. A loose file that is not the one packed is `data_at_risk`, as any odd file of the trace
+  store is;
 
-**The last two come with section 7.13's own acts**, whose migration adds them to the kinds.
+**The last two come with section 7.13's own acts**: `pack_missing` with migration `0096`, raised at
+each start that finds the pack missing (a start compares the length, and the job of section 7.13 the
+whole digest), and `save_point_unsure` with the act that compares a load.
 
 ```graph
 node: web-the-not-asked-alert-says-which-bound-passed
@@ -14075,7 +14078,8 @@ the agent, audited as the other operator writes are:
   answer carries the number that they were told, and another number is asked about anew. From
   before the counting until the drop is done that conversation takes no mark, and a press on it
   says so, 409, so the number still holds then. Where the marks cannot be read, the page says that
-  and asks too. The marks themselves stay.
+  and asks too. The marks themselves stay. **A run whose words a later conversation needs is asked
+  about in the same way**, and the page names those that do (section 7.13).
 
 ```graph
 node: web-the-server-asks-trace-full-at-every-opening-of-the-trace
@@ -14538,7 +14542,7 @@ packed. A test fails where a second place builds the path of a run's file.
 | A line that comes a second time | Compared with the pack, the one piece that holds it |
 | The past talk | Reads the run's last pieces, newest first, within its bounds of 20 turns and 8 MiB unpacked |
 | A person's drop of one run | Refused: the page offers to delete the pack |
-| The trace store page | Shows the run "in pack 3", with the packed size, and a list of packs |
+| The trace store page | Shows the run "in pack 3", and a list of packs with their runs, their size before and after, and their state |
 | The hooks' read of one turn (section 2.17) | Reads through the one function |
 
 **WeaverAnalysis reads no pack.** Weaver Web gives it the plain bytes of each whole run through the
@@ -14556,9 +14560,31 @@ with it. It is written in this order:
 | 3 | **One transaction:** the row says "deleted", and that the mark at the agent is still to go, and the audit has its outcome | The mark | Goes on with step 4 |
 | 4 | The mark is taken off once the agent is connected, and the row says so | Nothing | Nothing |
 
+The act is `trace_pack_delete` in the audit, and the columns are migration `0096`'s
+(`src/surfaces/packs.rs`, `src/packing.rs`). It takes a sealed pack, or one that is missing, and
+no other. It needs no lock of the packs' folder, which the making of another pack may hold for long:
+whoever else writes or removes a file of a pack asks its row first. A file that cannot be removed
+leaves the row "being deleted", the page says so, and the next start goes on. **Step 4 waits for the
+agent's ask, as the making of packs does.** Until then the page says of a deleted pack that the
+agent still keeps its save point, and that letting go of it needs a newer agent.
+
+**Nothing is recorded or deleted before the person was told what goes**: how many runs the pack
+holds and which is the first and the last, how many of their turns are marked, whether its file is
+missing, and which later conversations need it. The answer carries a word for just that, and where
+it is no longer so the person is asked anew. From before the counting until the deletion is done its
+runs take no mark.
+
 **A pack may hold the run whose `load` carries a prompt that later runs stand under.** Without it no
 turn of those runs can be replayed. So the page that deletes a pack, or drops such a run, says so
-first and names the later runs.
+first and names the later runs, twenty at most and how many more there are. **The analysis program
+says which they are** (section 7.14): it is asked once of the later conversations that are to stay,
+and it tells of each under which runs' words it opened. The newest are looked at first, up to 200
+of them and 64 MiB in all, and the page says where some were not looked at, or where the program
+gave no answer. With no program beside Weaver Web nothing can be replayed, so nothing is said.
+
+**The hash of the last line of a run that went with its pack stays on its row**
+(`dropped_last_hash`), since such a run may have no `end`. A start takes that line as held, so it
+never sets an open feed back below lines that a person deleted.
 
 From step 1 no reader opens the pack, and the page says "being deleted". **To every reader the runs
 of a deleted pack are dropped runs** (section 7.11): their rows stay, with who and when, no start
@@ -14810,6 +14836,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-days-before-a-pack-are-an-operators
+
+node: web-a-pack-is-deleted-whole-by-a-person
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-pack-is-deleted-whole-by-a-person
 
 node: web-a-stop-while-a-pack-is-made-loses-no-line
 kind: assertion
@@ -18705,10 +18739,11 @@ ran.
 | the press approves the queries it showed: with a template's schema laid the Loop step opens on its loop, laid under that loop's name and cap, and once a route stands under the name the route leads to; Load's first screen on its prompt, every query whole with their count and a route to that loop; the post names the loop and a digest over the queries, and one naming others writes nothing; a schema that reads no more and a query out of its place are refused before a write; one press writes and approves the route and each query under the person's name with its own records and asks one install carrying them, and the next writes nothing twice; a query a person changed is shown and sent as changed, one they removed or renamed stays out, and the page says the template is changed (section 6.6) | perturbations, each measured 2026-12-28, in `src/workbench_start_tests.rs`: `an_agent_made_from_chat_starts_with_its_queries_approved`: drop the digest's comparison, and the other queries' press goes on; drop the loop's, and the other loop's does; approve no query, and the install carries none; leave the schema laid out of the choice, and the Loop step opens on Bare; lay every loop as `default`, and the install names another; `a_template_a_person_changed_is_said_and_sent_as_changed`: take the template's rows alone, and the next press is refused over the rows the first one wrote; drop the removed keys, and the query a person took out comes back; compare the loop and the prompt alone, and the page says "Chat 1"; read the removed rows alone, and the renamed query's old name comes back; drop `query_misplaced` from the press, and the prompt is saved before the refusal; `a_loop_changed_after_the_start_is_laid_where_the_route_leads`: lay Bare under its own name, and the install names `default`; read the loop installed last under any name, and the strip names Chat; leave the loop out of the comparison, and the page says "Chat 1"; drop the removals, and the strip still names Bare; in `src/surfaces/tables_refused.rs`, `a_query_that_does_not_prove_is_said_by_its_name`: answer none for `config_invalid`, and the refusal does not name the query; in `src/link/state_install/tests.rs`, `a_query_held_as_a_row_is_judged_before_it_is_sent`: drop `query_misplaced`, and the taken name and the 65th row are sent; judge no row of `queries`, and every value the agent refuses is sent |
 | the analysis program is started once for each ask, by a fixed path, with a list of arguments, an empty environment and a person's words on its standard input alone; it is ended past its time or its size, two run at once at most, and only an end that the contract names gives an answer (section 7.14) | perturbations in `src/analysis_tests.rs`: `each_end_of_the_program_is_read_as_the_contract_says`, take an answer at any status, leave the last newline or the total unasked, read a refusal without its word, pass the first ask's refusal on, or write no line of a failure; `the_program_is_ended_past_its_time_and_its_size`, leave out the size, the time, the places or the wait's end, or read only the first of what it says; `a_start_gives_the_program_its_arguments_and_nothing_else`, keep the environment, or hand the words over as an argument; and `the_pinned_program_names_its_marks`, against the program of the pinned commit; `a_record_is_handed_over_as_a_pipe_up_to_its_committed_bytes`, hand over the whole file, leave the folder, take the answer of a record that was cut, or wait for a program that never opens the pipe |
 | the marks of an agent lie in one file that this server alone writes: a line is added as the program gave it, whole and synced, one that was not kept is removed first, and none is added while the program reads (section 7.14) | perturbations in `src/marks_tests.rs`: `a_line_is_kept_as_it_came_after_those_before_it`, write from the file's start or take a text with a newline; `a_line_cut_by_a_dead_server_is_removed`, leave the part line; `no_line_is_added_while_the_file_is_read`, let the reading go at once or let one read at a time; `a_line_that_failed_on_its_way_is_cut_off_again`, leave what reached the file, or forget the place where the cutting failed; `a_line_that_was_not_kept_is_not_read_though_its_cutting_failed`, read a file whose last line is whole as it stands, or write the newline with the line; and `the_file_is_looked_at_before_each_use_and_a_link_is_refused`, take a file that was read once as whole or follow links. That a line and the names of a new file and its folder are synced is read in the code, and no test shows it |
-| the next pack of an agent goes from seal to seal on one branch, the one with the oldest run first: a crashed run goes with the run whose `load` said so and with no other, a run without a save point with the next seal of its branch, and a run that is broken, unread, of another length or not old enough stops its branch there, each one that is old enough named with its reason (section 7.13) | `src/retention_tests.rs`: `a_pack_goes_from_seal_to_seal`, `each_branch_is_packed_to_its_own_seal`, `a_crashed_run_goes_with_the_run_that_said_so` and `a_run_that_cannot_be_packed_stops_its_branch`, each naming its perturbations |
+| the next pack of an agent goes from seal to seal on one branch, the one with the oldest run first: a crashed run goes with the run whose `load` said so and with no other, a run without a save point with the next seal of its branch, and a run that is broken, unread, of another length or not old enough stops its branch there, each one that is old enough named with its reason (section 7.13) | `src/retention_tests.rs`: `a_pack_goes_from_seal_to_seal`, `each_branch_is_packed_to_its_own_seal`, `a_crashed_run_goes_with_the_run_that_said_so`, `a_run_without_a_save_point_goes_with_the_runs_around_it`, `a_run_that_cannot_be_packed_stops_its_branch` and `the_runs_that_others_wait_for_are_named_first`, each naming its perturbations |
 | the days before a pack are an `operator` holder's, set in the admin writes' order and only for an agent that can keep a save point; the page says what the next pack would hold before they are set (section 7.13) | `src/retention_tests.rs`: `the_page_says_what_a_time_would_pack` and `the_days_are_an_operators`, each naming its perturbations |
 | a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
+| a pack is deleted whole by an `operator` holder, in the admin writes' order and only once they were told what goes with it: from its first step no reader opens it and its runs are dropped ones, a stop after any step is gone on with at the next start, which reports no loss and sets no feed back below what was deleted, and a pack whose file is missing is said, raises `pack_missing` and can be deleted too (section 7.13) | perturbations in `src/packs_tests.rs`: `a_pack_is_deleted_once_its_person_was_told`, `a_stop_in_a_deletion_is_gone_on_with`, `a_grant_that_ended_deletes_no_pack`, `a_missing_pack_is_said_and_can_be_deleted` and `a_deleted_packs_last_line_is_held_at_the_start`; and in `src/analysis_plan_tests.rs` `what_a_later_conversation_needs_is_said_before_it_goes`, each naming its own |
 | a stop after any step of a pack's making loses no line and is gone on with, a pack that cannot be made leaves its runs loose, the reason without a word of a run, and no file but one that may hold the only whole copy of a run, a damaged run is not packed, one hand is at an agent's packs at a time, and the loose files go only for a pack that is whole, each at the length that was packed (section 7.13) | perturbations in `src/packing_tests.rs`: `a_stop_after_any_step_is_gone_on_with`, take no notice of a file that was renamed, or name no run's row; `a_pack_that_cannot_be_made_says_why_and_leaves_the_runs`, follow no line's hash, look at no line's number, or leave the files; `the_loose_files_go_for_a_whole_pack_alone`, read no SHA-256, or remove a file of another length; `a_second_try_leaves_a_sealed_pack_alone`, remove the files before the row is looked at; `a_run_of_no_lines_is_packed`, open the file of every run; `a_pack_that_is_not_there_gives_its_runs_back`, take a loose file by its length alone, leave a file that is another, or refuse a pack that step 7 was done for; `a_pack_that_is_not_made_costs_no_line`, take every file for one that is not needed, or for one that is; `one_hand_is_at_an_agents_packs_at_a_time`, take the folder without its lock; `a_runs_numbers_and_its_last_line_are_followed`, follow the next number alone, take one too low, look at no hole, or name no hash after the run; `a_stop_is_heard_in_the_first_run`, open every run's file before the first is read, or count a run's bytes with no look at the stop; and `an_open_run_and_a_broken_one_are_not_begun`, begin either; `a_lock_let_go_is_free_while_a_copy_of_its_file_is_open` in `src/packing.rs`: let the lock go by a close alone |
 | a replay's stream is the program's own, up to its turn and no further, under a name drawn for it alone, its size and digest are of the bytes that cross in parts of 1 MiB, and none of its words stand on a disk, in a log or in an error (section 7.15) | perturbations in `src/replay_stream_tests.rs`: `a_stream_is_made_up_to_its_turn`, hand the conversation over alone, draw no name, take one turn more, name the digest of other bytes, or write the text where the stream is logged; `a_stream_that_is_not_made_says_why`, read a turn's number where there is none; and `a_stream_is_cut_as_the_link_says`, cut parts of another size |
 | a replay crosses the link one part at a time (section 7.16): the ask names the stream's size and digest, a part goes only once the count before it is held, a `show` goes between two parts, a count that no part made closes the connection, and nothing is owed after the answer | perturbations: in `src/replay_ask_tests.rs` `the_parts_go_one_at_a_time`, take a count that no part made, send two parts at once, send the first part again, or name another digest, and `an_answer_that_is_none_is_followed`, keep the stream after its answer; and in `src/link/replay_crossing.rs` `a_part_held_too_late_gets_no_other`, leave the time unread |

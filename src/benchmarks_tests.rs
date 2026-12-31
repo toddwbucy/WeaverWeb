@@ -3,7 +3,7 @@
 //! **The list of games** (Spec 6.9), against the analysis program itself. The
 //! messages are the driver's own words for a task that is made up
 //! (`tests/fixtures/herobench-messages.ndjson`, eight lines of the file that
-//! WeaverAnalysis holds its reading to at `0bd6ef94`).
+//! WeaverAnalysis holds its reading to at `39a15200`).
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};

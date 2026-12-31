@@ -9398,7 +9398,7 @@ another `laid`.
   (`schema_file::write`, `parse(write(f)) == f` for every file the grammar takes), so a
   comment or a layout of the text is not kept, and the form says so; its refusals name the
   field. **A key of two columns** is marked with a second radio group, the key's second
-  column, beside the key's; "The key is one column" clears it, and both marks on one column
+  column, beside the key's; "No second key" clears it, and both marks on one column
   are refused by the parse's words. Its last column row is the empty Add column row, which the form names (`add`) and
   leaves out only while it is empty; a column whose name is cleared is judged with its
   empty name and refused, never removed, since only Remove removes a column, and a refused
@@ -13042,7 +13042,10 @@ the version laid and a link that opens it.
   connection lost before admin's answer was read; past the server's wait the ask's task still
   keeps it) leaves no version laid on the page; the same lay asked again is answered `again` by
   the root program and names it. An answer this server cannot write is said on the page with that
-  remedy, as an install's save point that cannot be written is. **The agent's two lay refusals
+  remedy, as an install's save point that cannot be written is. **Once the version staged is the
+  one laid the pane draws Lay schema disabled, "This agent's schema is laid."**, as the data
+  cycle page does. A form drawn before that is still taken, and the agent answers `again`.
+  **The agent's two lay refusals
   beside the grammar are said** (`surfaces::tables_refused`; WeaverAgent's
   `weaver-admin-operator-contract` section 8.16 and `weaver-admin-Spec` section 4 at
   `ea274ae24246c49ce5d0175c0b25a30d21edc177`): `schema_refused` naming `routes`, which the agent

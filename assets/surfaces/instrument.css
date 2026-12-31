@@ -619,6 +619,7 @@ input[type=file] { font: var(--type-control); }
 .schema-columns input[type=text] { width: 100%; min-width: 6em; }
 .schema-columns td { padding: var(--space-1) var(--space-2); }
 .schema-add input[type=text]::placeholder { color: var(--faint); }
+.schema-one-key { display: flex; align-items: baseline; gap: var(--space-2); }
 
 /* Claude Code folded to a vertical tab; opened, the panel as on the
    Prepare state page. No script: a details element. */
@@ -678,6 +679,8 @@ input[type=file] { font: var(--type-control); }
 .cycle-grid { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr) minmax(240px, 1fr); gap: var(--space-3); align-items: start; }
 .cycle-open { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
 .cycle-open .column-head { display: block; }
+.cycle-open .column-body { container: opened / inline-size; grid-template-columns: minmax(0, 1fr); overflow-wrap: break-word; }
+.cycle-open pre.raw { overflow-wrap: anywhere; }
 .cycle-open .crumb { margin: 0; font: var(--type-caption); color: var(--dim); }
 .cycle-open dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); font: var(--type-cell); }
 .cycle-open dt { color: var(--dim); }
@@ -711,6 +714,18 @@ input[type=file] { font: var(--type-control); }
 }
 @container cycle (max-width: 640px) {
   .cycle-lanes { grid-template-columns: minmax(0, 1fr); }
+}
+/* A schema's columns, each a block of its own where the table has too little room. */
+@container opened (max-width: 640px) {
+  .schema-columns, .schema-columns tbody { display: block; }
+  .schema-columns thead { display: none; }
+  .schema-columns tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+  .schema-columns td { display: flex; align-items: center; gap: var(--space-2); border: 0; }
+  .schema-columns td:empty { display: none; }
+  .schema-columns td::before { content: attr(data-said); order: 1; flex: none; font: var(--type-cell); }
+  .schema-columns td.schema-about { grid-column: 1 / -1; order: 1; }
+  .schema-columns td.schema-about::before { order: 0; }
+  .schema-columns td select { width: 100%; }
 }
 
 /* ---- the Workbench (Spec 6.6): one page, its steps left to right ---- */

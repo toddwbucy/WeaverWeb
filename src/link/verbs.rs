@@ -408,12 +408,14 @@ pub(crate) fn client_config(
 fn box_facts(plane: Plane) -> &'static str {
     match plane {
         Plane::Gate => {
-            "\n# What only the agent's appliance knows, to be filled in there by hand:\n\
+            "\n# What only the agent's appliance knows, to be filled in there by hand.\n\
+             # Take the # away from each line you fill in:\n\
              # key_file = \"<this connector's key file, absolute>\"\n\
              # gate_socket = \"<the agent's gate socket>\"\n"
         }
         Plane::Admin => {
-            "\n# What only the agent's appliance knows, to be filled in there by hand:\n\
+            "\n# What only the agent's appliance knows, to be filled in there by hand.\n\
+             # Take the # away from each line you fill in:\n\
              # key_file = \"<this connector's key file, absolute>\"\n\
              # admin_socket = \"<the weaver-admin service's socket, absolute>\"\n\
              # verb_bound_secs = 960    # past the box's load bound\n\

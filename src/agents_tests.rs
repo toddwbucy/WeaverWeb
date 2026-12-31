@@ -464,6 +464,10 @@ impl Rig {
                     .any(|v| v.to_str().unwrap_or("").contains("PRIVATE KEY")),
             "the hand-over page carries handles, never a config"
         );
+        assert!(
+            page.contains("take the <code>#</code> away from both lines"),
+            "the page says that a comment line is not read"
+        );
         let id: String = sqlx::query_scalar(
             "SELECT agent_id FROM agent WHERE box = $1 AND name = $2 AND gate_state = 'live'",
         )
@@ -846,6 +850,10 @@ async fn registering_hands_over_two_configs_each_taken_once_and_valid() {
             assert!(
                 body.contains("# key_file = "),
                 "key_file is the install's box fact: {body}"
+            );
+            assert!(
+                body.contains("# Take the # away from each line you fill in:\n"),
+                "a filled-in comment is still a comment: {body}"
             );
         } else {
             assert!(

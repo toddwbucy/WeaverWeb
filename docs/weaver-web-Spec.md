@@ -3026,8 +3026,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   page says each key file holds its connector's private key, in a file of
   its own (section 8), and that the four go to the agent's appliance,
   each key root's and read through its connector's own group alone at 0640,
-  and that the comment lines at each config's end, `key_file` among them, are
-  filled in there. `register` and
+  and that `key_file` and the socket, comment lines at each config's end, are
+  filled in there and their `#` taken away, as each config says too. `register` and
   `rotate` from the host write the same four files, `gate-con.toml`,
   `gate-con.key`, `admin-con.toml` and `admin-con.key`, staged and renamed
   into place one by one, **each plane's key before its config**, so a

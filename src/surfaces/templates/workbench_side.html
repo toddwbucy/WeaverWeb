@@ -4,7 +4,7 @@
 <aside id="bench-side" popover class="bench-side" aria-labelledby="bench-so-far">
   <h2 id="bench-so-far">The agent so far</h2>
   {% include "workbench_side_facts.html" %}
-  {%- if let Some(setup) = reported %}
-  <p><a href="/pair/{{ setup }}">What the appliance reported</a></p>
+  {%- if !reported.is_empty() %}
+  <p><a href="/pair/{{ reported }}">What the appliance reported</a></p>
   {%- endif %}
 </aside>

@@ -469,6 +469,20 @@ async fn a_message_that_the_agent_refused_is_given_back() {
     );
 }
 
+/// **A program's world does not go back with the talk**, and a person is told
+/// so where a program wrote in the conversation, and nowhere else.
+#[tokio::test]
+async fn a_programs_world_does_not_go_back() {
+    let Some(o) = talked("a_programs_world", &over_a_save_point(), &BOTH).await else {
+        return;
+    };
+    let (program, _) = crate::program_door_tests::made(&o, 5).await;
+    let not_back = "such as a game, does not go back with the talk.";
+    lacks(&shown(&o, &o.bea_session).await, &[not_back]);
+    crate::program_shown_tests::sent(&o, &program, 1, THIRD, "Good morning.", Some("t-1")).await;
+    holds(&shown(&o, &o.bea_session).await, &[not_back]);
+}
+
 /// **A lost answer is found by the source and by a run that was not known**
 /// when it was asked, since the session is the source's own: a talk that played
 /// on from the same turn before is not taken for this one.

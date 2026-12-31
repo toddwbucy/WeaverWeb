@@ -81,7 +81,10 @@ pub struct Seams {
     pub marks: Marks,
     pub(crate) replays: Replays,
     pub(crate) results: super::analysis_replayed::Results,
-    pages: Arc<Semaphore>,
+    pub(super) games: crate::benchmarks::Games,
+    /// The map of HeroBench, where the operator gave one.
+    pub(super) game_map: Option<Arc<super::benchmark_board::Map>>,
+    pub(super) pages: Arc<Semaphore>,
     /// The link's server half, which says what an agent's appliance takes.
     /// [`routes`] gives it.
     asker: Option<Listener>,
@@ -96,9 +99,18 @@ impl Seams {
             marks,
             replays: Replays::default(),
             results: Default::default(),
+            games: Default::default(),
+            game_map: None,
             pages: Arc::new(Semaphore::new(PAGES)),
             asker: None,
         }
+    }
+
+    /// The same, with the map of the game that `file` holds.
+    pub fn with_map(mut self, file: Option<&std::path::Path>) -> anyhow::Result<Seams> {
+        let map = file.map(super::benchmark_board::Map::read).transpose()?;
+        self.game_map = map.map(Arc::new);
+        Ok(self)
     }
 }
 
@@ -113,6 +125,7 @@ pub fn routes(seams: Seams, asker: Listener) -> Router<Store> {
     };
     let marking = seams.clone();
     super::analysis_replaying::routes(seams.clone(), asker)
+        .merge(super::analysis_home::routes(seams.clone()))
         .route(
             "/workbench/analysis/{agent}",
             get(
@@ -232,7 +245,7 @@ fn marked_words(turns: usize) -> String {
     }
 }
 
-fn address(agent: &str, run: &str, turn: Option<&str>) -> String {
+pub(super) fn address(agent: &str, run: &str, turn: Option<&str>) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("run", run)
         .extend_pairs(turn.map(|turn| ("turn", turn)))
@@ -271,7 +284,7 @@ async fn page(
     whole_page(store, seams, session, id, ask, None).await
 }
 
-fn no_place() -> Response {
+pub(super) fn no_place() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, Failed::Busy.said()).into_response()
 }
 
@@ -380,14 +393,28 @@ fn answered(status: StatusCode, html: askama::Result<String>) -> Response {
     }
 }
 
+/// The page on which the talk goes on from the turn, where the agent's
+/// appliance takes that and the turn is not the conversation's first.
+pub(super) fn play_on(seams: &Seams, id: &AgentId, run: &str, turn: &str) -> Option<String> {
+    let takes = seams.asker.as_ref()?.takes_play_on(id) == Some(true);
+    takes
+        .then(|| super::analysis_replaying::to_play_on(id, run, turn))
+        .flatten()
+}
+
+/// The page of a replay up to the turn, where the agent's appliance takes one.
+pub(super) fn replay(seams: &Seams, id: &AgentId, run: &str, turn: &str) -> Option<String> {
+    let asker = seams.asker.as_ref()?;
+    super::analysis_replay::not_offered(asker, id)
+        .is_none()
+        .then(|| super::analysis_replaying::to(id, run, turn))
+}
+
 impl Side {
     /// The column with nothing in it yet.
     fn of(seams: &Seams, id: &AgentId, run: &str, turn: &str, list: &Marked) -> Side {
-        let asker = seams.asker.as_ref();
-        let plays_on = asker.is_some_and(|asker| asker.takes_play_on(id) == Some(true));
-        let play_on = || super::analysis_replaying::to_play_on(id, run, turn);
         Side {
-            play_on: plays_on.then(play_on).flatten(),
+            play_on: play_on(seams, id, run, turn),
             to: format!("/workbench/analysis/{}/mark", id.as_str()),
             replay_to: super::analysis_replaying::to(id, run, turn),
             run: run.to_owned(),
@@ -525,6 +552,25 @@ pub(super) async fn turns_marked(seams: &Seams, id: &AgentId, run: &str) -> Resu
     let turns = all.iter().filter(|j| j.stands() && j.mark.run == run);
     let turns: HashSet<&str> = turns.map(|j| j.mark.turn.as_str()).collect();
     Ok(turns.len())
+}
+
+/// **The marks of the agent's turns by the file alone**, not held to a trace.
+/// An agent without a mark needs no program.
+pub(super) async fn marks_listed(seams: &Seams, id: &AgentId) -> Result<Marked, Failed> {
+    let file = deadline::before(seams.marks.read(id), Instant::now() + WAITS).await;
+    let file = file.map_err(|_| Failed::Busy)?.map_err(|e| {
+        tracing::error!("an agent's marks could not be read: {}", e.kind());
+        Failed::NoMarks
+    })?;
+    if tokio::fs::metadata(file.path())
+        .await
+        .is_ok_and(|held| held.len() == 0)
+    {
+        return Ok(Marked::default());
+    }
+    let all = every(seams, file.path()).await?;
+    let kinds = seams.program.mark_kinds().await?;
+    Ok(Marked::of(&kinds, all.iter()))
 }
 
 /// The page, with what a press left to say.
@@ -934,7 +980,7 @@ fn no_turn(between: &[Between], run: Option<&str>) -> String {
 /// **One turn whole, and what its conversation opened under.** The words of
 /// the standing instructions may stand in an earlier run, which the program
 /// then names: it is asked once more with those runs beside this one.
-async fn read_turn(
+pub(super) async fn read_turn(
     store: &Store,
     seams: &Seams,
     id: &AgentId,

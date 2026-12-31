@@ -28,6 +28,9 @@ mod analysis_press_tests;
 mod analysis_tab_tests;
 #[cfg(test)]
 mod analysis_tests;
+pub mod benchmarks;
+#[cfg(all(test, feature = "passkeys"))]
+mod benchmarks_tests;
 pub mod box_report;
 #[cfg(test)]
 mod box_report_tests;

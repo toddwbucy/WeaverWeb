@@ -1099,12 +1099,15 @@ without a session names Agent Operations and sign-in, and has no second
 row, since The Record answers a reader without a session with the way to
 sign in. **The bar stands in two rows** (the operator's words of
 2026-11-13; `docs/design/system/components/Masthead`). The top row holds
-three tabs, in this order:
+four tabs, in this order:
 
 - **Agents**, the agents' work, and two sub-tabs: **Agents**, the Agents
   list below, which every page the list opens marks, New agent and its Pair
   pages, the declaration's pages and the agent's page; and **Workbench**
   (section 6.6), for an admin.
+- **Analysis** (the operator's approval of 2026-12-30), what was said and how it
+  was judged, for every agent the person may read: **Conversations** and
+  **Benchmarks** (section 6.9).
 - **Agent Operations**, holding The Record, the record of the whole
   lifecycle and no stage's own. The operator's word of 2026-11-13 places
   experiments, the conversation with an agent, multi-agent workflow
@@ -1125,8 +1128,8 @@ sub-tabs of the tab the page belongs to, the current one marked and the
 row named by its tab. **Every page declares its sub-tab** by the one field
 it already carried, `here`, and one table (`surfaces::tab_of`) names each
 sub-tab's tab, so no page names both and none can name a pair that does
-not stand. A person who is not an admin sees Agents, The Record and
-Passkeys, the sub-tabs they may open.
+not stand. A person who is not an admin sees Agents, Conversations,
+Benchmarks, The Record and Passkeys, the sub-tabs they may open.
 
 **The theme selector stands last at the top row's right**, on every page,
 with a session or without (the operator's words of 2026-11-27, "can you add
@@ -11202,6 +11205,97 @@ from: weaver-web
 to: web-a-talk-plays-on-only-once-it-is-fed-whole
 ```
 
+### 6.9 Analysis, by the menu at the top
+
+**Analysis is a tab of the bar** (section 2.8; the operator's approval of 2026-12-30), so a person
+looks at what was said without going through one agent's pages first. It has two pages.
+
+**Conversations** (`GET /analysis`) lists the agents that the person holds a grant on, by box and
+name, each with the time its latest conversation began, and opens that agent's Analysis tab
+(section 6.7), which stays as it is. It names no other agent, and a person with no grant is told
+that they hold none.
+
+**Benchmarks** (`GET /analysis/benchmarks`) lists the games of HeroBench that programs (section
+2.18) played with those agents, the newest first: when it began, the agent, the task, the messages
+sent, how it stands, and which program played it, and whose. A run is one row, whoever wrote in it.
+Each opens on a page of its own. Weaver Web knows that a program wrote the messages, by their
+sender. **What they say it reads nowhere itself**: the analysis program's ask `herobench`
+(`weaver-analysis-web-contract` section 2.9) says if a run holds a game, its task and whether it
+was reached. A program's talk that holds none, one whose trace a person removed or Weaver Web never
+had, and one that could not be read are counted under the list and not drawn. A game with no
+closing message in a run that is over is broken off. A program may play another game in the same
+run: the last one is what the row tells of.
+
+The latest 30 talks are looked at, for 8 seconds at most, and a read that is not done by then is
+dropped. What was read is kept in memory by the agent, the run and the bytes of its trace, so a
+page that did not come to the end goes on from there when it is opened again. One that failed is
+read after the others the next time, so that it holds none of them back.
+
+**A game is started by hand, where it stands.** The page shows the command, with Weaver Web's own
+address in it, and the words to put in. Weaver Web cannot start or stop one: a program asks it, and
+it asks no program.
+
+**One game** (`GET /analysis/benchmarks/{agent}/{run}`) stands in three columns. The first lists
+its messages, each by what the game told in it of the action before. An action may be told twice
+(`weaver-analysis-web-contract` section 2.9), so the page numbers messages and counts no actions.
+It also says where the agent's working memory was emptied, and where a part of the trace is
+missing. The second is the board, and the third the open message: what the game told, where the
+agent stood and what it held, what a person put into the message, and what the agent thought and
+answered. A link leads to the whole turn on the Analysis tab, where it is marked.
+
+**The board is what the agent was told** up to the open message, by the messages whose turn has an
+answer. The switch beside it draws the whole map for the person who looks, with each tile that the
+agent was not told of pale and named so. Where a part of the trace is missing before the open
+message, the page says that the agent may have been told of more. A tile is never drawn under its
+own size, so that its letters can be read: a large map scrolls in its box, and stands where the
+agent does. The places on the board stand in words beneath it, and the kinds of things differ by
+their frame and not by colour alone. The map is the game's own file of tiles, which the operator
+names in the server's config as `herobench_map`; none of it stands in this repository. It is read
+once, and a file that is no map refuses the start. Where no map is given, or where one tile that a
+message told of differs from it, so that the game has another, the switch is not there, only what
+was told is drawn, and the page says why. The way that the agent went begins anew with a second
+game, and what it was told in the first stays told.
+
+**The page follows a game that goes on**: without a message in its address it asks for itself anew
+every 3 seconds and stands on the newest. With one it stays on that message, draws only its list
+anew, and offers the way back. Such an ask is no use of the session (section 2.8), checks the grant
+each time, and is answered 204 with nothing read while the trace has not grown. It ends once the
+agent's answer to the game's closing message is whole, or with the run, and a page that is held is
+then drawn whole once. An answer shows when its turn is whole and not as it is written. An ask that
+fails is said on the page, which asks again, and ends its asking where the person is signed out or
+the game is gone.
+
+**A game that is over can be looked into.** Each message of the list says which marks its turn has,
+by the marks file alone (section 6.7), and marks are made on the Analysis tab, one link away. Once
+the run is over too, the open message offers a replay up to it, and to take it anew and talk on
+from there, both on the pages of section 6.8 and only where the agent's appliance takes them. **The
+game does not go back with the talk**, and the page says so beside the offer: the game stands where
+it ended. The page of playing on says it too for every conversation in which a program sent a
+message. While the game goes on neither is offered, since both unload the agent. A talk that was
+itself played on stands in no list of conversations (section 6.8), so its page has no link to the
+Analysis tab, offers neither, and says why.
+
+**Who wrote the messages** is said at the head: the program, and whose it is. Where no program sent
+a message in the run, the page says that the words may be a person's.
+
+```graph
+node: web-a-game-is-listed-as-the-analysis-program-reads-it
+kind: assertion
+tag: test
+
+edge: asserts
+from: weaver-web
+to: web-a-game-is-listed-as-the-analysis-program-reads-it
+
+node: web-a-game-is-drawn-as-the-agent-was-told-it
+kind: assertion
+tag: test
+
+edge: asserts
+from: weaver-web
+to: web-a-game-is-drawn-as-the-agent-was-told-it
+```
+
 ## 7. The seams
 
 ### 7.1 The gate
@@ -17920,7 +18014,7 @@ ran.
 | the capability table is the vendor's page as read, and every row cites its source | perturbation in `src/declarations_tests.rs`, `the_capability_table_is_the_page_as_read_and_every_row_cites_its_source`: the table against the vendor's page as read, row for row, every capability and family citing its source, a family by statement citing a guide's passage and one by name holding the name |
 | a row saved with the withdrawn placement reads without it, and a document or a form carrying it is refused naming it | perturbation in `src/declarations_tests.rs`: `a_document_or_a_form_carrying_placement_is_refused_as_an_unknown_member`, admit the member on the parse, or on the form, and a document or a post carrying it is judged a declaration; `a_saved_body_carrying_placement_reads_without_it`, read a saved body with the parse alone, and a row saved before 2026-11-14 does not read, or discard every unknown member on read, and a body carrying a member no grammar held reads |
 | a declaration row's authored half never changes | perturbation in `src/declarations_tests.rs`, `a_declaration_rows_authored_half_never_changes`: an update of each authored member, a delete and a truncate are refused by the trigger, and the last `validate` reading moves; drop the trigger, and the update lands. The key is an identity column no update may set |
-| the bar stands in two rows: Agents, Agent Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Agent Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_three_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Agent Operations or put IAM before Agent Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Agent Operations, and it fails on its place; drop Agent Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Agent Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
+| the bar stands in two rows: Agents, Analysis, Agent Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Agent Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_four_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Agent Operations or put IAM before Agent Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Agent Operations, and it fails on its place; drop Agent Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Agent Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
 | the theme is chosen in the masthead, Auto, Dark or Light, and drawn by the server, an older theme read as the theme of its kind | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto; and `an_older_theme_falls_back_by_its_kind`: a stored `slate`, `graphite` or `umber` is drawn as Dark and a `chalk`, `mist` or `paper` as Light, and reading every older theme as auto fails it (measured 2026-12-04) |
 | build status stands behind the masthead's switch, off by default: a page without the cookie leaves with no attribute on its root and the box unchecked, the stylesheet hiding every backing mark under such a root; `show=on` keeps the cookie and its absence clears it, any other value refused keeping nothing; a page with the cookie leaves marked shown and the box checked | perturbation in `src/setup_grammar_tests.rs`, `build_status_stands_behind_a_switch_off_by_default`: draw every page shown, or drop the stylesheet's rule, and it fails (both measured 2026-11-29); the cookie's reading and the page's marking in `surfaces::build_status`'s own tests |
 | a page names its stage once: the agent page's step bar each of the eight once and no pane, the register and the hand-over one `2 Provision` above the title | perturbations in `src/reading_tests.rs`, `the_agent_page_carries_the_eight_stages_with_run_current`, and `src/agents_tests.rs`, `the_register_names_provision_once_above_its_title`: put a mark back on a pane's header, and each fails (measured 2026-11-29) |
@@ -18396,6 +18490,8 @@ ran.
 | a talk plays on from an earlier turn only once it is fed whole: the page gives back the message that stood there, the ask names the save point, the changed message and the state's stream, the new message goes as the person's own turn once the agent says `certified` and with no other outcome, one that could not go is given back to its writer alone, and nothing is unloaded for a talk that cannot go on (sections 6.8, 7.15 and 7.16) | perturbations: in `src/play_on_tests.rs` `a_message_is_taken_anew_and_the_talk_goes_on`, send the message before the agent's word, name the whole of what is fed as the state's digest, or keep Talk without its composer; `a_talk_that_was_not_fed_whole_is_not_opened`, take any outcome as certified, or read the page no more once it is known; `a_message_goes_into_no_other_talk`, look no more once the talk was certified, know it by its source alone, give Talk its composer while the message waits, or take a turn from another page meanwhile; `a_message_that_the_agent_refused_is_given_back`, take it as sent once the gate has it; `a_message_that_could_not_go_is_given_back`, show it to whoever reads the page; `a_lost_answer_is_not_the_talk_before_it`, find it by the source alone; `a_talk_goes_on_only_where_it_can`, offer it with no word of the appliance's, ask no grant of a message, or read no row before the program is asked; `a_message_that_may_have_arrived_is_not_called_unsent`, take every fault of the gate for one that proves it; `a_turn_already_on_its_way_waits_for_the_first_message_too`, judge a turn only where it is asked; `a_refused_press_keeps_its_message_while_another_replay_runs`, leave the message to what is read again; `a_marks_answer_offers_no_message_that_nobody_wrote`, offer it by the turn's place alone; and `a_late_line_of_an_earlier_talk_certifies_no_later_one` in `src/replay_ask_tests.rs`, know a line by its session |
 | a replay stands under the conversation that it was made from and under no other, with what the analysis program says that it came to and no word that it wrote; one that has not ended is not judged, and past three the page says where the older ones are (section 6.7) | perturbations: in `src/replay_under_tests.rs` `a_replay_stands_under_its_conversation`, list the replays under every conversation, judge one that has not ended, keep a dropped one, take one that played on, say nothing of the older ones, or hand the program the conversation first; and in `src/surfaces/analysis_replayed.rs` `every_state_has_its_sentence`, read one that could not be judged as a difference, or say nothing of one that nothing ties |
 | the Analysis tab draws an agent's past turns for whoever holds a grant on it, says of a turn what the analysis program says and nothing it worked out, as plain text, and says in its place what it cannot draw (section 6.7) | perturbations in `src/analysis_tab_tests.rs`: `the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn`, list the oldest first, leave the main button on the open turn, or ask the open run alone; `a_turn_is_drawn_as_the_program_tells_it`, leave the second ask out, or draw another row's word; `the_unsure_parts_are_marked_and_every_text_is_plain`, write a text unescaped, keep the marks of direction, or mark an answer that the parts are not; `what_cannot_be_drawn_is_said_and_the_rest_is_drawn`, ask the page's runs once only, or say that words are missing where the second ask failed; `an_older_conversation_opens_a_page_that_begins_with_it`, end the main button with the page; `the_tab_is_for_whoever_holds_a_grant_on_the_agent`, read the session alone; and `a_turn_names_the_model_and_the_temperature_it_ran_on` in `src/conversations.rs`, leave the turn's name unasked, read on past the next turn's start, take the first of two temperatures, or cut a folder's name at its point; and in `src/surfaces/analysis_turn.rs` `a_search_says_a_refusal_and_that_more_matched`, leave either out, and `who_asked_and_who_answered_are_said_as_the_record_says`, leave out the name, or a word that the page does not know, `a_turn_says_no_more_than_the_record_does`, call the sum-up's end a choice, missing words an answer that is not named, or a time that runs back a short one, or draw an answer that holds no text, `a_missing_question_is_not_called_an_empty_one`, call it one, or leave out whose words stand for it, and `a_refused_change_is_said_and_the_answer_stands_in_its_place`, leave a change out, say one twice, say of one with no answer that alone, or draw every step before the answer; `what_was_turned_away_and_what_came_after_the_answer_are_said` in `src/analysis_tab_tests.rs`, say that the trace holds no turn, call the one line for the rest messages, or draw nothing after the answer; and `the_list_says_which_marks_are_not_checked` in `src/analysis_press_tests.rs`, take the open conversation's marks from the file alone, with a turn picked or none, leave the line out, or say that they are checked where the trace could not be read. The colours, the keys and that nothing scrolls are looked at in a browser, and no test shows them |
+| a program's game is listed as the analysis program reads it, to who may read its agent alone, and a talk that is none, was removed or could not be read is counted and not drawn (section 6.9, `web-a-game-is-listed-as-the-analysis-program-reads-it`) | `a_game_is_listed_as_the_program_reads_it` and `a_second_game_and_a_played_on_one_are_read` in `src/benchmarks_tests.rs`, each fault planted and measured 2026-12-31: a talk whose trace was removed not counted as such; a talk that is no game not counted; a game broken off said to be done; one that missed its task said to be done; a refused message that makes a talk; the games of any agent listed; or a second game in a talk read into the first |
+| a game's page draws the tiles that the agent was told of up to the open message, the rest on the whole map alone and pale, no whole map where one tile differs from it, and follows the game or stays on the open message (section 6.9, `web-a-game-is-drawn-as-the-agent-was-told-it`) | `the_fog_lies_on_what_was_not_told` in `src/surfaces/benchmark_board.rs`, `a_game_is_drawn_as_the_agent_was_told_it`, `a_page_follows_its_game_or_stays`, `a_game_that_is_over_is_looked_into` and `a_second_game_and_a_played_on_one_are_read` in `src/benchmarks_tests.rs`, and `a_programs_world_does_not_go_back` in `src/play_on_tests.rs`, each fault planted and measured 2026-12-31: a tile of a turn without an answer drawn; the whole map drawn unasked; a tile that was not told of not named so; a missing part of the trace not said; another game's map drawn; a later message's tiles drawn; the page read again though the trace has not grown; its asking gone on after the end, or ended before the last answer; a held page moved on, or never drawn whole at the end; a replay offered before the run is over, or where it cannot be; a mark left out of the list; playing on from a played-on run offered; or playing on without the word that the game does not go back |
 | a mark is made by one press beside its turn, as one line of the analysis program's, and no press loses a word that a person typed: words are saved before the press that they came with, a page drawn earlier takes nothing back, words that a new mark cannot hold are asked about first, and where nothing is written they stay in their boxes (section 6.7) | perturbations in `src/analysis_press_tests.rs`: `one_press_saves_a_mark_and_the_page_stays_on_its_turn`, write a mark that stands already, take back one that does not or without a word of it, or answer the column alone without the page's script; `words_go_with_every_press_and_none_is_dropped_unasked`, leave the open mark's words unsaved, drop words unasked where a mark is made or taken back, leave the note behind, write on "Keep", or keep a browser's line ends; `words_from_a_page_drawn_earlier_take_nothing_back`, take every box as changed, write to a mark that is gone, drop its words from the page, or write over a box, or a note that goes along, that another window wrote; `a_yes_is_to_the_words_that_were_shown`, take a mark back without the words that its boxes did not show, or take any yes as one to all words; `a_list_without_the_others_marks_says_so`, say nothing of an ask that failed; `a_press_whose_page_is_left_is_still_kept`, let the press end with its request; `another_persons_mark_is_shown_and_never_replaced`, take every mark as the reader's; and `what_cannot_be_marked_or_written_is_said`, answer 200 for a line that is not on the disk, draw the boxes without the words, or put a bare refusal, or the sign-in's page, in the column's place. The keys, what waits for an answer and the browser's question before leaving are looked at in a browser, and no test shows them |
 | a turn that is marked Replay says whether it can be replayed, as the analysis program plans it, and nothing is started; a run with marked turns is dropped only once its person was told how many, or that this is not known (sections 6.7 and 7.11) | perturbations in `src/analysis_plan_tests.rs`: `a_turn_marked_replay_says_whether_it_can_be`, leave the plan off the page or off the column, ask for one without a Replay mark, or leave the second ask out; `a_drop_says_first_how_many_turns_are_marked`, drop unasked, count marks and not turns, count every conversation's or one person's alone, say that marks stand where that is not known, take any answer for the number, or record the act before; `no_mark_is_made_while_a_drop_is_on_its_way`, let the run be marked once the drop is asked, or refuse for any run that goes; and in `src/surfaces/analysis_plan.rs`: `every_reason_has_its_sentence`, show the program's sentence for a word of the list; `a_plan_is_found_among_its_lines_and_names_its_last_turn`, take the line of a mark which no longer counts for the plan, or leave out when the last turn began |
 | a replay's trace is stored as every run's is and shown as no conversation: a run's row says that it is one, by its name on any line, by its own `replay.opened` or `replay.identity` or by the `built_from` of its `load`, with the run and the turn it was made from; the Analysis tab's list, a conversation's address, the past talk and the word that a state stopped pass it over, the live window takes no line of a run that is fed again but its `load` and its `unload`, no alert says that its load lost anything, and the trace store page lists it and says what it replays (sections 6.7 and 7.13) | perturbations: in `src/trace_facts_tests.rs` `a_replay_is_told_from_a_conversation`, look at no name, or take no `replay.opened` or no `built_from`; in `src/link/catch_tests.rs` `a_replay_is_stored_and_is_no_conversation`, leave a replay in the newest runs, in the run called by a name or in the state that stopped, or give the live window every event, or none that is played on; `at_start_a_replays_lines_are_taken_again_and_not_shown_live`, give the window every event; in `src/workbench_talk_tests.rs` `a_lost_memory_is_said_until_the_next_load`, let a replay end the loss for good, or not while it stands; in `src/entries_tests.rs` `a_reset_load_raises_data_lost_once`, raise it for a replay's load; in `src/analysis_tab_tests.rs` `a_replay_is_not_listed`, leave it in the newest runs; and in `src/trace_settings_tests.rs` `the_store_page_says_that_a_run_is_a_replay`, say nothing of it |

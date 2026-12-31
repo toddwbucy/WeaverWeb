@@ -227,6 +227,21 @@ impl Answer {
             })
             .collect()
     }
+
+    /// **Every line that says what it is**, each read as a `T`, which knows
+    /// the kinds that it does not name.
+    pub(crate) fn each<T: serde::de::DeserializeOwned>(&self) -> Result<Vec<T>, Failed> {
+        self.lines()
+            .filter(|line| self::kind(line).is_some())
+            .map(|line| {
+                serde_json::from_str(line).map_err(|_| {
+                    let how = "a line of its answer lacks a member".to_owned();
+                    tracing::error!("the analysis program failed: {how}");
+                    Failed::Broke(how)
+                })
+            })
+            .collect()
+    }
 }
 
 /// What a line says that it is, by its `line`.

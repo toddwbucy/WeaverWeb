@@ -2246,6 +2246,7 @@ pub(super) fn lab_config(lab: &Lab) -> crate::config::ServerConfig {
         // What a config naming neither reads: absolute, and never opened here.
         model_cache: crate::config::DEFAULT_MODEL_CACHE.into(),
         marks_dir: crate::config::DEFAULT_MARKS_DIR.into(),
+        herobench_map: None,
         trace_store: crate::config::DEFAULT_TRACE_STORE.into(),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,
@@ -3352,6 +3353,7 @@ fn a_staging_entry_swapped_before_the_publish_is_refused() {
         // What a config naming neither reads: absolute, and never opened here.
         model_cache: crate::config::DEFAULT_MODEL_CACHE.into(),
         marks_dir: crate::config::DEFAULT_MARKS_DIR.into(),
+        herobench_map: None,
         trace_store: crate::config::DEFAULT_TRACE_STORE.into(),
         trace_catch_agent_bytes: crate::link::catch::AGENT_BYTES,
         trace_catch_total_bytes: crate::link::catch::TOTAL_BYTES,

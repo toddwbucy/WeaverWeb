@@ -14,6 +14,7 @@ pub mod agent_path;
 pub mod agents;
 pub mod alerts;
 pub mod analysis;
+mod analysis_home;
 mod analysis_marks;
 mod analysis_plan;
 mod analysis_play_on;
@@ -24,6 +25,8 @@ mod analysis_replaying;
 mod analysis_turn;
 pub mod app_prompt;
 pub mod ask;
+mod benchmark_board;
+mod benchmark_game;
 pub mod build_status;
 pub mod claude_code;
 pub mod claude_code_pages;
@@ -122,16 +125,18 @@ pub(crate) struct HeldBanner {
 }
 
 /// **The tab a page belongs to** (Spec 2.8; the operator's words of
-/// 2026-11-13 and 2026-11-27), by the `here` the page declares: `agents`
-/// for the Agents list and the pages it opens (New agent and its Pair
-/// pages, the declaration's pages, the agent's page), all under the
-/// sub-tab Agents, and for the Workbench (Spec 6.6), which has its own; `operations` for The Record; `iam` for Persons,
-/// Grants, Register, Hugging Face and Passkeys. A `here` belongs
-/// to one tab, so this one table names it and no page names both. A page
-/// of no tab, the sign-in and enrollment pages, has none.
+/// 2026-11-13 and 2026-11-27, and their approval of 2026-12-30 for Analysis),
+/// by the `here` the page declares: `agents` for the Agents list and the pages
+/// it opens (New agent and its Pair pages, the declaration's pages, the
+/// agent's page), all under the sub-tab Agents, and for the Workbench (Spec
+/// 6.6), which has its own; `analysis` for Conversations; `operations` for The
+/// Record; `iam` for Persons, Grants, Register, Hugging Face and Passkeys. A
+/// `here` belongs to one tab, so this one table names it and no page names
+/// both. A page of no tab, the sign-in and enrollment pages, has none.
 pub(crate) fn tab_of(here: &str) -> &'static str {
     match here {
         "declarations" | "pair" | "agents" | "workbench" => "agents",
+        "conversations" | "benchmarks" => "analysis",
         "record" => "operations",
         "admin" | "grants" | "register" | "hugging-face" | "claude-code" | "passkeys" => "iam",
         _ => "",
@@ -491,6 +496,7 @@ pub fn routes(policy: gate::Policy) -> Router<Store> {
         .route("/assets/surfaces/chat.js", get(chat_module))
         .route("/assets/surfaces/workbench.js", get(workbench_module))
         .route("/assets/surfaces/analysis.js", get(analysis_module))
+        .route("/assets/surfaces/game.js", get(game_module))
         .route("/assets/surfaces/workbench.css", get(workbench_motion))
         .route(
             "/assets/surfaces/prepare_import.js",
@@ -598,6 +604,16 @@ async fn analysis_module() -> impl IntoResponse {
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../../assets/surfaces/analysis.js"),
+    )
+}
+
+/// **The browser module of a benchmark's game** (Spec 6.9), one hand-written
+/// file vendored into the binary.
+async fn game_module() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/surfaces/game.js"),
     )
 }
 

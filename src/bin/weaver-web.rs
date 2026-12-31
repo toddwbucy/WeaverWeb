@@ -508,7 +508,8 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         weaver_web::analysis::Program::beside()?,
         cfg.trace_store.clone(),
         weaver_web::marks::Marks::at(cfg.marks_dir.clone()),
-    );
+    )
+    .with_map(cfg.herobench_map.as_deref())?;
     if let Some(standing) = &policy.standing {
         standing.ready(&store).await?;
         tracing::warn!(

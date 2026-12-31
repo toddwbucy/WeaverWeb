@@ -1,0 +1,52 @@
+{% extends "instrument.html" %}
+{% block title %}benchmarks - weaver-web{% endblock %}
+{% block body %}
+{#- The games that a program played with an agent, and how to start one by hand
+    (Spec 6.9). -#}
+<h1>Benchmarks</h1>
+<p class="lede">In HeroBench an agent is told of a small world and of a task in it, and does one action with each reply.</p>
+<div class="stack">
+<section class="pane">
+  <header><h2>Games of HeroBench</h2><span class="backing built">built</span><span class="source">the programs' talks, read by the analysis program</span></header>
+  <div class="body flush">
+  <table>
+    <thead><tr><th>Began</th><th>Agent</th><th>Task</th><th>Messages</th><th>How it stands</th><th>Played by</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr>
+      <td><a href="{{ row.href }}">{{ row.began }}</a></td>
+      <td>{{ row.agent }}</td>
+      <td>{{ row.goal }}</td>
+      <td>{{ row.messages }}</td>
+      <td>{{ row.stands }}</td>
+      <td>{{ row.players }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if rows.is_empty() || !said.is_empty() %}<footer>{% if rows.is_empty() && said.is_empty() %}No game is here yet. {% endif %}{% for line in said %}{{ line }} {% endfor %}</footer>{% endif %}
+</section>
+<section class="pane">
+  <header><h2>Start a game</h2><span class="backing built">built</span><span class="source">a command, typed where the game stands</span></header>
+  <div class="body">
+    <p>The game runs on a machine of its own, and Weaver Web cannot start it from here.</p>
+    <ol>
+      <li>Load the agent. On its own page, follow "Programs of yours", make a program, and keep its key in a file on the game's machine.</li>
+      <li>In the folder <code>weaver/play</code> of HeroBench, type this:</li>
+    </ol>
+    <pre>python3 play.py start GAME.jsonl --task TASK.json --name NAME \
+  --web {{ web }} --key KEY \
+  --server SERVER --python PYTHON</pre>
+    <dl>
+      <dt>GAME.jsonl</dt><dd>a new file, which keeps all of this game</dd>
+      <dt>TASK.json</dt><dd>the task to play</dd>
+      <dt>NAME</dt><dd>the player's name in the game, 3 to 12 letters, digits, <code>-</code> or <code>_</code></dd>
+      <dt>KEY</dt><dd>the file with the program's key</dd>
+      <dt>SERVER, PYTHON</dt><dd>the folder of the game's server, and the python that runs it</dd>
+    </dl>
+    <p>If a game breaks off, the same command goes on with it: put <code>go</code> for <code>start</code>, and leave out the task and the name. No move is made twice.</p>
+  </div>
+</section>
+</div>
+{% endblock %}

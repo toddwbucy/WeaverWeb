@@ -646,6 +646,10 @@ impl Page {
             }
             if held.is_none() {
                 view.said.extend(of_play_on(runs));
+                let this = [id.to_string()];
+                let talks = store.talks_of_programs(&this, Some(run), 1).await?;
+                view.said
+                    .extend(talks.first().map(|_| OF_A_PROGRAM.to_owned()));
             }
         } else if held.is_none() {
             if runs {
@@ -807,6 +811,9 @@ pub(super) fn talk_from(asker: &Listener, id: &AgentId) -> Option<(Stands, Optio
         _ => None,
     }
 }
+
+/// Where a program wrote in the conversation, which has a world of its own.
+const OF_A_PROGRAM: &str = "A program sent messages in this conversation. What it works on, such as a game, does not go back with the talk.";
 
 /// What a person is told before a talk plays on.
 fn of_play_on(runs: bool) -> Vec<String> {

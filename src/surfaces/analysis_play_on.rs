@@ -40,6 +40,10 @@ const NO_GATE: &str =
 
 const NO_SAVE_POINT: &str = "The agent had no save point when this conversation began, as at its first load, so its memory of then cannot be put back. Unload the agent and load it again: a conversation that begins then can be played on.";
 
+/// A run whose row does not hold how it began, and which has not ended. Once it
+/// has, the program tells it from the trace.
+const NOT_READ: &str = "Weaver Web does not know how this conversation began, so it cannot tell yet whether a talk can go on from it. It can once the conversation has ended.";
+
 /// **Why the agent's appliance plays nothing on**, or none where it does or
 /// where that is a replay's own to say.
 pub(super) fn not_offered(asker: &Listener, agent: &AgentId) -> Option<&'static str> {
@@ -84,6 +88,9 @@ pub(super) async fn ready(
     }
     let words = message(seams, id, conversation, cut).await?;
     if !conversation.closed() {
+        if conversation.beginning_not_read() {
+            return Err(never(NOT_READ));
+        }
         return Err(NotReady {
             why: "The trace of this conversation has no end yet. It gets one when the agent is unloaded, and never where the agent broke off before that.".to_owned(),
             open: true,
@@ -216,7 +223,8 @@ impl Begin {
         step.send_replace(Sent::Going);
         let sent = self.sends(report, &on.words, step, waits).await;
         step.send_replace(match sent {
-            Ok(()) => Sent::Sent,
+            Ok(true) => Sent::Sent,
+            Ok(false) => Sent::NotKnown,
             Err(why) => Sent::Failed(why),
         });
     }
@@ -256,13 +264,14 @@ impl Begin {
         })
     }
 
+    /// Whether the agent had it is false where that is not known.
     async fn sends(
         &self,
         report: &Report,
         words: &Words,
         step: &watch::Sender<Sent>,
         waits: FirstWaits,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let until = Instant::now() + GATE;
         loop {
             // **It is for this talk and for no other**, which may stand once
@@ -316,9 +325,10 @@ impl Begin {
             Err(e @ (TurnError::NotConnected | TurnError::Refused(_))) => {
                 Err(format!("Your message was not sent: {e}."))
             }
-            // **What may have reached the agent is not given back as unsent**:
-            // how it ended, the trace and Talk say.
-            Ok(_) | Err(TurnError::Unanswered | TurnError::Gate(_)) => Ok(()),
+            // How it ended, the trace and Talk say.
+            Ok(_) => Ok(true),
+            // **What may have reached the agent is not given back as unsent.**
+            Err(TurnError::Unanswered | TurnError::Gate(_)) => Ok(false),
         }
     }
 }

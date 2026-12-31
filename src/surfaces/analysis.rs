@@ -378,9 +378,16 @@ async fn mark(
     side.marks = drawn(&kinds, judged, turn, &session, None, pressed);
     side.marks.plan = plan;
     if side.play_on.is_some() {
-        let read = read_turn(&store, seams, &id, &conversation, turn).await;
-        let read = read.map_err(fault)?.ok();
-        side.taken_anew(read.as_ref().map(|(_, exchange)| exchange));
+        // The mark is kept already, so a read that fails takes nothing back.
+        // The page of playing on judges the turn itself.
+        match read_turn(&store, seams, &id, &conversation, turn).await {
+            Ok(Ok((_, exchange))) => side.taken_anew(Some(&exchange)),
+            Ok(Err(Failed::Refused { .. })) => side.taken_anew(None),
+            Ok(Err(failed)) => {
+                tracing::warn!("{id}: a marked turn was not read: {}", failed.said())
+            }
+            Err(e) => tracing::error!("{id}: a marked turn was not read: {e:#}"),
+        }
     }
     side.swapped = true;
     Ok(answered(status, side.render()))

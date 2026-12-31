@@ -399,7 +399,8 @@ async fn a_missing_file_is_said_and_older_runs_are_read() {
 
 /// **A run that is read beside the others says what it lacks**, as they do.
 ///
-/// Perturbation: in `of_run`, keep the turns alone.
+/// Perturbations: in `of_run`, keep the turns alone; or say what it left out
+/// above every run.
 #[tokio::test]
 async fn a_run_read_by_itself_says_what_it_lacks() {
     let Some(rig) = rig().await else { return };
@@ -408,21 +409,25 @@ async fn a_run_read_by_itself_says_what_it_lacks() {
     let store = &rig.fresh.store;
     let agent = &rig.agent;
     let (_, run) = store.runs_newest(agent, None, 1).await.unwrap().remove(0);
-    let alone = async || {
+    let alone = async |earlier| {
         let mut past = Past {
             runs: Vec::new(),
-            earlier: false,
+            earlier,
             unread: false,
         };
         let read = of_run(&mut past, rig.dir.path(), agent, &run).await;
         read.unwrap();
         past
     };
-    let past = alone().await;
-    assert_eq!(ids(&past), named(4, TURNS + 3));
-    assert_eq!((past.earlier, past.unread), (true, false));
+    // What it left out stands between the others and it, so it says it itself.
+    for earlier in [false, true] {
+        let past = alone(earlier).await;
+        assert_eq!(ids(&past), named(4, TURNS + 3));
+        assert_eq!((past.earlier, past.unread), (earlier, false));
+        assert!(past.runs[0].cut);
+    }
     std::fs::remove_file(rig.path(&feed, 2)).unwrap();
-    let past = alone().await;
+    let past = alone(false).await;
     assert_eq!((past.runs.len(), past.unread), (0, true));
 }
 

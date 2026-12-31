@@ -66,6 +66,11 @@ impl Conversation {
         self.row.facts.load_line.is_some() && self.row.facts.from_save_point.is_none()
     }
 
+    /// Its `load` stands on no row, so neither of the two is known by it.
+    pub(crate) fn beginning_not_read(&self) -> bool {
+        self.row.facts.load_line.is_none()
+    }
+
     fn bytes(&self, dir: &Path, agent: &AgentId) -> RunBytes {
         RunBytes::of(dir, agent.as_str(), &self.row)
     }

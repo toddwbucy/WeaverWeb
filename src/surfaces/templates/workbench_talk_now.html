@@ -5,6 +5,9 @@
 {%- if let Some(go) = go %}
 {% include "workbench_go.html" %}
 {%- endif %}
+{%- if let Some((held, on)) = held %}
+<div id="talk-held" hx-swap-oob="innerHTML">{% if *held %}<p class="note">A replay stands on this agent now, so it takes no message. What you wrote stays here until you can send it. The replay's page says how far it is and what comes after it. <a href="/workbench/analysis/{{ now.agent_id }}/replay">See the replay</a></p>{% else if let Some(on) = on %}<p class="note">{{ on }}</p>{% endif %}</div>
+{%- endif %}
 {%- if let Some(lost) = lost %}
 {% include "workbench_talk_lost.html" %}
 {%- endif %}

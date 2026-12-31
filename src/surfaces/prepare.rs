@@ -3,7 +3,7 @@
 //!
 //! **The agent page with its database open** (Spec 6.3, 6.4), where the
 //! Prepare state page stood (the operator's ruling of 2026-12-10: an
-//! agent's path is pairing, then Prepare state, then the loop; his design
+//! agent's path is pairing, then Prepare state, then the loop; the design
 //! of 2026-12-15: one agent page). `GET /agents/{agent}/loop?database=open`
 //! carries three panes for every person holding a grant on the agent, read
 //! as every reading page is, no grant answered exactly as an unknown agent,

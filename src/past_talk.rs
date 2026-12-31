@@ -133,6 +133,8 @@ impl PastTurn {
 /// One run's turns, oldest first.
 pub struct PastRun {
     pub began: Option<DateTime<Utc>>,
+    /// Turns of its own stand before these in the trace.
+    pub cut: bool,
     pub turns: Vec<PastTurn>,
 }
 
@@ -140,7 +142,8 @@ pub struct PastRun {
 pub struct Past {
     /// Oldest first, a run with no turn left out.
     pub runs: Vec<PastRun>,
-    /// Turns or bytes before what was read stand in the trace.
+    /// Turns or bytes before what was read stand in the trace, those of a run
+    /// that says so itself ([`of_run`]) left out.
     pub earlier: bool,
     /// A file its row says it holds could not be read.
     pub unread: bool,
@@ -181,7 +184,13 @@ pub async fn of_run(
     let read = move || read_run(bytes, run_n, committed, TURNS, MOST, CHUNK);
     let found = tokio::task::spawn_blocking(read).await;
     let found = found.map_err(|_| anyhow::anyhow!("the read of run {run_n} did not finish"))?;
+    // The conversations stand before it, so it says itself what it left out.
+    let (earlier, cut) = (past.earlier, found.cut && !found.turns.is_empty());
     past.take(run, found);
+    if let Some(last) = past.runs.last_mut().filter(|_| cut) {
+        last.cut = true;
+        past.earlier = earlier;
+    }
     Ok(())
 }
 
@@ -269,6 +278,7 @@ impl Past {
         if !found.turns.is_empty() {
             self.runs.push(PastRun {
                 began: began(run),
+                cut: false,
                 turns: found.turns,
             });
         }

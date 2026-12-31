@@ -1,0 +1,19 @@
+{#- One side of the middle column (Spec 6.7): the open turn, or it and the
+    fork's own beside it, which alone is drawn again while it is waited for. -#}
+<div{% if pane.new %} id="look-new"{% if swapped %} hx-swap-oob="true"{% endif %}{% endif %}>
+{%- if let Some(side) = pane.side %}
+<h3>{{ side }}</h3>
+{%- endif %}
+{%- if let Some(waits) = pane.waits %}
+<div class="the-turn">
+  {%- if !pane.turn.changed.is_empty() %}
+  <p class="chat-turn"><span>{% for (text, new) in pane.turn.changed %}{% if *new %}<ins>{{ text }}</ins>{% else %}{{ text }}{% endif %}{% endfor %}</span></p>
+  {%- endif %}
+  <p class="did">{{ waits }}</p>
+</div>
+{%- else %}
+{%- let t = &pane.turn %}
+{%- let standing = &pane.standing %}
+{% include "analysis_turn.html" %}
+{%- endif %}
+</div>

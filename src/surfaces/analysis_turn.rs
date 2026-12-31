@@ -183,6 +183,11 @@ impl Exchange {
         why != Some("not_asked")
     }
 
+    /// Why it cannot be replayed, in the program's sentence.
+    pub fn no_replay(&self) -> Option<String> {
+        self.no_replay.as_ref().map(|why| plain(&why.words))
+    }
+
     /// Whether its end is in the trace.
     pub fn is_over(&self) -> bool {
         self.close.is_some()
@@ -365,6 +370,7 @@ impl Exchange {
 }
 
 /// **The turn as the page draws it**, every text of it made plain.
+#[derive(Default)]
 pub(super) struct TurnView {
     /// The model, its temperature and the loop.
     pub ran: Option<String>,

@@ -12,6 +12,7 @@ use crate::analysis_tab_tests::{FIRST, SECOND, chained, events, holds, lacks, la
 use crate::analysis_tab_tests::{turn, words};
 use crate::host;
 use crate::passkeys_tests::{ORIGIN, authenticator};
+use crate::replay_ask_tests::mark_replay;
 use crate::verbs_tests::Operated;
 
 /// A form of the turn `t-1` of the second conversation.
@@ -137,7 +138,7 @@ async fn one_press_saves_a_mark_and_the_page_stays_on_its_turn() {
     let before = page(&o, &turn(SECOND, "t-1")).await;
     holds(
         &before,
-        &["Your marks 1 Right 2 Wrong 3 Should have looked 4 Replay"],
+        &["Your marks 1 Right 2 Wrong 3 Should have looked From here"],
     );
     lacks(&before, &["Take back", "marked"]);
     let column = pressed(&o, &[("press", "correct")]).await;
@@ -190,6 +191,49 @@ async fn one_press_saves_a_mark_and_the_page_stays_on_its_turn() {
     assert_eq!(kept(&o).len(), 3, "nothing stood to be taken back");
 }
 
+/// **No press beside the marks makes a Replay mark**, which the press that
+/// begins a replay makes itself. One that stands can still be taken back, and
+/// the words that came with such a press are kept.
+///
+/// Perturbations: draw its button where it does not stand; or let the press of
+/// an old page make one.
+#[tokio::test]
+async fn a_replay_mark_is_made_by_no_press_beside_the_marks() {
+    let Some(o) = talked("a_replay_mark_is_made").await else {
+        return;
+    };
+    let before = page(&o, &turn(SECOND, "t-1")).await;
+    assert!(!before.contains(r#"id="mark-replay""#), "{before}");
+    pressed(&o, &[("press", "incorrect")]).await;
+    let old = [
+        ("press", "replay"),
+        ("open", "incorrect"),
+        ("text-note", "kept"),
+        ("was-note", ""),
+    ];
+    for act in ["press", "sure"] {
+        let mut old = old;
+        old[0].0 = act;
+        let (status, column) = pressed_by(&o, &o.bea_session, form(&old)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{column}");
+        holds(
+            &column,
+            &["A turn is replayed by the button under the marks"],
+        );
+        assert_eq!(boxed(&column, "note"), "kept");
+    }
+    assert!(kept(&o).iter().all(|mark| mark["mark"] == "incorrect"));
+    assert_eq!(kept(&o).last().unwrap()["note"], "kept");
+
+    assert!(mark_replay(&o, SECOND, "t-1", true).await);
+    assert!(!mark_replay(&o, SECOND, "t-1", true).await, "it stands");
+    let stands = page(&o, &turn(SECOND, "t-1")).await;
+    assert!(on(&stands, "replay"), "{stands}");
+    let back = pressed(&o, &[("back", "replay"), ("open", "replay")]).await;
+    holds(&back, &["Replay is taken back."]);
+    assert!(!back.contains(r#"id="mark-replay""#), "{back}");
+}
+
 /// **No press loses a word**: words typed for one mark are kept when another
 /// is pressed, and one that would drop them asks first and writes nothing.
 /// The note goes over to the mark that takes the place.
@@ -202,7 +246,7 @@ async fn words_go_with_every_press_and_none_is_dropped_unasked() {
     assert_eq!(boxed(&column, "right_answer"), "");
     // Typed, and then another button pressed: both are kept.
     let typed = [
-        ("press", "replay"),
+        ("press", "should_have_looked"),
         ("open", "incorrect"),
         ("text-note", "  two\r\nlines"),
         ("was-note", ""),
@@ -210,8 +254,12 @@ async fn words_go_with_every_press_and_none_is_dropped_unasked() {
         ("was-right_answer", ""),
     ];
     let column = pressed(&o, &typed).await;
-    assert!(on(&column, "incorrect") && on(&column, "replay"));
-    let again = pressed(&o, &[("press", "incorrect"), ("open", "replay")]).await;
+    assert!(on(&column, "incorrect") && on(&column, "should_have_looked"));
+    let again = pressed(
+        &o,
+        &[("press", "incorrect"), ("open", "should_have_looked")],
+    )
+    .await;
     assert_eq!(boxed(&again, "note"), "  two\nlines");
     assert_eq!(boxed(&again, "right_answer"), "On <b>Monday</b>.");
     let before = kept(&o).len();
@@ -234,7 +282,7 @@ async fn words_go_with_every_press_and_none_is_dropped_unasked() {
 
     let yes = [("sure", "correct"), ("open", "incorrect")];
     let right = pressed(&o, &yes_to(&yes, &shown(&asks))).await;
-    assert!(on(&right, "correct") && !on(&right, "incorrect") && on(&right, "replay"));
+    assert!(on(&right, "correct") && !on(&right, "incorrect") && on(&right, "should_have_looked"));
     assert_eq!(boxed(&right, "note"), "  two\nlines");
     assert_eq!(kept(&o).last().unwrap()["note"], "  two\nlines");
 

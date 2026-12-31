@@ -36,10 +36,17 @@ pub struct Report {
     pub on: Option<PlaysOn>,
 }
 
+/// **A message to take anew**: the turn that it stood in, and its words now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anew {
+    pub turn: String,
+    pub words: Words,
+}
+
 /// **The message that a talk goes on with**, and how far it came.
 #[derive(Debug, Clone)]
 pub struct PlaysOn {
-    pub words: Words,
+    pub anew: Anew,
     pub sent: watch::Receiver<Sent>,
 }
 
@@ -112,8 +119,8 @@ impl Report {
         let on = self.on.as_ref().filter(|_| self.person_id == person)?;
         let over = matches!(&*self.step.borrow(), Step::Came(_, came) if !matches!(came, Came::Stands { .. }));
         match &*on.sent.borrow() {
-            Sent::Failed(_) | Sent::NotOpened => Some(&on.words),
-            Sent::Waits if over => Some(&on.words),
+            Sent::Failed(_) | Sent::NotOpened => Some(&on.anew.words),
+            Sent::Waits if over => Some(&on.anew.words),
             _ => None,
         }
     }

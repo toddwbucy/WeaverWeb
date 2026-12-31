@@ -4,9 +4,12 @@
 //! that a person sees what was changed before a fork. The order of the words
 //! counts, and the spaces between them do not.
 
-/// The most that is held against each other word by word: past it the whole
-/// part that differs is told as changed.
-const MOST: usize = 250_000;
+use std::collections::HashSet;
+
+/// The most that is held against each other word by word, two texts of about
+/// 2000 words: past it a word is told as changed where the other text has it
+/// nowhere.
+const MOST: usize = 4_000_000;
 
 /// **`new` in its parts, and whether each is not in `old`**, in their order and
 /// with nothing left out.
@@ -85,8 +88,11 @@ fn fresh(old: &[String], new: &[String]) -> Vec<bool> {
     let mut fresh = vec![false; new.len()];
     let of_middle = &mut fresh[head..head + middle.len()];
     let wide = middle.len() + 1;
-    if old.is_empty() || (old.len() + 1).saturating_mul(wide) > MOST {
-        of_middle.fill(true);
+    if (old.len() + 1).saturating_mul(wide) > MOST {
+        let has: HashSet<&String> = old.iter().collect();
+        for (is, word) in of_middle.iter_mut().zip(middle) {
+            *is = !has.contains(word);
+        }
         return fresh;
     }
     // The length of the longest run that both have from each two places on.
@@ -165,7 +171,8 @@ mod tests {
         );
     }
 
-    /// Two long texts with nothing in common are told whole, and soon.
+    /// Two long texts with nothing in common are told whole, and soon, and of
+    /// two that have most in common the same words are not told as changed.
     #[test]
     fn a_long_text_is_told_whole() {
         let text = |word: &str| format!("start {}end", format!("{word} ").repeat(9_000));
@@ -175,5 +182,15 @@ mod tests {
             (parts[0].0.as_str(), parts[2].0.as_str()),
             ("start ", " end")
         );
+        for words in [700, 5_000] {
+            let text = |a: &str, b: &str| {
+                let same: String = (0..words).map(|n| format!("w{n} ")).collect();
+                format!("start {a} {same}{b} end")
+            };
+            let parts = changed(&text("a", "c"), &text("b", "d"));
+            let new = parts.iter().filter(|(_, is)| *is);
+            let new: Vec<&str> = new.map(|(text, _)| text.as_str()).collect();
+            assert_eq!(new, ["b", "d"], "{words} words");
+        }
     }
 }

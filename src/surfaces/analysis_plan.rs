@@ -1,6 +1,6 @@
 //! conforms: web-a-replay-is-planned-and-not-started
 //!
-//! **Whether a turn that is marked Replay can be replayed** (Spec 6.7), as
+//! **Whether a turn that is marked Replay can be replayed** (Spec 6.8), as
 //! the analysis program plans it (`weaver-analysis-web-contract` section
 //! 2.8). The plan is shown and nothing is started.
 
@@ -10,21 +10,16 @@ use serde::Deserialize;
 use tokio::time::Instant;
 
 use super::analysis::{Seams, wall};
-use super::analysis_marks::Judged;
 use super::analysis_press::{judged_of, spelled};
 use super::analysis_turn::Exchange;
-use super::unshown::plain;
 use crate::analysis::{Failed, WAITS};
 use crate::conversations::{self, Conversation};
 use crate::deadline;
 use crate::store::{AgentId, Store};
 
 /// The mark that asks for a replay, by the contract.
-const REPLAY: &str = "replay";
-/// The name and the device that the plan is asked with. No replay begins
-/// under them, so they are nobody's. The name is as long as a real one, since
-/// its length counts in the size that the plan judges.
-const NOBODYS: &str = crate::replay_stream::NOBODYS;
+pub(super) const REPLAY: &str = "replay";
+/// The device that the plan is asked with, which no replay begins on.
 const DEVICES: [&str; 2] = ["--devices", "0"];
 
 /// One line `replay`.
@@ -36,59 +31,6 @@ struct Plan {
     #[serde(default)]
     runs_not_held: Vec<String>,
     last_turn: Option<String>,
-}
-
-/// What the tab says of a replay of the open turn, and whether the way to it is
-/// offered: also where the trace has no end yet, which the replay's own page
-/// tells of.
-pub(super) struct Planned {
-    pub said: String,
-    pub offered: bool,
-}
-
-/// **What the page says of a replay of `turn`**, or none where nobody's
-/// Replay mark is in force there. `file` is the marks file, held by the
-/// caller.
-pub(super) async fn planned(
-    store: &Store,
-    seams: &Seams,
-    id: &AgentId,
-    conversation: &Conversation,
-    turn: &str,
-    file: &Path,
-    judged: &[Judged],
-) -> Option<Planned> {
-    let here = || judged.iter().filter(|j| j.mark.turn == turn);
-    if !here().any(|j| j.stands() && j.mark.mark == REPLAY) {
-        return None;
-    }
-    // A mark that no longer counts has a line of its own in the plan, by the
-    // same word.
-    let desk = Desk {
-        seams,
-        id,
-        conversation,
-        turn,
-        of_marks: here().filter_map(|j| j.reason.as_deref()).collect(),
-        session: NOBODYS,
-    };
-    let (said, offered) = match desk.plan(store, file).await {
-        Ok(plan) => {
-            let last = desk.last_of(&plan).await;
-            (plan.said(last), plan.state == "ready" || plan.open())
-        }
-        Err(failed) => (
-            format!(
-                "Whether this turn can be replayed is not known. {}",
-                failed.said()
-            ),
-            false,
-        ),
-    };
-    Some(Planned {
-        said: plain(&said),
-        offered,
-    })
 }
 
 /// **Whether `turn` can be replayed under `session`, or why not**, asked anew

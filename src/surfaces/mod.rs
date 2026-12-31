@@ -15,6 +15,7 @@ pub mod agents;
 pub mod alerts;
 pub mod analysis;
 mod analysis_fork;
+mod analysis_fork_box;
 mod analysis_home;
 mod analysis_marks;
 mod analysis_plan;

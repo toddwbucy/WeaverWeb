@@ -14,7 +14,7 @@ use axum::routing::get;
 use serde::Deserialize;
 use tokio::time::Instant;
 
-use super::analysis::{Seams, WAITS, address, marks_listed, no_place, play_on, read_turn, replay};
+use super::analysis::{Seams, WAITS, address, marks_listed, no_place, read_turn, replay};
 use super::analysis_home::{stands, to_do};
 use super::analysis_turn::{Act, TurnView};
 use super::benchmark_board::{Board, Known};
@@ -113,10 +113,9 @@ struct GameView {
     beside: Vec<String>,
     turn: Option<TurnView>,
     turn_at: Option<String>,
-    /// Once the game is over: a replay up to the open message, and the talk
+    /// Once the game is over: the turn's own page, where the talk
     /// played on from it.
     replay: Option<String>,
-    play_on: Option<String>,
     newest: Option<String>,
     follow_words: &'static str,
     go: Go,
@@ -452,7 +451,6 @@ async fn drawn(
             .filter(|_| !played_on)
             .map(|turn| address(agent, of, Some(turn))),
         replay: once_more.and_then(|turn| replay(seams, id, of, turn)),
-        play_on: once_more.and_then(|turn| play_on(seams, id, of, turn)),
         newest: held
             .filter(|_| live || next.is_some())
             .map(|_| to(None, ask.map)),

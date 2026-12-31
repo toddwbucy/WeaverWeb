@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::analysis_plan_tests::THIRD;
-use crate::analysis_tab_tests::{holds, lacks, page, turn};
+use crate::analysis_tab_tests::{holds, lacks, turn};
 use crate::host;
 use crate::link::frames::{FromClient, Position, ToClient};
 use crate::passkeys_tests::authenticator;
@@ -299,8 +299,6 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
     let Some(mut o) = marked_over("a_replay_is_asked_followed", &LINES).await else {
         return;
     };
-    let tab = page(&o, &turn(THIRD, "t-2")).await;
-    assert!(tab.contains(">Replay to here</a>"), "{tab}");
     let asks = shown(&o).await;
     holds(
         &asks,

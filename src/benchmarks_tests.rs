@@ -340,11 +340,7 @@ async fn a_game_that_is_over_is_looked_into() {
         let (_, second) = opened(&o, RUNS[0], "?message=2", false).await;
         let drawn = words(&second);
         assert_eq!(drawn.matches("Marked:").count(), 1, "{drawn}");
-        let offers = [
-            "Replay to here",
-            "Play on from here",
-            "The game does not go back.",
-        ];
+        let offers = ["Take this message again", "The game does not go back."];
         if !offered {
             lacks(&second, &offers);
             continue;
@@ -357,8 +353,7 @@ async fn a_game_that_is_over_is_looked_into() {
             assert!(link.contains("id=\""), "{link}");
         }
         let (_, first) = opened(&o, RUNS[0], "?message=1", false).await;
-        holds(&first, &offers[..1]);
-        lacks(&first, &offers[1..]);
+        holds(&first, &offers);
 
         sqlx::query("ALTER TABLE trace.run DISABLE TRIGGER USER")
             .execute(&o.rig.store().pool)
@@ -419,7 +414,7 @@ async fn a_second_game_and_a_played_on_one_are_read() {
         &page,
         &["This talk was played on from an earlier turn", answered],
     );
-    lacks(&page, &[turn, "Replay to here"]);
+    lacks(&page, &[turn, "Take this message again"]);
 }
 
 /// **A page follows its game, and one that is held stays**: it asks for itself

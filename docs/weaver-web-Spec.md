@@ -2571,7 +2571,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   every grant holder (2026-12-31): the data cycle (section 6.5), in the words
   "Its loop, tables and queries", and the agent's database (section 6.4), "Its
   rows, prompt and memory". The panes page is not linked. A turn is placed on
-  Talk (section 6.6), which the page's head links, and by no form here.
+  Talk (section 6.6), which the page's head links, and by no form here. The
+  head links the person's programs too (section 2.18), for whoever holds
+  `turn`.
 
   **A loop's save is a person's
   write on one agent, taken by a person holding `operator` on it** (the

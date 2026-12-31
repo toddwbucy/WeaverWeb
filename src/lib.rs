@@ -199,6 +199,9 @@ pub mod replay_stream;
 mod replay_stream_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod replay_under_tests;
+pub mod retention;
+#[cfg(all(test, feature = "passkeys"))]
+mod retention_tests;
 pub mod row_change;
 pub(crate) mod run_bytes;
 pub mod schema_file;

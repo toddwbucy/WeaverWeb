@@ -68,6 +68,7 @@ pub mod programs;
 pub mod prompt_record;
 pub mod read;
 pub mod replay_ask;
+pub mod retention;
 pub mod schema;
 pub mod schema_move;
 #[cfg(all(test, feature = "passkeys"))]

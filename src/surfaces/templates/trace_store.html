@@ -23,6 +23,7 @@
 {%- if paged %}
 <p class="note">These are older feeds. <a href="/agents/{{ agent_id }}/trace/store">The latest feeds</a></p>
 {%- endif %}
+{{ retention|safe }}
 {%- if feeds.is_empty() %}
 <section class="pane">
   <header><h2>Feeds</h2><span class="backing built">built</span><span class="source">the catch's catalog</span></header>

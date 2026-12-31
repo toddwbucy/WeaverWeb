@@ -721,6 +721,8 @@ struct StorePage {
     chrome: super::Chrome,
     agent_id: String,
     label: String,
+    /// "Data retention" ([`super::retention`]), empty on a page of older feeds.
+    retention: String,
     feeds: Vec<FeedView>,
     /// The page of older feeds, where any stands past these.
     older: Option<String>,
@@ -749,6 +751,8 @@ struct StorePage {
 #[derive(serde::Deserialize)]
 pub(super) struct StoreQuery {
     before: Option<String>,
+    /// The days that "Data retention" is asked about, not set by it.
+    days: Option<String>,
 }
 
 /// **The trace store's page** (Spec 7.11): the agent's latest
@@ -816,7 +820,19 @@ pub(super) async fn store_page(
         (Ok(admin), Ok(chrome)) => (admin, chrome),
         (Err(e), _) | (_, Err(e)) => return fault(e),
     };
+    let operator = roles.iter().any(|r| r == "operator");
+    let retention = match before {
+        Some(_) => Ok(String::new()),
+        None => super::retention::Pane::of(&store, seams, &row, operator, query.days.as_deref())
+            .await
+            .and_then(|pane| Ok(pane.render()?)),
+    };
+    let retention = match retention {
+        Ok(pane) => pane,
+        Err(e) => return fault(e),
+    };
     match (StorePage {
+        retention,
         here: "agents",
         who: session.name,
         admin,
@@ -827,7 +843,7 @@ pub(super) async fn store_page(
         older,
         paged: before.is_some(),
         before: before.map(|place| place.to_string()).unwrap_or_default(),
-        operator: roles.iter().any(|r| r == "operator"),
+        operator,
         trace_store: seams.cfg.trace_store.display().to_string(),
         authority_dir: seams.cfg.authority_dir.display().to_string(),
         dump_dir: crate::config::DUMP_DIR,

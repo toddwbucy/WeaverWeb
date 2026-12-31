@@ -162,7 +162,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let choose_seams = seams.clone();
     let grants_seams = seams.clone();
     let (on_full_seams, buffer_seams, store_seams) = (seams.clone(), seams.clone(), seams.clone());
-    let drop_seams = seams.clone();
+    let (drop_seams, days_seams) = (seams.clone(), seams.clone());
     let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
     let (cycle_seams, talk_seams) = (seams.clone(), seams.clone());
     let import_seams = seams.clone();
@@ -366,6 +366,20 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
                     async move {
                         let of = (&seams, &analysis);
                         super::trace_settings::drop_run(store, of, headers, agent, form).await
+                    }
+                },
+            ),
+        )
+        .route(
+            "/agents/{agent}/trace/retention",
+            post(
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      Form(form): Form<super::retention::DaysForm>| {
+                    let seams = days_seams.clone();
+                    async move {
+                        super::retention::change(store, &seams, headers, agent, form).await
                     }
                 },
             ),

@@ -70,6 +70,7 @@ pub mod programs;
 pub mod prompt_box;
 pub mod reading;
 pub mod record;
+pub mod retention;
 pub mod schema_edit;
 pub mod setup;
 #[cfg(feature = "passkeys")]

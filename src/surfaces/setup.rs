@@ -254,8 +254,7 @@ pub(crate) fn agent_rail(setup: &Setup) -> Vec<RailStep> {
 /// stands, the setup's box is paired, and the person holds a role on the
 /// register row the pairing wrote, since the data cycle and the database,
 /// as every page of the agent's, answer any other person as they answer an
-/// unknown agent (404). It gates the rail's link to the data cycle
-/// and Confirm's way on to the database. Confirm grants the confirming
+/// unknown agent (404). It gates the rail's link to the data cycle. Confirm grants the confirming
 /// admin `operator`; another admin may hold no role.
 async fn agent_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<bool> {
     let Some((agent, _)) = setup.paired.as_ref().filter(|_| setup.state == "confirmed") else {

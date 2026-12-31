@@ -43,8 +43,9 @@ pub const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 /// How often a writer the trace store refuses tries again.
 pub const RETRY: Duration = Duration::from_secs(5);
 /// **An `idle` this long after an ask again** was written after the
-/// service read the ask, since the service idles only after 5 seconds of
-/// quiet: one that names a line past the hole says the hole stands.
+/// service read the ask, since the service sends one after 250 milliseconds
+/// of quiet and then one every 5 seconds: one that names a line past the hole
+/// says the hole stands.
 pub const ASK_SETTLES: Duration = Duration::from_secs(6);
 /// How long a frame to admin-con's connection waits for room.
 pub const SEND_BOUND: Duration = Duration::from_secs(5);

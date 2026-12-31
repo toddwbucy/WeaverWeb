@@ -19,8 +19,8 @@ use crate::passkeys_tests::authenticator;
 use crate::play_on_tests::shows_as;
 use crate::traceview::parse_line;
 use crate::verbs_tests::{
-    Operated, SAID, answer, assert_fragment, close, dial_gate, no_frame, operated, operated_with,
-    records, send_hx, take_turn, take_verb,
+    Operated, SAID, answer, assert_fragment, close, dial_gate, dial_gate_naming, no_frame,
+    operated, operated_with, records, send_hx, take_names, take_turn, take_verb,
 };
 use crate::workbench_tests::drawn;
 
@@ -1499,4 +1499,75 @@ async fn a_message_goes_into_the_talk_that_its_page_showed() {
     let last = posted(&o, "turn", of(""));
     take_turn(&mut gate).await;
     last.abort();
+}
+
+/// **A message says who typed it, in which talk and for which run**, to a
+/// gate-con that takes the names and to no other (Spec 8). Where the page knew
+/// no run, the message names its person alone. Where the agent's own gate gives
+/// one back, since another run serves, it is told as one that this server did
+/// not send, and its words stay in the box; any other refusal is as before.
+///
+/// Perturbations: send the names to every gate-con; leave one of the three
+/// out; name a talk by the run's letters as they are; or show what the gate gave
+/// back as any refusal.
+#[tokio::test]
+async fn a_message_names_its_person_its_talk_and_its_run() {
+    const RUN: &str = "2026-12-31T12:00:00.000Z-karl-0000000000000001";
+    const TALK: &str = "2026-12-31T12.00.00.000Z-karl-0000000000000001";
+    let Some(mut o) = operated(&["show"]).await else {
+        return;
+    };
+    state_is(&o, "idle").await;
+    let of = |run: &str| form(&[("text", SAID), ("run", run)]);
+    let mut gate = dial_gate(&o).await;
+    loaded(&mut o, RUN, Value::Null).await;
+    let placed = posted(&o, "turn", of(RUN));
+    assert_eq!(take_names(&mut gate).await.1, [None, None, None]);
+    placed.abort();
+    gate.shut().await;
+
+    let mut gate = dial_gate_naming(&o).await;
+    let mine = Some(o.bea.clone());
+    let placed = posted(&o, "turn", of(""));
+    assert_eq!(take_names(&mut gate).await.1, [mine.clone(), None, None]);
+    placed.abort();
+    let named = [mine, Some(TALK.to_owned()), Some(RUN.to_owned())];
+    let gives = async |gate: &mut Connector, why: &str| {
+        let placed = posted(&o, "turn", of(RUN));
+        let (id, names) = take_names(gate).await;
+        assert_eq!(names, named);
+        let close = close("refused", None, Some(why), None);
+        gate_closes(gate, id, (RUN, "t-1"), close).await;
+        placed.await.unwrap()
+    };
+    let (status, _, body) = gives(&mut gate, "the context is full").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("the context is full"), "{body}");
+    // The first gate went with a turn on its way, which raised two of its own.
+    // A second refusal would raise this one's count, and add none beside it.
+    let refused = |alerts: &[crate::store::alerts::Alert]| -> Vec<(String, i32)> {
+        let failed = alerts.iter().filter(|a| a.kind == "failed");
+        failed.map(|a| (a.detail.clone(), a.occurrences)).collect()
+    };
+    let once = vec![("the context is full".to_owned(), 1)];
+    let raised = |alerts: &[_]| refused(alerts) == once;
+    crate::alerts_tests::wait_alerts(&o.rig, &o.karl, "the refusal's alert", raised).await;
+    let (status, _, body) = gives(&mut gate, "the line is meant for another run").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("is not known at this moment"), "{body}");
+    assert!(!body.contains("talk-run"), "the form keeps its own: {body}");
+
+    // Heard of by then, the run that serves is the page's next one.
+    let placed = posted(&o, "turn", of(RUN));
+    let (id, _) = take_names(&mut gate).await;
+    loaded(&mut o, "run-2", Value::Null).await;
+    let why = Some("the line is meant for another run");
+    let close = close("refused", None, why, None);
+    gate_closes(&mut gate, id, (RUN, "t-1"), close).await;
+    let (status, _, body) = placed.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("The agent was loaded again"), "{body}");
+    assert_eq!(run_of(&body), "run-2");
+    let raised = crate::alerts_tests::alerts(&o.rig, &o.karl).await;
+    assert_eq!(refused(&raised), once, "its page was told, and nobody else");
 }

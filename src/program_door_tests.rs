@@ -18,7 +18,8 @@ use crate::store::identity::digest;
 use crate::store::programs::{By, KEY_BEGINS, Key};
 use crate::surfaces::program_door::{Door, routes};
 use crate::verbs_tests::{
-    Operated, SAID, answer, ask, bea_asker, close, dial_gate, operated, take_turn, take_verb,
+    Operated, SAID, answer, ask, bea_asker, close, dial_gate, dial_gate_naming, operated,
+    take_names, take_turn, take_verb,
 };
 
 pub(crate) const RUN: &str = "2026-12-30T04:19:02.113Z-karl-0123456789abcdef";
@@ -964,4 +965,18 @@ async fn only_the_doors_own_routes_stand_outside_the_origin_check() {
             "{path}"
         );
     }
+}
+
+/// **A program's message says whose program it is, and its run** (Spec 8, 2.18).
+///
+/// Perturbation: leave out the run that the program named.
+#[tokio::test]
+async fn a_programs_message_names_its_owner_and_its_run() {
+    let Some(mut r) = rig(5).await else { return };
+    r.gate.shut().await;
+    r.gate = dial_gate_naming(&r.o).await;
+    let (status, said) = r.sends(1, RUN, SAID).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{said}");
+    let names = [r.o.bea.as_str(), &RUN.replace(':', "."), RUN].map(|name| Some(name.to_owned()));
+    assert_eq!(take_names(&mut r.gate).await.1, names);
 }

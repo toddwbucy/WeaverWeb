@@ -34,7 +34,9 @@ use crate::store::AgentId;
 use crate::store::play_mark::MarkRow;
 use crate::surfaces::holds_talk;
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, answer, dial_gate, operated_saying, records, take_turn};
+use crate::verbs_tests::{
+    Operated, answer, dial_gate, dial_gate_naming, operated_saying, records, take_turn,
+};
 
 const LINES: [&str; 4] = ["show", "replay", "unload", "load"];
 pub(crate) const NEW: &str = "And the basil, please?";
@@ -245,7 +247,7 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
     let Some(mut o) = talked("a_message_is_taken_anew", &over_a_save_point(), &BOTH).await else {
         return;
     };
-    let mut gate = dial_gate(&o).await;
+    let mut gate = dial_gate_naming(&o).await;
     let asks = shown(&o, &o.bea_session).await;
     holds(
         &asks,
@@ -285,7 +287,17 @@ async fn a_message_is_taken_anew_and_the_talk_goes_on() {
     for _ in 0..2 {
         shows(&mut o, stands(1, json!({"kind": "certified"}))).await;
     }
-    let (turn, text) = take_turn(&mut gate).await;
+    let frame = gate.recv().await;
+    let Some(ToClient::Turn {
+        id: turn,
+        text,
+        run,
+        ..
+    }) = frame
+    else {
+        panic!("expected its message, got {frame:?}");
+    };
+    assert_eq!(run, Some(format!("{THIRD}-play-on")), "for this talk alone");
     assert_eq!(text, NEW);
     let opened = until(&o, "Your message is sent done").await;
     holds(
@@ -586,9 +598,20 @@ fn stays_free(listener: &Listener, agent: &AgentId) -> bool {
 /// **A message that the agent refused is told on the page that sent it**, which
 /// reads on until the turn is closed.
 ///
-/// Perturbation: take it as sent once the gate has it.
+/// Perturbations: take it as sent once the gate has it, or say of one that was
+/// meant for another run that the agent refused it.
 #[tokio::test]
 async fn a_message_that_the_agent_refused_is_given_back() {
+    let other = "the line is meant for another run";
+    given_back(
+        "not_ready",
+        "The agent refused your message. It says: not_ready",
+    )
+    .await;
+    given_back(other, "The talk was ended before your message went").await;
+}
+
+async fn given_back(why: &str, told: &str) {
     let trace = over_a_save_point();
     let Some(mut o) = talked("a_message_that_the_agent_refused", &trace, &BOTH).await else {
         return;
@@ -607,16 +630,13 @@ async fn a_message_that_the_agent_refused_is_given_back() {
         turn: None,
         text: None,
         finish: None,
-        reason: Some("not_ready".into()),
+        reason: Some(why.into()),
         raw: json!({"kind": "refused"}),
     };
     let (close, error) = (Some(close), None);
     gate.send(FromClient::Turn { id, close, error }).await;
     let said = until(&o, "This is what you wrote:").await;
-    holds(
-        &said,
-        &["The agent refused your message. It says: not_ready", NEW],
-    );
+    holds(&said, &[told, NEW]);
 }
 
 /// **A program's world does not go back with the talk**, and a person is told

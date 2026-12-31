@@ -46,7 +46,7 @@
 //! could not be landed answers an error and never the outcome. So nothing
 //! is acknowledged that did not land and no lifecycle update is lost.
 
-use crate::adapters::gate::GateClose;
+use crate::adapters::gate::{GateClose, Request, request_line};
 use crate::alerting::{Alerts, Failure};
 #[cfg(test)]
 use crate::deadline::hold::{self, Point};
@@ -625,6 +625,10 @@ struct LiveConnection {
     /// hello stated [`capability::KEEP`], which admin-con states only where
     /// its service opened at the operator contract's version 14.
     keeps_points: bool,
+    /// **Whether this gate connection takes a turn's names** (Spec 8): its
+    /// hello stated [`capability::LINE_NAMES`], as each does that came with a
+    /// gate that takes them.
+    names: bool,
     /// **The replays' streams on their way over this connection** (Spec
     /// 7.16), gone with it.
     crossings: Crossings,
@@ -1472,6 +1476,46 @@ pub struct TurnText {
     shown: Option<String>,
 }
 
+/// **What the agent's gate says of a line that names a run which does not
+/// serve** (`weaver-gate-world-contract` section 2): no turn opened.
+const FOR_ANOTHER_RUN: &str = "the line is meant for another run";
+
+/// Whether the agent's gate gave a message back, since another run serves.
+pub(crate) fn for_another_run(close: &GateClose) -> bool {
+    close.kind == "refused" && close.reason.as_deref() == Some(FOR_ANOTHER_RUN)
+}
+
+/// **The name of a conversation, as the agent's memory keeps it** (Spec 8): a
+/// talk is one run, so it is the run's name in the letters that the gate's line
+/// takes, or its digest where that is too long.
+fn conversation_of(run: &str) -> String {
+    let plain = |c: char| match c {
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '_' | '-' => c,
+        _ => '.',
+    };
+    match run.len() {
+        1..=CONVERSATION_MOST => run.chars().map(plain).collect(),
+        _ => crate::link::admin_service::sha256_hex(run.as_bytes()),
+    }
+}
+
+/// The longest name of a conversation that the gate takes, and of a run.
+const CONVERSATION_MOST: usize = 64;
+const RUN_MOST: usize = 128;
+
+/// **Whether a turn's text fits the gate's line**, with the longest names that
+/// may go beside it, so that the answer is the same for every agent.
+pub(crate) fn fits_the_line(text: &str) -> bool {
+    let longest = |most| Some("x".repeat(most));
+    let request = Request {
+        text: text.to_owned(),
+        conversation: longest(CONVERSATION_MOST),
+        person: longest(CONVERSATION_MOST),
+        run: longest(RUN_MOST),
+    };
+    request_line(&request).is_ok()
+}
+
 /// **What the agent is in instead of the talk that a page showed.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OtherTalk {
@@ -1539,12 +1583,30 @@ impl TurnText {
         }
     }
 
-    /// **The first message of a talk that plays on**, by whoever keeps the
-    /// others waiting for it.
-    pub(crate) fn first(text: impl Into<String>, _waits: &FirstWaits) -> Self {
+    /// **The first message of a talk that plays on**, the talk of `run`, by
+    /// whoever keeps the others waiting for it.
+    pub(crate) fn first(text: impl Into<String>, run: Option<String>, _waits: &FirstWaits) -> Self {
         Self {
             first: true,
+            shown: run,
             ..Self::new(text)
+        }
+    }
+}
+
+impl TurnText {
+    /// **The frame, with the names of who asks and of the talk** (Spec 8):
+    /// `person` is given where gate-con takes names, and the other two where
+    /// the run is known that the message is meant for.
+    fn frame(self, id: u64, person: Option<&str>) -> ToClient {
+        let of = self.message.map(|message| message.run).or(self.shown);
+        let run = of.filter(|run| person.is_some() && run.len() <= RUN_MOST);
+        ToClient::Turn {
+            id,
+            text: self.text,
+            conversation: run.as_deref().map(conversation_of),
+            person: person.map(str::to_owned),
+            run,
         }
     }
 }
@@ -1820,8 +1882,9 @@ impl Act {
     }
 
     /// The act's frame: a verb names its person by `pe-` identity, a claim
-    /// the box never reads; a turn carries its text, which it alone does.
-    fn frame(self, id: u64, person_id: &str) -> ToClient {
+    /// the box never reads; a turn carries its text, which it alone does, and
+    /// its three names where gate-con takes them (`names`).
+    fn frame(self, id: u64, person_id: &str, names: bool) -> ToClient {
         match self {
             Act::Verb(verb) => ToClient::Verb {
                 id,
@@ -1830,7 +1893,7 @@ impl Act {
                     person_id: person_id.to_owned(),
                 },
             },
-            Act::Turn(TurnText { text, .. }) => ToClient::Turn { id, text },
+            Act::Turn(turn) => turn.frame(id, names.then_some(person_id)),
             Act::InstallLoop(LoopInstall {
                 sha256,
                 bytes,
@@ -3862,6 +3925,16 @@ impl Listener {
     /// that run's own `load` said it, none where none is known.
     pub(crate) fn run_loaded(&self, agent: &AgentId) -> Option<String> {
         self.inner.run_loaded(agent)
+    }
+
+    /// **What the agent is in instead of the talk of `shown`**, once its own
+    /// gate gave a message for that one back. Where the last word still names
+    /// that one, it is old, and nobody here knows.
+    pub(crate) fn other_talk(&self, agent: &AgentId, shown: Option<&str>) -> OtherTalk {
+        let run = self.inner.run_loaded(agent);
+        let is_in = |shown| self.inner.is_in(agent, run.as_deref(), shown);
+        let other = shown.and_then(|shown| is_in(shown).err());
+        other.unwrap_or(OtherTalk::NotKnown)
     }
 
     /// Whether that run takes messages now.
@@ -6309,10 +6382,11 @@ impl Inner {
                         conn.crossings.clone(),
                         conn.asks.clone(),
                         conn.fingerprint.clone(),
+                        conn.names,
                     )
                 })
         };
-        let Some((pending, crossings, asks, over)) = found else {
+        let Some((pending, crossings, asks, over, names)) = found else {
             return Err(VerbError::Lost);
         };
         unsent.pending = Some(pending.clone());
@@ -6333,7 +6407,7 @@ impl Inner {
         if let Act::HeldTurn(held, press) = &act {
             let (press, held) = (*press, held.clone());
             let named = (held.run(), held.turn());
-            let send = || drop(permit.send(act.frame(id, &asker.person_id)));
+            let send = || drop(permit.send(act.frame(id, &asker.person_id, names)));
             if !self.holds.sending(agent, named, held.answer(), press, send) {
                 return Err(VerbError::Overtaken);
             }
@@ -6360,7 +6434,7 @@ impl Inner {
                 let in_it = self.is_in(agent, named, shown);
                 in_it.map_err(VerbError::OtherTalk)?;
             }
-            permit.send(act.frame(id, &asker.person_id));
+            permit.send(act.frame(id, &asker.person_id, names));
             drop((runs, waits));
         } else {
             // **Nothing is owed under a replay's ask before it goes**, so one
@@ -6369,7 +6443,7 @@ impl Inner {
                 crossings.begin(id, ask);
             }
             self.sends(agent, verb, id, || {
-                drop(permit.send(act.frame(id, &asker.person_id)));
+                drop(permit.send(act.frame(id, &asker.person_id, names)));
             });
         }
         unsent.disarm();
@@ -8747,12 +8821,15 @@ impl Answer {
 impl TurnAnswer {
     /// **What the gate's answer raises** (Spec 2.14): nothing for a clean
     /// close, `answered` or `ended`; a failure for a `stopped` or `refused`
-    /// close, with the agent's reason, and for a fault proving the turn never reached
+    /// close, with the agent's reason, but not for a message that was meant
+    /// for another run, and for a fault proving the turn never reached
     /// the gate; an unknown outcome otherwise. Never the turn's text, which
     /// no answer carries.
     fn raised(&self) -> Option<Raised> {
         match self {
             TurnAnswer::Close(_) if self.audited() == Some(true) => None,
+            // As where this server itself keeps it back: its page is told.
+            TurnAnswer::Close(close) if for_another_run(close) => None,
             TurnAnswer::Close(close) => {
                 let reason_text = close.reason.clone().unwrap_or_default();
                 let reason = serde_json::json!({ "close": close.kind, "reason": reason_text });
@@ -10113,6 +10190,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::KEEP));
+    let names = plane == Plane::Gate
+        && capabilities
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|name| name == capability::LINE_NAMES));
     // **A transfer is asked only of an admin-con that states it takes one**
     // (Spec 8.3), and the reason it gives where it does not is kept only as
     // one of its known words.
@@ -10190,6 +10271,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         replays,
                         plays_on,
                         keeps_points,
+                        names,
                         crossings: crossings.clone(),
                         feeds,
                         takes_transfer,
@@ -12840,6 +12922,35 @@ impl Inner {
                 false
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod names_tests {
+    use super::*;
+
+    /// **A talk's name is one that the gate takes** (Spec 8), whatever the
+    /// run is called, and two runs have two.
+    ///
+    /// Perturbations: leave a character as it stands, or cut a long name.
+    ///
+    /// conforms: web-a-message-names-its-person-its-talk-and-its-run
+    #[test]
+    fn a_conversation_has_a_name_that_the_gate_takes() {
+        let most = "a".repeat(CONVERSATION_MOST);
+        for (run, name) in [
+            (
+                "2026-12-31T12:11:38.684Z-karl-9d",
+                "2026-12-31T12.11.38.684Z-karl-9d",
+            ),
+            ("a b/c\u{e9}", "a.b.c."),
+            (&most, &most),
+        ] {
+            assert_eq!(conversation_of(run), name);
+        }
+        let of = |last: &str| conversation_of(&format!("{most}{last}"));
+        assert_eq!(of("b").len(), CONVERSATION_MOST);
+        assert_ne!(of("b"), of("c"));
     }
 }
 

@@ -16,19 +16,22 @@ use super::analysis::Seams;
 use super::analysis_plan::NotReady;
 use super::analysis_replay::{Begin, hear, unread};
 use super::analysis_turn::Exchange;
-use crate::adapters::gate::request_line;
 use crate::analysis::Failed;
 use crate::conversations::Conversation;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::Plane;
 use crate::link::listener::{
     Act, Asker, FirstWaits, Listener, TurnError, TurnText, VerbError, fault_never_reached,
+    fits_the_line, for_another_run,
 };
 use crate::link::prompt_box::{SavePoints, SavePointsBack};
 use crate::link::register::CredentialState;
 use crate::replay_ask::{Named, Report, Seen, Sent, Words};
 use crate::replay_stream;
 use crate::store::{AgentId, Store};
+
+/// The talk that a first message was for is over.
+const ENDED_BEFORE: &str = "The talk was ended before your message went, so it was not sent.";
 
 /// What a person is told whose roles carry no message to the agent.
 pub(super) const NO_TURN: &str =
@@ -255,12 +258,11 @@ pub(super) fn is_the_one(
 pub(super) fn typed(words: &str, was: &Words) -> Result<Words, String> {
     let ends = |text: &str| text.replace("\r\n", "\n");
     let words = ends(words);
-    if words == ends(&was.0) || words == ends(&super::unshown::plain(&was.0)) {
-        return Ok(was.clone());
-    }
-    match request_line(&words) {
-        Ok(_) => Ok(Words(words)),
-        Err(_) => Err(
+    let same = words == ends(&was.0) || words == ends(&super::unshown::plain(&was.0));
+    let words = if same { was.0.clone() } else { words };
+    match fits_the_line(&words) {
+        true => Ok(Words(words)),
+        false => Err(
             "The message is longer than the agent's gate takes. Shorten it, and press again."
                 .to_owned(),
         ),
@@ -393,9 +395,7 @@ impl Begin {
             // **It is for this talk and for no other**, which may stand once
             // the gate is back.
             if !self.still(report) {
-                return Err(
-                    "The talk was ended before your message went, so it was not sent.".to_owned(),
-                );
+                return Err(ENDED_BEFORE.to_owned());
             }
             // The last word may be old, so the agent is asked once more.
             let gate = self.asker.connected(&self.agent, Plane::Gate);
@@ -420,16 +420,21 @@ impl Begin {
         let Some(admission) = self.asker.admit_ask(&self.by.person_id) else {
             return Err("This server takes no more asks at this moment, so your message was not sent. Send it on Talk.".to_owned());
         };
-        let act = Act::Turn(TurnText::first(words.0.clone(), &waits));
+        // It goes into this talk alone, and the agent's gate judges it once more.
+        let act = Act::Turn(TurnText::first(words.0.clone(), report.new_run(), &waits));
         let asked = self
             .asker
             .ask_as_person(admission, &self.by, &self.agent, act)
             .await;
-        let asked = asked.map_err(|e| format!("Your message was not sent: {e}."))?;
+        let asked = asked.map_err(|e| match e {
+            VerbError::OtherTalk(_) => ENDED_BEFORE.to_owned(),
+            e => format!("Your message was not sent: {e}."),
+        })?;
         // The answer may take minutes, and Talk shows it.
         step.send_replace(Sent::Given);
         drop(waits);
         match asked.close().await {
+            Ok(close) if for_another_run(&close) => Err(ENDED_BEFORE.to_owned()),
             Ok(close) if close.kind == "refused" => Err(format!(
                 "The agent refused your message. It says: {}",
                 close.reason.as_deref().unwrap_or("nothing more")

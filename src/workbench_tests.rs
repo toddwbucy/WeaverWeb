@@ -446,6 +446,38 @@ async fn every_workbench_step_has_one_main_button_at_its_foot() {
     one_main_button(&kept, "Model");
 }
 
+/// **"The agent so far" leads to what the appliance reported** (Spec 6.2,
+/// 6.6): every step of a paired setup links its Pair page there, which
+/// answers. The Pair step of a new agent, with no setup, links none.
+///
+/// Perturbation: name no setup to the panel, and no step links the page.
+#[tokio::test]
+async fn the_agent_so_far_links_what_the_appliance_reported() {
+    let Some((rig, reported, _cache)) = reporting_rig().await else {
+        return;
+    };
+    let s = rig.store();
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    const SAID: &str = "What the appliance reported</a>";
+    let first = drawn(&rig.app, "/workbench/make", &ada).await;
+    assert!(!first.contains(SAID), "{first}");
+    let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    let link = format!(r#"<a href="/pair/{setup}">{SAID}"#);
+    for step in ["model", "place", "build"] {
+        let page = drawn(
+            &rig.app,
+            &format!("/workbench/make/{setup}?step={step}"),
+            &ada,
+        )
+        .await;
+        assert_eq!(page.matches(&link).count(), 1, "{step}: {page}");
+    }
+    let page = drawn(&rig.app, &format!("/pair/{setup}"), &ada).await;
+    assert!(page.contains("The directories"), "{page}");
+}
+
 #[cfg(feature = "enrollment")]
 mod pairing {
     use axum::http::{StatusCode, header};

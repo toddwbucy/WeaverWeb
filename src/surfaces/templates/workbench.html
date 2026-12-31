@@ -57,7 +57,7 @@
   {%- endif %}
 </section>
 {%- if !side.is_empty() %}
-{% include "workbench_side.html" %}
+{% let reported = Some(setup_id) %}{% include "workbench_side.html" %}
 {%- endif %}
 </div>
 <div class="bench-foot" id="bench-foot">

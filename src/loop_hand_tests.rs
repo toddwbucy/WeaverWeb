@@ -670,6 +670,9 @@ async fn the_ask_path_refuses_a_write() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
+    let granted =
+        crate::host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
     let answering = drafts.clone();
     let fake = Fake::start(move |line| answering.answer(line)).await;
     let app = o

@@ -45,7 +45,7 @@
           <button type="submit">Enable</button>
         </form>
         {% endif %}
-        {% if !row.listed.holds_passkey %}
+        {% if row.listed.enabled && !row.listed.holds_passkey %}
         <form method="post" action="/admin/persons/token">
           <input type="hidden" name="person" value="{{ row.listed.person_id }}">
           <button type="submit">Issue a token</button>
@@ -58,7 +58,7 @@
     </tbody>
   </table>
   </div>
-  <footer>Disabling a person revokes their outstanding token and ends their sessions. A token is issued only to a person holding no passkey.</footer>
+  <footer>Disabling a person revokes their outstanding token and ends their sessions. A token is issued only to an enabled person holding no passkey.</footer>
 </section>
 <section class="pane">
   <header><h2>Enroll a person</h2><span class="backing built">built</span></header>

@@ -483,6 +483,79 @@ async fn a_disable_revokes_the_outstanding_token() {
     );
 }
 
+/// **A disabled person is issued no token, and an enable revokes one that
+/// stands** (Spec 2.13): the page offers them none, an admin's post is
+/// refused with nothing issued, and a token of either kind that stands all
+/// the same, as an older server may have issued one, ends `revoked` in
+/// the enable's write.
+///
+/// Perturbations (measured 2026-12-31): issue it whether the person is
+/// enabled or not, and the post answers 200; revoke at the disable alone,
+/// and both tokens stand after the enable.
+#[tokio::test]
+async fn a_disabled_person_is_issued_no_token_and_an_enable_revokes_one() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let (_, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let (bea, _) = person_with_token(s, "bea").await;
+    let live = async || -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM enrollment_token WHERE person_id = $1 \
+             AND ended_at IS NULL), (SELECT count(*) FROM sign_in_token WHERE person_id = $1 \
+             AND ended_at IS NULL)",
+        )
+        .bind(&bea)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+    };
+    let offers = "action=\"/admin/persons/token\"";
+    let (_, _, page) = send_as(&app, "GET", "/admin/persons", None, &session).await;
+    assert!(page.contains(offers), "{page}");
+
+    let v = version(s, &bea).await;
+    let asked = form(&[("person", &bea), ("version", &v)]);
+    let (status, _, answer) = send_as(
+        &app,
+        "POST",
+        "/admin/persons/disable",
+        Some(asked),
+        &session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    let (_, _, page) = send_as(&app, "GET", "/admin/persons", None, &session).await;
+    assert!(!page.contains(offers), "{page}");
+    let asked = form(&[("person", &bea)]);
+    let (status, _, answer) =
+        send_as(&app, "POST", "/admin/persons/token", Some(asked), &session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert!(answer.contains("issued no token"), "{answer}");
+    assert_eq!(live().await, (0, 0));
+
+    for (table, digest) in [("enrollment_token", "c"), ("sign_in_token", "d")] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {table} (token_digest, person_id, expires_at) \
+             VALUES (repeat('{digest}', 64), $1, now() + interval '30 minutes')"
+        )))
+        .bind(&bea)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    }
+    assert_eq!(live().await, (1, 1));
+    let v = version(s, &bea).await;
+    let asked = form(&[("person", &bea), ("version", &v)]);
+    let (status, _, answer) =
+        send_as(&app, "POST", "/admin/persons/enable", Some(asked), &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert!(enabled(s, &bea).await);
+    assert_eq!(live().await, (0, 0), "a token crossed the enable");
+}
+
 /// **Each refusal, nothing written**: a taken name in case and width
 /// variants at enrollment and at rename, an identity-shaped name, a token
 /// for a person holding a passkey, a stale version, and an admin's write to

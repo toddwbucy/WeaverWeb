@@ -459,8 +459,6 @@ async fn one_turn() -> Option<(crate::claude_code_tests::Rig, AgentId, String, S
     let turns = Turns::new();
     let (rig, karl) = rigged(&turns).await?;
     let (ada, session) = rig.admin("ada").await;
-    let granted = host::grant_add(rig.store(), &ada, "operator", Some(karl.as_str()), None).await;
-    assert!(granted.ok, "{}", granted.value);
     let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
     assert_eq!(status, StatusCode::OK);
     ended(rig.store(), 1).await;
@@ -655,8 +653,6 @@ async fn a_confirmed_changes_draft_names_the_person_who_confirmed_it() {
     };
     let s = rig.store().clone();
     let (bo, _) = rig.admin("bo").await;
-    let granted = host::grant_add(&s, &bo, "operator", Some(karl.as_str()), None).await;
-    assert!(granted.ok, "{}", granted.value);
     let (notes, _) = declare(&s, &ada, &karl, "notes", Shape::Text).await;
     // Made over a version not the head, so it is held.
     let FromClaude::Held(held) =

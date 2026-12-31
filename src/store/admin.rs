@@ -40,6 +40,8 @@ pub enum Refusal {
     SignsInByToken,
     /// The write would leave no enabled person holding a live admin grant.
     LastAdmin,
+    /// A disabled person is issued no token (Spec 2.13).
+    Disabled,
     /// The person is already in the state asked for.
     Already,
     /// No such grant.
@@ -189,6 +191,10 @@ impl std::fmt::Display for Refusal {
             Refusal::LastAdmin => write!(
                 f,
                 "this would leave no enabled person holding the admin grant"
+            ),
+            Refusal::Disabled => write!(
+                f,
+                "this person is disabled, and a disabled person is issued no token; enable them first"
             ),
             Refusal::Already => write!(f, "the person is already so"),
             Refusal::NoSuchGrant => write!(f, "no such grant"),
@@ -486,6 +492,9 @@ impl Store {
         let Some(name) = name else {
             return Ok(Err(Refusal::NoSuchPerson));
         };
+        if enabled(&mut tx, person).await? != Some(true) {
+            return Ok(Err(Refusal::Disabled));
+        }
         if identity::holds_passkey(&mut tx, person).await? {
             return Ok(Err(Refusal::HoldsPasskey));
         }
@@ -531,16 +540,7 @@ impl Store {
         if !set_enabled(&mut tx, person, version, false, admin).await? {
             return Ok(Err(Refusal::Stale));
         }
-        sqlx::query(
-            "UPDATE enrollment_token SET ended_at = now(), ended = 'revoked' \
-             WHERE person_id = $1 AND ended_at IS NULL",
-        )
-        .bind(person)
-        .execute(&mut *tx)
-        .await?;
-        // **And their sign-in token** (Spec 2.13), so one printed before the
-        // disable never opens a session after an enable.
-        identity::end_sign_in_token(&mut tx, person, "revoked").await?;
+        revoke_tokens(&mut tx, person).await?;
         identity::end_sessions(&mut tx, person).await?;
         commit_with_outcome(tx, "person disable", self, first).await?;
         Ok(Ok(()))
@@ -569,6 +569,9 @@ impl Store {
         if !set_enabled(&mut tx, person, version, true, admin).await? {
             return Ok(Err(Refusal::Stale));
         }
+        // **And with no token** (Spec 2.13): one that stands was issued while
+        // the person was disabled, and the enable makes it usable to nobody.
+        revoke_tokens(&mut tx, person).await?;
         // **A person enabled begins with no session** (Spec 2.8): one whose
         // disable was written before it closed any may hold an open row.
         identity::end_sessions(&mut tx, person).await?;
@@ -647,6 +650,20 @@ async fn admins_besides(tx: &mut Transaction<'_, Postgres>, person: &str) -> any
     .bind(person)
     .fetch_one(&mut **tx)
     .await?)
+}
+
+/// **Every token of the person's that stands is revoked**, the one that
+/// enrolls a passkey and the one that signs in (Spec 2.13), at a disable and
+/// at an enable, so neither crosses from one state to the other.
+async fn revoke_tokens(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE enrollment_token SET ended_at = now(), ended = 'revoked' \
+         WHERE person_id = $1 AND ended_at IS NULL",
+    )
+    .bind(person)
+    .execute(&mut **tx)
+    .await?;
+    identity::end_sign_in_token(tx, person, "revoked").await
 }
 
 /// The person's state set at the version read, authored by the admin.

@@ -5,10 +5,11 @@
 //! dialed; its `ok` outcome commits with a `send`'s run. **No row holds the
 //! credential's value**: a `credential_set` keeps its kind and its size.
 
-use crate::store::Store;
+use crate::store::access::verbs_granted_in;
 use crate::store::admin::{Refusal, authorized};
 use crate::store::claude_conversation::TurnRow;
 use crate::store::commit::commit_with_outcome;
+use crate::store::{AgentId, Store};
 
 /// **An ask's row**, beside its word: what it carried, measured, and for a
 /// `send` its message whole.
@@ -63,7 +64,8 @@ pub fn is_run_id(run: &str) -> bool {
 
 impl Store {
     /// **The ask's row, in the identity transaction that re-checks the
-    /// admin's grant** (Spec 2.13, 2.16), after its first record and before
+    /// admin's grant, and their grant on `agent` where the ask is of one**
+    /// (Spec 2.13, 2.16), after its first record and before
     /// the service is dialed: a session closed or a grant gone since the
     /// gate refuses it, nothing written. Its COMMIT is the step's last
     /// statement under the write's bound (`deadline::commit_sent`): the
@@ -75,15 +77,17 @@ impl Store {
         first: &str,
         ask_id: &str,
         row: &AskRow,
+        agent: Option<&AgentId>,
     ) -> anyhow::Result<Result<(), Refusal>> {
         let mut tx = self.identity_transaction().await?;
         if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
             return Ok(Err(refusal));
         }
-        // The agent is recorded as the register holds it, none where it
-        // holds none: a read or a test from the ask's path may name any
-        // agent of the shape, and the service answers it. A write's agent
-        // is resolved first, and its check (`0071`) refuses none.
+        if let Some(agent) = agent
+            && verbs_granted_in(&mut tx, admin, agent).await?.is_none()
+        {
+            return Ok(Err(Refusal::NoSuchAgent));
+        }
         sqlx::query(
             "INSERT INTO claude_ask (ask_id, first_record, person_id, ask, message, \
              context_items, context_bytes, run_id, path, draft, credential_kind, value_bytes, \
@@ -113,6 +117,21 @@ impl Store {
         crate::deadline::commit_sent();
         tx.commit().await?;
         Ok(Ok(()))
+    }
+
+    /// **The agent whose turn `run` is**, none where it is no agent's: a
+    /// send from the panel, or a run this server never kept.
+    pub async fn claude_agent_of_run(&self, run: &str) -> anyhow::Result<Option<AgentId>> {
+        let agent: Option<String> = sqlx::query_scalar(
+            "SELECT c.agent_id::text FROM claude_turn t \
+             JOIN claude_conversation c USING (conversation_id) WHERE t.run_id = $1",
+        )
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await?;
+        agent
+            .map(|agent| agent.parse().map_err(|e: String| anyhow::anyhow!(e)))
+            .transpose()
     }
 
     /// **The ask's `ok` outcome**, and with it the run a `send` was

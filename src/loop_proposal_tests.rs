@@ -39,6 +39,8 @@ async fn drawing(files: Vec<&'static str>) -> Option<Drawing> {
     let claude = Fake::start(move |line| turns.answer(line)).await;
     let wire_test = Fake::start(|_| json!({"missing": {"missing": []}}).to_string()).await;
     let store = o.rig.store().clone();
+    let granted = crate::host::grant_add(&store, &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
     let surface = o.rig.app.clone().merge(gate::guard(
         crate::surfaces::script_policy(routes(Seams {
             policy: policy(),

@@ -113,6 +113,23 @@ pub async fn bootstrap(
     with_landed_outcome(store, first, answer, unknown).await
 }
 
+/// **A disabled person is issued nothing** (Spec 2.13): read in the write's
+/// own transaction, under the exclusion, by every command that issues a
+/// token.
+async fn still_enabled(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    person: &str,
+) -> anyhow::Result<()> {
+    let enabled: bool = sqlx::query_scalar("SELECT enabled FROM person WHERE person_id = $1")
+        .bind(person)
+        .fetch_one(&mut **tx)
+        .await?;
+    if !enabled {
+        anyhow::bail!("{person} is disabled, and a disabled person is issued nothing");
+    }
+    Ok(())
+}
+
 /// `person token <person>`: **an enrollment token for a person holding no
 /// passkey**, refused otherwise, since a token never replaces a credential
 /// (Spec 2.13). The person's earlier live token ends.
@@ -138,13 +155,7 @@ pub async fn token(
     };
     let answer = async {
         let mut tx = store.identity_transaction().await?;
-        let enabled: bool = sqlx::query_scalar("SELECT enabled FROM person WHERE person_id = $1")
-            .bind(&person.person_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if !enabled {
-            anyhow::bail!("{} is disabled, and a disabled person is issued nothing", person.person_id);
-        }
+        still_enabled(&mut tx, &person.person_id).await?;
         if identity::holds_passkey(&mut tx, &person.person_id).await? {
             anyhow::bail!(
                 "{} holds a passkey, and a token never replaces a credential; the host reset clears them first",
@@ -212,16 +223,7 @@ pub async fn sign_in_token(
     };
     let answer = async {
         let mut tx = store.identity_transaction().await?;
-        let enabled: bool = sqlx::query_scalar("SELECT enabled FROM person WHERE person_id = $1")
-            .bind(&person.person_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if !enabled {
-            anyhow::bail!(
-                "{} is disabled, and a disabled person is issued nothing",
-                person.person_id
-            );
-        }
+        still_enabled(&mut tx, &person.person_id).await?;
         // **The person's live enrollment token is revoked** (Spec 2.13), so
         // one an admin issued before cannot enroll their authenticator onto
         // a person who now signs in by token.
@@ -279,6 +281,7 @@ pub async fn reset(
     };
     let answer = async {
         let mut tx = store.identity_transaction().await?;
+        still_enabled(&mut tx, &person.person_id).await?;
         // **The sessions first**: their end takes the person's row and then
         // the passkeys go, the order an opening takes the two in.
         let ended = identity::end_sessions(&mut tx, &person.person_id).await?;

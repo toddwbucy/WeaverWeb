@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use super::analysis::Seams;
 use super::analysis_plan;
-use super::analysis_play_on::{self, NO_TURN};
+use super::analysis_play_on::{self, Kept, NO_TURN};
 use super::analysis_replay::{
     Begin, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered, unread,
 };
@@ -221,10 +221,12 @@ impl Page {
             Err(answer) => return answer,
         };
         self.hear(&id, HEARD, true).await;
+        let told = refused.as_ref().map(|(_, why)| why.as_str());
         let read = async {
             let admin = store.is_admin(&session.person_id).await?;
             let chrome = super::Chrome::for_agent(&store, &session.person_id, &agent).await?;
-            let (row, view) = self.view(&store, &session.person_id, &id, &ask).await?;
+            let by = Asker::session(session.session_id, session.person_id.clone());
+            let (row, view) = self.view(&store, &by, told, &id, &ask).await?;
             Ok::<_, anyhow::Error>((admin, chrome, row, view))
         };
         let (admin, chrome, row, view) = match read.await {
@@ -270,7 +272,8 @@ impl Page {
             Err(answer) => return answer,
         };
         self.hear(&id, HEARD_AGAIN, false).await;
-        let view = match self.view(&store, &session.person_id, &id, &ask).await {
+        let by = Asker::session(session.session_id, session.person_id);
+        let view = match self.view(&store, &by, None, &id, &ask).await {
             Ok((_, view)) => view,
             Err(e) => return fault(e),
         };
@@ -452,13 +455,16 @@ impl Page {
         self.seen(id).map_or(Named::None, |seen| seen.replay)
     }
 
+    /// The page for `by`, who was just `told` why a press was not taken.
     async fn view(
         &self,
         store: &Store,
-        person: &str,
+        by: &Asker,
+        told: Option<&str>,
         id: &AgentId,
         ask: &Ask,
     ) -> anyhow::Result<(Agent, View)> {
+        let person = by.person_id.as_str();
         let row = store.agent(id).await?;
         let row = row.ok_or_else(|| anyhow::anyhow!("an agent with a grant has no row"))?;
         let granted = store.verbs_on(person, id).await?;
@@ -501,7 +507,7 @@ impl Page {
             view
         } else {
             let mut view = self
-                .question(store, &granted, &row, (id, person), ask, report.as_ref())
+                .question(store, &granted, &row, (by, told), ask, report.as_ref())
                 .await?;
             // **The load after a replay is told until the agent stands
             // otherwise**, a failure to everyone and a success on its own page.
@@ -585,10 +591,11 @@ impl Page {
         store: &Store,
         granted: &BTreeSet<String>,
         row: &Agent,
-        (id, person): (&AgentId, &str),
+        (by, told): (&Asker, Option<&str>),
         ask: &Ask,
         report: Option<&Report>,
     ) -> anyhow::Result<View> {
+        let (id, person) = (&row.agent_id, by.person_id.as_str());
         let mut view = View::empty();
         let runs = runs(row);
         if row.load_state.as_deref() == Some("unloaded") {
@@ -623,7 +630,7 @@ impl Page {
             view.steps = steps(Some(report), &Named::None);
         }
         let conversation = conversations::called(store, id, std::slice::from_ref(run)).await?;
-        let held = match conversation.first() {
+        let mut held = match conversation.first() {
             _ if !granted.contains("replay") => Some(NOT_YOURS.to_owned()),
             _ if runs && !granted.contains("unload") => Some(NO_UNLOAD.to_owned()),
             _ if ask.on.is_some() && !granted.contains("turn") => Some(NO_TURN.to_owned()),
@@ -642,6 +649,29 @@ impl Page {
                 }
             }
         };
+        // **A talk whose save point is gone is not offered**, and where that is
+        // not known the page says so. This is asked once for each time that the
+        // question is drawn, since a page that shows it is not read again.
+        if let (Some(_), None, Some(conversation)) = (&ask.on, &held, conversation.first()) {
+            let kept = match told.and_then(analysis_play_on::gone) {
+                Some(why) => Kept::Gone(why),
+                None => {
+                    let within = analysis_play_on::PAGE_WAITS;
+                    analysis_play_on::kept(store, &self.asker, by, id, conversation, within).await
+                }
+            };
+            // The agent itself may have refused the last press for it.
+            let refused = report.filter(of_ask).is_some_and(|report| {
+                matches!(&*report.step.borrow(), Step::Came(_, Came::Refused(why))
+                    if why == analysis_play_on::REFUSED_FOR_IT)
+            });
+            match kept {
+                Kept::Stands => {}
+                Kept::NotKnown if refused => held = Some(analysis_play_on::GONE.to_owned()),
+                Kept::Gone(why) => held = Some(why.to_owned()),
+                Kept::NotKnown => view.said.push(analysis_play_on::not_known(runs)),
+            }
+        }
         if ask.on.is_some() {
             // What was typed stands in the box though the press was refused,
             // and so does what was not sent.

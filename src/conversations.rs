@@ -66,6 +66,11 @@ impl Conversation {
         self.row.facts.load_line.is_some() && self.row.facts.from_save_point.is_none()
     }
 
+    /// The digest of the save point that it began on, where its row holds one.
+    pub(crate) fn began_on(&self) -> Option<&str> {
+        self.row.facts.from_save_point.as_deref()
+    }
+
     /// Its `load` stands on no row, so neither of the two is known by it.
     pub(crate) fn beginning_not_read(&self) -> bool {
         self.row.facts.load_line.is_none()

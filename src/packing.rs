@@ -6,9 +6,9 @@
 //! after any step leaves what the next [`go_on`] finishes or takes back, and
 //! the loose files stand until seven days after the seal ([`free`]).
 //!
-//! Nothing begins a pack yet but the tests: the choice of the runs is an act of
-//! its own. What goes on with one, and looks after those that stand, is the
-//! server's own work ([`crate::pack_job`]). [`Keeper`] is the ask of admin
+//! Which runs a pack holds, and when it begins, is [`crate::pack_ahead`]'s. What
+//! begins one, goes on with it and looks after those that stand is the server's
+//! own work ([`crate::pack_job`]). [`Keeper`] is the ask of admin
 //! ([`crate::link::keeping`]).
 //!
 //! What is read here is a trace's text, which enters no log line, no error and
@@ -70,6 +70,18 @@ pub trait Keeper: Send + Sync {
         digest: &'a str,
         pack_id: &'a str,
     ) -> BoxFuture<'a, Kept>;
+
+    /// **Whether the agent can be asked for such a mark now**: it is connected,
+    /// and its admin takes the ask.
+    fn able(&self, _agent: &AgentId) -> bool {
+        true
+    }
+
+    /// **The agent is asked for its list of save points**, which the store then
+    /// holds. Answers whether it came.
+    fn list<'a>(&'a self, _agent: &'a AgentId) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
 
     /// **The mark of a pack that was deleted is taken off** (step 4 of a
     /// deletion). Answers whether it is off, as it is where none stood.

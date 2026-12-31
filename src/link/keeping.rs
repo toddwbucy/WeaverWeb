@@ -259,6 +259,14 @@ impl Keeper for Listener {
         })
     }
 
+    fn able(&self, agent: &AgentId) -> bool {
+        self.takes_keeps(agent) == Some(true)
+    }
+
+    fn list<'a>(&'a self, agent: &'a AgentId) -> BoxFuture<'a, bool> {
+        Box::pin(async { self.list_for_packs(agent).await.is_some() })
+    }
+
     fn let_go<'a>(
         &'a self,
         agent: &'a AgentId,

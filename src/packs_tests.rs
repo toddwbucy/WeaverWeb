@@ -227,7 +227,8 @@ fn field<'a>(page: &'a str, name: &str) -> &'a str {
 /// Perturbations: in `packs::delete`, delete at the first post; or take a word
 /// that the person was not shown. In `Store::delete_pack`, ask for no grant
 /// again: `first_step` then goes through for a person who lost theirs; or leave
-/// the closed feed's own file. In `remove_dropped`, leave the loose files.
+/// the closed feed's own file. In `remove_dropped`, leave the loose files. In
+/// `Line::of`, look at no retired agent: the page then says it is asked.
 ///
 /// conforms: web-a-pack-is-deleted-whole-by-a-person
 #[tokio::test]
@@ -317,6 +318,19 @@ async fn a_pack_is_deleted_once_its_person_was_told() {
     assert!(!page.contains("/trace/pack\""), "{page}");
     let (status, _) = p.delete(&o.bea_session, &told).await;
     assert_eq!(status, StatusCode::CONFLICT);
+
+    // Nothing is asked of an agent that is retired.
+    let states = async |state: &str| {
+        let set = "UPDATE agent SET admin_state = $1, gate_state = $1, \
+                   admin_state_at = now(), gate_state_at = now()";
+        let set = sqlx::query(set).bind(state);
+        set.execute(&store.pool).await.unwrap();
+    };
+    states("revoked").await;
+    let retired = p.page(&o.bea_session).await;
+    assert!(retired.contains("deleted by bea at "), "{retired}");
+    assert!(!retired.contains("asks it to let go"), "{retired}");
+    states("live").await;
 
     // Step 4: the mark at the agent goes once, when the agent says so.
     let (away, there) = (Agent::that(Kept::Away), Agent::that(Kept::Stands));

@@ -1118,6 +1118,7 @@ async fn a_run_in_a_pack_is_not_dropped_by_itself() {
         before: None,
         runs: &[(B1.to_owned(), 2)],
         record: &record,
+        set_record: None,
     };
     assert_eq!(s.begin_pack(&new).await.unwrap(), Ok(1));
     let file = dir.path().join(&o.karl).join(B1).join("run-2.ndjson");

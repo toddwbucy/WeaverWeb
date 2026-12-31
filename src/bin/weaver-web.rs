@@ -502,6 +502,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         alerts: link.alerts().clone(),
         stopping: link.windows().stopping(),
         silent: Default::default(),
+        vain: Default::default(),
     };
     tokio::spawn(packs.run());
 

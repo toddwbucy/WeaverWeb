@@ -1,11 +1,11 @@
 //! conforms: web-the-packs-are-looked-after-behind-the-catch
 //!
 //! **The server's own work at the packs** (Spec 7.13): one task for every
-//! agent, one pack at a time, at the start and every ten minutes. It goes on
-//! with a pack that is being made, takes off the marks of packs that are gone,
-//! removes a pack's loose files seven days after its seal, and reads one whole
-//! pack an hour against its SHA-256. **It begins no pack**: that is the
-//! choice's, which waits for a ruling of the operator's.
+//! agent, one pack at a time, at the start and every ten minutes. It marks the
+//! save point of each agent's next pack ahead and begins that pack
+//! ([`crate::pack_ahead`]), goes on with a pack that is being made, takes off
+//! the marks of packs that are gone, removes a pack's loose files seven days
+//! after its seal, and reads one whole pack an hour against its SHA-256.
 //!
 //! The catch never waits for it, and it stops when the server stops. A fault
 //! at one pack is a line of the log, and the others are looked at.
@@ -20,6 +20,7 @@ use futures::future::BoxFuture;
 use tokio::sync::watch;
 
 use crate::alerting::Alerts;
+use crate::pack_ahead::{self, Ahead};
 use crate::packing::{self, Found, Keeper, Kept, LOOSE_STAY, Made, Pace};
 use crate::store::pack::{PackRow, PackState};
 use crate::store::{AgentId, Store};
@@ -45,6 +46,8 @@ pub struct Job {
     pub stopping: watch::Receiver<bool>,
     /// The packs whose mark was asked for in vain, and since when.
     pub silent: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// The agents that were asked in vain for their list, and when.
+    pub vain: Mutex<HashMap<String, DateTime<Utc>>>,
 }
 
 /// The agent's admin, whose silence is an answer once it lasted a day.
@@ -108,6 +111,7 @@ impl Job {
 
     /// **One turn**, as at `now`.
     pub(crate) async fn turn(&self, now: DateTime<Utc>, pace: Pace) {
+        self.ahead(now).await;
         let rows = match self.store.packs_to_do().await {
             Ok(rows) => rows,
             Err(e) => return tracing::error!("the packs could not be read: {e:#}"),
@@ -141,9 +145,51 @@ impl Job {
         }
     }
 
+    /// **What each agent's next pack is to be**, before the packs themselves, so
+    /// one that begins here is gone on with in the same turn. A fault at one
+    /// agent is a line of the log.
+    async fn ahead(&self, now: DateTime<Utc>) {
+        let agents = match self.store.agents_to_pack().await {
+            Ok(agents) => agents,
+            Err(e) => return tracing::error!("the agents to pack could not be read: {e:#}"),
+        };
+        for agent in &agents {
+            if *self.stopping.borrow() {
+                return;
+            }
+            let dir = &self.dir;
+            let room = match pack_ahead::room(dir) {
+                Ok(room) => room,
+                Err(e) => return tracing::error!("the trace store's free space: {e}"),
+            };
+            let (store, keeper) = (&self.store, &*self.keeper);
+            let ahead = Ahead {
+                store,
+                dir,
+                keeper,
+                now,
+                room,
+                vain: &self.vain,
+            };
+            if let Err(e) = ahead.turn(agent).await {
+                tracing::error!("{agent}: the choice of the next pack: {e:#}");
+            }
+        }
+    }
+
     /// Whether the agent let go of the mark of a pack that is gone.
     async fn unmarks(&self, row: &PackRow) -> bool {
-        match packing::unmark(&self.store, &*self.keeper, row).await {
+        let off = async {
+            // One that is retired is never asked again.
+            let agent = row.agent_id.parse::<AgentId>();
+            if let Ok(agent) = agent
+                && pack_ahead::retired(&self.store, &agent).await?
+            {
+                return self.store.pack_mark_off(&row.pack_id).await;
+            }
+            packing::unmark(&self.store, &*self.keeper, row).await
+        };
+        match off.await {
             Ok(off) => off,
             Err(e) => {
                 tracing::error!("{}: the mark of {}: {e:#}", row.agent_id, row.pack_id);

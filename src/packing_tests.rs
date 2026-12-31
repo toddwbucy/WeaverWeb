@@ -105,6 +105,7 @@ pub(crate) async fn pack_runs(
         before: None,
         runs,
         record: &record,
+        set_record: None,
     };
     assert!(store.begin_pack(&new).await.unwrap().is_ok());
     let (keeper, going) = (Agent::that(Kept::Stands), watch::channel(false).0);
@@ -200,6 +201,7 @@ impl Rig {
             before: None,
             runs,
             record: &record,
+            set_record: None,
         };
         let begun = store.begin_pack(&new).await.unwrap();
         (pack_id, begun)
@@ -1035,6 +1037,7 @@ fn job_of(rig: &Rig, agent: Agent, alerts: &Alerts) -> Job {
         alerts: alerts.clone(),
         stopping: rig.going.subscribe(),
         silent: Default::default(),
+        vain: Default::default(),
     }
 }
 

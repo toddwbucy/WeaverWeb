@@ -52,7 +52,7 @@ struct Line {
 }
 
 impl Line {
-    fn of(pack: PackShown) -> Line {
+    fn of(pack: PackShown, retired: bool) -> Line {
         let row = &pack.row;
         let by = pack.deleted_by.as_deref().unwrap_or("a person");
         let says = match (row.state, &row.deletion) {
@@ -67,6 +67,8 @@ impl Line {
             (PackState::Deleted, Some(d)) => {
                 let kept = match row.mark_off {
                     Some(_) => "",
+                    // Nothing is asked of one that is retired.
+                    None if retired => "",
                     None => {
                         " The agent still keeps its save point. Weaver Web asks it to let go of that, until it answers."
                     }
@@ -105,11 +107,15 @@ impl Pane {
         operator: bool,
     ) -> anyhow::Result<Option<Pane>> {
         let (packs, every) = store.packs_shown(id, SHOWN).await?;
+        let retired = crate::pack_ahead::retired(store, id).await?;
         Ok((every > 0).then(|| Pane {
             agent_id: id.as_str().to_owned(),
             operator,
             more: every - packs.len() as u64,
-            packs: packs.into_iter().map(Line::of).collect(),
+            packs: packs
+                .into_iter()
+                .map(|pack| Line::of(pack, retired))
+                .collect(),
         }))
     }
 }

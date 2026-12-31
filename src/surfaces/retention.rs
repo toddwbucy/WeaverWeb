@@ -7,18 +7,21 @@
 //!
 //! conforms: web-the-days-before-a-pack-are-an-operators
 
-use std::path::PathBuf;
-
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
 
 use crate::link::listener::Listener;
 use crate::link::register::{Agent, CredentialState};
-use crate::retention::{Choice, Why, choose};
-use crate::run_bytes::loose_length;
+use crate::pack_ahead::{A_DAY, due, needs, room, runs};
+use crate::retention::{
+    Choice, Next, Run, Why, can_end, choose_to, made_since, on_its_line, sealed_by,
+};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::is_agent_id;
+use crate::store::mark_ahead::AheadRow;
+use crate::store::pack::{PackRow, PackState};
 use crate::store::retention::{self, Retention};
 use crate::store::trace_setting::Changed;
 use crate::store::{AgentId, Store};
@@ -74,6 +77,8 @@ pub(super) struct Pane {
     asked: Option<(u32, String)>,
     /// What the next pack holds, by the days asked for or set.
     first: String,
+    /// The save point that the next pack is to end at, and what is said of it.
+    ahead: Vec<String>,
     /// How many runs are too young or have not ended.
     young: String,
     left: Vec<(String, String)>,
@@ -154,11 +159,71 @@ impl Pane {
         let days = set.as_ref().and_then(|set| set.days);
         let wanted = asked.map(days_of);
         let by = wanted.unwrap_or(days);
-        let choice = match by {
-            Some(by) => choice(store, seams.cfg.trace_store.clone(), id, by).await?,
-            None => Choice::default(),
+        let marks = store.marks_ahead(id).await?;
+        let dir = &seams.cfg.trace_store;
+        let (runs, read) = match by.is_some() || !marks.is_empty() {
+            true => runs(store, dir, id).await?,
+            false => (Vec::new(), Ok(())),
         };
+        let held = store.kept_points(id).await?;
+        // A pack ends at a save point that the agent holds. Of one that it made
+        // after its last list, and where it never gave one, that is not known.
+        let listed = held.as_ref().and_then(|held| held.listed_at);
+        let marked = marks.iter().find(|mark| mark.waits()).map(|m| &*m.seal);
+        let stands_there = |seal: &str| match (&held, listed) {
+            (Some(held), Some(at)) => {
+                held.stands(seal) == Some(true)
+                    || marked == Some(seal)
+                    || made_since(&runs, seal, at)
+            }
+            _ => true,
+        };
+        let chosen = |by| choose_to(&runs, by, chrono::Utc::now(), &stands_there);
+        // A drive that is away says nothing of a run or its mark.
+        let by = by.filter(|_| read.is_ok());
+        let choice = by.map_or_else(Choice::default, chosen);
+        let packs = store.packs(id).await?;
         let never = never(seams, row);
+        let days_by = days.map(|days| by.unwrap_or(days));
+        let mut ahead = match read {
+            Ok(()) => ahead_said(&marks, &runs, &packs, days_by, choice.next.as_ref(), never),
+            Err(_) => vec![UNREAD.to_owned()],
+        };
+        if let (None, Some(by), true, true) = (&choice.next, by, ahead.is_empty(), never.is_empty())
+        {
+            let later = chosen(0).next;
+            let ends = later.map(|next| {
+                let first = sealed_by(&runs, &next.seal);
+                first.map_or(next.ends, |(_, ends)| ends)
+            });
+            ahead.extend(ends.map(|ends| later_said(ends, due(ends, by, &packs))));
+        }
+        // The last pack of all, where it was not made and none was begun since.
+        let last = packs.iter().max_by_key(|pack| pack.began_at);
+        if let Some(pack) = last.filter(|pack| pack.state == PackState::NotMade)
+            && let (Some(why), true) = (&pack.why, days.is_some())
+        {
+            ahead.push(match pack.sealed_at {
+                Some(at) => format!(
+                    "The pack that was sealed at {} was taken apart again: {why}. Its traces stand in files of their own.",
+                    when(at)
+                ),
+                None => format!(
+                    "The pack that was begun at {} was not made: {why}. Its traces stay as they are.",
+                    when(pack.began_at)
+                ),
+            });
+        }
+        if let Some(next) = &choice.next {
+            let (free, need) = (room(dir)?, needs(next));
+            if free < need {
+                ahead.push(format!(
+                    "There is too little room for it: {} are free where the traces stand, and {} have to be before a pack begins.",
+                    bytes(free),
+                    bytes(need)
+                ));
+            }
+        }
         let (left, more) = named(&choice.left);
         Ok(Pane {
             agent_id: id.as_str().to_owned(),
@@ -180,6 +245,7 @@ impl Pane {
                 .filter(|&wanted| Some(wanted) != days)
                 .map(|wanted| (wanted, in_days(wanted))),
             first: by.map_or_else(String::new, |by| first_said(&choice, by)),
+            ahead,
             young: young_said(&choice),
             left,
             more,
@@ -211,17 +277,97 @@ fn stands(set: Option<&Retention>, never: &str) -> String {
     }
 }
 
-/// The choice by `days`, each loose run's file measured as it stands.
-async fn choice(store: &Store, dir: PathBuf, id: &AgentId, days: u32) -> anyhow::Result<Choice> {
-    let mut runs = store.runs_to_pack(id).await?;
-    let agent = id.as_str().to_owned();
-    let chosen = tokio::task::spawn_blocking(move || {
-        for run in runs.iter_mut().filter(|run| run.loose()) {
-            run.held = loose_length(&dir, &agent, (&run.row.feed_id, run.row.run_n));
+const UNREAD: &str = "The files of the traces cannot be read now, so nothing is said of the next pack and none begins.";
+
+/// **Where no save point is old enough yet**: the one that the agent is asked
+/// to keep once these days are set, and when the pack is made.
+fn later_said(ends: DateTime<Utc>, due: DateTime<Utc>) -> String {
+    format!(
+        "The newest save point that a pack can end at is the one of {}. The agent is asked to keep it, and the next pack is made on {} or soon after.",
+        when(ends),
+        when(due),
+    )
+}
+
+/// **What is said of the mark ahead** (Spec 7.13): which save point it is on,
+/// when its pack comes, and that it goes where none comes.
+fn ahead_said(
+    marks: &[AheadRow],
+    runs: &[Run],
+    packs: &[PackRow],
+    days: Option<u32>,
+    next: Option<&Next>,
+    never: &str,
+) -> Vec<String> {
+    // Nothing is asked of an agent that is retired.
+    if never == RETIRED {
+        return Vec::new();
+    }
+    let of = |mark: &AheadRow| match sealed_by(runs, &mark.seal) {
+        Some((_, ends)) => format!("the save point of {}", when(ends)),
+        None => format!("the save point {}", &mark.seal[..12]),
+    };
+    let mut said = Vec::new();
+    for mark in marks {
+        let point = of(mark);
+        if let Some((why, at)) = &mark.refused
+            && days.is_some()
+            && never.is_empty()
+            && chrono::Utc::now() - *at < A_DAY
+        {
+            said.push(format!(
+                "No save point is kept for the next pack: {why}. Weaver Web tries again a day after {}.",
+                when(*at)
+            ));
+            continue;
         }
-        choose(&runs, days, chrono::Utc::now())
-    });
-    Ok(chosen.await?)
+        if mark.goes() || mark.waits() && (days.is_none() || !can_end(runs, &mark.seal)) {
+            said.push(format!(
+                "The agent was asked to keep {point} for a pack that is not made now. Weaver Web asks it to let go of that, until it answers."
+            ));
+            continue;
+        }
+        let sealed = sealed_by(runs, &mark.seal);
+        let (Some(days), true, Some((run, ends))) = (days, mark.waits(), sealed) else {
+            continue;
+        };
+        // A pack that ends at another save point may come first, or hold it.
+        let key = (run.row.feed_id.clone(), run.row.run_n);
+        let another = next.filter(|next| next.seal != mark.seal);
+        if another.is_some_and(|next| next.runs.contains(&key)) {
+            continue;
+        }
+        let (now, mut due) = (chrono::Utc::now(), due(ends, days, packs));
+        if another.is_none() && due <= now {
+            // Its time has come. What the pack holds is said above already, and
+            // here what it still waits for.
+            said.push(match mark.stands {
+                Some(_) => format!("The agent keeps {point} for the next pack, whose time has come."),
+                None => format!(
+                    "The agent was asked to keep {point} for the next pack, and has not answered yet. The pack is made once it has."
+                ),
+            });
+        } else {
+            let mut which = "The next pack";
+            if another.is_some() {
+                (which, due) = ("A later pack", due.max(now + A_DAY));
+            }
+            let keeps = match mark.stands {
+                Some(_) => "The agent keeps it until then",
+                None => "The agent was asked to keep it until then, and has not answered yet",
+            };
+            let comes = when(due);
+            let comes = match never {
+                "" => format!("is made on {comes} or soon after"),
+                _ => format!("can be made from {comes} on"),
+            };
+            said.push(format!("{which} ends at {point} and {comes}. {keeps}."));
+        }
+        if !on_its_line(runs, &mark.seal) {
+            said.push("The agent did not go on from that save point: it was taken back to an older one, or it began anew. This pack holds the traces of the line that it left. A later one holds those of the line that it is on now.".to_owned());
+        }
+    }
+    said
 }
 
 /// The form: the days, or none for off, and the version that the page read.

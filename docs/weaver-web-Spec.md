@@ -14465,6 +14465,49 @@ files, and writes nothing:
   lines may say that an earlier crashed run goes with it.
 - A dropped run stops nothing and seals nothing.
 
+**A pack's save point is marked ahead** (the operator's word of 2026-12-31, `src/pack_ahead.rs`,
+migration `0100`). An agent keeps its newest save points alone, and a pack ends at one that is as
+old as the days that a person set. By then the agent would long have let go of it. So where days are
+set the job behind the packs does this for each agent, at each of its turns:
+
+- **Where a save point that is old enough still stands on the agent, a pack begins at once** and
+  ends there. That holds while another one is marked too, so fewer days count from the next turn on.
+- **Where none does and no mark waits, the newest save point that can end a pack and still stands is
+  marked**, under the number that the pack will bear. The pack begins under that number once the
+  days are over. Then the next one is marked.
+
+What stands on the agent is read from its list (below). The server asks for one where it has none
+that is newer than the last unload and of a day at most, and an hour later where none came. While a
+mark waits it is read in the same way, so a save point that the agent lost is seen within a day. A
+save point that a cut list leaves out is taken for one that is gone. **No pack begins within 24
+hours of the last one, beside another of the agent's, while the agent cannot be asked, or where the
+drive has less than twice the room of its runs.** The hours count from the last one's seal, or from
+when it ended as not made (`not_made_at`). A save point that is old enough is marked meanwhile, but
+not while a pack is being made, whose runs are in none yet. The days are read again right before a
+pack begins. Where a pack's beginning was written and its answer was lost, the pack is found and
+gone on with. The row of a mark stands before the agent is asked for it, so no mark is ever
+forgotten:
+
+| What happens | What becomes of the mark |
+|---|---|
+| The agent does not answer | It is asked at each turn. No pack begins before the mark is known to stand |
+| The agent refuses it, or has the save point no more | The page says why. The agent is asked to let go of it, since an earlier ask may have put it, and the choice is made anew a day after the refusal |
+| It stands, and a newer whole list of the agent's leaves its save point out | The same as where it is refused, with that as the reason. An agent that is installed anew loses its save points with their marks |
+| The trace store is away or cannot be read | Nothing is told of a run, so the mark stays and nothing begins. The page says so |
+| The days are changed | It stays, and its pack comes when the save point is as old as the new days |
+| A pack ends at an older save point first | It stays for the pack after that |
+| **The days are turned off** | It is taken off. The agent is asked at each turn until it has let go |
+| The run that ended with that save point is dropped, is in a pack already, or can be packed no more | The same, and then another one is marked |
+| **A person takes the agent back to an older save point** | It stays on the line that was left. That line's packs come first, as its oldest run is the older one, and then the line that the agent is on now gets its mark |
+| The agent is retired | Nothing is asked of it any more, and nothing is packed |
+
+**The page says which save point is marked and when its pack is made**, whether the agent answered
+or refused, that the pack holds a line which was left, and of a mark that is to go that the agent is
+asked to let go of it. Before the days are set it says which save point the agent would be asked to
+keep, and when the next pack would be made. A save point that the agent made after its last list is
+not known to be gone, so it counts. Where the last pack was not made, or was sealed and taken apart
+again at a start, the page says so and why.
+
 Each reason is a sentence of its own on the page. A run that goes together with one that is not old
 enough says so by that run's name. The page names a hundred runs at most, first those with a reason
 of their own, since the others wait for them, and says how many more there are.
@@ -14581,10 +14624,13 @@ pack at a time. It wakes at the start and every ten minutes. It reads and writes
 stops at once when the server stops. The catch never waits for it. At each turn it does these, and a
 fault at one pack is a line of the log that holds up no other:
 
+- **It marks the save point of each agent's next pack ahead, and begins that pack** (above). One
+  that begins is gone on with in the same turn.
 - **It goes on with a pack that is being made.**
 - **It takes off the mark of a pack that is deleted, and of one that was not made**, since the
   agent may have put that mark and the answer was lost. It asks again until the agent answers, and
-  the row then says so (`mark_off_at`).
+  the row then says so (`mark_off_at`). An agent that is retired is not asked, and its mark counts
+  as gone.
 - **It does step 7** for a pack that is sealed, seven days after the seal. One that says "missing"
   gives no loose file up, and one that fails the check of step 7 is looked at in the same turn. A
   step 7 that cannot be done is tried again an hour later.
@@ -14600,13 +14646,12 @@ nobody. Until then its runs are read from their own files, and none of them can 
 that day it ends as "not made", with that as its reason, its runs are free again, and its mark is
 asked off for as long as it takes. An agent that is away for a week costs no trace: its runs stay
 loose. **A fault of the trace store or the database** ends no pack: it is tried again at each turn,
-with a line of the log, and until then its runs are held and read as before. **The job begins no
-pack yet.**
+with a line of the log, and until then its runs are held and read as before.
 
 In the audit it is the principal `server` by
 the method `server`, and its action names the pack. Its first record stands before its first write
-(section 2.13). The record names the pack and the setting's version, and so the person who set it:
-who decided a pack always ends at a person.
+(section 2.13). The pack's row names that record, and beside it the audit's record of the change of
+the days that the pack was made under (`set_record`): who decided a pack always ends at a person.
 
 **Every reader of a run's file goes through one function** that gives a run's bytes, loose or
 packed. A test fails where a second place builds the path of a run's file.
@@ -14745,7 +14790,7 @@ removes a person's mark.**
   button sets those days. **Where the agent cannot keep a save point the button is disabled**, a
   time posted all the same is refused, and the page says that this needs a newer agent, or that the
   agent is not connected, so no setting stands that does nothing. Off is taken for every agent. It
-  stops new packs and unpacks nothing.
+  stops new packs, has the mark ahead taken off, and unpacks nothing.
 - **"Save points on the agent"** lives with the agent, below.
 
 At an agent's creation the two are kept with the plan (section 2.9) and applied after the first
@@ -14986,6 +15031,14 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-the-packs-are-looked-after-behind-the-catch
+
+node: web-the-seal-of-the-next-pack-is-marked-ahead
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-the-seal-of-the-next-pack-is-marked-ahead
 
 node: web-a-pack-is-deleted-whole-by-a-person
 kind: assertion
@@ -18897,11 +18950,12 @@ ran.
 | the days before a pack are an `operator` holder's, set in the admin writes' order and only for an agent that can keep a save point; the page says what the next pack would hold before they are set (section 7.13) | `src/retention_tests.rs`: `the_page_says_what_a_time_would_pack` and `the_days_are_an_operators`, each naming its perturbations |
 | what an agent keeps of its save points is said before it is asked: how many go at most with a smaller number, and who marked each one; a person sets the number and a person's mark alone, the page draws the agent's last answer with its time, and an agent that takes no such ask, or is away, is asked nothing (section 7.13) | perturbations: in `src/keeping_tests.rs` `a_person_sets_what_the_agent_keeps`, `an_agent_without_the_ask_is_asked_nothing` and `the_page_says_no_more_than_is_so`, each naming its perturbations |
 | a pack's mark stands only where the agent's answer is the state with it: a save point that is gone and an agent with no room end the try, whatever leaves it unknown is asked again, and the server's ask is its own in the audit and no person's (section 7.13) | perturbations: in `src/keeping_tests.rs` `the_server_marks_for_a_pack`, and in `src/link/keeping.rs` `an_answer_is_the_state_after_the_ask`, each naming its perturbations |
-| the packs are looked after behind the catch: one in the making is gone on with and waits a day for its agent's admin and no longer, the mark of one that is gone or was not made is asked off until the agent answers, the loose files go seven days after the seal of a pack that is sealed and whole, one whole pack is read each hour, and no pack or agent holds up the others (section 7.13) | perturbations: in `src/packing_tests.rs` `a_pack_waits_a_day_for_the_agent_and_no_longer`, `an_agent_that_does_not_answer_is_asked_once_a_turn`, `the_loose_files_go_after_seven_days`, `one_whole_pack_is_read_each_hour` and `no_loose_file_goes_for_a_pack_that_was_changed`, each naming its perturbations |
+| the packs are looked after behind the catch: one in the making is gone on with and waits a day for its agent's admin and no longer, the mark of one that is gone or was not made is asked off until the agent answers, the loose files go seven days after the seal of a pack that is sealed and whole, one whole pack is read each hour, and no pack or agent holds up the others (section 7.13) | perturbations: in `src/packing_tests.rs` `a_pack_waits_a_day_for_the_agent_and_no_longer`, `an_agent_that_does_not_answer_is_asked_once_a_turn`, `the_loose_files_go_after_seven_days`, `one_whole_pack_is_read_each_hour` and `no_loose_file_goes_for_a_pack_that_was_changed`, and in `src/pack_ahead_tests.rs` `a_retired_agent_is_asked_for_no_mark`, each naming its perturbations |
 | a pack is one tar file that `tar` and `gzip` open, each run in it compressed in pieces of whole lines; a range or a line is read from the pieces it needs, a pack that is damaged or does not agree with itself is an error and never a wrong byte, and no error holds a word of a run (section 7.13) | perturbations in `src/pack_tests.rs`: `the_machines_tar_and_gzip_open_a_pack`, give an empty run no bytes; `pieces_are_whole_lines_at_the_bound`, cut at the last newline of all that is held; `a_range_is_read_from_its_offset_or_not_at_all`, move the place of the whole's reading, or keep the last piece whatever is asked; `a_line_is_found_by_its_number`, take the first piece that may hold it; `compare_finds_each_difference`, pass a longer or a shorter file, other bytes or another SHA-256; `a_damaged_pack_is_an_error`, compare no header, or read past what follows the last run; `a_manifest_that_does_not_agree_is_an_error`, leave out the bound of a piece, the run's sum, or the length a piece unpacks to; `a_name_that_is_not_safe_is_refused`, take any feed's name; `a_source_of_another_length_is_refused`, take fewer bytes or more; `a_step_that_fails_stops_the_writing`, leave the part file or the file beside it; `a_standing_part_file_is_not_touched`, open it over; and `a_large_size_is_written_in_base_256`, write every size in octal. That the file and its name are synced is read in the code, and no test shows it |
 | once a pack is sealed every reader reads its runs from it, whole, by a range and by a line, and no loose file of theirs is needed: the server's start reports none as lost and sets no feed back below it, and a line that comes again is compared with the pack (section 7.13) | perturbations: in `src/packing_tests.rs` `a_sealed_pack_is_read_with_no_loose_file`, take a packed run for a loose one, or another pack for its own; in `src/link/catch_tests.rs` `at_start_a_packed_run_needs_no_file_of_its_own`, count a packed run among the loose ones, remove a loose file of one as a file no row names, or read a line of one from its loose file, and `at_start_a_feed_set_back_takes_a_packed_runs_last_line_as_held`, take none as held |
 | a pack is deleted whole by an `operator` holder, in the admin writes' order and only once they were told what goes with it: from its first step no reader opens it and its runs are dropped ones, a stop after any step is gone on with at the next start, which reports no loss and sets no feed back below what was deleted, and a pack whose file is missing is said, raises `pack_missing` and can be deleted too (section 7.13) | perturbations in `src/packs_tests.rs`: `a_pack_is_deleted_once_its_person_was_told`, `a_stop_in_a_deletion_is_gone_on_with`, `a_grant_that_ended_deletes_no_pack`, `a_missing_pack_is_said_and_can_be_deleted`, `a_pack_goes_only_as_its_person_was_told` and `a_deleted_packs_last_line_is_held_at_the_start`; and in `src/analysis_plan_tests.rs` `what_a_later_conversation_needs_is_said_before_it_goes` and `a_conversation_that_begins_after_the_question_stops_the_drop`, each naming its own |
 | a stop after any step of a pack's making loses no line and is gone on with, a pack that cannot be made leaves its runs loose, the reason without a word of a run, and no file but one that may hold the only whole copy of a run, a damaged run is not packed, one hand is at an agent's packs at a time, and the loose files go only for a pack that is whole, each at the length that was packed (section 7.13) | perturbations in `src/packing_tests.rs`: `a_stop_after_any_step_is_gone_on_with`, take no notice of a file that was renamed, or name no run's row; `a_pack_that_cannot_be_made_says_why_and_leaves_the_runs`, follow no line's hash, look at no line's number, or leave the files; `the_loose_files_go_for_a_whole_pack_alone`, read no SHA-256, or remove a file of another length; `a_second_try_leaves_a_sealed_pack_alone`, remove the files before the row is looked at; `a_run_of_no_lines_is_packed`, open the file of every run; `a_pack_that_is_not_there_gives_its_runs_back`, take a loose file by its length alone, leave a file that is another, or refuse a pack that step 7 was done for; `a_pack_that_is_not_made_costs_no_line`, take every file for one that is not needed, or for one that is; `one_hand_is_at_an_agents_packs_at_a_time`, take the folder without its lock; `a_runs_numbers_and_its_last_line_are_followed`, follow the next number alone, take one too low, look at no hole, or name no hash after the run; `a_stop_is_heard_in_the_first_run`, open every run's file before the first is read, or count a run's bytes with no look at the stop; and `an_open_run_and_a_broken_one_are_not_begun`, begin either; `a_lock_let_go_is_free_while_a_copy_of_its_file_is_open` in `src/packing.rs`: let the lock go by a close alone |
+| a pack ends at a save point that was marked ahead of it, or at one that is old enough already and still stands on the agent; one is made in 24 hours and none without room; a mark that no pack comes of is taken off, and one on a line that a person left stays for that line's pack (section 7.13, `web-the-seal-of-the-next-pack-is-marked-ahead`) | perturbations in `src/pack_ahead_tests.rs`, each test naming its own: begin before the days are over, under another number, where the agent cannot be asked, with no mark that stands, with no room or within a day; mark nothing; choose with no look at the agent's list, or at the marked one alone; leave a mark where the days are off or its line can be packed no more; take an ask in vain for an answer; count the day of a pack that was not made from its beginning; take a drive that is away for files that are gone; look for no mark whose save point the agent lost; write a failed outcome where a beginning lost its answer; lift the mark of a line that was left; ask an agent that refused at each turn; go by the days that the turn began with; the page's words in `src/retention_tests.rs`, `the_page_says_which_save_point_is_marked_ahead` (measured 2026-12-31) |
 | a replay's stream is the program's own, up to its turn and no further, under a name drawn for it alone, its size and digest are of the bytes that cross in parts of 1 MiB, and none of its words stand on a disk, in a log or in an error (section 7.15) | perturbations in `src/replay_stream_tests.rs`: `a_stream_is_made_up_to_its_turn`, hand the conversation over alone, draw no name, take one turn more, name the digest of other bytes, or write the text where the stream is logged; `a_stream_that_is_not_made_says_why`, read a turn's number where there is none; and `a_stream_is_cut_as_the_link_says`, cut parts of another size |
 | a replay crosses the link one part at a time (section 7.16): the ask names the stream's size and digest, a part goes only once the count before it is held, a `show` goes between two parts, a count that no part made closes the connection, and nothing is owed after the answer | perturbations: in `src/replay_ask_tests.rs` `the_parts_go_one_at_a_time`, take a count that no part made, send two parts at once, send the first part again, or name another digest, and `an_answer_that_is_none_is_followed`, keep the stream after its answer; and in `src/link/replay_crossing.rs` `a_part_held_too_late_gets_no_other`, leave the time unread |
 | a replay is asked as the link says (section 7.16): only of an admin-con that stated `replay` and whose ceiling and the person's grant hold the line, with the run, the turn, the bytes and the digest beside its first record and none of its words, `replaying` taken only where it names what was sent, the same stream once more after `not_started` and one made anew after a refusal of the stream, what the root program says beside its word in no alert, a lost answer settled by the agent's next `show`, and the word given to an unedited `operator` alone (section 2.13) | perturbations: in `src/replay_ask_tests.rs` `a_replay_reaches_the_agent_whole`, name another digest in the record; `a_replay_is_not_asked_where_none_can_be`, ask an admin-con that did not state the word; `a_replay_is_not_begun_without_its_grant`, leave the grant to the ask; `an_answer_that_names_another_replay_is_not_taken`, take any `replaying`; `an_answer_that_is_none_is_followed`, ask no second time, read a lost answer as a refusal, take any replay that stands for ours, take no unload or any run's for the replay's, or make a stream with no plan; and `a_stream_that_was_refused_is_made_anew`, send the same stream again, keep the refusal's `stderr`, or leave out the name of the replay that stands; in `src/surfaces/analysis_replay.rs` `every_answer_is_read_as_the_link_says`, read `unknown` as a refusal, or `not_started` as lost; in `src/replay_ask.rs` `an_answer_says_whether_a_replay_stands`, read a member that does not read as none; and in `src/verbs_tests.rs` `the_plain_forms_never_offer_or_take_the_loops_lines`, count the line among the plain verbs, and in `src/store/identity_tests.rs` `the_unedited_operator_gains_a_replays_line_and_an_edited_one_is_left`, give the word to a narrowed or a widened `operator` |

@@ -107,7 +107,7 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
                     let seams = turn_seams.clone();
                     async move {
                         match ask {
-                            Ok(Form(ask)) => turn(store, &seams, headers, agent, ask.text).await,
+                            Ok(Form(ask)) => turn(store, &seams, headers, agent, ask).await,
                             Err(e) => (e.status(), "the turn's form is not one").into_response(),
                         }
                     }
@@ -155,6 +155,9 @@ type Facts = Vec<(&'static str, Option<String>)>;
 #[derive(Deserialize)]
 struct TurnAsk {
     text: String,
+    /// The run of the talk that the page showed.
+    #[serde(default)]
+    run: String,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +302,8 @@ struct TalkPage {
     /// The talk plays on from an earlier turn.
     on: Option<String>,
     shared: bool,
+    /// The run of the talk that the page shows, which its form sends along.
+    run: String,
     wait: u64,
     held: Option<super::held::HeldPanel>,
     lost: Lost,
@@ -701,6 +706,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         Err(answer) => return answer,
     };
     let replays = super::analysis_replaying::holds_talk(&seams.asker, &id);
+    // Before the past is read, so that a load meanwhile is another talk.
+    let run = seams.asker.run_loaded(&id).unwrap_or_default();
     let read = async {
         let row = store
             .agent(&id)
@@ -799,6 +806,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         past_said,
         on,
         shared: shared && matches!(go, Go::Submit(_)),
+        run,
         wait: seams.asker.silence().as_secs(),
         held: super::held::panel_of(&seams.asker, &row, &granted, chrono::Utc::now()),
         now: now_of(&row, running, &go, no_stop, lost, replays, from),
@@ -953,11 +961,19 @@ async fn turn(
     seams: &Seams,
     headers: HeaderMap,
     agent: String,
-    text: String,
+    ask: TurnAsk,
 ) -> Response {
-    let words = text.clone();
+    let words = ask.text.clone();
     let before = seams.windows.snapshot(&agent).unwrap_or_default();
-    let placed = match asked(&store, seams, &headers, &agent, Asking::Turn(text)).await {
+    let placed = match asked(
+        &store,
+        seams,
+        &headers,
+        &agent,
+        Asking::turn(ask.text, ask.run),
+    )
+    .await
+    {
         Ok(placed) => placed,
         Err(refused) => return refused,
     };

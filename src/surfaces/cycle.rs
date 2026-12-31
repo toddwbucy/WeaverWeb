@@ -108,6 +108,8 @@ pub(crate) struct Chat {
     pub(crate) shared: Option<&'static str>,
     /// The page's wait for an answer, the silence bound, in seconds.
     pub(crate) wait: u64,
+    /// The run that is loaded, empty where its name is not known.
+    pub(crate) run: String,
 }
 
 /// Why Talk to the agent's tab holds no composer: the agent's gate-con is
@@ -1175,6 +1177,7 @@ pub(crate) async fn page_said(
             said: chat_why,
             shared: (chat_why.is_none() && shared).then_some(TALK_SHARED),
             wait: seams.asker.silence().as_secs(),
+            run: seams.asker.run_loaded(&id).unwrap_or_default(),
         },
         chat_said: CHAT_SAID,
         held,

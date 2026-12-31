@@ -128,7 +128,7 @@ fn stands(done: u64, outcome: Value) -> Value {
 }
 
 /// The agent's answer to the next `show`, under the run `run`.
-async fn shows_as(o: &mut Operated, run: &str, replay: Value) {
+pub(crate) async fn shows_as(o: &mut Operated, run: &str, replay: Value) {
     let ToClient::Verb { id, verb, .. } = next(o).await else {
         panic!("a show is due");
     };

@@ -1005,6 +1005,9 @@ pub enum VerbError {
     /// **The first message of a talk that plays on waits still** (Spec 6.8):
     /// this turn was not sent before it, and its first is answered `failed`.
     FirstWaits,
+    /// **The agent is in another talk than the one the person's page showed**
+    /// (Spec 6.6): the turn was not sent, and its first is answered `failed`.
+    OtherTalk(OtherTalk),
     /// **A program's message was not taken** (Spec 2.18), by its number, the
     /// one under way or the day's count: nothing was sent, and the ask's
     /// first is answered `failed`.
@@ -1080,6 +1083,7 @@ impl std::fmt::Display for VerbError {
                 "a refusal pressed since was sent first, so the release was not sent"
             ),
             VerbError::FirstWaits => f.write_str(FIRST_WAITS),
+            VerbError::OtherTalk(other) => f.write_str(other.said()),
             VerbError::NotTaken(refused) => refused.fmt(f),
             VerbError::Shed => write!(
                 f,
@@ -1464,6 +1468,48 @@ pub struct TurnText {
     first: bool,
     /// The program's message it is, where a program sends it.
     message: Option<Message>,
+    /// The run of the talk that the person's page showed, where it knew one.
+    shown: Option<String>,
+}
+
+/// **What the agent is in instead of the talk that a page showed.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtherTalk {
+    /// A talk that plays on from an earlier turn, by its run.
+    PlaysOn(String),
+    /// Another run of its own.
+    Another(String),
+    /// A replay, which takes no message.
+    Replays,
+    /// None whose name is known.
+    NotKnown,
+}
+
+impl OtherTalk {
+    /// The run that is loaded, where its name is known.
+    pub(crate) fn run(&self) -> Option<&str> {
+        match self {
+            OtherTalk::PlaysOn(run) | OtherTalk::Another(run) => Some(run),
+            OtherTalk::Replays | OtherTalk::NotKnown => None,
+        }
+    }
+
+    fn said(&self) -> &'static str {
+        match self {
+            OtherTalk::PlaysOn(_) => {
+                "Your message was not sent. A fork stands on this agent now, a talk that goes on from an earlier turn, and your page showed another one. Send it again to say it in the fork."
+            }
+            OtherTalk::Another(_) => {
+                "Your message was not sent. The agent was loaded again since you opened this page, so it would go to a new talk. Send it again to say it there."
+            }
+            OtherTalk::Replays => {
+                "Your message was not sent. This agent goes through the turns of an earlier talk again now, so it takes no message."
+            }
+            OtherTalk::NotKnown => {
+                "Your message was not sent. Which talk the agent is in is not known at this moment, and it may not be the one that this page shows. Load this page again before you send it."
+            }
+        }
+    }
 }
 
 impl TurnText {
@@ -1472,6 +1518,16 @@ impl TurnText {
             text: text.into(),
             first: false,
             message: None,
+            shown: None,
+        }
+    }
+
+    /// **A person's message, from a page that showed the talk of `run`**: it is
+    /// sent into that talk and into no other.
+    pub(crate) fn of_page(text: impl Into<String>, run: Option<String>) -> Self {
+        Self {
+            shown: run,
+            ..Self::new(text)
         }
     }
 
@@ -6272,23 +6328,28 @@ impl Inner {
             if !self.holds.sending(agent, named, held.answer(), press, send) {
                 return Err(VerbError::Overtaken);
             }
-        } else if let Act::Turn(TurnText { first, .. }) = &act {
+        } else if let Act::Turn(TurnText { first, shown, .. }) = &act {
             // **Judged at its frame, under the lock that takes the wait**: a
             // turn asked before the talk stood, and still here when it does,
             // would else go before its first message.
             let waits = self.first_waits.lock().unwrap();
             let waiting = waits.contains_key(agent);
             // **A program's message names its run**, and another may be loaded
-            // since its program was let in. The name is held until the frame
-            // is placed, so no word of another run comes between the two.
-            let runs = message.as_ref().map(|_| self.runs.lock().unwrap());
-            if let Some((message, runs)) = message.as_ref().zip(runs.as_ref()) {
-                let named = runs.get(agent).and_then(|of| of.named.as_deref());
+            // since its program was let in, as a person's names the one that
+            // the page showed. The name is held until the frame is placed, so
+            // no word of another run comes between the two.
+            let runs = self.runs.lock().unwrap();
+            let named = runs.get(agent).and_then(|of| of.named.as_deref());
+            if let Some(message) = &message {
                 let taken = self.takes_message(agent, message, named, waiting);
                 taken.map_err(VerbError::NotTaken)?;
             }
             if waiting && !first {
                 return Err(VerbError::FirstWaits);
+            }
+            if let Some(shown) = shown {
+                let in_it = self.is_in(agent, named, shown);
+                in_it.map_err(VerbError::OtherTalk)?;
             }
             permit.send(act.frame(id, &asker.person_id));
             drop((runs, waits));
@@ -12347,6 +12408,24 @@ impl Inner {
             Takes::Later => Err(NotTaken::Later),
             Takes::None => Err(NotTaken::TakesNone),
         }
+    }
+
+    /// **A person's message judged at its frame** (Spec 6.6): the run that the
+    /// person's page showed is `run`, the one that is loaded by the last word.
+    fn is_in(&self, agent: &AgentId, run: Option<&str>, shown: &str) -> Result<(), OtherTalk> {
+        let Some(run) = run else {
+            return Err(OtherTalk::NotKnown);
+        };
+        if run == shown {
+            return Ok(());
+        }
+        let seen = self.replays_seen.borrow();
+        use crate::replay_ask::Named;
+        Err(match seen.get(agent).map(|seen| &seen.replay) {
+            Some(Named::Stands(of)) if of.talks() => OtherTalk::PlaysOn(run.to_owned()),
+            Some(Named::Stands(_) | Named::Unread) => OtherTalk::Replays,
+            Some(Named::None) | None => OtherTalk::Another(run.to_owned()),
+        })
     }
 
     /// The constituents a `show` answer names, `None` where it names none or

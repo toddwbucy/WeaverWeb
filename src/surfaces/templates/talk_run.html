@@ -1,0 +1,7 @@
+{#- A message that was not sent, since the agent is in another talk than the one
+    that the page showed (Spec 6.6), and the run of that one for the form. Where
+    there is none to send it into, the form keeps the one that it has. -#}
+<p class="note" role="status">{{ said }}</p>
+{%- if let Some(run) = run %}
+<input type="hidden" id="talk-run" name="run" value="{{ run }}" hx-swap-oob="true">
+{%- endif %}

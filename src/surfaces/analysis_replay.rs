@@ -98,6 +98,25 @@ const LOADS: &str =
 /// of its trace**, which the feed brings after the unload's answer.
 const ENDS: Duration = Duration::from_secs(60);
 
+/// **An agent refused for its further model takes no replay** (#686), for any
+/// turn, until it ran again, since it may then have none. What it says at rest
+/// is no load. `last` is the last replay asked of it.
+pub(super) fn further(
+    asker: &Listener,
+    last: Option<&Report>,
+    agent: &AgentId,
+) -> Option<&'static str> {
+    let report = last?;
+    let ran = asker.stood(agent).ran;
+    if ran.is_some_and(|ran| Some(&ran) >= report.came.get()) {
+        return None;
+    }
+    match &*report.step.borrow() {
+        Step::Came(_, Came::Refused(why)) if why == FURTHER_MODEL => Some(FURTHER_MODEL),
+        _ => None,
+    }
+}
+
 /// **Begin a replay**, or say why not. The report says how far it comes. The
 /// person's grant is read first, since a stream is large and the server has one
 /// place, and it is read again at the ask, as every ask's is.
@@ -115,8 +134,12 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
     {
         return Err(why.to_owned());
     }
-    // The same press made twice leads to the replay that it began.
     let last = begin.seams.replays.last(&begin.agent);
+    // An old page's press too, so the answer that says it stays the last one.
+    if let Some(why) = further(&begin.asker, last.as_ref(), &begin.agent) {
+        return Err(why.to_owned());
+    }
+    // The same press made twice leads to the replay that it began.
     let begins = |report: &Report| !matches!(*report.step.borrow(), Step::Came(..));
     if let Some(report) = last.filter(|report| begin.is_of(report) && begins(report)) {
         return Ok(report);

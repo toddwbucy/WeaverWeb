@@ -665,7 +665,8 @@ async fn a_page_of_an_agent_that_was_down_unloads_nothing() {
 /// no turn, until it was loaded anew.
 ///
 /// Perturbations: withhold it for the turn that was asked alone; for as long as
-/// the server runs; or only until the agent next says how it stands.
+/// the server runs; only until the agent next says how it stands; or on the page
+/// alone, and an old page's press is taken for a replay.
 #[tokio::test]
 async fn an_agent_with_a_further_model_is_offered_no_replay() {
     let Some(mut o) = marked_over("an_agent_with_a_further_model", &LINES).await else {
@@ -691,6 +692,12 @@ async fn an_agent_with_a_further_model_is_offered_no_replay() {
     let page = shown(&o).await;
     holds(&page, &["This agent uses a further model"]);
     assert!(!offers(&page), "{page}");
+
+    // An old page's press begins none, so the word stands after it.
+    let (status, said) = press(&o, &o.bea_session, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    asks_nothing(&mut o).await;
+    holds(&shown(&o).await, &["This agent uses a further model"]);
 
     crate::verbs_tests::says(&mut o, json!({"kind": "state", "state": "idle"})).await;
     crate::verbs_tests::says(&mut o, rests()).await;

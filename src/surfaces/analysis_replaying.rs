@@ -25,8 +25,7 @@ use super::analysis::Seams;
 use super::analysis_plan;
 use super::analysis_play_on::{self, Kept, NO_TURN};
 use super::analysis_replay::{
-    Begin, FURTHER_MODEL, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered,
-    unread,
+    Begin, NO_UNLOAD, NOT_YOURS, begin, carried, further, hear, load_again, not_offered, unread,
 };
 use super::reading::{fault, live_ceiling, readable, readable_in_background};
 use super::setup::workbench::{Go, PartState};
@@ -648,12 +647,7 @@ impl Page {
                 matches!(&*report.step.borrow(), Step::Came(_, Came::Refused(why)) if why == of)
             })
         };
-        // **An agent refused for its further model is offered none** (#686),
-        // for any turn, until it ran again, since it may then have none. What
-        // it says at rest is no load.
-        let ran = self.asker.stood(id).ran;
-        let since = |report: &&Report| ran.is_none_or(|ran| Some(&ran) < report.came.get());
-        let further = refused_for(report.filter(since), FURTHER_MODEL).then_some(FURTHER_MODEL);
+        let further = further(&self.asker, report, id);
         let conversation = conversations::called(store, id, std::slice::from_ref(run)).await?;
         let mut held = match conversation.first() {
             _ if !granted.contains("replay") => Some(NOT_YOURS.to_owned()),

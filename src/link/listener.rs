@@ -6348,6 +6348,17 @@ impl Inner {
                 "admin-con did not state the seed capability".into(),
             ));
         }
+        // **And never of one that stated `move`** (Spec 6.4): it takes
+        // Install state in the seed's place.
+        if needs == Some(Needs::Seed) && conn.moves {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con takes Install state in the seed's place".into(),
+            ));
+        }
         // **The move's two only of a connection that stated `move`** (Spec
         // 7.9, 8), on the same ground: a service below version 8 has no
         // such lines.

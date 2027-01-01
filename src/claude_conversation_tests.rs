@@ -1144,6 +1144,116 @@ async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
     assert!(!admins.contains(&words), "{admins}");
 }
 
+/// Wait until `sends` sends wait for the agent's reservation, which this test
+/// holds: each takes its own share of it just before it waits.
+async fn waits_for(reservation: &Arc<tokio::sync::Mutex<()>>, sends: usize) {
+    let until = tokio::time::Instant::now() + ENDED_WITHIN;
+    // The server's own and this test's.
+    while Arc::strong_count(reservation) < 2 + sends {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the send never came to the agent's reservation"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// **A send's row holds the size of the line that is sent** (#773): the
+/// conversation moves while the send waits for the agent, so the send opens a
+/// session in place of going on with one, and its line is another than it was.
+/// A send that waits has no record yet.
+///
+/// Perturbations: measure the line before the conversation is read again; or
+/// write the send's first record before the agent is reserved.
+#[tokio::test]
+async fn a_sends_row_holds_the_size_of_the_line_that_is_sent() {
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let surface = rig.surface();
+    let (status, _, body) = ask(&surface, &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ended(rig.store(), 1).await;
+
+    let reservation = crate::surfaces::claude_code::reserved(karl.as_str());
+    let held = reservation.lock().await;
+    let waiting = tokio::spawn({
+        let (app, body, session) = (surface.clone(), turn(&karl, "two"), session.clone());
+        async move { ask(&app, &body, &session).await }
+    });
+    waits_for(&reservation, 1).await;
+    let firsts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit WHERE action = 'claude-code send' AND answers IS NULL",
+    )
+    .fetch_one(&rig.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(firsts, 1, "the send that waits has a record");
+    // The latest session is of the other mode now.
+    let now = rig.store().claude_conversation(&karl).await.unwrap();
+    let now = now.unwrap();
+    let other = crate::claude::config::Mode::Development;
+    let moved = rig.store();
+    moved
+        .claude_session_lost(&karl, &now.conversation_id, now.ordinal, other)
+        .await
+        .unwrap();
+    drop(held);
+    let (status, _, body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let lines: Vec<String> = (rig.claude.seen().into_iter())
+        .filter(|line| line.starts_with(r#"{"ask":"send""#))
+        .collect();
+    let rows: Vec<i32> = sqlx::query_scalar(
+        "SELECT line_bytes FROM claude_ask WHERE ask = 'send' ORDER BY asked_at",
+    )
+    .fetch_all(&rig.store().pool)
+    .await
+    .unwrap();
+    // The service reads a line with its newline.
+    let sent: Vec<i32> = lines.iter().map(|l| l.len() as i32 + 1).collect();
+    assert_eq!((rows.len(), &rows), (2, &sent), "{lines:?}");
+    assert_ne!(
+        sends(&rig)[0]["session"],
+        sends(&rig)[1]["session"],
+        "the second send went on in the first one's session"
+    );
+}
+
+/// **A send waits for the agent for as long as another holds it** (#773): the
+/// bound of a write counts no wait, so the send goes once the agent is free.
+///
+/// Perturbation: wait for the agent inside the step that records the send, and
+/// it answers 503.
+#[tokio::test]
+async fn a_send_that_waits_past_the_writes_bound_still_goes() {
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    const BOUND: Duration = Duration::from_secs(3);
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let surface = rig.surface();
+    let reservation = crate::surfaces::claude_code::reserved(karl.as_str());
+    let held = reservation.lock().await;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+    let waiting = tokio::spawn({
+        let (app, body) = (surface.clone(), turn(&karl, "one"));
+        async move { ask(&app, &body, &session).await }
+    });
+    waits_for(&reservation, 1).await;
+    let past = tokio::time::Instant::now() + BOUND;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+    tokio::time::sleep_until(past).await;
+    drop(held);
+    let (status, _, body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// **A send held before dispatch while a later send opens and fills a new
 /// session reads the conversation again** (#366), so it resumes none that
 /// was superseded, and the next turn never says Claude Code lost its memory.
@@ -1151,7 +1261,6 @@ async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
 /// and the talk page says a session was lost.
 #[tokio::test]
 async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
-    const KEY: i64 = 3_660_003;
     let turns = Turns::new();
     *turns.modes.lock().unwrap() = vec!["app", "development"];
     let Some((rig, karl)) = rigged(&turns).await else {
@@ -1162,52 +1271,6 @@ async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
     let (status, _, body) = ask(&surface, &turn(&karl, "one"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     ended(rig.store(), 1).await;
-    // The next send to write a first record waits there, and no later one.
-    for sql in [
-        "CREATE SEQUENCE wwt_sends".to_owned(),
-        format!(
-            "CREATE FUNCTION wwt_wait_at_one_send() RETURNS trigger LANGUAGE plpgsql AS \
-             $$ BEGIN IF nextval('wwt_sends') = 1 THEN PERFORM pg_advisory_xact_lock({KEY}); \
-             END IF; RETURN NEW; END $$"
-        ),
-        "CREATE TRIGGER wwt_wait_at_one_send BEFORE INSERT ON audit FOR EACH ROW \
-         WHEN (NEW.action = 'claude-code send' AND NEW.answers IS NULL \
-         AND NEW.refusal IS NULL) EXECUTE FUNCTION wwt_wait_at_one_send()"
-            .to_owned(),
-    ] {
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .execute(&rig.store().pool)
-            .await
-            .unwrap();
-    }
-    let mut holder = rig.store().pool.acquire().await.unwrap();
-    sqlx::query("SELECT pg_advisory_lock($1)")
-        .bind(KEY)
-        .execute(&mut *holder)
-        .await
-        .unwrap();
-    let delayed = tokio::spawn({
-        let (app, body, session) = (surface.clone(), turn(&karl, "delayed"), session.clone());
-        async move { ask(&app, &body, &session).await }
-    });
-    let until = tokio::time::Instant::now() + ENDED_WITHIN;
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
-             WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted",
-        )
-        .fetch_one(&rig.store().pool)
-        .await
-        .unwrap();
-        if waiting == 1 {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < until,
-            "the delayed send never reached its first record"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
     let switch = |mode: &'static str, read: &'static str| {
         let (app, session) = (&surface, &session);
         async move {
@@ -1222,17 +1285,33 @@ async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
             assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
         }
     };
-    // A whole run of a later send, in a session of its own.
+    // Both sends read the conversation before either holds the agent: the one
+    // that reads last is let go last, after a whole run of the other, in a
+    // session of its own.
+    let reservation = crate::surfaces::claude_code::reserved(karl.as_str());
+    let first = reservation.lock().await;
+    let sent = |message: &str| {
+        let (app, body, session) = (surface.clone(), turn(&karl, message), session.clone());
+        tokio::spawn(async move { ask(&app, &body, &session).await })
+    };
     switch("development", "0").await;
-    let (status, _, body) = ask(&surface, &turn(&karl, "later"), &session).await;
+    let later = sent("later");
+    waits_for(&reservation, 1).await;
+    let mut between = Box::pin(reservation.lock());
+    assert!(
+        tokio::time::timeout(Duration::ZERO, &mut between)
+            .await
+            .is_err()
+    );
+    switch("app", "1").await;
+    let delayed = sent("delayed");
+    waits_for(&reservation, 2).await;
+    drop(first);
+    let between = between.await;
+    let (status, _, body) = later.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     ended(rig.store(), 2).await;
-    sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(KEY)
-        .execute(&mut *holder)
-        .await
-        .unwrap();
-    drop(holder);
+    drop(between);
     let (status, _, body) = delayed.await.unwrap();
     // A mend may refuse the delayed send; where it ran, its turn ends first.
     let ran: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
@@ -1241,8 +1320,7 @@ async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
         .unwrap();
     ended(rig.store(), ran).await;
     let delayed_said = format!("{status}: {body}");
-    // Back to the first mode: no session was ever lost.
-    switch("app", "1").await;
+    // No session was ever lost.
     let (status, _, body) = ask(&surface, &turn(&karl, "next"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     ended(rig.store(), ran + 1).await;

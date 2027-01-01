@@ -1120,11 +1120,11 @@ async fn every_send_carries_the_app_prompt_in_use_and_a_turn_records_its_digest(
 }
 
 /// **weaver-claude as a fake that can hold or lose a send**: once `hold`
-/// is set it answers no send until [`Held::release_once_asked`] opens its
-/// gate, which waits for both turns' ask rows, each written after its turn
-/// drew its session, so both turns drew their session before either
-/// commits (a turn's send waits for the one before it to be answered, the
-/// agent reserved from its laying to its answer); with `lose` set it closes
+/// is set it answers no send until [`Held::release_once_both`] opens its
+/// gate, which waits until one send has the agent and another waits for it,
+/// each after its turn drew its session, so both turns drew their session
+/// before either commits (a send's record and line wait for the one before it
+/// to be answered, #773); with `lose` set it closes
 /// the next send's connection unanswered, as a reply lost after the run
 /// began.
 struct Held {
@@ -1132,8 +1132,8 @@ struct Held {
     socket: std::path::PathBuf,
     hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
     gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// Set where the gate opened on every turn's ask row, not at its bound.
-    on_rows: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Set where the gate opened on both sends, not at its bound.
+    on_both: std::sync::Arc<std::sync::atomic::AtomicBool>,
     lose: std::sync::Arc<std::sync::atomic::AtomicBool>,
     seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
@@ -1195,27 +1195,24 @@ impl Held {
             socket,
             hold,
             gate,
-            on_rows: Arc::new(AtomicBool::new(false)),
+            on_both: Arc::new(AtomicBool::new(false)),
             lose,
             seen,
         }
     }
 
-    /// **Opens the held sends once each turn asking one of `messages` has
-    /// its ask's row**, written after the turn drew its session; at its
-    /// bound (10 s) it opens anyway, and [`Held::opened_on_rows`] says no.
-    fn release_once_asked(&self, store: &crate::store::Store, messages: &'static [&'static str]) {
-        let (pool, gate, on_rows) = (store.pool.clone(), self.gate.clone(), self.on_rows.clone());
+    /// **Opens the held sends once two of `agent` stand at its reservation**,
+    /// one that has it and one that waits, each after its turn drew its
+    /// session; at its bound (10 s) it opens anyway, and
+    /// [`Held::opened_on_both`] says no.
+    fn release_once_both(&self, agent: &str) {
+        let reservation = crate::surfaces::claude_code::reserved(agent);
+        let (gate, on_both) = (self.gate.clone(), self.on_both.clone());
         tokio::spawn(async move {
             for _ in 0..500 {
-                let asked: i64 =
-                    sqlx::query_scalar("SELECT count(*) FROM claude_ask WHERE message = ANY($1)")
-                        .bind(messages)
-                        .fetch_one(&pool)
-                        .await
-                        .unwrap();
-                if asked >= messages.len() as i64 {
-                    on_rows.store(true, std::sync::atomic::Ordering::SeqCst);
+                // The server's own share, this one, and one of each send.
+                if std::sync::Arc::strong_count(&reservation) >= 4 {
+                    on_both.store(true, std::sync::atomic::Ordering::SeqCst);
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -1224,10 +1221,10 @@ impl Held {
         });
     }
 
-    /// Whether the gate opened on every turn's ask row: each turn drew its
-    /// session while the first send was held, before any was answered.
-    fn opened_on_rows(&self) -> bool {
-        self.on_rows.load(std::sync::atomic::Ordering::SeqCst)
+    /// Whether the gate opened on both sends: each turn drew its session while
+    /// the first send was held, before any was answered.
+    fn opened_on_both(&self) -> bool {
+        self.on_both.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Each send's message and session, in arrival order.
@@ -1312,12 +1309,10 @@ async fn session_modes(store: &crate::store::Store) -> Vec<(i32, Option<String>)
 /// ordinal under its lock, so each turn records the session sent with its
 /// own message.
 ///
-/// Perturbations (measured 2026-12-11, against the fake's gate on both
-/// turns' ask rows): send a session other than the one the turn opens, and
-/// no turn records the session sent with its message; give every send that
-/// opens a session one fixed session, and the two sends share it; draw the
-/// session under the agent's reservation, held to the handler's end, and
-/// the first held send goes unanswered as a turn.
+/// Perturbations (measured 2027-01-01, against the fake's gate on both sends
+/// at the agent's reservation): send a session other than the one the turn
+/// opens, and no turn records the session sent with its message; give every
+/// send that opens a session one fixed session, and the two sends share it.
 #[tokio::test]
 async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
     let turns = Turns::new();
@@ -1344,10 +1339,10 @@ async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
     *turns.modes.lock().unwrap() = vec!["app", "development"];
     switched(&app, &o.ada_session, "development", "0").await;
     held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
-    held.release_once_asked(store, &["Two.", "Three."]);
+    held.release_once_both(o.karl.as_str());
     let ((s2, a2), (s3, a3)) = tokio::join!(turn("Two."), turn("Three."));
     assert!(
-        held.opened_on_rows(),
+        held.opened_on_both(),
         "both turns drew their session while the first send was held"
     );
     let mut sent = held.sends();
@@ -1382,12 +1377,10 @@ async fn two_sends_after_one_switch_each_record_the_session_they_ran_in() {
 /// it runs an admin switches to app, and a send in app, finding no session
 /// open yet, draws its own; each opens at its turn's commit, of its mode.
 ///
-/// Perturbations (measured 2026-12-11, against the fake's gate on both
-/// turns' ask rows): give every send that opens a session one fixed
+/// Perturbations (measured 2027-01-01, against the fake's gate on both sends
+/// at the agent's reservation): give every send that opens a session one fixed
 /// session, and the two first turns share it; send a session other than
-/// the one the turn opens, and the turns' sessions are not the ones sent;
-/// draw the session under the agent's reservation, held to the handler's
-/// end, and the first held send goes unanswered as a turn.
+/// the one the turn opens, and the turns' sessions are not the ones sent.
 #[tokio::test]
 async fn first_turns_in_two_modes_never_share_a_session() {
     let turns = Turns::new();
@@ -1398,7 +1391,7 @@ async fn first_turns_in_two_modes_never_share_a_session() {
     let store = o.rig.store();
     switched(&app, &o.ada_session, "development", "0").await;
     held.hold.store(true, std::sync::atomic::Ordering::SeqCst);
-    held.release_once_asked(store, &["Dev.", "App."]);
+    held.release_once_both(o.karl.as_str());
     let first = tokio::spawn({
         let (app, karl, session) = (app.clone(), o.karl.clone(), o.ada_session.clone());
         async move {
@@ -1422,7 +1415,7 @@ async fn first_turns_in_two_modes_never_share_a_session() {
     .await;
     let (s1, a1) = first.await.unwrap();
     assert!(
-        held.opened_on_rows(),
+        held.opened_on_both(),
         "both turns drew their session while the first send was held"
     );
     let mut sent = held.sends();

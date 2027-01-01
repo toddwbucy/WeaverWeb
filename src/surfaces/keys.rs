@@ -361,32 +361,37 @@ async fn assert_finish(
         }
         Err(e) => return fault(e),
     };
-    let principal = Principal::Person {
-        person_id: &person_id,
-        method: PersonMethod::PasskeyAssertion,
-    };
-    let first = match store
-        .audit_first(principal, Target::Passkey(&passkey_id), "add grant")
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return fault(e),
-    };
-    let granted = passkeys.ceremonies.start(Ceremony::AddGrant {
-        person_id,
-        session_id,
-        earned_by: passkey_id.clone(),
-    });
-    if let Err(e) = store.audit_outcome(&first, granted.is_ok()).await {
-        tracing::error!("the add grant's outcome record {first} was not written: {e:#}");
-    }
-    match granted {
-        Ok(grant) => Json(json!({ "grant": grant })).into_response(),
-        Err(Full) => refused(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "too many ceremonies are in flight; begin again in a few minutes",
-        ),
-    }
+    let passkeys = passkeys.clone();
+    // **First record to outcome in a task a dropped request cannot cut** (Spec 2.13).
+    crate::surfaces::admin::step_four(policy, async move {
+        let principal = Principal::Person {
+            person_id: &person_id,
+            method: PersonMethod::PasskeyAssertion,
+        };
+        let first = match store
+            .audit_first(principal, Target::Passkey(&passkey_id), "add grant")
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e),
+        };
+        let granted = passkeys.ceremonies.start(Ceremony::AddGrant {
+            person_id,
+            session_id,
+            earned_by: passkey_id.clone(),
+        });
+        if let Err(e) = store.audit_outcome(&first, granted.is_ok()).await {
+            tracing::error!("the add grant's outcome record {first} was not written: {e:#}");
+        }
+        match granted {
+            Ok(grant) => Json(json!({ "grant": grant })).into_response(),
+            Err(Full) => refused(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "too many ceremonies are in flight; begin again in a few minutes",
+            ),
+        }
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -524,46 +529,51 @@ async fn add_finish(
         Ok(id) => id,
         Err(e) => return fault(e),
     };
-    let principal = Principal::Person {
-        person_id: &person_id,
-        method: PersonMethod::PasskeyAssertion,
-    };
-    let first = match store
-        .audit_first(principal, Target::Passkey(&passkey_id), "passkey add")
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return fault(e),
-    };
-    let added = store
-        .add_passkey(
-            &person_id,
-            session_id,
-            &earned_by,
-            &passkey_id,
-            &credential_id,
-            &credential,
-            label,
-            &first,
-        )
-        .await;
-    // An addition that landed wrote its `ok` outcome in its own
-    // transaction (`store::commit`); one that did not is recorded here.
-    if !matches!(added, Ok(Added::Inserted))
-        && !crate::store::commit::outcome_unknown(&added)
-        && let Err(e) = store.audit_outcome(&first, false).await
-    {
-        tracing::error!("the addition's outcome record {first} was not written: {e:#}");
-    }
-    match added {
-        Ok(Added::Inserted) => Json(json!({ "added": true, "next": "/passkeys" })).into_response(),
-        Ok(Added::AuthorityGone) => refused(StatusCode::FORBIDDEN, AUTHORITY_GONE),
-        Ok(Added::CredentialHeld) => refused(
-            StatusCode::CONFLICT,
-            "this authenticator's credential is already enrolled; begin again with a fresh assertion",
-        ),
-        Err(e) => fault(e),
-    }
+    let label = label.map(str::to_owned);
+    // **First record to outcome in a task a dropped request cannot cut** (Spec 2.13).
+    crate::surfaces::admin::step_four(policy, async move {
+        let principal = Principal::Person {
+            person_id: &person_id,
+            method: PersonMethod::PasskeyAssertion,
+        };
+        let first = match store
+            .audit_first(principal, Target::Passkey(&passkey_id), "passkey add")
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e),
+        };
+        let added = store
+            .add_passkey(
+                &person_id,
+                session_id,
+                &earned_by,
+                &passkey_id,
+                &credential_id,
+                &credential,
+                label.as_deref(),
+                &first,
+            )
+            .await;
+        // An addition that landed wrote its `ok` outcome in its own
+        // transaction (`store::commit`); one that did not is recorded here.
+        if !matches!(added, Ok(Added::Inserted))
+            && !crate::store::commit::outcome_unknown(&added)
+            && let Err(e) = store.audit_outcome(&first, false).await
+        {
+            tracing::error!("the addition's outcome record {first} was not written: {e:#}");
+        }
+        match added {
+            Ok(Added::Inserted) => Json(json!({ "added": true, "next": "/passkeys" })).into_response(),
+            Ok(Added::AuthorityGone) => refused(StatusCode::FORBIDDEN, AUTHORITY_GONE),
+            Ok(Added::CredentialHeld) => refused(
+                StatusCode::CONFLICT,
+                "this authenticator's credential is already enrolled; begin again with a fresh assertion",
+            ),
+            Err(e) => fault(e),
+        }
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -585,40 +595,44 @@ async fn remove(store: Store, policy: &Policy, headers: HeaderMap, ask: RemoveAs
         Ok(session) => session,
         Err(answer) => return answer,
     };
-    let principal = Principal::Person {
-        person_id: &session.person_id,
-        method: PersonMethod::Session,
-    };
-    let first = match store
-        .audit_first(principal, Target::Passkey(&ask.passkey), "passkey remove")
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return fault(e),
-    };
-    let removed = store
-        .remove_passkey(&session.person_id, session.session_id, &ask.passkey, &first)
-        .await;
-    // A removal that landed wrote its `ok` outcome in its own transaction
-    // (`store::commit`); one that did not is recorded here.
-    if !matches!(removed, Ok(Removed::Removed))
-        && !crate::store::commit::outcome_unknown(&removed)
-        && let Err(e) = store.audit_outcome(&first, false).await
-    {
-        tracing::error!("the removal's outcome record {first} was not written: {e:#}");
-    }
-    match removed {
-        Ok(Removed::Removed) => {
-            (StatusCode::SEE_OTHER, [(header::LOCATION, "/passkeys")]).into_response()
+    // **First record to outcome in a task a dropped request cannot cut** (Spec 2.13).
+    crate::surfaces::admin::step_four(policy, async move {
+        let principal = Principal::Person {
+            person_id: &session.person_id,
+            method: PersonMethod::Session,
+        };
+        let first = match store
+            .audit_first(principal, Target::Passkey(&ask.passkey), "passkey remove")
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e),
+        };
+        let removed = store
+            .remove_passkey(&session.person_id, session.session_id, &ask.passkey, &first)
+            .await;
+        // A removal that landed wrote its `ok` outcome in its own transaction
+        // (`store::commit`); one that did not is recorded here.
+        if !matches!(removed, Ok(Removed::Removed))
+            && !crate::store::commit::outcome_unknown(&removed)
+            && let Err(e) = store.audit_outcome(&first, false).await
+        {
+            tracing::error!("the removal's outcome record {first} was not written: {e:#}");
         }
-        Ok(Removed::NotTheirs) => refused(StatusCode::NOT_FOUND, "no such passkey of yours"),
-        Ok(Removed::AuthorityGone) => refused(StatusCode::FORBIDDEN, AUTHORITY_GONE),
-        Ok(Removed::Last) => refused(
-            StatusCode::CONFLICT,
-            "this is your last passkey, and your last is never removed; add another first",
-        ),
-        Err(e) => fault(e),
-    }
+        match removed {
+            Ok(Removed::Removed) => {
+                (StatusCode::SEE_OTHER, [(header::LOCATION, "/passkeys")]).into_response()
+            }
+            Ok(Removed::NotTheirs) => refused(StatusCode::NOT_FOUND, "no such passkey of yours"),
+            Ok(Removed::AuthorityGone) => refused(StatusCode::FORBIDDEN, AUTHORITY_GONE),
+            Ok(Removed::Last) => refused(
+                StatusCode::CONFLICT,
+                "this is your last passkey, and your last is never removed; add another first",
+            ),
+            Err(e) => fault(e),
+        }
+    })
+    .await
 }
 
 /// A hold in an addition's finish after its session read, keyed by the

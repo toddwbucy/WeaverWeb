@@ -284,8 +284,8 @@ pub(crate) async fn settled<T>(
 /// puller's signal, as an entry's continuation runs (Spec 8.2). The request
 /// awaits what the task answers. The refusals of steps one to three stay in
 /// the request's own future, where a dropped request loses at most one
-/// refusal record and no act. A person's own writes, through `audit_first`,
-/// are not run so (#159).
+/// refusal record and no act. A person's own writes to their passkeys and
+/// sessions, and an alert's acknowledgement, run through it too.
 ///
 /// **Step four is bounded from its place until its COMMIT is sent** by the
 /// policy's `write_bound`, the silence bound, under
@@ -343,7 +343,7 @@ where
                 #[cfg(test)]
                 watched(|w| w.passed.notify_one());
                 tracing::error!(
-                    "an admin's write had not sent its commit within its bound and was dropped unsent"
+                    "a write of a person's or an admin's had not sent its commit within its bound and was dropped unsent"
                 );
                 Err((
                     StatusCode::SERVICE_UNAVAILABLE,

@@ -29,15 +29,16 @@ use crate::passkeys::{Ceremony, Full, Passkeys};
 use crate::store::Store;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::{self, Redeemed};
+use crate::surfaces::gate::Policy;
 
 /// The one answer to a token that cannot enroll, whatever the reason, so a
 /// guess at a token learns nothing of one that exists.
 const NOT_REDEEMABLE: &str = "this token cannot enroll a passkey: it is unknown, expired, used or replaced, its person is disabled, or they already hold a passkey";
 
-/// The enrollment surface, taking the passkeys' seam as its own argument;
-/// without one, the page says passkeys are not configured and no ceremony
-/// is served.
-pub fn routes(passkeys: Option<Passkeys>) -> Router<Store> {
+/// The enrollment surface, taking the session's policy and the passkeys' seam
+/// as its own arguments; without the seam, the page says passkeys are not
+/// configured and no ceremony is served.
+pub fn routes(policy: Policy, passkeys: Option<Passkeys>) -> Router<Store> {
     let configured = passkeys.is_some();
     let router = Router::new().route("/enroll", get(move || page(configured)));
     let Some(passkeys) = passkeys else {
@@ -58,8 +59,8 @@ pub fn routes(passkeys: Option<Passkeys>) -> Router<Store> {
             "/enroll/finish",
             post(
                 move |State(store): State<Store>, Json(ask): Json<FinishAsk>| {
-                    let passkeys = finishing.clone();
-                    async move { finish(store, &passkeys, ask).await }
+                    let (policy, passkeys) = (policy.clone(), finishing.clone());
+                    async move { finish(store, &policy, &passkeys, ask).await }
                 },
             ),
         )
@@ -149,7 +150,7 @@ pub struct FinishAsk {
 /// redemption in one transaction under the identity exclusion (the token
 /// checked again, the passkey inserted, the token ended `redeemed`), then
 /// the outcome record. **No session is opened.**
-async fn finish(store: Store, passkeys: &Passkeys, ask: FinishAsk) -> Response {
+async fn finish(store: Store, policy: &Policy, passkeys: &Passkeys, ask: FinishAsk) -> Response {
     let Some(Ceremony::Enrollment {
         state,
         person_id,
@@ -184,46 +185,50 @@ async fn finish(store: Store, passkeys: &Passkeys, ask: FinishAsk) -> Response {
         Ok(id) => id,
         Err(e) => return Fault::from(e).into_response(),
     };
-    let principal = Principal::Person {
-        person_id: &person_id,
-        method: PersonMethod::EnrollmentToken,
-    };
-    let first = match store
-        .audit_first(principal, Target::Passkey(&passkey_id), "passkey enroll")
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return Fault::from(e).into_response(),
-    };
-    let redeemed = store
-        .redeem(
-            &token_digest,
-            &person_id,
-            &passkey_id,
-            &credential_id,
-            &credential,
-            &first,
-        )
-        .await;
-    // A redemption that landed wrote its `ok` outcome in its own
-    // transaction (`store::commit`); one that did not is recorded here.
-    if !matches!(redeemed, Ok(Redeemed::Enrolled))
-        && !crate::store::commit::outcome_unknown(&redeemed)
-        && let Err(e) = store.audit_outcome(&first, false).await
-    {
-        tracing::error!("the enrollment's outcome record {first} was not written: {e:#}");
-    }
-    match redeemed {
-        Ok(Redeemed::Enrolled) => Json(json!({
-            "enrolled": true,
-            "next": "sign in with your passkey",
-        }))
-        .into_response(),
-        Ok(Redeemed::TokenRefused) => refused(StatusCode::FORBIDDEN, NOT_REDEEMABLE),
-        Ok(Redeemed::CredentialHeld) => refused(
-            StatusCode::CONFLICT,
-            "this authenticator's credential is already enrolled",
-        ),
-        Err(e) => Fault::from(e).into_response(),
-    }
+    // **First record to outcome in a task a dropped request cannot cut** (Spec 2.13).
+    crate::surfaces::admin::step_four(policy, async move {
+        let principal = Principal::Person {
+            person_id: &person_id,
+            method: PersonMethod::EnrollmentToken,
+        };
+        let first = match store
+            .audit_first(principal, Target::Passkey(&passkey_id), "passkey enroll")
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return Fault::from(e).into_response(),
+        };
+        let redeemed = store
+            .redeem(
+                &token_digest,
+                &person_id,
+                &passkey_id,
+                &credential_id,
+                &credential,
+                &first,
+            )
+            .await;
+        // A redemption that landed wrote its `ok` outcome in its own
+        // transaction (`store::commit`); one that did not is recorded here.
+        if !matches!(redeemed, Ok(Redeemed::Enrolled))
+            && !crate::store::commit::outcome_unknown(&redeemed)
+            && let Err(e) = store.audit_outcome(&first, false).await
+        {
+            tracing::error!("the enrollment's outcome record {first} was not written: {e:#}");
+        }
+        match redeemed {
+            Ok(Redeemed::Enrolled) => Json(json!({
+                "enrolled": true,
+                "next": "sign in with your passkey",
+            }))
+            .into_response(),
+            Ok(Redeemed::TokenRefused) => refused(StatusCode::FORBIDDEN, NOT_REDEEMABLE),
+            Ok(Redeemed::CredentialHeld) => refused(
+                StatusCode::CONFLICT,
+                "this authenticator's credential is already enrolled",
+            ),
+            Err(e) => Fault::from(e).into_response(),
+        }
+    })
+    .await
 }

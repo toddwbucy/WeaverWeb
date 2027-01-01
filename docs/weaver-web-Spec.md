@@ -11184,6 +11184,8 @@ the turn (`run`, `turn`). Without them the page opens on the newest conversation
   of it, with what was asked: most often one that was refused before the record held a row. One that
   got no answer may have been done, and the page says that the trace does not say whether it was. A
   time that runs back is no time.
+- **A refusal among a turn's steps says why as well as where**: its `case`, or else the seam with
+  the `kind` or the `case` that its `refusal` names, each word as the record has it.
 - **A conversation with no turn says whether a message came and was turned away**, with how many
   and why, from the refusals that the program gives beside the turns. Without one the page says that
   the trace holds no turn, and not that nobody talked. Where the agent kept one line for all that it

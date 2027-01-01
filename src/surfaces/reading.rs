@@ -824,6 +824,8 @@ struct RunView {
     now: super::Standing,
     load_state: String,
     tuple: String,
+    /// Who confirmed the agent's parts, and when, empty where nobody did here.
+    parts: String,
     constituents: String,
     ceiling: String,
     door: String,
@@ -980,6 +982,7 @@ impl RunView {
                     )
                 })
                 .unwrap_or_else(none),
+            parts: String::new(),
             constituents: row
                 .constituents
                 .as_ref()
@@ -1307,12 +1310,25 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
     };
     let mut run = RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id));
     run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
+    run.parts = match parts_said(&store, &id).await {
+        Ok(parts) => parts,
+        Err(e) => return fault(e),
+    };
     run.last_words = crate::last_words::standing(seams.asker.windows(), id.as_str());
     run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,
         Err(e) => return fault(e),
     };
     fragment(RunFragment { run }.render())
+}
+
+/// **Who confirmed the agent's parts, and when** (Spec 2.13, #704), empty
+/// where the agent was not made on this server.
+async fn parts_said(store: &Store, id: &AgentId) -> anyhow::Result<String> {
+    let confirmed = store.parts_confirmed(id).await?;
+    Ok(confirmed.map_or_else(String::new, |(by, at)| {
+        format!("confirmed by {by}, {}", when(at))
+    }))
 }
 
 /// **The unload's risk, said beside the verbs** (Spec 7.11), where
@@ -1491,6 +1507,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         seams.asker.asks_show_at_close(&row.agent_id),
     );
     run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
+    run.parts = match parts_said(&store, &id).await {
+        Ok(parts) => parts,
+        Err(e) => return fault(e),
+    };
     run.last_words = crate::last_words::standing(seams.asker.windows(), id.as_str());
     run.unload_risk = match unload_risk(&store, &seams.asker, &row, &run).await {
         Ok(risk) => risk,

@@ -2546,7 +2546,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   state only under a grant;
   `GET /agents/{ag}` shows one agent's register row (presence per plane,
   the declared ceiling, the trace door, the load state with its source and
-  date, the run's tuple and constituents) and the person's roles on it.
+  date, the run's tuple and constituents, and, where the agent was made on
+  this server, who confirmed its parts and when) and the person's roles on it.
   As built on 2026-11-13 it also carries the way on, at the foot of its
   main column: for every reader, a link to The Record that says it is the
   whole record, not filtered by the agent, since a landed run names no

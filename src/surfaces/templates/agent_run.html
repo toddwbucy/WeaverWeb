@@ -15,6 +15,9 @@
       <tr><th>Last words</th><td class="lines">{{ said }}</td></tr>
       {%- endfor %}
       <tr><th>Tuple</th><td class="mono">{{ run.tuple }}</td></tr>
+      {%- if !run.parts.is_empty() %}
+      <tr><th>Parts</th><td>{{ run.parts }}</td></tr>
+      {%- endif %}
       <tr><th>Constituents</th><td class="mono">{{ run.constituents }}</td></tr>
       <tr><th>Ceiling</th><td class="mono">{{ run.ceiling }}</td></tr>
       <tr><th>Trace door</th><td>{{ run.door }}</td></tr>

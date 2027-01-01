@@ -646,7 +646,7 @@ async fn each_answer_of_seed_is_drawn_on_the_page() {
     assert_eq!(status, StatusCode::OK, "{said}");
     assert!(decoded(&said).contains(&words) && pane(&said), "{said}");
 
-    let other = format!("/agents/ag-{}/prepare/seed", "0".repeat(32));
+    let other = format!("/agents/ag-{}/prepare/seed", "0".repeat(16));
     let (status, _, said) = send_hx(&app, "POST", &other, Some(form.clone()), &session).await;
     assert_eq!(status, StatusCode::OK, "{said}");
     assert!(said.contains("Refused (404)") && !pane(&said), "{said}");

@@ -10848,7 +10848,10 @@ the live trace. It replaces the operator's pick of 2026-12-15, that a chat holds
 turns its page placed.
 
 - **What is drawn**: the agent's latest 20 turns, across its runs, each its message, its answer
-  and its time, oldest first. **The message is the person's own line**, the `request` of the
+  and its time, oldest first. **A call the model tried and the harness could not read**, an
+  `unrecovered_call` block of `message.assistant`, is drawn in its place in the answer after
+  a line saying that it was not read and did not run. It is no part of the reply a program
+  is given (section 2.18). **The message is the person's own line**, the `request` of the
   turn's `turn.started`, the text as the loop was handed it. The turn's `message.user` may hold
   more, what a loop's search found among it, and is drawn only for a record whose start names
   no request. The answer is the reply the turn's close names: a decode's text, the loop's own

@@ -1111,6 +1111,7 @@ fn no_turn(between: &[Between], run: Option<&str>) -> String {
             Some("load_refused") => "the agent's load had failed".to_owned(),
             Some("no_model") => "the agent had no model".to_owned(),
             Some("no_loop") => "the agent had no loop to answer it".to_owned(),
+            Some("other_run") => "it was written for another run of the agent".to_owned(),
             Some("prompt_hole") => {
                 "a part of the agent's standing instructions was missing".to_owned()
             }

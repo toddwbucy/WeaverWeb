@@ -11189,6 +11189,7 @@ the turn (`run`, `turn`). Without them the page opens on the newest conversation
   the trace holds no turn, and not that nobody talked. Where the agent kept one line for all that it
   turned away past a number, and no message is counted before it, the page says only that the agent
   turned away more than its trace keeps, since that line may stand for refused reports alone.
+  A message meant for another run of the agent (`other_run`) is said so in words.
 
 **One line is this server's own reading**: the model's name, its temperature and the loop. The
 program does not give the first two, so they are read from the turn's own `model.measurement` and

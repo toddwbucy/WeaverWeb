@@ -416,6 +416,36 @@ async fn what_cannot_be_drawn_is_said_and_the_rest_is_drawn() {
     holds(&none, &["No conversation of this agent is kept yet."]);
 }
 
+/// **A message meant for another run is said in words**, not by the agent's
+/// own name for the refusal.
+///
+/// Perturbation: take the `other_run` arm out of `no_turn`, and the page says
+/// `other_run`.
+#[tokio::test]
+async fn a_message_meant_for_another_run_is_said_so() {
+    let Some(o) = talked("a_message_for_another_run").await else {
+        return;
+    };
+    let run = "2026-12-29T08:00:00.000Z-a1-0000000000000003";
+    let event = |n: usize, kind: &str, payload: &str| {
+        format!(
+            r#"{{"session":"garden","run":"{run}","turn":null,"sequence":"{n}","kind":"{kind}","subsystem":"harness","wall_ms":1798617600000,"monotonic_ns":"{n}","causal_parent":null,"payload":{payload}}}"#
+        )
+    };
+    let of_run = [
+        event(0, "load", r#"{"declaration":"d"}"#),
+        event(1, "refusal", r#"{"seam":"world","case":"other_run"}"#),
+    ];
+    let trace = chained(run, &of_run.each_ref().map(String::as_str), true);
+    laid(&o, 3, run, &trace, "").await;
+    holds(
+        &page(&o, "").await,
+        &[
+            "No turn began in this conversation. 1 message came and was turned away: it was written for another run of the agent.",
+        ],
+    );
+}
+
 /// **A conversation whose messages were turned away says that and not merely
 /// that it has no turn**, and what a turn did after its answer is drawn below it.
 #[tokio::test]
